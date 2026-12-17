@@ -19,7 +19,10 @@ import (
 // options' labels, its form and its link), its questions' options' labels
 // and the label of a default it took, and no person reads the line. An
 // outsider's Assistant reads the line in their place and none of an ask's
-// options, while that it went ahead on its default still reads.
+// options, while that it went ahead on its default still reads; it reads
+// the request with an id of the server's in place of the one its agent
+// gave, the same in run.get, even one shaped as a sudo request's, and
+// the time it was asked.
 func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	svc := questionService(t, c.testEnv)
@@ -36,10 +39,12 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	}
 	c.runs.mu.Lock()
 	c.runs.acpPending = map[domain.RunID][]acphost.Request{run.ID: {{
-		ID: "req-1", Kind: acphost.RequestPermission, Title: "quokkatool rm -rf build", ToolKind: "execute",
+		ID: "sudo-quokka", Kind: acphost.RequestPermission, Title: "quokkatool rm -rf build", ToolKind: "execute",
 		Schema: json.RawMessage(`{"title":"quokkaform"}`), URL: "https://example.com/quokkalink",
 		Options: []acphost.Option{{ID: "a1", Name: "quokkaallow", Kind: "allow_once"}, {ID: "r1", Name: "quokkareject", Kind: "reject_once"}},
 	}}}
+	openedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	c.runs.opened = map[domain.RunID]map[domain.RunInputRequest]time.Time{run.ID: {{ID: "sudo-quokka", SessionID: "s1", Kind: "permission"}: openedAt}}
 	c.runs.mu.Unlock()
 	choice := protocol.CoordQuestionChoice{Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago"}}, Default: "wait"}
 	open := askOwner(t, svc, run.ID, "open", choice)
@@ -110,6 +115,21 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 		if request == nil || request.Title != line || request.URL != "" || request.Schema != nil || request.ToolKind != "execute" ||
 			len(request.Options) != 2 || request.Options[0].Label != line || request.Options[0].ID != "a1" {
 			t.Errorf("%s reads the request %+v, want the line in its title and labels, with its option ids", who, request)
+		}
+		var got protocol.RunResult
+		params, _ := json.Marshal(protocol.RunIDParams{RunID: string(run.ID)})
+		if out, perr := c.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodRunGet, params); perr != nil {
+			t.Errorf("%s: run.get: %v", who, perr)
+		} else if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if request == nil || len(got.Run.PendingInputs) != 1 || got.Run.PendingInputs[0].ID != request.ID ||
+			strings.HasPrefix(request.ID, domain.SudoRequestPrefix) || got.Run.PendingInputs[0].SessionID == "s1" {
+			t.Errorf("%s reads the request %+v in attention.list and %+v in run.get, want one id of the server's in place of the agent's in both",
+				who, request, got.Run.PendingInputs)
+		}
+		if want := openedAt.Format(time.RFC3339Nano); got.Run.NeedsYouSince == nil || *got.Run.NeedsYouSince != want {
+			t.Errorf("%s reads in run.get that the session needs someone since %v, want %s", who, got.Run.NeedsYouSince, want)
 		}
 		if asked == nil || asked.Question.Text != line || asked.Question.Options != nil {
 			t.Errorf("%s reads the ask %+v, want the line and none of its options", who, asked)

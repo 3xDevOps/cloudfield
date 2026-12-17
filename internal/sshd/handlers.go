@@ -639,13 +639,14 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 			out.Liveness = protocol.RunLivenessFromDomain(l)
 		}
 		out.TurnStartedAt = s.currentTurn(run.ID)
-		out.PendingInputs = reads.Inputs(ctx, run.ID, s.cfg.Runs.PendingInputs(run.ID))
+		pending := s.cfg.Runs.PendingInputs(run.ID)
+		out.PendingInputs = reads.Inputs(ctx, run.ID, pending)
 		// Only a request this record lists counts, and none while the
 		// session is paused, which needs nobody. A Background run has no
 		// terminal to answer a question in, so only its permission
 		// requests wait on a person.
 		var oldest time.Time
-		for _, request := range out.PendingInputs {
+		for _, request := range pending {
 			at, ok := opened[request]
 			if ok && !out.Paused && (request.Kind == "permission" || run.Mode != domain.LaunchHeadless) && (oldest.IsZero() || at.Before(oldest)) {
 				oldest = at

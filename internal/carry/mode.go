@@ -2,6 +2,7 @@ package carry
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"sync"
@@ -44,12 +45,17 @@ type Service struct {
 	// runs after it returned. liftMu guards trees.
 	liftMu sync.Mutex
 	trees  map[domain.RunID]*sync.RWMutex
+	// idKey keys the ids a reader of the line reads in place of those a
+	// session's agent gave its requests (Reads.RequestID).
+	idKey [32]byte
 }
 
 // NewService returns a Service reading marks from marks. A nil sink records
 // refusals as rows only.
 func NewService(st store.CarryStore, marks Marks, sink RefusalSink) *Service {
-	return &Service{store: st, marks: marks, sink: sink, now: time.Now}
+	s := &Service{store: st, marks: marks, sink: sink, now: time.Now}
+	_, _ = rand.Read(s.idKey[:])
+	return s
 }
 
 // SetCI sets the repository rule that can keep a confined run in fallback.

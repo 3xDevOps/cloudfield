@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -315,6 +317,19 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunInputPayload{PendingInputs: []domain.RunInputRequest{
 			{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"}}}})
 		want(ev.Payload.(events.RunInputPayload).PendingInputs[0].Title, "Start ibex title?", name)
+		agents := []domain.RunInputRequest{{ID: "sudo-ibex", SessionID: "ibex-session", Kind: "permission"}, {ID: "ibex-ask", SessionID: "ibex-session", Kind: "question"}}
+		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunInputPayload{PendingInputs: agents}})
+		hid, again := ev.Payload.(events.RunInputPayload).PendingInputs, c.reads.Inputs(ctx, root.ID, slices.Clone(agents))
+		for i, in := range hid {
+			own := in == agents[i]
+			if c.hidden && (own || strings.Contains(in.ID+in.SessionID, "ibex") || strings.HasPrefix(in.ID, domain.SudoRequestPrefix) ||
+				in != again[i] || in.ID != c.reads.RequestID(root.ID, agents[i].ID) || in.ID == hid[1-i].ID) || !c.hidden && !own {
+				t.Errorf("%s reads the agent's request %+v as %+v, then %+v", c.who, agents[i], in, again[i])
+			}
+		}
+		if inputs[1].ID != "sudo-1" || inputs[1].SessionID != domain.SudoSessionID {
+			t.Errorf("%s reads the server's sudo request as %+v", c.who, inputs[1])
+		}
 		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Detail: "ibex detail"}})
 		want(ev.Payload.(events.AgentEventPayload).Detail, "ibex detail", line)
 		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.AssistantNoticePayload{MemberID: f.other.ID, RunID: root.ID,

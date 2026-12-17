@@ -977,6 +977,16 @@ func TestCarriedTextSweep(t *testing.T) {
 			return in.SessionID == domain.SudoSessionID
 		})
 	})
+	// The root's agent names a request of its own with the ids it chooses,
+	// one shaped as a sudo request's.
+	agentRequest := domain.RunInputUpdate{Operation: "open", ID: domain.SudoRequestPrefix + transcript + "request",
+		SessionID: transcript + "session", Kind: "permission"}
+	call(rootSocket, protocol.MethodRunReport, protocol.RunReportParams{InputUpdates: []domain.RunInputUpdate{agentRequest}}, nil)
+	waitFor(t, 10*time.Second, "the root's agent's request", func() bool {
+		return slices.ContainsFunc(srv.srv.sched.PendingInputs(domain.RunID(root.ID)), func(in domain.RunInputRequest) bool {
+			return in.ID == agentRequest.ID
+		})
+	})
 	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
 		Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Tool: "Bash", ToolUseID: "sweep-tool", Detail: transcript + "detail ls"}}); err != nil {
 		t.Fatalf("publish the root's agent activity: %v", err)

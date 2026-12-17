@@ -3,6 +3,9 @@ package carry
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -420,28 +423,49 @@ func (v *Reads) WirePacket(ctx context.Context, p *protocol.EvidencePacket, pare
 }
 
 // Inputs is run's pending inputs as reader reads them: a carried session's
-// request, whose title names the session, reads as Name, and a titled
-// request of its own, such as a sudo command, reads as Line.
+// request, whose title names the session, reads as Name, a titled request
+// of its own, such as a sudo command, reads as Line, and a request its
+// agent raised reads with the ids RequestID gives in place of its own.
 func (v *Reads) Inputs(ctx context.Context, run domain.RunID, inputs []domain.RunInputRequest) []domain.RunInputRequest {
-	name, line := "", ""
+	if len(inputs) == 0 {
+		return inputs
+	}
+	line := v.Line(ctx, run)
+	if line == "" {
+		return inputs
+	}
+	name := ""
+	inputs = slices.Clone(inputs)
 	for i, in := range inputs {
-		if in.Title == "" {
-			continue
-		}
-		if line == "" {
-			if line = v.Line(ctx, run); line == "" {
-				return inputs
+		switch in.SessionID {
+		case domain.CarrySessionID:
+			if name == "" {
+				name = v.Name(ctx, run)
 			}
-			name = v.Name(ctx, run)
-			inputs = slices.Clone(inputs)
-		}
-		if in.SessionID == domain.CarrySessionID {
 			inputs[i].Title = name
-		} else {
+			continue
+		case domain.SudoSessionID:
+		default:
+			inputs[i].ID, inputs[i].SessionID = v.RequestID(run, in.ID), v.hiddenID(run, "session", in.SessionID)
+		}
+		if in.Title != "" {
 			inputs[i].Title = line
 		}
 	}
 	return inputs
+}
+
+// RequestID is the id a reader of run's line reads in place of id, which
+// run's agent gave a request: the same for the same request while the
+// server runs, and naming nothing of id.
+func (v *Reads) RequestID(run domain.RunID, id string) string {
+	return v.hiddenID(run, "request", id)
+}
+
+func (v *Reads) hiddenID(run domain.RunID, kind, id string) string {
+	mac := hmac.New(sha256.New, v.s.idKey[:])
+	mac.Write([]byte(string(run) + "\x00" + kind + "\x00" + id))
+	return kind + "-" + hex.EncodeToString(mac.Sum(nil)[:12])
 }
 
 // agentNotes start the notes naming what a session's agent chose that a
