@@ -283,12 +283,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		// The message stays held, and can be taken back, while Codex's
 		// connection comes up.
 		if codex && !waited {
-			var held []string
-			for _, q := range p.prompts {
-				held = append(held, q.prompt.MessageID)
-			}
 			s.parkedMu.Unlock()
-			s.changedHold(run, held...)
 			s.appServer.awaitConversation(entry, deadline, func() bool { return s.shut(run) })
 			waited = true
 			continue
