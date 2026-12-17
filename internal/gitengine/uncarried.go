@@ -423,7 +423,7 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 		if !validObjectID(w.Commit) {
 			return false
 		}
-		refs := []string{"for-each-ref", "--count=1", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/"}
+		refs := []string{"--no-replace-objects", "for-each-ref", "--count=1", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/"}
 		if w.Kind == uncarriedBranch {
 			refs = append(refs, landedRef(key, w.Commit))
 		}
@@ -435,7 +435,8 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 }
 
 func landedRef(key domain.RunID, tip string) string {
-	return "refs/aether/landed/" + string(key) + "/" + tip
+	run, _ := domain.ParentRun(key)
+	return "refs/aether/landed/" + string(run) + "/" + tip
 }
 
 // Switching branches in a checkout moves the workspace session branch to
@@ -461,7 +462,7 @@ func (e *Engine) saveLandedBranches(ctx context.Context, key domain.RunID, meta 
 	if at == "" {
 		return found, nil
 	}
-	log, err := e.git(ctx, repo, "reflog", "show", "-n", "1024", "--format=%H %gs", "refs/heads/"+meta.Branch, "--")
+	log, err := e.git(ctx, repo, "--no-replace-objects", "reflog", "show", "-n", "1024", "--format=%H %gs", "refs/heads/"+meta.Branch, "--")
 	if err != nil {
 		return found, err
 	}
@@ -472,9 +473,9 @@ func (e *Engine) saveLandedBranches(ctx context.Context, key domain.RunID, meta 
 			continue
 		}
 		// The close check's cache may predate a rewrite of the base.
-		landed, _, err := e.landedSince(ctx, repo, at, id, "", false)
-		if err != nil {
-			return found, err
+		landed, _, mergeErr := e.landedSince(ctx, repo, at, id, "", false)
+		if mergeErr != nil {
+			return found, mergeErr
 		}
 		if landed {
 			candidates[id] = true

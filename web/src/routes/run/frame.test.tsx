@@ -1252,6 +1252,14 @@ describe('run details', () => {
     expect(useStore.getState().route.params.view).toBe('session')
   })
 
+  it('leaves checkout actions on the session instead of linking the tree to a missing Details card', async () => {
+    open({ status: 'merged', sandbox: { state: 'none' }, publish_refusals: [{ branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' }] }, 'terminal')
+    expect(screen.getByRole('button', { name: /^Checkout kept/ })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Session tree: Merged' }))
+    const sheet = within(await screen.findByRole('dialog', { name: 'Session tree' }))
+    expect(sheet.queryByRole('treeitem', { name: /Checkout kept/ })).toBeNull()
+  })
+
   it('leads the workflow with the request that needs the viewer, and leaves the sheet for it', async () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
     open({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }, 'terminal')

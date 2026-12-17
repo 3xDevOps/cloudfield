@@ -8,6 +8,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { useMoreBelow } from '@/lib/hooks'
 import { allowed } from '@/lib/permissions'
 import { discardFeature, type PublishRefusal } from '@/lib/types'
 import type { ResumeAction } from '@/routes/run/resume-action'
@@ -98,6 +99,8 @@ function Refusals({ run, refusals, resume, primary, className = '' }: BranchProp
   const checkouts = refusals.filter((refusal) => refusal.outcome === 'checkout-kept')
   const noBoot = useNoBootCause(run, checkouts.length > 0)
   const mayDiscard = useMayDiscard(run)
+  const scroller = useRef<HTMLDivElement>(null)
+  const more = useMoreBelow(scroller, refusals)
   const again = (branch: string) => {
     const identity = useStore.getState().identityKey
     setRepublish({ branch, pending: true })
@@ -123,8 +126,12 @@ function Refusals({ run, refusals, resume, primary, className = '' }: BranchProp
     </>
   )
   return (
-    <div className={`max-h-[40dvh] min-w-0 shrink-0 space-y-2 overflow-y-auto ${className}`}>
-      {checkouts.length > 0 && <KeptCheckouts checkouts={checkouts} noBoot={noBoot} actions={keptActions} />}
+    <div ref={scroller} data-more={more || undefined} className={`max-h-[50dvh] min-w-0 shrink-0 space-y-2 overflow-y-auto data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] ${className}`}>
+      {checkouts.length > 0 && (
+        <Callout tone="needs-you" role="status" className="@container rounded-control px-2 py-1">
+          <KeptCheckouts checkouts={checkouts} noBoot={noBoot} actions={keptActions} />
+        </Callout>
+      )}
       {refusals.map((refusal, i) => {
         if (refusal.outcome === 'checkout-kept') return null
         const mine = republish?.branch === refusal.branch ? republish : undefined
@@ -161,7 +168,9 @@ function GitError({ error }: { error: string }) {
 }
 
 // Only for the short label. The server's outcome and kept flag decide the actions, never the text of a git error.
-function checkoutSummary(checkouts: PublishRefusal[]) {
+type Checkout = Pick<PublishRefusal, 'branch' | 'error' | 'note'>
+
+function checkoutSummary(checkouts: Checkout[]) {
   if (checkouts.length > 1) return `${checkouts.length} repositories may have work saved only in their checkouts.`
   const reason = keptReason(checkouts[0]!.error ?? '')
   const local = /^it holds work a commit cannot carry: local branch "[^"\\]+" at ([0-9a-f]{40}|[0-9a-f]{64}), which no branch or tag of the workspace holds/.exec(reason)
@@ -170,11 +179,11 @@ function checkoutSummary(checkouts: PublishRefusal[]) {
   return 'The checkout may contain work missing from the workspace.'
 }
 
-function KeptCheckouts({ checkouts, noBoot, actions }: { checkouts: PublishRefusal[]; noBoot?: string; actions: ReactNode }) {
+export function KeptCheckouts({ checkouts, noBoot, actions }: { checkouts: Checkout[]; noBoot?: string; actions?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const panel = useId()
   return (
-    <Callout tone="needs-you" role="status" className="@container rounded-control px-2 py-1">
+    <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <WorkGroup
           className="min-w-0 flex-1 basis-64 text-text"
@@ -187,19 +196,19 @@ function KeptCheckouts({ checkouts, noBoot, actions }: { checkouts: PublishRefus
         {actions && <div className="flex flex-wrap items-center gap-2 @max-md:pb-1 @max-md:pl-5.5">{actions}</div>}
       </div>
       <div id={panel} hidden={!open} className="space-y-2 pt-1 pb-1 pl-5.5 text-ui-sm">
-        <p>Resume opens the checkout in a new sandbox. Discard deletes all kept checkouts and any work saved only there.</p>
-        {checkouts.some(({ error }) => keptReason(error ?? '').startsWith('it holds work a commit cannot carry: local branch ')) && (
-          <p className="text-muted">A local branch in the checkout can point to a different commit than the workspace branch with the same name.</p>
-        )}
         {noBoot && <p>The VM did not boot: <Code>{noBoot}</Code></p>}
         {checkouts.map(({ branch, error, note }, index) => (
           <div key={index}>
-            <p>Session branch: <Code>{branch}</Code></p>
+            {branch && <p>Session branch: <Code>{branch}</Code></p>}
             {(error || note) && <GitError error={error || note} />}
           </div>
         ))}
+        {checkouts.some(({ error }) => keptReason(error ?? '').startsWith('it holds work a commit cannot carry: local branch ')) && (
+          <p className="text-muted">Local and workspace branches with the same name can point to different commits.</p>
+        )}
+        <p>Resume opens a new sandbox. Discard deletes all kept checkouts and any work saved only there.</p>
       </div>
-    </Callout>
+    </>
   )
 }
 

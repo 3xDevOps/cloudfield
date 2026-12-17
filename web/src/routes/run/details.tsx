@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowUp, CircleAlert, TriangleAlert } from '@/components/icons'
@@ -22,6 +22,7 @@ import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useClock } from '@/lib/clock'
 import { errorSentence, formatBytes, message, nearDiskLimit } from '@/lib/format'
+import { useMoreBelow } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning, keptCheckout, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -390,20 +391,7 @@ function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
 
 function ContextText({ text }: { text: string }) {
   const block = useRef<HTMLPreElement>(null)
-  const [more, setMore] = useState(false)
-  useLayoutEffect(() => {
-    const el = block.current
-    if (!el) return
-    const measure = () => setMore(el.scrollTop + el.clientHeight < el.scrollHeight - 1)
-    measure()
-    el.addEventListener('scroll', measure, { passive: true })
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => {
-      el.removeEventListener('scroll', measure)
-      observer.disconnect()
-    }
-  }, [text])
+  const more = useMoreBelow(block, text)
   return (
     <div className="relative">
       <CodeBlock

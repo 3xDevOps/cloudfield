@@ -3436,7 +3436,7 @@ beside the summary. The session's outcome, such as **Merged**, is separate
 from this decision. `cfd sessions <session-id>` shows the checkout on an
 `unpublished` line, followed by the commands for both. An open session with
 no sandbox shows it too. An ended session's kept checkout is in its
-owner's **Needs you** as `Checkout kept for branch <branch>: <reason>`,
+owner's **Needs you** with the same expandable summary,
 since the session ended, with **Resume** and **Discard…** on the row, and
 `attention.list` returns it as kind `checkout-kept`. Its owner gets one
 push each time a repository's checkout is first kept, naming how many are

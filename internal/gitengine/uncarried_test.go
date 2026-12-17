@@ -388,6 +388,8 @@ func TestCheckoutAfterSwitchingBranches(t *testing.T) {
 		kept string
 	}{
 		{"squash followed by another change to the same file", ""},
+		{"session named after first publish", ""},
+		{"replacement conceals an unmerged file", "local branch"},
 		{"not merged", "local branch"},
 		{"empty change", "local branch"},
 		{"never published by this session", "local branch"},
@@ -422,10 +424,25 @@ func TestCheckoutAfterSwitchingBranches(t *testing.T) {
 			} else if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
 				t.Fatal(err)
 			}
+			if tc.name == "session named after first publish" {
+				branch, err = e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "new-name", false, func(old, renamed string) error {
+					git("branch", "-m", old, renamed)
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			git("switch", "-c", "port-controls", base)
 			if tc.name != "not merged" && tc.name != "empty change" {
 				git("merge", "--squash", branch)
+				if tc.name == "replacement conceals an unmerged file" {
+					git("rm", "-f", "fix")
+				}
 				git("commit", "-m", "squash preview")
+				if tc.name == "replacement conceals an unmerged file" {
+					git("push", repo, "HEAD:refs/replace/"+old)
+				}
 				commitRandom(t, checkout, "preview", 40)
 				git("push", repo, "HEAD:main")
 			}
@@ -438,8 +455,8 @@ func TestCheckoutAfterSwitchingBranches(t *testing.T) {
 				git("rm", "fix")
 				git("stash")
 			case "base rewritten after close check":
-				if landed, err := e.Landed(ctx, "ws1", "main", old); !landed || err != nil {
-					t.Fatalf("close check = %v, %v", landed, err)
+				if landed, checkErr := e.Landed(ctx, "ws1", "main", old); !landed || checkErr != nil {
+					t.Fatalf("close check = %v, %v", landed, checkErr)
 				}
 				runCheckoutGit(t, repo, "update-ref", "refs/heads/main", base)
 			case "cannot save original":

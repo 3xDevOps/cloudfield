@@ -96,10 +96,14 @@ var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
 // from, oldest first, and returns the last one it tried. An empty diff is
 // enough to close a session without a warning, not to retire a local branch.
 func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from string, acceptEmpty bool) (bool, string, error) {
-	if e.isAncestorGit(ctx, repo, tip, baseTip) {
+	// A member can push refs/replace. Prove the original commits landed,
+	// never the replacements, including in merge-tree's scratch store.
+	env := append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_LITERAL_PATHSPECS=1")
+	git := func(args ...string) (string, error) { return e.gitIn(ctx, repo, env, args...) }
+	if _, ancestorErr := git("merge-base", "--is-ancestor", tip, baseTip); ancestorErr == nil {
 		return true, baseTip, nil
 	}
-	fork, err := e.git(ctx, repo, "merge-base", tip, baseTip)
+	fork, err := git("merge-base", tip, baseTip)
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
@@ -107,7 +111,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		}
 		return false, "", err
 	}
-	changed, err := e.git(ctx, repo, "diff", "--no-renames", "--name-only", "-z", fork, tip)
+	changed, err := git("diff", "--no-renames", "--name-only", "-z", fork, tip)
 	if err != nil {
 		return false, "", err
 	}
@@ -115,19 +119,31 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		return acceptEmpty, baseTip, nil
 	}
 	// A base branch rewritten since from starts over at the fork.
-	if from == "" || !e.isAncestorGit(ctx, repo, from, baseTip) {
+	if from != "" {
+		if _, ancestorErr := git("merge-base", "--is-ancestor", from, baseTip); ancestorErr != nil {
+			from = ""
+		}
+	}
+	if from == "" {
 		from = fork
 	}
-	// Only a commit that touches what tip changed can change the outcome.
 	args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", from + ".." + baseTip}
 	if paths := strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00"); len(paths) <= landedPathLimit {
-		args = append(append(args, "--"), paths...)
+		// A squash after a rename may touch only the new path. Limit the
+		// walk to the original paths only if none disappeared since the fork.
+		removed, logErr := git(append([]string{"log", "--first-parent", "--no-renames", "--diff-filter=D", "-1", "--format=%H", fork + ".." + baseTip, "--"}, paths...)...)
+		if logErr != nil {
+			return false, "", logErr
+		}
+		if removed == "" {
+			args = append(append(args, "--"), paths...)
+		}
 	}
-	commits, err := e.git(ctx, repo, args...)
+	commits, err := git(args...)
 	if err != nil {
 		return false, "", err
 	}
-	baseTree, err := e.git(ctx, repo, "rev-parse", baseTip+"^{tree}")
+	baseTree, err := git("rev-parse", baseTip+"^{tree}")
 	if err != nil {
 		return false, "", err
 	}
@@ -150,7 +166,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 	if err = os.WriteFile(filepath.Join(scratch, "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
 		return false, "", err
 	}
-	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+scratch)
+	env = append(env, "GIT_OBJECT_DIRECTORY="+scratch)
 	holds := func(commit, tree string) (bool, error) {
 		merged, mergeErr := e.gitIn(ctx, repo, env, "merge-tree", "--write-tree", "--no-messages", commit, tip)
 		var exit *exec.ExitError

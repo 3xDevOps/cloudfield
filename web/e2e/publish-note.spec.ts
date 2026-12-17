@@ -75,8 +75,9 @@ for (const open of [false, true]) {
     }], open ? { status: 'needs-attention', reason: 'agent exited', finished_at: null } : { status: 'merged' })
 
     const box = shown(page, 'Checkout kept')
-    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(1)
-    await expect(page.getByRole('button', { name: 'Discard…', exact: true })).toHaveCount(1)
+    const session = page.getByRole('main')
+    await expect(session.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(1)
+    await expect(session.getByRole('button', { name: 'Discard…', exact: true })).toHaveCount(1)
     if (!open) {
       await expect(page.locator('[data-slot="pane-header"]').getByRole('status').filter({ hasText: /^Merged$/ })).toBeAttached()
       const toggle = page.getByRole('button', { name: /^(Show|Hide) details$/ })

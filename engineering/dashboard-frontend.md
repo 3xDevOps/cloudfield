@@ -4351,8 +4351,8 @@ for a kept checkout, is plain text in a wrapped monospace block. One
 **Checkout kept** row groups all `checkout-kept` entries. It summarizes
 what was kept; expanding it shows each session branch, the server's full
 reason with **Copy error**, and why a VM did not boot when the timeline
-says. The header keeps the session's outcome. The owner's **Needs you**
-list keeps the alert, with **Show more** after three lines. A box whose
+says. The header and session tree keep the session's outcome. The owner's
+**Needs you** list shows the same expandable summary. A box whose
 entry has `retry` has **Publish again** for whoever may close the session
 (`allowed('kill', …)`), hidden while the session is ending; one without says
 the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`,

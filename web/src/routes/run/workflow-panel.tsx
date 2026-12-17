@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button'
 import { StatusDot } from '@/components/ui/status-dot'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { WorkflowTree } from '@/components/workflow/workflow-tree'
+import { useClock } from '@/lib/clock'
+import { needsYou } from '@/lib/needs-you'
 import { headerStateName, runLabel, toneOf } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { countChecks, usePullRequest } from '@/routes/diff/publish-pr'
@@ -13,7 +15,8 @@ import { openAgent } from '@/routes/run/subagent-cards'
 import type { RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
-import { useChildRunFacts, useNeedsYouRuns, useRunPresentation } from '@/store/hooks'
+import { useChildRunFacts, useRunPresentation } from '@/store/hooks'
+import { stateContextOf } from '@/store/selectors'
 import type { RunRecord } from '@/store/runs'
 import { noAgents } from '@/store/subagents'
 import { deriveRunWorkflow, runFacts, shareTree, type WorkflowNode } from '@/store/workflow'
@@ -21,9 +24,11 @@ import { deriveRunWorkflow, runFacts, shareTree, type WorkflowNode } from '@/sto
 export const workflowPanelID = 'run-workflow'
 
 function useRunWorkflow(run: RunRecord): WorkflowNode {
-  const shown = useRunPresentation(run)
+  const shown = useRunPresentation(run, 'header')
   const ids = useMemo(() => [run.id], [run.id])
-  const asks = useNeedsYouRuns(ids).has(run.id)
+  const now = useClock()
+  const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
+  const asks = condition !== undefined && condition !== 'checkout-kept'
   const agents = useStore((s) => s.acpSessions[run.id]?.agents ?? noAgents)
   const childRuns = useChildRunFacts(ids)
   const previous = useRef<WorkflowNode | undefined>(undefined)

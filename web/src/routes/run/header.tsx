@@ -493,14 +493,14 @@ export function RunHeader({
   const accountOwner = useRunAccountOwner(run)
   const { primary, beside, resume, plain } = useHeaderActions(run, shown, agent, nav)
   const kept = keptCheckout(run)
+  const focused = useContext(FrameFocusContext)
   const unpublished = (controls || !kept) && (
-    <UnpublishedBranches run={run} resume={resume} primary={Boolean(kept && !plain)} className="border-b border-seam px-4 py-2" />
+    <UnpublishedBranches run={run} resume={resume} primary={Boolean(kept && !plain && focused)} className="border-b border-seam px-4 py-2" />
   )
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const editor = useOpenInEditor(run)
   const childRunsItems = useChildRunsItems(run)
-  const focused = useContext(FrameFocusContext)
   const reducedMotion = useReducedMotion()
   const shared = useSharedPresence(run, agent)
   const { asker } = useTakeoverParty(agent)
