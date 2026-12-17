@@ -118,6 +118,9 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		return nil, liveErr
 	}
 	d := s.developmentState()
+	if p.Kind == control.PrincipalAssistant && d.preview(id) != nil {
+		return nil, ErrDesktopPreview
+	}
 	if method == protocol.MethodDevBrowserStatus {
 		var req protocol.DevBrowserStatusParams
 		if err := decodeDevelopment(raw, &req); err != nil {
@@ -129,7 +132,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 			out.Reason = d.reason.Error()
 			return out, nil
 		}
-		status, client, err := s.activeBrowser(ctx, live, false)
+		status, client, err := s.activeBrowser(ctx, live, p, false)
 		out.SessionID = browserIncarnation(status)
 		if status.State != "" {
 			out.State = status.State
@@ -167,7 +170,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	if method == protocol.MethodDevBrowserPages {
 		// The page list reads what the companion holds, so it does not wait
 		// behind a step that holds the browser.
-		return s.browserPages(ctx, id, live, raw, auth)
+		return s.browserPages(ctx, id, live, p, raw, auth)
 	}
 	lock := d.lock(id)
 	lock.Lock()
@@ -175,7 +178,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	if method == protocol.MethodDevBrowserOpen {
 		return s.openDevelopmentBrowser(ctx, live, p, raw, auth)
 	}
-	status, client, browserErr := s.activeBrowser(ctx, live, false)
+	status, client, browserErr := s.activeBrowser(ctx, live, p, false)
 	if browserErr != nil {
 		if method == protocol.MethodDevBrowserReset && errors.Is(browserErr, browser.ErrUnavailable) && browserIncarnation(status) != "" && !boundReset(raw) {
 			return s.restartDevelopmentBrowser(ctx, live, p, raw, browserIncarnation(status), auth)
@@ -455,12 +458,12 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	}
 	return convert(result)
 }
-func (s *Scheduler) browserPages(ctx context.Context, id domain.RunID, live LiveRun, raw json.RawMessage, auth func() error) (any, error) {
+func (s *Scheduler) browserPages(ctx context.Context, id domain.RunID, live LiveRun, principal control.Principal, raw json.RawMessage, auth func() error) (any, error) {
 	var p protocol.DevBrowserPagesParams
 	if err := decodeDevelopment(raw, &p); err != nil {
 		return nil, err
 	}
-	status, client, err := s.activeBrowser(ctx, live, false)
+	status, client, err := s.activeBrowser(ctx, live, principal, false)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +518,7 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		if current.ContainerID != live.ContainerID {
 			return control.ErrStale
 		}
-		status, client, err = s.activeBrowser(ctx, live, req.SessionID == "")
+		status, client, err = s.activeBrowser(ctx, live, p, req.SessionID == "")
 		if req.SessionID != "" && errors.Is(err, os.ErrNotExist) {
 			return control.ErrStale
 		}

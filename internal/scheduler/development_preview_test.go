@@ -148,3 +148,73 @@ func TestDesktopPreviewAgentAndMemberShareOnlyTheLiveGuest(t *testing.T) {
 		t.Fatalf("expected server fallback after disconnect, got %+v", status)
 	}
 }
+
+// TestAssistantCallsNeverReachADesktopPreview: while a member shares a
+// desktop preview, every browser call of their Assistant is refused before
+// any command reaches the preview, and the member's own calls still do.
+func TestAssistantCallsNeverReachADesktopPreview(t *testing.T) {
+	e, run := developmentFixture(t)
+	s := e.sched
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	owner := control.Principal{Kind: control.PrincipalMember, MemberID: run.MemberID}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: run.MemberID}
+	server, desktop := net.Pipe()
+	defer func() { _ = desktop.Close() }()
+	go func() { _ = s.ServePreview(ctx, run.ID, owner, server, func(context.Context) error { return nil }) }()
+	decoder := json.NewDecoder(desktop)
+	var ack protocol.DevStreamResponse
+	if err := decoder.Decode(&ack); err != nil || !ack.OK {
+		t.Fatalf("connect: %+v, %v", ack, err)
+	}
+	received := make(chan string, 64)
+	go func() {
+		for {
+			var cmd struct {
+				ID      uint64          `json:"id"`
+				Request browser.Request `json:"request"`
+			}
+			if decoder.Decode(&cmd) != nil {
+				return
+			}
+			received <- cmd.Request.Operation
+			if json.NewEncoder(desktop).Encode(map[string]any{"id": cmd.ID, "result": browser.Result{SessionID: ack.SessionID}}) != nil {
+				return
+			}
+		}
+	}()
+	surface := protocol.DevSurface{Kind: "browser", ID: "browser", Incarnation: ack.SessionID}
+	target := protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{SessionID: ack.SessionID}, PageID: "guest", PageRevision: 1}
+	calls := map[string]any{
+		protocol.MethodDevBrowserStatus:   protocol.DevBrowserStatusParams{},
+		protocol.MethodDevBrowserPages:    protocol.DevBrowserPagesParams{DevBrowserTarget: target.DevBrowserTarget},
+		protocol.MethodDevBrowserOpen:     protocol.DevBrowserOpenParams{URL: "http://localhost:5173/"},
+		protocol.MethodDevBrowserNavigate: protocol.DevBrowserNavigateParams{DevBrowserPageTarget: target, URL: "http://localhost:5173/"},
+		protocol.MethodDevControlStatus:   protocol.DevControlStatusParams{Surface: surface},
+		protocol.MethodDevControlAcquire:  protocol.DevControlAcquireParams{DevControlStatusParams: protocol.DevControlStatusParams{Surface: surface}, ControlSessionID: "card"},
+	}
+	for method, params := range calls {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CallDevelopment(ctx, run.ID, assistant, method, raw, func() error { return nil }); !errors.Is(err, ErrDesktopPreview) {
+			t.Errorf("Assistant %s with a desktop preview shared = %v, want %v", method, err, ErrDesktopPreview)
+		}
+	}
+	select {
+	case op := <-received:
+		t.Fatalf("an Assistant call reached the desktop preview as %q", op)
+	default:
+	}
+	raw, err := json.Marshal(calls[protocol.MethodDevBrowserPages])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CallDevelopment(ctx, run.ID, owner, protocol.MethodDevBrowserPages, raw, func() error { return nil }); err != nil {
+		t.Fatalf("member's page list with a desktop preview shared: %v", err)
+	}
+	if op := <-received; op != "pages" {
+		t.Fatalf("member's page list reached the preview as %q", op)
+	}
+}
