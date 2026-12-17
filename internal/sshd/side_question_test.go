@@ -141,6 +141,37 @@ func TestSideQuestionIsAnsweredAfterTheCall(t *testing.T) {
 	}
 }
 
+// A side question's replay is per member: a key a different asker holds on
+// the session is refused with nothing of that asker's question.
+func TestASideQuestionsReplayIsPerMember(t *testing.T) {
+	t.Parallel()
+	e, run := newSideQuestionEnv(t, "claude", domain.LaunchACP)
+	e.runs.sideAnswer = func(question string, _ []scheduler.SideExchange) (string, error) {
+		return "Side answer: " + question, nil
+	}
+	_, second := addMember(t, e, "Sam", domain.RoleAdmin, false)
+	first, perr := askSide(t, e, e.member.ID, run.ID, "k", "What is left?")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	sideSettled(t, e, run.ID)
+	raw, perr := callJSON(t, e, second.ID, protocol.MethodRunSideAsk, protocol.RunSideAskParams{RunID: string(run.ID), Question: "Who is asking?", IdempotencyKey: "k"})
+	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != "run.side.ask: this idempotency key is in use on this session; send a new key" {
+		t.Fatalf("the key of a question by a different asker = %s, %v", raw, perr)
+	}
+	if strings.Contains(string(raw)+perr.Message, "What is left?") || strings.Contains(string(raw)+perr.Message, "Side answer") {
+		t.Fatalf("refusal holds the first question: %s, %v", raw, perr)
+	}
+	again, perr := askSide(t, e, e.member.ID, run.ID, "k", "What is left?")
+	if perr != nil || again.ID != first.ID || again.Answer != "Side answer: What is left?" {
+		t.Fatalf("the asker's repeat = %+v, %v; want the answered question", again, perr)
+	}
+	own, perr := askSide(t, e, second.ID, run.ID, "k-sam", "Who is asking?")
+	if perr != nil || own.ID == first.ID || own.AskerMemberID != string(second.ID) || own.Question != "Who is asking?" {
+		t.Fatalf("a new key = %+v, %v; want a new question", own, perr)
+	}
+}
+
 // A failed answer keeps the agent's real error, and a session answers one
 // side question at a time.
 func TestSideQuestionFailsWithTheRealErrorOneAtATime(t *testing.T) {

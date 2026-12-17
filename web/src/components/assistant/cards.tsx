@@ -182,6 +182,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
             </p>
           )}
           {confirmation.not_alone && <p className="text-ui-sm text-muted">{confirmation.not_alone}</p>}
+          {confirmation.level_note && <p className="text-ui-sm text-muted">{confirmation.level_note}</p>}
           {confirmation.asked_by?.line && <p className="text-ui-sm text-muted">{confirmation.asked_by.line}</p>}
           {daily && <DailyWarning daily={daily} />}
           {daily && <DailyLeft daily={daily} />}
