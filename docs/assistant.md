@@ -773,7 +773,9 @@ cells or colours: the tool socket refuses `dev.terminal.output` with `format`
 and `dev.terminal.wait` with `contains`, answering `invalid params: json:
 unknown field "format"` or `"contains"`. A read starts no released sandbox and
 no browser and takes no control; nothing the assistant can call types, clicks,
-navigates, snapshots a page or takes a screenshot.
+snapshots a page or takes a screenshot. With `assistant-actions` on, a card
+you approve navigates and scrolls the session's browser
+([assistant-actions.md](assistant-actions.md#session-browser-and-captures)).
 
 The assistant reads only the server browser. While you share a desktop
 preview of a session ([local-gateway.md](local-gateway.md)), its browser
