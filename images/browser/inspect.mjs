@@ -23,8 +23,8 @@
 // SOFTWARE.
 
 // Both functions below run inside the page, so neither may use this module's scope.
-function pick({ x, y }) {
-  let element = document.elementFromPoint(x, y);
+export function pick({ x, y }, root = document) {
+  let element = root.elementFromPoint(x, y);
   for (let depth = 0; element?.shadowRoot && depth < 16; depth++) {
     const inner = element.shadowRoot.elementFromPoint(x, y);
     if (!inner || inner === element) break;
@@ -37,7 +37,8 @@ function pick({ x, y }) {
 // the element: a pointer resting on <body> must cost the same as one on a link.
 // No form control's value is read, from its property or its attribute, and
 // srcdoc is left out because it holds a whole document, form values included.
-function describe(element) {
+export function describe(element) {
+  const document = element.ownerDocument;
   const secretName = /token|secret|passw(?:or)?d|api[_-]?key|session[_-]?id|csrf|signature|credential/i;
   const secretPair = /(?:token|secret|passw(?:or)?d|api[_-]?key|session[_-]?id|csrf|signature|credential|x-amz-)[\w-]*=/i;
   const clip = (value, max) => {
@@ -181,6 +182,25 @@ function describe(element) {
   };
 }
 
+export function description(found, scrollX, scrollY, left = 0, top = 0, frameURL = '') {
+  return {
+    scroll_x: finite(scrollX),
+    scroll_y: finite(scrollY),
+    tag: short(found.tag, 64),
+    role: short(found.role, 64),
+    name: short(found.name, 256),
+    text: short(found.text, 512),
+    selector: short(found.selector, 1024),
+    attributes: strings(found.attributes, 32, 256),
+    bounds: { x: finite(found.bounds?.x) + left, y: finite(found.bounds?.y) + top, width: finite(found.bounds?.width), height: finite(found.bounds?.height) },
+    html: short(found.html, 2048),
+    styles: strings(found.styles, 16, 128),
+    component: short(found.component, 512),
+    source: short(found.source, 512),
+    frame_url: short(frameURL, 512),
+  };
+}
+
 const short = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
 const finite = (value) => (Number.isFinite(value) ? value : 0);
 const strings = (value, entries, max) => Object.fromEntries(Object.entries(value && typeof value === 'object' ? value : {}).slice(0, entries).map(([key, text]) => [short(key, 64), short(text, max)]));
@@ -206,22 +226,7 @@ export async function inspectPoint(page, x, y, read) {
         continue;
       }
       const [scrollX, scrollY] = await read(page.mainFrame().evaluate(() => [window.scrollX, window.scrollY]));
-      return {
-        scroll_x: finite(scrollX),
-        scroll_y: finite(scrollY),
-        tag: short(found.tag, 64),
-        role: short(found.role, 64),
-        name: short(found.name, 256),
-        text: short(found.text, 512),
-        selector: short(found.selector, 1024),
-        attributes: strings(found.attributes, 32, 256),
-        bounds: { x: finite(found.bounds?.x) + left, y: finite(found.bounds?.y) + top, width: finite(found.bounds?.width), height: finite(found.bounds?.height) },
-        html: short(found.html, 2048),
-        styles: strings(found.styles, 16, 128),
-        component: short(found.component, 512),
-        source: short(found.source, 512),
-        frame_url: depth ? short(frame.url(), 512) : '',
-      };
+      return description(found, scrollX, scrollY, left, top, depth ? frame.url() : '');
     } finally { void handle.dispose().catch(() => {}); }
   }
 }

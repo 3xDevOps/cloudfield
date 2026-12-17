@@ -40,6 +40,10 @@ func (s developmentService) AttachTerminal(ctx context.Context, run domain.Run, 
 		return s.runs.AuthorizeDevelopment(ctx, run.ID, p, func() error { return authorize(ctx) })
 	})
 }
+func (s developmentService) ServePreview(ctx context.Context, run domain.Run, p control.Principal, conn io.ReadWriteCloser, authorize func(context.Context) error) error {
+	return s.runs.ServePreview(ctx, run.ID, p, conn, authorize)
+}
+
 func (s developmentService) BrowserFrames(ctx context.Context, run domain.Run, p control.Principal, target protocol.DevBrowserPageTarget, authorize func(context.Context) error) (<-chan protocol.DevBrowserFrame, func(), error) {
 	if authorize == nil {
 		return nil, nil, control.ErrInvalid

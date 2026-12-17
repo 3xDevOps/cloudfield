@@ -959,6 +959,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       state: 'stopped',
     })),
     localSyncStatus: vi.fn(async () => ({ sessions: [] })),
+    localForwardWatch: vi.fn(async () => ({})),
+    localForwardSite: vi.fn<Api['localForwardSite']>(async (target, port) => ({ target, port, local_port: port, state: 'active' })),
     localForwardStart: vi.fn(async (target: string, port: number) => ({
       target,
       port,

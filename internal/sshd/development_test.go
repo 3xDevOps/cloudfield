@@ -426,6 +426,15 @@ func waitDevelopmentSignal(t *testing.T, done <-chan struct{}, timeout time.Dura
 
 func openDevelopmentSSHStream(t *testing.T, client *ssh.Client, subsystem string, header any) rawAttachConn {
 	t.Helper()
+	stream, ack := requestDevelopmentSSHStream(t, client, subsystem, header)
+	if !ack.OK {
+		t.Fatalf("development ack = %+v", ack)
+	}
+	return stream
+}
+
+func requestDevelopmentSSHStream(t *testing.T, client *ssh.Client, subsystem string, header any) (rawAttachConn, protocol.DevStreamResponse) {
+	t.Helper()
 	ch, requests, err := client.OpenChannel("session", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -457,10 +466,10 @@ func openDevelopmentSSHStream(t *testing.T, client *ssh.Client, subsystem string
 		t.Fatal(err)
 	}
 	var ack protocol.DevStreamResponse
-	if err := json.Unmarshal(line, &ack); err != nil || !ack.OK {
+	if err := json.Unmarshal(line, &ack); err != nil {
 		t.Fatalf("development ack = %+v, %v", ack, err)
 	}
-	return rawAttachConn{ch: ch, r: r, exit: exits}
+	return rawAttachConn{ch: ch, r: r, exit: exits}, ack
 }
 
 type developmentObservedSource struct {
