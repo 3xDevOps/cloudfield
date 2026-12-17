@@ -482,7 +482,7 @@ var outsidePaths = func() map[string][]string {
 			question.group.name question.id question.options[].id question.options[].pictures[].alt
 			question.options[].pictures[].artifact_id question.options[].pictures[].caption
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
-			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick
+			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick question.recommends
 			question.pictures_requested.at question.state
 			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title`

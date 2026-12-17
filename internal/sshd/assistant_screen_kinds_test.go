@@ -241,25 +241,69 @@ func TestUndeclaredScreenKindItemGetsUpdateRow(t *testing.T) {
 	requireUpdateRow(t, "assistant.item", readItem(t, e, itemWith(2, []string{protocol.DrawScreen(protocol.PresentRule)})), c.items[1], decisionUpdate)
 }
 
-// A client that declares a kind gets its screens unchanged on every path,
-// and with -assistant-screens off every client does.
+// A client that declares a kind gets its screens unchanged on every path.
 func TestDeclaredScreenKindUnchanged(t *testing.T) {
 	t.Parallel()
 	both := []string{protocol.DrawScreen(protocol.PresentRule), protocol.DrawScreen(protocol.PresentOrder)}
-	for name, tc := range map[string]struct {
-		screens bool
-		kinds   []string
-	}{"declared": {true, both}, "screens off": {false, nil}} {
+	c := ruleThenOrder()
+	e := screenEnv(t, c, true)
+	streamed := streamedItems(t, e, protocol.AssistantStreamRequest{Kinds: both}, 2)
+	requireScreen(t, "the replay", streamed[0], c.items[0])
+	requireScreen(t, "the live stream", streamed[1], c.items[1])
+	for i, raw := range historyItems(t, e, historyWith(both)) {
+		requireScreen(t, "assistant.history", raw, c.items[i])
+		requireScreen(t, "assistant.item", readItem(t, e, itemWith(int64(i+1), both)), c.items[i])
+	}
+}
+
+// With -assistant-screens off, a recommend, order or open screen stored
+// while it was on reaches every client, on every path, as an item of
+// unknown kind with none of its content, even one that declares the kind;
+// rule and memory screens reach it as before. With it on, a client that
+// declares them gets all five unchanged.
+func TestScreensOffSendsNoScreenOfItsKinds(t *testing.T) {
+	t.Parallel()
+	content := func(kind string) protocol.Screen {
+		sc := shownScreen(kind)
+		sc.QuestionIDs, sc.Lines, sc.Option, sc.Version = []string{"q-markerwords"}, []string{screenWords}, "markerwords-option", 2
+		sc.Label, sc.URL = screenWords, "https://example.com/markerwords"
+		sc.Target = &protocol.PresentTarget{Kind: protocol.TargetPR, Run: "run-markerwords"}
+		return sc
+	}
+	memory := shownScreen(protocol.ScreenMemoryKind)
+	memory.Rule, memory.RuleID = nil, ""
+	memory.Memory = &protocol.ScreenMemory{EntryID: "mem-1", Path: "notes.md", Version: 1}
+	c := screenConversation{items: []acphost.Item{
+		screenItem(1, shownScreen(protocol.PresentRule)), screenItem(2, memory),
+		screenItem(3, content(protocol.PresentRecommend)), screenItem(4, content(protocol.PresentOrder)), screenItem(5, content(protocol.PresentOpen)),
+	}, replay: 3}
+	all := []string{}
+	for _, k := range []string{protocol.PresentRule, protocol.ScreenMemoryKind, protocol.PresentRecommend, protocol.PresentOrder, protocol.PresentOpen} {
+		all = append(all, protocol.DrawScreen(k))
+	}
+	for name, screens := range map[string]bool{"off": false, "on": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			c := ruleThenOrder()
-			e := screenEnv(t, c, tc.screens)
-			streamed := streamedItems(t, e, protocol.AssistantStreamRequest{Kinds: tc.kinds}, 2)
-			requireScreen(t, "the replay", streamed[0], c.items[0])
-			requireScreen(t, "the live stream", streamed[1], c.items[1])
-			for i, raw := range historyItems(t, e, historyWith(tc.kinds)) {
-				requireScreen(t, "assistant.history", raw, c.items[i])
-				requireScreen(t, "assistant.item", readItem(t, e, itemWith(int64(i+1), tc.kinds)), c.items[i])
+			e := screenEnv(t, c, screens)
+			want := func(where string, raw []byte, i int) {
+				t.Helper()
+				if screens || i < 2 {
+					requireScreen(t, where, raw, c.items[i])
+					return
+				}
+				requireSkipped(t, where, raw, c.items[i])
+				for _, word := range []string{"q-markerwords", "example.com", "run-markerwords", "option"} {
+					if strings.Contains(string(raw), word) {
+						t.Fatalf("%s sends %q: %s", where, word, raw)
+					}
+				}
+			}
+			for i, raw := range streamedItems(t, e, protocol.AssistantStreamRequest{Kinds: all}, len(c.items)) {
+				want("the stream", raw, i)
+			}
+			for i, raw := range historyItems(t, e, historyWith(all)) {
+				want("assistant.history", raw, i)
+				want("assistant.item", readItem(t, e, itemWith(int64(i+1), all)), i)
 			}
 		})
 	}
