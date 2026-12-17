@@ -638,6 +638,71 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 	}
 }
 
+// A Codex agent the server starts in a terminal that booted a shell runs on
+// its app-server, whether or not the start's answer arrives, and also as a
+// server that restarts finds it; no message is then typed.
+func TestAStandardCodexStartedOverAShellIsManagedHoweverItsStartEnds(t *testing.T) {
+	t.Parallel()
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord, faults: []string{"lost"}}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	e.sched.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err == nil {
+		t.Fatal("Resume whose start lost its answer succeeded")
+	}
+	inject := func(s *Scheduler) {
+		t.Helper()
+		_, _ = s.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
+	}
+	inject(e.sched)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	sidecarErr := e.sched.writeSidecar(entry.sidecar())
+	e.sched.mu.Unlock()
+	if sidecarErr != nil {
+		t.Fatal(sidecarErr)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	pty := newFakePTY()
+	cfg.PTY = pty
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	waitFor(t, "the recovered session", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		return s2.runs[run.ID] != nil
+	})
+	inject(s2)
+	if typed := append(e.pty.injected(), pty.injected()...); len(typed) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", typed)
+	}
+}
+
 // Messages held while a Standard Codex agent was not running stay held,
 // and can be taken back, until the agent's restart connects to its
 // app-server, which then takes them in order; nothing is typed. The

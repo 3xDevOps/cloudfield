@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -1306,6 +1307,11 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if mode == "" {
 		mode = r.Mode
 	}
+	// Every Standard start of an agent the server steers, with a session
+	// directory, runs it on its app-server; a record written before the
+	// start, or by an older server, may not say so.
+	profile, _ := harness.Lookup(r.Harness)
+	steers := profile.Capabilities.Steer
 	// A mode switch writes the sidecar before the run row.
 	acp := r.ACP
 	if mode.Interactive() {
@@ -1406,7 +1412,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		answeredAt:          answeredAt,
 		launchMode:          mode,
 		acp:                 acp,
-		appServer:           sc.AppServer,
+		appServer:           sc.AppServer || mode == domain.LaunchTUI && sc.CoordDir != "" && steers,
 		serverTurn:          sc.ServerTurn,
 		idleWake:            sc.IdleWake,
 		harness:             r.Harness,

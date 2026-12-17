@@ -467,6 +467,11 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 			}
 			s.publishTimeline(ctx, run.WorkspaceID, run.ID, actor, events.TimelineNote, note)
 		}
+		// As writeTerminal, before the swap, whose answer can be lost: an
+		// agent the server steers runs on its app-server.
+		s.mu.Lock()
+		entry.appServer = profile.Capabilities.Steer
+		s.mu.Unlock()
 		s.agentStarted(entry)
 		err = s.swapChild(ctx, cid, nonce, tuiSettle)
 	}
@@ -484,8 +489,7 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		return err
 	}
 	s.mu.Lock()
-	// As writeTerminal: an agent the server steers runs on its app-server.
-	entry.reporter, entry.idleWake, entry.appServer = reporter, idleWake, profile.Capabilities.Steer
+	entry.reporter, entry.idleWake = reporter, idleWake
 	if b := entry.sideBoundary; !anew && b != nil && b.Previous == session {
 		// Resume explicitly reopened the retained conversation.
 		entry.sideBoundary = &standardSideBoundary{Since: b.Since}
