@@ -73,7 +73,7 @@ function Conflicts({ log, head }: { log: RunGitLogResult; head: HeadRow }) {
         {head.state}
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 max-w-[90vw] p-2 text-ui-sm">
-        <p className="break-all font-medium">{log.branch || 'HEAD'} @ {log.head.slice(0, 7)} vs {log.base_ref} @ {log.base.slice(0, 7)}</p>
+        <p className="mb-1 font-code text-balance wrap-anywhere">{log.branch || 'HEAD'} @ {log.head.slice(0, 7)} vs {log.base_ref} @ {log.base.slice(0, 7)}</p>
         <p className="mb-2 text-muted">Git found conflicts between these commits as last fetched. Uncommitted edits aren’t included.</p>
         <ul className="grid gap-0.5">
           {(log.conflicts ?? []).map((conflict) => <li key={conflict.path} className="font-code break-all text-text">{conflict.path}</li>)}
