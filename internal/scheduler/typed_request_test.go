@@ -3,6 +3,7 @@ package scheduler
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -84,32 +85,130 @@ func TestNoMessageIsTypedWhileTheAgentReportsARequestInItsTerminal(t *testing.T)
 	})
 }
 
-// Codex reports a turn waiting on an approval or on the user's input only as
-// its reason. Its messages go through its app-server; without one they are
-// typed, and the reason holds them back as a reported request does.
-func TestNoMessageIsTypedWhileCodexWaitsForAnAnswerInItsTerminal(t *testing.T) {
-	t.Parallel()
-	e, rt, _ := newCodexEnv(t)
+// codexAsking launches a Standard Codex session whose app-server reports its
+// thread with flags, waits for the session to say so, and returns the run
+// and its first bridge.
+func codexAsking(t *testing.T, e *testEnv, rt *codexRuntime, flags ...string) (domain.RunID, *acpExec) {
+	t.Helper()
+	launched, _ := e.launchOn(t, "codex")
+	run := launched.ID
+	srv, bridge := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "active", flags...)
+	want := appServerAskingReason
+	if len(flags) == 0 {
+		want = ""
+	}
+	waitFor(t, "the reported status", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		r := e.sched.runs[run].agentReport
+		return r.Reason == want && (want != "" || r.State == agentstatus.Working)
+	})
+	return run, bridge
+}
+
+// dropBridge ends run's app-server connection for good: its bridge cannot
+// start again, and the session says so.
+func dropBridge(t *testing.T, e *testEnv, rt *codexRuntime, run domain.RunID, bridge *acpExec) {
+	t.Helper()
+	rt.mu.Lock()
 	rt.startErr = errors.New("no such container")
-	run, _ := e.launchOn(t, "codex")
-	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
-	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: appServerAskingReason}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); !errors.Is(err, errWaitsInTerminal) {
-		t.Fatalf("a message while Codex waits for an answer = %v, want it refused", err)
-	}
-	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
-		t.Fatalf("a message once Codex was answered: %v", err)
-	}
+	rt.mu.Unlock()
+	_ = bridge.agentOut.Close()
+	waitFor(t, "the lost connection", func() bool {
+		r, err := e.db.GetRun(t.Context(), run)
+		return err == nil && strings.HasPrefix(r.Reason, appServerFailedReason)
+	})
+}
+
+func (e *testEnv) typedCount() int {
 	e.pty.mu.Lock()
 	defer e.pty.mu.Unlock()
-	if len(e.pty.injects) != 1 || e.pty.injects[0].message != "hello" {
-		t.Fatalf("terminal injects = %+v, want the message typed once Codex was answered", e.pty.injects)
+	return len(e.pty.injects)
+}
+
+// Codex's message is typed when its app-server is not connected. A turn
+// Codex reported waiting on an approval or the user's input holds it back
+// until Codex reports another status, also after the connection is lost.
+func TestNoMessageIsTypedWhileCodexWaitsForAnAnswerInItsTerminal(t *testing.T) {
+	t.Parallel()
+	for _, flag := range []string{"waitingOnApproval", "waitingOnUserInput"} {
+		t.Run(flag, func(t *testing.T) {
+			t.Parallel()
+			e, rt, _ := newCodexEnv(t)
+			run, bridge := codexAsking(t, e, rt, flag)
+			dropBridge(t, e, rt, run, bridge)
+			if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); !errors.Is(err, errWaitsInTerminal) {
+				t.Fatalf("a message while Codex waits for an answer = %v, want it refused", err)
+			}
+			if n := e.typedCount(); n != 0 {
+				t.Fatalf("typed %d messages into Codex's open request", n)
+			}
+		})
 	}
+	t.Run("answered", func(t *testing.T) {
+		t.Parallel()
+		e, rt, _ := newCodexEnv(t)
+		run, bridge := codexAsking(t, e, rt, "waitingOnApproval")
+		srv, _ := rt.bridge(t, 1)
+		srv.SetStatus("thread-1", "active")
+		waitFor(t, "the answered turn", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			return e.sched.runs[run].agentReport.State == agentstatus.Working
+		})
+		dropBridge(t, e, rt, run, bridge)
+		if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
+			t.Fatalf("a message once Codex was answered: %v", err)
+		}
+		if n := e.typedCount(); n != 1 {
+			t.Fatalf("typed %d messages, want the one once Codex was answered", n)
+		}
+	})
+}
+
+// Releasing the sandbox, or the agent exiting, ends the terminal Codex asked
+// in: a message to the terminal that follows is not held back by it.
+func TestCodexsOpenRequestEndsWithItsTerminal(t *testing.T) {
+	t.Parallel()
+	asks := func(e *testEnv, run domain.RunID) bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.runs[run].asksInTerminal()
+	}
+	t.Run("released", func(t *testing.T) {
+		t.Parallel()
+		e, rt, _ := newCodexEnv(t, func(cfg *Config) { cfg.RunReleaseAfter = time.Hour })
+		run, _ := codexAsking(t, e, rt, "waitingOnUserInput")
+		e.unused(run)
+		e.releasePasses(t, run)
+		e.waitReleased(t, run)
+		if asks(e, run) {
+			t.Fatal("the released session still counts Codex's request as open")
+		}
+	})
+	t.Run("the agent exited", func(t *testing.T) {
+		t.Parallel()
+		e, rt, _ := newCodexEnv(t)
+		run, _ := codexAsking(t, e, rt, "waitingOnApproval")
+		e.rt.mu.Lock()
+		e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+			if len(argv) == 5 && argv[3] == "aether-state" {
+				return 0, "exited 1\n", nil
+			}
+			return 0, "", nil
+		}
+		e.rt.mu.Unlock()
+		if err := e.sched.TerminalChanged(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the agent not running", func() bool { return e.sched.Sleep(run).ConversationError != "" })
+		if asks(e, run) {
+			t.Fatal("a terminal whose agent exited still counts Codex's request as open")
+		}
+	})
 }
 
 // A question the agent reported as its outcome is answered by the next

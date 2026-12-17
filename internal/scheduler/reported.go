@@ -529,7 +529,7 @@ func (e *supervised) atPrompt() bool {
 // request its status reporter opened, or a Codex turn waiting on an approval
 // or on the user's input. The caller must hold s.mu.
 func (e *supervised) asksInTerminal() bool {
-	return len(e.pendingInputs) != 0 || e.agentReport.State == agentstatus.Idle && e.agentReport.Reason == appServerAskingReason
+	return len(e.pendingInputs) != 0 || e.codexAsks
 }
 
 // asks reports whether the run's outcome is a question for its user. The

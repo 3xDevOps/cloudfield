@@ -221,8 +221,7 @@ attach them.
   `cfd message` and the Slack bot give the reason, `agent prompt was
   not sent: the agent is waiting for an answer in its terminal; answer it
   there, then send the message again`. The server checks this again right
-  before it types, so a request the agent opens after you sent is covered
-  too. A message refused as you send it stays
+  before it types the message. A message refused as you send it stays
   in the composer as your draft. One that waited for the controller or for
   the agent to run is refused when it would be typed, and its text stays only
   in its row. A Standard Codex message typed while its app-server is not

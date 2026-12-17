@@ -1106,7 +1106,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	// agent's failure.
 	entry.exitObserved, entry.exitCode, entry.failReason, entry.usageLimit = false, 0, "", ""
 	entry.inputPublishPending = entry.inputPublishPending || len(entry.pendingInputs) != 0
-	entry.pendingInputs = nil
+	entry.pendingInputs, entry.codexAsks = nil, false
 	dropSudoLocked(entry, "the session moved to another account's sandbox, so this command's request was withdrawn")
 	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
 		slog.Warn("scheduler: persist the removed container", "run", run.ID, "error", werr)

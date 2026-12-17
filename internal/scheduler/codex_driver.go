@@ -395,6 +395,7 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 			thread, status, client := r.pending[0].thread, r.pending[0].status, r.client
 			r.pending = r.pending[1:]
 			d.mu.Unlock()
+			d.asks(entry, r, status == codexapp.Asking)
 			report := agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle, SessionID: thread}
 			switch status {
 			case codexapp.Working:
@@ -454,16 +455,33 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 	}()
 }
 
-// report follows conflict policy, as lifecycle reporting does, and only
-// while r is the run's connection.
-func (d *appServerDriver) report(entry *supervised, r *appServerRun, report agentstatus.Report) {
+// asks records whether the thread status r's connection reported waits in
+// the terminal for an answer, under the same conditions as report.
+func (d *appServerDriver) asks(entry *supervised, r *appServerRun, on bool) {
+	if !d.reports(entry, r) {
+		return
+	}
+	d.s.mu.Lock()
+	entry.codexAsks = on
+	d.s.mu.Unlock()
+}
+
+// reports says whether r's statuses count: r is the run's connection and
+// the run follows conflict policy, as lifecycle reporting does.
+func (d *appServerDriver) reports(entry *supervised, r *appServerRun) bool {
 	d.s.mu.Lock()
 	reporter := entry.reporter
 	d.s.mu.Unlock()
 	d.mu.Lock()
 	stale := d.closed || r.stopping
 	d.mu.Unlock()
-	if stale || reporter != harness.ReporterFull {
+	return !stale && reporter == harness.ReporterFull
+}
+
+// report follows conflict policy, as lifecycle reporting does, and only
+// while r is the run's connection.
+func (d *appServerDriver) report(entry *supervised, r *appServerRun, report agentstatus.Report) {
+	if !d.reports(entry, r) {
 		return
 	}
 	if err := d.s.ReportAgentState(r.ctx, entry.runID, report); err != nil {
