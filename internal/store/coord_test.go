@@ -773,6 +773,67 @@ func TestMailAboutACarriedSessionGoesWithIt(t *testing.T) {
 	}
 }
 
+// TestMailAboutACarriedSessionGoesAfterItsMarkDoes: a session that wrote
+// as a carried session keeps its writer, so the mail about it goes when it
+// is deleted after its tree was taken over, carrying was turned off or its
+// member was merged into another.
+func TestMailAboutACarriedSessionGoesAfterItsMarkDoes(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	for name, after := range map[string]func(t *testing.T, db *DB, m domain.MemberID, root domain.RunID){
+		"taken over": func(t *testing.T, db *DB, m domain.MemberID, root domain.RunID) {
+			if _, err := db.SetCarriedTree(context.Background(), CarryWrite{Member: m, Run: root, To: CarriedTakenOver, Source: CarrySourcePerson,
+				Device: "dev-1", Version: 1, At: now}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"carrying off": func(_ *testing.T, db *DB, _ domain.MemberID, _ domain.RunID) { db.SetCarryLaunch(nil) },
+		"member merged": func(t *testing.T, db *DB, m domain.MemberID, _ domain.RunID) {
+			ctx := context.Background()
+			keep := mustCreateMember(t, db)
+			if err := db.CreateMergeCode(ctx, keep.ID, "code", now, now.Add(10*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := db.PlanMerge(ctx, "code", m, "account", now)
+			if err != nil {
+				t.Fatalf("PlanMerge: %v", err)
+			}
+			pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: m, Keep: keep.ID, Digest: plan.Digest, Policy: "account",
+				Now: now, Expires: now.Add(time.Minute)})
+			if err != nil {
+				t.Fatalf("ProposeMerge: %v", err)
+			}
+			if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: keep.ID, Digest: plan.Digest, Policy: "account",
+				Now: now, ConfirmedByKind: "ssh", ConfirmedBy: "test"}); err != nil {
+				t.Fatalf("AcceptMerge: %v", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := openTestDB(t)
+			ctx := context.Background()
+			w, m, _ := levelGrantMember(t, db)
+			reader := mustCreateRun(t, db, w.ID, m.ID, domain.RunCompleted)
+			db.SetCarryLaunch(db.LaunchRule(time.Now))
+			root := mustCreateRun(t, db, w.ID, m.ID, domain.RunCompleted)
+			mustMarked(t, db, root.ID, true, "the root")
+			if err := db.AppendRunMessage(ctx, &RunMessage{WorkspaceID: w.ID, FromRun: reader.ID, ToRun: reader.ID, SourceRun: root.ID,
+				Body: "a notice about the session", IdempotencyKey: "relay:1"}, 10); err != nil {
+				t.Fatalf("relay a notice: %v", err)
+			}
+			after(t, db, m.ID, root.ID)
+			if err := db.DeleteRun(ctx, root.ID); err != nil {
+				t.Fatalf("DeleteRun: %v", err)
+			}
+			var left int
+			if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_messages WHERE to_run = ?`, reader.ID).Scan(&left); err != nil || left != 0 {
+				t.Errorf("%d messages about the deleted session left, %v; want none", left, err)
+			}
+		})
+	}
+}
+
 // TestMailAboutAnOrdinarySessionStaysAsHistory: deleting an ordinary
 // session keeps the notices relayed about it, read or not, in the
 // receiver's inbox, about no session.
