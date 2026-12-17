@@ -975,6 +975,10 @@ reorders the agent's list, a directory new to the list takes the next unused
 number, and one the list drops is no longer mounted but stays on the disk.
 The disk lasts as long as the session: a resume and a
 move to another account find it again, and deleting the session removes it.
+A carried session's starts have a state disk of their own,
+`<data dir>/scheduler/vm-databases/<session id>.carried/disk.img`, which goes
+when the carried session's sandbox does; an ordinary start never mounts it,
+and a carried start never mounts the ordinary one.
 Before its VM is replaced, the guest writes out what it holds; a guest that
 does not answer within 5 seconds loses its last database writes. When the disk
 fills, the agent fails with SQLite's `database or disk is full`.
