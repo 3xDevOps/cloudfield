@@ -841,9 +841,11 @@ func TestSupersededReportStartsNoTurn(t *testing.T) {
 func TestOnlyAStatusChangeMovesAReportPast(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		status domain.RunStatus
-		reason string
-		keep   []func(f *wakeFixture, run domain.RunID) error
+		status     domain.RunStatus
+		reason     string
+		keep       []func(f *wakeFixture, run domain.RunID) error
+		past       domain.RunStatus
+		pastReason string
 	}{
 		"finished": {domain.RunCompleted, "", []func(*wakeFixture, domain.RunID) error{
 			func(f *wakeFixture, run domain.RunID) error {
@@ -862,13 +864,19 @@ func TestOnlyAStatusChangeMovesAReportPast(t *testing.T) {
 				_, err := f.db.ClearRunFinishUnopened(f.ctx, run)
 				return err
 			},
-		}},
+		}, domain.RunRunning, ""},
 		"blocked": {domain.RunNeedsAttention, "blocked: the tests need a database", []func(*wakeFixture, domain.RunID) error{
 			func(f *wakeFixture, run domain.RunID) error {
 				_, err := f.db.UpdateRunStatus(f.ctx, run, domain.RunNeedsAttention, "blocked: the tests need a database", domain.ActivityWaiting, nil, nil)
 				return err
 			},
-		}},
+		}, domain.RunRunning, ""},
+		"blocked, then a new reason": {domain.RunNeedsAttention, "blocked: the tests need a database", []func(*wakeFixture, domain.RunID) error{
+			func(f *wakeFixture, run domain.RunID) error {
+				_, err := f.db.UpdateRunStatus(f.ctx, run, domain.RunNeedsAttention, "blocked: the tests need a database", domain.ActivityWaiting, nil, nil)
+				return err
+			},
+		}, domain.RunNeedsAttention, "needs-input: which database?"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -904,7 +912,7 @@ func TestOnlyAStatusChangeMovesAReportPast(t *testing.T) {
 					t.Fatalf("report after change %d = %s; want open", i, state)
 				}
 			}
-			if _, err = f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+			if _, err = f.db.UpdateRunStatus(f.ctx, f.run.ID, c.past, c.pastReason, "", nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err = f.db.SettleGoneRunNeeds(f.ctx, f.member.ID, f.run.ID, nil, later); err != nil {

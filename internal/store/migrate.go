@@ -4573,9 +4573,13 @@ UPDATE assistant_memory_versions SET reason = '', reason_by = ''
 	// its current reason while it needs attention (store/runs.go); a report
 	// recorded at a lower sequence number is moved past. 0 until the run's
 	// next status change, on rows from before it too, which moves no report
-	// past.
+	// past. A report not yet settled whose session changed status after it
+	// was recorded is settled here as a reading of the session settles it.
 	`
 ALTER TABLE runs ADD COLUMN status_changed_seq INTEGER NOT NULL DEFAULT 0;
+UPDATE member_events AS e SET state = 'handled', handled_at = unixepoch() * 1000000000, batch_id = NULL
+	WHERE state IN ('open', 'inbox', 'woken', 'over_budget') AND substr(need_key, 1, 7) = 'report:'
+	AND EXISTS (SELECT 1 FROM visible_runs sr WHERE sr.id = e.run_id AND sr.status_changed_at > e.created_at);
 `,
 }
 
