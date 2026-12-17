@@ -199,6 +199,15 @@ func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
 		t.Errorf("the owner reads the ask %+v, want its group name, caption and alt text", owner)
 	}
 	di := carryOutsiders(t, c, run.ID)["a member who controls the session"]
+	c.srv.cfg.AssistantScreens = true
+	if err := c.db.AddPresentRequest(t.Context(), &store.PresentRequest{MemberID: di, WorkspaceID: string(c.ws.ID), Kind: "recommend",
+		Key: "r1", Subject: "{}", Body: fmt.Sprintf(`{"question":%q,"version":2,"option":"go"}`, id), State: "shown", Origin: "conversation", ContextLevel: "own", QuestionID: id,
+		CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("record Di's recommend: %v", err)
+	}
+	if q := find(attentionResult(t, c.testEnv, di)); q == nil || q.Recommends != "go" {
+		t.Fatalf("Di reads the ask %+v, want their Assistant's recommended option", q)
+	}
 	raw, perr := c.srv.AssistantLocal(di).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
 	if perr != nil {
 		t.Fatalf("attention.list: %v", perr)
@@ -211,8 +220,8 @@ func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
-	if q := find(list); q == nil || q.Text != line || q.Options != nil || q.Pick != "" || q.Reason != "" || q.Default != "" || q.Group != nil {
-		t.Errorf("the Assistant reads the ask %+v, want the line and none of its options, pick, default or group", q)
+	if q := find(list); q == nil || q.Text != line || q.Options != nil || q.Pick != "" || q.Reason != "" || q.Default != "" || q.Group != nil || q.Recommends != "" {
+		t.Errorf("the Assistant reads the ask %+v, want the line and none of its options, pick, default, group or recommended option", q)
 	}
 }
 

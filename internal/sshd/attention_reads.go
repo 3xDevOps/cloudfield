@@ -93,5 +93,5 @@ func (s *Server) sudoRequest(run domain.RunID, request string) bool {
 // group.
 func hideQuestion(q *protocol.AttentionQuestion, line string) {
 	q.Text = line
-	q.Options, q.Pick, q.Reason, q.Default, q.Group = nil, "", "", "", nil
+	q.Options, q.Pick, q.Reason, q.Default, q.Group, q.Recommends = nil, "", "", "", nil, ""
 }

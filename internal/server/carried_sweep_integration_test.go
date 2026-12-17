@@ -705,7 +705,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
-	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantCarryAnswers, c.AssistantMemory = true, true }}
+	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantCarryAnswers, c.AssistantMemory, c.AssistantScreens = true, true, true }}
 	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})
 	defer close(release)
@@ -928,6 +928,12 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatalf("the root's report filed questions %v, want two", asked.QuestionIDs)
 	}
 	askedID, defaultedID := asked.QuestionIDs[0], asked.QuestionIDs[1]
+	// The controller's Assistant recommended the agent's option on it.
+	if err := srv.srv.db.AddPresentRequest(ctx, &store.PresentRequest{MemberID: di.ID, WorkspaceID: string(e.ws.ID), Kind: "recommend",
+		Key: "sweep-recommend", Subject: "{}", Body: fmt.Sprintf(`{"question":%q,"version":1,"option":"quokkago"}`, askedID),
+		State: "shown", Origin: "conversation", ContextLevel: "own", QuestionID: askedID, CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("record the controller's recommend: %v", err)
+	}
 	for _, to := range []string{cySession.ID, other.ID} {
 		call(rootSocket, protocol.MethodCoordSend, protocol.CoordSendParams{ToRunID: to, Body: mail, IdempotencyKey: "sweep-mail-" + to}, &protocol.CoordSendResult{})
 	}
