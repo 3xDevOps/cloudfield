@@ -53,6 +53,7 @@ const ClassPlain = "plain"
 
 const (
 	noteOutside = "Asked because this conversation has read text from outside your team."
+	noteFailed  = "Asked because an earlier action failed and its error message came from outside your team."
 	noteTeam    = "Asked because this conversation has read a teammate's words."
 	noteSeveral = "Asked because this conversation has read more than one of your sessions, and these words would go to another."
 	noteOneTree = "Asked because this conversation would send words from one session to another."
@@ -89,7 +90,10 @@ func Decide(s State, class string, ownCarried bool, texts []AudienceOf, named fu
 		return None, ""
 	case Team, Outside:
 		note := noteTeam
-		if s.Level == Outside {
+		switch {
+		case s.Level == Outside && s.Cause == CauseError:
+			note = noteFailed
+		case s.Level == Outside:
 			note = noteOutside
 		}
 		if len(texts) == 0 && class == ClassPlain && ownCarried {

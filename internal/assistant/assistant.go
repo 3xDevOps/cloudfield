@@ -286,6 +286,9 @@ type member struct {
 	// both under op.
 	modelChoice string
 	modelNoted  string
+	// floor is the highest seq known stored as the member's seq floor.
+	floorMu sync.Mutex
+	floor   int64
 
 	wmu      sync.Mutex
 	watchers map[chan struct{}]struct{}
@@ -678,7 +681,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 // toolServer is the member's tool socket server, which also runs the calls
 // of cards approved after their call stopped waiting.
 func (s *Service) toolServer(m *member) *tools.Server {
-	srv := &tools.Server{Caller: grantGate{Caller: auditedOwnWrites{Caller: s.memoryCaller(m, s.presentCaller(m, auditedPreferences{Caller: s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}), s: s, m: m})), s: s, m: m}, s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
+	srv := &tools.Server{Caller: grantGate{Caller: auditedOwnWrites{Caller: s.memoryCaller(m, s.presentCaller(m, auditedPreferences{Caller: s.preferenceCaller(m, actionCaller{Caller: tools.Served(s.cfg.Caller(m.id)), s: s, m: m}), s: s, m: m})), s: s, m: m}, s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
 		Access:    s.cfg.Access,
@@ -1029,43 +1032,66 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	defer stopAfter()
 	m.reset.Lock()
 	defer m.reset.Unlock()
+	// What fails over a log that cannot be read goes to the server log
+	// alone: its errors name the log's path and what it holds. A failure
+	// before the log is read reads it to tell.
+	var unreadable error
+	hide := func(failed error) error {
+		if failed == nil || unreadable == nil {
+			return failed
+		}
+		slog.Warn("assistant: New conversation over an unreadable item log", "member", m.id, "error", failed)
+		return errUnreadableReset
+	}
+	early := func(failed error) error {
+		_, unreadable, _ = s.seqFloor(m.id, 0)
+		return hide(failed)
+	}
 	if err := s.dropQueue(ctx, m); err != nil {
-		return err
+		return early(err)
 	}
 	if err := s.stop(ctx, m); err != nil {
-		return err
+		return early(err)
 	}
 	row, err := s.stored(ctx, m.id)
 	if err != nil {
-		return err
+		return early(err)
 	}
-	floor, err := s.seqFloor(m.id, row.LastSeq)
-	if err != nil && !s.cfg.Sandbox && !s.cfg.Wake {
-		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items continue the stored seqs",
-			"member", m.id, "error", err)
-		floor, err = row.LastSeq, nil
+	var floor int64
+	floor, unreadable, err = s.seqFloor(m.id, row.LastSeq)
+	if unreadable != nil {
+		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items start above every seq it can hold",
+			"member", m.id, "error", unreadable)
 	}
 	if err != nil {
-		return err
+		return hide(err)
 	}
 	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
-		return fmt.Errorf("assistant: %w", err)
+		return hide(fmt.Errorf("assistant: %w", err))
 	}
 	// The ended log keeps a second name until the generation changes, so a
 	// failure, or a start after a stop, puts it back.
 	kept, err := s.keepLog(m.id, row.Generation)
 	if err != nil {
-		return err
+		return hide(err)
 	}
 	lines, err := s.replaceConversation(ctx, m, row)
 	if err != nil {
-		return errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines))
+		return hide(errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)))
 	}
 	s.retireConversation(m)
-	if err = removeKept(kept); err != nil {
-		slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
+	if unreadable == nil {
+		if err = removeKept(kept); err != nil {
+			slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
+		}
+		return s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)
 	}
-	return s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)
+	// The new generation is committed, so the reset has finished: what
+	// fails from here is the server's to log, not the person's to retry.
+	if err = errors.Join(s.discardedLocked(context.WithoutCancel(ctx), m, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)); err != nil {
+		slog.Warn("assistant: finish New conversation over an unreadable item log", "member", m.id, "error", err)
+	}
+	return nil
 }
 
 // replaceConversation removes the ended conversation's item log, then
@@ -1162,10 +1188,18 @@ func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.Assis
 	if err != nil {
 		return protocol.AssistantStatus{}, err
 	}
+	// The new conversation is committed: what fails from here is the
+	// server's to log, not the person's to retry.
 	if err = s.cfg.Host.MeasureAssistantDisk(id); err != nil {
-		return protocol.AssistantStatus{}, fmt.Errorf("assistant: the new conversation started, but its files were not measured: %w", err)
+		slog.Warn("assistant: measure the Assistant's files after New conversation; the next start measures them", "member", id, "error", err)
 	}
-	return s.Status(ctx, id)
+	status, err := s.Status(ctx, id)
+	if err != nil {
+		// Not wrapped: a client reads the first protocol error in the chain,
+		// which would drop that the conversation started.
+		return protocol.AssistantStatus{}, fmt.Errorf("assistant: the new conversation started, but reading the Assistant's status failed: %s", err.Error())
+	}
+	return status, nil
 }
 
 type attempt struct {
