@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -114,7 +115,13 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 	if entry == nil {
 		return "", fmt.Errorf("%w: the session has no live sandbox", ptyhost.ErrNoSession)
 	}
-	if d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return d.s.agentNotRunning(run.ID) }) {
+	// One held before a restart is held again until the wait that began at
+	// the agent's start ends.
+	again := collab.Redelivered(ctx) && d.s.codexWaits(run.ID)
+	if d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return again || d.s.agentNotRunning(run.ID) }) {
+		if again {
+			d.s.unpark(run.ID)
+		}
 		return acphost.OutcomeQueued, nil
 	}
 	wait, cancel := context.WithTimeout(ctx, acpSteerTimeout)

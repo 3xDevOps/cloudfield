@@ -138,14 +138,19 @@ func (s *Scheduler) Awaiting(run domain.RunID, message string) string {
 	}
 	// Held messages wait for a started Codex agent's connection, which
 	// starts no hold of its own.
-	s.mu.Lock()
-	entry := s.runs[run]
-	codex := entry != nil && entry.conversationErr == "" && entry.appServer && time.Now().Before(entry.agentStartedAt.Add(heldCodexWait))
-	s.mu.Unlock()
-	if codex {
+	if s.codexWaits(run) {
 		return store.CauseSandbox
 	}
 	return s.awaits(run)
+}
+
+// codexWaits reports whether run's Codex agent runs within the wait for its
+// connection that began at its start.
+func (s *Scheduler) codexWaits(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && entry.conversationErr == "" && entry.appServer && time.Now().Before(entry.agentStartedAt.Add(heldCodexWait))
 }
 
 // TakeBackHeld takes room message message out of what is held for run, for
@@ -244,10 +249,22 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		// The message stays held, and can be taken back, while Codex's
 		// connection comes up.
 		if codex && !waited {
+			var held []string
+			for _, q := range p.prompts {
+				held = append(held, q.prompt.MessageID)
+			}
 			s.parkedMu.Unlock()
+			s.changedHold(run, held...)
 			s.appServer.awaitConversation(entry, deadline, func() bool { return s.shut(run) })
 			waited = true
 			continue
+		}
+		// A stopping server leaves them held: the next one holds them again
+		// from their rows.
+		if codex && s.superCtx.Err() != nil {
+			p.draining = false
+			s.parkedMu.Unlock()
+			return
 		}
 		p.prompts = p.prompts[1:]
 		s.startTransfer(run)

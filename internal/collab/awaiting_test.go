@@ -195,6 +195,36 @@ func TestAHeldMessageKeepsItsCauseAndSurvivesARestart(t *testing.T) {
 	}
 }
 
+// A held message the next server process hands to the session again still
+// says why it waits while the session has it.
+func TestAHeldMessageKeepsItsCauseWhileHandedOverAgain(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.service(t)
+	f.send(t, svc, "run the tests again")
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.session.mu.Lock()
+	f.session.held = map[string]func(error){}
+	f.session.mu.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	handed := make(chan string, 1)
+	f.serviceWith(t, func(cfg *Config) {
+		cfg.Inject = func(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
+			handed <- f.row(t, prompt.MessageID).Cause
+			return f.session.inject(ctx, run, actor, prompt, steer, delivered)
+		}
+	})
+	select {
+	case cause := <-handed:
+		if cause != store.CauseSandbox {
+			t.Fatalf("while handed over again the message waits for %q, want the sandbox", cause)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the message was not handed over again")
+	}
+}
+
 // Only its author takes a held message back, and only while the session
 // still holds it.
 func TestAHeldMessageIsTakenBackByItsAuthorOnly(t *testing.T) {

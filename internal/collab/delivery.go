@@ -118,8 +118,9 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 		// production canonical injection receives the freshly authorized actor.
 		actor, run = freshActor, freshRun
 		// The agent takes a message only while it waits, so it is recorded
-		// waiting before any holder of the session has it.
-		waits, err := s.cfg.Store.MarkRoomMessageWaiting(ctx, msg.ID, s.now(), "")
+		// waiting before any holder of the session has it. One held before a
+		// restart keeps why while it is held again.
+		waits, err := s.cfg.Store.MarkRoomMessageWaiting(ctx, msg.ID, s.now(), msg.Cause)
 		if err != nil {
 			return err
 		}

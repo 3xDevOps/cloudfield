@@ -725,9 +725,9 @@ type supervised struct {
 	// terminalReading is set while TerminalChanged's reader waits or reads,
 	// and terminalChanged by a call its current read may have missed.
 	terminalReading, terminalChanged bool
-	// agentStartedAt is when this server last started a Standard session's
-	// agent command, zero when it has not: the terminal takes no typed
-	// input until the settle time after it.
+	// agentStartedAt is when a server last started a Standard session's
+	// agent command, zero when none has: the terminal takes no typed input
+	// until the settle time after it.
 	agentStartedAt time.Time
 	// conversationLeft says a person chose to leave the conversation the
 	// session recorded, as the timeline says, until another opens.
