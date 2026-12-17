@@ -434,9 +434,21 @@ var (
 // reaches it with the same seq, epoch, turn and time and none of the
 // screen's content: as one update row where the request is first shown, and
 // as an item of unknown kind, which clients skip, where it only replaces an
-// earlier item, so each request makes at most one row.
+// earlier item, so each request makes at most one row. With it off, a
+// recommend, order or open screen stored while it was on reaches every
+// client as an item of unknown kind.
 func (s *Server) forClient(it acphost.Item, kinds []string) acphost.Item {
-	if !s.cfg.AssistantScreens || it.Screen == nil || slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
+	if it.Screen == nil {
+		return it
+	}
+	if !s.cfg.AssistantScreens {
+		switch it.Screen.Kind {
+		case protocol.PresentRecommend, protocol.PresentOrder, protocol.PresentOpen:
+			return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindUnknown}
+		}
+		return it
+	}
+	if slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
 		return it
 	}
 	if it.Screen.Replaces {
