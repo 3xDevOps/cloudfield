@@ -339,15 +339,16 @@ describe('a session in two tiles', () => {
   }
 
   it('keeps checkout details expanded across a focus change without duplicating controls', () => {
+    useStore.setState({ info: { ...serverInfo, features: ['workspace-access', 'sandbox', 'discard'] } })
     act(() => state().patchRun('run_1', { status: 'merged', sandbox: { state: 'none' }, publish_refusals: [{ branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'local work' }] }))
     chatAndChanges()
-    const checkout = () => screen.getByRole('button', { name: /^Checkout kept/ })
-    fireEvent.click(checkout())
+    const checkout = tile(1).getByRole('button', { name: /^Checkout kept/ })
+    fireEvent.click(checkout)
     expect(tile(1).getByRole('button', { name: 'Copy error' })).toBeDefined()
     fireEvent.pointerDown(tiles()[1])
-    expect(tile(2).getByRole('button', { name: /^Checkout kept/ })).toBe(checkout())
+    expect(tile(2).getByRole('button', { name: 'Resume' })).toBe(screen.getByRole('button', { name: 'Resume' }))
     fireEvent.pointerDown(tiles()[0])
-    expect(checkout().getAttribute('aria-expanded')).toBe('true')
+    expect(tile(1).getByRole('button', { name: /^Checkout kept/ }).getAttribute('aria-expanded')).toBe('true')
   })
 
   it('marks a view shown in another tile with an arrow that says where, and jumps there', async () => {

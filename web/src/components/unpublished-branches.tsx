@@ -74,6 +74,7 @@ type Republish = { branch: string; pending: boolean; error?: string }
 type BranchProps = {
   run: RunRecord
   resume: ResumeAction | null
+  controls?: boolean
   primary?: boolean
   className?: string
 }
@@ -90,7 +91,7 @@ export function UnpublishedBranches(props: BranchProps) {
   return <Refusals {...props} refusals={refusals} />
 }
 
-function Refusals({ run, refusals, resume, primary, className = '' }: BranchProps & { refusals: PublishRefusal[] }) {
+function Refusals({ run, refusals, resume, controls = true, primary, className = '' }: BranchProps & { refusals: PublishRefusal[] }) {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const [republish, setRepublish] = useState<Republish | null>(null)
@@ -110,8 +111,9 @@ function Refusals({ run, refusals, resume, primary, className = '' }: BranchProp
       if (s.identityKey === identity) s.patchRun(run.id, { publish_refusals: rows.length ? rows : undefined })
     }, (err: unknown) => setRepublish({ branch, pending: false, error: message(err) }))
   }
+  // Reserve the same space across tile focus changes. Every visible disclosure stays clickable.
   const keptActions = kept && (resume || mayDiscard) && (
-    <>
+    <div className={controls ? 'contents' : 'invisible contents'} aria-hidden={!controls || undefined} inert={!controls}>
       {resume && (
         <Button type="button" size="sm" variant={primary ? 'primary' : 'secondary'} disabled={resume.disabled} hint="Starts a new sandbox with the session's checkout" onClick={resume.act}>
           {resume.label}
@@ -123,7 +125,7 @@ function Refusals({ run, refusals, resume, primary, className = '' }: BranchProp
           Discard…
         </Button>
       )}
-    </>
+    </div>
   )
   return (
     <div ref={scroller} data-more={more || undefined} className={`max-h-[50dvh] min-w-0 shrink-0 space-y-2 overflow-y-auto data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] ${className}`}>

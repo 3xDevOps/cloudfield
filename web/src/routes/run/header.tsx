@@ -494,11 +494,9 @@ export function RunHeader({
   const { primary, beside, resume, plain } = useHeaderActions(run, shown, agent, nav)
   const kept = keptCheckout(run)
   const focused = useContext(FrameFocusContext)
-  const unpublished = run.publish_refusals?.length ? (
-    <div className="contents" aria-hidden={!controls || undefined} inert={!controls}>
-      <UnpublishedBranches run={run} resume={resume} primary={Boolean(kept && !plain && focused)} className="border-b border-seam px-4 py-2" />
-    </div>
-  ) : null
+  const unpublished = (
+    <UnpublishedBranches run={run} resume={resume} controls={controls} primary={Boolean(kept && !plain && focused)} className="border-b border-seam px-4 py-2" />
+  )
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const editor = useOpenInEditor(run)
