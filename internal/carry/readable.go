@@ -462,10 +462,45 @@ func (v *Reads) RequestID(run domain.RunID, id string) string {
 	return v.hiddenID(run, "request", id)
 }
 
+// OptionID is the id a reader of run's line reads in place of id, the id
+// of an option of a request run's agent raised, as RequestID is.
+func (v *Reads) OptionID(run domain.RunID, id string) string {
+	return v.hiddenID(run, "option", id)
+}
+
 func (v *Reads) hiddenID(run domain.RunID, kind, id string) string {
 	mac := hmac.New(sha256.New, v.s.idKey[:])
 	mac.Write([]byte(string(run) + "\x00" + kind + "\x00" + id))
 	return kind + "-" + hex.EncodeToString(mac.Sum(nil)[:12])
+}
+
+// harnessTools are the tool names a reader of the line reads in an agent
+// event: Claude Code's own tools and the ACP tool kinds. Any other, such
+// as an MCP server's tool, is named by what the session configured.
+var harnessTools = map[string]bool{
+	"Bash": true, "BashOutput": true, "Edit": true, "ExitPlanMode": true, "Glob": true, "Grep": true, "KillShell": true,
+	"LS": true, "MultiEdit": true, "NotebookEdit": true, "NotebookRead": true, "Read": true, "SlashCommand": true,
+	"Task": true, "TodoWrite": true, "WebFetch": true, "WebSearch": true, "Write": true,
+	"read": true, "edit": true, "delete": true, "move": true, "search": true, "execute": true, "think": true,
+	"fetch": true, "switch_mode": true, "other": true,
+}
+
+// agentEvent is p, an agent event of run, as a reader of its line reads
+// it: the line in place of its detail, a server id in place of its tool
+// use id, which still pairs a call with its result, no harness session id,
+// and a tool named only when harnessTools holds it.
+func (v *Reads) agentEvent(run domain.RunID, p events.AgentEventPayload, line string) events.AgentEventPayload {
+	if p.Detail != "" {
+		p.Detail = line
+	}
+	if p.ToolUseID != "" {
+		p.ToolUseID = v.hiddenID(run, "tool", p.ToolUseID)
+	}
+	if !harnessTools[p.Tool] {
+		p.Tool = ""
+	}
+	p.HarnessSessionID = ""
+	return p
 }
 
 // agentNotes start the notes naming what a session's agent chose that a
@@ -546,12 +581,8 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 		p.PendingInputs = v.Inputs(ctx, ev.RunID, p.PendingInputs)
 		ev.Payload = p
 	case events.AgentEventPayload:
-		if p.Detail == "" {
-			return ev
-		}
 		if line := v.Line(ctx, ev.RunID); line != "" {
-			p.Detail = line
-			ev.Payload = p
+			ev.Payload = v.agentEvent(ev.RunID, p, line)
 		}
 	case events.AssistantNoticePayload:
 		source := cmp.Or(p.SourceRunID, p.RunID)
@@ -561,6 +592,9 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 		}
 	case events.RunUsageLimitPayload:
 		p.Message, _ = v.Text(ctx, ev.RunID, p.Message)
+		if v.Line(ctx, ev.RunID) != "" {
+			p.SessionID = ""
+		}
 		ev.Payload = p
 	case events.GitBranchPayload:
 		p.Branch = v.sessionBranch(ctx, ev.RunID, p.Branch)

@@ -87,6 +87,56 @@ func TestAnOutsideAgentReadsACarriedSessionsGitEventsAsItsBranch(t *testing.T) {
 	}
 }
 
+// TestAnOutsideAgentReadsACarriedSessionsAgentEventsWithNoIdItChose: an
+// agent outside a carried session's tree reads its agent events with the
+// line as their detail, a server id for their tool use id, the same for a
+// call and its result, no harness session id and only a harness's own tool
+// name, and its usage-limit event with no session id. People and the
+// owner's own agents read them as written.
+func TestAnOutsideAgentReadsACarriedSessionsAgentEventsWithNoIdItChose(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root := f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	written := []events.AgentEventPayload{
+		{Kind: events.AgentToolCall, Tool: "mcp__ibex__lookup", ToolUseID: "ibex-call", Detail: "ibex detail"},
+		{Kind: events.AgentToolResult, ToolUseID: "ibex-call"},
+		{Kind: events.AgentToolCall, Tool: "Bash", ToolUseID: "ibex-other", Detail: "ibex ls"},
+		{Kind: events.AgentToolCall, Tool: "execute", Verb: "Running", Detail: "ibex run"},
+		{Kind: events.AgentSession, HarnessSessionID: "ibex-session"},
+	}
+	for _, c := range []struct {
+		who    string
+		reads  *carry.Reads
+		hidden bool
+	}{
+		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), true},
+		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), false},
+		{"another member", f.svc.Reads(carry.Person(f.other.ID)), false},
+	} {
+		var got []events.AgentEventPayload
+		for _, p := range written {
+			got = append(got, c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: p}).Payload.(events.AgentEventPayload))
+		}
+		limit := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunUsageLimitPayload{Message: "ibex limit", SessionID: "ibex-session"}}).
+			Payload.(events.RunUsageLimitPayload)
+		if !c.hidden {
+			if fmt.Sprint(got) != fmt.Sprint(written) || limit.SessionID != "ibex-session" {
+				t.Errorf("%s reads %+v and %+v, want them as written", c.who, got, limit)
+			}
+			continue
+		}
+		if strings.Contains(fmt.Sprint(got, limit), "ibex") || got[0].ToolUseID == "" || got[0].ToolUseID != got[1].ToolUseID ||
+			got[0].ToolUseID == got[2].ToolUseID || got[0].Tool != "" || got[0].Detail != line || got[2].Tool != "Bash" ||
+			got[3].Tool != "execute" || got[3].Verb != "Running" || got[4].HarnessSessionID != "" || got[0].Kind != events.AgentToolCall {
+			t.Errorf("%s reads %+v and %+v", c.who, got, limit)
+		}
+	}
+}
+
 // eventReadsSessionText names each event payload type Reads.Event reads
 // for an agent, with what it reads.
 var eventReadsSessionText = map[string]string{
@@ -94,9 +144,9 @@ var eventReadsSessionText = map[string]string{
 	"RunStatusPayload":        "Reason",
 	"RunTitlePayload":         "Title",
 	"RunInputPayload":         "Inputs",
-	"AgentEventPayload":       "the detail: Line",
+	"AgentEventPayload":       "agentEvent",
 	"AssistantNoticePayload":  "Name and Line",
-	"RunUsageLimitPayload":    "the agent's message: Text",
+	"RunUsageLimitPayload":    "the agent's message: Text; no session id",
 	"GitBranchPayload":        "sessionBranch",
 	"GitBranchRenamedPayload": "Branch and sessionBranch",
 	"RunDiffPayload":          "diffRead",

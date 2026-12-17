@@ -24,8 +24,9 @@ var sessionReasonKinds = map[string]bool{
 // wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
 // question it asks (hideQuestion) and the label of a default it
-// took, and its agent's request: its id as Reads.RequestID gives it, its
-// title and its options' labels, with no form or link. A request the
+// took, and its agent's request: its id and its options' ids as
+// Reads.RequestID and Reads.OptionID give them, its title and its
+// options' labels, with no form or link. A request the
 // server raised for it reads as the server wrote it, a carried session's
 // to its person as Name.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
@@ -72,7 +73,7 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 				r.ID = reads.RequestID(id, r.ID)
 				r.Title, r.Schema, r.URL = line, nil, ""
 				for o := range r.Options {
-					r.Options[o].Label = line
+					r.Options[o].ID, r.Options[o].Label = reads.OptionID(id, r.Options[o].ID), line
 				}
 			}
 		}

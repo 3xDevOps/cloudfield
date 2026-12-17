@@ -993,9 +993,16 @@ func TestCarriedTextSweep(t *testing.T) {
 			return in.ID == agentRequest.ID
 		})
 	})
-	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
-		Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Tool: "Bash", ToolUseID: "sweep-tool", Detail: transcript + "detail ls"}}); err != nil {
-		t.Fatalf("publish the root's agent activity: %v", err)
+	// Its agent events name a tool use, a tool and its harness session with
+	// what the session could choose.
+	for _, activity := range []events.AgentEventPayload{
+		{Kind: events.AgentToolCall, Tool: "mcp__" + transcript + "__lookup", ToolUseID: transcript + "tool", Detail: transcript + "detail ls"},
+		{Kind: events.AgentToolResult, ToolUseID: transcript + "tool"},
+		{Kind: events.AgentSession, HarnessSessionID: transcript + "harness"},
+	} {
+		if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID), Payload: activity}); err != nil {
+			t.Fatalf("publish the root's agent activity: %v", err)
+		}
 	}
 	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
 		Payload: events.RunStatusPayload{From: domain.RunRunning, To: domain.RunRunning, Activity: domain.ActivityWaiting,

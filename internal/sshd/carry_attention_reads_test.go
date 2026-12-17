@@ -20,8 +20,8 @@ import (
 // and the label of a default it took, and no person reads the line. An
 // outsider's Assistant reads the line in their place and none of an ask's
 // options, while that it went ahead on its default still reads; it reads
-// the request with an id of the server's in place of the one its agent
-// gave, the same in run.get, even one shaped as a sudo request's, and
+// the request, and each of its options with its kind, with an id of the
+// server's in place of the one its agent gave, the same in run.get, even one shaped as a sudo request's, and
 // the time it was asked.
 func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
@@ -41,7 +41,7 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	c.runs.acpPending = map[domain.RunID][]acphost.Request{run.ID: {{
 		ID: "sudo-quokka", Kind: acphost.RequestPermission, Title: "quokkatool rm -rf build", ToolKind: "execute",
 		Schema: json.RawMessage(`{"title":"quokkaform"}`), URL: "https://example.com/quokkalink",
-		Options: []acphost.Option{{ID: "a1", Name: "quokkaallow", Kind: "allow_once"}, {ID: "r1", Name: "quokkareject", Kind: "reject_once"}},
+		Options: []acphost.Option{{ID: "quokkaa1", Name: "quokkaallow", Kind: "allow_once"}, {ID: "quokkar1", Name: "quokkareject", Kind: "reject_once"}},
 	}}}
 	openedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 	c.runs.opened = map[domain.RunID]map[domain.RunInputRequest]time.Time{run.ID: {{ID: "sudo-quokka", SessionID: "s1", Kind: "permission"}: openedAt}}
@@ -113,8 +113,9 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 		who += "'s Assistant"
 		request, asked, went := find(list)
 		if request == nil || request.Title != line || request.URL != "" || request.Schema != nil || request.ToolKind != "execute" ||
-			len(request.Options) != 2 || request.Options[0].Label != line || request.Options[0].ID != "a1" {
-			t.Errorf("%s reads the request %+v, want the line in its title and labels, with its option ids", who, request)
+			len(request.Options) != 2 || request.Options[0].Label != line || request.Options[0].Kind != "allow_once" ||
+			request.Options[0].ID == request.Options[1].ID {
+			t.Errorf("%s reads the request %+v, want the line in its title and labels, with two option ids of the server's and their kinds", who, request)
 		}
 		var got protocol.RunResult
 		params, _ := json.Marshal(protocol.RunIDParams{RunID: string(run.ID)})
