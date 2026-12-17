@@ -1328,6 +1328,11 @@ func (s *Server) Close() error {
 		if s.pty != nil {
 			step("terminals", "every kept terminal's attachment to close and its transcript to be written", s.pty.Close)
 		}
+		// A request the assistant holds, such as a memory flush, ends
+		// before the transports wait for their handlers.
+		if s.assistant != nil {
+			s.assistant.BeginClose()
+		}
 		if s.web != nil {
 			step("dashboard listener", "open dashboard requests, for 5 seconds at most", s.web.Close)
 		}

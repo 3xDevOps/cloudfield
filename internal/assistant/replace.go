@@ -62,21 +62,35 @@ type replaceHooks struct {
 	hooks []func(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) error
 }
 
+// noticeError is a hook's error whose notice the replacement records in
+// the new conversation.
+type noticeError struct {
+	notice acphost.Notice
+	err    error
+}
+
+func (e *noticeError) Error() string { return e.err.Error() }
+func (e *noticeError) Unwrap() error { return e.err }
+
 // OnBeforeContextReplaced registers f, which New conversation and an agent
 // switch call before the session stops, each under its own limit. Its error
-// is logged; the replacement always proceeds. f runs while the replacement
-// holds the member's operation lock, so it must not call Prompt or another
-// method that waits for that lock.
+// is logged, and a *noticeError's notice opens the new conversation; the
+// replacement always proceeds. f runs while the replacement holds the
+// member's operation lock, so it must not call Prompt or another method
+// that waits for that lock.
 func (s *Service) OnBeforeContextReplaced(f func(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) error) {
 	s.replaced.mu.Lock()
 	defer s.replaced.mu.Unlock()
 	s.replaced.hooks = append(s.replaced.hooks, f)
 }
 
-func (s *Service) contextReplaced(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) {
+// contextReplaced runs the hooks and returns the notices their errors
+// carry.
+func (s *Service) contextReplaced(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) []acphost.Notice {
 	s.replaced.mu.Lock()
 	hooks := slices.Clone(s.replaced.hooks)
 	s.replaced.mu.Unlock()
+	var notices []acphost.Notice
 	for _, f := range hooks {
 		hctx, cancel := hookLimit(context.WithoutCancel(ctx))
 		done := make(chan error, 1)
@@ -86,12 +100,16 @@ func (s *Service) contextReplaced(ctx context.Context, member domain.MemberID, r
 			if err != nil {
 				slog.Warn("assistant: a hook before the conversation is replaced failed; it is replaced all the same", "member", member, "error", err)
 			}
+			if ne, ok := errors.AsType[*noticeError](err); ok {
+				notices = append(notices, ne.notice)
+			}
 		case <-hctx.Done():
 			slog.Warn("assistant: a hook before the conversation is replaced did not finish in time; it is replaced all the same", "member", member,
 				"limit", contextReplacedLimit)
 		}
 		cancel()
 	}
+	return notices
 }
 
 // seqBlock is how many seqs one floor write reserves ahead.
