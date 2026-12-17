@@ -58,7 +58,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodRunChildrenAllow: keepPaths("children"),
 	protocol.MethodRunInputRespond:  keepPaths("status"),
 	protocol.MethodEnvSave:          keepPaths("image"),
-	protocol.MethodRunReportGet:     keepPaths(under("report.", "id run_id outcome summary next_action body created_at")),
+	protocol.MethodRunReportGet:     keepPaths(under("report.", "id run_id outcome summary next_action body created_at summary_redacted")),
 	protocol.MethodRunRepublish:     keepPaths(under("publish_refusals[].", "size whole bound retry kept outcome retry_reason")),
 	protocol.MethodRunOverlaps:      keepPaths(under("overlaps[].", "run_id file_count with[].run_id with[].member_id with[].file_count")),
 	protocol.MethodRunHeld: keepPaths(`lines[] window_seconds periods throttled_periods limit_cpus cpu_waited_percent
@@ -113,7 +113,8 @@ var kept = map[string]fieldSet{
 		login_missing own_account_only`)),
 	protocol.MethodGrantGet:    keepPaths(under("grant.", grantKept), under("ceiling.", ceilingKept), "pause.paused_at pause.via"),
 	protocol.MethodGrantRevoke: keepPaths(under("grant.", grantKept)),
-	protocol.MethodCeilingGet:  keepPaths(under("ceiling.", ceilingKept)),
+	protocol.MethodCeilingGet: keepPaths(under("ceiling.", ceilingKept), under("pause.", scopePauseKept),
+		under("server_pause.", scopePauseKept)),
 	protocol.MethodCostReport: keepPaths("workspace_id members[].member_id runs[].run_id runs[].member_id runs[].recorded_at",
 		under("total.", costRollup), under("members[].rollup.", costRollup),
 		"runs[].input_tokens runs[].output_tokens runs[].cost_usd runs[].metered"),
@@ -158,7 +159,7 @@ var kept = map[string]fieldSet{
 		report.disk_total_bytes report.disk_free_bytes report.disk_floor_bytes report.cpu_count report.load1
 		report.vms_awake report.vms_paused report.vms_frozen report.vms_saved report.kvm`)),
 	protocol.MethodServerInfo: keepPaths(`server_version protocol_version time min_client_version features[]
-		tailnet_identity_auth build hotfix min_client_build min_client_hotfix staging_git_unconfined`, under("member.", memberKept)),
+		tailnet_identity_auth build hotfix min_client_build min_client_hotfix staging_git_unconfined carry_answers_note`, under("member.", memberKept)),
 	protocol.MethodServerSysboxStatus: keepPaths("state"),
 	protocol.MethodTerminalStatus:     keepPaths("running started_at saved_image"),
 	protocol.MethodServerEdge: keepPaths(`server_id access_policy connected claimed notice.state notice.first_use
@@ -177,7 +178,7 @@ var kept = map[string]fieldSet{
 		under("samples[].", `t_ms cpu_user cpu_system cpu_iowait cpu_steal memory_used_bytes memory_available_bytes
 			memory_free_bytes swap_used_bytes load1 load5 load15 net_rx_bps net_tx_bps disk_read_bps disk_write_bps
 			pressure_cpu pressure_memory pressure_io`),
-		under("containers[].", `owner_kind owner_id member_id workspace_id status cpu_cores cpu_limit_cores
+		under("containers[].", `title_redacted owner_kind owner_id member_id workspace_id status cpu_cores cpu_limit_cores
 			cpu_throttled_percent memory_bytes host_memory_bytes memory_limit_bytes pids pids_limit net_rx_bps net_tx_bps
 			disk_read_bps disk_write_bps`)),
 	protocol.MethodServerCapacity: keepPaths(`memory_total_bytes memory_available_bytes memory_floor_bytes start_memory_bytes
@@ -283,8 +284,9 @@ const (
 		permission_prompts.sessions`
 	templateKept   = "id workspace_id mode created_at version budget_usd"
 	memberKept     = "id role pending"
-	grantKept      = "id workspace_id version capabilities[] expires_at revoked written_via updated_at"
-	ceilingKept    = "workspace_id version capabilities[] written_by updated_at"
+	grantKept      = "id workspace_id version capabilities[] expires_at revoked written_via updated_at level level_version rule_id"
+	ceilingKept    = "workspace_id version capabilities[] written_by updated_at level"
+	scopePauseKept = "server workspace_id paused_at paused_by via"
 	costRollup     = "runs metered_runs unmetered_runs input_tokens output_tokens cost_usd"
 	notifyKept     = "push level digest.at digest.tz quiet_hours.start quiet_hours.end quiet_hours.tz destinations.push_devices"
 	preferenceKept = "id workspace_id text source source_ref enabled created_at updated_at last_used_at"
