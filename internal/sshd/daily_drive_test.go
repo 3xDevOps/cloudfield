@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
@@ -58,8 +59,8 @@ type driveDev struct {
 	// ranThen, when set, fails each resize after it took effect, as a
 	// readback or a check after the call does.
 	ranThen error
-	// asleep, when set, fails a card's terminal read as the scheduler fails
-	// one of a session not awake.
+	// asleep, when set, fails a card's terminal or browser read as the
+	// scheduler fails one of a session not awake.
 	asleep error
 	// holderChanged, when set, runs each time a surface lease is taken or
 	// given up, as the control service reports it.
@@ -135,6 +136,10 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 	d.mu.Lock()
 	if scheduler.ReadsForACard(ctx) {
 		d.forCard = append(d.forCard, method)
+		if d.asleep != nil && (strings.HasPrefix(method, "dev.browser.") || method == protocol.MethodDevTerminalList) {
+			d.mu.Unlock()
+			return nil, d.asleep
+		}
 	} else {
 		d.forRun = append(d.forRun, method)
 	}
@@ -146,9 +151,6 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 	case protocol.MethodDevTerminalList:
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if d.asleep != nil && scheduler.ReadsForACard(ctx) {
-			return nil, d.asleep
-		}
 		out := protocol.DevTerminalListResult{}
 		for _, t := range d.terminals {
 			out.Terminals = append(out.Terminals, *t)
@@ -737,6 +739,46 @@ func TestTerminalCardRefusesASleepingSession(t *testing.T) {
 	}
 	if got := dev.sent("start"); len(got) != 0 {
 		t.Fatalf("a start card on a sleeping session sent %v", got)
+	}
+}
+
+// TestADriveCardApprovedAsleepRunsNothing: a terminal or browser card made
+// while the session was awake and approved once it sleeps is refused by
+// the approval's own read of the session, in the fixed words, with no call
+// that is not a card's read, so nothing runs and nothing wakes.
+func TestADriveCardApprovedAsleepRunsNothing(t *testing.T) {
+	t.Parallel()
+	const words = "daily.drive: the session is not awake; wake or resume it, then ask again"
+	e, dev := newDriveEnv(t)
+	srv := &tools.Server{Caller: e.srv.AssistantLocal(e.member.ID), Member: string(e.member.ID), Access: true, Actions: true}
+	var cards []protocol.AssistantConfirmation
+	for _, p := range []protocol.DailyDriveParams{
+		{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)},
+		e.shellSteps(resizeSteps(100, 30)...),
+		{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "shell"},
+		{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"},
+		e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 100}),
+		{Action: protocol.DailyDriveBrowserClose, RunID: string(e.run.ID)},
+	} {
+		c := protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: repoParams(t, p)}
+		if perr := srv.Summarize(t.Context(), &c); perr != nil {
+			t.Fatalf("%s card while awake: %v", p.Action, perr)
+		}
+		cards = append(cards, c)
+	}
+	dev.mu.Lock()
+	dev.asleep = fmt.Errorf("%w: the session is asleep; wake it first", scheduler.ErrInvalidTransition)
+	dev.forRun, dev.calls = nil, nil
+	dev.mu.Unlock()
+	for _, c := range cards {
+		if perr := srv.Recheck(t.Context(), c); perr == nil || perr.Message != words {
+			t.Errorf("%s approved asleep = %+v, want %q", c.Summary, perr, words)
+		}
+	}
+	dev.mu.Lock()
+	defer dev.mu.Unlock()
+	if len(dev.forRun) != 0 || len(dev.calls) != 0 {
+		t.Fatalf("approvals on a sleeping session called %v and sent %v", dev.forRun, dev.calls)
 	}
 }
 

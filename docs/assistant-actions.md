@@ -619,8 +619,10 @@ scheduler: shell limit reached: starting a shell would close the ended tab Shell
 Making a terminal or browser card reads the session as it is: on a session asleep or
 falling asleep the Assistant makes no card, gets
 `daily.drive: the session is not awake; wake or resume it, then ask again`,
-and wakes nothing. An approved drive card wakes a sleeping session but
-never builds it a sandbox. A
+and wakes nothing. Approving the card reads the session again, so a card
+approved after its session fell asleep runs nothing, wakes nothing and
+ends in the same words. A session that falls asleep after that read,
+before the steps start, is woken by them but never built a sandbox. A
 session with none, released or with its sandbox removed while it slept,
 refuses the card's call; resume the session first:
 
