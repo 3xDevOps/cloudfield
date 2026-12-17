@@ -100,6 +100,10 @@ func TestPlainFieldsLeaveTheNameRule(t *testing.T) {
 		{protocol.MethodLinearIssues, `{"issues":[{"identifier":"CLO-1","team":{"key":"CLO","name":"Cloud"}}]}`,
 			`{"issues":[{"identifier":"CLO-1","team":{"key":"CLO","name":"Cloud"}}]}`},
 		{protocol.MethodLinearIssue, `{"identifier":"CLO-1","team":{"key":"CLO","name":"Cloud"}}`, `{"identifier":"CLO-1","team":{"key":"CLO","name":"Cloud"}}`},
+		{protocol.MethodDevBrowserStatus, `{"running":true,"session_id":"3f1c2b9e-6a7d-4e21-9c55-0b8f2d7e4a13"}`,
+			`{"running":true,"session_id":"3f1c2b9e-6a7d-4e21-9c55-0b8f2d7e4a13"}`},
+		{protocol.MethodDevBrowserPages, `{"pages":[{"session_id":"3f1c2b9e-6a7d-4e21-9c55-0b8f2d7e4a13","page_id":"p1"}]}`,
+			`{"pages":[{"page_id":"p1","session_id":"3f1c2b9e-6a7d-4e21-9c55-0b8f2d7e4a13"}]}`},
 		{protocol.MethodHostList, `{"hosts":[{"id":"h1","session_cap":4}]}`, `{"hosts":[{"id":"h1","session_cap":4}]}`},
 		{protocol.MethodCostReport, `{"total":{"input_tokens":10,"output_tokens":20}}`, `{"total":{"input_tokens":10,"output_tokens":20}}`},
 	} {
