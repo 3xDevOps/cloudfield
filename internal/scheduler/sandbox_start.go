@@ -398,7 +398,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		shell    string
 		// rode is told whether the held message that rides the boot command
 		// as its prompt (riding) reached an agent that kept running.
-		rode   = func(bool) {}
+		rode   = func(bool) bool { return true }
 		riding bool
 	)
 	defer func() { rode(false) }()
@@ -572,8 +572,8 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err == nil && (open.carried() || riding) {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
-	rode(riding && started == nil)
-	if exited := (exitedAtStartError{}); riding && errors.As(started, &exited) {
+	saved := rode(riding && started == nil)
+	if exited := (exitedAtStartError{}); riding && saved && errors.As(started, &exited) {
 		// Off disk only once the give-back saved why the message waits, so a
 		// restart finds it named here or waiting, never neither.
 		s.mu.Lock()

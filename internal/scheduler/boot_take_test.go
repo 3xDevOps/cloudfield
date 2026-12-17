@@ -427,6 +427,28 @@ func TestAStopBeforeTheGivenBackMessageSaysWhyItWaits(t *testing.T) {
 	}
 }
 
+// A give-back whose row could not be told why the message waits leaves the
+// start record naming the message: a server stop then recovers it as before
+// the record stopped naming a given-back message, never not sent.
+func TestAGivenBackMessageWithNoSavedCauseStaysNamedAcrossARestart(t *testing.T) {
+	t.Parallel()
+	e, r, id := startWithMessage(t)
+	e.sup.setState("exited 1\n")
+	room := e.sched.holdChanged
+	e.sched.UseHoldChanged(func(run domain.RunID, messages []string) error {
+		if m, err := e.db.GetRoomMessage(context.Background(), id); err == nil && m.AgentDelivery == store.AgentQueued && m.Cause == "" {
+			return errors.New("store: database is locked")
+		}
+		return room(run, messages)
+	})
+	stop := stopAtWatch(e, r.ID, id)
+	resume(t, e, r.ID)
+	restartFrom(t, e, r, stop)
+	if m := settled(t, e, id); m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("after the restart the given-back message is %s, %q, cause %q, failure %+v; want it recorded as the agent's start took it", m.State, m.AgentDelivery, m.Cause, m.Failure)
+	}
+}
+
 // A start whose agent's state cannot be read leaves the record of the
 // message on the command as it was: a server stop then does not type it into
 // the agent, which may have it, a second time.
