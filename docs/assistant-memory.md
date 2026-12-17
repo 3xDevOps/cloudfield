@@ -149,9 +149,10 @@ the new conversation opens with `Saving what I learned before the new
 conversation failed: <error>`; the conversation is replaced either way.
 A prompt you send meanwhile shows as queued at once and runs in the new
 conversation, with the new agent after a switch. If the new conversation
-does not start, it shows as **Not sent** with `This message was not sent
-because the new conversation did not start. Send it again.` A second **New conversation** before it runs removes it with the
-rest of the queue.
+does not start, it is not sent and shows `This message was not sent
+because the new conversation did not start. Send it again.` A second
+**New conversation** before it runs removes it with the rest of the
+queue.
 
 ## Settings → Rules
 
