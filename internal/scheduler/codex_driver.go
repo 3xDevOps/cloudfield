@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -95,24 +96,83 @@ func (d *appServerDriver) Stop(ctx context.Context, run domain.RunID) error {
 	return d.tuiDriver.Stop(ctx, run)
 }
 
+// Deliver never types into the terminal: a message reaches Codex only
+// through its app-server, and is refused while no connection has one main
+// conversation to take it.
 func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
-	client := d.client(ctx, run.ID)
-	if client == nil || client.Thread() == "" {
-		return d.tuiDriver.Deliver(ctx, run, member, prompt, steer, delivered)
+	d.s.mu.Lock()
+	entry := d.s.runs[run.ID]
+	d.s.mu.Unlock()
+	if entry == nil {
+		return "", fmt.Errorf("%w: the session has no live sandbox", ptyhost.ErrNoSession)
+	}
+	if d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return d.s.agentNotRunning(run.ID) }) {
+		return acphost.OutcomeQueued, nil
+	}
+	wait, cancel := context.WithTimeout(ctx, acpSteerTimeout)
+	client := d.await(wait, entry)
+	cancel()
+	// The room delivers it under the session's control admission.
+	return "", d.send(ctx, client, run, member, prompt)
+}
+
+// send takes prompt's message and hands it to client.
+func (d *appServerDriver) send(ctx context.Context, client *codexapp.Client, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
+	if client == nil {
+		return codexapp.ErrNoConversation
 	}
 	text, sent := prompt.TextWithAttachments(), time.Now().UTC()
-	// The room delivers it under the session's control admission.
 	if err := d.s.take(prompt.MessageID); err != nil {
-		return "", err
+		return err
 	}
 	if err := client.Send(ctx, text); err != nil {
-		return "", err
+		return err
 	}
 	d.s.confirm(prompt.MessageID)
 	if err := d.s.answerReached(run.ID, sent); err != nil {
 		slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", err)
 	}
-	return "", d.pty.Annotate(ctx, ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
+	return d.pty.Annotate(ctx, ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
+}
+
+// await is the run's live client, once the connection in progress settles,
+// until ctx ends. A connection that settled without one is dialed again
+// once; callers that find it so join that one attempt.
+func (d *appServerDriver) await(ctx context.Context, entry *supervised) *codexapp.Client {
+	redialed := false
+	for {
+		d.mu.Lock()
+		r := d.runs[entry.runID]
+		d.mu.Unlock()
+		if r == nil {
+			return nil
+		}
+		select {
+		case <-r.ready:
+		default:
+			select {
+			case <-r.ready:
+			case <-ctx.Done():
+				return nil
+			}
+		}
+		if client := d.live(r); client != nil {
+			return client
+		}
+		d.mu.Lock()
+		current := d.runs[entry.runID] == r
+		d.mu.Unlock()
+		if current {
+			if redialed {
+				return nil
+			}
+			redialed = true
+			d.connect(entry, r)
+		}
+	}
 }
 
 // wake hands mail or a report reminder to the run's terminal. A turn it
@@ -147,25 +207,6 @@ func (d *appServerDriver) serverTurn(run domain.RunID, on bool) {
 	if err := d.s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist the run's mail turn", "run", run, "error", err)
 	}
-}
-
-// client waits for a connection in progress, up to acpSteerTimeout, and is
-// nil without a live one.
-func (d *appServerDriver) client(ctx context.Context, run domain.RunID) *codexapp.Client {
-	d.mu.Lock()
-	r := d.runs[run]
-	d.mu.Unlock()
-	if r == nil {
-		return nil
-	}
-	select {
-	case <-r.ready:
-	case <-ctx.Done():
-		return nil
-	case <-time.After(acpSteerTimeout):
-		return nil
-	}
-	return d.live(r)
 }
 
 func (d *appServerDriver) live(r *appServerRun) *codexapp.Client {

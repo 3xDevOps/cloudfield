@@ -331,6 +331,47 @@ func texts(t *testing.T, params []json.RawMessage) []string {
 	return out
 }
 
+// A message reaches only the one main conversation loaded in the app-server:
+// with none, or two, it is refused before anything is written, whichever
+// one the client follows or the run recorded.
+func TestSendNeedsExactlyOneMainConversation(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "main")
+	ctx := t.Context()
+	sent := func() int { return len(srv.Requests("turn/start")) + len(srv.Requests("turn/steer")) }
+	if err := c.Send(ctx, "before any thread"); !errors.Is(err, codexapp.ErrNoConversation) || !errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("Send with no conversation = %v, want ErrNoConversation, not sent", err)
+	}
+	srv.StartThread("main", false, "")
+	srv.StartThread("title", true, "")
+	srv.StartThread("subagent", false, "main")
+	waitThread(t, c)
+	if err := c.Send(ctx, "first"); err != nil {
+		t.Fatalf("Send to the one main conversation: %v", err)
+	}
+	srv.EndTurn("main", "completed")
+	srv.LoadThread("other", false, "", 9)
+	for _, send := range []func(context.Context, string) error{c.Send, c.StartTurn} {
+		if err := send(ctx, "which one"); !errors.Is(err, codexapp.ErrNoConversation) {
+			t.Fatalf("Send with two main conversations loaded = %v, want ErrNoConversation", err)
+		}
+	}
+	if got := sent(); got != 1 {
+		t.Fatalf("%d turns reached the app-server, want only the first", got)
+	}
+	srv.SetStatus("other", "notLoaded")
+	if err := c.Send(ctx, "again"); err != nil {
+		t.Fatalf("Send once the other conversation unloaded: %v", err)
+	}
+	var start struct {
+		ThreadID string `json:"threadId"`
+	}
+	starts := srv.Requests("turn/start")
+	if len(starts) != 2 || json.Unmarshal(starts[1], &start) != nil || start.ThreadID != "main" {
+		t.Fatalf("turn/start = %s, want the last on main", starts)
+	}
+}
+
 // A caller that left before the turn is sent has had nothing sent, and the
 // error says so: the message is then stored not sent, not uncertain.
 func TestSendForACallerThatLeftSendsNothingAndIsNotSent(t *testing.T) {

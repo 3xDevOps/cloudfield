@@ -196,7 +196,7 @@ func TestStandardCodexSendsAMessageOnlyOnceTaken(t *testing.T) {
 }
 
 // A restarted server reattaches to the app-server its terminal kept, and
-// follows the session the run recorded.
+// sends to its conversation only once it is the one loaded there.
 func TestRecoveredStandardCodexReattachesToItsAppServer(t *testing.T) {
 	t.Parallel()
 	e, rt, _ := newCodexEnv(t)
@@ -227,6 +227,10 @@ func TestRecoveredStandardCodexReattachesToItsAppServer(t *testing.T) {
 	rt.bridge(t, 2)
 	dialed(t, srv, 2)
 	waitFor(t, "the reattached client", func() bool { return s2.Wakeable(run.ID) })
+	if err := s2.Wake(t.Context(), run.ID, "mail"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Wake with two conversations loaded = %v, want codexapp.ErrNoConversation", err)
+	}
+	srv.SetStatus("thread-2", "notLoaded")
 	if err := s2.Wake(t.Context(), run.ID, "mail"); err != nil {
 		t.Fatalf("Wake: %v", err)
 	}
@@ -567,13 +571,62 @@ func TestStandardCodexWithoutItsAppServerShowsWhy(t *testing.T) {
 	if !strings.Contains(parked.Reason, "codex app-server unavailable: start the bridge: no such container") {
 		t.Fatalf("reason = %q", parked.Reason)
 	}
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
-		t.Fatalf("Inject: %v", err)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Inject without the app-server = %v, want codexapp.ErrNoConversation", err)
 	}
 	e.pty.mu.Lock()
 	defer e.pty.mu.Unlock()
-	if len(e.pty.injects) != 1 || e.pty.injects[0].message != "hello" {
-		t.Fatalf("terminal injects = %+v, want the message typed into the terminal", e.pty.injects)
+	if len(e.pty.injects) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", e.pty.injects)
+	}
+}
+
+// A message to a connected Standard Codex session reaches only the one main
+// conversation its app-server has loaded, and is refused, typing nothing,
+// with none or two. A connection that failed is dialed again for the next
+// message.
+func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, bridge := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	inject := func(text string) error {
+		_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text}, false, nil)
+		return err
+	}
+	if err := inject("before any conversation"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Inject before the terminal opened a conversation = %v, want codexapp.ErrNoConversation", err)
+	}
+	srv.StartThread("thread-1", false, "")
+	srv.LoadThread("thread-2", false, "", 9)
+	if err := inject("which one"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Inject with two conversations loaded = %v, want codexapp.ErrNoConversation", err)
+	}
+	srv.SetStatus("thread-2", "notLoaded")
+	if err := inject("now"); err != nil {
+		t.Fatalf("Inject to the one conversation: %v", err)
+	}
+	srv.EndTurn("thread-1", "completed")
+	rt.mu.Lock()
+	rt.startErr = errors.New("no such container")
+	rt.mu.Unlock()
+	_ = bridge.agentOut.Close()
+	waitFor(t, "the failed reconnect", func() bool { return !e.sched.Wakeable(run.ID) })
+	time.Sleep(2 * appServerReconnectDelay)
+	rt.mu.Lock()
+	rt.startErr = nil
+	rt.mu.Unlock()
+	if err := inject("after the reconnect failed"); err != nil {
+		t.Fatalf("Inject after a failed reconnect: %v", err)
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"now", "after the reconnect failed"}) {
+		t.Fatalf("turn/start inputs = %q", got)
+	}
+	e.pty.mu.Lock()
+	defer e.pty.mu.Unlock()
+	if len(e.pty.injects) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", e.pty.injects)
 	}
 }
 

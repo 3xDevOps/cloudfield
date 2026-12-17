@@ -21,6 +21,10 @@ import (
 // sendTimeout bounds a turn request once it is sent.
 const sendTimeout = 15 * time.Second
 
+// ErrNoConversation refuses a message when the app-server does not have
+// exactly one main conversation loaded to take it.
+var ErrNoConversation = fmt.Errorf("%w: Cloudfield could not identify one main Codex conversation in this session; open or resume the conversation in the terminal, then send the message again", domain.ErrPromptNotSent)
+
 // Status is what the app-server reports of the terminal's thread.
 type Status int
 
@@ -190,12 +194,12 @@ func (c *Client) StartTurn(ctx context.Context, text string) error {
 }
 
 func (c *Client) send(ctx context.Context, text string, steer bool) error {
-	thread := c.Thread()
-	if thread == "" {
-		return errors.New("codex app-server: the terminal has not opened a thread yet")
+	thread, err := c.target(ctx)
+	if err != nil {
+		return err
 	}
 	turn, _ := c.runningTurn(ctx, thread)
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	if turn != "" && !steer {
@@ -207,7 +211,7 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 	defer cancel()
 	input := []textInput{{Type: "text", Text: text}}
 	if turn != "" {
-		_, err := acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input})
+		_, err = acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input})
 		if err == nil {
 			return nil
 		}
@@ -217,8 +221,11 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 			return fmt.Errorf("codex app-server: steer the running turn: %w", err)
 		}
 		// The turn ended before the steer reached it.
+		if thread, err = c.target(ctx); err != nil {
+			return err
+		}
 	}
-	if _, err := acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/start", map[string]any{"threadId": thread, "input": input}); err != nil {
+	if _, err = acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/start", map[string]any{"threadId": thread, "input": input}); err != nil {
 		return fmt.Errorf("codex app-server: start a turn: %w", err)
 	}
 	return nil
@@ -308,6 +315,34 @@ func (c *Client) read(ctx context.Context, id string) (thread, error) {
 		return thread{}, fmt.Errorf("codex app-server: read thread %s: %w", id, err)
 	}
 	return res.Thread, nil
+}
+
+// target is the one main conversation the app-server has loaded, idle or
+// in a turn, read afresh: the app-server cannot say which conversation the
+// terminal shows, so with none or more than one there is no target.
+func (c *Client) target(ctx context.Context) (string, error) {
+	loaded, err := acp.SendRequest[struct {
+		Data []string `json:"data"`
+	}](c.conn, ctx, "thread/loaded/list", struct{}{})
+	var found []string
+	for _, id := range loaded.Data {
+		if err != nil {
+			break
+		}
+		var t thread
+		if t, err = c.read(ctx, id); err == nil && t.ID == id && t.terminal() && t.Status != nil && (t.Status.Type == "idle" || t.Status.Type == "active") {
+			found = append(found, id)
+		}
+	}
+	switch {
+	case ctx.Err() != nil:
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, ctx.Err())
+	case err != nil:
+		return "", fmt.Errorf("%w: %w", ErrNoConversation, err)
+	case len(found) != 1:
+		return "", ErrNoConversation
+	}
+	return found[0], nil
 }
 
 // handle runs on the SDK's notification loop, which a request issued from it
