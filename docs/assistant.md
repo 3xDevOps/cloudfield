@@ -1467,8 +1467,10 @@ section describes the option off.
 With `assistant-memory` off, the assistant never saves anything you did not
 ask it to, never imports your agent's own memory files or past conversations,
 and never stores pull request, CI or session state. With it on, the assistant
-also writes memory entries without being asked; each waits, unused, until you
-keep it. [What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
+also writes memory entries without being asked. One written at `own`, `team`
+or `outside` waits, unused, until you keep it; one written at `person` or
+`server` is used at once ([levels](assistant-memory.md#what-the-assistant-writes)).
+[What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
 says what keeps pull request, CI and session state out of an entry.
 What forgetting does not remove is listed in
 [Privacy](privacy.md#assistant-preferences).
