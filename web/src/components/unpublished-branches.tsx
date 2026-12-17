@@ -167,12 +167,13 @@ function GitError({ error }: { error: string }) {
   )
 }
 
-// Only for the short label. The server's outcome and kept flag decide the actions, never the text of a git error.
 type Checkout = Pick<PublishRefusal, 'branch' | 'error' | 'note'>
 
+// Only for the short label. The server's outcome and kept flag decide the actions, never the text of a git error.
 function checkoutSummary(checkouts: Checkout[]) {
   if (checkouts.length > 1) return `${checkouts.length} repositories may have work saved only in their checkouts.`
   const reason = keptReason(checkouts[0]!.error ?? '')
+  if (reason.includes('; ')) return 'The checkout may contain work missing from the workspace.'
   const local = /^it holds work a commit cannot carry: local branch "[^"\\]+" at ([0-9a-f]{40}|[0-9a-f]{64}), which no branch or tag of the workspace holds/.exec(reason)
   if (local) return <>A local branch points to <Code>{local[1]!.slice(0, 8)}</Code>. No workspace branch or tag contains that commit.</>
   if (reason.startsWith('it holds work a commit cannot carry: a stash (')) return 'The checkout contains a local stash.'

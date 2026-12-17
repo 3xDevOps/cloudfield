@@ -3422,10 +3422,15 @@ saves the original commits too, instead of keeping the whole checkout for
 that branch. An empty diff alone does not count. This exception does not
 cover stashes, unfinished operations or uncommitted files.
 
-An admin can list the saved tips in the workspace repository with
-`git for-each-ref refs/aether/landed/<session-id>/` and recover one with
-`git branch recovered <commit>`. Like session branches, the saved tips
-stay until the workspace is deleted.
+An admin can list the saved tips on the server and recover one as a
+branch. For an extra repository use that workspace's ID, with the same
+session ID. Like session branches, the saved tips stay until the workspace
+is deleted.
+
+```sh
+sudo git -C /var/lib/aether/repos/<workspace-id>.git for-each-ref refs/aether/landed/<session-id>/
+sudo git -C /var/lib/aether/repos/<workspace-id>.git branch recovered <commit>
+```
 
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes

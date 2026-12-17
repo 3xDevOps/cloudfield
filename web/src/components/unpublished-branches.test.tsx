@@ -146,6 +146,13 @@ describe('UnpublishedBranches', () => {
     Reflect.deleteProperty(navigator, 'clipboard')
   })
 
+  it('does not present a local branch as the only risk when the checkout also holds a stash', () => {
+    const error = `it holds work a commit cannot carry: local branch "wip" at ${'a'.repeat(40)}, which no branch or tag of the workspace holds; a stash ("stash@{0}")`
+    show([{ ...publishFailed, outcome: 'checkout-kept', kept: true, error }])
+    fireEvent.click(screen.getByRole('button', { name: /Checkout kept.*may contain work missing/ }))
+    expect(screen.getByText(error).tagName).toBe('PRE')
+  })
+
   it('groups same-named branches and keeps each error when a publish also failed', () => {
     const kept = { ...publishFailed, outcome: 'checkout-kept', kept: true, retry: false } as const
     const errors = ['gitengine: keep the checkout of session run_1: objects refused: too large', 'the check did not run: disk full']
