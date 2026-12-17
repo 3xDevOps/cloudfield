@@ -4569,6 +4569,14 @@ UPDATE assistant_memory_versions SET reason = '', reason_by = ''
 	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '')
 	AND entry_id IN (SELECT id FROM assistant_memory WHERE kind <> 'rule');
 `,
+	// v191: the status_seq at which a run entered its current status, or
+	// its current reason while it needs attention (store/runs.go); a report
+	// recorded at a lower sequence number is moved past. 0 until the run's
+	// next status change, on rows from before it too, which moves no report
+	// past.
+	`
+ALTER TABLE runs ADD COLUMN status_changed_seq INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
