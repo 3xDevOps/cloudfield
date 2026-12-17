@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
-import { api, ApiError, type Api, type ApiErrorData } from '@/lib/api'
+import { api, ApiError, type Api, type ApiErrorData, type TypingSignalParams } from '@/lib/api'
 import { edgeHost, errorSentence } from '@/lib/format'
+import { watchForwards } from '@/lib/ports'
 import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
 import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
@@ -154,7 +155,10 @@ function recordUnreachable(
   at: Partial<EdgePath> | undefined,
   retiredText?: string,
 ): void {
-  if (kind && accessRefusals.has(kind)) refuseSnapshot(store)
+  if (kind && accessRefusals.has(kind)) {
+    refuseSnapshot(store)
+    store.setState({ typing: {}, presence: [] })
+  }
   store.getState().setUnreachable(kind, at, retiredText)
   const linked = store.getState().linkStatus?.server_id
   if (!at?.server_id || !linked || at.server_id === linked) return
@@ -485,8 +489,11 @@ export async function applyEvent(
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (ev.type === 'run.typing') {
-    if ((ev.payload as { stopped?: boolean } | null)?.stopped) store.getState().clearTyping(ev.run_id, ev.actor_id)
-    else store.getState().noteTyping(ev.run_id, ev.actor_id)
+    const state = store.getState()
+    if (signal?.aborted || !ev.run_id || !ev.actor_id || ev.actor_id === state.info?.member.id) return true
+    const payload = ev.payload as TypingSignalParams | null
+    if (payload?.stopped) state.clearTyping(ev.run_id, ev.actor_id, payload.source_id ?? '')
+    else state.noteTyping(ev.run_id, ev.actor_id, Date.now(), payload?.text, payload?.idle, payload?.source_id)
     return true
   }
   if (ev.seq > 0 && ev.seq <= store.getState().lastSeq) {
@@ -864,7 +871,6 @@ export async function applyEvent(
       const runID = ev.run_id
       const workspaceID = ev.workspace_id
       const payload = (ev.payload ?? {}) as { kind?: string; message_id?: string; state?: string; resolution?: string }
-      store.getState().clearTyping(runID, ev.actor_id)
       store.getState().noteRoomEvent()
       // A failed read leaves the event for the stream to recover; else the attention badge stays stale.
       if (runID && (payload.kind === 'question' || payload.kind === 'reply') && !(await readRun(store, client, runID, signal, { held: true }))) return false
@@ -1024,6 +1030,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
   paintSnapshot(store)
   const stopOutcomeSeen = watchOutcomeSeen(store, client)
   const stopPush = watchPush(store, client)
+  const stopForwards = watchForwards(store, client)
 
   // Listeners hear one change per drained burst rather than one per write.
   const drain = () => batchNotifications(store, async () => {
@@ -1275,6 +1282,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
     stopHistory()
     stopOutcomeSeen()
     stopPush()
+    stopForwards()
     if (retryTimer) clearTimeout(retryTimer)
     stopStream()
   }

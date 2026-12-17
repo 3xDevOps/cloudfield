@@ -2,6 +2,7 @@
 // method's params as the body, bearer token from `aether gui`.
 
 import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
+import { randomID } from '@/lib/random'
 import type {
   AccountAccess,
   AgentDefinition,
@@ -255,6 +256,7 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
+import { conversationUnreadable, newConversationUnfinished } from '@/lib/assistant-types'
 import { memoryMethods } from '@/lib/api-memory'
 import { drawKinds } from '@/lib/kinds'
 import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult, RuleRequest } from '@/lib/member-rule-types'
@@ -378,11 +380,15 @@ export function onUpgradeRequired(listener: (required: UpgradeRequired) => void)
   upgradeListener = listener
 }
 
+/** The data.reason names of an error whose message is a sentence written for a person, shown with no label. */
+const personReasons = new Set<unknown>([conversationUnreadable, newConversationUnfinished])
+
 async function refusal(res: Response, label: string): Promise<ApiError> {
   const err = await failure(res)
   // Server errors mostly open with their method already; a second label would misquote them. The Rules tab shows a
   // knowledge refusal as the wire words it.
-  const text = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') ? err.message : `${label}: ${err.message}`
+  const bare = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') || personReasons.has(err.data?.reason)
+  const text = bare ? err.message : `${label}: ${err.message}`
   const refused = new ApiError(res.status, text, err.code, err.data)
   // Keep credential responses in the page that requested them.
   const required = label === 'agent.login.api_key' || label.startsWith('connection.') ? null : upgradeRequired(refused)
@@ -504,6 +510,7 @@ export interface LocalForward {
   target: string
   port: number
   local_port: number
+  scheme?: 'http' | 'https'
 }
 
 export interface LocalForwardStartResult extends LocalForward {
@@ -561,6 +568,10 @@ function socketURL(path: string): string {
 /** Send params as the first JSON message; subsequent browser frames are binary. */
 export function browserStreamURL(params: DevBrowserStreamRequest): string {
   return socketURL(`/ws/dev/browser/${encodeURIComponent(params.run_id)}`)
+}
+
+export function previewStreamURL(): string {
+  return socketURL('/ws/dev/preview')
 }
 
 
@@ -622,6 +633,15 @@ export interface RunSubscription {
   login: string
   label: string
   refusal?: string
+}
+
+const typingSource = randomID('composer')
+
+export interface TypingSignalParams {
+  source_id?: string
+  text?: string
+  idle?: boolean
+  stopped?: boolean
 }
 
 export const api = {
@@ -873,7 +893,11 @@ export const api = {
   assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
 
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq, kinds: drawKinds }).then((r) => r.item),
-  assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
+  /** With `unreadableOnly`, resets only a conversation the server cannot read; `kept` says it reset nothing. */
+  assistantReset: (unreadableOnly = false) =>
+    call<AssistantStatus & { kept?: boolean }>('assistant.reset', unreadableOnly ? { unreadable_only: true } : {}),
+  /** Lifts the hold when `digest` is the list's; `resumed` is false when nothing was held. */
+  assistantResume: (digest: string) => call<{ resumed: boolean }>('assistant.resume', { digest }),
   assistantSettings: (params: AssistantSettingsParams = {}) => call<AssistantSettings>('assistant.settings', params),
   assistantAccount: (agent: string) => call<AssistantAccount>('assistant.account', { agent }),
   assistantHistory: (beforeSeq?: number, limit?: number) =>
@@ -967,8 +991,8 @@ export const api = {
     call<{ ttl_seconds: number }>('presence.heartbeat', {
       workspace_id: workspaceID,
     }).then((r) => r.ttl_seconds),
-  presenceTyping: (runID: string, stopped = false) =>
-    call<Record<string, never>>('presence.typing', { run_id: runID, ...(stopped ? { stopped } : {}) }).then(() => undefined),
+  presenceTyping: (runID: string, signal: TypingSignalParams) =>
+    call<Record<string, never>>('presence.typing', { run_id: runID, source_id: typingSource, ...signal }).then(() => undefined),
   budgetGet: (workspaceID: string) =>
     call<BudgetReport>('budget.get', { workspace_id: workspaceID }),
   templateList: (workspaceID: string) =>
@@ -1374,6 +1398,9 @@ export const api = {
     local<SyncSessionState>('sync.start', { run_id: runID, force }),
   localSyncStop: (runID: string) =>
     local<SyncSessionState>('sync.stop', { run_id: runID }),
+  localForwardWatch: (runID: string) => local<Record<string, never>>('forward.watch', { run_id: runID }),
+  localForwardSite: (target: string, port: number) =>
+    local<LocalForwardStartResult>('forward.site', { target, port }),
   localForwardStart: (target: string, port: number) =>
     local<LocalForwardStartResult>('forward.start', { target, port }),
   localForwardStop: (target: string, port: number) =>

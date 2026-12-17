@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // devExec is an internal entrypoint of the staged binary, including when its
@@ -19,6 +20,9 @@ func devExec(args []string) int {
 	}
 	if len(args) == 1 && args[0] == devexec.SFTP {
 		return served(devexec.ServeSFTP(stdio{}))
+	}
+	if len(args) == 2 && args[0] == scheduler.TmpImageCommand {
+		return served(writeTmpImage(args[1], os.Stdout))
 	}
 	if len(args) < 2 {
 		_, _ = fmt.Fprintln(os.Stderr, "dev-exec: expected run|run-pipe <key> <claim> <argv...>, run-attached <input-bytes> <argv...>, control <key> <exec-id> <claim> <action> [grace-ms], forward or sftp")

@@ -16,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // contextReplacedLimit bounds each hook before a replacement.
@@ -27,6 +28,22 @@ const contextReplacedLimit = 60 * time.Second
 var hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, contextReplacedLimit)
 }
+
+// unreadableConversation opens a conversation that replaced one whose item
+// log could not be read.
+const unreadableConversation = "The previous conversation could not be read and was discarded"
+
+// errUnreadableReset is what the person reads when New conversation over
+// an item log that cannot be read fails before the next generation is
+// committed; the cause goes to the server log.
+var errUnreadableReset = &protocol.Error{Code: protocol.CodeInternal,
+	Message: "The previous conversation could not be read, and New conversation did not finish. Try again.",
+	Data:    protocol.ReasonData(protocol.ErrorReasonNewConversationUnfinished)}
+
+// errUnreadableLog is what the person reads when their conversation's item
+// log cannot be read; the cause goes to the server log.
+var errUnreadableLog = &protocol.Error{Code: protocol.CodeInternal, Message: "This conversation could not be read. Start a new conversation.",
+	Data: protocol.ReasonData(protocol.ErrorReasonConversationUnreadable)}
 
 // removeLog is os.Remove; tests make it fail.
 var removeLog = os.Remove
@@ -77,21 +94,54 @@ func (s *Service) contextReplaced(ctx context.Context, member domain.MemberID, r
 	}
 }
 
-// seqFloor is the highest seq the member's items used: the stored floor
-// or the item log's last seq, whichever is higher.
-func (s *Service) seqFloor(id domain.MemberID, stored int64) (int64, error) {
-	l, err := acphost.OpenLogReadOnly(s.logPath(id))
-	if errors.Is(err, fs.ErrNotExist) {
-		return stored, nil
+// seqBlock is how many seqs one floor write reserves ahead.
+const seqBlock = 256
+
+// coverSeq has the stored seq floor at or above seq before a number up to
+// seq leaves the service, so no later conversation numbers an item at or
+// below it. A write reserves seqBlock more, so a stream writes once a
+// block; the seqs it skips are never used.
+func (s *Service) coverSeq(ctx context.Context, m *member, seq int64) error {
+	m.floorMu.Lock()
+	defer m.floorMu.Unlock()
+	if seq <= m.floor {
+		return nil
 	}
-	if err != nil {
-		return 0, fmt.Errorf("assistant: read the item log's last seq: %w", err)
+	if err := s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, seq+seqBlock); err != nil {
+		return fmt.Errorf("assistant: %w", err)
+	}
+	m.floor = seq + seqBlock
+	return nil
+}
+
+// minItemLine is at most the bytes of any line acphost.Log.Append writes:
+// each holds the seq, epoch, time, turn and kind keys and a newline.
+const minItemLine = 64
+
+// seqFloor is the highest seq the member's items used: the stored floor
+// or the item log's last seq, whichever is higher. Over a log it cannot
+// read, unreadable is the read error and the floor counts one seq for
+// every minItemLine bytes of the log above the stored floor: the log
+// started at or below that floor (ensureLog), never compacted, and only
+// Append adds seqs, one more per line.
+func (s *Service) seqFloor(id domain.MemberID, stored int64) (floor int64, unreadable, err error) {
+	path := s.logPath(id)
+	l, unreadable := acphost.OpenLogReadOnly(path)
+	if errors.Is(unreadable, fs.ErrNotExist) {
+		return stored, nil, nil
+	}
+	if unreadable != nil {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			return 0, unreadable, fmt.Errorf("assistant: measure the item log: %w", statErr)
+		}
+		return stored + info.Size()/minItemLine, unreadable, nil
 	}
 	last := l.LastSeq()
 	if err = l.Close(); err != nil {
-		return 0, fmt.Errorf("assistant: read the item log's last seq: %w", err)
+		return 0, nil, fmt.Errorf("assistant: read the item log's last seq: %w", err)
 	}
-	return max(stored, last), nil
+	return max(stored, last), nil, nil
 }
 
 // ensureLog creates the member's missing item log after the stored floor,
@@ -179,6 +229,54 @@ func (s *Service) recoverLogs(ctx context.Context) error {
 	return nil
 }
 
+// discardedLocked tells the person, with an Assistant option on, that the
+// conversation whose unreadable log kept holds was discarded, unless the
+// item log already holds that notice, and then removes kept. Kept stays
+// while the notice is owed, so the next start writes it. It runs once the
+// next generation is committed. The caller holds m.op.
+func (s *Service) discardedLocked(ctx context.Context, m *member, kept string) error {
+	if s.cfg.Sandbox || s.cfg.Wake {
+		told, err := s.toldDiscarded(m.id)
+		if err == nil && !told {
+			err = s.recordLocked(ctx, m, acphost.Notice{Severity: "warning", Title: unreadableConversation, Description: "Your new conversation starts empty."})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return removeKept(kept)
+}
+
+// toldDiscarded reports whether the member's item log, which each New
+// conversation starts again, holds the notice that the previous
+// conversation was discarded.
+func (s *Service) toldDiscarded(id domain.MemberID) (bool, error) {
+	l, err := s.openLog(id)
+	if err != nil || l == nil {
+		return false, err
+	}
+	defer func() { _ = l.Close() }()
+	for after := int64(0); ; {
+		page, err := l.ReadAfter(after, protocol.ACPHistoryMaxLimit)
+		if err != nil || len(page) == 0 {
+			return false, err
+		}
+		for _, it := range page {
+			if it.Kind == acphost.KindNotice && it.Notice != nil && it.Notice.Title == unreadableConversation {
+				return true, nil
+			}
+		}
+		after = page[len(page)-1].Seq
+	}
+}
+
+// unparsable reports whether err, from opening an item log, is about what
+// the log holds rather than a failure to read it.
+func unparsable(err error) bool {
+	var pathErr *fs.PathError
+	return err != nil && !errors.As(err, &pathErr)
+}
+
 func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept string) error {
 	generation, err := strconv.ParseInt(kept[strings.LastIndex(kept, keptSuffix)+len(keptSuffix):], 10, 64)
 	if err != nil {
@@ -191,5 +289,22 @@ func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept strin
 	if row.Generation == generation {
 		return s.restoreLog(id, kept)
 	}
-	return removeKept(kept)
+	if row.Generation != generation+1 {
+		return removeKept(kept)
+	}
+	l, err := acphost.OpenLogReadOnly(kept)
+	switch {
+	case err == nil:
+		return errors.Join(l.Close(), removeKept(kept))
+	case !unparsable(err):
+		slog.Warn("assistant: read the ended item log; the next start reads it again", "member", id, "error", err)
+		return nil
+	}
+	m := s.member(id)
+	m.op.Lock()
+	defer m.op.Unlock()
+	if err = s.discardedLocked(ctx, m, kept); err != nil {
+		slog.Warn("assistant: finish New conversation over an unreadable item log", "member", id, "error", err)
+	}
+	return nil
 }

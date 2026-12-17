@@ -24,40 +24,39 @@ func (s *Service) deliverResult(ctx context.Context, msg *store.RoomMessage, act
 	if msg.Via == domain.ViaAgentMail {
 		return s.deliverWake(ctx, msg, approver, claimAdmission)
 	}
+	admission := claimAdmission
+	if admission == nil {
+		admission = s.deliveryAdmission(run.ID)
+	}
 	var (
 		claimed bool
-		stored  *store.RoomMessage
+		receipt Receipt
+		outcome string
+		failure *store.RoomMessageFailure
 	)
-	claim := func() error {
+	// The claim and the delivery share one admission, so protecting the
+	// session finds the message still queued, or recorded as it left.
+	if err := admission(func() error {
 		var err error
 		claimed, err = s.cfg.Store.ClaimRoomMessage(ctx, msg.ID, s.now(), force, string(approver))
-		if err != nil || claimed {
+		if err != nil || !claimed {
 			return err
 		}
-		stored, err = s.cfg.Store.GetRoomMessage(ctx, msg.ID)
-		return err
-	}
-	if claimAdmission != nil {
-		if err := claimAdmission(claim); err != nil {
-			return Result{}, err
-		}
-	} else if err := claim(); err != nil {
+		// Do not publish the uncertain claim before attempting PTY delivery.
+		// A publication outage must never turn an otherwise unattempted
+		// steer into a durable "uncertain" result.
+		receipt, outcome, failure = s.deliver(ctx, msg, actor, run, func(fn func() error) error { return fn() }, steer)
+		return nil
+	}); err != nil {
 		return Result{}, err
 	}
 	if !claimed {
-		if stored == nil {
-			var err error
-			stored, err = s.cfg.Store.GetRoomMessage(ctx, msg.ID)
-			if err != nil {
-				return Result{}, err
-			}
+		stored, err := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
+		if err != nil {
+			return Result{}, err
 		}
 		return Result{Message: stored, Receipt: receiptForState(stored.State)}, nil
 	}
-	// Do not publish the uncertain claim before attempting PTY delivery. A
-	// publication outage must never turn an otherwise unattempted steer into
-	// a durable "uncertain" result.
-	receipt, outcome, failure := s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), steer)
 	// The terminal may already hold the message, so recording it must not
 	// depend on the caller staying connected.
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentDeliveryTimeout)
@@ -79,6 +78,10 @@ func (s *Service) settleResult(ctx context.Context, msg *store.RoomMessage, rece
 	stored, err := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
 	if err != nil {
 		return Result{}, err
+	}
+	if stored.State == store.RoomMessageCancelled {
+		// The session was protected once the delivery's admission ended.
+		return Result{Message: stored}, nil
 	}
 	return Result{Message: stored, Receipt: receipt, Outcome: outcome}, nil
 }
@@ -107,21 +110,36 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			}
 			return err
 		}
-		if freshRun.Protected {
-			revoked = &store.RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery; it takes no messages until it is unprotected"}
+		target := permissions.RunTarget(freshRun, ws.SteerOthers)
+		if freshRun.Protected && permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target) != nil {
+			protected := store.ProtectedFailure
+			revoked = &protected
 			return nil
 		}
-		if denied := permissions.Check(permissions.Steer,
-			permissions.ActorOf(freshActor),
-			permissions.Target{Workspace: ws.ID, Extra: freshRun.ExtraWorkspaces(), Owner: freshRun.MemberID, Protected: freshRun.Protected, SteerOthers: ws.SteerOthers}); denied != nil {
+		if denied := permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target); denied != nil {
 			revoked = &store.RoomMessageFailure{Code: "steer_denied", Message: denied.Error()}
 			return nil
 		}
 		// The initial values are retained only for low-level test injectors;
 		// production canonical injection receives the freshly authorized actor.
 		actor, run = freshActor, freshRun
+		// The agent takes a message only while it waits, so it is recorded
+		// waiting before any holder of the session has it.
+		waits, err := s.cfg.Store.MarkRoomMessageWaiting(ctx, msg.ID, s.now(), "")
+		if err != nil {
+			return err
+		}
+		if !waits {
+			revoked = &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the message no longer waits to be sent"}
+			return nil
+		}
 		attempted = true
 		outcome, err = s.inject(ctx, msg, actor, run, steer)
+		if err == nil && outcome == acphost.OutcomeQueued {
+			// Inside the admission, so protecting the session finds the
+			// message waiting and cancels it.
+			err = s.recordQueued(ctx, msg)
+		}
 		return err
 	}
 	err := admit(accept)
@@ -136,17 +154,33 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			// The message is claimed and nothing reached the agent.
 			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not get to deliver it: " + err.Error()}
 		}
+		if errors.Is(err, domain.ErrPromptRefused) {
+			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "agent_refused", Message: err.Error()}
+		}
 		if ClassifyReceipt(err) != ReceiptNotSent {
 			return ReceiptUncertain, "", nil
 		}
-		return ReceiptNotSent, "", handoffFailure(err)
+		return ReceiptNotSent, "", handoffFailure(msg.ID, err)
 	}
 	return ReceiptSent, outcome, nil
 }
 
-// handoffFailure is the failure of a message the server could not hand to the
-// agent.
-func handoffFailure(err error) *store.RoomMessageFailure {
+// notHandedOver is what a person reads of a message the server did not hand
+// to the agent.
+const notHandedOver = "the server did not hand the message to the agent"
+
+// handoffFailure is the failure of message id, which the server could not
+// hand to the agent. A failed take is logged with its cause, which names
+// the server's own state, and recorded without it.
+func handoffFailure(id string, err error) *store.RoomMessageFailure {
+	if errors.Is(err, store.ErrProtected) {
+		protected := store.ProtectedFailure
+		return &protected
+	}
+	if errors.Is(err, acphost.ErrNotTaken) {
+		slog.Warn("collab: hand a message to the agent", "message", id, "error", err)
+		return &store.RoomMessageFailure{Code: "prompt_not_sent", Message: notHandedOver}
+	}
 	code := "session_unavailable"
 	switch {
 	case errors.Is(err, acphost.ErrUnsupportedImage):
@@ -189,7 +223,7 @@ func (s *Service) agentDelivered(ctx context.Context, id string, deliveryErr err
 	// A message held while the agent started, which the server then could
 	// not hand over.
 	case deliveryErr != nil && ClassifyReceipt(deliveryErr) == ReceiptNotSent:
-		failure = handoffFailure(deliveryErr)
+		failure = handoffFailure(id, deliveryErr)
 	case deliveryErr != nil:
 		failure = &store.RoomMessageFailure{Code: "agent_refused", Message: deliveryErr.Error()}
 	}
@@ -228,18 +262,33 @@ type notSentError struct{ failure *store.RoomMessageFailure }
 
 func (e notSentError) Error() string { return e.failure.Message }
 
+// unconfirm records each message an earlier server process took for its
+// agent, but did not record written to it, as uncertain: its sender reads
+// that the agent may not have it.
+func (s *Service) unconfirm(ctx context.Context) error {
+	ids, err := s.cfg.Store.UnconfirmRoomMessages(ctx, s.bootAt, &store.RoomMessageFailure{Code: "write_uncertain", Message: "the server stopped while handing the message to the agent, which may not have it", Retryable: true})
+	if err != nil {
+		return fmt.Errorf("collab: settle messages taken before the restart: %w", err)
+	}
+	return s.publishIDs(ctx, ids)
+}
+
 func (s *Service) dropAgentQueued(ctx context.Context) error {
 	ids, err := s.cfg.Store.DropAgentQueuedRoomMessages(ctx, &store.RoomMessageFailure{Code: "agent_disconnected", Message: acphost.ErrClosed.Error()})
 	if err != nil {
 		return fmt.Errorf("collab: settle messages queued before the restart: %w", err)
 	}
+	return s.publishIDs(ctx, ids)
+}
+
+func (s *Service) publishIDs(ctx context.Context, ids []string) error {
 	for _, id := range ids {
 		msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
 		if err != nil {
-			return fmt.Errorf("collab: read dropped message %s: %w", id, err)
+			return fmt.Errorf("collab: read settled message %s: %w", id, err)
 		}
 		if err := s.publishMessage(ctx, msg); err != nil {
-			return fmt.Errorf("collab: publish dropped message %s: %w", id, err)
+			return fmt.Errorf("collab: publish settled message %s: %w", id, err)
 		}
 	}
 	return nil
@@ -321,14 +370,12 @@ func (s *Service) redeliver(ctx context.Context, msg *store.RoomMessage) (bool, 
 		return true, fmt.Errorf("collab: send again after the restart: %w", err)
 	case failure != nil:
 		return true, notSentError{failure}
+	case receipt == ReceiptUncertain:
+		return true, acphost.ErrPromptUnaccepted
 	case receipt != ReceiptSent:
 		return true, acphost.ErrClosed
 	case outcome != acphost.OutcomeQueued:
 		return true, nil
-	}
-	// What the session waits for may have changed over the restart.
-	if err = s.markAgentQueued(ctx, msg); err != nil {
-		slog.Warn("collab: record why a message is held again", "message", msg.ID, "error", err)
 	}
 	return false, nil
 }
@@ -343,25 +390,31 @@ func withRedelivery(ctx context.Context) context.Context {
 // the session recorded who sent it the first time.
 func Redelivered(ctx context.Context) bool { return ctx.Value(redelivery{}) != nil }
 
-// markAgentQueued records that the agent has not taken msg yet, with the
-// cause when the session itself holds it.
-func (s *Service) markAgentQueued(ctx context.Context, msg *store.RoomMessage) error {
-	if held, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && s.cfg.Awaiting != nil {
+// recordQueued records msg, which the session holds for its agent, as sent
+// and waiting for the agent, with why the session holds it, in one write.
+// One sent again after a restart was sent already; one the session settled
+// first keeps what it settled. When the write fails the session lets go of
+// msg, which then never reached the agent.
+func (s *Service) recordQueued(ctx context.Context, msg *store.RoomMessage) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentDeliveryTimeout)
+	defer cancel()
+	var cause string
+	if s.cfg.Awaiting != nil {
 		s.heldMu.Lock()
 		defer s.heldMu.Unlock()
-		if cause := s.cfg.Awaiting(msg.RunID, msg.ID); cause != "" {
-			_, err := held.MarkRoomMessageAwaiting(ctx, msg.ID, cause)
-			return err
-		}
+		cause = s.cfg.Awaiting(msg.RunID, msg.ID)
 	}
-	_, err := s.cfg.Store.MarkRoomMessageAgentQueued(ctx, msg.ID)
+	_, err := s.cfg.Store.MarkRoomMessageWaiting(ctx, msg.ID, s.now(), cause)
+	if err != nil && s.cfg.LetGo != nil && s.cfg.LetGo(msg.RunID, []string{msg.ID}) {
+		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
 	return err
 }
 
 // HoldChanged stores why run's session holds each of messages now, after
 // the session let them go or holds them for another reason, and publishes
 // each that changed: one let go has no cause. A message not recorded as
-// queued yet is left to markAgentQueued.
+// queued yet is left to recordQueued.
 func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
 	held, ok := s.cfg.Store.(store.OpenRoomRequestStore)
 	if !ok || s.cfg.Awaiting == nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -37,6 +38,34 @@ func TestParseListeningPortsFromACapturedRun(t *testing.T) {
 	}
 }
 
+// The service visible over localhost need not be the one listening on the
+// sandbox IP or on the other address family at that same port.
+func TestListeningPortsPreferTheForwardedSite(t *testing.T) {
+	const listing = `0: 020011AC:1F90 00000000:0000 0A 0 0 0 0 0 10
+1: 00000000000000000000000000000000:1F90 00000000:0000 0A 0 0 0 0 0 11
+2: 0100007F:1F90 00000000:0000 0A 0 0 0 0 0 12
+3: 020011AC:1F91 00000000:0000 0A 0 0 0 0 0 10
+4: 00000000000000000000000001000000:1F91 00000000:0000 0A 0 0 0 0 0 13
+5: 020011AC:1F92 00000000:0000 0A 0 0 0 0 0 10
+
+/proc/1/exe -> /usr/bin/private
+/proc/2/exe -> /usr/bin/site
+/proc/1/fd:
+3 -> socket:[10]
+4 -> socket:[11]
+/proc/2/fd:
+3 -> socket:[12]
+4 -> socket:[13]`
+	want := []protocol.DevPort{
+		{Port: 8080, Address: "127.0.0.1", Process: "site"},
+		{Port: 8081, Address: "::1", Process: "site"},
+		{Port: 8082, Address: "172.17.0.2", Process: "private"},
+	}
+	if got := parseListeningPorts(listing); !slices.Equal(got, want) {
+		t.Fatalf("ports = %+v, want %+v", got, want)
+	}
+}
+
 // TestListeningScriptFindsThisProcess runs the real script against this
 // machine's /proc, where the test binary itself is listening.
 func TestListeningScriptFindsThisProcess(t *testing.T) {
@@ -56,6 +85,36 @@ func TestListeningScriptFindsThisProcess(t *testing.T) {
 	want := protocol.DevPort{Port: listener.Addr().(*net.TCPAddr).Port, Address: "127.0.0.1", Process: filepath.Base(binary)}
 	if got := parseListeningPorts(string(out)); !slices.Contains(got, want) {
 		t.Fatalf("ports = %+v, want %+v among them; script output:\n%s", got, want, out)
+	}
+}
+
+func TestDevelopmentPortListFencesAutomaticDiscoveryOnHandoff(t *testing.T) {
+	e, run := developmentFixture(t)
+	other := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Equal(argv, []string{"/bin/sh", "-c", listeningScript}) {
+			return 0, "", e.db.TransferRun(t.Context(), run.ID, other.ID)
+		}
+		return 0, "", nil
+	}
+	e.rt.mu.Unlock()
+	list := func(ownedOnly bool) error {
+		raw, _ := json.Marshal(protocol.DevPortListParams{OwnedOnly: ownedOnly})
+		_, err := e.sched.CallDevelopment(t.Context(), run.ID, control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}, protocol.MethodDevPortList, raw, func() error { return nil })
+		return err
+	}
+	if err := list(true); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("handoff during automatic discovery: %v", err)
+	}
+	e.rt.mu.Lock()
+	e.rt.execHandler = nil
+	e.rt.mu.Unlock()
+	if err := list(true); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("automatic discovery after handoff: %v", err)
+	}
+	if err := list(false); err != nil {
+		t.Fatalf("ordinary port list after handoff: %v", err)
 	}
 }
 

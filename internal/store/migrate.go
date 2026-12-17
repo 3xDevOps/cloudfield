@@ -4553,7 +4553,23 @@ CREATE TABLE assistant_context_options (
 	wake    INTEGER NOT NULL CHECK (wake IN (0, 1))
 );
 `,
-	// v189: revoke saved Team answers in the transaction that changes
+	// v189: what kind of input first brought an Assistant context to its
+	// level (store/context_level.go): '' a read, 'error' a call's error
+	// reply.
+	`
+ALTER TABLE assistant_contexts ADD COLUMN level_cause TEXT NOT NULL DEFAULT '' CHECK (level_cause IN ('', 'error'));
+`,
+	// v190: on a person-trust entry that is not a rule, a reason stays
+	// only when the member wrote it, in every stored version too; a rule
+	// keeps the reason the member saved it with.
+	`
+UPDATE assistant_memory SET reason = '', reason_by = ''
+	WHERE kind <> 'rule' AND trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
+UPDATE assistant_memory_versions SET reason = '', reason_by = ''
+	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '')
+	AND entry_id IN (SELECT id FROM assistant_memory WHERE kind <> 'rule');
+`,
+	// v191: revoke saved Team answers in the transaction that changes
 	// their sources, including reads omitted from an answer's citations.
 	`
 CREATE INDEX peer_quote_session ON peer_request(json_extract(subject, '$.run_id'))
@@ -4617,7 +4633,7 @@ BEGIN
 	);
 END;
 `,
-	// v190: only the owner's device matches a completed empty search.
+	// v192: only the owner's device matches a completed empty search.
 	`
 ALTER TABLE peer_request ADD COLUMN suggestion_id TEXT;
 ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion_version > 0);

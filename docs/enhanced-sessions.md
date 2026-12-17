@@ -452,6 +452,35 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - `Esc` in an empty composer moves focus to the timeline. `Esc` again leaves the
   session.
 
+### Pictures, diagrams and math
+
+Ask any Enhanced agent to include a screenshot in its reply, for example
+`![Desktop preview](sandbox:/tmp/desktop.png)`. Click or tap a picture to
+open it full size. Click again or pinch to zoom. If it fails, check the
+path in **Copy the reply**, then choose **Retry**.
+
+- Relative paths and `/workspace/…` read the session's current checkout.
+  For `/tmp/…`, you need permission to steer the session and use its login.
+  Temporary images must be regular PNG, JPEG, GIF or WebP files up to 8 MiB,
+  not links. If the session is asleep, choose **Resume** to load them.
+  Sessions started before the image reader was installed need a
+  new sandbox. Ask the agent to copy the file into the checkout and link it
+  there before closing: closing removes `/tmp`.
+- Pictures the agent sends directly as ACP image blocks stay with the
+  conversation. Anyone who can read the chat can see them. The same formats
+  and size limit apply, up to 64 distinct images or 128 MiB per session.
+- Web images load from their site. For a private picture, use a session
+  path instead of publishing it.
+
+Ask for a `mermaid` code block to see a diagram, or for LaTeX between
+`$…$` for inline math and `$$…$$` for a separate equation. Chat renders both
+locally. Choose **Expand** to zoom a diagram. **Show source** reveals the
+original diagram or block equation.
+Unfinished or unsupported diagrams stay as code. Tables, task lists and
+fenced code also work.
+
+### After a turn
+
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
 **Close** ends the session: its work is committed to its branch and its
@@ -498,6 +527,9 @@ set the agent's mode, and its model and effort together (**Fable 5.2 / High**). 
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
 
+People watching this session can [preview your draft](terminal.md#messages-and-notes)
+while it's in the message box. Click a teammate's preview to expand it.
+
 An unsent message stays with its session across pages, mode switches and reconnects.
 Reloading the page discards it. While the agent reconnects, the composer keeps
 its shape and Send stays disabled until it is back; an empty box and Send's
@@ -512,9 +544,11 @@ retry is refused with the server's error.
 
 Steering, answering, interrupting and changing options need control of the session.
 The owner's desktop tab takes it when it first shows Chat and nobody holds
-it. Without control you still get **Send**, and the message waits for the
-controller as in a Standard session ([Messages and
-notes](terminal.md#messages-and-notes)). From a shell,
+it. Clicking the box or starting to type takes control if it's free. If
+another person controls the session, **Send** makes a suggestion without
+requesting control. If they release control while your suggestion waits,
+click **Take control to decide** under your message, then **Approve** to
+skip the rest of the 45-second wait. From a shell,
 `cfd interrupt <session-id>` stops the turn and
 `cfd session set <session-id>` changes the model or effort
 ([Launch an Enhanced session](#launch-an-enhanced-session)): they work while
@@ -658,7 +692,9 @@ then delivered into the turn of the agent that picks it up. A member without
 session is protected or the member does not control it, the session is paused
 or has not come back from the wake yet, or the agent does not support
 steering, the call sends nothing: it returns the message as stored, still
-queued, with the reason in `not_delivered`. If the steer itself fails,
+queued, with the reason in `not_delivered`. A message that protecting the
+session cancelled comes back as stored, cancelled, with no `not_delivered`.
+If the steer itself fails,
 the agent may have the message: it reads `uncertain` with the error and is not
 queued again. `cfd message` sends each call under a new key, so it
 cannot deliver a queued message now.
@@ -1146,10 +1182,12 @@ A message sent while no conversation is open is answered as `sent` with
 reaches the agent, in the order sent, once one opens. A move to another
 account keeps it for the conversation the move restores, and a server
 restart keeps it waiting. If the session closes, stops or switches to
-Standard first, the message reads **Not sent**: send it again. The chat
-marks it **Waits for a conversation**, and **Take back** on your own waiting
-message withdraws it and puts its text back in the message box. The session does not fall asleep while it
-waits.
+Standard first, the message reads **Not sent**: send it again. Protecting the
+session cancels it at once, unless you may steer the protected session: an
+admin, or its owner with the collaborator role. The chat marks it **Waits for
+a conversation**,
+and **Take back** on your own waiting message withdraws it and puts its text
+back in the message box. The session does not fall asleep while it waits.
 
 A new conversation starts with nobody's choice only when restoring is
 impossible by design or the earlier one held nothing, and the session's

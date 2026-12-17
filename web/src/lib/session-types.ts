@@ -309,6 +309,8 @@ export interface SessionStreamAck {
   control_generation?: number
   code?: number
   error?: string
+  /** Names a refusal whose `error` is a sentence written for a person. */
+  reason?: string
 }
 
 /** Carried by run.input.answer, run.acp.cancel and run.acp.set_option. */

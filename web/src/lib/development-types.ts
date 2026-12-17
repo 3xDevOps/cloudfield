@@ -274,7 +274,7 @@ export interface DevBrowserActionParams extends DevBrowserPageTarget, DevControl
   delta_x?: number
   delta_y?: number
   button?: string
-  phase?: 'down' | 'move' | 'up' | 'cancel'
+  phase?: 'down' | 'move' | 'up' | 'cancel' | 'click'
   touch_id?: number
   click_count?: number
   timeout_ms?: number

@@ -9,19 +9,26 @@ import { useCapability } from '@/store/hooks'
 
 type Checkout = Pick<Run, 'id' | 'workspace_id'>
 
-const CheckoutContext = createContext<Checkout | null>(null)
+export type ImageRun = Checkout & { linked: boolean }
+
+const CheckoutContext = createContext<ImageRun | null>(null)
 
 export function RunFileLinks({ run, children }: { run: Run; children: ReactNode }) {
   const linked = hasFiles(run, useCapability())
   const checkout = useMemo(
-    () => (linked ? { id: run.id, workspace_id: run.workspace_id } : null),
+    () => ({ id: run.id, workspace_id: run.workspace_id, linked }),
     [linked, run.id, run.workspace_id],
   )
   return <CheckoutContext.Provider value={checkout}>{children}</CheckoutContext.Provider>
 }
 
-export function useFileCheckout(): Checkout | null {
+export function useImageRun() {
   return useContext(CheckoutContext)
+}
+
+export function useFileCheckout(): Checkout | null {
+  const run = useContext(CheckoutContext)
+  return run?.linked ? run : null
 }
 
 /**
@@ -31,7 +38,7 @@ export function useFileCheckout(): Checkout | null {
  * wrote as a Markdown link, is a link without asking.
  */
 export function FileLink({ target, explicit = false, children }: { target: FileTarget; explicit?: boolean; children: ReactNode }) {
-  const run = useContext(CheckoutContext)
+  const run = useFileCheckout()
   const listed = useStore((s) => run !== null && isListedFile(s.trees, run, target.path))
   // A change to the checkout drops its listings. A path that was a file stays
   // a link rather than losing its underline under the pointer.
@@ -62,7 +69,7 @@ export function FileLink({ target, explicit = false, children }: { target: FileT
 }
 
 export function PathText({ children }: { children: string }) {
-  const linked = useContext(CheckoutContext) !== null
+  const linked = useFileCheckout() !== null
   const matches = useMemo(() => (linked ? findPaths(children) : []), [linked, children])
   if (matches.length === 0) return children
   const out: ReactNode[] = []

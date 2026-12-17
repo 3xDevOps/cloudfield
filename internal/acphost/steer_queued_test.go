@@ -21,6 +21,8 @@ type steerQueuedAgent struct {
 	release chan struct{}
 	mu      sync.Mutex
 	took    []string
+	// confirmed lists the tags Config.Confirm got, in order.
+	confirmed []string
 }
 
 func newSteerQueuedAgent(t *testing.T, fix fixture, onSteer func(*mockAgent, json.RawMessage) (any, *acp.RequestError)) *steerQueuedAgent {

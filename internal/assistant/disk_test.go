@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,8 +100,8 @@ func TestNewConversationMeasuresAfterTheLogIsGone(t *testing.T) {
 	got.mu.Lock()
 	got.err = errors.New("measure failed")
 	got.mu.Unlock()
-	if _, err = w.svc.Reset(t.Context(), w.member); err == nil || !strings.Contains(err.Error(), "the new conversation started") || !strings.Contains(err.Error(), "measure failed") {
-		t.Fatalf("reset with a failed measure = %v, want the reset stated and the measure's error", err)
+	if _, err = w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatalf("reset with a failed measure = %v, want success: the new conversation started", err)
 	}
 	after, err := w.svc.stored(t.Context(), w.member)
 	if err != nil || after.Generation <= row.Generation {

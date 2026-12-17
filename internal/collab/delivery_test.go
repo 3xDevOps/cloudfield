@@ -165,6 +165,8 @@ func TestNotSentSteerRecordsTheDeliveryError(t *testing.T) {
 		{fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession), "session_unavailable", ""},
 		{fmt.Errorf("%w: wake the session: container start refused", domain.ErrPromptNotSent), "prompt_not_sent", ""},
 		{acphost.ErrUnsupportedImage, "unsupported_image", ""},
+		{fmt.Errorf("%w: %w", acphost.ErrNotTaken, errors.New("store: database is locked")), "prompt_not_sent", "the server did not hand the message to the agent"},
+		{fmt.Errorf("%w: %w", acphost.ErrNotTaken, store.ErrProtected), "session_protected", store.ProtectedFailure.Message},
 	} {
 		st, clock, ws, owner, _, run := setupCollab(t)
 		pty := &collabPTY{err: tc.err}
@@ -178,7 +180,8 @@ func TestNotSentSteerRecordsTheDeliveryError(t *testing.T) {
 		}
 		f := result.Message.Failure
 		want := cmp.Or(tc.want, tc.err.Error())
-		if result.Message.State != store.RoomMessageNotSent || f == nil || f.Code != tc.code || f.Message != want {
+		if result.Message.State != store.RoomMessageNotSent || f == nil || f.Code != tc.code || f.Message != want ||
+			errors.Is(tc.err, acphost.ErrNotTaken) && strings.Contains(f.Message, "acphost:") {
 			t.Fatalf("inject error %q: state %s failure %+v, want not_sent with code %s and the error", tc.err, result.Message.State, f, tc.code)
 		}
 	}
@@ -188,11 +191,14 @@ func TestHeldSteerTheServerCouldNotHandOverRecordsWhy(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		code string
+		want string
 	}{
-		{acphost.ErrUnsupportedImage, "unsupported_image"},
-		{fmt.Errorf("%w: scheduler: read prompt image: gone", domain.ErrPromptNotSent), "prompt_not_sent"},
-		{fmt.Errorf("%w: the agent is not installed", ptyhost.ErrNoSession), "session_unavailable"},
-		{errors.New("the agent refused the prompt"), "agent_refused"},
+		{acphost.ErrUnsupportedImage, "unsupported_image", ""},
+		{fmt.Errorf("%w: scheduler: read prompt image: gone", domain.ErrPromptNotSent), "prompt_not_sent", ""},
+		{fmt.Errorf("%w: the agent is not installed", ptyhost.ErrNoSession), "session_unavailable", ""},
+		{errors.New("the agent refused the prompt"), "agent_refused", ""},
+		{fmt.Errorf("%w: %w", acphost.ErrNotTaken, errors.New("store: database is locked")), "prompt_not_sent", "the server did not hand the message to the agent"},
+		{fmt.Errorf("%w: %w", acphost.ErrNotTaken, store.ErrProtected), "session_protected", store.ProtectedFailure.Message},
 	} {
 		st, clock, ws, owner, _, run := setupCollab(t)
 		service, err := New(Config{
@@ -213,7 +219,8 @@ func TestHeldSteerTheServerCouldNotHandOverRecordsWhy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.State != store.RoomMessageNotSent || got.Failure == nil || got.Failure.Code != tc.code || got.Failure.Message != tc.err.Error() {
+		if got.State != store.RoomMessageNotSent || got.Failure == nil || got.Failure.Code != tc.code || got.Failure.Message != cmp.Or(tc.want, tc.err.Error()) ||
+			errors.Is(tc.err, acphost.ErrNotTaken) && strings.Contains(got.Failure.Message, "acphost:") {
 			t.Fatalf("held steer settled with %q: state %s failure %+v, want not_sent with code %s", tc.err, got.State, got.Failure, tc.code)
 		}
 	}

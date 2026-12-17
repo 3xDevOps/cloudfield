@@ -1397,8 +1397,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// The keeper's replay can end a turn before setRun, and turnState needs
 	// the published session to forward a child run's last message.
 	published := make(chan struct{})
+	logPath := d.s.cfg.PTY.ItemLogPath(runID)
 	cfg := acphost.Config{
-		LogPath:    d.s.cfg.PTY.ItemLogPath(runID),
+		LogPath:    logPath,
+		SaveImage:  func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data) },
 		Cwd:        d.s.cfg.WorktreeMount,
 		MCPServers: mcp,
 		SessionID:  sessionID,
@@ -1418,6 +1420,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
 		AgentCommand:    adapter[0],
 		TitleLookup:     titleLookup,
+		Take:            d.s.take,
+		GiveBack:        d.s.giveBack,
+		Confirm:         d.s.confirm,
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// A turn the driver ends by closing its session reports
@@ -1842,6 +1847,8 @@ func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 		// of any prompt sent to it.
 		queued := d.behind[run]
 		delete(d.behind, run)
+		d.s.startTransfer(run)
+		defer d.s.endTransfer(run)
 		d.mu.Unlock()
 		if !r.session.Requeue(queued) {
 			// The agent went away while its session opened, and not every
