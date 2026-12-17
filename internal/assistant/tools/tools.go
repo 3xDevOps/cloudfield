@@ -307,6 +307,7 @@ func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Re
 // returns, so before any byte of the reply is written. Whatever reply or
 // error the call returns, from any stage, lowers the context first.
 func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
+	ctx = context.WithValue(ctx, servedKey{}, new(servedErrors))
 	result, rpcErr, ended := s.noted(ctx, req)
 	if lowerErr := s.lower(ctx, req, result, rpcErr); lowerErr != nil {
 		slog.Info("assistant tool", "method", req.Method, "outcome", "level_not_recorded")
@@ -411,7 +412,7 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 		return nil, rpcErr, ""
 	}
 	note := s.levelNote(ctx, req, tier)
-	if len(relay) > 0 || asks || note != "" || tier == tierReversible && s.marked(ctx) {
+	if len(relay) > 0 || asks || note != "" || tier == tierReversible && s.marked(ctx) && !slices.Contains(OwnWrites, req.Method) {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier, note)
@@ -420,8 +421,12 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 	}
 	if screened {
 		var returned bool
+		served := fromServedCall(ctx, rpcErr)
 		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {
 			admitted()
+		}
+		if served && returned {
+			servedError(ctx, rpcErr)
 		}
 	}
 	outcome := "ok"

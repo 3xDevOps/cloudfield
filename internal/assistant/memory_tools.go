@@ -353,9 +353,15 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	level, err := c.level.Of(ctx)
+	level, ws, err := c.trustAndScope(ctx)
 	if err != nil {
-		level = protocol.ContextLevelOutside
+		return nil, err
+	}
+	if exists {
+		level, ws = changeLevel(level, ws, cur), cur.WorkspaceID
+	}
+	if exists && cur.State == memstore.StateQuarantined && levelRank(cur.Trust) < levelRank(level) {
+		level = cur.Trust
 	}
 	state := memstore.StateOnWrite(level)
 	ms := c.s.cfg.MemoryStore
@@ -382,10 +388,6 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 		if n > memstore.MaxActiveBytes {
 			return nil, refuseBytes(n)
 		}
-	}
-	ws, err := c.scope(ctx)
-	if err != nil {
-		return nil, err
 	}
 	w := memstore.Write{Kind: k, Slug: slug, Body: p.Body, Reason: p.Reason, ReasonBy: memstore.ByAssistant,
 		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: t.sourceKind, SourceRef: t.sourceRef,
@@ -414,17 +416,37 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	return res, nil
 }
 
-// scope is the one workspace whose text this context read, or every
-// workspace when it read none or several.
-func (c *memoryCaller) scope(ctx context.Context) (domain.WorkspaceID, error) {
-	read, err := c.level.Workspaces(ctx)
+// trustAndScope is a write's trust and a new entry's scope, from one read
+// of the context. Only an own context that read exactly one tree, in a
+// workspace the member reaches, writes as own, scoped to that workspace;
+// any other own context counts as outside. Every other level scopes to
+// every workspace.
+func (c *memoryCaller) trustAndScope(ctx context.Context) (protocol.ContextLevel, domain.WorkspaceID, error) {
+	wc, err := c.level.Write(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if len(read) == 1 {
-		return read[0], nil
+	if wc.Level != protocol.ContextLevelOwn {
+		return wc.Level, "", nil
 	}
-	return "", nil
+	reached, err := c.reached(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if !wc.Known || !slices.Contains(reached, wc.Workspace) {
+		return protocol.ContextLevelOutside, "", nil
+	}
+	return wc.Level, wc.Workspace, nil
+}
+
+// changeLevel is the level a change of cur is made at, from a context at
+// level whose one workspace is ws: at own, only an entry scoped to ws
+// keeps own, and any other counts as outside.
+func changeLevel(level protocol.ContextLevel, ws domain.WorkspaceID, cur memstore.Entry) protocol.ContextLevel {
+	if level == protocol.ContextLevelOwn && cur.WorkspaceID != ws {
+		return protocol.ContextLevelOutside
+	}
+	return level
 }
 
 // reached is the workspaces the member reaches now.
@@ -477,11 +499,11 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 	case !exists:
 		return nil, c.retiredOrMissing(ctx, st, t, k, slug, p.Path)
 	}
-	level, err := c.level.Of(ctx)
+	level, ws, err := c.trustAndScope(ctx)
 	if err != nil {
-		level = protocol.ContextLevelOutside
+		return nil, err
 	}
-	if memstore.StateOnWrite(level) == memstore.StateQuarantined {
+	if memstore.StateOnWrite(changeLevel(level, ws, cur)) == memstore.StateQuarantined {
 		return nil, refuseLowRetire(p.Path)
 	}
 	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason,

@@ -249,11 +249,11 @@ func (f *fakeMemory) MarkPrivateRead(_ context.Context, member domain.MemberID) 
 
 // fakeLevel is a context whose level, kind and workspaces a test sets.
 type fakeLevel struct {
-	mu         sync.Mutex
-	level      protocol.ContextLevel
-	wake       string
-	inWake     bool
-	workspaces []domain.WorkspaceID
+	mu        sync.Mutex
+	level     protocol.ContextLevel
+	wake      string
+	inWake    bool
+	workspace domain.WorkspaceID
 }
 
 func (l *fakeLevel) Of(context.Context) (protocol.ContextLevel, error) {
@@ -268,10 +268,10 @@ func (l *fakeLevel) Wake(context.Context) (string, bool) {
 	return l.wake, l.inWake
 }
 
-func (l *fakeLevel) Workspaces(context.Context) ([]domain.WorkspaceID, error) {
+func (l *fakeLevel) Write(context.Context) (writeContext, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.workspaces, nil
+	return writeContext{Level: l.level, Workspace: l.workspace, Known: l.level != protocol.ContextLevelOwn || l.workspace != ""}, nil
 }
 
 // noLevels is the level of a tool socket that keeps no context.
@@ -349,7 +349,7 @@ func (f *memFixture) member(name string) *memberCtx {
 	if err := f.db.PutAssistantSession(context.Background(), &store.AssistantSession{MemberID: dm.ID, Agent: "claude", HarnessSessionID: "sess-" + name}); err != nil {
 		f.t.Fatal(err)
 	}
-	mc := &memberCtx{f: f, m: inTurn(f.svc.member(dm.ID)), level: &fakeLevel{level: protocol.ContextLevelOwn}}
+	mc := &memberCtx{f: f, m: inTurn(f.svc.member(dm.ID)), level: &fakeLevel{level: protocol.ContextLevelServer}}
 	mc.c = f.svc.memoryCaller(mc.m, mc.level, f.next)
 	mc.c.prompt = func() (acphost.UserMessage, bool) {
 		mc.mu.Lock()

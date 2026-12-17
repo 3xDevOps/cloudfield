@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -107,6 +108,10 @@ func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.Ro
 	if refused != nil {
 		result, err := s.observeExisting(ctx, stored)
 		result.NotDelivered = refused.Error()
+		if errors.Is(refused, acphost.ErrNotTaken) {
+			slog.Warn("collab: hand a message to the agent now", "message", msg.ID, "error", refused)
+			result.NotDelivered = notHandedOver
+		}
 		return result, err
 	}
 	if uncertain {

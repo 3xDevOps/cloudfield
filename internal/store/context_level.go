@@ -69,9 +69,9 @@ func (d *DB) Open(ctx context.Context, r contextlevel.Ref, start contextlevel.Se
 			}
 		}
 		res, txErr := tx.ExecContext(ctx, `INSERT INTO assistant_contexts
-			(id, member_id, kind, generation, wake_id, level, read_level, trees, several, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			id, r.Member, r.Kind, generation, wake, int(st.Level), int(st.ReadLevel), string(trees), boolToInt(st.Several), now)
+			(id, member_id, kind, generation, wake_id, level, read_level, trees, several, level_cause, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			id, r.Member, r.Kind, generation, wake, int(st.Level), int(st.ReadLevel), string(trees), boolToInt(st.Several), string(st.Cause), now)
 		if txErr != nil {
 			return mapConstraint(txErr, ErrNotFound)
 		}
@@ -288,7 +288,7 @@ func markMail(ctx context.Context, tx *sql.Tx, from, to domain.RunID, at time.Ti
 	return markMessage(ctx, tx, to, sender, false, at)
 }
 
-const contextCols = `id, level, read_level, trees, several`
+const contextCols = `id, level, read_level, trees, several, level_cause`
 
 const contextWhere = `member_id = ? AND ((kind = 'conversation' AND generation = ?) OR (kind = 'wake' AND wake_id = ?))`
 
@@ -311,7 +311,7 @@ func scanContext(row interface{ Scan(...any) error }) (string, contextlevel.Stat
 		trees   string
 		several int
 	)
-	if err := row.Scan(&id, &st.Level, &st.ReadLevel, &trees, &several); err != nil {
+	if err := row.Scan(&id, &st.Level, &st.ReadLevel, &trees, &several, &st.Cause); err != nil {
 		return "", st, err
 	}
 	if err := json.Unmarshal([]byte(trees), &st.Trees); err != nil {
@@ -330,8 +330,9 @@ func lowerContext(ctx context.Context, tx *sql.Tx, id string, cur contextlevel.S
 	if err != nil {
 		return next, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE assistant_contexts SET level = min(level, ?), read_level = min(read_level, ?), trees = ?, several = ?
-		WHERE id = ?`, int(next.Level), int(next.ReadLevel), string(trees), boolToInt(next.Several), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE assistant_contexts SET level_cause = CASE WHEN ?1 < level THEN ?2 ELSE level_cause END,
+		level = min(level, ?1), read_level = min(read_level, ?3), trees = ?4, several = ?5 WHERE id = ?6`,
+		int(next.Level), string(next.Cause), int(next.ReadLevel), string(trees), boolToInt(next.Several), id); err != nil {
 		return next, err
 	}
 	return next, writeDrops(ctx, tx, id, cur, next, s, now)

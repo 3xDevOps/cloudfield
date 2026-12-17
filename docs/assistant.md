@@ -675,7 +675,10 @@ After one of these reads returns text, a result or an error, the assistant asks
 before every action for the rest of the conversation the read started in, even
 when the call that made the read hung up before the reply was sent: grants,
 approval rules and auto-approval pass nothing in it, and a pause, resume, watch
-or saved preference shows its card too. A read refused whole, such as
+or saved preference shows its card too. Its own memory writes, retires and
+rule requests are the exception: they never ask; from such a conversation a
+write is kept apart, a retire is refused and a rule request waits for Save
+rule. A read refused whole, such as
 `credential file: not read`, returns none. A conversation that had a turn
 before the server last started counts as one that did. After a restart with
 the option off, a conversation that called one of these reads, whatever it
@@ -1456,6 +1459,9 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `scheduler: install Claude Code for the assistant exited 1: ...` | The adapter install failed; npm's output follows the colon. Fix the cause (often network access), then **Retry** |
 | `assistant: 5 prompts are already queued; wait or remove one` | Five messages already wait. **Remove** one, or wait for the running turn |
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
+| `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u aether-server`) |
+| `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u aether-server`) |
+| The Assistant panel is empty where a conversation was; a client that reads the conversation gets `This conversation could not be read. Start a new conversation.` | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation**. The cause is in the server log (`sudo journalctl -u aether-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |

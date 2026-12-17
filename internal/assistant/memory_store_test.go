@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -95,7 +94,7 @@ func TestMemoryDeltaNamesStoredChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	w := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, wait for CI, promote")
 	delta, _, err := files.delta(ctx, conv, f.a.m.id, false)
 	if err != nil {
@@ -215,15 +214,16 @@ func TestMemoryUndoNeverPurges(t *testing.T) {
 func TestUndoCannotPromoteModelText(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ctx := t.Context()
+	ws, _ := ownRun(t, f, f.a)
 	f.a.setLevel(protocol.ContextLevelOwn)
 	f.a.level.mu.Lock()
-	f.a.level.workspaces = []domain.WorkspaceID{"ws-shop"}
+	f.a.level.workspace = ws.ID
 	f.a.level.mu.Unlock()
 	f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, then promote")
 	f.a.say(2)
 	f.a.setLevel(protocol.ContextLevelServer)
 	f.a.level.mu.Lock()
-	f.a.level.workspaces = nil
+	f.a.level.workspace = ""
 	f.a.level.mu.Unlock()
 	edit := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\npromote at once")
 
@@ -236,7 +236,7 @@ func TestUndoCannotPromoteModelText(t *testing.T) {
 		t.Fatal(err)
 	}
 	if e.Version != 3 || e.WrittenBy != memstore.ByAssistant || e.Confirmed || e.Trust != memstore.LevelOwn ||
-		e.WorkspaceID != "ws-shop" || e.Share != memstore.ShareMine || e.Body != "# Release steps\ntag, then promote" {
+		e.WorkspaceID != ws.ID || e.Share != memstore.ShareMine || e.Body != "# Release steps\ntag, then promote" {
 		t.Fatalf("the restored version = %+v; want version 1's author, trust, scope and share", e)
 	}
 	v, err := f.db.MemoryVersions(ctx, f.a.m.id, e.ID)
