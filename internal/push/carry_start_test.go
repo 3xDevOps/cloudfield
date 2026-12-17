@@ -2,7 +2,10 @@ package push
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"golang.org/x/crypto/ssh"
 )
 
 // carrySessions shows a carry request as the scheduler does: as the run's
@@ -459,4 +463,98 @@ func TestAStartRequestShownToItsNewOwnerIsPushedToThemAtOnce(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the request was not pushed to the member it waits on now")
 	}
+}
+
+// keyMember is a member who signs in with an SSH key alone, so a member
+// with a tailnet login can absorb them.
+func (h *harness) keyMember(name string) *domain.Member {
+	h.t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	m := &domain.Member{DisplayName: name, PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err = h.db.CreateMember(h.ctx, m); err != nil {
+		h.t.Fatal(err)
+	}
+	if err = h.db.GrantWorkspace(h.ctx, h.ws.ID, m.ID, ""); err != nil {
+		h.t.Fatal(err)
+	}
+	return m
+}
+
+// mergeInto merges absorbed into survivor, as member.merge does.
+func (h *harness) mergeInto(survivor, absorbed *domain.Member) {
+	h.t.Helper()
+	now := h.clock.now()
+	if err := h.db.CreateMergeCode(h.ctx, survivor.ID, "code", now, now.Add(time.Minute)); err != nil {
+		h.t.Fatal(err)
+	}
+	plan, err := h.db.PlanMerge(h.ctx, "code", absorbed.ID, "", now)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	pm, err := h.db.ProposeMerge(h.ctx, store.MergeProposal{CodeHash: "code", Proposer: absorbed.ID, Keep: survivor.ID, Digest: plan.Digest,
+		Now: now, Expires: now.Add(time.Minute)})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err = h.db.AcceptMerge(h.ctx, store.MergeAccept{ProposalID: pm.ProposalID, Caller: survivor.ID, Digest: plan.Digest, Now: now}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// TestAStartRequestMovedToAnotherMemberIsPushedToThemAsAFirstPush: a start
+// request that a member merge moves to the survivor is pushed to them at
+// once and again startRepush later, counted from that push, also across
+// restarts, and never a third time.
+func TestAStartRequestMovedToAnotherMemberIsPushedToThemAsAFirstPush(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	cy := h.keyMember("Cy")
+	phone, bobs := h.subscribe(cy), h.subscribe(h.bob)
+	run := h.run(cy, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	phone.startPushed(t, id, title)
+	phone.expectNone(t, testQuiet)
+	h.startPushes(id, 1)
+
+	h.clock.advance(10 * time.Minute)
+	if err := h.db.SetRunSandboxReleased(h.ctx, run.ID, h.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	h.mergeInto(h.bob, cy)
+	moved, err := h.db.GetRun(h.ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := carryInput(id, title, h.bob.ID)
+	h.runs.set(run.ID, in)
+	movedAt := h.clock.now()
+	h.publish(moved, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{in}})
+	bobs.startPushed(t, id, title)
+	bobs.expectNone(t, testQuiet)
+	if r := h.startPushes(id, 1); r.FirstPushedAt.Before(movedAt) {
+		t.Fatalf("first push of the moved request stored at %v, want at its push to Bob, after %v", r.FirstPushedAt, movedAt)
+	}
+
+	h.clock.advance(startRepush - time.Minute)
+	h.restartOn(run.ID)
+	bobs.expectNone(t, testQuiet)
+
+	h.clock.advance(time.Minute)
+	h.svc.Recheck(run.ID)
+	bobs.startPushed(t, id, title)
+	bobs.expectNone(t, testQuiet)
+	h.startPushes(id, 2)
+
+	h.restartOn(run.ID)
+	h.clock.advance(startRepush)
+	h.svc.Recheck(run.ID)
+	bobs.expectNone(t, testQuiet)
+	h.startPushes(id, 2)
 }

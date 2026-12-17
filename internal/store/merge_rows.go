@@ -79,6 +79,13 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"account links", `DELETE FROM identity_invitations WHERE consumed_at IS NULL AND member_id IN (?1, ?2)`},
 		{"identities", `UPDATE member_identities SET member_id = ?2 WHERE member_id = ?1`},
 		{"devices", `UPDATE member_devices SET member_id = ?2 WHERE member_id = ?1`},
+		// A start request of a tree the absorbed member owned waits on the
+		// survivor once its sessions move, and is pushed to them anew.
+		{"start requests' pushes", `UPDATE carry_requests SET pushes = 0, first_pushed_at = NULL
+			WHERE kind = 'unconfined_start' AND state = 'waiting' AND run_id IN (
+				SELECT r.id FROM runs r LEFT JOIN run_children c ON c.run_id = r.id AND c.detached = 0
+				JOIN runs root ON root.id = COALESCE(c.root_run_id, r.id)
+				WHERE COALESCE(NULLIF(root.home_member_id, ''), root.member_id) = ?1)`},
 		{"runs", `UPDATE runs SET member_id = ?2 WHERE member_id = ?1`},
 		{"questions", `UPDATE questions SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
 		{"pictures requests", `UPDATE questions SET pictures_requested_by = ?2 WHERE pictures_requested_by = ?1`},

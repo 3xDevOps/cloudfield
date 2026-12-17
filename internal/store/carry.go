@@ -218,8 +218,9 @@ type CarryRequest struct {
 	DecidedBy     domain.MemberID
 	DecidedDevice string
 	Result        string
-	// Pushes is how often a request to start a session was pushed, and
-	// FirstPushedAt when a device first took one; zero before.
+	// Pushes is how often a request to start a session was pushed to the
+	// member it waits on, and FirstPushedAt when a device first took one;
+	// zero before, and again once a member merge moves it to another.
 	Pushes        int
 	FirstPushedAt time.Time
 	// Failed is, on a start request, the error of the start its owner

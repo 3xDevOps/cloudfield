@@ -140,10 +140,12 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 // returns when to look again, nil for at the next signal. A request is
 // pushed when it is first seen, when its title changes and when it waits
 // on another member than the one it was pushed to; a request to
-// start a session once more startRepush after a device first took it. A
-// push of a request to start a session counts only once a device took it,
-// and is tried again after retry until one does; its pushes are stored, so
-// a restart pushes it no more often.
+// start a session once more startRepush after a device first took it, and
+// to a member it moved to as if first seen. A push of a request to start a
+// session counts only once a device took it, and is tried again after
+// retry until one does; its pushes are stored, counted for the member it
+// waits on, whose move by a member merge sets them to none, so a restart
+// pushes it no more often.
 func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunInputRequest, pushed *carryPushed) <-chan time.Time {
 	start, err := s.startRequest(ctx, in.ID)
 	if err != nil {
@@ -151,7 +153,7 @@ func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunIn
 		return time.After(retry)
 	}
 	if pushed.to != "" && pushed.to != in.For {
-		pushed.to, pushed.title = "", ""
+		*pushed = carryPushed{}
 	} else if start != nil && pushed.sent < start.Pushes {
 		pushed.to, pushed.title, pushed.sent, pushed.first = in.For, in.Title, start.Pushes, start.FirstPushedAt
 	}
