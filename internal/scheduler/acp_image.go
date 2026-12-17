@@ -42,9 +42,9 @@ func saveReplyImage(dir, encoded string) (acphost.Content, error) {
 		if file.Name() == id {
 			return ref, nil
 		}
-		info, err := file.Info()
-		if err != nil {
-			return acphost.Content{}, err
+		info, statErr := file.Info()
+		if statErr != nil {
+			return acphost.Content{}, statErr
 		}
 		total += info.Size()
 	}

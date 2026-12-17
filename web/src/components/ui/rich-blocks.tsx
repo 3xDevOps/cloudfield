@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ImageDialog } from '@/components/messages/message-images'
 import { CodeBlock } from '@/components/ui/code'
 
 // Only load the renderer selected by the message, never its JS, styles or fonts for ordinary prose.
@@ -40,6 +41,7 @@ async function diagramImage(source: string) {
 
 export function Diagram({ source }: { source: string }) {
   const [image, setImage] = useState<DiagramImage>()
+  const [open, setOpen] = useState(false)
   useEffect(() => {
     // Don't accept diagram-controlled configuration (front matter or init directives).
     if (source.length > 12000 || /^[ \t]*---[ \t]*$/m.test(source) || /%%\s*\{/.test(source)) return
@@ -52,9 +54,12 @@ export function Diagram({ source }: { source: string }) {
   return (
     <div className="min-w-0">
       {image && (
-        <div className="max-h-[70vh] overflow-auto rounded-control border border-seam bg-chrome p-3">
-          <img {...image} alt="Mermaid diagram" className="mx-auto max-w-none" onError={() => setImage(undefined)} />
-        </div>
+        <>
+          <button type="button" aria-label="Open diagram full size" className="block w-full cursor-zoom-in rounded-control border border-seam bg-chrome p-3 hover:border-control" onClick={() => setOpen(true)}>
+            <img {...image} alt="Mermaid diagram" className="mx-auto h-auto max-h-[60dvh] max-w-full object-contain" onError={() => setImage(undefined)} />
+          </button>
+          <ImageDialog url={open ? image.src : undefined} name="Mermaid diagram" onClose={() => setOpen(false)} />
+        </>
       )}
       <Source collapsed={!!image} source={source} lang="mermaid" />
     </div>
@@ -64,6 +69,7 @@ export function Diagram({ source }: { source: string }) {
 export function Equation({ tex, source, display, lang }: { tex: string; source: string; display: boolean; lang?: string }) {
   const target = useRef<HTMLSpanElement>(null)
   const [ready, setReady] = useState(false)
+  const [show, setShow] = useState(false)
   useEffect(() => {
     if (!tex.trim() || tex.length > 4096) return
     let active = true
@@ -73,7 +79,17 @@ export function Equation({ tex, source, display, lang }: { tex: string; source: 
     return () => { active = false }
   }, [tex, display])
   const formula = <span ref={target} title={source} className={display ? 'block max-h-[70vh] overflow-auto' : 'inline-block max-w-full overflow-x-auto align-middle'} />
-  if (!lang) return <>{formula}{!ready && source}</>
+  if (!lang) return (
+    <>
+      {formula}
+      {!ready ? source : display && (
+        <span className="block text-ui-sm text-muted">
+          <button type="button" className="cursor-pointer py-1 hover:text-text" aria-expanded={show} onClick={() => setShow(!show)}>{show ? 'Hide source' : 'Show source'}</button>
+          {show && <code className="block overflow-auto whitespace-pre">{source}</code>}
+        </span>
+      )}
+    </>
+  )
   return (
     <div className="min-w-0">
       {formula}

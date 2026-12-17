@@ -34,7 +34,7 @@ func writeTmpImage(handle string, out io.Writer) error {
 	}
 	defer func() { _ = unix.Close(fd) }()
 	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
+	if err = unix.Fstat(fd, &stat); err != nil {
 		return err
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 || stat.Size <= 0 || stat.Size > domain.MaxImageBytes {
@@ -50,7 +50,7 @@ func writeTmpImage(handle string, out io.Writer) error {
 	if err != io.ErrUnexpectedEOF || int64(n) != stat.Size {
 		return errors.New("session image changed or unreadable")
 	}
-	if _, _, err := memberhome.ValidateImage(data[:n]); err != nil {
+	if _, _, err = memberhome.ValidateImage(data[:n]); err != nil {
 		return err
 	}
 	_, err = out.Write(data[:n])

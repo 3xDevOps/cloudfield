@@ -60,6 +60,14 @@ test('no browser navigation to sandbox files, parent paths, scripts or arbitrary
   expect(api.devArtifactDownload).not.toHaveBeenCalled()
 })
 
+test('a protocol-relative web image never goes through Files', () => {
+  render(preview('![Logo](//cdn.example.org/logo.png)'))
+  const logo = screen.getByAltText('Logo')
+  expect(logo.getAttribute('src')).toBe('//cdn.example.org/logo.png')
+  expect(logo.getAttribute('referrerpolicy')).toBe('no-referrer')
+  expect(api.filesDownload).not.toHaveBeenCalled()
+})
+
 test('an unavailable image names the failure and retries without showing a broken image', async () => {
   vi.mocked(api.devArtifactDownload).mockRejectedValueOnce(new Error('file not found'))
   render(preview('![Chart](/tmp/a.png)'))

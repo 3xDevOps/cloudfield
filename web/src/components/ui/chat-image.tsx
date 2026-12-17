@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
+import { defaultUrlTransform, type UrlTransform } from 'react-markdown'
 import { ImageDialog } from '@/components/messages/message-images'
 import { api, isTerminalImageType, MAX_TERMINAL_IMAGE_BYTES } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -50,7 +50,7 @@ async function load(run: ImageRun, src: string, signal: AbortSignal): Promise<Bl
 
 function Picture({ src, alt, run }: { src: string; alt: string; run: ImageRun | null }) {
   const linked = useContext(LinkedImage)
-  const direct = /^https?:\/\//i.test(src) || inline.test(src)
+  const direct = /^(?:https?:)?\/\/[^/\\]/i.test(src) || inline.test(src)
   const [url, setURL] = useState(direct ? src : undefined)
   const [error, setError] = useState<string>()
   const [open, setOpen] = useState(false)
@@ -121,7 +121,7 @@ function Picture({ src, alt, run }: { src: string; alt: string; run: ImageRun | 
   )
 }
 
-export const ChatImage: Components['img'] = ({ src, alt }) => {
+export function ChatImage({ src, alt }: { src?: unknown; alt?: string }) {
   const run = useImageRun()
   const reach = useStore((s) => `${s.identityKey}:${s.reachChanges}:${s.terminalCacheEpoch}`)
   const source = typeof src === 'string' ? src : ''

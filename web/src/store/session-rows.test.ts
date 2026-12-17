@@ -62,10 +62,10 @@ describe('session rows from the item log', () => {
     const image = (id: string) => item('message', 1, { message: {
       role: 'assistant', message_id: id, text: '', attachments: [{ type: 'image', uri }],
     } })
-    const rows = turnRows(turnOf([say(1, 'assistant', 'Before', 'a'), image('a'), say(1, 'assistant', 'After', 'a'), image('b')]))
+    const rows = turnRows(turnOf([say(1, 'assistant', '```js\n', 'a'), image('a'), say(1, 'assistant', 'After', 'a'), image('b')]))
     expect(rows).toMatchObject([
-      { kind: 'assistant', text: expect.stringMatching(/Before[\s\S]*aether:\/\/reply\/[a-f0-9]+[\s\S]*After/) },
-      { kind: 'assistant', text: expect.stringContaining(uri) },
+      { kind: 'assistant', text: '```js\nAfter', pictures: [{ offset: 6, uri }] },
+      { kind: 'assistant', text: '', pictures: [{ offset: 0, uri }] },
     ])
   })
 

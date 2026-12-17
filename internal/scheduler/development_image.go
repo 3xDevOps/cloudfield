@@ -87,7 +87,7 @@ func (s *Scheduler) openTmpImage(ctx context.Context, id domain.RunID, handle st
 	if code != 0 {
 		return artifact, nil, fs.ErrNotExist
 	}
-	if err := auth(); err != nil {
+	if err = auth(); err != nil {
 		return artifact, nil, err
 	}
 	current, err := s.ResolveLiveRun(ctx, id, false)

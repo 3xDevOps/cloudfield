@@ -6,6 +6,7 @@ import { MessageAttachments } from '@/components/messages/message-images'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { ChatImage } from '@/components/ui/chat-image'
 import { CopyButton } from '@/components/ui/copy-button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -342,11 +343,22 @@ function AnswerRow({ row }: { row: Extract<SessionRow, { kind: 'assistant' }> })
       actions={!row.streaming && (
         <>
           <RelativeTime at={row.at} />
-          <CopyButton text={row.text} label="Copy the reply" source={body} />
+          {row.text && <CopyButton text={row.text} label="Copy the reply" source={body} />}
         </>
       )}
     >
-      <div ref={body}><Markdown text={row.text} live={row.streaming} /></div>
+      <div ref={body} className="space-y-2">
+        {row.pictures?.map(({ offset, uri }, i, pictures) => {
+          const text = row.text.slice(pictures[i - 1]?.offset ?? 0, offset)
+          return (
+            <div key={i} className="space-y-2">
+              {text && <Markdown text={text} />}
+              <ChatImage src={uri} alt="Agent image" />
+            </div>
+          )
+        })}
+        <Markdown text={row.text.slice(row.pictures?.at(-1)?.offset ?? 0)} live={row.streaming} />
+      </div>
     </AssistantRow>
   )
 }

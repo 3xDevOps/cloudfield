@@ -15,6 +15,8 @@ import { lexer, Marked } from 'marked'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math-extended'
+import type {} from 'remark-parse'
+import type { Processor } from 'unified'
 import { ChatImage, chatUrlTransform, LinkedImage } from '@/components/ui/chat-image'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { Diagram, Equation } from '@/components/ui/rich-blocks'
@@ -134,6 +136,23 @@ export function LinkedText({ text }: { text: string }) {
   return <>{parts}</>
 }
 
+// Reject currency before the math tokenizer claims the intervening links,
+// pictures or inline code. Single dollars must hug the equation.
+function chatMath(this: Processor) {
+  remarkMath.call(this)
+  const dollar = this.data('micromarkExtensions')?.at(-1)?.text?.[36]
+  if (!dollar || Array.isArray(dollar)) return
+  const tokenize = dollar.tokenize
+  dollar.tokenize = function (effects, ok, nok) {
+    const start = this.events.length
+    return tokenize.call(this, effects, (next) => {
+      const raw = this.sliceSerialize(this.events[start]![1])
+      const digit = next !== null && next >= 48 && next <= 57
+      return !raw.startsWith('$$') && (digit || /^\$\s|\s\$$|`/.test(raw)) ? nok(next) : ok(next)
+    }, nok)
+  }
+}
+
 const Plain = createContext(false)
 const BlockSource = createContext('')
 
@@ -150,8 +169,6 @@ const CodeElement: Components['code'] = ({ className, children, node }) => {
     const raw = source.slice(node?.position?.start.offset, offset)
     if (className?.includes('math-inline')) {
       const display = raw.startsWith('$$')
-      // A pair of prices such as "$5 to $10" isn't an equation.
-      if (!display && raw.startsWith('$') && (/^\$\s|\s\$$/.test(raw) || /\d/.test(source.charAt(offset)))) return raw
       return <Equation key={raw} tex={text} source={raw} display={display} />
     }
     if (className?.includes('math-display')) {
@@ -159,7 +176,8 @@ const CodeElement: Components['code'] = ({ className, children, node }) => {
       // Preserve it, and don't typeset even valid fragments before the close.
       const dollars = raw.startsWith('$$')
       if (dollars && !/\n[^\n]*\$\$[ \t]*$/.test(raw)) return <CodeBlock>{raw}</CodeBlock>
-      const tex = dollars ? raw.trimEnd().slice(2, -2).trim() : text
+      const opening = dollars ? raw.slice(2, raw.indexOf('\n')).trim() : ''
+      const tex = opening ? `${opening}\n${text}` : text
       return <Equation key={raw} tex={tex} source={raw} display lang="math" />
     }
     // A partial fence can already be valid Mermaid or TeX. Keep showing the
@@ -227,7 +245,7 @@ const Block = memo(function Block({ source, open, components }: { source: string
   return (
     <Plain.Provider value={open}>
       <BlockSource.Provider value={source}>
-        <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypePaths]} components={components} urlTransform={components.img === ChatImage ? chatUrlTransform : undefined}>{source}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkGfm, chatMath]} rehypePlugins={[rehypePaths]} components={components} urlTransform={components.img === ChatImage ? chatUrlTransform : undefined}>{source}</ReactMarkdown>
       </BlockSource.Provider>
     </Plain.Provider>
   )

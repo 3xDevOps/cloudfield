@@ -101,6 +101,14 @@ test('TeX and dollar math render locally without eating prices, inline code or f
   expect([...container.querySelectorAll('annotation')].map((item) => item.textContent)).toEqual(['x^2', '\\text{src/app.ts}', 'y^3', 'z^4'])
 })
 
+test('prices preserve Markdown and quoted equations contain only the math', async () => {
+  const view = render(<Markdown text={'Plans cost $5 [monthly](https://example.org) or $10 annually.\n\n> $$\n> x = 1\n> $$\n\n$$x^2$$'} />)
+  expect(view.getByRole('link', { name: 'monthly' }).getAttribute('href')).toBe('https://example.org')
+  await waitFor(() => expect([...view.container.querySelectorAll('annotation')].map((n) => n.textContent)).toEqual(['x = 1', 'x^2']))
+  fireEvent.click(view.getByRole('button', { name: 'Show source' }))
+  expect(view.getByText('$$x^2$$').tagName).toBe('CODE')
+})
+
 test('display math survives Markdown-looking lines and incomplete streams; unsafe commands cannot insert content', async () => {
   const display = '$$\nx^2\n+ y^2\n= z^2'
   const view = render(<Markdown text={display} live />)
