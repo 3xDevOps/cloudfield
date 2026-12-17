@@ -181,10 +181,18 @@ function UnreadableConversation({ sentence }: { sentence: string }) {
   const start = () => {
     setBusy(true)
     setError(null)
-    api.assistantReset().then((status) => {
+    const at = useStore.getState()
+    const current = () => {
+      const now = useStore.getState()
+      return now.identityKey === at.identityKey && now.assistantGeneration === at.assistantGeneration
+    }
+    // Only a conversation the server still cannot read is reset: another tab may have started a readable one.
+    api.assistantReset(true).then(({ kept: _kept, ...status }) => {
+      if (!current()) return
       useStore.getState().setAssistantStatus(status)
       useStore.getState().restartAssistantConversation()
     }, (err: unknown) => {
+      if (!current()) return
       setError(message(err))
       setBusy(false)
     })
@@ -233,6 +241,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       // Cards, decisions and setup share one height: setup stays reachable by scrolling past them.
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <DecidedCard />
+        {unreadable && <UnreadableConversation sentence={unreadable} />}
         <HeldResume client={api} where="panel" />
         {cards}
         <AssistantDecisions />
@@ -261,7 +270,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
           {session.streamError}
         </Callout>
       )}
-      {status.resume ? <HeldResume client={api} where="panel" /> : status.auto_approve && <AutoApproveLine />}
+      <HeldResume client={api} where="panel" />
+      {!status.resume && status.auto_approve && <AutoApproveLine />}
       {session?.truncatedBefore && (
         <Callout tone="needs-you" role="status" className="mx-3 mt-3 shrink-0">
           Earlier conversation has expired. Retained items remain.
@@ -369,6 +379,9 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
   )
 }
 
+/** A refused stream stops; opening the panel or coming back to the window connects it again. */
+const streamRefused = () => useStore.getState().acpSessions[assistantSessionID]?.stream === 'refused'
+
 function docks(main: number): boolean {
   return main - minReadableWidth >= minAssistantWidth
 }
@@ -470,6 +483,7 @@ export function AssistantPanel() {
   const allowed = useAssistantAllowed()
   const supported = useAssistantAvailable()
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const [reconnect, setReconnect] = useState(0)
   const shown = supported && open
   const cards = useStore((s) => s.assistantConfirmations.length > 0)
   // Stored cards stay decidable in setup, so their status updates must arrive.
@@ -496,12 +510,15 @@ export function AssistantPanel() {
   // Read once on load and on each open, before the stream decides whether there is a session; the read also says whether the switch is on.
   useEffect(() => {
     if (allowed && identityKnown && (open || useStore.getState().assistantStatus === null)) void refreshAssistant(useStore, api)
+    if (open && streamRefused()) setReconnect((n) => n + 1)
   }, [allowed, identityKnown, open, identity])
   // Another tab or device may have turned the switch since: read again when this window comes back.
   useEffect(() => {
     if (!allowed || !identityKnown) return
     const reread = () => {
-      if (document.visibilityState === 'visible') void refreshAssistant(useStore, api)
+      if (document.visibilityState !== 'visible') return
+      void refreshAssistant(useStore, api)
+      if (streamRefused()) setReconnect((n) => n + 1)
     }
     window.addEventListener('focus', reread)
     document.addEventListener('visibilitychange', reread)
@@ -510,7 +527,7 @@ export function AssistantPanel() {
       document.removeEventListener('visibilitychange', reread)
     }
   }, [allowed, identityKnown, identity])
-  useEffect(() => (streamable ? connectAssistant(useStore, api) : undefined), [streamable, generation, identity])
+  useEffect(() => (streamable ? connectAssistant(useStore, api) : undefined), [streamable, generation, identity, reconnect])
   useEffect(() => (supported && share ? trackViewContext(useStore) : undefined), [supported, share, identity])
   useEffect(() => (shown && hasSession && share ? syncViewContext(useStore, api) : undefined), [shown, hasSession, share, identity])
 

@@ -878,7 +878,9 @@ export const api = {
   assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
 
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq, kinds: drawKinds }).then((r) => r.item),
-  assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
+  /** With `unreadableOnly`, resets only a conversation the server cannot read; `kept` says it reset nothing. */
+  assistantReset: (unreadableOnly = false) =>
+    call<AssistantStatus & { kept?: boolean }>('assistant.reset', unreadableOnly ? { unreadable_only: true } : {}),
   /** Lifts the hold when `digest` is the list's; `resumed` is false when nothing was held. */
   assistantResume: (digest: string) => call<{ resumed: boolean }>('assistant.resume', { digest }),
   assistantSettings: (params: AssistantSettingsParams = {}) => call<AssistantSettings>('assistant.settings', params),

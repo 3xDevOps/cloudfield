@@ -17,7 +17,7 @@ test('a hold shows in Settings and the panel, and Resume these lifts it', async 
   await holdAutoApproval(alice)
 
   await openAssistantSettings(page, alice.url)
-  await page.getByRole('button', { name: 'Assistant', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'Assistant', exact: true }).click()
   const panel = page.getByRole('complementary', { name: 'Assistant' })
   await expect(panel.getByText(panelLine)).toBeVisible()
   const more = panel.getByRole('button', { name: /^What resumes \(\d+\)$/ })

@@ -718,7 +718,7 @@ describe('confirmations', () => {
     await userEvent.click(within(aside).getByRole('button', { name: 'New conversation' }))
     expect(api.assistantReset).not.toHaveBeenCalled()
     await userEvent.click(await screen.findByRole('button', { name: 'Start new conversation' }))
-    await waitFor(() => expect(api.assistantReset).toHaveBeenCalled())
+    await waitFor(() => expect(api.assistantReset).toHaveBeenCalledWith())
     await waitFor(() => expect(within(aside).queryByText('old question')).toBeNull())
   })
 })
@@ -1461,11 +1461,48 @@ describe('the hold in the panel', () => {
     await within(aside).findByText(heldLine)
     await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
     expect((await within(aside).findByRole('alert')).textContent).toBe('assistant.resume: what resumes changed since you looked; review the new list')
-    await userEvent.click(within(aside).getByRole('button', { name: 'What resumes (1)' }))
-    expect(within(aside).getByText('Always approve launches of codex in web')).toBeDefined()
+    expect(within(aside).getByRole('button', { name: 'What resumes (1)' }).getAttribute('aria-expanded')).toBe('true')
+    expect(within(aside).getByText('Always approve launches of codex in web').closest('ul')!.hidden).toBe(false)
     vi.mocked(api.assistantResume).mockResolvedValue({ resumed: true })
     await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
+    expect(api.assistantResume).toHaveBeenCalledTimes(1)
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + 700)
+    await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
     expect(api.assistantResume).toHaveBeenLastCalledWith('d2')
+    vi.mocked(Date.now).mockRestore()
+  })
+
+  it('keeps a pending failure and an open list when a status update changes the list, and opens a list it replaced', async () => {
+    let refuse: (err: Error) => void = () => {}
+    vi.mocked(api.assistantResume).mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    const aside = await openPanel()
+    acpOpen()
+    await within(aside).findByText(heldLine)
+    await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
+    assistantSocket().send({ status: status({ auto_approve: true, resume: hold('d3', 'Always approve launches of opencode in docs') }) })
+    const more = await within(aside).findByRole('button', { name: 'What resumes (1)' })
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => refuse(new ApiError(200, 'assistant.resume: store unavailable', -32603)))
+    expect((await within(aside).findByRole('alert')).textContent).toBe('assistant.resume: store unavailable')
+
+    assistantSocket().send({ status: status({ auto_approve: true }) })
+    await waitFor(() => expect(within(aside).queryByText(heldLine)).toBeNull())
+    expect(within(aside).getByRole('alert').textContent).toBe('assistant.resume: store unavailable')
+  })
+
+  it('names the CLI\'s command only in a paused grant\'s Pause suffix and in a Pause reason', async () => {
+    const named = 'Always approve launches of claude in paused until cfd grant resume'
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ resume: { held_since: '2026-12-15T09:30:00Z', digest: 'd1', items: [
+      { kind: 'rule', id: 'r1', wording: named, paused: true, inactive: 'paused until cfd grant resume; you no longer reach its workspace' },
+      { kind: 'grant', id: 'g1', wording: 'In api: observe only (grant v1) · paused until cfd grant resume', paused: true },
+    ] } }))
+    const aside = await openPanel()
+    acpOpen()
+    await within(aside).findByText(heldLine)
+    expect(within(aside).getByText(named)).toBeDefined()
+    expect(within(aside).getByText('Still stopped: paused until you run cloudfield grant resume; you no longer reach its workspace')).toBeDefined()
+    expect(within(aside).getByText('In api: observe only (grant v1) · paused until you run cloudfield grant resume')).toBeDefined()
   })
 
   it('shows any other failure as the server sent it, and keeps the button', async () => {
@@ -1503,7 +1540,7 @@ describe('a conversation that cannot be read', () => {
 
     await userEvent.click(within(callout).getByRole('button', { name: 'New conversation' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(api.assistantReset).toHaveBeenCalled()
+    expect(api.assistantReset).toHaveBeenCalledWith(true)
     await waitFor(() => expect(within(aside).queryByText(unreadable)).toBeNull())
     expect(StubSocket.opened.length).toBeGreaterThan(sockets)
   })
@@ -1517,6 +1554,53 @@ describe('a conversation that cannot be read', () => {
     await userEvent.click(start)
     expect(await within(callout).findByText('The previous conversation could not be read, and New conversation did not finish. Try again.')).toBeDefined()
     expect(start).toHaveProperty('disabled', false)
+  })
+
+  it('reloads the conversation with no message when the server kept a readable one', async () => {
+    vi.mocked(api.assistantReset).mockResolvedValue({ ...status(), kept: true })
+    const aside = await openPanel()
+    assistantSocket().open({ ok: false, code: -32603, error: unreadable, reason: 'conversation_unreadable' })
+    const callout = (await within(aside).findByText(unreadable)).closest('[data-slot="callout"]') as HTMLElement
+    const sockets = StubSocket.opened.length
+    await userEvent.click(within(callout).getByRole('button', { name: 'New conversation' }))
+    await waitFor(() => expect(within(aside).queryByText(unreadable)).toBeNull())
+    expect(StubSocket.opened.length).toBeGreaterThan(sockets)
+    expect(within(aside).queryByRole('alert')).toBeNull()
+  })
+
+  it('drops a New conversation reply that arrives after the signed-in member changed', async () => {
+    let finish: (value: AssistantStatus) => void = () => {}
+    vi.mocked(api.assistantReset).mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const aside = await openPanel()
+    assistantSocket().open({ ok: false, code: -32603, error: unreadable, reason: 'conversation_unreadable' })
+    const callout = (await within(aside).findByText(unreadable)).closest('[data-slot="callout"]') as HTMLElement
+    await userEvent.click(within(callout).getByRole('button', { name: 'New conversation' }))
+    const generation = useStore.getState().assistantGeneration
+    act(() => useStore.setState({ identityKey: 'someone else', assistantStatus: status({ auto_approve: true }) }))
+    await act(async () => finish(status({ resume: hold('d9', 'Always approve launches of claude in api') })))
+    expect(useStore.getState().assistantStatus?.resume).toBeUndefined()
+    expect(useStore.getState().assistantGeneration).toBe(generation)
+  })
+
+  it('clears the sentence once the stream opens again, which opening the panel or coming back to the window does', async () => {
+    const aside = await openPanel()
+    assistantSocket().open({ ok: false, code: -32603, error: unreadable, reason: 'conversation_unreadable' })
+    await within(aside).findByText(unreadable)
+    const sockets = StubSocket.opened.length
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(StubSocket.opened.length).toBeGreaterThan(sockets))
+    acpOpen()
+    await waitFor(() => expect(within(aside).queryByText(unreadable)).toBeNull())
+  })
+
+  it('shows the sentence beside stored cards while the Assistant needs setup', async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'setup', agent: undefined, confirmations: [stop],
+      agents: [{ name: 'claude', display_name: 'Claude Code', ready: false, reason: 'Not signed in for the assistant' }] }))
+    useStore.setState({ assistantStatus: await api.assistantStatus() })
+    const aside = await openPanel()
+    assistantSocket().open({ ok: false, code: -32603, error: unreadable, reason: 'conversation_unreadable' })
+    const callout = (await within(aside).findByText(unreadable)).closest('[data-slot="callout"]') as HTMLElement
+    expect(within(callout).getByRole('button', { name: 'New conversation' })).toBeDefined()
   })
 
   it('shows the same message when reading an item says the conversation cannot be read', async () => {

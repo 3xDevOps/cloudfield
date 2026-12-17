@@ -297,8 +297,8 @@ With the server option `assistant-wake` on ([While you are away](#while-you-are-
 turning it off also holds your [approval rules](#approval-rules),
 [grants](#grants-and-pause) and [auto-approval](#auto-approval): until you
 resume them, none of them passes a call, and a call one of them would have
-passed shows you a card instead. While the hold stands, **Settings →
-Assistant** shows it under **Use the Assistant**, with the time it began,
+passed shows you a card instead. Once the Assistant is on again and while
+the hold stands, **Settings → Assistant** shows it under **Use the Assistant**, with the time it began,
 each item it keeps and **Resume these**. The Assistant panel shows it in one
 line in place of the auto-approval line, with **Resume these** and **What
 resumes (N)**, which opens the same list. After a resume the dashboard
@@ -929,9 +929,10 @@ the action with the reason, for example `run.kill was not approved: the member
 declined this action`. The assistant is told to report the failure and not
 retry. The assistant cannot approve for you.
 
-Above **Decline** and **Approve**, a card may carry one line on why it asked
-where an [approval rule](#approval-rules), a [grant](#grants-and-pause) or
-[auto-approval](#auto-approval) would have passed it. The line is one of:
+Above **Decline** and **Approve**, a card may carry one line on why an
+automatic approval did not apply. It may show whether or not an
+[approval rule](#approval-rules), a [grant](#grants-and-pause) or
+[auto-approval](#auto-approval) covered the call. The line is one of:
 
 | Line | When |
 |---|---|
@@ -1478,7 +1479,7 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
 | `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u aether-server`) |
 | `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u aether-server`) |
-| `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. The cause is in the server log (`sudo journalctl -u aether-server`) |
+| `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. If the conversation can be read by then, for example because you started a new one on another device, it is kept and shown instead. The cause is in the server log (`sudo journalctl -u aether-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |

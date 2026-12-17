@@ -188,9 +188,11 @@ describe('approval rules', () => {
     expect(within(section).getByText('never used', { exact: false })).toBeDefined()
     expect(within(section).getByText('Inactive: workspace ws-web no longer exists or you lost access to it')).toBeDefined()
 
+    const reads = vi.mocked(client.assistantStatus).mock.calls.length
     await user.click(within(section).getByRole('button', { name: `Revoke ${rule.wording}` }))
     expect(client.assistantRuleRevoke).toHaveBeenCalledWith('rule-1')
     await waitFor(() => expect(within(section).queryByText(rule.wording)).toBeNull())
+    expect(client.assistantStatus).toHaveBeenCalledTimes(reads + 1)
     await waitFor(() => expect(client.assistantRules).toHaveBeenCalledTimes(2))
     expect(within(section).getByText('Always approve stopping your own sessions in web')).toBeDefined()
   })
@@ -331,6 +333,33 @@ describe('the hold in settings', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Resume these' })).toBeNull())
     expect(toast.success).toHaveBeenCalledWith('Resumed: a Pause or a revoked grant still stops what it covers.')
     expect(client.assistantStatus).toHaveBeenCalled()
+  })
+
+  it('hides the hold when Use the Assistant is turned off and shows it again once it is on, with the auto-approval help saying so', async () => {
+    const user = userEvent.setup()
+    const settings = { auto_approve: true, suggest_auto_approve: false, suggestion_off: false, share_view: true }
+    const on = { ...assistantOn, auto_approve: true, use_assistant: true }
+    const client = show(['*'], {
+      assistantSettings: vi.fn(async (p: { use_assistant?: boolean } = {}) => ({ ...settings, use_assistant: p.use_assistant ?? true })),
+      assistantStatus: vi.fn(async () => on),
+    })
+    act(() => useStore.getState().setAssistantStatus(on))
+    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    await waitFor(() => expect(use).toHaveProperty('disabled', false))
+    expect(screen.queryByRole('button', { name: 'Resume these' })).toBeNull()
+
+    vi.mocked(client.assistantStatus).mockResolvedValue({ ...on, use_assistant: false })
+    await user.click(use)
+    await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('false'))
+
+    vi.mocked(client.assistantStatus).mockResolvedValue({ ...on, resume: held })
+    await user.click(use)
+    expect(await screen.findByRole('button', { name: 'Resume these' })).toBeDefined()
+    expect(screen.getByText('On, held. The assistant asks on a card until you resume.')).toBeDefined()
+
+    vi.mocked(client.assistantStatus).mockReturnValue(new Promise(() => {}))
+    await user.click(use)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Resume these' })).toBeNull())
   })
 
   it('shows nothing while no hold stands', async () => {

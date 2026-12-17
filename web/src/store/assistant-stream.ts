@@ -26,6 +26,7 @@ export function connectAssistant(store: RootStore, client: Api): () => void {
     afterSeq: () => store.getState().acpSessions[id]?.seq ?? 0,
     lease: () => ({}),
     onAck: (ack) => {
+      store.getState().clearAssistantUnreadable()
       void batchNotifications(store, async () => store.getState().acpAck(id, ack))
     },
     onFrames: (frames) => {

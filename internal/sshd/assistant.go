@@ -34,6 +34,7 @@ type AssistantService interface {
 	Rules(ctx context.Context, member domain.MemberID) ([]protocol.AssistantRule, error)
 	RevokeRule(ctx context.Context, member domain.MemberID, ruleID string) error
 	Reset(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
+	ResetUnreadable(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, bool, error)
 	History(member domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	Item(member domain.MemberID, seq int64) (acphost.Item, error)
 	ResumeHold(ctx context.Context, member domain.MemberID, digest string, w store.GrantWriter) (bool, error)
@@ -363,10 +364,21 @@ func (s *Server) checkMemoryHistory(ctx context.Context, on bool) *protocol.Erro
 	return nil
 }
 
-func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	svc := s.cfg.Services.Assistant
 	if svc == nil {
 		return nil, errAssistantUnavailable
+	}
+	p, perr := decodeParams[protocol.AssistantResetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.UnreadableOnly {
+		status, kept, err := svc.ResetUnreadable(ctx, member)
+		if err != nil {
+			return nil, assistantError(err)
+		}
+		return protocol.AssistantResetResult{AssistantStatus: status, Kept: kept}, nil
 	}
 	status, err := svc.Reset(ctx, member)
 	if err != nil {

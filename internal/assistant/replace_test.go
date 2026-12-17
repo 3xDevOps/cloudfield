@@ -682,6 +682,39 @@ func TestCommittedNewConversationSaysItStartedWhenStatusFails(t *testing.T) {
 	}
 }
 
+func TestResetUnreadableKeepsAReadableConversation(t *testing.T) {
+	w := newQueueWorld(t)
+	path := w.svc.logPath(w.member)
+	before, err := os.ReadFile(path)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("item log of the first conversation = %d bytes, %v", len(before), err)
+	}
+	status, kept, err := w.svc.ResetUnreadable(t.Context(), w.member)
+	if err != nil || !kept || status.State == "" {
+		t.Fatalf("ResetUnreadable over a readable log = %+v, kept %v, %v, want the status and kept", status, kept, err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("item log after ResetUnreadable over a readable log changed: %v", err)
+	}
+	if g, err := w.svc.Generation(t.Context(), w.member); err != nil || g != 0 {
+		t.Fatalf("generation = %d, %v, want 0", g, err)
+	}
+}
+
+func TestResetUnreadableStartsANewConversationOverAnUnreadableLog(t *testing.T) {
+	w := newQueueWorld(t)
+	w.crash()
+	corrupt(t, w.svc.logPath(w.member))
+	w.boot()
+	_, kept, err := w.svc.ResetUnreadable(t.Context(), w.member)
+	if err != nil || kept {
+		t.Fatalf("ResetUnreadable over an unreadable log = kept %v, %v, want a new conversation", kept, err)
+	}
+	if g, err := w.svc.Generation(t.Context(), w.member); err != nil || g != 1 {
+		t.Fatalf("generation = %d, %v, want 1", g, err)
+	}
+}
+
 func TestReadsOfAnUnreadableLogGiveOneSentence(t *testing.T) {
 	w := newReplaceWorld(t)
 	w.add(2)

@@ -124,9 +124,10 @@ export interface AssistantSlice {
   assistantFocus: boolean
   /** Bumped by a new conversation so the stream reconnects from sequence 0. */
   assistantGeneration: number
-  /** The server's sentence once a read refused because the conversation cannot be read, until a new conversation. */
+  /** The server's sentence once a read refused because the conversation cannot be read, until a new conversation or a stream the server opens. */
   assistantUnreadable: string | null
   setAssistantUnreadable: (sentence: string) => void
+  clearAssistantUnreadable: () => void
   /** Run notices from the assistant that arrived while the panel was closed. */
   assistantNotices: number
   noteAssistantNotice: () => void
@@ -188,6 +189,7 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
   assistantGeneration: 0,
   assistantUnreadable: null,
   setAssistantUnreadable: (assistantUnreadable) => set({ assistantUnreadable }),
+  clearAssistantUnreadable: () => set((s) => (s.assistantUnreadable === null ? s : { assistantUnreadable: null })),
   assistantNotices: 0,
   noteAssistantNotice: () => set((s) => (s.assistantOpen ? s : { assistantNotices: s.assistantNotices + 1 })),
   assistantConfirmAutoApprove: false,

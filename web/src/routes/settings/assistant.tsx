@@ -23,6 +23,8 @@ export const autoApproveLabel = 'Let the assistant act without asking'
 export const autoApproveWarning =
   'The assistant will launch sessions, message and stop your sessions and save your environment on its own, with no approval card. Text it reads from sessions, files or web pages could steer it into doing so.'
 
+const heldHelp = 'On, held. The assistant asks on a card until you resume.'
+
 const scope: [string, string][] = [
   ['Without a card', 'Launching sessions, messaging and stopping your own sessions, saving your environment. Each is noted in the assistant’s conversation before it runs.'],
   ['Always asks', 'Messaging or stopping another member’s session.'],
@@ -34,6 +36,7 @@ export function AssistantSection({ client, onSettings }: { client: Api; onSettin
   const cap = useCapability()
   const [loaded, setLoaded] = useState<AssistantSettings | null>(null)
   const stored = useStore((s) => s.assistantStatus?.auto_approve)
+  const held = useStore((s) => Boolean(s.assistantStatus?.resume))
   const on = loaded === null ? null : (stored ?? loaded.auto_approve)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -73,16 +76,18 @@ export function AssistantSection({ client, onSettings }: { client: Api; onSettin
 
   if (!available) return null
 
-  const show = (s: AssistantSettings) => {
+  const show = (s: AssistantSettings, reread = false) => {
     setLoaded(s)
     const status = useStore.getState().assistantStatus
-    if (status) useStore.getState().setAssistantStatus({ ...status, ...s })
-    else void refreshAssistant(useStore, client)
+    if (status) useStore.getState().setAssistantStatus({ ...status, ...s, resume: s.use_assistant === false ? undefined : status.resume })
+    if (!status || reread) void refreshAssistant(useStore, client)
   }
+  // The switch and auto-approval change what the hold keeps, which the settings reply does not carry.
+  const showAndRead = (s: AssistantSettings) => show(s, true)
   const used = loaded === null ? null : loaded.use_assistant !== false
   // A refused change may still have been stored, so the row shows what the server holds.
-  const save = (next: boolean) => client.assistantSettings({ auto_approve: next }).then(show, async (err: unknown) => {
-    await client.assistantSettings().then(show, () => {})
+  const save = (next: boolean) => client.assistantSettings({ auto_approve: next }).then(showAndRead, async (err: unknown) => {
+    await client.assistantSettings().then(showAndRead, () => {})
     throw err
   })
   const turnOff = () => {
@@ -94,12 +99,12 @@ export function AssistantSection({ client, onSettings }: { client: Api; onSettin
   const help = on === null
     ? error ? null : 'Reading the setting…'
     : on
-      ? 'On. The assistant launches sessions, messages and stops your sessions and saves your environment without a card.'
+      ? held ? heldHelp : 'On. The assistant launches sessions, messages and stops your sessions and saves your environment without a card.'
       : 'Off. The assistant asks on a card before it launches, messages or stops a session, or saves your environment.'
 
   return (
     <>
-    <UseSection client={client} used={used} onSaved={show} />
+    <UseSection client={client} used={used} onSaved={showAndRead} />
     {used && <SignInSection client={client} />}
     <ModelSection client={client} settings={loaded} used={used} onSaved={show} />
     <SettingsSection title="Approvals" id="auto-approve" scope="Your account">
@@ -188,7 +193,7 @@ function UseSection({ client, used, onSaved }: { client: Api; used: boolean | nu
         )}
       >
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <HeldResume client={client} where="settings" />
+        {on && <HeldResume client={client} where="settings" />}
         {statusError && (
           <>
             <Callout tone="failed" role="alert">{`Could not read the assistant’s status, so its other surfaces stay hidden: ${statusError}`}</Callout>
