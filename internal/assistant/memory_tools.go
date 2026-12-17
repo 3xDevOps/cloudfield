@@ -383,8 +383,12 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	w := memstore.Write{Kind: k, Slug: slug, Body: p.Body, Reason: p.Reason, ReasonBy: memstore.ByAssistant,
 		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: t.sourceKind, SourceRef: t.sourceRef,
 		Trust: level, State: state, WorkspaceID: ws, ExpectedVersion: cur.Version, FromConversation: !t.wake}
-	if p.Reason == "" {
-		w.ReasonBy = ""
+	switch {
+	// A person-trust entry keeps only a reason the member wrote.
+	case level == memstore.LevelPerson && exists && cur.ReasonBy == memstore.ByPerson:
+		w.Reason, w.ReasonBy = cur.Reason, cur.ReasonBy
+	case level == memstore.LevelPerson || p.Reason == "":
+		w.Reason, w.ReasonBy = "", ""
 	}
 	e, err := ms.PutMemoryEntry(ctx, c.m.id, w)
 	var stale *memstore.StaleError
@@ -475,8 +479,12 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 	if memstore.StateOnWrite(level) == memstore.StateQuarantined {
 		return nil, refuseLowRetire(p.Path, read)
 	}
-	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason,
-		ExpectedVersion: cur.Version, FromConversation: !t.wake})
+	r := memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason, ExpectedVersion: cur.Version, FromConversation: !t.wake}
+	// A person-trust entry keeps only a reason the member wrote.
+	if cur.Trust == memstore.LevelPerson {
+		r.Reason = ""
+	}
+	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, r)
 	var stale *memstore.StaleError
 	if errors.As(err, &stale) {
 		now, _, _ := c.current(ctx, st, t, k, slug, p.Path)
