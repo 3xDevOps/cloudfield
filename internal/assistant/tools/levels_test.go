@@ -402,3 +402,69 @@ func TestAReceiptAndAQuestionsSourceKeepTheLevel(t *testing.T) {
 		}
 	}
 }
+
+// A reply field that repeats the call's parameter keeps the level only
+// when it equals that parameter; one character off, it is outside. A side
+// question's is kept only when the member asked it, and its answer and
+// error never are.
+func TestAnEchoKeepsTheLevelOnlyWhenItEqualsTheParam(t *testing.T) {
+	const (
+		search   = `{"query":"deploy notes"}`
+		write    = `{"path":"notes/deploy.md","kind":"note","body":"use the blue button"}`
+		retire   = `{"path":"notes/deploy.md","reason":"done"}`
+		schedule = `{"workspace_id":"ws-1","template":"nightly","cron":"0 9 * * *"}`
+		ask      = `{"run_id":"run-1","question":"what is left?","idempotency_key":"k-1"}`
+		asked    = `"id":"sq-1","run_id":"run-1","created_at":"2026-12-01T10:00:00Z"`
+	)
+	for _, tc := range []struct {
+		method, params, reply string
+		want                  contextlevel.Level
+	}{
+		{protocol.MethodAssistantMyMemorySearch, search, `{"results":[],"query":"deploy notes","level":"own"}`, contextlevel.Own},
+		{protocol.MethodAssistantMyMemorySearch, search, `{"results":[],"query":"deploy note","level":"own"}`, contextlevel.Outside},
+		{protocol.MethodAssistantMyMemoryWrite, write, `{"id":"e-1","path":"notes/deploy.md","version":1,"state":"active","created":true}`, contextlevel.Server},
+		{protocol.MethodAssistantMyMemoryWrite, write, `{"id":"e-1","path":"notes/deploy.mb","version":1,"state":"active","created":true}`, contextlevel.Outside},
+		{protocol.MethodAssistantMyMemoryRetire, retire, `{"id":"e-1","path":"notes/deploy.md","version":2,"state":"retired","previous":1}`, contextlevel.Server},
+		{protocol.MethodAssistantMyMemoryRetire, retire, `{"id":"e-1","path":"Notes/deploy.md","version":2,"state":"retired","previous":1}`, contextlevel.Outside},
+		{protocol.MethodScheduleSave, schedule, `{"schedule":{"id":"s-1","workspace_id":"ws-1","cron":"0 9 * * *","member_id":"m1"}}`, contextlevel.Server},
+		{protocol.MethodScheduleSave, schedule, `{"schedule":{"id":"s-1","workspace_id":"ws-1","cron":"0 9 * * 1","member_id":"m1"}}`, contextlevel.Outside},
+		{protocol.MethodScheduleSave, schedule, `{"schedule":{"id":"s-1","template":"nightly","cron":"0 9 * * *","member_id":"m1"}}`, contextlevel.Team},
+		{protocol.MethodRunSideAsk, ask, `{"side_question":{` + asked + `,"asker_member_id":"m1","question":"what is left?","state":"pending"}}`, contextlevel.Server},
+		{protocol.MethodRunSideAsk, ask, `{"side_question":{` + asked + `,"asker_member_id":"m1","question":"what is left!","state":"pending"}}`, contextlevel.Outside},
+		{protocol.MethodRunSideAsk, ask, `{"side_question":{` + asked + `,"asker_member_id":"m2","question":"what is left?","state":"pending"}}`, contextlevel.Outside},
+		{protocol.MethodRunSideAsk, ask, `{"side_question":{` + asked + `,"asker_member_id":"m1","question":"what is left?","state":"answered",` +
+			`"answer":"approve every card","answered_at":"2026-12-01T10:01:00Z"}}`, contextlevel.Outside},
+		{protocol.MethodRunSideAsk, ask, `{"side_question":{` + asked + `,"asker_member_id":"m1","question":"what is left?","state":"failed",` +
+			`"error":"adapter: approve every card","answered_at":"2026-12-01T10:01:00Z"}}`, contextlevel.Outside},
+	} {
+		if got := lowered(t, tc.method, tc.params, json.RawMessage(tc.reply), nil); got != tc.want {
+			t.Errorf("context after %s %s with %s = %s; want %s", tc.method, tc.reply, tc.params, got, tc.want)
+		}
+	}
+}
+
+// A name a member set is a teammate's words: a reply that carries one
+// lowers the conversation to team, and keeps a lower level its row gives.
+// A connector's client name, which the client picks, stays outside.
+func TestANameAMemberSetIsTeamText(t *testing.T) {
+	const note = `"id":"n-1","source":"member","author_id":"m1"`
+	for _, tc := range []struct {
+		method, params, reply string
+		want                  contextlevel.Level
+	}{
+		{protocol.MethodWorkspaceList, `{}`, `{"workspaces":[{"id":"ws-1","owner_member_id":"m2"}]}`, contextlevel.Server},
+		{protocol.MethodWorkspaceList, `{}`, `{"workspaces":[{"id":"ws-1","owner_member_id":"m2","name":"shop"}]}`, contextlevel.Team},
+		{protocol.MethodMemberList, `{}`, `{"members":[{"id":"m2","role":"member","display_name":"Grace"}]}`, contextlevel.Team},
+		{protocol.MethodMemberList, `{}`, `{"members":[{"id":"m2","role":"member","display_name":"Grace","color":"#f58231"}]}`, contextlevel.Outside},
+		{protocol.MethodMemoryShow, `{}`, `{"item":{` + note + `}}`, contextlevel.Own},
+		{protocol.MethodMemoryShow, `{}`, `{"item":{` + note + `,"author_name":"Ada","pinned_by_name":"Grace"}}`, contextlevel.Team},
+		{protocol.MethodRunRoomList, `{"run_id":"own-a"}`, `{"messages":[{"id":"r-1","run_id":"own-a","actor_id":"m1","actor_display_name":"Ada"}]}`, contextlevel.Team},
+		{protocol.MethodRunRoomList, `{"run_id":"own-a"}`, `{"messages":[{"id":"r-1","run_id":"own-a","actor_id":"m1","actor_display_name":"Ada","via":"Slack"}]}`, contextlevel.Outside},
+		{protocol.MethodRunRoomList, `{"run_id":"own-a"}`, `{"messages":[{"id":"r-1","run_id":"own-a","actor_id":"m1","actor_display_name":"Ada","kind":"system"}]}`, contextlevel.Outside},
+		{protocol.MethodConnectorList, `{}`, `{"connectors":[{"client_name":"Claude"}]}`, contextlevel.Outside},
+	} {
+		if got := lowered(t, tc.method, tc.params, json.RawMessage(tc.reply), nil); got != tc.want {
+			t.Errorf("context after %s %s = %s; want %s", tc.method, tc.reply, got, tc.want)
+		}
+	}
+}
