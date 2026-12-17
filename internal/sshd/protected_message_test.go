@@ -50,10 +50,10 @@ func TestAProtectedSessionTakesAMessageOnlyFromItsOwnerAndAnAdmin(t *testing.T) 
 	e.srv.cfg.Services.Rooms = rooms
 	send := func(who *domain.Member) (protocol.RunRoomPostResult, error) {
 		var out protocol.RunRoomPostResult
-		err := handlerCallJSON(t, e, who.ID, protocol.MethodRunInject, protocol.RunInjectParams{
+		callErr := handlerCallJSON(t, e, who.ID, protocol.MethodRunInject, protocol.RunInjectParams{
 			RunID: string(run.ID), Message: "from " + who.DisplayName, IdempotencyKey: "key-" + who.DisplayName,
 		}, &out)
-		return out, err
+		return out, callErr
 	}
 	woken := func() int {
 		e.runs.mu.Lock()
@@ -68,10 +68,10 @@ func TestAProtectedSessionTakesAMessageOnlyFromItsOwnerAndAnAdmin(t *testing.T) 
 	}
 
 	for _, who := range []*domain.Member{teammate, viewer} {
-		_, err := send(who)
+		_, sendErr := send(who)
 		var pe *protocol.Error
-		if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
-			t.Fatalf("%s's message = %v, want refused", who.DisplayName, err)
+		if !errors.As(sendErr, &pe) || pe.Code != protocol.CodeDenied {
+			t.Fatalf("%s's message = %v, want refused", who.DisplayName, sendErr)
 		}
 		if who == teammate && pe.Message != "run.inject: permission denied: session is protected: only its owner or an admin may steer" {
 			t.Fatalf("%s is told %q, want the protection's reason", who.DisplayName, pe.Message)
