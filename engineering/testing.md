@@ -1986,17 +1986,24 @@ it runs. Nothing Cloudfield ships is excluded.
 GitHub's runners can restart Defender after boot, even after it has answered
 as ready. `Prepare` passes on one snapshot of `Get-MpComputerStatus` and
 `Get-MpPreference` in which protection is running and every setting and
-exclusion is as above. While Defender restarts, the status can read
-protection off, and cmdlets and `MpCmdRun.exe` fail with `0x800106ba`. Only
-those are retried, for up to 5 minutes from the script's start; a wrong
-setting, a changed exclusion or a disabled `WinDefend` service fails at
-once. Each snapshot is printed to the job log, with Defender's platform and
-service versions, and the failure names the `WinDefend` service status.
-Before their own final Defender checks, `install-smoke.ps1` and
-`update-smoke.ps1` run `windows-defender.ps1 -Mode Verify`, which makes the
-same check with the same wait and records no detection baseline.
-`install-smoke.ps1` scans its install again, after `Verify`, when
-`MpCmdRun.exe` fails with `0x800106ba`, for up to 5 minutes.
+exclusion is as above. A wrong setting or a changed exclusion fails at
+once, even in a snapshot where protection reads off, and so does a disabled
+`WinDefend` service. While Defender restarts, the status can read protection
+off, and cmdlets and `MpCmdRun.exe` fail with `0x800106ba`. Until 5 minutes
+after the script starts, it retries a snapshot whose settings and exclusions
+are right but whose protection reads off, a failure that carries
+`0x800106ba` or `0x80070652`, and any error from reading Defender's status
+while waiting for it to answer as ready. Each snapshot is printed to the job
+log, with Defender's platform and service versions; when protection still
+reads off at that limit, the failure names the `WinDefend` service status.
+`Prepare` starts a stopped `WinDefend` service. Before their own final
+Defender checks, `install-smoke.ps1` and `update-smoke.ps1` run
+`windows-defender.ps1 -Mode Verify`, then read Defender's detections.
+`Verify` makes the same check with the same wait, records no detection
+baseline and starts nothing: a stopped service fails at the limit with its
+status. `install-smoke.ps1` scans its install again, after `Verify`, only
+when `MpCmdRun.exe` exits non-zero with `0x800106ba` in its output, and
+starts no scan more than 5 minutes after the first.
 
 `scripts/windows-defender-test.ps1` checks those rules with every Defender
 cmdlet replaced by a stub, so it needs no Defender and runs on Linux too:

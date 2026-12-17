@@ -75,9 +75,6 @@ function Assert-Protection {
         $evidence[$flag] = $preferences.$flag
     }
     Write-Evidence ('```json' + "`n" + ($evidence | ConvertTo-Json -Depth 4) + "`n" + '```')
-    if (-not $status.AMServiceEnabled -or -not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) {
-        throw "$notRunning WinDefend: $((Get-Service -Name WinDefend).Status)"
-    }
     foreach ($flag in $scanningFlags) {
         if ($preferences.$flag -ne $false) {
             throw "Defender protection is not enabled: $flag=$($preferences.$flag)"
@@ -88,6 +85,10 @@ function Assert-Protection {
     }
     if ((($preferences.ExclusionPath | Sort-Object) -join "`0") -ne (($exclusions | Sort-Object) -join "`0") -or $preferences.ExclusionProcess -or $preferences.ExclusionExtension) {
         throw "Defender's exclusions are not exactly $($exclusions -join ' and ')."
+    }
+    # Last, so that only a snapshot whose settings are all right is retried.
+    if (-not $status.AMServiceEnabled -or -not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) {
+        throw "$notRunning WinDefend: $((Get-Service -Name WinDefend).Status)"
     }
 }
 
@@ -104,7 +105,7 @@ function Wait-Defender([switch]$RealTime) {
             throw 'The WinDefend service is disabled on this runner image.'
         }
         try {
-            if ($service.Status -eq 'Stopped') { Start-Service -Name WinDefend }
+            if ($service.Status -eq 'Stopped' -and $Mode -ne 'Verify') { Start-Service -Name WinDefend }
             $status = Get-MpComputerStatus
             $state = "AMServiceEnabled=$($status.AMServiceEnabled) AntivirusEnabled=$($status.AntivirusEnabled) RealTimeProtectionEnabled=$($status.RealTimeProtectionEnabled)"
             if ($status.AMServiceEnabled -and $status.AntivirusEnabled -and (-not $RealTime -or $status.RealTimeProtectionEnabled)) {

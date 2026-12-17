@@ -28,12 +28,16 @@ function Assert-DefenderTest([bool]$Condition, [string]$Message) {
 }
 
 function Get-Service {
-    [pscustomobject]@{ Status = 'Running'; StartType = $fake.startType }
+    [pscustomobject]@{ Status = $fake.serviceStatus; StartType = $fake.startType }
 }
-function Start-Service { $fake.started++ }
-function Start-Sleep { }
+function Start-Service {
+    $fake.started++
+    $fake.serviceStatus = 'Running'
+}
+function Start-Sleep([int]$Seconds) { $fake.clock = $fake.clock.AddSeconds($Seconds) }
 function Get-Date {
-    $fake.clock = $fake.clock.AddSeconds(10)
+    $fake.clockReads++
+    Assert-DefenderTest ($fake.clockReads -lt 1000) 'the script reads the clock in a loop without sleeping'
     $fake.clock
 }
 function Get-MpComputerStatus {
@@ -70,9 +74,11 @@ function Remove-MpPreference { }
 function Set-MpPreference { }
 function Get-MpThreatDetection { }
 
-function Invoke-DefenderCase([string]$Mode, [scriptblock]$Running, [string]$StartType = 'Automatic', [string]$DisabledFlag, [string[]]$Exclusions = @($exclusion)) {
+function Invoke-DefenderCase([string]$Mode, [scriptblock]$Running, [string]$StartType = 'Automatic', [string]$DisabledFlag, [string[]]$Exclusions = @($exclusion), [string]$ServiceStatus = 'Running') {
     $fake.running = $Running
     $fake.startType = $StartType
+    $fake.serviceStatus = $ServiceStatus
+    $fake.clockReads = 0
     $fake.disabledFlag = $DisabledFlag
     $fake.exclusions = $Exclusions
     $fake.clock = [datetime]'2026-01-01T00:00:00'
@@ -121,7 +127,7 @@ try {
 
         $failure = Invoke-DefenderCase $mode $downInAssert
         Assert-DefenderTest ("$failure" -like '*must actually be running. WinDefend: Running') "${mode}: protection that stays off fails at the deadline naming WinDefend's status, got: $failure"
-        Assert-DefenderTest ($fake.clock -gt [datetime]'2026-01-01T00:05:00') "${mode}: protection that stays off is retried until the deadline"
+        Assert-DefenderTest ($fake.clock -gt [datetime]'2026-01-01T00:05:00' -and $fake.clock -le [datetime]'2026-01-01T00:05:10') "${mode}: protection that stays off is retried for 5 minutes, failed at $($fake.clock.TimeOfDay)"
         Assert-DefenderTest (-not (Test-Path -LiteralPath $state)) "${mode}: a failed check writes no baseline"
         Write-Host "ok: $mode fails at the deadline when protection stays off"
 
@@ -139,6 +145,26 @@ try {
         Assert-DefenderTest ("$failure" -like "*Defender's exclusions are not exactly *") "${mode}: an extra exclusion fails, got: $failure"
         Assert-DefenderTest ($fake.preferenceCalls -eq $(if ($mode -eq 'Prepare') { 2 } else { 1 })) "${mode}: an extra exclusion fails without a retry ($($fake.preferenceCalls) preference reads)"
         Write-Host "ok: $mode fails at once on an extra exclusion"
+
+        $failure = Invoke-DefenderCase $mode $downInAssert -DisabledFlag 'DisableRealtimeMonitoring'
+        Assert-DefenderTest ("$failure" -like '*Defender protection is not enabled: DisableRealtimeMonitoring=True') "${mode}: a disabled scanning flag with protection off fails on the flag, got: $failure"
+        Assert-DefenderTest ($fake.preferenceCalls -eq $(if ($mode -eq 'Prepare') { 2 } else { 1 })) "${mode}: a disabled scanning flag with protection off fails without a retry ($($fake.preferenceCalls) preference reads)"
+        Write-Host "ok: $mode fails at once on a disabled scanning flag while protection reads off"
+
+        $failure = Invoke-DefenderCase $mode $downInAssert -Exclusions @($exclusion, 'C:\extra')
+        Assert-DefenderTest ("$failure" -like "*Defender's exclusions are not exactly *") "${mode}: an extra exclusion with protection off fails on the exclusion, got: $failure"
+        Assert-DefenderTest ($fake.preferenceCalls -eq $(if ($mode -eq 'Prepare') { 2 } else { 1 })) "${mode}: an extra exclusion with protection off fails without a retry ($($fake.preferenceCalls) preference reads)"
+        Write-Host "ok: $mode fails at once on an extra exclusion while protection reads off"
+
+        $failure = Invoke-DefenderCase $mode { $fake.serviceStatus -eq 'Running' } -ServiceStatus 'Stopped'
+        if ($mode -eq 'Verify') {
+            Assert-DefenderTest ("$failure" -like '*Defender was not ready by *WinDefend: Stopped*') "Verify: a stopped WinDefend service fails at the deadline naming its status, got: $failure"
+            Assert-DefenderTest ($fake.started -eq 0) "Verify: a stopped WinDefend service is not started ($($fake.started) starts)"
+            Write-Host 'ok: Verify waits on a stopped WinDefend service without starting it'
+        } else {
+            Assert-DefenderTest ($null -eq $failure -and $fake.started -eq 1) "Prepare: a stopped WinDefend service is started once ($($fake.started) starts), got: $failure"
+            Write-Host 'ok: Prepare starts a stopped WinDefend service'
+        }
     }
 } finally {
     foreach ($name in $saved.Keys) {

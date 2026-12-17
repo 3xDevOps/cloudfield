@@ -408,6 +408,9 @@ const endpoint = process.argv[3]
         }
         Write-Host 'The Defender scan hit a Defender restart; scanning again once protection is verified.'
         & "$PSScriptRoot/windows-defender.ps1" -Mode Verify
+        if ([DateTime]::UtcNow -ge $scanDeadline) {
+            throw "Defender installation scan failed (exit $code)."
+        }
     }
     $detections = @(Get-MpThreatDetection | Where-Object { $_.DetectionID -notin $knownDetections })
     if ($detections.Count -gt 0) {
