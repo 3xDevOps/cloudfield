@@ -118,9 +118,6 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		return nil, liveErr
 	}
 	d := s.developmentState()
-	if p.Kind == control.PrincipalAssistant && d.preview(id) != nil {
-		return nil, ErrDesktopPreview
-	}
 	if method == protocol.MethodDevBrowserStatus {
 		var req protocol.DevBrowserStatusParams
 		if err := decodeDevelopment(raw, &req); err != nil {
@@ -133,6 +130,9 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 			return out, nil
 		}
 		status, client, err := s.activeBrowser(ctx, live, p, false)
+		if errors.Is(err, ErrDesktopPreview) {
+			return nil, err
+		}
 		out.SessionID = browserIncarnation(status)
 		if status.State != "" {
 			out.State = status.State
@@ -155,6 +155,9 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		}
 		out.Reason = err.Error()
 		return out, nil
+	}
+	if p.Kind == control.PrincipalAssistant && d.preview(id) != nil {
+		return nil, ErrDesktopPreview
 	}
 	if method == protocol.MethodDevBrowserReset {
 		var p protocol.DevBrowserResetParams
