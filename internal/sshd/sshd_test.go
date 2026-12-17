@@ -420,6 +420,7 @@ type fakeRuns struct {
 	// failAdmitted, when set with admitInto, fails a launch after its run
 	// row is written.
 	failAdmitted    error
+	containerAddr   string
 	terminalAddr    string
 	terminalAddrErr error
 	terminalStopErr error
@@ -710,6 +711,15 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 		}
 	}
 	return run, nil
+}
+
+func (f *fakeRuns) ContainerAddr(_ context.Context, run domain.RunID) (string, error) {
+	if err := f.record(fmt.Sprintf("container-addr:%s", run)); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.containerAddr, nil
 }
 
 func (f *fakeRuns) TerminalContainerAddr(_ context.Context, member domain.MemberID) (string, error) {

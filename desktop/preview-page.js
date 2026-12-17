@@ -198,14 +198,21 @@ class PreviewPage {
   command(request) {
     const next = this.queue.then(async () => {
       const timeout = integer(request.timeout_ms, 10000, 1, 30000)
+      const navigation = ['open', 'navigate', 'back', 'forward', 'reload'].includes(request.operation) ? new AbortController() : null
       let timer
       try {
-        return await Promise.race([this.execute(request, timeout), new Promise((_, reject) => {
+        return await Promise.race([this.execute(request, timeout, navigation?.signal), new Promise((_, reject) => {
           timer = setTimeout(() => {
-            // Never let a delayed mutation run after its caller lost control.
+            reject(new PreviewError('timeout', 'Preview page stopped responding'))
+            // A navigation can be cancelled without destroying the tab. Fence
+            // any pending lookup before stopping the browser's in-flight load.
+            if (navigation) {
+              navigation.abort()
+              if (!this.guest.isDestroyed()) this.guest.stop()
+              return
+            }
             const read = ['inspect', 'wait', 'pages', 'snapshot', 'console', 'network', 'capture', 'frame'].includes(request.operation)
             if (!read && !this.guest.isDestroyed()) this.guest.close()
-            reject(new PreviewError('timeout', 'Preview page stopped responding'))
           }, timeout + 1000)
         })])
       } finally { clearTimeout(timer) }
@@ -286,7 +293,7 @@ class PreviewPage {
       content_type: `image/${format}`, captured_at: new Date().toISOString(), ...(frame ? { sequence: ++this.frame } : {}) } }
   }
 
-  async execute(r, timeout) {
+  async execute(r, timeout, signal) {
     const op = r.operation
     const guest = this.guest
     const result = {}
@@ -320,20 +327,35 @@ class PreviewPage {
         if (op !== 'open' || r.url === undefined || r.url === '' || r.url === 'about:blank') break
         // fall through
       }
-      case 'navigate': {
-        const url = await this.group.local(r.url)
+      case 'navigate': case 'reload': {
+        const address = op === 'reload' ? this.group.remote(guest.getURL(), Infinity) : r.url
+        const url = await this.group.local(address)
+        signal.throwIfAborted()
+        const source = this.group.script()
+        if (source !== this.remap?.source) {
+          if (this.remap) await this.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.remap.identifier })
+          const { identifier } = await this.send('Page.addScriptToEvaluateOnNewDocument', { source })
+          this.remap = { identifier, source }
+        }
+        signal.throwIfAborted()
         this.target(r)
-        await guest.loadURL(url)
+        if (op === 'reload' && url === guest.getURL()) {
+          guest.reload()
+          while (guest.isLoading()) await delay(25, undefined, { signal })
+        } else {
+          // A slow subresource should not strand a usable document.
+          let ready
+          const loaded = new Promise((resolve) => { ready = resolve; guest.once('dom-ready', ready) })
+          try { await Promise.race([guest.loadURL(url), loaded]) }
+          finally { guest.removeListener('dom-ready', ready) }
+        }
         break
       }
-      case 'back': case 'forward': case 'reload': {
-        if (op === 'reload') guest.reload()
-        else {
-          const offset = op === 'back' ? -1 : 1
-          if (!guest.navigationHistory.canGoToOffset(offset)) break
-          guest.navigationHistory.goToOffset(offset)
-        }
-        while (guest.isLoading()) await delay(25)
+      case 'back': case 'forward': {
+        const offset = op === 'back' ? -1 : 1
+        if (!guest.navigationHistory.canGoToOffset(offset)) break
+        guest.navigationHistory.goToOffset(offset)
+        while (guest.isLoading()) await delay(25, undefined, { signal })
         break
       }
       case 'pages': case 'capture': case 'frame': break

@@ -50,6 +50,7 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 	defer cancel()
 	st := &sessionState{resize: make(chan [2]uint, 16)}
 	started := false
+	var previewClosed chan struct{}
 
 	for req := range reqs {
 		switch req.Type {
@@ -114,11 +115,10 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 			case protocol.SubsystemTerminal:
 				handler = func() { s.serveTerminal(ctx, member, st, sshConn{Channel: ch, abort: abortConn}) }
 			case protocol.SubsystemDevPreview:
-				closed := make(chan struct{})
-				defer close(closed)
+				previewClosed = make(chan struct{})
 				handler = func() {
 					s.servePreview(ctx, member, &previewConn{
-						sshConn: sshConn{Channel: ch, abort: abortConn}, cancel: cancel, closed: closed,
+						sshConn: sshConn{Channel: ch, abort: abortConn}, cancel: cancel, closed: previewClosed,
 					})
 				}
 			case protocol.SubsystemDevBrowser:
@@ -143,6 +143,9 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 		default:
 			reply(req, false)
 		}
+	}
+	if previewClosed != nil {
+		close(previewClosed)
 	}
 }
 

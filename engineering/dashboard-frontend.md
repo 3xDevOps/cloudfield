@@ -3254,11 +3254,11 @@ the server's events with an RPC response.
 
 - **Forward a port…** opens `forward-dialog.tsx` over the local `forward.*`
   verbs. It forwards the port typed to the same port on this machine and
-  lists the ports forwarded from that session, each a link to
-  `http://localhost:<port>` beside **Stop**. For a session it reads
-  `dev.port.list` first: a port bound to loopback is refused with the address
-  it is bound to, and a port nothing listens on is forwarded with a note that
-  its link works once something does. The Environment page's **Forward port**
+  lists the ports forwarded from that session, each with its local address
+  beside **Stop**. A website can have another local port. The dialog opens
+  a TCP forward even when the server isn't running yet; for sessions it
+  reads `dev.port.list` to tell the person when that is so. Session servers
+  can bind to loopback. The Environment page's **Forward port**
   opens the same dialog for the environment, whose ports no method lists.
 - **Archive / Restore** are gated on `isTerminal(status)`
   (`src/store/runs.ts`; `completed`, `merged`, `abandoned`, `failed`,

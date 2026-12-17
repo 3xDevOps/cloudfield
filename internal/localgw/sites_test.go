@@ -1,15 +1,19 @@
 package localgw
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -17,12 +21,16 @@ import (
 
 type siteBackend struct {
 	verbStubBackend
-	server net.Addr
-	dials  atomic.Int32
+	server  net.Addr
+	dials   atomic.Int32
+	failure error
 }
 
 func (b *siteBackend) Forward(target string, port uint32) (io.ReadWriteCloser, error) {
 	b.dials.Add(1)
+	if b.failure != nil {
+		return nil, b.failure
+	}
 	if target != "run:one" || int(port) != b.server.(*net.TCPAddr).Port {
 		return nil, fmt.Errorf("unexpected probe %s %d", target, port)
 	}
@@ -91,6 +99,75 @@ func TestForwardWatchDetectsSitesAndHonorsStopAcrossRestarts(t *testing.T) {
 	}
 }
 
+func TestForwardSiteExplainsUnreachablePorts(t *testing.T) {
+	for _, tc := range []struct {
+		failure error
+		want    string
+	}{
+		{context.DeadlineExceeded, "timed out"},
+		{&ssh.OpenChannelError{Reason: ssh.Prohibited, Message: "session access denied"}, "session access denied"},
+		{&ssh.OpenChannelError{Reason: ssh.ConnectionFailed, Message: "connect: connection refused"}, "connection refused"},
+		{io.EOF, "closed the connection"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			g := newVerbGateway(t, &siteBackend{failure: tc.failure}, cli.Config{})
+			defer func() { _ = g.Close() }()
+			resp := do(g, http.MethodPost, "/local/v1/forward.site", `{"target":"run:one","port":31873}`, true)
+			perr := decodeError(t, resp.Body.Bytes())
+			if perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, tc.want) || !strings.Contains(perr.Message, "31873") {
+				t.Fatalf("opening unavailable port: %+v", perr)
+			}
+		})
+	}
+}
+
+func TestForwardSiteRestartsRecheckServiceAndReuseRemappedPort(t *testing.T) {
+	var management atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if management.Load() {
+			w.Header().Set("Content-Type", "application/json")
+		} else {
+			w.Header().Set("Content-Type", "text/html")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	backend := &siteBackend{server: server.Listener.Addr()}
+	g := newVerbGateway(t, backend, cli.Config{})
+	defer func() { _ = g.Close() }()
+	watch := &siteWatch{ctx: g.ctx, target: "run:one", ports: make(map[int]siteCandidate)}
+	ports := []protocol.DevPort{{Port: port, Address: "127.0.0.1"}}
+	now := time.Now()
+	watch.update(g, ports, true, now)
+	original, ok := g.local.forward.Lookup("run:one", port)
+	if !ok || original.LocalPort == port {
+		t.Fatalf("expected a remapped site: %+v", original)
+	}
+	watch.update(g, nil, true, now.Add(sitePoll))
+	if _, ok := g.local.forward.Lookup("run:one", port); ok {
+		t.Fatal("forward was active without a verified listener")
+	}
+	watch.update(g, ports, true, now.Add(2*sitePoll))
+	if resumed, ok := g.local.forward.Lookup("run:one", port); !ok || resumed.LocalPort != original.LocalPort || backend.dials.Load() != 2 {
+		t.Fatalf("site lost its mapping or skipped verification: %+v, dials %d", resumed, backend.dials.Load())
+	}
+	watch.update(g, nil, true, now.Add(3*sitePoll))
+	management.Store(true)
+	watch.update(g, ports, true, now.Add(4*sitePoll))
+	if _, ok := g.local.forward.Lookup("run:one", port); ok {
+		t.Fatal("reopened the mapping onto a management service")
+	}
+	management.Store(false)
+	watch.update(g, nil, true, now.Add(5*sitePoll))
+	watch.update(g, ports, true, now.Add(6*sitePoll))
+	watch.update(g, nil, false, now.Add(7*sitePoll))
+	watch.update(g, ports, false, now.Add(12*sitePoll))
+	if _, ok := g.local.forward.Lookup("run:one", port); ok {
+		t.Fatal("a manual-only monitor reopened a site after the restart window")
+	}
+}
+
 func TestForwardSiteMonitorsOnlyTheRequestedPort(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -112,6 +189,16 @@ func TestForwardSiteMonitorsOnlyTheRequestedPort(t *testing.T) {
 	watch.poll(g, "one")
 	if got := backend.dials.Load(); got != 1 {
 		t.Fatalf("manual open probed other listeners: %d dials", got)
+	}
+	original, ok := g.local.forward.Lookup("run:one", port)
+	if !ok {
+		t.Fatal("manual site disappeared")
+	}
+	now := time.Now()
+	watch.update(g, nil, false, now)
+	watch.update(g, ports, false, now.Add(sitePoll))
+	if resumed, ok := g.local.forward.Lookup("run:one", port); !ok || resumed.LocalPort != original.LocalPort || backend.dials.Load() != 2 {
+		t.Fatalf("manual restart: %+v, dials %d", resumed, backend.dials.Load())
 	}
 	backend.mu.Lock()
 	backend.errs = map[string]*protocol.Error{protocol.MethodDevPortList: {Code: protocol.CodeInvalidState}}

@@ -50,7 +50,7 @@ func NewForwardManager() *ForwardManager {
 // Start listens on the requested loopback port and forwards each accepted
 // connection through a fresh stream returned by dial.
 func (m *ForwardManager) Start(target string, port int, dial func() (io.ReadWriteCloser, error)) error {
-	_, err := m.start(target, port, dial, false, "")
+	_, err := m.start(target, port, dial, false, "", 0)
 	return err
 }
 
@@ -58,20 +58,20 @@ func (m *ForwardManager) Start(target string, port int, dial func() (io.ReadWrit
 // Dashboard link handling uses it because repeated OAuth-link clicks should
 // not turn an already-ready callback into an error.
 func (m *ForwardManager) Ensure(target string, port int, dial func() (io.ReadWriteCloser, error)) error {
-	_, err := m.start(target, port, dial, true, "")
+	_, err := m.start(target, port, dial, true, "", 0)
 	return err
 }
 
-// EnsureSite prefers the original port but can use another loopback port.
-// Only websites opt in: an OAuth callback must have its exact redirect URI.
-func (m *ForwardManager) EnsureSite(target string, port int, scheme string, dial func() (io.ReadWriteCloser, error)) (int, error) {
+// EnsureSite tries the previous mapping after a restart, then the original
+// port, then a free port. OAuth callbacks never opt into this behavior.
+func (m *ForwardManager) EnsureSite(target string, port, previous int, scheme string, dial func() (io.ReadWriteCloser, error)) (int, error) {
 	if scheme != "http" && scheme != "https" {
 		return 0, errors.New("localops: expected an HTTP or HTTPS website")
 	}
-	return m.start(target, port, dial, true, scheme)
+	return m.start(target, port, dial, true, scheme, previous)
 }
 
-func (m *ForwardManager) start(target string, port int, dial func() (io.ReadWriteCloser, error), existingOK bool, scheme string) (int, error) {
+func (m *ForwardManager) start(target string, port int, dial func() (io.ReadWriteCloser, error), existingOK bool, scheme string, previous int) (int, error) {
 	if target == "" {
 		return 0, errors.New("localops: target is required")
 	}
@@ -95,7 +95,14 @@ func (m *ForwardManager) start(target string, port int, dial func() (io.ReadWrit
 		}
 		return local, nil
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))
+	preferred := port
+	if previous != 0 {
+		preferred = previous
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(preferred)))
+	if err != nil && preferred != port {
+		listener, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))
+	}
 	if err != nil && scheme != "" {
 		listener, err = net.Listen("tcp", "127.0.0.1:0")
 	}

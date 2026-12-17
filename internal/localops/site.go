@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,8 +53,9 @@ func siteTransport(port int, dial func() (io.ReadWriteCloser, error)) *http.Tran
 // Only this header-only probe tolerates a self-signed development certificate;
 // browsers still negotiate TLS end to end and apply their own trust policy.
 // Automatic discovery requires a page, not merely an HTTP management API.
-// Retry reports an inconclusive check, not a service speaking another protocol.
-func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, error), requirePage bool) (scheme string, retry bool) {
+// An empty scheme and nil error is a conclusive non-site. Transport errors
+// reach the person opening the port and allow discovery to retry later.
+func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, error), requirePage bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	transport := siteTransport(port, dial)
@@ -63,8 +65,8 @@ func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, 
 	transport.TLSHandshakeTimeout = 2 * time.Second
 	addr := "localhost:" + strconv.Itoa(port)
 	for _, scheme := range []string{"http", "https"} {
-		if ctx.Err() != nil {
-			return "", true
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
 		var received atomic.Bool
 		trace := &httptrace.ClientTrace{GotFirstResponseByte: func() { received.Store(true) }}
@@ -74,10 +76,16 @@ func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, 
 		if err != nil {
 			// A TLS listener can drop the plaintext connection. Do not
 			// send a second probe to a service with a non-HTTP banner.
-			if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if received.Load() {
+				return "", nil
+			}
+			if scheme == "http" && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)) {
 				continue
 			}
-			return "", !received.Load() || ctx.Err() != nil
+			return "", err
 		}
 		_ = res.Body.Close()
 		code := res.StatusCode
@@ -90,13 +98,20 @@ func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, 
 			page := code >= 200 && code < 300 && (strings.EqualFold(mime, "text/html") || strings.EqualFold(mime, "application/xhtml+xml"))
 			redirect := code >= 300 && code < 400 && res.Header.Get("Location") != ""
 			if !page && !redirect {
-				return "", code >= 500 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests
+				if code >= 500 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests {
+					return "", errors.New(res.Status)
+				}
+				return "", nil
 			}
 		}
-		return scheme, false
+		return scheme, nil
 	}
-	return "", true
+	return "", nil
 }
+
+// Only DNS labels under the reserved localhost suffix can name virtual
+// hosts. Never rewrite an arbitrary Host into a trusted loopback authority.
+var siteSubdomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+localhost$`)
 
 // A forwarded HTTP site sees the same loopback authority on requests,
 // redirects and WebSocket upgrades that it sees inside the run. Do not
@@ -105,22 +120,23 @@ func (m *ForwardManager) serveSite(entry *forwardEntry, dial func() (io.ReadWrit
 	defer close(entry.done)
 	transport := siteTransport(port, dial)
 	defer transport.CloseIdleConnections()
-	remoteHost := "localhost:" + strconv.Itoa(port)
+	remotePort := strconv.Itoa(port)
+	defaultHost := "localhost:" + remotePort
 	localPort := strconv.Itoa(local)
 	proxy := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
+			host := r.In.Context().Value(siteHostKey{}).(string)
 			r.Out.URL.Scheme = "http"
-			r.Out.URL.Host = remoteHost
-			r.Out.Host = remoteHost
+			r.Out.URL.Host = r.In.Host
 			for _, key := range []string{"Origin", "Referer"} {
-				mapAuthority(r.Out.Header, key, r.In.Host, remoteHost)
+				mapAuthority(r.Out.Header, key, host, r.In.Host)
 			}
 		},
 		ModifyResponse: func(res *http.Response) error {
 			host := res.Request.Context().Value(siteHostKey{}).(string)
 			for _, key := range []string{"Location", "Access-Control-Allow-Origin"} {
-				mapAuthority(res.Header, key, remoteHost, host)
+				mapAuthority(res.Header, key, res.Request.Host, host)
 			}
 			return nil
 		},
@@ -134,11 +150,20 @@ func (m *ForwardManager) serveSite(entry *forwardEntry, dial func() (io.ReadWrit
 			if local == 80 && err != nil {
 				host, p, err = r.Host, "80", nil
 			}
-			if err != nil || p != localPort || (host != "localhost" && host != "127.0.0.1" && host != "::1") {
+			remoteHost := defaultHost
+			if len(host) <= 253 && siteSubdomain.MatchString(strings.ToLower(host)) {
+				remoteHost = host + ":" + remotePort
+			} else if host != "localhost" && host != "127.0.0.1" && host != "::1" {
 				http.Error(w, "expected a loopback host", http.StatusForbidden)
 				return
 			}
-			proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteHostKey{}, r.Host)))
+			if err != nil || p != localPort {
+				http.Error(w, "expected the forwarded port", http.StatusForbidden)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), siteHostKey{}, r.Host))
+			r.Host = remoteHost
+			proxy.ServeHTTP(w, r)
 		}),
 	}
 	_ = server.Serve(siteListener{entry.listener, func(conn net.Conn) net.Conn {
@@ -156,7 +181,7 @@ type siteHostKey struct{}
 
 func mapAuthority(header http.Header, key, from, to string) {
 	if raw := header.Get(key); raw != "" {
-		if u, err := url.Parse(raw); err == nil && u.Host == from && u.Scheme == "http" {
+		if u, err := url.Parse(raw); err == nil && u.Host == from && (u.Scheme == "http" || (key == "Location" && u.Scheme == "")) {
 			u.Host = to
 			header.Set(key, u.String())
 		}

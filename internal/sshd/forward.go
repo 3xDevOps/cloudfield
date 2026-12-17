@@ -2,8 +2,10 @@ package sshd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type directTCPIPPayload struct {
@@ -40,14 +43,23 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 		// Never try the sandbox IP first: that can select a different
 		// service, and a VM's address need not be routable here at all.
 		f := forwards.acquire(ctx, s, member, run)
-		defer forwards.release(f)
 		<-f.ready
-		if f.err != nil {
-			rejectDirectTCPIP(nc, f.reason, rpcError(f.err).Message)
-			return
+		reason, err := f.reason, f.err
+		if err == nil {
+			payload.DestHost = "localhost"
+			reason, err = f.conn.forwardPort(f.ctx, nc, devexec.SessionTCPIP, ssh.Marshal(payload))
 		}
-		payload.DestHost = "localhost"
-		f.conn.forwardPort(f.ctx, nc, devexec.SessionTCPIP, ssh.Marshal(payload))
+		forwards.release(f)
+		var denied runLoginDenied
+		if errors.As(err, &denied) {
+			// A cached relay may just have lost its account share. A new
+			// exposed-port connection belongs to the outer transport, never
+			// to the now-revoked relay.
+			f.cancel()
+			s.forwardExposedPort(ctx, member, domain.RunID(run), nc, payload.DestPort)
+		} else if err != nil {
+			rejectDirectTCPIP(nc, reason, rpcError(err).Message)
+		}
 		return
 	}
 	if payload.DestHost != "terminal" {
@@ -63,8 +75,40 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 		rejectDirectTCPIP(nc, ssh.Prohibited, "environment terminal is not running")
 		return
 	}
+	s.forwardTCP(ctx, member, nc, addr, payload.DestPort, "", "")
+}
+
+// Steer has always permitted forwarding an exposed port. It does not grant
+// access to the run's login, so this path starts no helper and can reach
+// only the current sandbox's interface, never the server's loopback.
+func (s *Server) forwardExposedPort(ctx context.Context, member domain.MemberID, run domain.RunID, nc ssh.NewChannel, port uint32) {
+	if err := checkSteer(ctx, s.cfg.Store, member, run); err != nil {
+		rejectDirectTCPIP(nc, ssh.Prohibited, rpcError(err).Message)
+		return
+	}
+	release, err := s.cfg.Runs.HoldRunConnection(ctx, run)
+	if err != nil {
+		rejectDirectTCPIP(nc, ssh.ConnectionFailed, rpcError(err).Message)
+		return
+	}
+	defer release()
+	sandbox := s.cfg.Runs.Sandbox(run)
+	if sandbox.State != protocol.SandboxAwake || sandbox.Instance == "" {
+		rejectDirectTCPIP(nc, ssh.Prohibited, "session has no live sandbox")
+		return
+	}
+	addr, err := s.cfg.Runs.ContainerAddr(ctx, run)
+	ip, parseErr := netip.ParseAddr(addr)
+	if err != nil || parseErr != nil || ip.Zone() != "" || !ip.Unmap().IsGlobalUnicast() {
+		rejectDirectTCPIP(nc, ssh.Prohibited, "session has no live sandbox")
+		return
+	}
+	s.forwardTCP(ctx, member, nc, ip.String(), port, run, sandbox.Instance)
+}
+
+func (s *Server) forwardTCP(ctx context.Context, member domain.MemberID, nc ssh.NewChannel, addr string, port uint32, run domain.RunID, instance string) {
 	dialer := net.Dialer{Timeout: 10 * time.Second}
-	tcpConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(addr, strconv.Itoa(int(payload.DestPort))))
+	tcpConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(addr, strconv.Itoa(int(port))))
 	if err != nil {
 		rejectDirectTCPIP(nc, ssh.ConnectionFailed, err.Error())
 		return
@@ -80,6 +124,23 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 		return
 	}
 
+	var use *usage
+	allowed := func(ctx context.Context) bool { return s.checkMember(ctx, member) == nil }
+	if run != "" {
+		// HoldRunConnection prevents sleep, not release. Don't start
+		// carrying bytes if the sandbox changed while the dial was out.
+		allowed = func(ctx context.Context) bool {
+			current := s.cfg.Runs.Sandbox(run)
+			return current.State == protocol.SandboxAwake && current.Instance == instance &&
+				s.checkMember(ctx, member) == nil && checkSteer(ctx, s.cfg.Store, member, run) == nil
+		}
+		if !allowed(ctx) {
+			_ = tcp.Close()
+			rejectDirectTCPIP(nc, ssh.Prohibited, "session forward no longer available")
+			return
+		}
+		use = s.usage(run)
+	}
 	ch, reqs, err := nc.Accept()
 	if err != nil {
 		_ = tcp.Close()
@@ -99,9 +160,9 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 		cancelChannel()
 	})
 	s.spawn(func() {
-		s.revokeTerminalForward(channelCtx, cancelChannel, member)
+		s.revalidateTCPForward(channelCtx, cancelChannel, allowed)
 	})
-	proxyDirectTCPIP(channelCtx, tcp, ch, nil)
+	proxyDirectTCPIP(channelCtx, tcp, ch, use)
 	_ = tcp.Close()
 	_ = ch.Close()
 }
@@ -153,7 +214,7 @@ func (p *runForwards) acquire(ctx context.Context, s *Server, member domain.Memb
 			}
 			p.mu.Unlock()
 		}()
-		c, release, err := s.admitRunSSH(ctx, member, run)
+		c, release, err := s.admitRunSSH(ctx, member, run, false)
 		if err != nil {
 			f.reason, f.err = ssh.Prohibited, err
 			cancel()
@@ -189,7 +250,7 @@ func (p *runForwards) release(f *runForward) {
 	}
 }
 
-func (s *Server) revokeTerminalForward(ctx context.Context, cancel context.CancelFunc, member domain.MemberID) {
+func (s *Server) revalidateTCPForward(ctx context.Context, cancel context.CancelFunc, allowed func(context.Context) bool) {
 	ticker := time.NewTicker(s.cfg.revalidateInterval)
 	defer ticker.Stop()
 	for {
@@ -197,7 +258,7 @@ func (s *Server) revokeTerminalForward(ctx context.Context, cancel context.Cance
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if s.checkMember(ctx, member) == nil {
+			if allowed(ctx) {
 				continue
 			}
 			cancel()

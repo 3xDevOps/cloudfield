@@ -127,6 +127,7 @@ type RunController interface {
 	// CachedAgentModels is AgentModels' fresh cached answer for harness on
 	// account, without probing; false when there is none.
 	CachedAgentModels(account domain.MemberID, harness string) (protocol.AgentModelsResult, bool)
+	ContainerAddr(ctx context.Context, run domain.RunID) (string, error)
 	TerminalContainerAddr(ctx context.Context, member domain.MemberID) (string, error)
 	Kill(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	// FinalizeBranch makes run's branch name final as it stands, before a

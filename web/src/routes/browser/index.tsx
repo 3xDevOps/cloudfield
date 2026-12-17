@@ -380,9 +380,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     void refresh()
   }
   useEffect(() => {
-    if (host && (!bridge || (local && page && isRunLocal(page.url) && ports?.forwards && !site))) stopHosting()
+    if (host && !bridge) stopHosting()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, host, local, page, ports?.forwards, site])
+  }, [bridge, host])
 
   const openPage = async (url: string, startLocal = false): Promise<boolean> => {
     const now = latest.current
@@ -648,7 +648,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // Browser actions there, and while it is on its toggle takes the place of
   // Keyboard, which a page being annotated has no use for.
   const tight = compact && coarse
-  const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError } : null)
+  const missingSite = local && page && isRunLocal(page.url) && ports?.forwards && !site
+  const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError }
+    : missingSite ? { tone: 'info' as const, text: 'This site is not forwarded. Check Ports, then reload when it is available.' } : null)
   const ViewportIcon = chosen?.Icon ?? MonitorSmartphone
   const viewportItems = (
     <MenuRadioGroup value={chosen ? preset : 'fit'} onValueChange={(value) => void choosePreset(value)}>
@@ -775,7 +777,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
       {page && local ? (
         <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} control={fence} free={!other}
-          paused={pending !== null || resizing} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
+          paused={pending !== null} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
           onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take over to use the page.` })}
           onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }} />
       ) : page ? (

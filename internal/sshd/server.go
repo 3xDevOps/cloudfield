@@ -318,7 +318,7 @@ type Server struct {
 	// runSSHConns counts each run's open SSH connections by member, for the
 	// caps claimRunSSH applies.
 	runSSHMu    sync.Mutex
-	runSSHConns map[domain.RunID]map[domain.MemberID]int
+	runSSHConns map[domain.RunID]map[domain.MemberID]runSSHCount
 
 	// hosts is what the server knows of its hosts' links.
 	hosts *hostRegistry
@@ -383,7 +383,7 @@ func New(cfg Config) (*Server, error) {
 		syncChannels:     make(map[domain.MemberID]int),
 		controlFrames:    make(map[domain.MemberID]struct{}),
 		controlAttaches:  make(map[string]map[string]controlAttach),
-		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]int),
+		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]runSSHCount),
 		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),

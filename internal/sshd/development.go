@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -107,6 +108,12 @@ func registerDevelopment[T any](method string) {
 	})
 }
 
+// A member who can steer but cannot use the run's login may still forward
+// an exposed port. Distinguish that denial from any other admission failure.
+type runLoginDenied struct{ error }
+
+func (e runLoginDenied) Unwrap() error { return e.error }
+
 func (s *Server) developmentAuthority(ctx context.Context, member domain.MemberID, runID string) (*domain.Run, control.Principal, func(context.Context) error, error) {
 	return s.developmentAccess(ctx, member, runID, false)
 }
@@ -133,6 +140,9 @@ func (s *Server) developmentAccess(ctx context.Context, member domain.MemberID, 
 		}
 		if err == nil {
 			err = fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
+			if errors.Is(err, permissions.ErrDenied) {
+				err = runLoginDenied{err}
+			}
 		}
 		if err != nil {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {

@@ -15,7 +15,7 @@ function fixture() {
   const host = Object.assign(new EventEmitter(), { getURL: () => gateway })
   const hooks = {}
   const ses = Object.assign(new EventEmitter(), {
-    webRequest: Object.fromEntries(['onBeforeRequest', 'onHeadersReceived', 'onCompleted', 'onErrorOccurred'].map((name) =>
+    webRequest: Object.fromEntries(['onBeforeRequest', 'onBeforeSendHeaders', 'onHeadersReceived', 'onCompleted', 'onErrorOccurred'].map((name) =>
       [name, (fn) => { hooks[name] = fn }])),
     setPermissionCheckHandler(fn) { hooks.permission = fn },
     setPermissionRequestHandler(fn) { hooks.request = fn },
@@ -49,6 +49,7 @@ function fixture() {
         attach() {},
         async sendCommand(method, params) {
           calls.push({ method, ...params })
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: String(calls.length) }
           if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { pageX: 4, pageY: 9 }, cssContentSize: { width: 1000, height: 2000 } }
           if (method === 'Page.captureScreenshot') return { data: 'AQID' }
         },
@@ -110,6 +111,98 @@ test('maps only run web forwards; redirects, subresources and reused ports stay 
   }
   state.forwards = [{ ...site, target: 'run:other' }]
   assert.equal((await network(guest.url)).cancel, true)
+})
+
+test('loopback application URLs resolve to this run even when another run owns the host ports', async () => {
+  const { attach, tab, hooks, state } = fixture()
+  state.forwards = [
+    { ...site, port: 5173, local_port: 45173 }, { ...site, port: 8000, local_port: 48000 },
+    { ...site, target: 'run:two', port: 8000, local_port: 8000 },
+  ]
+  attach()
+  const { guest, command, calls } = tab(10)
+  const { result: { page } } = await command({ ...initial, url: 'http://localhost:5173/' })
+  assert.equal(page.url, 'http://localhost:5173/')
+  const network = (url) => new Promise((resolve) => hooks.onBeforeRequest({ url, webContentsId: 10 }, resolve))
+  const source = calls.filter(({ method }) => method === 'Page.addScriptToEvaluateOnNewDocument').at(-1).source
+  const world = vm.createContext({ URL, Request, fetch: (url) => url, WebSocket: class { constructor(url) { this.url = url } },
+    XMLHttpRequest: class { open(_method, url) { return url } } })
+  world.window = world
+  vm.runInContext(source, world)
+  for (const hostname of ['localhost', '127.0.0.1']) {
+    const url = `http://${hostname}:8000/data?q=foo`
+    const mapped = 'http://127.0.0.1:48000/data?q=foo'
+    assert.equal(world.fetch(url), mapped)
+    assert.equal(world.fetch(new Request(url)).url, mapped)
+    assert.equal(new world.XMLHttpRequest().open('POST', url), mapped)
+    assert.deepEqual(await network(url), { redirectURL: mapped })
+    assert.equal((await network(mapped)).cancel, false)
+    let blocked = false
+    guest.emit('will-redirect', { url, preventDefault() { blocked = true } })
+    assert.equal(blocked, false)
+    const socket = new world.WebSocket(`ws://${hostname}:8000/stream`)
+    assert.equal(socket.url, 'ws://127.0.0.1:48000/stream')
+    assert.equal((await network(socket.url)).cancel, false)
+    assert.equal((await network(`ws://${hostname}:8000/stream`)).cancel, true)
+  }
+  const headers = (id, responseHeaders) => new Promise((reply) => hooks.onHeadersReceived({ id, responseHeaders }, reply))
+  const before = (id, origin) => new Promise((reply) => hooks.onBeforeSendHeaders({ id, url: 'http://127.0.0.1:48000/api',
+    requestHeaders: { Origin: origin, Referer: `${origin}/path` } }, reply))
+  const actual = 'http://127.0.0.1:45173'
+  const remote = 'http://localhost:5173'
+  assert.deepEqual((await before(1, actual)).requestHeaders, { Origin: remote, Referer: `${remote}/path` })
+  const allow = 'Access-Control-Allow-Origin'
+  assert.deepEqual((await headers(1, { [allow]: [remote] })).responseHeaders[allow], [actual])
+  await before(2, actual)
+  assert.deepEqual((await headers(2, { [allow]: ['https://other.example'] })).responseHeaders[allow], ['https://other.example'])
+  assert.deepEqual(await before(3, 'http://127.0.0.1:8000'), {})
+  assert.deepEqual((await headers(3, { [allow]: [remote] })).responseHeaders[allow], [remote])
+  state.forwards = state.forwards.filter((entry) => entry.local_port !== 48000)
+  assert.equal((await network(world.fetch('http://localhost:8000/private'))).cancel, true)
+  assert.equal((await network('http://127.0.0.1:8000/private')).cancel, true)
+  assert.equal((await network(new world.WebSocket('ws://localhost:8000/stream').url)).cancel, true)
+})
+
+test('a stopped forward retains its logical address and reload resolves the new listener', async () => {
+  const { attach, tab, state, hooks } = fixture()
+  attach()
+  const { guest, command } = tab(10)
+  const { result: { page } } = await command(initial)
+  const old = guest.url
+  state.forwards = [{ ...site, port: 9999 }, { ...site, port: site.local_port, local_port: 4500 }]
+  const request = (url) => new Promise((reply) => hooks.onBeforeRequest({ webContentsId: 10, url }, reply))
+  assert.equal((await request(old)).cancel, true)
+  assert.equal((await command({ ...page, operation: 'pages' })).result.page.url, initial.url)
+  assert.equal((await command({ ...page, operation: 'reload' })).error.code, 'unavailable')
+  state.forwards.push({ ...site, local_port: 4312 })
+  const refreshed = await command({ ...page, operation: 'reload' })
+  assert.equal(refreshed.result.page.url, initial.url)
+  assert.equal(guest.url, 'http://127.0.0.1:4312/start?x=1#top')
+  assert.equal((await request(old)).cancel, true)
+  assert.equal((await request(guest.url)).cancel, false)
+})
+
+test('navigation timeout stops the pending load without destroying the guest', async (t) => {
+  const { attach, tab } = fixture()
+  attach()
+  const { guest, command } = tab(10)
+  const { result: { page } } = await command(initial)
+  let expired, started, cancel
+  let closed = false
+  const loading = new Promise((resolve) => { started = resolve })
+  guest.loadURL = () => new Promise((_, reject) => { cancel = reject; started() })
+  guest.isDestroyed = () => closed
+  guest.close = () => { closed = true }
+  guest.stop = t.mock.fn(() => cancel(new Error('load stopped')))
+  const timer = t.mock.method(globalThis, 'setTimeout', (callback) => { expired = callback })
+  const pending = command({ ...page, operation: 'navigate', url: 'http://localhost:3000/slow' })
+  await loading
+  expired()
+  timer.mock.restore()
+  assert.equal((await pending).error.code, 'timeout')
+  assert.equal(guest.stop.mock.callCount(), 1)
+  assert.equal(closed, false)
+  assert.equal((await command({ ...page, operation: 'pages' })).result.page.url, initial.url)
 })
 
 test('fences guest, run, page and viewport across navigation and teardown', async () => {

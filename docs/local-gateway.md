@@ -140,6 +140,12 @@ you control. Click outside the pane to give it back. **Server browser**, closing
 the pane or disconnecting ends the local preview. The server browser has its
 own tabs and cookies. Use it for sites outside the session.
 
+The shared desktop preview only loads resources from this session's forwarded
+sites. If a site uses a separate API, forward its port too. For third-party
+services, CDN assets, popups or workers, use the server browser or open the
+local link in your own browser. When you restart a development server, wait
+for its address to return in **Ports**, then reload the page if needed.
+
 The agent can see and operate the shared preview, not a separate tab you open
 at the forwarded address. Both reach the same app and database. Use test
 accounts. A browser-only dashboard keeps the shared browser on the server.

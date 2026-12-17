@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -393,7 +394,8 @@ func TestDirectTCPIPRunIPv6Loopback(t *testing.T) {
 	}
 }
 
-func TestRunForwardOnlyUsesTheSandboxInterfaceWhenNoLoopbackSiteAnswers(t *testing.T) {
+func listenForwardInterface(t *testing.T) *net.TCPListener {
+	t.Helper()
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		t.Fatal(err)
@@ -412,7 +414,68 @@ func TestRunForwardOnlyUsesTheSandboxInterfaceWhenNoLoopbackSiteAnswers(t *testi
 	if site == nil {
 		t.Skip("no local IPv4 interface available")
 	}
-	defer func() { _ = site.Close() }()
+	t.Cleanup(func() { _ = site.Close() })
+	return site
+}
+
+func TestDirectTCPIPSteerOnlyReachesExposedPortAndRevokes(t *testing.T) {
+	site := listenForwardInterface(t)
+	addr := site.Addr().(*net.TCPAddr)
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = 20 * time.Millisecond })
+	svc := installRunSSHTestService(t, e)
+	e.runs.containerAddr = addr.IP.String()
+	e.runs.sandboxes = map[domain.RunID]scheduler.SandboxState{e.run.ID: {State: protocol.SandboxAwake, Instance: "test-sandbox"}}
+	signer, member := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	go func() {
+		if conn, err := site.Accept(); err == nil {
+			defer func() { _ = conn.Close() }()
+			if conn.RemoteAddr().(*net.TCPAddr).IP.Equal(addr.IP) {
+				_, _ = io.Copy(conn, conn)
+			}
+		}
+	}()
+	payload := forwardTestPayload{DestHost: "run:" + string(e.run.ID), DestPort: uint32(addr.Port)}
+	ch := openDirectTCPIPChannel(t, e, signer, payload)
+	if _, err := io.WriteString(ch, "public"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readForwardBytes(t, ch, 6); string(got) != "public" {
+		t.Fatalf("exposed port echoed %q", got)
+	}
+	if len(svc.starts()) != 0 {
+		t.Fatal("steer without a login share started a process")
+	}
+	member.Role = domain.RoleViewer
+	if err := e.store.UpdateMember(t.Context(), member); err != nil {
+		t.Fatal(err)
+	}
+	readForwardEOF(t, ch)
+}
+
+func TestDirectTCPIPSteerOnlyNeverDialsServerLoopback(t *testing.T) {
+	e := newTestEnv(t, nil)
+	svc := installRunSSHTestService(t, e)
+	e.runs.sandboxes = map[domain.RunID]scheduler.SandboxState{e.run.ID: {State: protocol.SandboxAwake, Instance: "test-sandbox"}}
+	signer, _ := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	client, err := e.dialWith(signer, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	payload := forwardTestPayload{DestHost: "run:" + string(e.run.ID), DestPort: uint32(listenLoopback(t, "private"))}
+	for _, address := range []string{"", "localhost", "0.0.0.0", "127.0.0.1", "::ffff:127.0.0.1", "::1"} {
+		e.runs.mu.Lock()
+		e.runs.containerAddr = address
+		e.runs.mu.Unlock()
+		assertForwardRejected(t, client, payload, "session has no live sandbox")
+	}
+	if len(svc.starts()) != 0 {
+		t.Fatal("steer without a login share started a process")
+	}
+}
+
+func TestRunForwardOnlyUsesTheSandboxInterfaceWhenNoLoopbackSiteAnswers(t *testing.T) {
+	site := listenForwardInterface(t)
 	port := site.Addr().(*net.TCPAddr).Port
 	local, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if err != nil {

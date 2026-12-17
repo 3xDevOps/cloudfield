@@ -36,10 +36,10 @@ func TestDetectSiteRejectsNonHTTPBanner(t *testing.T) {
 		_, _ = io.WriteString(server, "SSH-2.0-example\r\n")
 		_ = server.Close()
 	}()
-	if scheme, retry := DetectSite(t.Context(), 3000, func() (io.ReadWriteCloser, error) {
+	if scheme, err := DetectSite(t.Context(), 3000, func() (io.ReadWriteCloser, error) {
 		return client, nil
-	}, true); scheme != "" || retry {
-		t.Fatalf("non-HTTP service: detected %q, retry %v", scheme, retry)
+	}, true); scheme != "" || err != nil {
+		t.Fatalf("non-HTTP service: detected %q, error %v", scheme, err)
 	}
 }
 
@@ -50,11 +50,58 @@ func TestDetectSiteDoesNotAutoPublishManagementAPI(t *testing.T) {
 	}))
 	defer server.Close()
 	dial := func() (io.ReadWriteCloser, error) { return net.Dial("tcp", server.Listener.Addr().String()) }
-	if scheme, retry := DetectSite(t.Context(), 31873, dial, true); scheme != "" || retry {
-		t.Fatalf("auto-detected a JSON API as %q, retry %v", scheme, retry)
+	if scheme, err := DetectSite(t.Context(), 31873, dial, true); scheme != "" || err != nil {
+		t.Fatalf("auto-detected a JSON API as %q, error %v", scheme, err)
 	}
 	if scheme, _ := DetectSite(t.Context(), 31873, dial, false); scheme != "http" {
 		t.Fatalf("explicit open failed to detect HTTP: %q", scheme)
+	}
+}
+
+func TestSiteSubdomainsPreserveVirtualHostAndRejectRebinding(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Test-Host", r.Host)
+		w.Header().Set("X-Test-Origin", r.Header.Get("Origin"))
+		w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+		http.Redirect(w, r, "http://"+r.Host+"/account", http.StatusFound)
+	}))
+	defer server.Close()
+	manager := NewForwardManager()
+	defer manager.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	local, err := manager.EnsureSite("run:one", port, 0, "http", func() (io.ReadWriteCloser, error) {
+		return net.Dial("tcp", server.Listener.Addr().String())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(host string) *http.Response {
+		t.Helper()
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(local)+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = net.JoinHostPort(host, strconv.Itoa(local))
+		r.Header.Set("Origin", "http://"+r.Host)
+		res, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res
+	}
+	const tenant = "team-1.app.localhost"
+	remoteHost := tenant + ":" + strconv.Itoa(port)
+	origin := "http://" + tenant + ":" + strconv.Itoa(local)
+	res := request(tenant)
+	if res.Header.Get("X-Test-Host") != remoteHost || res.Header.Get("X-Test-Origin") != "http://"+remoteHost ||
+		res.Header.Get("Location") != origin+"/account" || res.Header.Get("Access-Control-Allow-Origin") != origin {
+		t.Fatalf("virtual host did not survive remapping: %v", res.Header)
+	}
+	for _, host := range []string{"attacker.example", "localhost.evil", "notlocalhost", "a.localhost.evil", "a..localhost", "-bad.localhost", ".localhost"} {
+		if res := request(host); res.StatusCode != http.StatusForbidden {
+			t.Errorf("Host %q reached upstream: %s", host, res.Status)
+		}
 	}
 }
 
@@ -83,7 +130,7 @@ func TestSiteConflictPreservesOAuthAndWebSocketOrigin(t *testing.T) {
 	defer manager.Close()
 	dial := func() (io.ReadWriteCloser, error) { return net.Dial("tcp", server.Listener.Addr().String()) }
 	port := server.Listener.Addr().(*net.TCPAddr).Port
-	local, err := manager.EnsureSite("run:one", port, "http", dial)
+	local, err := manager.EnsureSite("run:one", port, 0, "http", dial)
 	if err != nil || local == port {
 		t.Fatalf("remap = %d, %v", local, err)
 	}
