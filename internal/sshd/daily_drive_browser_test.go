@@ -50,6 +50,9 @@ type driveBrowser struct {
 	// loadingReads is how many page lists still find the page loading,
 	// with no title yet.
 	loadingReads int
+	// preview is a member sharing a desktop preview: every browser call of
+	// the Assistant fails as the scheduler fails it.
+	preview bool
 }
 
 func newDriveBrowser() driveBrowser {
@@ -74,6 +77,12 @@ func browserSurfaceOf(session string) control.Surface {
 // browserCall answers the browser and capture methods; ok is false for
 // any other method.
 func (d *driveDev) browserCall(run domain.Run, p control.Principal, method string, raw json.RawMessage, admit func() error) (any, error, bool) {
+	d.mu.Lock()
+	preview := d.browser.preview
+	d.mu.Unlock()
+	if preview && p.Kind == control.PrincipalAssistant && (strings.HasPrefix(method, "dev.browser.") || strings.Contains(string(raw), `"kind":"browser"`)) {
+		return nil, scheduler.ErrDesktopPreview, true
+	}
 	fenced := func(session string, fence protocol.DevControlFence, call string, do func()) error {
 		err := d.ctl.AdmitSurface(string(run.ID), browserSurfaceOf(session), p, fence.ControlSessionID, fence.ControlGeneration, func() error {
 			if err := admit(); err != nil {
@@ -1550,5 +1559,66 @@ func TestDailyCaptureNotesLimit(t *testing.T) {
 	}
 	if got := dev.sent("retain"); !slices.Equal(got, []string{fmt.Sprintf("retain:%v:card-keep:%s", ids, notes)}) {
 		t.Fatalf("keep sent %v", got)
+	}
+}
+
+// TestDailyBrowserCardsLeaveADesktopPreview: while the member shares a
+// desktop preview, a browser card is refused before it is made, an
+// approved one runs nothing, and steps under way stop before the next, all
+// in the same fixed words; nothing is sent.
+func TestDailyBrowserCardsLeaveADesktopPreview(t *testing.T) {
+	t.Parallel()
+	const words = "this session is showing a desktop preview; the Assistant uses only the server browser. Switch the Browser tab to Server browser, then ask again"
+	e, dev := newDriveEnv(t)
+	steps := e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 100}, protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 200})
+	card := mustDriveCard(t, e, steps)
+	share := func(on bool) {
+		dev.mu.Lock()
+		dev.browser.preview = on
+		dev.mu.Unlock()
+	}
+	share(true)
+	for _, p := range []protocol.DailyDriveParams{
+		{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"},
+		steps,
+		{Action: protocol.DailyDriveBrowserClose, RunID: string(e.run.ID)},
+	} {
+		if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || perr.Message != "daily.drive: "+words {
+			t.Errorf("%s card with a desktop preview shared = %+v", p.Action, perr)
+		}
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-shared-after", card, card.Params); perr == nil || perr.Message != "daily.drive: "+words {
+		t.Errorf("card approved after a desktop preview was shared = %+v", perr)
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("sent %v with a desktop preview shared", got)
+	}
+	share(false)
+	dev.afterStep = func(step int) {
+		if step == 1 {
+			share(true)
+		}
+	}
+	running := mustDriveCard(t, e, steps)
+	if _, perr := runDrive(t, e, e.member.ID, "card-shared-during", running, running.Params); perr == nil || perr.Message != "Stopped at step 2: "+words {
+		t.Errorf("steps when a desktop preview is shared after step 1 = %+v", perr)
+	}
+	if got := dev.sent(""); !slices.Equal(got, []string{"acquire", "scroll:0,100"}) {
+		t.Fatalf("sent %v, want the lease and step 1 only", got)
+	}
+
+	share(false)
+	dev.afterStep = nil
+	dev.before = func(method string) {
+		if method == protocol.MethodDevControlAcquire {
+			share(true)
+		}
+	}
+	taking := mustDriveCard(t, e, steps)
+	if _, perr := runDrive(t, e, e.member.ID, "card-shared-at-lease", taking, taking.Params); perr == nil || perr.Message != "Stopped at step 1: "+words {
+		t.Errorf("steps when a desktop preview is shared as the lease is taken = %+v", perr)
+	}
+	if got := dev.sent("scroll"); len(got) != 1 {
+		t.Fatalf("sent %v after the lease was refused", got)
 	}
 }

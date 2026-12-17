@@ -727,6 +727,9 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 			if err = browserWords(err); err == nil {
 				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "Stopped: the browser did not complete the step."}
 			}
+			if err == errDesktopPreview {
+				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "Stopped at step 1: " + errDesktopPreview.Message}
+			}
 		}
 		if err != nil {
 			return nil, rpcError(err)

@@ -487,6 +487,8 @@ func browserRead(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the browser could not read the page; ask again in a moment"}
 	case errNotAwake:
 		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": " + errNotAwake.Message}
+	case errDesktopPreview:
+		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": " + errDesktopPreview.Message}
 	default:
 		return rpcError(words)
 	}
@@ -516,6 +518,11 @@ func keepRan(err, next error) error {
 
 var errNotAwake = &protocol.Error{Code: protocol.CodeConflict, Message: "the session is not awake; wake or resume it, then ask again"}
 
+// errDesktopPreview is every browser read and step of a card while the
+// member shares a desktop preview of the session: the Assistant drives
+// only the server browser.
+var errDesktopPreview = &protocol.Error{Code: protocol.CodeConflict, Message: "this session is showing a desktop preview; the Assistant uses only the server browser. Switch the Browser tab to Server browser, then ask again"}
+
 // browserWords is a failure of a browser card's call as the Assistant may
 // read it, whose text is fixed whatever wrapped it: the server's own
 // sentence or a page that left its host, as the call returned it; a lease
@@ -541,6 +548,9 @@ func browserWords(err error) error {
 	}
 	if errors.Is(err, scheduler.ErrInvalidTransition) || errors.Is(err, scheduler.ErrNoLiveEnvironment) {
 		return errNotAwake
+	}
+	if errors.Is(err, scheduler.ErrDesktopPreview) {
+		return errDesktopPreview
 	}
 	return nil
 }
