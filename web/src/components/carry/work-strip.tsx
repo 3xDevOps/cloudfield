@@ -71,7 +71,9 @@ function stripLine(carry: RunCarryState): StripLine | null {
       return { state: 'Your Assistant asks you first on this one', rest: '', mayMerge }
     case 'carried':
       if (carry.paused_by?.length) {
-        return { state: pausedState[carry.paused_by[0]], rest: `: it answers nothing${merges}`, mayMerge, login, resumes: carry.paused_by.map((by) => resumeOf(carry, by)) }
+        const first = carry.paused_by[0]
+        const state = first === 'workspace' && carry.paused_elsewhere ? `Carried, but Assistants are paused in the workspace ${carry.paused_workspace ?? ''}` : pausedState[first]
+        return { state, rest: `: it answers nothing${merges}`, mayMerge, login, resumes: carry.paused_by.map((by) => resumeOf(carry, by)) }
       }
       if (mayMerge) return { state: 'Carried by your Assistant', rest: '', mayMerge }
       if (carry.mode === 'confined') return { state: 'Carried by your Assistant', rest: ': answers routine questions and one-time permissions · cannot merge' }

@@ -56,9 +56,10 @@ type RunCarryState struct {
 	Paused      bool   `json:"paused,omitempty"`
 	// PausedBy names each Pause that holds, in this order: "own",
 	// "workspace", "server". PausedWorkspace is the name of the workspace
-	// whose Pause holds.
+	// whose Pause holds; PausedElsewhere, that it is not the session's own.
 	PausedBy        []string `json:"paused_by,omitempty"`
 	PausedWorkspace string   `json:"paused_workspace,omitempty"`
+	PausedElsewhere bool     `json:"paused_elsewhere,omitempty"`
 	// Unconfined is a tree whose session's newest sandbox started
 	// unconfined: it runs with its owner's GitHub login.
 	Unconfined   bool   `json:"unconfined,omitempty"`

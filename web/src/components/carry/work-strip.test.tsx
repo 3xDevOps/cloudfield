@@ -87,6 +87,15 @@ describe('WorkStrip', () => {
     expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · runs with your GitHub login · resume it with cloudfield grant resume')
   })
 
+  it('names the workspace whose Pause holds when it is not the session\'s own', () => {
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['workspace'], paused_workspace: 'app' })
+    expect(line()).toBe('Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace app')
+    cleanup()
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['workspace', 'server'], paused_workspace: 'lib', paused_elsewhere: true })
+    expect(line()).toBe('Carried, but Assistants are paused in the workspace lib: it answers nothing · cannot merge' +
+      'A workspace admin resumes them with cloudfield grant resume --workspace lib' + 'A super admin resumes them with cloudfield grant resume --server')
+  })
+
   it('names each Pause that holds and who resumes it, the owner\'s own first', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['workspace'], paused_workspace: 'acme' })
     expect(line()).toBe('Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace acme')

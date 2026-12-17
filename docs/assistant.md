@@ -460,6 +460,9 @@ line covers too. Only you see it.
   (or `· may merge`, or `· runs with your GitHub login`), while you have
   paused it
 - `Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace <name>`
+- `Carried, but Assistants are paused in the workspace <name>: it answers nothing · …`,
+  when the paused workspace is another one the session reaches through an
+  extra repository
 - `Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`
 
   When more than one Pause holds, the line starts with the first of yours,

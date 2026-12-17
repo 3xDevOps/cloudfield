@@ -342,7 +342,7 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	wait_conditions[].observed.checks.required_only wait_conditions[].observed.in_merge_queue
 	wait_conditions[].consecutive_failures wait_conditions[].delivery_attempts
 	title_redacted reason_redacted task_redacted branch_redacted carry.mode carry.reason carry.mark
-	carry.version carry.liftable carry.lifted_at carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.paused_by[]
+	carry.version carry.liftable carry.lifted_at carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.paused_by[] carry.paused_elsewhere
 	carry.unconfined carry.no_device carry.still_carried`
 
 const (

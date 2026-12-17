@@ -109,7 +109,7 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	if err != nil {
 		return nil
 	}
-	if out.PausedBy, out.PausedWorkspace, err = v.s.pauses(ctx, run); err != nil {
+	if err := v.s.pauses(ctx, run, out); err != nil {
 		return nil
 	}
 	out.Subsessions, out.Paused = len(tree)-1, len(out.PausedBy) > 0
@@ -138,37 +138,36 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	return out
 }
 
-// pauses names the Pauses that hold for run's owner, in the order the
-// strip names them: their own, that of a workspace run reaches, then the
-// server's; and the name of the first workspace, run's own then the rest
-// it reaches, whose Pause holds.
-func (s *Service) pauses(ctx context.Context, run *domain.Run) ([]string, string, error) {
-	var by []string
-	var workspace string
+// pauses names in out the Pauses that hold for run's owner, in the order
+// the strip names them: their own, that of a workspace run reaches, then
+// the server's; and the first workspace, run's own then the rest it
+// reaches, whose Pause holds.
+func (s *Service) pauses(ctx context.Context, run *domain.Run, out *protocol.RunCarryState) error {
 	if p, err := s.store.GetPause(ctx, run.MemberID); err != nil {
-		return nil, "", err
+		return err
 	} else if p != nil {
-		by = append(by, "own")
+		out.PausedBy = append(out.PausedBy, "own")
 	}
 	for _, id := range append([]domain.WorkspaceID{run.WorkspaceID}, run.ExtraWorkspaces()...) {
 		p, err := s.store.GetScopePause(ctx, store.WorkspaceScope(id))
 		if err != nil {
-			return nil, "", err
+			return err
 		}
 		if p == nil {
 			continue
 		}
 		ws, err := s.store.GetWorkspace(ctx, id)
 		if err != nil {
-			return nil, "", err
+			return err
 		}
-		by, workspace = append(by, "workspace"), ws.Name
+		out.PausedBy = append(out.PausedBy, "workspace")
+		out.PausedWorkspace, out.PausedElsewhere = ws.Name, id != run.WorkspaceID
 		break
 	}
 	if p, err := s.store.GetScopePause(ctx, store.ServerScope); err != nil {
-		return nil, "", err
+		return err
 	} else if p != nil {
-		by = append(by, "server")
+		out.PausedBy = append(out.PausedBy, "server")
 	}
-	return by, workspace, nil
+	return nil
 }
