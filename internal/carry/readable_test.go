@@ -148,6 +148,13 @@ func TestAnOutsideAgentReadsNoHoldTimeOfACarriedSession(t *testing.T) {
 		if got := ev.Payload.(events.RunStatusPayload).HeldSince; (got != nil) != c.shown {
 			t.Errorf("%s reads the hold time as %v, want shown %v", c.who, got, c.shown)
 		}
+		changed := held.Add(time.Minute)
+		run := *root
+		run.Status, run.HeldForOwnerAt, run.StatusChangedAt, run.StartedAt = domain.RunNeedsAttention, &held, &changed, nil
+		c.reads.DomainRun(ctx, &run)
+		if got := run.StatusSince(); got == nil || got.Equal(held) != c.shown {
+			t.Errorf("%s reads the held session's status time as %v, want the hold time %v: %v", c.who, got, held, c.shown)
+		}
 	}
 }
 

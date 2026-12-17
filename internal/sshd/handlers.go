@@ -577,7 +577,10 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 // member reads it. A protection or launch response must not erase input
 // learned from the stream.
 func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *domain.Run) protocol.Run {
-	out := protocol.RunFromDomain(run)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	shown := *run
+	reads.Hold(ctx, &shown)
+	out := protocol.RunFromDomain(&shown)
 	if len(run.Extras) > 0 {
 		name := string(run.WorkspaceID)
 		if ws, err := s.cfg.Store.GetWorkspace(context.Background(), run.WorkspaceID); err == nil {
@@ -585,7 +588,6 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 		}
 		out.Repos = protocol.RunRepos(run, name)
 	}
-	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	reads.WireRun(ctx, &out)
 	if s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) {
 		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireCarry(ctx, run)

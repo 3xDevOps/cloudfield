@@ -1266,6 +1266,47 @@ func TestCarriedTextSweep(t *testing.T) {
 			t.Errorf("sweepWrites names %s, which sweepParams does not", m)
 		}
 	}
+	// The second subsession is held for its owner, and its status reason
+	// changes a second later: its hold time and its status time differ.
+	held, err := srv.srv.db.HoldRunForOwner(ctx, domain.RunID(child2.RunID), domain.RunNeedsAttention,
+		domain.SandboxNotStartedReasonPrefix+"held", domain.ActivityNeedsYou, nil, nil, string(reason.Machine))
+	if err != nil || held.HeldSince == nil {
+		t.Fatalf("hold the second subsession: %+v, %v", held, err)
+	}
+	heldAt := held.HeldSince.UTC().Format(time.RFC3339)
+	time.Sleep(1100 * time.Millisecond)
+	if _, err = srv.srv.db.UpdateRunStatus(ctx, domain.RunID(child2.RunID), domain.RunNeedsAttention,
+		domain.SandboxNotStartedReasonPrefix+"still held", domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatalf("change the held subsession's reason: %v", err)
+	}
+	ownerReadsHold := func(pass string) {
+		t.Helper()
+		var got protocol.RunResult
+		if err := ada.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: child2.RunID}, &got); err != nil ||
+			got.Run.StatusChangedAt == nil || *got.Run.StatusChangedAt != heldAt {
+			t.Fatalf("%s: the owner reads the held subsession's status time %v, %v; want its hold time %s", pass, got.Run.StatusChangedAt, err, heldAt)
+		}
+	}
+	// heldTimeRead is whether a run.get or run.list reply gives the held
+	// subsession its hold time.
+	heldTimeRead := func(method, text string) bool {
+		if method != protocol.MethodRunGet && method != protocol.MethodRunList {
+			return false
+		}
+		var reply struct {
+			Run  *protocol.Run  `json:"run"`
+			Runs []protocol.Run `json:"runs"`
+		}
+		if json.Unmarshal([]byte(text), &reply) != nil {
+			return false
+		}
+		if reply.Run != nil {
+			reply.Runs = append(reply.Runs, *reply.Run)
+		}
+		return slices.ContainsFunc(reply.Runs, func(r protocol.Run) bool {
+			return r.ID == child2.RunID && r.StatusChangedAt != nil && *r.StatusChangedAt == heldAt
+		})
+	}
 	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(StorePath(e.dataDir))+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
@@ -1411,6 +1452,9 @@ func TestCarriedTextSweep(t *testing.T) {
 				}
 				if !r.person {
 					agentLeak(pass, r.name, where, text)
+					if heldTimeRead(method, text) {
+						leaks = append(leaks, fmt.Sprintf("%s: %s reads the held subsession's hold time in %s", pass, r.name, where))
+					}
 					continue
 				}
 				personRead(pass, r.name, where, text)
@@ -1502,6 +1546,7 @@ func TestCarriedTextSweep(t *testing.T) {
 			}
 		}
 	}
+	ownerReadsHold("carried")
 	sweep("carried")
 
 	if _, err = srv.srv.db.SetCarriedTree(ctx, store.CarryWrite{Member: e.ada.id, Run: domain.RunID(root.ID), To: store.CarriedTakenOver,
@@ -1509,6 +1554,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatalf("take the tree over: %v", err)
 	}
 	sweep("taken over")
+	ownerReadsHold("taken over")
 	if planted, getErr := srv.srv.db.GetRunWait(ctx, prWaits[0].ID); getErr != nil || planted.Detail != transcript+"check failed" {
 		t.Fatalf("the planted check names after both passes = %+v, %v; want them unchanged", planted, getErr)
 	}

@@ -473,6 +473,15 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 			r.Extras[i].Branch = ""
 		}
 	}
+	v.Hold(ctx, r)
+}
+
+// Hold leaves r no hold for its owner where reader reads its line, so its
+// StatusSince is the time of its last status change.
+func (v *Reads) Hold(ctx context.Context, r *domain.Run) {
+	if r.HeldSince() != nil && v.Line(ctx, r.ID) != "" {
+		r.HeldForOwnerAt = nil
+	}
 }
 
 // Event is ev as reader reads it: a report or a status reason a carried
