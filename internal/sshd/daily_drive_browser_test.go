@@ -670,6 +670,35 @@ func TestDailyBrowserCardRefusesAHeldBrowser(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserCardLeavesItsOwnersHold: a browser the card's own member
+// drives gets no card, and a card made before they took it runs nothing,
+// leaving their lease as it was.
+func TestDailyBrowserCardLeavesItsOwnersHold(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	steps := e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 100})
+	card := mustDriveCard(t, e, steps)
+	owner := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	held, _, err := e.srv.cfg.Control.AcquireSurface(string(e.run.ID), browserSurfaceOf(browserOne), owner, "tab", false, 0, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Someone is driving the browser. The Assistant waits until it is free."
+	if _, perr := driveCard(t, e, e.member.ID, steps); perr == nil || perr.Message != want {
+		t.Errorf("card on a browser its own member drives = %+v, want %q", perr, want)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-owner-holds", card, card.Params); perr == nil || perr.Message != want {
+		t.Errorf("card approved while its own member drives = %+v, want %q", perr, want)
+	}
+	now, ok := e.srv.cfg.Control.SurfaceStatus(string(e.run.ID), browserSurfaceOf(browserOne))
+	if !ok || now.Principal != owner || now.SessionID != "tab" || now.Generation != held.Generation {
+		t.Fatalf("the member's lease is %+v (held %v), want theirs at generation %d", now, ok, held.Generation)
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("sent %v while the member drives", got)
+	}
+}
+
 // TestDailyBrowserStopWhileTheBatchTakesTheBrowser: a Stop pressed while
 // the batch is still taking the browser reads as the member's.
 func TestDailyBrowserStopWhileTheBatchTakesTheBrowser(t *testing.T) {
