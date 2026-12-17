@@ -20,7 +20,7 @@ function ImageViewer({ url, name, gallery, zoomed, keys, refocus, onStep, onClos
   zoomed: React.RefObject<boolean>
   keys: React.RefObject<((event: React.KeyboardEvent) => void) | undefined>
   refocus: boolean
-  onStep: (by: 1 | -1) => void
+  onStep?: (by: 1 | -1) => void
   onClose: () => void
 }) {
   // Pixels drawn per natural pixel; undefined while the image is fitted to the frame.
@@ -160,6 +160,7 @@ function ImageViewer({ url, name, gallery, zoomed, keys, refocus, onStep, onClos
       ref={img}
       src={url}
       alt={name}
+      referrerPolicy="no-referrer"
       className={cn(
         'rounded-composer border border-seam',
         'group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-focus group-focus-visible:transition-none',
@@ -222,7 +223,7 @@ function ImageViewer({ url, name, gallery, zoomed, keys, refocus, onStep, onClos
         // A pinch-zoomed page pans under the finger; that drag is not a swipe.
         if (scale !== undefined || !begin || !touch || (window.visualViewport?.scale ?? 1) > 1) return
         const dx = touch.clientX - begin.x
-        if (Math.abs(dx) > 48 && Math.abs(dx) > 2 * Math.abs(touch.clientY - begin.y)) onStep(dx < 0 ? 1 : -1)
+        if (Math.abs(dx) > 48 && Math.abs(dx) > 2 * Math.abs(touch.clientY - begin.y)) onStep?.(dx < 0 ? 1 : -1)
       }}
       onPointerMove={revealHint}
       onPointerDown={revealHint}
@@ -263,6 +264,44 @@ function ImageViewer({ url, name, gallery, zoomed, keys, refocus, onStep, onClos
         ].filter(Boolean).join(' ')}
       </DialogDescription>
     </div>
+  )
+}
+
+export function ImageDialog({ url, name, imageID, gallery = false, refocus = false, onStep, onClose, onCloseAutoFocus }: {
+  url?: string
+  name: string
+  imageID?: string
+  gallery?: boolean
+  refocus?: boolean
+  onStep?: (by: 1 | -1) => void
+  onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
+}) {
+  const zoomed = useRef(false)
+  const keys = useRef<((event: React.KeyboardEvent) => void) | undefined>(undefined)
+  return (
+    <Dialog open={url !== undefined} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        overlayClassName="bg-scrim-strong"
+        className="inset-0 h-dvh max-h-none w-auto max-w-none translate-x-0 translate-y-0 grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:max-w-none max-md:border-0 max-md:p-0"
+        onKeyDown={(event) => {
+          keys.current?.(event)
+          // Zoomed in, the arrows scroll the picture instead.
+          if (event.defaultPrevented || !onStep || zoomed.current || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          event.preventDefault()
+          onStep(event.key === 'ArrowRight' ? 1 : -1)
+        }}
+        onClick={(event) => {
+          if (event.target instanceof Element && event.target.closest('[data-image-viewer-frame]')) return
+          onClose()
+        }}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        {url && <ImageViewer key={imageID} url={url} name={name} gallery={gallery} zoomed={zoomed} keys={keys} refocus={refocus} onStep={onStep} onClose={onClose} />}
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -348,8 +387,6 @@ export function MessageAttachments({ runID, images = [], files = [] }: { runID: 
   const [openID, setOpenID] = useState<string>()
   const list = useRef<HTMLDivElement>(null)
   const lastShown = useRef<string>(undefined)
-  const zoomed = useRef(false)
-  const keys = useRef<((event: React.KeyboardEvent) => void) | undefined>(undefined)
   const refocus = useRef(false)
   const show = (id: string, keepFocus = false) => {
     refocus.current = keepFocus
@@ -392,39 +429,23 @@ export function MessageAttachments({ runID, images = [], files = [] }: { runID: 
           <span className="truncate text-ui-sm">{path.slice(path.lastIndexOf('/') + 1)}</span>
         </div>
       ))}
-      <Dialog open={url !== undefined} onOpenChange={(open) => !open && setOpenID(undefined)}>
-        <DialogContent
-          showCloseButton={false}
-          overlayClassName="bg-scrim-strong"
-          className="inset-0 h-dvh max-h-none w-auto max-w-none translate-x-0 translate-y-0 grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:w-auto max-md:max-w-none max-md:rounded-none max-md:border-0 max-md:p-0"
-          onKeyDown={(event) => {
-            keys.current?.(event)
-            if (event.defaultPrevented) return
-            // Zoomed in, the arrows scroll the picture instead.
-            if (zoomed.current || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-            event.preventDefault()
-            step(event.key === 'ArrowRight' ? 1 : -1)
-          }}
-          onClick={(event) => {
-            const target = event.target
-            if (target instanceof Element && target.closest('[data-image-viewer-frame]')) return
-            setOpenID(undefined)
-          }}
-          onCloseAutoFocus={(event) => {
-            // Return to the thumbnail of the image last shown, not the one first opened.
-            const thumbnail = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-image]') ?? [])
-              .find((el) => el.dataset.image === lastShown.current)?.querySelector('button')
-            if (!thumbnail) return
-            event.preventDefault()
-            thumbnail.focus()
-          }}
-        >
-          {url && openID && (
-            <ImageViewer key={openID} url={url} name={name(shown)} gallery={viewable.length > 1} zoomed={zoomed} keys={keys} refocus={refocus.current} onStep={step} onClose={() => setOpenID(undefined)} />
-          )}
-        </DialogContent>
-      </Dialog>
+      <ImageDialog
+        url={url}
+        name={name(shown)}
+        imageID={openID}
+        gallery={viewable.length > 1}
+        refocus={refocus.current}
+        onStep={step}
+        onClose={() => setOpenID(undefined)}
+        onCloseAutoFocus={(event) => {
+          // Return to the thumbnail of the image last shown, not the one first opened.
+          const thumbnail = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-image]') ?? [])
+            .find((el) => el.dataset.image === lastShown.current)?.querySelector('button')
+          if (!thumbnail) return
+          event.preventDefault()
+          thumbnail.focus()
+        }}
+      />
     </div>
   )
 }

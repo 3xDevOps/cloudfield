@@ -78,10 +78,12 @@ var wokenValid = `(` + wokenOwned + ` AND ` + eventBound + `)`
 const questionClosed = `(substr(e.need_key, 1, 9) = 'question:'
 	AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.id = substr(e.need_key, 10) AND q.state = 'open'))`
 
-// reportSuperseded is whether event e is of a session's report whose
-// standing changed after e was recorded.
-const reportSuperseded = `(substr(e.need_key, 1, 7) = 'report:'
-	AND EXISTS (SELECT 1 FROM visible_runs sr WHERE sr.id = e.run_id AND sr.status_changed_at > e.created_at))`
+// reportSuperseded is whether event e is of a session's report that the
+// session moved past: it entered its current status at a higher status
+// sequence number than the one in e's need key.
+const reportSuperseded = `(substr(e.need_key, 1, length(e.run_id) + 8) = 'report:' || e.run_id || ':'
+	AND EXISTS (SELECT 1 FROM visible_runs sr WHERE sr.id = e.run_id
+		AND sr.status_changed_seq > CAST(substr(e.need_key, length(e.run_id) + 9) AS INTEGER)))`
 
 // settleStaleWoken moves batch's woken events that no longer need the
 // member out of it: a closed question's or a superseded report's to

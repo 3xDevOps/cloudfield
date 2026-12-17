@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/timeline"
 )
 
@@ -67,7 +68,12 @@ func (s *Server) workspaceTimeline(ctx context.Context, member domain.MemberID, 
 	if !page.OlderTime.IsZero() {
 		out.OlderTime = page.OlderTime.UTC().Format(time.RFC3339Nano)
 	}
-	for _, ev := range page.Events {
+	recorded := map[domain.RunID][]*store.RunPullRequest{}
+	for _, saved := range page.Events {
+		ev, linkErr := s.savedPRLink(ctx, saved, recorded)
+		if linkErr != nil {
+			return nil, rpcError(linkErr)
+		}
 		payload, merr := json.Marshal(ev.Payload)
 		if merr != nil {
 			return nil, rpcError(fmt.Errorf("sshd: encode %s payload of event %s: %w", ev.Type, ev.ID, merr))

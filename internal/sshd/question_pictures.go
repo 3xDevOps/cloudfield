@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -111,6 +112,37 @@ func (s *Server) markExpiredPictures(ctx context.Context, q *store.Question, opt
 				expired[key] = gone
 			}
 			p.Expired = gone
+		}
+	}
+	return nil
+}
+
+// assistantPictures leaves out, for the Assistant, the reference of each
+// picture of options taken in a desktop preview: the Assistant reads only
+// the server browser. The picture stays listed, so its question stays one
+// a person answers.
+func (s *Server) assistantPictures(ctx context.Context, q *store.Question, options []store.QuestionOption) error {
+	if !fromAssistant(ctx) {
+		return nil
+	}
+	packets := map[string]*store.EvidencePacket{}
+	for i := range options {
+		for j := range options[i].Pictures {
+			p := &options[i].Pictures[j]
+			packet, read := packets[p.PacketID]
+			if !read {
+				var err error
+				packet, err = s.cfg.Store.GetRunEvidencePacket(ctx, q.WorkspaceID, q.RunID, p.PacketID)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				packets[p.PacketID] = packet
+			}
+			if packet != nil && slices.ContainsFunc(packet.Captures, func(c store.DevelopmentArtifact) bool {
+				return c.ID == p.ArtifactID && scheduler.PreviewCapture(c)
+			}) {
+				*p = store.QuestionPicture{Viewport: p.Viewport, Caption: p.Caption, Alt: p.Alt, Expired: p.Expired}
+			}
 		}
 	}
 	return nil

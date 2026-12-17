@@ -649,8 +649,9 @@ when its name, or the `name`, `key`, `variable` or `var` field beside it,
 has a word such as password, passwd, pwd, pass, passphrase, secret, token,
 key, auth, credential, cookie, session or private, or a joined form such as
 `apiKey`, but for a few listed fields that hold no secret: a file entry's
-`kind`, a session list's ids and sizes, a mirror's `auth` mode, and a
-Linear `url_key` or team `key`; a field a read marks as an environment
+`kind`, a session list's ids and sizes, a mirror's `auth` mode, a
+Linear `url_key` or team `key`, and a browser's `session_id`, the
+incarnation the next browser read names; a field a read marks as an environment
 reads `[secret]` whole, names and values, whatever it holds, `true`,
 `false` and `null` too. The lines of an array are judged together, so a value
 continued on later lines reads `[secret]` whole.
@@ -681,7 +682,10 @@ After one of these reads returns text, a result or an error, the assistant asks
 before every action for the rest of the conversation the read started in, even
 when the call that made the read hung up before the reply was sent: grants,
 approval rules and auto-approval pass nothing in it, and a pause, resume, watch
-or saved preference shows its card too. A read refused whole, such as
+or saved preference shows its card too. Its own memory writes, retires and
+rule requests are the exception: they never ask; from such a conversation a
+write is kept apart, a retire is refused and a rule request waits for Save
+rule. A read refused whole, such as
 `credential file: not read`, returns none. A conversation that had a turn
 before the server last started counts as one that did. After a restart with
 the option off, a conversation that called one of these reads, whatever it
@@ -771,6 +775,16 @@ and `dev.terminal.wait` with `contains`, answering `invalid params: json:
 unknown field "format"` or `"contains"`. A read starts no released sandbox and
 no browser and takes no control; nothing the assistant can call types, clicks,
 navigates, snapshots a page or takes a screenshot.
+
+The assistant reads only the server browser. While you share a desktop
+preview of a session ([local-gateway.md](local-gateway.md)), its browser
+reads and its read of who controls the browser fail with `the session is
+showing a desktop preview; the Assistant uses only the server browser`,
+before anything reaches your desktop; click **Server browser** to read the
+browser again. A screenshot taken in a desktop preview is left out of the
+assistant's capture lists and evidence packets, a question's picture of it
+reaches the assistant with its caption only, and `show` answers not found for
+it. You still see and open it yourself.
 
 **Pull requests** (`aether_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the
@@ -1261,6 +1275,10 @@ A one-off session reads what the need is about, and it never acts:
   **Needs you**. A refused action changes nothing for you: each need of
   that session stays under **Needs you** with its notification.
 
+With `assistant-actions` on as well, a one-off session acts no more than
+without it: its answers are still recorded as picks, and no action from
+its cards runs until you approve it.
+
 Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you
 [Pause](#grants-and-pause), in a workspace whose grant you revoked, while
@@ -1387,7 +1405,9 @@ you can read, change or forget your preferences; teammates, admins, your session
 and connected apps such as ChatGPT cannot reach them.
 
 With the server option `assistant-memory` on, your preferences become judged
-rules in **Settings → Rules**, the assistant cannot save one itself, and
+rules in **Settings → Rules**, the assistant saves one itself only from a
+conversation at `person` or `server`
+([levels](assistant-memory.md#what-the-assistant-writes)), and
 **Settings → Memory** shows its memory instead of this list
 ([Assistant memory and rules](assistant-memory.md)). The rest of this
 section describes the option off.
@@ -1447,8 +1467,10 @@ section describes the option off.
 With `assistant-memory` off, the assistant never saves anything you did not
 ask it to, never imports your agent's own memory files or past conversations,
 and never stores pull request, CI or session state. With it on, the assistant
-also writes memory entries without being asked; each waits, unused, until you
-keep it. [What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
+also writes memory entries without being asked. One written at `own`, `team`
+or `outside` waits, unused, until you keep it; one written at `person` or
+`server` is used at once ([levels](assistant-memory.md#what-the-assistant-writes)).
+[What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
 says what keeps pull request, CI and session state out of an entry.
 What forgetting does not remove is listed in
 [Privacy](privacy.md#assistant-preferences).

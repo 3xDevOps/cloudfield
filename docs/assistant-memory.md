@@ -63,8 +63,9 @@ Assistant wrote this on 14 Dec after reading text from outside your team ·
 not used`. Its buttons:
 
 - **Edit** changes the body, at most 8 KiB. Your edit makes you the
-  author. A change made since you opened it fails with
-  `entry <id> changed since you saw it, so nothing was changed; reload it`
+  author and drops a `because …` reason marked `(the Assistant's
+  summary)`; a reason you wrote stays. A change made since you opened it
+  fails with `entry <id> changed since you saw it, so nothing was changed; reload it`
   and offers **Show the new version**.
 - **History** lists every version; open one for its **Changes** or
   **Whole text**. Versions are kept for a year.
@@ -102,19 +103,52 @@ write Rules or Decisions. The server does not stop it from storing pull
 request, CI or session state in an entry; its instructions tell it never to
 save session, PR or CI state as memory.
 
-In this release the server does not yet track what a conversation has
-read, so it treats every conversation as one that read text from outside
-your team. Everything the Assistant writes therefore lands in
-**Quarantined**: never loaded and never shared until you keep it. Open it
-from **Review** or the Quarantined list, then **Keep** it into its folder
-or **Drop** it (`Drop for good`). For the same reason the Assistant cannot
-change or retire an entry you kept. **Undo** on a chip works for 24 hours
-and only while the entry has not changed since.
+What a write does depends on the conversation's level: the least trusted
+text it has read so far, from highest to lowest `person` (only your
+words), `server` (Cloudfield's own records), `own` (your sessions), `team`
+(a teammate's words) and `outside` (anything else, such as a pull request,
+CI or a tool's error). A new Claude Code conversation with the server
+option `assistant-sandbox` on starts at `server`; any other conversation
+starts at `outside`. A level only goes down until **New conversation**.
+Reading or searching the Assistant's memory lowers it to the least trusted
+entry returned. With `assistant-sandbox` off, every conversation counts as
+`outside`.
+
+- At `person` or `server`, a write lands in its folder and the Assistant
+  can change or retire an entry you kept.
+- At `own`, `team` or `outside` a write is kept apart and a retire is
+  refused; only a conversation at `person` or `server` writes an entry
+  that takes effect or retires one. A kept-apart write lands in
+  **Quarantined**: never loaded and never shared until you keep it, and
+  the Assistant cannot change an entry you kept. A write from `own` is
+  stored as from `outside`. Open it from **Review** or the Quarantined
+  list, then **Keep** it into its folder or **Drop** it (`Drop for good`).
+
+The Assistant's own memory write, retire and rule request never ask with
+a card at any level; what they may do is the list above for the
+conversation's level, or for `outside` in a conversation that read text
+through [assistant access](assistant.md#what-it-reads).
+
+**Undo** on a chip works for 24 hours and only while the entry has not
+changed since.
 
 After the Assistant reads an entry in Private, every action in that
 conversation asks with a card that reads `This conversation has read a
 private note, so I ask before I send anything.`, whatever your grants,
 approval rules or auto-approval allow. **New conversation** ends that.
+
+With the server option `assistant-sandbox` also on, **New conversation**
+and a switch to another agent first give the Assistant one turn, of at
+most 50 seconds, in which only its memory tools and the built-in guides
+answer, to save what the conversation taught it. A turn still running is
+stopped first. The turn runs only while the Assistant is running and the
+conversation had a turn since the last one, and never in a temporary
+conversation or with **Use my memory in the Assistant** off. If it fails,
+the new conversation opens with `Saving what I learned before the new
+conversation failed: <error>`; the conversation is replaced either way.
+Until it is replaced, a prompt is refused with `assistant.prompt: a new
+conversation is starting; send this again in a moment` and nothing is
+queued; the dashboard keeps your text to send again.
 
 ## Settings → Rules
 
@@ -149,13 +183,16 @@ enforced rule** opens the Assistant with `Make this an enforced rule:
 
 Say "ask me before merging anything in shop". The Assistant shows a rule
 chip with your words, **Enforced** or **Judged**, and the server's
-sentence. In this release every rule request waits for you: the chip reads
-`Not saved yet: this conversation has read text from outside your team.`
-(or `this is a temporary conversation`, `memory is off`) with **Save rule**
-and **Dismiss**. **Save rule** saves exactly what the chip shows; the chip
+sentence. Every rule request waits for you, at every level: the chip says
+why, such as `Not saved yet: this conversation has read text from outside
+your team.` (or `your sessions` or `a teammate` for the conversation's
+level, `this is a temporary conversation`, `memory is off`), or at
+`person` or `server` `Not saved yet: tap Save rule to keep it.`, with
+**Save rule** and **Dismiss**. **Save rule** saves exactly what the chip shows; the chip
 then reads `Rule saved · Enforced` or `Rule saved · I apply this myself and
 can miss it`, with **Undo** for 24 hours. A judged chip may offer
-**Enforce this** with the closest enforced rule.
+**Enforce this** with the closest enforced rule. A rule request can lower
+the conversation to `outside` until **New conversation**.
 
 Only your own message in the Cloudfield app makes a rule: a request from a
 connector's turn is refused with `Rules come only from your own message in
@@ -205,6 +242,47 @@ offers no **Always approve** and carries one line on why it asks:
 A row on Rules reads `Asks even where your approval rule "<wording>" would
 pass` when the two overlap.
 
+## Recommendations, orders and buttons
+
+With the server option `assistant-screens` also on
+([Server options](install.md#server-options)), the Assistant can show three
+more things in the conversation. Each names questions, sessions or pages you
+already reach; it answers nothing and no session waits on it.
+
+- **A recommendation** on a question a session asked you: `The Assistant
+  recommends B on "Checkout redesign"'s question, because …` with **Open
+  question**. In Needs you the question shows `Your Assistant recommends B`
+  in its decision, or `Your Assistant recommends: <option>` on its card,
+  beside the agent's pick. Only you see your Assistant's
+  recommendation, and only until the question changes or is answered; a
+  teammate, a connector, or the session's owner while you control it does
+  not. Once the question changes, the conversation reads `The question
+  changed since this recommendation.` A question with an option whose id
+  is `none` takes a recommendation of `none` as that option.
+- **An order** of up to 8 open questions, such as `3 to answer`, one row
+  per question; a row opens its decision, and one you answered elsewhere
+  reads **Answered**. On a phone, **Start** opens the first, then one
+  decision a screen with **Next** and **Back**, under a header such as
+  `2 left · 1 new`.
+- **A button** that opens a session view, its pull request, a page
+  (Needs you, Memory, Settings, Insights, Templates or a workspace) or a
+  question, labelled by the Assistant or, by default, **Open session**,
+  **Open pull request**, **Open Needs you** or **Open question**. On a
+  phone it closes the Assistant first.
+
+The Assistant names the version of each question it read. A question that
+moved on is refused with `present: question q-… is at version N now; read
+it again and send that version`; one that took its default, or that you can
+no longer answer, with `present: question q-… is no longer open`; and one
+answered meanwhile, which Needs you no longer lists, with `present:
+question q-… not found`. An order's row needs a line: one without is
+refused with `present: question q-… needs a line`.
+
+With `assistant-screens` off, the Assistant shows rule chips only, and any
+other kind is refused with `` `assistant.present`: kind <kind> is not
+switched on on this server ``. An older app shows `1 decision needs a newer
+app` or `This needs a newer app` in place of these.
+
 ## Preferences you saved before
 
 At each start with the option on, the server copies each member's
@@ -214,9 +292,12 @@ switching the option off shows the preferences as you last left them.
 Until you turn on **Keep versions of rules from before memory** on the
 Rules page, editing one of those rules replaces it in place.
 
-With the option on, the Assistant cannot save a preference itself: a
-request to remember something shows a rule chip that waits for
-**Save rule**.
+With the option on, the Assistant saves a preference itself only from a
+conversation at `person` or `server`. Below that its save is refused with
+`preferences are saved only from a conversation that has read nothing but
+the member's words and server records; send a rule request with
+aether_present so the member can tap Save rule`, and a request to remember
+something shows a rule chip that waits for **Save rule**.
 
 ## MEMORY.md
 
@@ -250,7 +331,7 @@ a backup restore and removing a member do are in
 | Entries in all states | 5,000 |
 | Assistant writes | 5 a turn, 50 in 24 hours |
 | Rules | 200; words at most 500 characters, **Why** at most 300 |
-| Rule chips from the Assistant | 20 requests an hour, 3 rules a message |
+| Chips and screens from the Assistant | 20 requests an hour, 3 rules a message, 8 questions an order, button labels 64 bytes |
 | `MEMORY.md` | 16 KiB |
 | **Undo** on a chip | 24 hours |
 

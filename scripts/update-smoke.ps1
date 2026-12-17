@@ -952,6 +952,7 @@ exit 1
     $null = Wait-Sidecar $renamed $installed
     Assert (Wait-Retired $legacyApp 60) "the next start of the renamed app removed the $LegacyNameTag app and Aether.lnk once it had quit"
     Stop-App $renamed
+    & "$PSScriptRoot/windows-defender.ps1" -Mode Verify -FakeRelease $FakeRelease
     Assert-NoNewDetections 'after the rename from Aether'
 
     $preferences = Get-MpPreference

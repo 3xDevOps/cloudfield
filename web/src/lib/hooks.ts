@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -20,6 +21,26 @@ export function useDelayed(active: boolean, delayMs = 200): boolean {
     return () => clearTimeout(timer)
   }, [active, delayMs])
   return active && shown
+}
+
+/** Whether the scroller clips content below its visible edge. */
+export function useMoreBelow(ref: RefObject<HTMLElement | null>, content: unknown): boolean {
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => setMore(el.scrollTop + el.clientHeight < el.scrollHeight - 1)
+    measure()
+    el.addEventListener('scroll', measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    if (el.firstElementChild) observer.observe(el.firstElementChild)
+    return () => {
+      el.removeEventListener('scroll', measure)
+      observer.disconnect()
+    }
+  }, [ref, content])
+  return more
 }
 
 export function useWindowHeight(): number {

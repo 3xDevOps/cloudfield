@@ -29,8 +29,8 @@ func (s *Server) captureImage(ctx context.Context, member domain.MemberID, raw j
 	if err := decodeDevelopment(raw, &params); err != nil {
 		return nil, err
 	}
-	if strings.HasPrefix(params.ArtifactID, "room:") {
-		return nil, invalidParams("capture.image does not open room images")
+	if strings.Contains(params.ArtifactID, ":") {
+		return nil, invalidParams("capture.image does not open chat images")
 	}
 	req := protocol.DevArtifactDownloadRequest{
 		DevArtifactGetParams: protocol.DevArtifactGetParams{DevRunParams: protocol.DevRunParams{RunID: params.RunID}, ArtifactID: params.ArtifactID},

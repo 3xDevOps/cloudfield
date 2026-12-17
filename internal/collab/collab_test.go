@@ -288,7 +288,7 @@ func (s *collabStore) SettleRoomMessageAgentDelivery(_ context.Context, id strin
 		return false, nil
 	}
 	if failure != nil {
-		m.State, m.Failure = store.RoomMessageNotSent, failure
+		m.State, m.AgentDelivery, m.Failure = store.RoomMessageNotSent, "", failure
 	} else {
 		m.AgentDelivery = store.AgentDelivered
 	}

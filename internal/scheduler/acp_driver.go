@@ -1397,8 +1397,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// The keeper's replay can end a turn before setRun, and turnState needs
 	// the published session to forward a child run's last message.
 	published := make(chan struct{})
+	logPath := d.s.cfg.PTY.ItemLogPath(runID)
 	cfg := acphost.Config{
-		LogPath:    d.s.cfg.PTY.ItemLogPath(runID),
+		LogPath:    logPath,
+		SaveImage:  func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data) },
 		Cwd:        d.s.cfg.WorktreeMount,
 		MCPServers: mcp,
 		SessionID:  sessionID,

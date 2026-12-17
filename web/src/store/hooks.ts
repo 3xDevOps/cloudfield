@@ -67,10 +67,10 @@ export function useNeedsYouByWorkspace(): Record<string, number> {
   return useMemo(() => needsYouByWorkspace(ctx), [ctx])
 }
 
-export function useRunPresentation(run: RunRecord): RunPresentation {
+export function useRunPresentation(run: RunRecord, surface?: 'header'): RunPresentation {
   const now = useClock()
   const key = useStore((s) => {
-    const shown = presentRun(run, stateContextOf(s, now))
+    const shown = presentRun(run, stateContextOf(s, now), surface)
     return JSON.stringify([shown.state, shown.reason, shown.next, shown.cause, shown.wait])
   })
   return useMemo(() => {

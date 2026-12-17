@@ -201,7 +201,7 @@ func TestPresentRuleThreePerMessage(t *testing.T) {
 
 func TestRememberCannotReplaceRule(t *testing.T) {
 	f := newStoreMemFixture(t)
-	c := f.svc.preferenceCaller(f.a.m, nil)
+	c := f.svc.preferenceCaller(f.a.m, noLevels(f.svc), nil)
 	c.prompt = func() (acphost.UserMessage, bool) {
 		return acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: ruleMessage}, true
 	}

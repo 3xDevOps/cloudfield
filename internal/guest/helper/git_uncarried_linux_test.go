@@ -65,6 +65,21 @@ func TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			kept: `a stash ("stash@{0}")`,
 		},
 		{
+			name: "the published branch after a squash and a switch",
+			work: func(t *testing.T, p *gitPair) {
+				runGit(t, p.repo, "config", "core.logAllRefUpdates", "true")
+				commitRandomIn(t, p.checkout, "preview", 100)
+				if _, err := p.host.PublishRunBranch(testContext(t), testRun); err != nil {
+					t.Fatal(err)
+				}
+				runGit(t, p.checkout, "checkout", "-q", "-b", "ports", p.base)
+				runGit(t, p.checkout, "merge", "--squash", p.branch)
+				runGit(t, p.checkout, "commit", "-m", "squash preview")
+				runGit(t, p.checkout, "push", p.repo, "HEAD:main")
+				write(t, p.checkout, "ports", "new work\n")
+			},
+		},
+		{
 			name: "another local branch",
 			work: func(t *testing.T, p *gitPair) {
 				runGit(t, p.checkout, "checkout", "-q", "-b", "side")

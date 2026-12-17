@@ -1252,6 +1252,14 @@ describe('run details', () => {
     expect(useStore.getState().route.params.view).toBe('session')
   })
 
+  it('leaves checkout actions on the session instead of linking the tree to a missing Details card', async () => {
+    open({ status: 'merged', sandbox: { state: 'none' }, publish_refusals: [{ branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' }] }, 'terminal')
+    expect(screen.getByRole('button', { name: /^Checkout kept/ })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Session tree: Merged' }))
+    const sheet = within(await screen.findByRole('dialog', { name: 'Session tree' }))
+    expect(sheet.queryByRole('treeitem', { name: /Checkout kept/ })).toBeNull()
+  })
+
   it('leads the workflow with the request that needs the viewer, and leaves the sheet for it', async () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
     open({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }, 'terminal')
@@ -1360,6 +1368,21 @@ describe('run details', () => {
     await waitFor(() => expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({
       message_id: 'steer_1', decision: 'approve', control_generation: 3,
     })))
+  })
+
+  it('offers your queued message in Details only once this tab controls the session', async () => {
+    const queued = roomMessage({ kind: 'steer_request', state: 'queued', body: 'Check the migration', deliver_after: '2099-01-01T00:00:00Z' })
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [queued] })
+    vi.mocked(api.runRoomDecide).mockResolvedValueOnce({ message: { ...queued, state: 'denied' } })
+    open({ member_id: bob.id, controller_member_id: alice.id })
+    const panel = await details()
+    expect(panel.queryByText(queued.body)).toBeNull()
+    attached(true)
+    const card = within(await panel.findByRole('group', { name: 'Your queued message' }))
+    expect(card.getByText(queued.body)).toBeDefined()
+    fireEvent.click(card.getByRole('button', { name: 'Deny' }))
+    await waitFor(() => expect(panel.queryByText(queued.body)).toBeNull())
+    expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({ message_id: queued.id, decision: 'deny', control_generation: 3 }))
   })
 
   it('lets the member in control type a held mail wake now or dismiss it, and keeps a refused one with its reason', async () => {
@@ -1713,6 +1736,50 @@ describe('run details', () => {
 })
 
 describe('the session composer', () => {
+  it('claims free Standard control on the first keyboard edit, not focus, and sends with the acknowledged lease', async () => {
+    vi.mocked(api.runRoomPost).mockClear()
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    open({ controller_member_id: '' }, 'session')
+    attached()
+    const socket = StubSocket.last()
+    const box = screen.getByRole('textbox', { name: 'Message the agent' })
+    act(() => box.focus())
+    expect(socket.frames()).toHaveLength(1)
+    await userEvent.keyboard('review the tests{Enter}')
+    expect(socket.frames().slice(1)).toEqual([{ type: 'control', write: true, request_id: 1 }])
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'control', request_id: 1, ok: true, has_control: true, control_generation: 6 }) }))
+    await waitFor(() => expect(api.runRoomPost).toHaveBeenCalledWith(expect.objectContaining({
+      body: 'review the tests', control_generation: 6, control_session_id: expect.any(String),
+    })))
+    expect(api.runRoomPost).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(box).toHaveProperty('value', ''))
+  })
+
+  it('does not turn a send into a suggestion when another member wins the Standard lease', async () => {
+    vi.mocked(api.runRoomPost).mockClear()
+    open({ member_id: bob.id, controller_member_id: '' }, 'session')
+    attached()
+    const socket = StubSocket.last()
+    const box = screen.getByRole('textbox', { name: 'Message the agent' })
+    fireEvent.click(box)
+    expect(socket.frames().at(-1)).toEqual({ type: 'control', write: true, request_id: 1 })
+    fireEvent.change(box, { target: { value: 'keep this draft' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    act(() => useStore.getState().applyRunController('run_1', bob.id))
+    const chat = within(box.closest<HTMLElement>('[role="tabpanel"]')!)
+    expect((await chat.findByRole('alert')).textContent).toContain('Nothing was sent. Your draft was kept.')
+    expect(box).toHaveProperty('value', 'keep this draft')
+    expect(screen.getByText(/^Sends a suggestion/).className).not.toContain('sr-only')
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    await userEvent.click(box)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(box).toHaveProperty('value', ''))
+    expect(socket.frames().slice(1)).toHaveLength(1)
+    expect(api.runRoomPost).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.runRoomPost).mock.lastCall![0]).not.toHaveProperty('control_generation')
+  })
+
   it('sends on Enter and carries the lease the viewer holds', async () => {
     open({}, 'session')
     attached(true)
@@ -1762,9 +1829,9 @@ describe('the session composer', () => {
     expect(useStore.getState().route.name).toBe('board')
   })
 
-  it('says a message waits for delivery when the viewer does not control the run', () => {
-    open({}, 'session')
-    expect(screen.getByText('Delivers in 45 s unless the controller decides sooner.')).toBeDefined()
+  it('says a message waits for delivery when another member controls the run', () => {
+    open({ controller_member_id: bob.id }, 'session')
+    expect(screen.getByText('Sends a suggestion. Delivers in 45 s unless the controller decides sooner.')).toBeDefined()
   })
 
   it('shows a failed send at the composer and keeps the draft', async () => {

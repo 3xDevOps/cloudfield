@@ -16,6 +16,7 @@ function parkedLine(screen: SessionScreen): string {
     case 'temporary': return 'Not saved yet: this is a temporary conversation.'
     case 'memory_off': return 'Not saved yet: memory is off.'
   }
+  if (screen.rule?.level === 'server' || screen.rule?.level === 'person') return 'Not saved yet: tap Save rule to keep it.'
   return `Not saved yet: this conversation has read text from ${readFrom[screen.rule?.level ?? ''] ?? readFrom.outside}.`
 }
 
