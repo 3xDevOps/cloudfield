@@ -90,7 +90,7 @@ func TestRecommendWritesPickPinnedToVersion(t *testing.T) {
 	if other, err := f.db.Recommendations(context.Background(), f.b, []string{"q-1"}); err != nil || len(other) != 0 {
 		t.Fatalf("member-b reads %+v, %v", other, err)
 	}
-	if len(f.screens) != 1 || f.screens[0].Kind != "recommend" || f.screens[0].Option != "opt-b" || f.screens[0].QuestionIDs[0] != "q-1" ||
+	if len(f.screens) != 1 || f.screens[0].Kind != "recommend" || f.screens[0].Option != "opt-b" || f.screens[0].Version != 2 || f.screens[0].QuestionIDs[0] != "q-1" ||
 		f.screens[0].RequestID != res.RequestID || f.screens[0].Reason != r.Reason {
 		t.Fatalf("screens %+v", f.screens)
 	}
@@ -159,6 +159,14 @@ func TestOrderLimitAndNoAnswer(t *testing.T) {
 	if _, perr := f.screenCall(t, c, "order", "stale", map[string]any{"items": []map[string]any{{"question": "q-1", "version": 1, "line": "x"}}}); perr == nil ||
 		perr.Message != "present: question q-1 is at version 2 now; read it again and send that version" {
 		t.Fatalf("stale: %+v", perr)
+	}
+	for name, item := range map[string]map[string]any{"empty": {"question": "q-1", "version": 2, "line": " "}, "missing": {"question": "q-1", "version": 2}} {
+		if _, perr := f.screenCall(t, c, "order", "line-"+name, map[string]any{"items": []any{item}}); perr == nil || perr.Message != "present: question q-1 needs a line" {
+			t.Errorf("%s line: %+v", name, perr)
+		}
+	}
+	if n := f.count(t, f.a); n != 2 {
+		t.Fatalf("stored %d requests, want the refused 9 and the shown 8", n)
 	}
 	for _, it := range c.items {
 		if it.Question.State != protocol.QuestionOpen {

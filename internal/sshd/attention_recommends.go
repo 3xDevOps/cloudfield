@@ -11,8 +11,12 @@ import (
 // member's own Assistant last recommended at the question's version. A
 // recommendation is its writer's: only that member's own apps and
 // Assistant read it, never a connector, and it shows only while the
-// question stays at the version it named.
+// question stays at the version it named. Nothing is marked while the
+// server does not take screens.
 func (s *Server) markRecommends(ctx context.Context, member domain.MemberID, items []protocol.AttentionItem) error {
+	if !s.cfg.AssistantScreens {
+		return nil
+	}
 	if id, _ := ctx.Value(connIdentityKey{}).(connIdentity); id.connector != "" {
 		return nil
 	}

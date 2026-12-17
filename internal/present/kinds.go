@@ -147,7 +147,7 @@ func checkRecommend(ctx context.Context, c tools.Caller, p protocol.PresentParam
 		return checked{}, refuse(protocol.CodeInvalidParams, "present: option must be one of %s or none; got %q", strings.Join(ids, ", "), b.Option)
 	}
 	return checked{question: b.Question, screen: protocol.Screen{Kind: protocol.PresentRecommend,
-		QuestionIDs: []string{b.Question}, Option: b.Option}}, nil
+		QuestionIDs: []string{b.Question}, Option: b.Option, Version: b.Version}}, nil
 }
 
 func checkOrder(ctx context.Context, c tools.Caller, p protocol.PresentParams) (checked, *protocol.Error) {
@@ -166,6 +166,9 @@ func checkOrder(ctx context.Context, c tools.Caller, p protocol.PresentParams) (
 	for _, item := range b.Items {
 		if slices.Contains(sc.QuestionIDs, item.Question) {
 			return checked{}, refuse(protocol.CodeInvalidParams, "present: question %s is listed twice", item.Question)
+		}
+		if strings.TrimSpace(item.Line) == "" {
+			return checked{}, refuse(protocol.CodeInvalidParams, "present: question %s needs a line", item.Question)
 		}
 		if !utf8.ValidString(item.Line) {
 			return checked{}, refuse(protocol.CodeInvalidParams, "present: line must be valid UTF-8")

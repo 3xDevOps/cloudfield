@@ -17,7 +17,10 @@ import (
 // it, during or after control or a handoff, nor does Bob's connector; a
 // member who is not the question's recipient cannot recommend on it.
 func TestControllerPickPrivate(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Control = control.New(control.Config{})
+		cfg.AssistantMemory, cfg.AssistantScreens = true, true
+	})
 	svc := questionService(t, e)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	lease, _, err := e.srv.cfg.Control.Acquire(string(e.run.ID), string(bob.ID), "bob-tab", false)
@@ -58,6 +61,11 @@ func TestControllerPickPrivate(t *testing.T) {
 			t.Errorf("%s reads recommends %q, want merge", name, got)
 		}
 	}
+	e.srv.cfg.AssistantScreens = false
+	if got, _ := recommendsTo(e.srv.Local(bob.ID)); got != "" {
+		t.Errorf("with screens off Bob's app reads recommends %q, want none", got)
+	}
+	e.srv.cfg.AssistantScreens = true
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: bob.ID}, "con-b", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
 	if got, listed := recommendsTo(connector); !listed || got != "" {
 		t.Errorf("Bob's connector lists the question %v with recommends %q, want it listed with none", listed, got)

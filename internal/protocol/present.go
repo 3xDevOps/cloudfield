@@ -188,10 +188,12 @@ type Screen struct {
 	Rule        *ScreenRule   `json:"rule,omitempty"`
 	Memory      *ScreenMemory `json:"memory,omitempty"`
 	// QuestionIDs are the questions of a recommend (one) or an order, Lines
-	// the order's line for each, and Option the option recommended.
+	// the order's line for each, Option the option recommended and Version
+	// the question's version it was recommended at.
 	QuestionIDs []string `json:"question_ids,omitempty"`
 	Lines       []string `json:"lines,omitempty"`
 	Option      string   `json:"option,omitempty"`
+	Version     int      `json:"version,omitempty"`
 	// Target is what an open button opens, Label its label, and URL the
 	// pull request link the server read for a pr target.
 	Target *PresentTarget `json:"target,omitempty"`
