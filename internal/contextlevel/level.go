@@ -89,7 +89,14 @@ type Seen struct {
 	// Prompt marks an input that is not a tool result or an agent tool
 	// call; it lowers Level but never ReadLevel.
 	Prompt bool
+	Cause  Cause
 }
+
+// Cause is what kind of input brought a context to its Level, when a card
+// says it: "" for a read, CauseError for a call's error reply.
+type Cause string
+
+const CauseError Cause = "error"
 
 // State is a context's stored levels.
 type State struct {
@@ -99,6 +106,9 @@ type State struct {
 	// Trees are kept only while Level is Own.
 	Trees   []domain.RunID
 	Several bool
+	// Cause is the Cause of the input that first brought Level to its
+	// value.
+	Cause Cause
 }
 
 // Unknown is the state of a context with no stored row.
@@ -125,6 +135,9 @@ func Combine(cur State, s Seen) State {
 	}
 	next := cur
 	next.Level = min(cur.Level, s.Level)
+	if next.Level < cur.Level {
+		next.Cause = s.Cause
+	}
 	if !s.Prompt {
 		next.ReadLevel = min(cur.ReadLevel, s.Level)
 	}

@@ -1405,6 +1405,8 @@ Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you
 [Pause](#grants-and-pause), in a workspace whose grant you revoked, while
 its sign-in has ended, or until its account's usage limit resets.
+While a workspace or the server is paused (`cfd grant pause --workspace`
+or `--server`), a turn records no pick for a session there.
 Turning the assistant off, Pause and revoking a grant stop a one-off
 session that runs. A message you send meanwhile waits behind it. Its
 transcript is kept 30 days under `one-offs/` in your assistant
@@ -1617,6 +1619,9 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `scheduler: install Claude Code for the assistant exited 1: ...` | The adapter install failed; npm's output follows the colon. Fix the cause (often network access), then **Retry** |
 | `assistant: 5 prompts are already queued; wait or remove one` | Five messages already wait. **Remove** one, or wait for the running turn |
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
+| `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u aether-server`) |
+| `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u aether-server`) |
+| The Assistant panel is empty where a conversation was; a client that reads the conversation gets `This conversation could not be read. Start a new conversation.` | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation**. The cause is in the server log (`sudo journalctl -u aether-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |

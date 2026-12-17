@@ -254,7 +254,7 @@ func (w *personWorld) consumer(t *testing.T, runner wake.Runner) *wake.Consumer 
 	t.Helper()
 	picks := &shadow.Recorder{Store: w.db, Reach: wakeReach{db: w.db, control: w.ctl}, Admit: shadow.LeaseAdmit(w.ctl)}
 	c, err := wake.New(wake.Config{Store: w.db, Runner: runner, Agents: personAgents{}, Contexts: wakeContexts{w.db}, Notify: w.push,
-		Eligible: w.rec, Pack: assistant.WakePack, Handled: picks.Handled, HeldSince: heldSince(w.db),
+		Eligible: w.rec, Pack: assistant.WakePack(nil), Handled: picks.Handled, HeldSince: heldSince(w.db),
 		Limits: store.DefaultBudgetLimits, Now: w.clock.now})
 	if err != nil {
 		t.Fatal(err)

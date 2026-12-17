@@ -9,6 +9,7 @@ import { run } from '@/test/fixtures'
 
 const forwardMocks = vi.hoisted(() => ({
   localForwardStart: vi.fn(),
+  localForwardSite: vi.fn(),
   localForwardStop: vi.fn(),
   localForwardStatus: vi.fn(),
   devPortList: vi.fn(),
@@ -58,10 +59,10 @@ describe('forward dialog', () => {
   it('forwards a port of the focused run and links what is forwarded', async () => {
     render(<ForwardDialog />)
 
-    const link = await screen.findByRole('link', { name: 'localhost:1455' })
+    const link = await screen.findByRole('link', { name: 'http://localhost:1455' })
     expect(link.getAttribute('href')).toBe('http://localhost:1455')
     expect(screen.getByText('1 connection')).toBeDefined()
-    expect(screen.queryByRole('link', { name: 'localhost:3000' })).toBeNull()
+    expect(screen.queryByRole('link', { name: /localhost:3000/ })).toBeNull()
     expect((screen.getByLabelText('Port') as HTMLInputElement).value).toBe('')
 
     forward('8000')
@@ -77,6 +78,20 @@ describe('forward dialog', () => {
     )
   })
 
+  it('forwards raw TCP independently of the mapped websites already shown', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop'] } })
+    forwardMocks.devPortList.mockResolvedValue({ ports: [{ port: 5432, address: '127.0.0.1', process: 'postgres' }] })
+    forwardMocks.localForwardStatus.mockResolvedValue({ forwards: [{ target: 'run:run_1', port: 5173, local_port: 48112, scheme: 'https', conns: 0 }] })
+    render(<ForwardDialog />)
+    const link = await screen.findByRole('link', { name: 'https://localhost:48112' })
+    expect(link.getAttribute('href')).toBe('https://localhost:48112')
+    forward('5432')
+    await waitFor(() => expect(api.localForwardStart).toHaveBeenCalledWith('run:run_1', 5432))
+    expect(api.localForwardSite).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(api.localForwardStop).toHaveBeenCalledWith('run:run_1', 5173)
+  })
+
   it('refuses a port only the run can reach and names the address it is bound to', async () => {
     render(<ForwardDialog />)
 
@@ -87,6 +102,7 @@ describe('forward dialog', () => {
   })
 
   it('forwards a port nothing listens on yet and says so', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop'] } })
     render(<ForwardDialog />)
 
     forward('3000')

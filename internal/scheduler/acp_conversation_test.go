@@ -55,6 +55,21 @@ func (e *testEnv) wrote(t *testing.T, run domain.RunID, text string, when time.T
 	return m.ID
 }
 
+// sending records text as a message e's member sends run's agent now,
+// waiting for the agent as the room records it before the hand-over, and
+// returns its id.
+func (e *testEnv) sending(t *testing.T, run domain.RunID, text string) string {
+	t.Helper()
+	m := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: text, IdempotencyKey: text}
+	if _, err := e.db.CreateClaimedRoomMessage(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e.db.MarkRoomMessageWaiting(t.Context(), m.ID, time.Now(), ""); err != nil || !ok {
+		t.Fatalf("mark waiting = (%v, %v)", ok, err)
+	}
+	return m.ID
+}
+
 // sandboxOf names run's container and the process it runs, which a rebuild
 // or a restart replaces.
 func (e *testEnv) sandboxOf(t *testing.T, run domain.RunID) (runtime.ID, chan struct{}) {

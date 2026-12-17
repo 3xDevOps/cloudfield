@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -220,6 +221,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
+		s.startTransfer(run)
 		s.parkedMu.Unlock()
 		s.changedHold(run, next.prompt.MessageID)
 		s.mu.Lock()
@@ -234,10 +236,12 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 					if next.delivered != nil {
 						next.delivered(err)
 					}
+					s.endTransfer(run)
 					continue
 				}
 			}
 			s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
+			s.endTransfer(run)
 			continue
 		}
 		if !s.typeHeld(next) {
@@ -245,6 +249,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			p.prompts = append([]parkedPrompt{next}, p.prompts...)
 			s.parkedMu.Unlock()
 		}
+		s.endTransfer(run)
 	}
 }
 
@@ -268,17 +273,49 @@ func (s *Scheduler) unsentParked(run domain.RunID) []parkedPrompt {
 
 // typePrompt types p into its Standard session's terminal as the agent's
 // next prompt, once the terminal may take typed input, and reports whether
-// it wrote it. A terminal that runs a shell takes nothing: the prompt is
-// the caller's to keep.
-func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt) (bool, error) {
-	takes, err := s.takesTyped(ctx, entry)
+// it is done with it: written, or failed. The message is taken, the
+// terminal read and the message typed under admit, the session's control
+// admission, which protecting the session also holds. A terminal that runs a
+// shell takes nothing: the message waits again and the prompt is the
+// caller's to keep, once the record says so. The record is brought in step
+// outside admit, which a mode switch takes while it holds the session's
+// lifecycle lock.
+func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt, admit func(func() error) error) (bool, error) {
+	standard, err := s.settleTyped(ctx, entry)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
-	if !takes {
-		return false, nil
+	id, typed, stale := p.prompt.MessageID, false, false
+	err = admit(func() error {
+		if takeErr := s.take(id); takeErr != nil {
+			return takeErr
+		}
+		if standard {
+			runs, agrees, readErr := s.readTyped(ctx, entry)
+			if readErr != nil || !runs {
+				stale = readErr == nil && !agrees
+				if readErr != nil {
+					readErr = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, readErr)
+				}
+				if id == "" {
+					return readErr
+				}
+				return errors.Join(readErr, s.giveBack(id))
+			}
+		}
+		typed = true
+		if injectErr := s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness)); injectErr != nil {
+			return injectErr
+		}
+		s.confirm(id)
+		return nil
+	})
+	if err == nil && stale {
+		if _, err = s.syncTerminalNow(ctx, entry); err != nil {
+			err = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+		}
 	}
-	return true, s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness))
+	return typed || err != nil, err
 }
 
 // typeOrHold types p into its Standard session's terminal, or holds it,
@@ -295,7 +332,8 @@ func (s *Scheduler) typeOrHold(ctx context.Context, p parkedPrompt) (string, err
 		if s.park(p, func() bool { return s.agentNotRunning(p.run.ID) }) {
 			return acphost.OutcomeQueued, nil
 		}
-		if typed, err := s.typePrompt(ctx, entry, p); typed || err != nil {
+		// The room delivers it under the session's control admission.
+		if typed, err := s.typePrompt(ctx, entry, p, func(f func() error) error { return f() }); typed || err != nil {
 			return "", err
 		}
 	}
@@ -313,7 +351,7 @@ func (s *Scheduler) typeHeld(p parkedPrompt) bool {
 	if entry != nil {
 		if err = s.endRunWaits(p.ctx, p.run.ID, "a person sent a new prompt"); err == nil {
 			var typed bool
-			if typed, err = s.typePrompt(p.ctx, entry, p); err == nil && !typed {
+			if typed, err = s.typePrompt(p.ctx, entry, p, s.admit(p.run.ID)); err == nil && !typed {
 				return false
 			}
 		}

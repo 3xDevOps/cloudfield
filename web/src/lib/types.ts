@@ -1287,7 +1287,8 @@ export interface RoomMessage {
   decided_by?: string
   decided_at?: string
   delivered_at?: string
-  agent_delivery?: 'queued' | 'delivered'
+  /** `taken`: handed to the agent, which has not accepted it yet. */
+  agent_delivery?: 'queued' | 'taken' | 'delivered'
   /** When the agent's running turn began, on a steer queued behind it for ten minutes or more. */
   behind_turn_since?: string
   /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
