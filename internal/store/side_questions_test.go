@@ -70,6 +70,45 @@ func TestSideQuestionLifecycle(t *testing.T) {
 	}
 }
 
+// A side question's replay is per member: a key another asker holds on the
+// session is refused, and the asker's own repeat replays the stored question.
+func TestASideQuestionsReplayIsPerMember(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	a := mustCreateMember(t, db)
+	b := domain.MemberID("m-second-asker")
+	run := mustCreateRun(t, db, ws.ID, a.ID, domain.RunRunning)
+	ask := func(asker domain.MemberID, key, question string) (*SideQuestion, bool, error) {
+		q := &SideQuestion{RunID: run.ID, AskerMemberID: asker, Question: question, IdempotencyKey: key}
+		created, err := db.CreateSideQuestion(ctx, q)
+		return q, created, err
+	}
+
+	first, _, err := ask(a.ID, "k", "What is left?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.FinishSideQuestion(ctx, first.ID, "The tests.", ""); err != nil {
+		t.Fatal(err)
+	}
+	refused, created, err := ask(b, "k", "Who is asking?")
+	if !errors.Is(err, ErrSideQuestionKeyInUse) || created {
+		t.Fatalf("the key of a question by a different asker = %v, %v; want ErrSideQuestionKeyInUse", created, err)
+	}
+	if refused.ID != "" || refused.AskerMemberID != b || refused.Question != "Who is asking?" || refused.Answer != "" || refused.State != "" {
+		t.Fatalf("refused call = %+v; want only the caller's own fields", refused)
+	}
+	again, created, err := ask(a.ID, "k", "What is left?")
+	if err != nil || created || again.ID != first.ID || again.Answer != "The tests." {
+		t.Fatalf("the asker's repeat = %+v, %v, %v; want the stored question", again, created, err)
+	}
+	own, created, err := ask(b, "k-b", "Who is asking?")
+	if err != nil || !created || own.AskerMemberID != b || own.State != SideQuestionPending {
+		t.Fatalf("a new key = %+v, %v, %v; want a new question", own, created, err)
+	}
+}
+
 // A list holds the newest questions, oldest first.
 func TestSideQuestionsListTheNewest(t *testing.T) {
 	db := openTestDB(t)

@@ -43,7 +43,10 @@ type ACPStreamResponse struct {
 	ControlGeneration uint64          `json:"control_generation,omitempty"`
 	Code              int             `json:"code,omitempty"`
 	Error             string          `json:"error,omitempty"`
-	Data              json.RawMessage `json:"data,omitempty"`
+	// Reason names a refusal whose Error is a sentence written for a
+	// person, such as ErrorReasonConversationUnreadable.
+	Reason string          `json:"reason,omitempty"`
+	Data   json.RawMessage `json:"data,omitempty"`
 }
 
 // ACPFrame is one aether-acp stream line: an item, or a reset after which the

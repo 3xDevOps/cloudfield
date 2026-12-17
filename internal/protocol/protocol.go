@@ -226,6 +226,21 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("rpc error %d: %s", e.Code, e.Message)
 }
 
+// ReasonData is the Data of an error that names its reason.
+func ReasonData(reason string) json.RawMessage {
+	data, _ := json.Marshal(map[string]string{"reason": reason})
+	return data
+}
+
+// Reason is the reason e's Data names, empty when it names none.
+func (e *Error) Reason() string {
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(e.Data, &data)
+	return data.Reason
+}
+
 // UpdateCommand updates a CLI to the newest release.
 const UpdateCommand = "aether update"
 

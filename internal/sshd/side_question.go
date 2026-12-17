@@ -84,8 +84,11 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	}
 	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Conversation: run.HarnessSessionID, Question: p.Question, IdempotencyKey: p.IdempotencyKey}
 	created, err := sides.CreateSideQuestion(ctx, q)
-	if errors.Is(err, store.ErrSideQuestionBusy) {
+	switch {
+	case errors.Is(err, store.ErrSideQuestionBusy):
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "A side question is still being answered."}
+	case errors.Is(err, store.ErrSideQuestionKeyInUse):
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodRunSideAsk + ": this idempotency key is in use on this session; send a new key"}
 	}
 	if err != nil {
 		return nil, rpcError(err)

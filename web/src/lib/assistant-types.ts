@@ -60,6 +60,8 @@ export interface AssistantConfirmation {
   daily_digest?: string
   /** The card's reason, in the server's wording, when the conversation that made the call had read a private note. */
   private_read?: string
+  /** Why the card asked where a rule, a grant or auto-approval would have passed it, in the server's wording. */
+  level_note?: string
 }
 
 /** One prompt of the member's queue; its id names the turn it runs. */
@@ -165,7 +167,36 @@ export interface AssistantStatus {
   sign_in_recorded?: boolean
   /** The member's Use the Assistant switch; absent from a server without it, which reads as on. */
   use_assistant?: boolean
+  /** What the hold written when the member turned the Assistant off keeps from passing; set while it stands and the Assistant is on. */
+  resume?: AssistantResume
 }
+
+/** One approval rule, grant or auto-approval that passes nothing until the member resumes. */
+export interface AssistantResumeItem {
+  kind: 'rule' | 'grant' | 'auto_approve'
+  id: string
+  version?: number
+  workspace_id?: string
+  wording: string
+  paused?: boolean
+  /** Why it passes nothing even once resumed. */
+  inactive?: string
+}
+
+/** `assistant.resume` sends `digest` back; a stale one is refused with the new list as the error's data. */
+export interface AssistantResume {
+  held_since: string
+  items: AssistantResumeItem[]
+  digest: string
+}
+
+/** The server's reason a resume item gives while the member's Pause stops it; it names the CLI's command as `cfd`. */
+export const resumePaused = 'paused until cfd grant resume'
+
+/** The reason of a read refused because the member's conversation cannot be read. */
+export const conversationUnreadable = 'conversation_unreadable'
+/** The reason of a New conversation over an unreadable conversation that did not finish. */
+export const newConversationUnfinished = 'new_conversation_unfinished'
 
 export interface AssistantSettings {
   connections_enabled?: boolean

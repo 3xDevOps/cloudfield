@@ -7,6 +7,7 @@ import type { ControlMetadata, TakeoverAction } from '@/routes/terminal/attach'
 import { takeoverDenied } from '@/routes/terminal/use-takeover'
 import type { RootStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
+import { noteUnreadable } from '@/store/assistant-stream'
 import { batchNotifications } from '@/store/batch'
 
 interface Owned {
@@ -230,7 +231,12 @@ export async function loadWholeItem(store: RootStore, client: Api, runID: string
     return `${state.assistantGeneration}:${session?.epoch}:${session?.historyGeneration}`
   }
   const before = stamp()
-  const item = runID === assistantSessionID ? await client.assistantItem(seq) : await client.runACPItem(runID, seq)
+  const item = runID === assistantSessionID
+    ? await client.assistantItem(seq).catch((err: unknown) => {
+      if (stamp() === before) noteUnreadable(store, err)
+      throw err
+    })
+    : await client.runACPItem(runID, seq)
   // The assistant's key is reused by the next conversation, whose seq numbers start over; a reset from
   // another tab changes the epoch and history generation without touching ours.
   if (runID === assistantSessionID && stamp() !== before) return
