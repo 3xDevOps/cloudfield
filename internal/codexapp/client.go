@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -348,14 +349,40 @@ func (c *Client) Conversation(ctx context.Context) (string, error) {
 		}
 	}
 	switch {
-	case ctx.Err() != nil:
+	case errors.Is(ctx.Err(), context.Canceled):
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, ctx.Err())
 	case err != nil:
-		return "", fmt.Errorf("%w: %w", ErrNoConversation, err)
+		// The refusal is shown to everyone in the workspace, and Codex's
+		// message and data can name paths and people.
+		slog.Warn("codex app-server: find the main conversation", "error", err)
+		return "", fmt.Errorf("%w: %s", ErrNoConversation, c.failure(ctx, err))
 	case len(found) != 1:
 		return "", ErrNoConversation
 	}
 	return found[0], nil
+}
+
+// failure names the kind of a request's failure, and nothing Codex wrote.
+func (c *Client) failure(ctx context.Context, err error) string {
+	var reply *acp.RequestError
+	switch {
+	case c.closed():
+		return "the connection to Codex closed"
+	case ctx.Err() != nil:
+		return "timed out"
+	case errors.As(err, &reply):
+		return fmt.Sprintf("Codex answered error %d", reply.Code)
+	}
+	return "unexpected reply from Codex"
+}
+
+func (c *Client) closed() bool {
+	select {
+	case <-c.conn.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 // handle runs on the SDK's notification loop, which a request issued from it

@@ -397,6 +397,20 @@ func TestTheMainConversationIsCountedByKindNotStatus(t *testing.T) {
 	}
 }
 
+// A refusal after a failed read says only the error's code, never Codex's
+// message or data, which can name paths and people.
+func TestARefusalShowsOnlyTheCodeOfCodexsError(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	srv.FailReads(map[string]any{"code": -32001, "message": "failed to read thread: /home/alice/.codex/sessions/rollout.jsonl", "data": map[string]any{"member": "alice"}})
+	err := c.Send(t.Context(), "hello")
+	if want := codexapp.ErrNoConversation.Error() + ": Codex answered error -32001"; err == nil || err.Error() != want || !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Send after a failed read = %v, want %q", err, want)
+	}
+}
+
 // A caller that left before the turn is sent has had nothing sent, and the
 // error says so: the message is then stored not sent, not uncertain.
 func TestSendForACallerThatLeftSendsNothingAndIsNotSent(t *testing.T) {

@@ -46,6 +46,8 @@ type Server struct {
 	failSteer bool
 	// silentSteer applies a turn/steer and never answers it.
 	silentSteer bool
+	// readError, when set, is the error every thread/read answers.
+	readError map[string]any
 	// experimental is set by a client that opted into the experimental API,
 	// which Codex 0.131.0 needs to list a thread's turns.
 	experimental bool
@@ -72,6 +74,14 @@ func (s *Server) SilentSteers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.silentSteer = true
+}
+
+// FailReads answers every later thread/read with the JSON-RPC error
+// failure, its code, message and data.
+func (s *Server) FailReads(failure map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readError = failure
 }
 
 // LateInterrupts makes every later turn/interrupt reach its turn after the
@@ -103,7 +113,9 @@ func (s *Server) Serve(in io.Reader, out io.Writer) {
 		result, failure := s.answer(msg.Method, msg.Params)
 		if _, never := result.(unanswered); msg.ID != nil && !never {
 			reply := map[string]any{"id": msg.ID}
-			if failure != "" {
+			if msg.Method == "thread/read" && s.readError != nil {
+				reply["error"] = s.readError
+			} else if failure != "" {
 				reply["error"] = map[string]any{"code": -32600, "message": failure}
 			} else {
 				reply["result"] = result
