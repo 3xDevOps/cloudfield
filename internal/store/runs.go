@@ -855,7 +855,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: commit: %w", err)
 	}
 	stamp.ReviewChangedAt = decodeTimePtr(reviewChangedAt)
-	stamp.HeldSince = (&domain.Run{HeldForOwnerAt: decodeTimePtr(heldAt), StartedAt: decodeTimePtr(startedNow)}).HeldSince()
+	stamp.HeldSince = (&domain.Run{Status: status, HeldForOwnerAt: decodeTimePtr(heldAt), StartedAt: decodeTimePtr(startedNow)}).HeldSince()
 	return stamp, nil
 }
 

@@ -260,7 +260,8 @@ func TestAHeldLaunchIsOneItemItsStartRequest(t *testing.T) {
 
 // A start request's item carries its title in parts for its owner's own
 // read: the question, why the session cannot start carried and the error
-// of the start allowed before. The Assistant's read has only the title.
+// of the start allowed before. The Assistant's read and a connector's have
+// only the title.
 func TestAStartRequestItemCarriesItsTitleInParts(t *testing.T) {
 	c := newLiftEnv(t)
 	run := c.run.ID
@@ -304,13 +305,21 @@ func TestAStartRequestItemCarriesItsTitleInParts(t *testing.T) {
 	if got := item.Request; got.CarryQuestion != want.CarryQuestion || got.CarryReason != want.CarryReason || got.CarryFailed != want.CarryFailed {
 		t.Fatalf("the item's parts = %q, %q, %q; want %q, %q, %q", got.CarryQuestion, got.CarryReason, got.CarryFailed, want.CarryQuestion, want.CarryReason, want.CarryFailed)
 	}
-	raw, perr := c.srv.AssistantLocal(c.member.ID).Call(ctx, protocol.MethodAttentionList, json.RawMessage(`{}`))
-	if perr != nil {
-		t.Fatal(perr)
-	}
-	for _, field := range []string{"carry_question", "carry_reason", "carry_failed"} {
-		if strings.Contains(string(raw), field) {
-			t.Fatalf("the Assistant's read has %s: %s", field, raw)
+	for name, l := range map[string]*Local{
+		"assistant": c.srv.AssistantLocal(c.member.ID),
+		"connector": c.srv.ConnectorLocal(ConnectorGrant{Member: c.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead}),
+	} {
+		raw, perr := l.Call(ctx, protocol.MethodAttentionList, json.RawMessage(`{}`))
+		if perr != nil {
+			t.Fatalf("%s: %+v", name, perr)
+		}
+		if !strings.Contains(string(raw), id) {
+			t.Fatalf("the %s's read lists no request %s: %s", name, id, raw)
+		}
+		for _, field := range []string{"carry_question", "carry_reason", "carry_failed"} {
+			if strings.Contains(string(raw), field) {
+				t.Fatalf("the %s's read has %s: %s", name, field, raw)
+			}
 		}
 	}
 }
@@ -360,6 +369,67 @@ func TestAStartRequestRaisedAfterARestartWaitsSinceItsHold(t *testing.T) {
 	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
 	if !ok || item.Request == nil || item.Request.ID != id || item.Since != since(held.HeldForOwnerAt) {
 		t.Fatalf("owner's Needs you item = %+v (shown %v), want the request %s waiting since %s", item, ok, id, since(held.HeldForOwnerAt))
+	}
+}
+
+// The start request's wait on Needs you and the session's status age read
+// the same stored hold time, through a later write with a new reason, and
+// the session's age is its stop's once it is stopped.
+func TestAHeldStartsCardAndSessionShowOneWait(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	ctx := t.Context()
+	refusal := domain.SandboxNotStartedReasonPrefix + (&carry.HeldError{Reason: reason.LFS}).Error()
+	if _, err := c.db.HoldRunForOwner(ctx, run, domain.RunNeedsAttention, refusal, domain.ActivityNeedsYou, nil, nil, string(reason.LFS)); err != nil {
+		t.Fatal(err)
+	}
+	held, err := c.db.GetRun(ctx, run)
+	if err != nil || held.HeldForOwnerAt == nil {
+		t.Fatalf("the held launch: %+v, %v", held, err)
+	}
+	if _, err = c.svc.RequestStart(ctx, *held, reason.LFS); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if _, err = c.store.UpdateRunStatus(ctx, run, domain.RunNeedsAttention, refusal+" Again.", domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	age := func() string {
+		t.Helper()
+		raw, perr := callJSON(t, c.testEnv, c.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run)})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var got protocol.RunResult
+		if err := json.Unmarshal(raw, &got); err != nil || got.Run.StatusChangedAt == nil {
+			t.Fatalf("run.get = %s, %v", raw, err)
+		}
+		return *got.Run.StatusChangedAt
+	}
+	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+	if !ok || item.Request == nil {
+		t.Fatalf("owner's Needs you item = %+v (shown %v), want the start request", item, ok)
+	}
+	// run.get's times are whole seconds.
+	second := func(at string) time.Time {
+		t.Helper()
+		parsed, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed.Truncate(time.Second)
+	}
+	want := held.HeldForOwnerAt.Truncate(time.Second)
+	if card, shown := second(item.Since), second(age()); !card.Equal(want) || !shown.Equal(want) {
+		t.Fatalf("the card waits since %s and the session since %s, want both since the hold, %s", card, shown, want)
+	}
+	time.Sleep(time.Second)
+	ended := time.Now()
+	if _, err = c.store.UpdateRunStatus(ctx, run, domain.RunAbandoned, "killed", "", nil, &ended); err != nil {
+		t.Fatal(err)
+	}
+	if shown := second(age()); shown.Equal(want) {
+		t.Fatalf("the stopped session's age is still the hold's, %s", shown)
 	}
 }
 

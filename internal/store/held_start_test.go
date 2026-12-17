@@ -127,3 +127,38 @@ func TestAStatusWriteReturnsTheHoldItsEventShows(t *testing.T) {
 		t.Fatalf("a running run returned the hold %s", stamp.HeldSince)
 	}
 }
+
+// TestAHoldThatEndsWithoutRunningShowsNoHoldTime: once a held run is
+// stopped, failed or interrupted, its status write returns no hold and
+// the run's status age is the stop's, as the snapshot reads it.
+func TestAHoldThatEndsWithoutRunningShowsNoHoldTime(t *testing.T) {
+	t.Parallel()
+	for _, to := range []domain.RunStatus{domain.RunAbandoned, domain.RunFailed, domain.RunInterrupted} {
+		t.Run(string(to), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			db := openTestDB(t)
+			ws := mustCreateWorkspace(t, db)
+			ada := mustCreateMember(t, db)
+			run := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunProvisioning)
+			if _, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, "a start held for its owner", domain.ActivityNeedsYou, nil, nil, "lfs"); err != nil {
+				t.Fatal(err)
+			}
+			ended := time.Now()
+			stamp, err := db.UpdateRunStatus(ctx, run.ID, to, "stopped", "", nil, &ended)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stamp.HeldSince != nil {
+				t.Fatalf("a %s run returned the hold %s", to, stamp.HeldSince)
+			}
+			row, err := db.GetRun(ctx, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if since := row.StatusSince(); since == nil || !since.Equal(*row.StatusChangedAt) {
+				t.Fatalf("a %s run's status age is %v, want its status change %s", to, since, row.StatusChangedAt)
+			}
+		})
+	}
+}

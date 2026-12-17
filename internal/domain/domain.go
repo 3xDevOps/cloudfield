@@ -354,9 +354,10 @@ func (r *Run) StatusSince() *time.Time {
 }
 
 // HeldSince is when a start of the run was first held for its owner, for a
-// run held and not started since; nil otherwise.
+// run still held, needing attention as a held start leaves it, and not
+// started since; nil otherwise.
 func (r *Run) HeldSince() *time.Time {
-	if r.HeldForOwnerAt != nil && (r.StartedAt == nil || r.StartedAt.Before(*r.HeldForOwnerAt)) {
+	if r.Status == RunNeedsAttention && r.HeldForOwnerAt != nil && (r.StartedAt == nil || r.StartedAt.Before(*r.HeldForOwnerAt)) {
 		return r.HeldForOwnerAt
 	}
 	return nil

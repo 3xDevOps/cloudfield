@@ -662,6 +662,27 @@ func TestAStartAskedAfterAnAllowedStartFailedShowsItsError(t *testing.T) {
 	}
 }
 
+// TestAHeldStartThatIsStoppedShowsTheStopsTime: the event of a held
+// session its owner stops carries no hold time, so the stop's own time
+// is the age a person reads.
+func TestAHeldStartThatIsStoppedShowsTheStopsTime(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	sub := e.subscribe(t)
+	if err := e.sched.Kill(ctx, h.child, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	trail := e.statusTrail(t, sub, h.child, func(trail []events.RunStatusPayload) bool {
+		return slices.ContainsFunc(trail, func(p events.RunStatusPayload) bool { return p.To.Terminal() })
+	})
+	for _, p := range trail {
+		if p.To.Terminal() && p.HeldSince != nil {
+			t.Fatalf("the stop's event %+v shows the wait from the hold, %s", p, p.HeldSince)
+		}
+	}
+}
+
 // TestHeldLaunchResumedOrdinarilyStartsOnItsTask holds that a resume of a
 // session held at launch, once what held it is gone, starts it carried on
 // its task, as its launch would have, also after a start the owner allowed
