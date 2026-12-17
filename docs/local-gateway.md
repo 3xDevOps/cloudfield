@@ -1674,8 +1674,9 @@ or the CLI defaults, not changes made later inside the terminal.
   starts no MCP server.
   A Standard Claude Code session uses `claude` directly.
 - oh-my-pi and pi run in RPC mode without tools or session persistence.
-- For other built-in agents the caller must explicitly set `use_assistant:
-  true` with the asker's consent on this question and have **Launch** as well
+- For any other agent, including custom and overridden CLIs, the caller must
+  explicitly set `use_assistant: true` with the asker's consent on this
+  question and have **Launch** as well
   as **Steer**. A separate tool-free CLI in a clean Assistant sandbox answers
   with the asker's Claude Code sign-in. Neither the
   session's account nor the Assistant's existing conversation is used.
@@ -1684,7 +1685,16 @@ Except for native Claude Code, the question includes recent text: in Enhanced,
 up to 32 KiB from the newest 256 main Chat messages since the last reset or
 switch from Standard; in Standard, the task, up to ten recent sent messages
 and the latest report, each cut to 2,000 characters. It also includes up to
-32 KiB of recent complete side exchanges. It never includes terminal output.
+32 KiB of recent complete side exchanges. It never includes terminal captures.
+
+Enhanced oh-my-pi and pi questions also include reported activity. To share
+this with the asker's Assistant, disclose it and set `include_activity: true`
+alongside `use_assistant: true` for that question. Without it the Assistant
+gets Chat text and side exchanges only. Activity includes the latest plan,
+background tasks, the latest report and up to 20 recent tool calls, including
+subagent calls, with status, exit code, paths and excerpts of command output
+and diffs. These can contain sensitive data. `include_activity` is not valid
+for Standard sessions or native answers.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is

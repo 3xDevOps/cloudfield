@@ -39,16 +39,17 @@ export function useSideQuestionMode(mode: string | undefined) {
   const entry = useRunAgent()?.agentEntry
   const available = useAssistantAvailable()
   const loaded = useStore((s) => s.agentList?.identity === s.identityKey && s.agentList != null)
-  // A custom agent may not be listed in this viewer's catalogue at all.
-  if (!entry) return loaded ? 'unsupported' : 'unknown'
   if (mode !== 'tui' && mode !== 'acp') return 'unknown'
-  if (mode === 'tui' ? entry.standard_side_questions : entry.side_questions) return 'native'
-  if (entry.source === 'shipped' && entry.assistant_side_questions) return available ? 'assistant' : 'history'
+  if (!entry && !loaded) return 'unknown'
+  if (mode === 'tui' ? entry?.standard_side_questions : entry?.side_questions) return 'native'
+  // Another member's custom CLI may be absent from this viewer's catalogue.
+  if (!entry || entry.assistant_side_questions) return available ? 'assistant' : 'history'
   return 'unsupported'
 }
 
 export function assistantQuestionContext(standard: boolean) {
-  return standard ? 'the session task, recent sent user messages and the latest report' : 'recent Chat messages'
+  return standard ? 'the session task, recent sent user messages and the latest report'
+    : 'recent Chat messages, plans, subagent activity, the latest report, tool output and code changes'
 }
 
 /**
@@ -122,8 +123,8 @@ function SideQuestionList({ runID }: { runID: string }) {
   const sideMode = useSideQuestionMode(mode)
   const assistant = sideMode === 'assistant'
   const harness = useRunAgent()?.agentEntry?.name
-  const context = assistant ? `With your approval, your Claude Code Assistant receives your question, ${assistantQuestionContext(standard)} and earlier side questions and answers. No tools or terminal captures.`
-    : !standard ? 'Answers use the conversation so far, without tools.'
+  const context = assistant ? `With your approval, your Claude Code Assistant receives your question, ${assistantQuestionContext(standard)} and earlier side questions and answers. It can’t run tools or see terminal captures.`
+    : !standard ? 'Answers use the conversation and recorded activity. They can’t run tools.'
     : harness === 'claude' ? 'Answers use Claude’s saved conversation, without tools or raw terminal contents.'
     : 'Answers use only the session task, recent sent user messages and the latest report, without tools or raw terminal contents.'
   const questions = useStore((s) => s.sideQuestions[runID] ?? none)

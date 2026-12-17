@@ -240,10 +240,12 @@ describe('/btw in Standard', () => {
     expect(api.runSideAsk).not.toHaveBeenCalled()
   })
 
-  it('passes /btw through to a custom wrapper absent from a loaded catalogue', async () => {
+  it('requires review instead of passing /btw to a CLI absent from the viewer’s catalogue', async () => {
+    useStore.setState({ assistantStatus: assistantOn })
     showSession(run({ harness: 'custom', mode: 'tui', acp: false, controller_member_id: bob.id }))
     await userEvent.type(screen.getByRole('textbox', { name: 'Message the agent' }), '/btw hello{Enter}')
-    expect(api.runRoomPost).toHaveBeenCalledWith(expect.objectContaining({ kind: 'steer_request', body: '/btw hello' }))
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('recent sent user messages')
+    expect(api.runRoomPost).not.toHaveBeenCalled()
     expect(api.runSideAsk).not.toHaveBeenCalled()
   })
 
@@ -400,7 +402,7 @@ describe('explicit Assistant side questions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Ask my Assistant' }))
     await panel()
-    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String), true)
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String), 'tui')
     expect(field).toHaveProperty('value', '')
     await userEvent.type(field, '/btw And the tests?{Enter}')
     expect((await screen.findByRole('alertdialog')).textContent).toContain('And the tests?')
@@ -434,6 +436,7 @@ describe('explicit Assistant side questions', () => {
     await userEvent.keyboard('{Control>}{Shift>}{Enter}{/Shift}{/Control}')
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog.textContent).toContain('recent Chat messages')
+    expect(dialog.textContent).toContain('tool output and code changes')
     const approve = within(dialog).getByRole('button', { name: 'Ask my Assistant' })
     act(() => saveComposerDraft('run_1', { body: '/btw Replacement' }))
     fireEvent.click(approve)
@@ -443,9 +446,10 @@ describe('explicit Assistant side questions', () => {
     expect(field).toHaveProperty('value', '/btw Replacement')
   })
 
-  it('offers /btw in Enhanced and requires an explicit retry after refusal', async () => {
+  it('offers /btw for a registered Enhanced CLI and requires an explicit retry after refusal', async () => {
     vi.mocked(api.runSideAsk).mockRejectedValueOnce(new Error('Sign in to Claude Code first.')).mockResolvedValueOnce(question())
-    open()
+    useStore.setState({ agentList: { identity: null, agents: [agentInfo({ name: 'mycli', source: 'member', assistant_side_questions: true })] } })
+    open({}, 'mycli')
     const field = await box()
     const user = userEvent.setup()
     await user.type(field, '/')
@@ -466,7 +470,7 @@ describe('explicit Assistant side questions', () => {
     await user.click(approve)
     await panel()
     expect(vi.mocked(api.runSideAsk).mock.calls[1]).toEqual(vi.mocked(api.runSideAsk).mock.calls[0])
-    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String), true)
+    expect(api.runSideAsk).toHaveBeenCalledWith('run_1', 'Why is the build red?', expect.any(String), 'acp')
     expect(api.runInject).not.toHaveBeenCalled()
   }, 15_000)
 
@@ -510,7 +514,7 @@ describe('the Side questions panel', () => {
     expect(failed!.textContent).not.toContain('Alice')
     expect(within(failed!).getByText('claude: the side question timed out after 120s')).toBeDefined()
     expect(within(pending!).getByText('Answering…')).toBeDefined()
-    expect(within(aside).getByText('Answers use the conversation so far, without tools.')).toBeDefined()
+    expect(within(aside).getByText('Answers use the conversation and recorded activity. They can’t run tools.')).toBeDefined()
   })
 
   it('says how to ask when there is nothing yet', async () => {
@@ -520,7 +524,7 @@ describe('the Side questions panel', () => {
     const heading = await within(aside).findByRole('heading', { name: 'No side questions yet' })
     expect(heading.nextElementSibling!.textContent).toBe('Type /btw and a question in the composer. The agent keeps working, and the question stays out of its conversation.')
     expect(within(aside).getByText('/btw').tagName).toBe('CODE')
-    expect(within(aside).queryByText('Answers use the conversation so far, without tools.'), 'the note sits under a list').toBeNull()
+    expect(within(aside).queryByText('Answers use the conversation and recorded activity. They can’t run tools.'), 'the note sits under a list').toBeNull()
   })
 
   it('reads the list again on a run.side_question event and announces the answer', async () => {

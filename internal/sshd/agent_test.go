@@ -430,7 +430,7 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 		"codex": {Name: "codex", DisplayName: "Codex", Glyph: "codex", Source: "shipped", Installed: true, Executable: "codex",
 			Enhanced: "adapter", AssistantSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, EffortLevels: levels("codex")},
 		"ownbot": {Name: "ownbot", DisplayName: "ownbot", Glyph: "custom", Source: "member", Installed: true, Executable: "ownbot",
-			Enhanced: "none", DefaultMode: "tui", OwnAccountOnly: true},
+			Enhanced: "none", AssistantSideQuestions: true, DefaultMode: "tui", OwnAccountOnly: true},
 		"omp": {Name: "omp", DisplayName: "oh-my-pi", Glyph: "omp", Source: "shipped", Installed: false, Executable: "omp",
 			Enhanced: "native", Switchable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
 	} {

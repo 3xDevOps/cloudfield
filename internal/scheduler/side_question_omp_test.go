@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestOMPSideQuestionBesideAWorkingAgent(t *testing.T) {
@@ -34,6 +35,9 @@ func TestOMPSideQuestionBesideAWorkingAgent(t *testing.T) {
 		t.Fatal("the main turn did not start")
 	}
 	log := e.sched.acp.session(run.ID).Log()
+	if err = log.Append(&acphost.Item{Kind: acphost.KindToolCall, ToolCall: &acphost.ToolCall{ID: "check", Title: "go test", Status: "failed", Output: "parser failed"}}); err != nil {
+		t.Fatal(err)
+	}
 	for range 300 {
 		if err = log.Append(&acphost.Item{Kind: acphost.KindThought, Message: &acphost.Message{Text: "thinking"}}); err != nil {
 			t.Fatal(err)
@@ -51,8 +55,8 @@ func TestOMPSideQuestionBesideAWorkingAgent(t *testing.T) {
 	wire.mu.Lock()
 	defer wire.mu.Unlock()
 	var request struct{ Question string }
-	if err = json.Unmarshal(wire.data.Bytes(), &request); err != nil || !strings.Contains(request.Question, acpmock.PromptWait) || !strings.Contains(request.Question, "main.go") {
-		t.Fatalf("side prompt = %s, %v; want the current prompt and previous side answer", wire.data.String(), err)
+	if err = json.Unmarshal(wire.data.Bytes(), &request); err != nil || !strings.Contains(request.Question, acpmock.PromptWait) || !strings.Contains(request.Question, "main.go") || !strings.Contains(request.Question, "parser failed") {
+		t.Fatalf("side prompt = %s, %v; want the task, failed check and previous side answer", wire.data.String(), err)
 	}
 	side.mu.Lock()
 	defer side.mu.Unlock()
@@ -88,8 +92,9 @@ func TestOMPSideInputKeepsOnlyRecentMainChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, err := chatSideInput(t.Context(), log, "Done?", []SideExchange{{Question: "old", Response: strings.Repeat("x", 64<<10)}, {Question: "Which?", Response: "A"}})
-	if want := `{"conversation":[{"role":"user","text":"build it"},{"role":"assistant","text":"testing"}],"history":[{"question":"Which?","response":"A"}],"question":"Done?"}`; err != nil || string(data) != want {
+	req := SideQuestionRequest{Question: "Done?", History: []SideExchange{{Question: "old", Response: strings.Repeat("x", 64<<10)}, {Question: "Which?", Response: "A"}}}
+	data, err := chatSideInput(t.Context(), log, req, store.LatestReport{})
+	if want := `{"conversation":[{"role":"user","text":"build it"},{"role":"assistant","text":"testing"}],"activity":{},"history":[{"question":"Which?","response":"A"}],"question":"Done?"}`; err != nil || string(data) != want {
 		t.Fatalf("prompt = %.400s, %v; want %s", data, err, want)
 	}
 }
