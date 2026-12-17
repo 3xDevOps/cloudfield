@@ -180,7 +180,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 	if prev != nil && (prev.Repo != repo || prev.Number != number) {
 		prev = nil
 	}
-	snap := Snapshot{Repo: repo, Number: number, URL: PullRequestLink(repo, number)}
+	snap := Snapshot{Repo: repo, Number: number}
 	pullPath := "/repos/" + repo + "/pulls/" + strconv.Itoa(number)
 	var pull struct {
 		Number   int        `json:"number"`
@@ -306,9 +306,6 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return Snapshot{}, err
 	}
 	snap.CheckRuns, snap.Pages = runs, append(snap.Pages, pages...)
-	for i := range snap.CheckRuns {
-		snap.CheckRuns[i].URL = CheckLink(repo, snap.CheckRuns[i].URL)
-	}
 
 	if slices.ContainsFunc(runs, func(run CheckRun) bool {
 		return run.Conclusion == "cancelled" && slices.ContainsFunc(runs, func(newer CheckRun) bool {
@@ -343,9 +340,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return Snapshot{}, err
 	}
 	snap.Statuses, snap.Pages = statuses, append(snap.Pages, pages...)
-	for i := range snap.Statuses {
-		snap.Statuses[i].TargetURL = HTTPSLink(snap.Statuses[i].TargetURL)
-	}
+	snap.LinkForms(repo, number)
 
 	type reviewRecord struct {
 		ID          int64      `json:"id"`

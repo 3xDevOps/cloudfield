@@ -34,6 +34,19 @@ func HTTPSLink(link string) string {
 	return link
 }
 
+// LinkForms gives s's links in the forms of pull request number in repo: its
+// own link built from them, check-run links as CheckLink passes them and
+// status links as HTTPSLink does.
+func (s *Snapshot) LinkForms(repo string, number int) {
+	s.URL = PullRequestLink(repo, number)
+	for i := range s.CheckRuns {
+		s.CheckRuns[i].URL = CheckLink(repo, s.CheckRuns[i].URL)
+	}
+	for i := range s.Statuses {
+		s.Statuses[i].TargetURL = HTTPSLink(s.Statuses[i].TargetURL)
+	}
+}
+
 // SameRepository compares owner/name the way GitHub does: A-Z and a-z are
 // the same letter, and every other character is itself.
 func SameRepository(a, b string) bool {
