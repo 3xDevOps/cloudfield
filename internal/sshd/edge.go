@@ -9,6 +9,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -1109,7 +1110,9 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 // process, such as `aether-server device review`, which cannot reach this
 // server's connections, or its lease ran out on a direct or tailnet
 // connection. A revocation through this server closes them at once instead.
-func (s *Server) watchDevice(ctx context.Context, id connIdentity, abort func()) {
+// The requests the connection was already answering get their replies first,
+// for at most endedSignInGrace; it answers no new one.
+func (s *Server) watchDevice(ctx context.Context, id connIdentity, calls *connCalls, abort func()) {
 	ticker := time.NewTicker(s.cfg.revalidateInterval)
 	defer ticker.Stop()
 	for {
@@ -1119,9 +1122,62 @@ func (s *Server) watchDevice(ctx context.Context, id connIdentity, abort func())
 		case <-ticker.C:
 			if err := s.checkConnIdentity(ctx, id); err != nil && ctx.Err() == nil {
 				slog.Info("sshd: device no longer admitted; closing connection", "member", id.member, "device", id.device, "error", err)
+				grace := time.NewTimer(s.cfg.endedSignInGrace)
+				select {
+				case <-calls.end():
+				case <-grace.C:
+				case <-ctx.Done():
+				}
+				grace.Stop()
 				abort()
 				return
 			}
 		}
 	}
+}
+
+// defaultEndedSignInGrace bounds how long a connection whose sign-in ended
+// waits for the replies it was already writing.
+const defaultEndedSignInGrace = 5 * time.Second
+
+// connCalls counts the control requests a connection is answering.
+type connCalls struct {
+	mu    sync.Mutex
+	n     int
+	ended bool
+	idle  chan struct{}
+}
+
+type connCallsKey struct{}
+
+// start counts one more request in, or reports false once end was called.
+func (c *connCalls) start() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ended {
+		return false
+	}
+	c.n++
+	return true
+}
+
+func (c *connCalls) done() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n--
+	if c.ended && c.n == 0 {
+		close(c.idle)
+	}
+}
+
+// end refuses every later start and returns a channel closed once the
+// requests already started are done. Call it once.
+func (c *connCalls) end() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ended = true
+	if c.n == 0 {
+		close(c.idle)
+	}
+	return c.idle
 }

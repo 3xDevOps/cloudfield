@@ -260,6 +260,9 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 			}
 			deleted = true
 			noteChange(ctx)
+			// What follows the delete, here and after remove returns,
+			// finishes even if the caller's connection closes.
+			ctx = context.WithoutCancel(ctx)
 			s.accessChanged()
 			s.cfg.Runs.ForgetOMPAccount(ctx, id)
 			if err := s.removeAssistant(ctx, id); err != nil {

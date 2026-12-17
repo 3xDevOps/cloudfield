@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/dictation"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -377,6 +380,98 @@ func TestDeviceRevokedElsewhereClosesItsConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitClosed(t, live)
+}
+
+// Revoking a connection's own device answers on that connection, though its
+// sign-in is checked every millisecond.
+func TestOwnDeviceRevokeRepliesWhileTheSignInIsChecked(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Millisecond })
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	live := e.mustDialEdge(t, octo, laptop, "laptop")
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controlClientOn(t, live).Call(protocol.MethodMemberDeviceRevoke,
+		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); err != nil {
+		t.Fatalf("revoke the device of this connection: %v", err)
+	}
+	waitClosed(t, live)
+}
+
+// dictatingDevice is a connection signed in with an edge device, checked
+// every millisecond, whose dictation requests wait on the returned engine,
+// and that device's id.
+func dictatingDevice(t *testing.T, grace time.Duration) (*testEnv, *ssh.Client, *blockingEngine, domain.DeviceID) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := &blockingEngine{started: make(chan struct{}, 8), release: make(chan struct{})}
+	e := newTestEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.endedSignInGrace = grace
+		c.Services.Dictation = dictation.New(dictation.NewLocal(dir, engine))
+	})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	live := e.mustDialEdge(t, octo, laptop, "laptop")
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, live, engine, dev.ID
+}
+
+// A connection whose sign-in ended answers the request it was answering,
+// and no request after the end, then closes.
+func TestEndedSignInAnswersOnlyTheRequestInFlight(t *testing.T) {
+	t.Parallel()
+	e, live, engine, dev := dictatingDevice(t, time.Minute)
+	busy, idle := controlClientOn(t, live), controlClientOn(t, live)
+	serverInfoMember(t, idle)
+	results := make(chan error, 1)
+	go func() {
+		results <- busy.Call(protocol.MethodDictationTranscribe, protocol.DictationTranscribeParams{AudioBase64: testWAV(16000, 1, 32000)}, nil)
+	}()
+	<-engine.started
+	if err := identities(t, e).RevokeDevice(context.Background(), dev, ""); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for idle.Call(protocol.MethodServerInfo, struct{}{}, nil) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("server.info still answered 5s after the device was revoked")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(engine.release)
+	if err := <-results; err != nil {
+		t.Fatalf("the request in flight when the sign-in ended: %v", err)
+	}
+	waitClosed(t, live)
+}
+
+// A request that never finishes keeps a connection whose sign-in ended no
+// longer than the grace.
+func TestEndedSignInClosesAfterTheGrace(t *testing.T) {
+	t.Parallel()
+	e, live, engine, dev := dictatingDevice(t, 100*time.Millisecond)
+	results := make(chan error, 1)
+	go func() {
+		results <- controlClientOn(t, live).Call(protocol.MethodDictationTranscribe, protocol.DictationTranscribeParams{AudioBase64: testWAV(16000, 1, 32000)}, nil)
+	}()
+	<-engine.started
+	if err := identities(t, e).RevokeDevice(context.Background(), dev, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, live)
+	if err := <-results; err == nil {
+		t.Fatal("a request that never finished was answered")
+	}
 }
 
 type fakeEdgeOwner struct {

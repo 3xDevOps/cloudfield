@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -189,6 +190,60 @@ func TestMemberRemoveRechecksTheLastSuperAdminWhenDeleting(t *testing.T) {
 	}
 	if got, err := e.db.GetMember(context.Background(), second.ID); err != nil || got.Role != domain.RoleSuperAdmin {
 		t.Fatalf("last super admin after the refused removal = %+v, %v", got, err)
+	}
+}
+
+// A member removal's clean-up finishes when the caller's connection closes:
+// Ada removes herself on a connection that closes as soon as her sign-in
+// ends, before the clean-up goes on, and her Always allow choices still end.
+func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.endedSignInGrace = time.Nanosecond
+	})
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	adaKey, ada := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: ada.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	client := e.dialWithTest(t, adaKey)
+	closeBeforeForgetting(t, e, client)
+	_ = controlClientOn(t, client).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(ada.ID)}, nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a, err := e.store.RunAutoAllow(ctx, run.ID)
+		if err == nil && !a.On && a.SetBy == ada.ID && a.Source == domain.AutoAllowSourceSteerLost {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Ada's Always allow choice 5s after she removed herself: %+v, %v", a, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// closeBeforeForgetting holds ForgetOMPAccount, which a merge and a member
+// removal call after their commit, until client's connection has closed.
+func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client) {
+	t.Helper()
+	closed := make(chan struct{})
+	go func() {
+		_ = client.Wait()
+		close(closed)
+	}()
+	e.runs.whileForgettingOMPAccount = func() {
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Error("the caller's connection was still open 5s after the commit")
+		}
 	}
 }
 

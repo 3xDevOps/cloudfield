@@ -75,6 +75,12 @@ func (s *Server) serveControlFrame(ctx context.Context, member domain.MemberID, 
 	if len(bytes.TrimSpace(line)) == 0 {
 		return true
 	}
+	if calls, ok := ctx.Value(connCallsKey{}).(*connCalls); ok {
+		if !calls.start() {
+			return false
+		}
+		defer calls.done()
+	}
 	slot := &afterResponse{}
 	ctx = context.WithValue(ctx, frameReleaseKey{}, func(maxLine int) {
 		if len(line) <= maxLine {

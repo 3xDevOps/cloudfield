@@ -331,6 +331,9 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	if err := apply(); err != nil {
 		return nil, mergeError(err)
 	}
+	// What follows the commit finishes even if the caller's connection
+	// closes.
+	ctx = context.WithoutCancel(ctx)
 	// Taking a lease does not hold authorizationMu, so a lease either
 	// member took after the check above is fenced now. A lease taken from
 	// here on is the survivor's, under its merged role.

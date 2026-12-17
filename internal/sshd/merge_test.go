@@ -363,10 +363,12 @@ func TestMergeRefusals(t *testing.T) {
 
 // An open session whose sandbox was released does not hold a merge back: it
 // moves to the survivor and stays open. One that holds a sandbox does, and
-// the refusal names the way to free it.
+// the refusal names the way to free it. The absorbed member accepts on a
+// connection whose sign-in is checked every millisecond, and still gets
+// the reply.
 func TestMergeMovesOpenSessionsThatHoldNoSandbox(t *testing.T) {
 	t.Parallel()
-	e, whois := mergeEnv(t, nil)
+	e, whois := mergeEnv(t, func(c *Config) { c.revalidateInterval = time.Millisecond })
 	ctx := context.Background()
 	viewerKey, viewer := addMember(t, e, "Vi", domain.RoleViewer, false)
 	vi := controlAs(t, e, viewerKey)
@@ -430,6 +432,46 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 	}
 	if a, err := e.store.RunAutoAllow(ctx, own.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
 		t.Fatalf("Tina's own session her setting covered, now %s's whose setting is on: %+v, %v", e.member.ID, a, err)
+	}
+}
+
+// A merge's clean-up finishes when the caller's connection closes: the
+// absorbed member accepts on a connection that closes as soon as its
+// sign-in ends, before the clean-up goes on, and its Always allow choices
+// still end.
+func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.endedSignInGrace = time.Nanosecond
+	})
+	ctx := context.Background()
+	viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
+	client := e.dialWithTest(t, viKey)
+	closeBeforeForgetting(t, e, client)
+	vc := controlClientOn(t, client)
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	_, zed := addMember(t, e, "Zed", domain.RoleCollaborator, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: zed.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: vi.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = mergeAccept(vc, mustPropose(t, tc, mergeStart(t, vc), string(tina.ID)), false)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a, err := e.store.RunAutoAllow(ctx, run.ID)
+		if err == nil && !a.On && a.SetBy == vi.ID && a.Source == domain.AutoAllowSourceSteerLost {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Vi's Always allow choice 5s after Vi was merged into Tina: %+v, %v", a, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
