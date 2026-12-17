@@ -127,8 +127,9 @@ to this computer, even with **Browser** closed. This needs a current server
 and an HTML page or redirect in response to `HEAD /`. In **Browser > Ports**, copy
 the local address or open it in your own browser. If `localhost:5173` is
 busy, Cloudfield chooses a free port and shows the actual address. Each
-session keeps its own forward. Stopping the forward in the row leaves it off
-until you start it again or restart the gateway. Use **More > Forward a port…**
+session keeps its own forward. Switch **Forward to this computer** off to
+remove the local address without stopping the site in the session. It stays
+off until you switch it back on or restart the gateway. Use **More > Forward a port…**
 for other services. A session forward reaches servers listening on the
 session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 

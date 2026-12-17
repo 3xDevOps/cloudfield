@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ForwardLink } from '@/components/forward-link'
 import { Cable, Copy, ExternalLink } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
+import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Spinner } from '@/components/ui/spinner'
+import { Switch } from '@/components/ui/switch'
 import { api, type LocalForwardStatusResult } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
@@ -80,6 +82,7 @@ function PortList({ runID, ports, available, onOpen }: {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [forwarding, setForwarding] = useState<number | null>(null)
   const command = useRef<HTMLElement>(null)
+  const switchID = useId()
 
   const toggle = async (port: DevPort, stop: boolean) => {
     if (forwarding !== null) return
@@ -109,21 +112,11 @@ function PortList({ runID, ports, available, onOpen }: {
         {ports.list?.map((port) => {
           const address = portAddress(port)
           const forward = ports.forwards?.find((item) => item.port === port.port)
+          const switchable = site || !!forward
+          const id = `${switchID}-${port.port}`
           return (
-            <li key={port.port} className={cn('flex min-w-0 flex-col gap-1 text-left', forward && 'rounded-panel border border-seam bg-chrome p-2')}>
-              {forward && (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="text-ui-sm font-medium">On this computer</span>
-                    <Button variant="secondary" size="sm" aria-label={`Stop forwarding ${port.port}`}
-                      disabled={forwarding !== null || !cap.hasLocal('forward.stop')} onClick={() => void toggle(port, true)}>
-                      {forwarding === port.port && <Spinner />}Stop forwarding
-                    </Button>
-                  </div>
-                  <ForwardLink forward={forward} />
-                  <span className="text-ui-sm text-muted">In session</span>
-                </>
-              )}
+            <li key={port.port} className={cn('flex min-w-0 flex-col gap-1 text-left', switchable && 'rounded-panel border border-seam bg-chrome p-2')}>
+              {switchable && <span className="text-ui-sm text-muted">In session</span>}
               <div className="flex min-w-0 items-center gap-1">
                 <Button
                   variant="secondary"
@@ -135,17 +128,7 @@ function PortList({ runID, ports, available, onOpen }: {
                   <span className="truncate font-code">{forward?.scheme && `${forward.scheme}://`}{address}</span>
                   {port.process && <span className="min-w-0 truncate font-normal text-muted">{port.process}</span>}
                 </Button>
-                {!forward && (site ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    aria-label={`Forward ${port.port}`}
-                    disabled={forwarding !== null || !ports.forwards}
-                    onClick={() => void toggle(port, false)}
-                  >
-                    {forwarding === port.port && <Spinner />}Forward
-                  </Button>
-                ) : (
+                {!switchable && (
                   <Button
                     variant="ghost"
                     size="icon"
@@ -156,8 +139,21 @@ function PortList({ runID, ports, available, onOpen }: {
                   >
                     {forwarding === port.port ? <Spinner /> : <ExternalLink />}
                   </Button>
-                ))}
+                )}
               </div>
+              {switchable && (
+                <div className="flex min-h-7 items-center gap-2 coarse:min-h-11 coarse:pr-2">
+                  <Label htmlFor={id} className="flex-1 cursor-pointer text-ui-sm">
+                    Forward to this computer<span className="sr-only">: port {port.port}</span>
+                  </Label>
+                  {forwarding === port.port && <Spinner />}
+                  <Switch id={id} checked={!!forward} aria-busy={forwarding === port.port || undefined}
+                    disabled={!ports.forwards || (!!forward && !cap.hasLocal('forward.stop'))}
+                    aria-disabled={forwarding !== null || undefined}
+                    onCheckedChange={(on) => void toggle(port, !on)} />
+                </div>
+              )}
+              {forward && <ForwardLink forward={forward} />}
             </li>
           )
         })}
