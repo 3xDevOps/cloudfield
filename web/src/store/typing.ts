@@ -42,6 +42,8 @@ export const createTypingSlice: SliceCreator<TypingSlice> = (set, get, store) =>
   }
 
   store.subscribe((s, prev) => {
+    // Persist hydrates synchronously during store creation, before a previous state exists.
+    if (!prev) return
     if (s.identityKey !== prev.identityKey || s.info?.member.id !== prev.info?.member.id || (prev.hydrated && !s.hydrated)) {
       if (prev.info || prev.identityKey) set({ typing: {}, presence: s.presence === prev.presence ? [] : s.presence })
     } else if (s.runs !== prev.runs) {
