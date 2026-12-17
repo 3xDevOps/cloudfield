@@ -104,7 +104,7 @@ function PortList({ runID, ports, available, onOpen }: {
   }
 
   return (
-    <div className="flex w-[min(352px,calc(100vw-16px))] max-w-full flex-col gap-2">
+    <div className="flex w-[min(370px,calc(100vw-16px))] max-w-full flex-col gap-2">
       {!available && <p className="text-left text-ui-sm text-muted">The shared browser is unavailable. You can still open a forwarded site on this computer.</p>}
       <ul aria-label="Listening ports" className="flex min-w-0 flex-col gap-2">
         {ports.list?.map((port) => {
@@ -124,14 +124,16 @@ function PortList({ runID, ports, available, onOpen }: {
                 <span className="flex min-w-0 font-code">
                   <span className={cn('truncate', mapped && 'coarse:@max-[344px]/port:hidden')}>{address.slice(0, address.lastIndexOf(':') + 1)}</span>{port.port}
                 </span>
-                {mapped ? <span className="shrink-0 font-code text-accent">→ {forward.local_port}</span>
-                  : port.process && <span className="min-w-0 flex-1 truncate text-left font-normal text-muted coarse:@max-[344px]/port:hidden">{port.process}</span>}
+                {mapped && <span className="shrink-0 font-code text-accent">→ {forward.local_port}</span>}
+                {port.process && (
+                  <span className={cn('min-w-0 flex-1 truncate text-left font-normal text-muted',
+                    mapped ? '@max-[330px]/port:hidden coarse:hidden' : 'coarse:@max-[344px]/port:hidden')}>
+                    {port.process}
+                  </span>
+                )}
               </Button>
               {site || forward ? (
                 <>
-                  {forwarding === port.port ? <Spinner /> : url && (
-                    <Button variant="ghost" size="icon-sm" label={`Copy ${url}`} onClick={() => void copyText(url, null)}><Copy /></Button>
-                  )}
                   <Tooltip content="Forward to this computer">
                     <span className="inline-flex items-center px-1 coarse:px-2">
                       <Switch checked={!!forward} aria-label={`Forward to this computer: port ${port.port}`}
@@ -142,6 +144,10 @@ function PortList({ runID, ports, available, onOpen }: {
                         onCheckedChange={(on) => void toggle(port, !on)} />
                     </span>
                   </Tooltip>
+                  <Button variant="ghost" size="icon-sm" label={url ? `Copy ${url}` : `Copy local address for port ${port.port}`}
+                    disabled={!url} onClick={() => { if (url) void copyText(url, null) }}>
+                    {forwarding === port.port ? <Spinner /> : <Copy />}
+                  </Button>
                   <Tooltip content="Open on this computer">
                     <a href={url} target="_blank" rel="noreferrer" aria-label={url ?? `Open ${port.port} on this computer`}
                       aria-disabled={!url || undefined} className={buttonVariants({ variant: 'ghost', size: 'icon' })}>
@@ -210,7 +216,7 @@ export function PortsControl({ runID, ports, available, onOpen }: {
           {count > 0 && <span className="tabular-nums">{count}</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent data-browser={runID} align="end" className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(378px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto">
+      <PopoverContent data-browser={runID} align="end" className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(396px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto">
         <SectionLabel>Listening in this session</SectionLabel>
         {ports.error ? <p role="alert" className="break-words text-state-failed">{ports.error}</p>
           : !ports.list ? <Spinner label="Reading the session’s ports" />
