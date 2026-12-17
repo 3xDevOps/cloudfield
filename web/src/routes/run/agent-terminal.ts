@@ -125,6 +125,7 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   }, [streamed, automaticWrite, runID])
   const acpStream = useStore((s) => s.acpSessions[runID]?.stream)
   const acpControl = useStore((s) => s.acpSessions[runID]?.control)
+  const acpControlError = useStore((s) => s.acpSessions[runID]?.controlError)
   const acpTakeover = useStore((s) => s.acpSessions[runID]?.takeover)
   const acpTakeoverError = useStore((s) => s.acpSessions[runID]?.takeoverError)
 
@@ -135,6 +136,7 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const localControl = live && (acp || state.write) && controlMetadata?.has_control === true && steerable && !state.steerDenied
   // The run.controller event names a new holder at once; presence is polled every 10 seconds.
   const leaseHolder = run.controller_member_id !== undefined ? run.controller_member_id || undefined : roomStatus?.controller?.member_id
+  const reserved = roomStatus?.controller?.member_id === leaseHolder && roomStatus?.controller?.connected === false
   const requestAcpTakeover = useCallback((action: TakeoverAction, id: string, generation?: number) => {
     if (action === 'start') useStore.getState().acpTakeover(runID, useStore.getState().acpSessions[runID]?.takeover)
     return requestSessionTakeover(runID, action, id, generation)
@@ -150,7 +152,11 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const control = useMemo(() => acp ? {
     ...session,
     takeoverError: acpTakeoverError,
-    takeControl: () => void requestSessionControl(runID, true),
+    takeControl: () => {
+      const current = useStore.getState().acpSessions[runID]
+      if (current?.controlError) useStore.getState().acpControl(runID, current.control)
+      requestSessionControl(runID, true)
+    },
     releaseControl: () => void requestSessionControl(runID, false),
   } : session, [acp, session, acpTakeoverError, runID])
 
@@ -169,9 +175,13 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
     roomControl,
     controlSessionID: controlMetadata?.control_session_id,
     leaseHolder,
+    takeForDecision: !leaseHolder ? control.takeControl
+      : leaseHolder === self.id && takeover.interaction.canStart && !reserved
+        ? takeover.interaction.begin : undefined,
     localControl,
     liveWritable: localControl && !replaying && !readingHistory,
     controlUnavailable: !live || state.steerDenied || !steerable,
+    controlError: acp ? acpControlError : state.message,
   }
 }
 
@@ -183,37 +193,45 @@ export function useImplicitControl(run: RunRecord, agent: AgentTerminal) {
   const self = useSelf()
   const holder = useStore((s) =>
     run.controller_member_id !== undefined ? run.controller_member_id || undefined : s.roomStatus[run.id]?.controller?.member_id)
-  const holderConnected = useStore((s) => s.roomStatus[run.id]?.controller?.connected !== false)
-  const free = run.member_id === self.id && holder === undefined
-  const implicit = !agent.localControl && free && agent.steerable && !agent.controlUnavailable
+  const free = !agent.localControl && holder === undefined && agent.steerable && !agent.controlUnavailable
+  const implicit = free && run.member_id === self.id
+  const [claiming, setClaiming] = useState(false)
   // In order, each awaited: an option change marks the draft busy, so a send queued behind it would otherwise be skipped.
   const queued = useRef<{ act: () => unknown; lost?: () => void }[]>([])
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => {
-    if (!agent.localControl || queued.current.length === 0) return
+  const finish = useCallback((granted: boolean) => {
+    clearTimeout(timer.current)
+    timer.current = undefined
+    setClaiming(false)
     const acts = queued.current
     queued.current = []
-    clearTimeout(timer.current)
-    void acts.reduce<Promise<unknown>>((done, { act }) => done.then(act, act), Promise.resolve())
-  }, [agent.localControl])
-  const drop = () => {
-    const dropped = queued.current
-    queued.current = []
-    for (const { lost } of dropped) lost?.()
-  }
-  useEffect(() => () => {
-    clearTimeout(timer.current)
-    drop()
+    if (granted) void acts.reduce<Promise<unknown>>((done, { act }) => done.then(act, act), Promise.resolve())
+    else for (const { lost } of acts) lost?.()
   }, [])
+  useEffect(() => {
+    if (!claiming) return
+    // run.controller can name us before the grant, but only the grant identifies this tab.
+    if (agent.localControl) finish(true)
+    else if (agent.controlUnavailable || agent.controlError || (holder && holder !== self.id)) finish(false)
+  }, [claiming, agent.localControl, agent.controlUnavailable, agent.controlError, holder, self.id, finish])
+  useEffect(() => () => {
+    if (timer.current !== undefined) finish(false)
+  }, [finish])
+  const claim = () => {
+    if (timer.current !== undefined) return
+    setClaiming(true)
+    timer.current = setTimeout(() => finish(false), implicitControlWindowMs)
+    agent.session.takeControl()
+  }
   /** Runs `act` once this tab holds control, taking free control first; `lost` hears that it never will. A queued act that returns a promise holds the next until it settles. */
   const withControl = (act: () => unknown, lost?: () => void) => {
     if (agent.localControl) return act()
-    if (!implicit) return lost?.()
+    if (!implicit && timer.current === undefined) return lost?.()
     queued.current.push({ act, lost })
-    clearTimeout(timer.current)
-    timer.current = setTimeout(drop, implicitControlWindowMs)
-    agent.session.takeControl()
+    claim()
   }
   const canAct = agent.localControl || implicit
-  return { canAct, waits: !canAct && (holder !== self.id || !holderConnected), withControl }
+  // A lease-less post by the holder (even during reconnect), or the owner when free, sends immediately.
+  const waits = !agent.localControl && (holder ?? run.member_id) !== self.id
+  return { canAct, claiming, claimIfFree: free && self.id ? claim : undefined, waits, withControl }
 }

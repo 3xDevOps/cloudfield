@@ -2,6 +2,7 @@
 // method's params as the body, bearer token from `aether gui`.
 
 import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
+import { randomID } from '@/lib/random'
 import type {
   AccountAccess,
   AgentDefinition,
@@ -635,6 +636,15 @@ export interface RunSubscription {
   refusal?: string
 }
 
+const typingSource = randomID('composer')
+
+export interface TypingSignalParams {
+  source_id?: string
+  text?: string
+  idle?: boolean
+  stopped?: boolean
+}
+
 export const api = {
   serverInfo: () => call<ServerInfo>('server.info'),
   serverEdge: () => call<ServerEdge>('server.edge'),
@@ -986,8 +996,8 @@ export const api = {
     call<{ ttl_seconds: number }>('presence.heartbeat', {
       workspace_id: workspaceID,
     }).then((r) => r.ttl_seconds),
-  presenceTyping: (runID: string, stopped = false) =>
-    call<Record<string, never>>('presence.typing', { run_id: runID, ...(stopped ? { stopped } : {}) }).then(() => undefined),
+  presenceTyping: (runID: string, signal: TypingSignalParams) =>
+    call<Record<string, never>>('presence.typing', { run_id: runID, source_id: typingSource, ...signal }).then(() => undefined),
   budgetGet: (workspaceID: string) =>
     call<BudgetReport>('budget.get', { workspace_id: workspaceID }),
   templateList: (workspaceID: string) =>

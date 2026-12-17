@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// PrincipalAssistant is a member's Assistant, running a card the member
-// approved: MemberID names whose Assistant it is and RunID is empty.
+// PrincipalAssistant is a member's Assistant: MemberID names whose
+// Assistant it is and RunID is empty.
 const PrincipalAssistant PrincipalKind = "assistant"
 
 // ErrAssistantTakeover refuses a forced takeover by the Assistant, which

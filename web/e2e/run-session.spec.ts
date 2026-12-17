@@ -10,6 +10,37 @@ import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
+test('Chat renders sandbox and native ACP images with math and Mermaid, including on replay', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  await aether.installACPMock(alice, await memberID(alice))
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
+    workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Design a theme for the photo editor',
+  })
+  await page.goto(`${alice.url}&run=${run.id}`)
+  const log = page.getByRole('log', { name: 'Chat' })
+  await expect(log.getByText('pong').first()).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('button', { name: 'Interrupt the agent' })).toBeHidden()
+  const box = page.getByRole('combobox', { name: 'Message the agent' })
+  await box.fill('Show the dusk palette and how to export it.')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  for (const reload of [false, true]) {
+    if (reload) await page.reload()
+    await expect(log.locator('math')).toHaveCount(1)
+    for (const name of ['Dusk palette', 'Mermaid diagram', 'Agent image']) {
+      const image = log.getByAltText(name)
+      await image.scrollIntoViewIfNeeded()
+      await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+    }
+  }
+  await log.getByRole('button', { name: 'Open Dusk palette full size' }).click()
+  await expect(page.getByRole('dialog', { name: 'Dusk palette' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await log.getByText('Show source').click()
+  await expect(log.locator('details[open] code')).toContainText('flowchart LR')
+})
+
 test('an Enhanced run streams, answers a permission, takes a message and stops on Interrupt', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')

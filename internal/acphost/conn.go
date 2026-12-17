@@ -156,6 +156,11 @@ type Conn struct {
 	logger *slog.Logger
 	events connEvents
 
+	// A private notification hands off an update larger than the SDK's
+	// scanner permits without bypassing its ordering and response barriers.
+	largeMarker string
+	largeUpdate chan json.RawMessage
+
 	info         AgentInfo
 	inbound      context.Context
 	inboundSet   chan struct{}
@@ -228,7 +233,8 @@ func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logg
 	}
 	c.endReplayLocked()
 	c.idle = sync.NewCond(&c.mu)
-	go c.relay(outW, r)
+	c.largeMarker = "_aether/update/" + rand.Text()
+	c.largeUpdate = make(chan json.RawMessage, 1)
 	c.sessionID.Store("")
 	c.touch()
 	marker := strings.NewReader(`{"jsonrpc":"2.0","method":"` + deliveryMarker + `"}` + "\n")
@@ -236,6 +242,7 @@ func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logg
 	c.rpc = acp.NewConnection(c.handle, c.w, gatedReader{open, io.MultiReader(marker, outR)})
 	c.rpc.SetLogger(logger)
 	close(open)
+	go c.relay(outW, r)
 	return c
 }
 
@@ -552,6 +559,8 @@ func (c *Conn) listSessions(ctx context.Context, cwd, cursor string) ([]SessionS
 
 func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
 	switch method {
+	case c.largeMarker:
+		method, params = acp.ClientMethodSessionUpdate, <-c.largeUpdate
 	case deliveryMarker:
 		c.inbound = ctx
 		close(c.inboundSet)

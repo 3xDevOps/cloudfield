@@ -278,6 +278,8 @@ func DevelopmentErrorCode(err error) int {
 		return protocol.CodeInvalidParams
 	case errors.Is(err, ErrBrowserInspectUnsupported):
 		return protocol.CodeMethodNotFound
+	case errors.Is(err, ErrDesktopPreview):
+		return protocol.CodeInvalidState
 	case errors.As(err, new(*NoLiveCapturesError)):
 		return protocol.CodeNotFound
 	case errors.As(err, &browserErr):
@@ -459,7 +461,7 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	case method == protocol.MethodDevArtifactRetain:
 		result, err = s.retainDevelopmentArtifacts(ctx, id, p, raw, auth)
 	case strings.HasPrefix(method, "dev.artifact."):
-		result, err = s.developmentArtifact(id, method, raw, auth)
+		result, err = s.developmentArtifact(id, p, method, raw, auth)
 	case method == protocol.MethodDevPortList:
 		result, err = s.developmentPorts(ctx, id, p, raw)
 	default:

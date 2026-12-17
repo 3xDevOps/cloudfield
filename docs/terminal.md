@@ -103,6 +103,10 @@ it, does not give you input.
   again once nobody controls the session.
 - Phones and other members start as read-only mirrors. Tap or click **Take control**
   to type, and **Release** to go back to watching.
+- In **Chat**, clicking or tapping the message box or starting to type takes
+  control if nobody has it. Tabbing to the box doesn't ask for control.
+  If another person controls the session, you can still send a suggestion
+  without asking them to give up control.
 - A second tab of your own is a different client, not a second writer. The
   toolbar reads **Your other tab controls**; its tooltip says since when.
 - `cfd attach <session>` asks for control. `cfd attach --read-only <session>`
@@ -190,19 +194,35 @@ Talk to the agent in the **Chat** view's composer. Press **Enter** or
 eight files per message. Drop files over the conversation or composer to
 attach them.
 
+**People watching can see your draft** before you send it, including text
+already in the message box when they join. Only people watching this session
+can preview it. Don't put secrets in the box. Previews exclude attachments,
+`/btw` side questions, drafts over 64 KiB and text typed directly into the
+terminal. They don't enter the conversation history or go to the agent.
+
+Up to three drafts appear above the box beside their authors' avatars. Each
+shows up to three lines around the latest edit. A light sweeps across the
+text while the author types. Click a preview to read the whole draft, then
+click again to collapse it. Open the group of avatars to read more drafts.
+**Hide** moves a preview into that group just for you. Use **Show** in the
+group to pin any draft above the box. If three are pinned, the last moves
+into the group. If someone writes in two tabs, their latest edit takes
+precedence. Sending or clearing a draft removes its preview.
+
 - A message from the current controller reaches the agent's terminal at once
   (**Sends to the agent's terminal.**), also while the controller's dashboard
   reconnects, as it does when the message wakes a sleeping session. The owner
   of an uncontrolled session takes the lease first, then sends. A message you
   send without the lease, from the assistant, `cfd message` or a connector,
   also arrives at once while you are the controller, reconnecting or not.
-- A message from anyone else waits 45 seconds (**Delivers in 45 s unless the
-  controller decides sooner.**). It shows in the chat with a border in the
-  sender's color that empties clockwise as the 45 seconds run out. Under it the
-  controller gets **Deny** and **Approve**. While nobody controls the session,
-  anyone else who may steer gets **Take control to decide**, as you do on a
-  device other than the one you control it from. **Details → Needs you**
-  lists it too.
+- A message from anyone else waits 45 seconds. In Chat, a border in the
+  sender's color counts down on other people's messages. If nobody controls
+  the session, or you control it on another device, click **Take control to
+  decide** under the message. An active tab on another device gets a request
+  to hand over control. Once you have control, you can **Approve** or
+  **Deny** it right away, even if you sent it yourself. The same choices
+  appear in **Details → Needs you**. Taking control alone doesn't send the
+  message. Without a decision, it goes to the agent when the countdown ends.
 - The row ends as **Sent**, **Not sent**, **Delivery uncertain**, **Denied** or
   **Cancelled**. **Sent** means the terminal accepted the write, not that the
   agent read it.

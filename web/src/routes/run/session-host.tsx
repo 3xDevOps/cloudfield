@@ -11,6 +11,7 @@ import { askedInline, useTakeoverParty } from '@/routes/run/multiplayer-controls
 import { useRunRoom } from '@/routes/run/room'
 import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useRunShells } from '@/routes/run/shells'
+import { TypingSignal } from '@/routes/run/typing-signal'
 import { defaultView, type RunView } from '@/routes/run/views'
 import { TakeoverDialog } from '@/routes/terminal/takeover-dialog'
 import { useStore } from '@/store'
@@ -41,6 +42,7 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
 
   return (
     <RunAgentContext value={{ agent, agentName, agentEntry, room, shells }}>
+      <TypingSignal key={run.id} runID={run.id} />
       {children}
       {/* Once per phase, not every second. */}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">

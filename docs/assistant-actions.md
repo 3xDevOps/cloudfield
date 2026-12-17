@@ -469,7 +469,9 @@ as your answer. A question that already took its default says the answer
 arrives late. **Send answer** runs it. Like the other actions here, an
 answer runs only in a turn you started, and the Assistant reads back only
 the question's state and version, and on a repeated answer whether it
-still waits to reach the session (`delivery`).
+still waits to reach the session (`delivery`). A
+[one-off session](assistant.md#while-you-are-away)'s answer gets no card:
+it is recorded as its pick.
 
 The Assistant does not answer, even on a card:
 
