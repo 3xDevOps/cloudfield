@@ -109,8 +109,10 @@ words), `server` (Cloudfield's own records), `own` (your sessions), `team`
 CI or a tool's error). A new Claude Code conversation with the server
 option `assistant-sandbox` on starts at `server`; any other conversation
 starts at `outside`. A level only goes down until **New conversation**.
-While `assistant-memory` is on, every conversation counts as outside; the
-levels above apply once `assistant-sandbox` can be on with it.
+Reading or searching the Assistant's memory lowers it to the least trusted
+entry returned. While `assistant-memory` is on, every conversation counts
+as outside; the levels above apply once `assistant-sandbox` can be on with
+it.
 
 - At `person` or `server`, a write lands in its folder and the Assistant
   can change or retire an entry you kept.
