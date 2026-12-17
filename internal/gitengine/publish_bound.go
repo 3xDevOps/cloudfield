@@ -674,6 +674,10 @@ func (e *Engine) publishLock(run domain.RunID) *sync.Mutex {
 	return lock
 }
 
+func publishMessage(run domain.RunID) string {
+	return "cloudfield: publish session " + string(run)
+}
+
 // moveRunRef points ref at head, whose objects receiveSessionPack brought
 // in, if ref still names before: a publish moves the branch only to the
 // commit it checked, never to whatever a concurrent publish staged since.
@@ -694,7 +698,7 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 		}
 		lines = append(lines, "update "+ownedRef(ref)+" "+marker)
 	}
-	casErr := e.updateRefs(ctx, repo, "cloudfield: publish session "+string(run), lines...)
+	casErr := e.updateRefs(ctx, repo, publishMessage(run), lines...)
 	if casErr == nil {
 		return head, nil
 	}
@@ -859,7 +863,7 @@ func (e *Engine) seedPublishedTip(ctx context.Context, run domain.RunID, meta ru
 	}
 	entry, err := e.git(ctx, repo, "reflog", "show", "-n", "1", "--format=%H %gs", ref, "--")
 	id, message, _ := strings.Cut(entry, " ")
-	if err != nil || id != tip || (message != "cloudfield: publish session "+string(run) && !strings.HasPrefix(message, "fetch --quiet "+store+" +")) {
+	if err != nil || id != tip || (message != publishMessage(run) && !strings.HasPrefix(message, "fetch --quiet "+store+" +")) {
 		return false
 	}
 	_, err = e.git(ctx, store, "update-ref", publishedTipRef, tip)

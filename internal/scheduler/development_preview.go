@@ -6,14 +6,27 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+// ErrDesktopPreview refuses a member's Assistant the session's browser while
+// the member shares a desktop preview: the Assistant drives only the server
+// browser.
+var ErrDesktopPreview = errors.New("the session is showing a desktop preview; the Assistant uses only the server browser")
+
+// PreviewCapture reports whether a was taken in a desktop preview, whose
+// incarnations browser.Preview names "preview-…".
+func PreviewCapture(a protocol.DevArtifact) bool {
+	return a.Source == "browser" && strings.HasPrefix(a.Incarnation, "preview-")
+}
 
 type browserEndpoint interface {
 	Do(context.Context, browser.Request) (browser.Result, error)
@@ -37,8 +50,11 @@ func (d *developmentState) preview(id domain.RunID) *desktopPreview {
 
 // Terminal captures always use the server renderer. Browser callers share
 // the elected desktop while it is present, including the agent socket.
-func (s *Scheduler) activeBrowser(ctx context.Context, live LiveRun, create bool) (browser.Status, browserEndpoint, error) {
+func (s *Scheduler) activeBrowser(ctx context.Context, live LiveRun, principal control.Principal, create bool) (browser.Status, browserEndpoint, error) {
 	if p := s.developmentState().preview(live.Run.ID); p != nil {
+		if principal.Kind == control.PrincipalAssistant {
+			return browser.Status{}, nil, ErrDesktopPreview
+		}
 		if p.container != live.ContainerID {
 			return browser.Status{}, nil, control.ErrStale
 		}

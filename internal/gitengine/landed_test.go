@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,23 @@ func TestLanded(t *testing.T) {
 	push()
 	if !landed(feature) {
 		t.Fatal("a squash-merged branch reads as not landed")
+	}
+
+	write("old.txt", strings.Repeat("context\n", 20)+"old\n")
+	commit("before the rename")
+	git("switch", "-q", "-c", "patch")
+	write("old.txt", strings.Repeat("context\n", 20)+"patch\n")
+	patch := commit("change the old file")
+	git("switch", "-q", "main")
+	git("mv", "old.txt", "new.txt")
+	commit("rename upstream")
+	git("merge", "-q", "--squash", "patch")
+	commit("squash after the rename")
+	write("new.txt", strings.Repeat("context\n", 20)+"later\n")
+	commit("rewrite the patched line")
+	push()
+	if !landed(patch) {
+		t.Fatal("a squash under the new name reads as not landed")
 	}
 
 	git("switch", "-q", "-c", "noop", fork)

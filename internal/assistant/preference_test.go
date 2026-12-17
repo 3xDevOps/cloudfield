@@ -21,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/preference"
@@ -40,6 +41,9 @@ type prefFixture struct {
 	host  *fakeHost
 	m     *member
 	sock  string
+	// ref names the conversation's context the socket keeps when the
+	// config gives it contexts.
+	ref contextlevel.Ref
 
 	mu   sync.Mutex
 	msg  acphost.UserMessage
@@ -101,7 +105,8 @@ func newPrefFixtureWith(t *testing.T, mod func(*store.DB, *Config)) *prefFixture
 	if err != nil {
 		t.Fatal(err)
 	}
-	caller := f.svc.preferenceCaller(f.m, actionCaller{Caller: fake, s: f.svc, m: f.m})
+	level := &socketLevel{s: f.svc}
+	caller := f.svc.preferenceCaller(f.m, level, actionCaller{Caller: fake, s: f.svc, m: f.m})
 	caller.prompt = func() (acphost.UserMessage, bool) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -120,6 +125,9 @@ func newPrefFixtureWith(t *testing.T, mod func(*store.DB, *Config)) *prefFixture
 	}
 	srv := &tools.Server{Caller: grantGate{Caller: auditedPreferences{Caller: caller, s: f.svc, m: f.m}, s: f.svc, m: f.m}, Confirm: confirm, Member: string(alice.ID),
 		Marked: func(context.Context) bool { return f.marked.Load() }}
+	level.srv = srv
+	f.ref = contextlevel.Ref{Member: alice.ID, Kind: contextlevel.KindConversation, Generation: 1}
+	f.svc.levelTools(srv, f.ref)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
@@ -539,7 +547,7 @@ func TestForgetWithoutItsApprovalIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := f.svc.preferenceCaller(f.m, nil)
+	c := f.svc.preferenceCaller(f.m, noLevels(f.svc), nil)
 	conv, cancel := context.WithCancel(context.Background())
 	f.m.actions.hold(conv, protocol.AssistantAction{Method: protocol.MethodAssistantForget}, raw, saved.Preference.UpdatedAt, nil, "")
 	cancel()

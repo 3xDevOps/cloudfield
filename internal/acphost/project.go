@@ -34,9 +34,10 @@ const (
 // projector turns session/update payloads into items. It is not safe for
 // concurrent use; the Session serializes every call.
 type projector struct {
-	emit     func(Item)
-	arm      func()
-	activity func(kind, target string)
+	emit      func(Item)
+	arm       func()
+	activity  func(kind, target string)
+	saveImage func(string) Content
 
 	text  *openText
 	tools map[string]*toolState
@@ -499,7 +500,16 @@ func (p *projector) chunk(kind Kind, role, id, parent string, block acp.ContentB
 	t := p.text
 	if block.Text == nil {
 		p.flushText()
-		p.emit(Item{Kind: kind, Message: &Message{Role: role, MessageID: t.id, ParentID: t.parent, Attachments: []Content{contentRef(block)}}})
+		ref := contentRef(block)
+		if p.saveImage != nil && kind == KindMessage && role == "assistant" {
+			switch {
+			case block.Image != nil && block.Image.Data != "":
+				ref = p.saveImage(block.Image.Data)
+			case block.Resource != nil && block.Resource.Resource.BlobResourceContents != nil && strings.HasPrefix(ref.MimeType, "image/"):
+				ref = p.saveImage(block.Resource.Resource.BlobResourceContents.Blob)
+			}
+		}
+		p.emit(Item{Kind: kind, Message: &Message{Role: role, MessageID: t.id, ParentID: t.parent, Attachments: []Content{ref}}})
 		return
 	}
 	t.buf.WriteString(block.Text.Text)

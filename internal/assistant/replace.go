@@ -37,11 +37,13 @@ const unreadableConversation = "The previous conversation could not be read and 
 // an item log that cannot be read fails before the next generation is
 // committed; the cause goes to the server log.
 var errUnreadableReset = &protocol.Error{Code: protocol.CodeInternal,
-	Message: "The previous conversation could not be read, and New conversation did not finish. Try again."}
+	Message: "The previous conversation could not be read, and New conversation did not finish. Try again.",
+	Data:    protocol.ReasonData(protocol.ErrorReasonNewConversationUnfinished)}
 
 // errUnreadableLog is what the person reads when their conversation's item
 // log cannot be read; the cause goes to the server log.
-var errUnreadableLog = &protocol.Error{Code: protocol.CodeInternal, Message: "This conversation could not be read. Start a new conversation."}
+var errUnreadableLog = &protocol.Error{Code: protocol.CodeInternal, Message: "This conversation could not be read. Start a new conversation.",
+	Data: protocol.ReasonData(protocol.ErrorReasonConversationUnreadable)}
 
 // removeLog is os.Remove; tests make it fail.
 var removeLog = os.Remove

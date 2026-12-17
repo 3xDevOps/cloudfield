@@ -291,6 +291,15 @@ func (s *Service) Roster(workspace domain.WorkspaceID, run domain.RunID) []Prese
 	return s.roster.snapshot(workspace, run)
 }
 
+// Watching checks a single live attach without building the whole roster.
+func (s *Service) Watching(member domain.MemberID, workspace domain.WorkspaceID, run domain.RunID) bool {
+	r := s.roster
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.members[rosterKey{member: member, workspace: workspace}]
+	return e != nil && e.watching[run] > 0
+}
+
 // TTL is how long a member stays online without heartbeating; clients use
 // it to pick their heartbeat interval.
 func (s *Service) TTL() time.Duration { return s.ttl }

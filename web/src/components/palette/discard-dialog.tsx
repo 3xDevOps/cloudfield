@@ -79,7 +79,7 @@ export function DiscardDialog() {
           <AlertDialogTitle>Discard this session’s kept checkout?</AlertDialogTitle>
           {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}
           <AlertDialogDescription>
-            Discarding deletes the session’s kept checkout and the work below, which no branch holds. The branches and the session’s history stay, and Resume then starts a new sandbox on the branch, without this work.
+            Discard deletes every kept checkout for this session. Any work saved only there will be lost. Workspace branches and session history stay.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto text-ui-sm">
@@ -88,8 +88,8 @@ export function DiscardDialog() {
           {held?.length === 0 && <p>Cloudfield keeps no checkout for this session now, so there is nothing to discard.</p>}
           {held && held.length > 0 && (
             <ul aria-label="What discarding deletes" className="flex flex-col gap-2">
-              {held.map((refusal) => (
-                <li key={refusal.branch} className="flex min-w-0 flex-col gap-1">
+              {held.map((refusal, index) => (
+                <li key={index} className="flex min-w-0 flex-col gap-1">
                   <span className="break-words">
                     {refusal.outcome === 'checkout-kept'
                       ? <>In the checkout of <Code>{refusal.branch}</Code>:</>

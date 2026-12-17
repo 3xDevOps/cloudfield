@@ -337,7 +337,7 @@ func TestNarrowingWhileSwitchOff(t *testing.T) {
 			t.Fatalf("%s: card %+v, err %v; want a card asked by rul-msg", setup, card, err)
 		}
 	}
-	_, perr := svc.presentCaller(m, nil).Call(t.Context(), protocol.MethodAssistantPresent,
+	_, perr := svc.presentCaller(m, noLevels(svc), nil).Call(t.Context(), protocol.MethodAssistantPresent,
 		json.RawMessage(`{"v":1,"kind":"rule","key":"k-1","rule":{"words":"ask me before you message a session","scope":{}}}`))
 	if perr == nil || perr.Message != "`assistant.present`: screen requests are not switched on on this server" {
 		t.Fatalf("a rule request while off = %+v; want the off refusal", perr)

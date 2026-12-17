@@ -745,3 +745,47 @@ func TestCloseRecordsTerminalWithLostHelper(t *testing.T) {
 		})
 	}
 }
+
+// TestAssistantTakesNoDevelopmentControl: a call marked as the Assistant
+// takes no control lease, with or without takeover, and writes or resizes
+// nothing under the member's lease.
+func TestAssistantTakesNoDevelopmentControl(t *testing.T) {
+	e := newTerminalTestEnv(t, nil)
+	run, _ := e.launchFake(t, "assistant control")
+	terminal := startTestTerminal(t, e, run.ID, "assistant")
+	execution := terminalTestProcess(t, e, run.ID, terminal)
+	member := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	surface := protocol.DevSurface{Kind: "terminal", ID: terminal.TerminalID, Incarnation: terminal.Incarnation}
+	for _, takeover := range []bool{false, true} {
+		raw, _ := json.Marshal(protocol.DevControlAcquireParams{DevControlStatusParams: protocol.DevControlStatusParams{Surface: surface}, ControlSessionID: "assistant", Takeover: takeover})
+		if _, err := e.sched.CallDevelopment(t.Context(), run.ID, assistant, protocol.MethodDevControlAcquire, raw, func() error { return nil }); !errors.Is(err, control.ErrInvalid) {
+			t.Fatalf("Assistant dev.control.acquire (takeover %v) = %v, want %v", takeover, err, control.ErrInvalid)
+		}
+	}
+	if held, ok := e.sched.cfg.Control.SurfaceStatus(string(run.ID), control.Surface{Kind: control.SurfaceTerminal, ID: terminal.TerminalID, Incarnation: terminal.Incarnation}); ok {
+		t.Fatalf("the Assistant holds the terminal: %+v", held)
+	}
+	fence := terminalTestFence(t, e, run.ID, terminal, member, "member", false)
+	before, err := e.sched.cfg.PTY.(*ptyhost.Host).ObserveSession(ptyhost.RunShellSession(run.ID, terminal.TerminalID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = terminalTestCall(t, e.sched, run.ID, assistant, protocol.MethodDevTerminalInput, protocol.DevTerminalInputParams{
+		DevTerminalTarget: terminalTestTarget(terminal), DevControlFence: fence, Kind: "text", Text: "hello"})
+	if !errors.Is(err, control.ErrInvalid) {
+		t.Fatalf("Assistant dev.terminal.input under the member's lease = %v, want %v", err, control.ErrInvalid)
+	}
+	_, err = terminalTestCall(t, e.sched, run.ID, assistant, protocol.MethodDevTerminalResize, protocol.DevTerminalResizeParams{
+		DevTerminalTarget: terminalTestTarget(terminal), DevControlFence: fence, Cols: 30, Rows: 9})
+	if !errors.Is(err, control.ErrInvalid) {
+		t.Fatalf("Assistant dev.terminal.resize under the member's lease = %v, want %v", err, control.ErrInvalid)
+	}
+	after, err := e.sched.cfg.PTY.(*ptyhost.Host).ObserveSession(ptyhost.RunShellSession(run.ID, terminal.TerminalID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := execution.process.stdinString(); got != "" || after.Cols != before.Cols || after.Rows != before.Rows {
+		t.Fatalf("the Assistant reached the terminal: input %q, size %dx%d", got, after.Cols, after.Rows)
+	}
+}

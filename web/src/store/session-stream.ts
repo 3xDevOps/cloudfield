@@ -7,6 +7,7 @@ import type { ControlMetadata, TakeoverAction } from '@/routes/terminal/attach'
 import { takeoverDenied } from '@/routes/terminal/use-takeover'
 import type { RootStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
+import { noteUnreadable } from '@/store/assistant-stream'
 import { batchNotifications } from '@/store/batch'
 
 interface Owned {
@@ -117,7 +118,7 @@ export function subscribeSession(store: RootStore, runID: string, autoWrite: boo
         }
         if (frame.request_id !== undefined && !frame.ok) {
           if (!automatic) {
-            store.getState().acpControl(runID, held, frame.error)
+            store.getState().acpControl(runID, held, frame.error ?? 'Control request refused')
             return
           }
           const holder = store.getState().runs[runID]?.controller_member_id
@@ -159,7 +160,10 @@ export function subscribeSession(store: RootStore, runID: string, autoWrite: boo
       onState: (state, error) => {
         store.getState().acpStream(runID, state, error)
         // The server cancels a pending takeover when either party's stream goes away; its notice dies with this one.
-        if (state !== 'live') store.getState().acpTakeover(runID, undefined)
+        if (state !== 'live') {
+          created.autoRequest = false
+          store.getState().acpTakeover(runID, undefined)
+        }
       },
     })
   }
@@ -190,6 +194,11 @@ export function requestSessionControl(runID: string, write: boolean): boolean {
   const entry = owned.get(runID)
   if (!entry) return false
   stopAutomaticControl(entry)
+  // A deliberate claim can join the owner's in-flight request. Its answer is no longer silent.
+  if (write && entry.autoRequest) {
+    entry.autoRequest = false
+    return true
+  }
   return entry.stream.control(write)
 }
 
@@ -230,7 +239,12 @@ export async function loadWholeItem(store: RootStore, client: Api, runID: string
     return `${state.assistantGeneration}:${session?.epoch}:${session?.historyGeneration}`
   }
   const before = stamp()
-  const item = runID === assistantSessionID ? await client.assistantItem(seq) : await client.runACPItem(runID, seq)
+  const item = runID === assistantSessionID
+    ? await client.assistantItem(seq).catch((err: unknown) => {
+      if (stamp() === before) noteUnreadable(store, err)
+      throw err
+    })
+    : await client.runACPItem(runID, seq)
   // The assistant's key is reused by the next conversation, whose seq numbers start over; a reset from
   // another tab changes the epoch and history generation without touching ours.
   if (runID === assistantSessionID && stamp() !== before) return

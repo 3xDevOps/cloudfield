@@ -352,7 +352,9 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 	srv := s.toolServer(m)
 	srv.Offered = slices.Clone(spec.Methods)
 	if spec.Origin.Door == protocol.AssistantDoorWake {
-		srv.Wake, srv.Note = true, s.wakeNote(spec.Origin)
+		// A turn the Assistant started on its own gets nothing
+		// assistant-actions adds.
+		srv.Wake, srv.Actions, srv.Note = true, false, s.wakeNote(spec.Origin)
 		s.levelTools(srv, contextlevel.Ref{Member: m.id, Kind: contextlevel.KindWake, Wake: spec.Ref})
 	}
 	served := make(chan struct{})

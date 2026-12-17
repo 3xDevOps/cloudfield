@@ -82,7 +82,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## In the dashboard bundle
 
+Chat uses [Mermaid](https://github.com/mermaid-js/mermaid) for diagrams,
+[remark-math-extended](https://www.npmjs.com/package/remark-math-extended)
+for math notation and [KaTeX](https://github.com/KaTeX/KaTeX) for equations.
+All three libraries use the MIT License.
+
 The dashboard bundles these fonts under the SIL Open Font License 1.1:
+
+- KaTeX math fonts, copyright 2009–2010 Design Science, Inc. and 2014–2018
+  Khan Academy ([licence](../web/public/fonts/LICENSE-katex.txt)).
 
 - DM Sans for UI text
   ([`web/public/fonts/LICENSE-dm-sans.txt`](../web/public/fonts/LICENSE-dm-sans.txt)).

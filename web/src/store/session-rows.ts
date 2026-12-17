@@ -17,6 +17,9 @@ export function isAttachedFile(path: string): boolean {
   return /\/\.aether\/terminal-files\/[0-9a-f]{32}\/[^/]+$/.test(path)
 }
 
+/** Native ACP pictures split the Markdown stream at their character offset. */
+export type ReplyImage = { offset: number; uri?: string; error?: string }
+
 export type SessionRow =
   | {
       kind: 'user'
@@ -41,7 +44,7 @@ export type SessionRow =
       itemID?: string
     }
   | { kind: 'note'; id: string; at: string; authorID: string; authorName?: string; via?: string; body: string; question?: boolean; pending?: boolean }
-  | { kind: 'assistant'; id: string; at: string; text: string; streaming: boolean; outcome?: Extract<SessionRow, { kind: 'finished' }> }
+  | { kind: 'assistant'; id: string; at: string; text: string; pictures?: ReplyImage[]; streaming: boolean; outcome?: Extract<SessionRow, { kind: 'finished' }> }
   | {
       kind: 'steps'
       id: string
@@ -193,7 +196,7 @@ function seconds(ms: number): string {
 type Slot =
   | { kind: 'step'; step: Step }
   | { kind: 'reset'; id: string; at: string }
-  | { kind: 'message'; id: string; role: string; first: SessionItem; text: string; images: MessageImageRef[]; files: string[]; complete: boolean }
+  | { kind: 'message'; id: string; role: string; first: SessionItem; text: string; pictures?: ReplyImage[]; images: MessageImageRef[]; files: string[]; complete: boolean }
   | { kind: 'tool'; id: string }
   | { kind: 'agent'; id: string }
 
@@ -257,18 +260,26 @@ export function turnRows(turn: Turn): SessionRow[] {
         const m = item.message
         if (!m) break
         const key = `${item.kind}:${turn.turn}:${m.message_id}`
-        const open = messages.get(key)
-        if (open) {
-          open.text += m.text
-          appendImages(open.images, imageRefs(item))
-          for (const file of fileRefs(item)) if (!open.files.includes(file)) open.files.push(file)
-          open.complete ||= Boolean(m.complete)
-          break
+        let slot = messages.get(key)
+        if (!slot) {
+          slot = { kind: 'message', id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, text: '', images: [], files: [], complete: false }
+          messages.set(key, slot)
+          slots.push(slot)
+          if (slot.role === 'user') plan = null
         }
-        const slot = { kind: 'message' as const, id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, text: m.text, images: imageRefs(item), files: fileRefs(item), complete: Boolean(m.complete) }
-        messages.set(key, slot)
-        slots.push(slot)
-        if (slot.role === 'user') plan = null
+        slot.text += m.text
+        slot.complete ||= Boolean(m.complete)
+        if (slot.role === 'user') {
+          appendImages(slot.images, imageRefs(item))
+          for (const file of fileRefs(item)) if (!slot.files.includes(file)) slot.files.push(file)
+        } else if (slot.role === 'assistant' && m.attachments) {
+          for (const part of m.attachments) {
+            const resource = part.type === 'resource_link' || part.type === 'resource'
+            if (part.type !== 'image' && !(resource && part.mime_type?.startsWith('image/'))) continue
+            slot.pictures ??= []
+            slot.pictures.push({ offset: slot.text.length, uri: part.uri, error: part.text })
+          }
+        }
         break
       }
       case 'tool_call': {
@@ -376,8 +387,8 @@ export function turnRows(turn: Turn): SessionRow[] {
       else boundary({ kind: 'user', id: slot.id, at, body: slot.text, ...(slot.images.length ? { images: slot.images } : {}), ...(slot.files.length ? { files: slot.files } : {}) })
     } else if (slot.role === 'thought') {
       step({ kind: 'thought', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended })
-    } else if (slot.text.trim()) {
-      step({ kind: 'narration', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended })
+    } else if (slot.pictures || slot.text.trim()) {
+      step({ kind: 'narration', id: slot.id, at, text: slot.text, pictures: slot.pictures, streaming: !slot.complete && !ended })
     }
   }
   flushAgents()
