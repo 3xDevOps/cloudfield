@@ -391,13 +391,12 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if exists {
 		w.UntilAt, w.UntilEvent = cur.UntilAt, cur.UntilEvent
 	}
-	// An entry the member wrote, and one written at person, keep only a
-	// reason the member wrote.
-	members := exists && cur.Trust == memstore.LevelPerson
+	// A reason the member wrote stays. An entry the member wrote, and one
+	// written at person, take no reason of the Assistant's.
 	switch {
-	case (members || level == memstore.LevelPerson) && exists && cur.ReasonBy == memstore.ByPerson:
+	case exists && cur.ReasonBy == memstore.ByPerson:
 		w.Reason, w.ReasonBy = cur.Reason, cur.ReasonBy
-	case members || level == memstore.LevelPerson || p.Reason == "":
+	case exists && cur.Trust == memstore.LevelPerson || level == memstore.LevelPerson || p.Reason == "":
 		w.Reason, w.ReasonBy = "", ""
 	}
 	e, err := ms.PutMemoryEntry(ctx, c.m.id, w)
@@ -493,8 +492,9 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 		return nil, refuseLowRetire(p.Path, read)
 	}
 	r := memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason, ExpectedVersion: cur.Version, FromConversation: !t.wake}
-	// A person-trust entry keeps only a reason the member wrote.
-	if cur.Trust == memstore.LevelPerson {
+	// A reason the member wrote stays, and an entry the member wrote takes
+	// no reason of the Assistant's.
+	if cur.ReasonBy == memstore.ByPerson || cur.Trust == memstore.LevelPerson {
 		r.Reason = ""
 	}
 	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, r)

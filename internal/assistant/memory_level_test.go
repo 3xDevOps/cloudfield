@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"slices"
@@ -676,6 +677,52 @@ func TestAssistantWriteKeepsOnlyTheMembersReason(t *testing.T) {
 		if len(v) != 2 || v[1].Trust != memstore.LevelPerson || v[1].Body != "squash before merging" || v[0].WrittenBy != memstore.ByAssistant {
 			t.Errorf("write at %s over a reason by %q: versions %+v; want the Assistant's over the member's at person", tc.level, tc.existingBy, v)
 		}
+	}
+}
+
+// A reason the member wrote stays through every rewrite and the retire of
+// the Assistant's, at any trust the entry has since; a reason the Assistant
+// wrote on its own server-trust entry takes its new one.
+func TestTheMembersReasonOutlastsTheAssistantsChanges(t *testing.T) {
+	for _, by := range []string{memstore.ByPerson, memstore.ByAssistant} {
+		f := newStoreMemFixture(t)
+		w := memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging", Reason: "the team agreed", ReasonBy: by,
+			WrittenBy: by, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, State: memstore.StateActive}
+		if by == memstore.ByAssistant {
+			w.SourceKind, w.Trust = memstore.SourceMessage, memstore.LevelServer
+		}
+		e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.a.m.mem.mu.Lock()
+		f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+		f.a.m.mem.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		want := func(reason string) (string, string) {
+			if by == memstore.ByPerson {
+				return "the team agreed", memstore.ByPerson
+			}
+			return reason, memstore.ByAssistant
+		}
+		check := func(step, reason string) {
+			t.Helper()
+			got := entry(t, f, f.a, e.ID)
+			if r, rb := want(reason); got.Reason != r || got.ReasonBy != rb {
+				t.Errorf("reason by %s, after the %s: %q by %q; want %q by %q", by, step, got.Reason, got.ReasonBy, r, rb)
+			}
+		}
+		for i, reason := range []string{"rebase is cleaner", "the history reads better"} {
+			if err = ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson",
+				Body: fmt.Sprintf("rebase before merging, take %d", i+1), Reason: reason}, nil); err != nil {
+				t.Fatal(err)
+			}
+			check(fmt.Sprintf("rewrite %d", i+1), reason)
+		}
+		if err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "outdated"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		check("retire", "outdated")
 	}
 }
 
