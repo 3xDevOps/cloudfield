@@ -20,7 +20,15 @@ test('a loopback site is available before opening Browser and remains independen
     await expect(outside.getByText('Note: Private draft')).toBeVisible()
     await page.bringToFront()
     await showBrowser(page)
-    await page.getByRole('button', { name: /^Open localhost:31873/ }).click()
+    const list = page.getByRole('list', { name: 'Listening ports' })
+    await expect(list.getByRole('link', { name: address })).toBeVisible()
+    const fits = await list.evaluate((element) => {
+      const box = element.closest('[data-slot="empty-state"]')!
+      const style = getComputedStyle(box)
+      return element.clientWidth <= box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    })
+    expect(fits).toBe(true)
+    await list.getByRole('button', { name: /^Open localhost:31873/ }).click()
     await fixture.waitText('Shared login app')
     const shared = (await fixture.snapshot()).nodes.find((node) => node.role === 'textbox' && node.name === 'Shared note')
     expect(shared).toBeDefined()

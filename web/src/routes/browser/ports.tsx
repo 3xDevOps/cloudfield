@@ -104,7 +104,7 @@ function PortList({ runID, ports, available, onOpen }: {
   }
 
   return (
-    <div className="flex w-[min(370px,calc(100vw-16px))] max-w-full flex-col gap-2">
+    <div className="flex w-full flex-col gap-2">
       {!available && <p className="text-left text-ui-sm text-muted">The shared browser is unavailable. You can still open a forwarded site on this computer.</p>}
       <ul aria-label="Listening ports" className="flex min-w-0 flex-col gap-2">
         {ports.list?.map((port) => {
@@ -234,7 +234,7 @@ export function OpenAPage({ runID, ports, onOpen }: { runID: string; ports: Port
     : <>This browser runs on the server beside the session, so <span className="font-code">localhost</span> is the session’s own app, not your machine.</>
   if (ports?.list?.length) {
     return (
-      <EmptyState title="Open a page" action={<PortList key={runID} runID={runID} ports={ports} available onOpen={onOpen} />}>
+      <EmptyState title="Open a page" className="[&>div]:w-full" action={<PortList key={runID} runID={runID} ports={ports} available onOpen={onOpen} />}>
         Pick a port the session is listening on, or type an address above. {beside}
       </EmptyState>
     )
