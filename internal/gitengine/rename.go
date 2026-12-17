@@ -227,6 +227,13 @@ func (e *Engine) moveBranch(ctx context.Context, run domain.RunID, repo string, 
 	if err != nil {
 		return "", err
 	}
+	// Deleting the old ref deletes its reflog. Carry the publish record
+	// across the rename only for our own tip, never a member's push.
+	message := "cloudfield: rename session " + string(run) + " branch"
+	entry, readErr := e.git(ctx, repo, "--no-replace-objects", "reflog", "show", "-n", "1", "--format=%H %gs", oldRef, "--")
+	if readErr == nil && entry == tip+" "+publishMessage(run) {
+		message = publishMessage(run)
+	}
 	for _, name := range candidates {
 		if name == meta.Branch {
 			meta.Rename = ""
@@ -240,7 +247,7 @@ func (e *Engine) moveBranch(ctx context.Context, run domain.RunID, repo string, 
 			return "", err
 		}
 		lines := append(createRefLines("refs/heads/"+name, tip, marker), deleteRefLines(oldRef, tip)...)
-		if err = e.updateRefs(ctx, repo, "cloudfield: rename session "+string(run)+" branch", lines...); err != nil {
+		if err = e.updateRefs(ctx, repo, message, lines...); err != nil {
 			// Taken, or a directory or file of that name is in the way.
 			if taken, existsErr := e.refExists(ctx, repo, "refs/heads/"+name); existsErr == nil && (taken || e.nestingBranch(ctx, repo, name) != "") {
 				continue

@@ -1996,6 +1996,118 @@ describe('Enhanced multiplayer controls', () => {
     expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ type: 'control', write: false }))
   })
 
+  it('claims free Enhanced control on click and waits for this tab’s grant even after the controller event names me', async () => {
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    vi.mocked(api.runInject).mockClear().mockResolvedValueOnce({ message: roomMessage({ actor_id: bob.id, kind: 'steer_request', body: 'go' }) })
+    open({ controller_member_id: '' })
+    const session = acpSocket().open()
+    const box = await screen.findByRole('combobox', { name: 'Message the agent' })
+    act(() => box.focus())
+    expect(session.socket.frames()).toHaveLength(1)
+    await userEvent.click(box)
+    expect(session.socket.frames().at(-1)).toEqual({ type: 'control', write: true, request_id: 1 })
+    act(() => useStore.getState().applyRunController('run_1', bob.id))
+    await userEvent.keyboard('go{Enter}')
+    expect(session.socket.frames().slice(1)).toHaveLength(1)
+    expect(api.runInject).not.toHaveBeenCalled()
+    session.send({ type: 'control', request_id: 1, ok: true, has_control: true, control_generation: 7 })
+    await waitFor(() => expect(box).toHaveProperty('value', ''))
+    expect(api.runInject).toHaveBeenCalledTimes(1)
+    expect(api.runInject).toHaveBeenCalledWith('run_1', 'go', expect.any(String), expect.objectContaining({
+      steer: false, lease: { control_session_id: session.header().control_session_id, control_generation: 7 },
+    }))
+  })
+
+  it('does not submit edits made after Enter while waiting for a lease', async () => {
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    vi.mocked(api.runInject).mockClear()
+    open({ controller_member_id: '' })
+    const session = acpSocket().open()
+    const box = await screen.findByRole('combobox', { name: 'Message the agent' })
+    await userEvent.type(box, 'review{Enter} only')
+    session.send({ type: 'control', request_id: 1, ok: true, has_control: true, control_generation: 5 })
+    expect(await screen.findByText(/draft changed while waiting for control/)).toBeDefined()
+    expect(box).toHaveProperty('value', 'review only')
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
+  it('keeps a refused Enhanced send unsent through further edits and a later manual grant', async () => {
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    vi.mocked(api.runInject).mockClear()
+    open({ controller_member_id: '' })
+    const session = acpSocket().open()
+    const box = await screen.findByRole('combobox', { name: 'Message the agent' })
+    act(() => box.focus())
+    await userEvent.keyboard('not yet{Enter}')
+    expect(session.socket.frames().slice(1)).toEqual([{ type: 'control', write: true, request_id: 1 }])
+    session.send({ type: 'control', request_id: 1, ok: false, error: 'Control is occupied' })
+    expect(await screen.findByText(/Nothing was sent\. Your draft was kept/)).toBeDefined()
+    await userEvent.keyboard('!')
+    expect(session.socket.frames().slice(1)).toHaveLength(1)
+    const controls = screen.getByRole('group', { name: 'Multiplayer controls' })
+    await userEvent.click(within(controls).getByRole('button', { name: 'Take control' }))
+    expect(session.socket.frames().at(-1)).toMatchObject({ type: 'control', write: true, request_id: 2 })
+    session.send({ type: 'control', request_id: 2, ok: true, has_control: true, control_generation: 8 })
+    await waitFor(() => expect(useStore.getState().acpSessions.run_1?.control?.has_control).toBe(true))
+    expect(box).toHaveProperty('value', 'not yet!')
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { member: alice.id, connected: true },
+    { member: alice.id, connected: false },
+    { member: bob.id, connected: false },
+  ])('does not ask for a lease held by another tab or reserved for reconnect: %j', async ({ member, connected }) => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, member_id: member, connected } })
+    open({ member_id: bob.id, controller_member_id: member })
+    const session = acpSocket().open()
+    await userEvent.type(await screen.findByRole('combobox', { name: 'Message the agent' }), 'edit')
+    expect(session.socket.frames().slice(1)).toEqual([])
+    expect(screen.queryByText(/Sends a suggestion/) !== null).toBe(member !== alice.id)
+  })
+
+  it('requests a handoff to decide my suggestion when my other tab now controls the session', async () => {
+    const queued = roomMessage({ actor_id: alice.id, kind: 'steer_request', body: 'Check the migration', state: 'queued', deliver_after: '2099-01-01T00:00:00Z' })
+    vi.spyOn(api, 'runRoomList').mockResolvedValue({ messages: [queued] })
+    // The run event already names my other tab; the presence poll still shows the previous holder.
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, connected: false } })
+    open({ member_id: bob.id, controller_member_id: alice.id })
+    const session = acpSocket().open({ has_control: false })
+    const chat = within(await screen.findByRole('log', { name: 'Chat' }))
+    await userEvent.click(await chat.findByRole('button', { name: 'Take control to decide' }))
+    expect(session.socket.frames().slice(1)).toEqual([expect.objectContaining({ type: 'takeover', action: 'start' })])
+    expect(chat.queryByRole('button', { name: 'Approve' })).toBeNull()
+    session.send({ type: 'control', ok: true, has_control: true, control_generation: 7 })
+    expect(await chat.findByRole('button', { name: 'Approve' })).toBeDefined()
+  })
+
+  it('lets a collaborator take free control and approve their own message before the countdown ends', async () => {
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    const queued = roomMessage({ actor_id: bob.id, kind: 'steer_request', body: 'Check the migration', state: 'queued', deliver_after: '2099-01-01T00:00:00Z' })
+    vi.mocked(api.runInject).mockResolvedValueOnce({ message: queued })
+    vi.mocked(api.runRoomDecide).mockResolvedValueOnce({ message: { ...queued, state: 'sent' } })
+    open({ controller_member_id: alice.id })
+    const session = acpSocket().open()
+    await userEvent.type(await screen.findByRole('combobox', { name: 'Message the agent' }), queued.body)
+    act(() => useStore.getState().applyRunController('run_1', ''))
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(session.socket.frames().slice(1)).toEqual([])
+    const chat = within(await screen.findByRole('log', { name: 'Chat' }))
+    await userEvent.click(await chat.findByRole('button', { name: 'Take control to decide' }))
+    const request = session.socket.frames().at(-1) as { request_id: number }
+    expect(request).toMatchObject({ type: 'control', write: true })
+    expect(chat.queryByRole('button', { name: 'Approve' })).toBeNull()
+
+    session.send({ type: 'control', request_id: request.request_id, ok: true, has_control: true, control_generation: 5 })
+    expect(chat.getByText(/^Delivers in \d+s$/)).toBeDefined()
+    await userEvent.click(chat.getByRole('button', { name: 'Approve' }))
+    expect(api.runRoomDecide).toHaveBeenCalledWith({
+      message_id: queued.id, decision: 'approve', control_session_id: session.header().control_session_id, control_generation: 5,
+    })
+    expect(await chat.findByText('Sent')).toBeDefined()
+    expect(chat.queryByRole('button', { name: 'Approve' })).toBeNull()
+  })
+
   it.each([false, true])('lets a collaborator send without taking the lease (pending request: %s)', async (pending) => {
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     const queued = roomMessage({ actor_id: alice.id, kind: 'steer_request', body: 'Please review the migration', state: 'queued', deliver_after: new Date(Date.now() + 45_000).toISOString() })
@@ -2010,6 +2122,9 @@ describe('Enhanced multiplayer controls', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(box).toHaveProperty('value', ''))
     expect(useStore.getState().roomMessages.run_1).toContainEqual(queued)
+    const chat = within(screen.getByRole('log', { name: 'Chat' }))
+    expect(await chat.findByText(queued.body)).toBeDefined()
+    expect(chat.queryByRole('button', { name: /Approve|Deny|Take control to decide/ })).toBeNull()
     expect(useStore.getState().acpSessions.run_1?.control?.has_control).toBe(false)
     if (pending) expect(screen.getByRole('button', { name: 'Allow' })).toHaveProperty('disabled', true)
     expect(api.runInputAnswer).not.toHaveBeenCalled()

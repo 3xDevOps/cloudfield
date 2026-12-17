@@ -37,7 +37,7 @@ describe('discard dialog', () => {
     const dialog = within(screen.getByRole('alertdialog', { name: 'Discard this session’s kept checkout?' }))
     expect(dialog.getByRole('button', { name: 'Discard' })).toHaveProperty('disabled', true)
     expect(dialog.getByRole('button', { name: 'Cancel' })).toBe(document.activeElement)
-    expect(screen.getByRole('alertdialog').textContent).toContain('Discarding deletes the session’s kept checkout and the work below, which no branch holds. The branches and the session’s history stay, and Resume then starts a new sandbox on the branch, without this work.')
+    expect(screen.getByRole('alertdialog').textContent).toContain('Discard deletes every kept checkout for this session. Any work saved only there will be lost. Workspace branches and session history stay.')
     await act(async () => read.resolve(run({ id: 'run_1', status: 'abandoned', publish_refusals: [stash, extra] })))
     expect(dialog.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'In the checkout of cloudfield/run_1:it holds work a commit cannot carry: a stash',

@@ -775,6 +775,16 @@ unknown field "format"` or `"contains"`. A read starts no released sandbox and
 no browser and takes no control; nothing the assistant can call types, clicks,
 navigates, snapshots a page or takes a screenshot.
 
+The assistant reads only the server browser. While you share a desktop
+preview of a session ([local-gateway.md](local-gateway.md)), its browser
+reads and its read of who controls the browser fail with `the session is
+showing a desktop preview; the Assistant uses only the server browser`,
+before anything reaches your desktop; click **Server browser** to read the
+browser again. A screenshot taken in a desktop preview is left out of the
+assistant's capture lists and evidence packets, a question's picture of it
+reaches the assistant with its caption only, and `show` answers not found for
+it. You still see and open it yourself.
+
 **Pull requests** (`aether_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the
 check runs on its head, with their ids; with `files`, its changed files, 100 a
@@ -1263,6 +1273,10 @@ A one-off session reads what the need is about, and it never acts:
 - Each need still sends you its notification and is listed in
   **Needs you**. A refused action changes nothing for you: each need of
   that session stays under **Needs you** with its notification.
+
+With `assistant-actions` on as well, a one-off session acts no more than
+without it: its answers are still recorded as picks, and no action from
+its cards runs until you approve it.
 
 Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you

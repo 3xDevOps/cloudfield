@@ -71,7 +71,6 @@ type PRFeedback struct {
 
 type githubPR struct {
 	Number   int       `json:"number"`
-	URL      string    `json:"html_url"`
 	State    string    `json:"state"`
 	Title    string    `json:"title"`
 	Draft    bool      `json:"draft"`
@@ -88,10 +87,31 @@ type githubRef struct {
 	} `json:"repo"`
 }
 
+// sameRepository compares owner/name the way GitHub does: A-Z and a-z are
+// the same letter, and every other character is itself.
+func sameRepository(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
 func (pr githubPR) matches(target PRTarget) bool {
 	return pr.Number > 0 && pr.Base.Repo != nil && pr.Head.Repo != nil &&
-		strings.EqualFold(pr.Base.Repo.FullName, target.Repository) &&
-		strings.EqualFold(pr.Head.Repo.FullName, target.HeadRepository) &&
+		sameRepository(pr.Base.Repo.FullName, target.Repository) &&
+		sameRepository(pr.Head.Repo.FullName, target.HeadRepository) &&
 		pr.Base.Ref == target.BaseBranch && pr.Head.Ref == target.HeadBranch
 }
 func (pr githubPR) public(target PRTarget) *PullRequest {
@@ -105,7 +125,13 @@ func (pr githubPR) public(target PRTarget) *PullRequest {
 			mergedAt = &at
 		}
 	}
-	return &PullRequest{Number: pr.Number, URL: pr.URL, State: state, Title: pr.Title, Draft: pr.Draft, Head: pr.Head.SHA, Target: target, MergedAt: mergedAt}
+	return &PullRequest{Number: pr.Number, URL: pullRequestLink(target.Repository, pr.Number), State: state, Title: pr.Title, Draft: pr.Draft, Head: pr.Head.SHA, Target: target, MergedAt: mergedAt}
+}
+
+// pullRequestLink is the pull request's address in repository. gh is only
+// ever asked for github.com, so that is the host.
+func pullRequestLink(repository string, number int) string {
+	return "https://github.com/" + repository + "/pull/" + strconv.Itoa(number)
 }
 
 func validRepository(repo string) bool {
@@ -157,7 +183,7 @@ func (s *Service) Identity(ctx context.Context, run Execution) (string, error) {
 
 func (s *Service) lookup(ctx context.Context, run Execution, target PRTarget, state string) (*PullRequest, CommandOutput, error) {
 	query := url.Values{"state": {state}, "head": {strings.SplitN(target.HeadRepository, "/", 2)[0] + ":" + target.HeadBranch}, "base": {target.BaseBranch}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"100"}}
-	out, err := s.gh(ctx, run, false, "repos/"+target.Repository+"/pulls?"+query.Encode(), "--paginate", "--jq", `map({number,html_url,state,title,draft,merged_at,base:{ref:.base.ref,repo:{full_name:.base.repo.full_name}},head:{ref:.head.ref,sha:.head.sha,repo:{full_name:.head.repo.full_name}}})`)
+	out, err := s.gh(ctx, run, false, "repos/"+target.Repository+"/pulls?"+query.Encode(), "--paginate", "--jq", `map({number,state,title,draft,merged_at,base:{ref:.base.ref,repo:{full_name:.base.repo.full_name}},head:{ref:.head.ref,sha:.head.sha,repo:{full_name:.head.repo.full_name}}})`)
 	text, err := complete(out, err)
 	if err != nil {
 		return nil, out, err
@@ -421,7 +447,7 @@ func (s *Service) MergePR(ctx context.Context, run Execution, req PRMergeRequest
 }
 
 func (s *Service) readPR(ctx context.Context, run Execution, repository, number string) (*PullRequest, CommandOutput, error) {
-	out, err := s.gh(ctx, run, false, "repos/"+repository+"/pulls/"+number, "--jq", `{number,html_url,state,title,draft,merged,merged_at,base:{ref:.base.ref,repo:{full_name:.base.repo.full_name}},head:{ref:.head.ref,sha:.head.sha,repo:{full_name:.head.repo.full_name}}}`)
+	out, err := s.gh(ctx, run, false, "repos/"+repository+"/pulls/"+number, "--jq", `{number,state,title,draft,merged,merged_at,base:{ref:.base.ref,repo:{full_name:.base.repo.full_name}},head:{ref:.head.ref,sha:.head.sha,repo:{full_name:.head.repo.full_name}}}`)
 	text, err := complete(out, err)
 	if err != nil {
 		return nil, out, err
@@ -433,5 +459,11 @@ func (s *Service) readPR(ctx context.Context, run Execution, repository, number 
 	if pr.Base.Repo == nil || pr.Head.Repo == nil {
 		return nil, out, errors.New("runrepo: GitHub PR response has no base or head repository")
 	}
-	return pr.public(PRTarget{Repository: pr.Base.Repo.FullName, BaseBranch: pr.Base.Ref, HeadRepository: pr.Head.Repo.FullName, HeadBranch: pr.Head.Ref}), out, nil
+	if strconv.Itoa(pr.Number) != number {
+		return nil, out, fmt.Errorf("runrepo: GitHub answered with pull request #%d, not #%s", pr.Number, number)
+	}
+	if !sameRepository(pr.Base.Repo.FullName, repository) {
+		return nil, out, fmt.Errorf("runrepo: GitHub answered with a pull request in %s, not %s", pr.Base.Repo.FullName, repository)
+	}
+	return pr.public(PRTarget{Repository: repository, BaseBranch: pr.Base.Ref, HeadRepository: pr.Head.Repo.FullName, HeadBranch: pr.Head.Ref}), out, nil
 }

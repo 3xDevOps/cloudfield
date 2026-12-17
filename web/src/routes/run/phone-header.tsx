@@ -64,7 +64,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   /** Kept to the Changes tab, where it cannot crowd the tabs. */
   pullRequest: React.ReactNode
 }) {
-  const shown = useRunPresentation(run)
+  const shown = useRunPresentation(run, 'header')
   const assistant = useAssistantAvailable()
   // Chat shows an open request's own card, whose answer is the screen's one filled button.
   const autoAllow = useAutoAllowSupported()

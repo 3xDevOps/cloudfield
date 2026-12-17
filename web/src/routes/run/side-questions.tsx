@@ -19,6 +19,7 @@ import type { SessionCommand } from '@/lib/session-types'
 import { clipLabel } from '@/lib/status'
 import type { SideQuestion } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { RunFileLinks } from '@/routes/files/path-link'
 import { useRunAgent } from '@/routes/run/agent-context'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
@@ -204,6 +205,7 @@ export function SideQuestionsPanel({ runID, inline, mobile, fallback }: {
       if (target && document.activeElement === target) return
     }
   }
+  const run = useStore((s) => s.runs[runID])
   const asked = useStore((s) => s.sideQuestionsPanel?.asked ?? false)
   // Only an open the viewer asked for slides in; one shown again by a session switch appears at once.
   const [slides] = useState(asked)
@@ -234,7 +236,7 @@ export function SideQuestionsPanel({ runID, inline, mobile, fallback }: {
           <X />
         </Button>
       </div>
-      <SideQuestionList runID={runID} />
+      {run ? <RunFileLinks run={run}><SideQuestionList runID={runID} /></RunFileLinks> : <SideQuestionList runID={runID} />}
     </>
   )
   if (inline) {

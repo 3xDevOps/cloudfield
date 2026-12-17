@@ -1029,8 +1029,9 @@ test('a message the server could not deliver keeps the comments and says why', a
   expect(screen.getByRole('article', { name: 'Comment on cmd/main.go:11' })).toBeTruthy()
 })
 
-test('without the lease the message waits for the controller, and the bar says so before and after', async () => {
+test('when a teammate controls the session the bar explains the wait before and after sending', async () => {
   seed(ready)
+  useStore.setState({ runs: { [active.id]: toRecord({ ...active, controller_member_id: bob.id }) } })
   renderDiff({ localControl: false, roomControl: undefined, controlUnavailable: true })
   comment('cmd/main.go', '+new line', 'use the helper')
   const bar = within(screen.getByRole('group', { name: 'Review' }))
@@ -1046,7 +1047,7 @@ test('without the lease the message waits for the controller, and the bar says s
   expect(screen.getByRole('status').textContent).toContain('The controller declined your 1 comment. The text is in the chat.')
 })
 
-test('while you control the run from another tab, the bar promises no 45 s wait unless that tab is reconnecting', () => {
+test('the bar shows no 45 s wait when my other tab controls the run, even during reconnect', () => {
   seed(ready)
   onTestFinished(() => {
     useStore.setState({ info: null })
@@ -1059,7 +1060,8 @@ test('while you control the run from another tab, the bar promises no 45 s wait 
   expect(bar.getByRole('button', { name: 'Send to agent' })).toHaveProperty('disabled', false)
 
   act(() => useStore.setState({ roomStatus: { [active.id]: { workspace_id: workspace.id, run_id: active.id, protected: false, controller: { member_id: alice.id, connected: false, acquired_at: '2026-08-14T10:00:00Z' }, watchers: [], queued_steers: 0 } } }))
-  expect(bar.getByText('Delivers in 45 s unless the controller decides sooner.')).toBeTruthy()
+  expect(bar.queryByText('Delivers in 45 s unless the controller decides sooner.')).toBeNull()
+  expect(bar.getByRole('button', { name: 'Send to agent' })).toHaveProperty('disabled', false)
 })
 
 test('a run that cannot take a message disables send and says why', () => {
