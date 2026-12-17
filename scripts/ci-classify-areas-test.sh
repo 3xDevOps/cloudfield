@@ -165,6 +165,7 @@ internal/profile: reached only through the scheduler
 internal/ptyhost: reached only through the scheduler
 internal/push: reached only through the scheduler
 internal/quota: reached only through the scheduler
+internal/secretscreen: the scheduler screens side question text on the server, the same for Docker and VMs
 internal/secretstore: reached only through the scheduler
 internal/shellquote: reached only through the scheduler
 internal/signing: reached only through the scheduler

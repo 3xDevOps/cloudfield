@@ -236,7 +236,10 @@ export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
 }
 
 /** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
-export const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
+export const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.kept)
+
+// An unpublished branch can also keep the checkout, but it isn't a checkout-kept attention item.
+const checkoutAttention = (run: RunRecord) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
 
 // A request can open in a running turn, which moves no status.
 const requestOpened = (run: RunRecord) => run.needs_you_since
@@ -410,10 +413,10 @@ export const needsYouConditions: NeedsYouCondition[] = [
     target: 'run',
     background: true,
     always: true,
-    holds: (run) => isTerminal(run.status) && !run.archived_at && keptCheckout(run) !== undefined,
+    holds: (run) => isTerminal(run.status) && !run.archived_at && checkoutAttention(run) !== undefined,
     resolvers: (run) => [run.member_id],
     reason: (run) => {
-      const kept = keptCheckout(run)!
+      const kept = checkoutAttention(run)!
       return `Checkout kept for branch ${kept.branch}${kept.error ? `: ${kept.error}` : ''}`
     },
     since: (run) => run.stateChangedAt,

@@ -25,7 +25,7 @@ import type { AgentInfo } from '@/lib/types'
 import { useClock } from '@/lib/clock'
 import { useElementSize, useReducedMotion } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
-import { keptCheckout, needsYou, terminalAction } from '@/lib/needs-you'
+import { needsYou, terminalAction } from '@/lib/needs-you'
 import { headerStateName, runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
@@ -147,8 +147,7 @@ export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentT
   const resume = useResumeAction(run, shown.includes('session') || docked || (!run.acp && shown.includes('terminal')))
   const typed = useDraftTyped(run.id) && (shown.includes('session') || docked)
   const plain = Boolean(needed) || typed
-  const inHeader = keptCheckout(run) ? null : resume.action
-  return { primary: needed ?? (plain ? null : inHeader), beside: plain ? inHeader : null, resume: resume.action, plain }
+  return { primary: needed ?? (plain ? null : resume.action), beside: plain ? resume.action : null }
 }
 
 /** A phone's header line cuts what a wait last read short, so it gets a line of its own. */
@@ -492,11 +491,10 @@ export function RunHeader({
   const compact = row.width > 0 && row.width < 800
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
   const accountOwner = useRunAccountOwner(run)
-  const { primary, beside, resume, plain } = useHeaderActions(run, shown, agent, nav)
-  const kept = keptCheckout(run)
+  const { primary, beside } = useHeaderActions(run, shown, agent, nav)
   const focused = useContext(FrameFocusContext)
   const unpublished = (
-    <UnpublishedBranches run={run} resume={resume} controls={controls} primary={Boolean(kept && !plain && focused)} className="border-b border-seam px-4 py-2" />
+    <UnpublishedBranches run={run} controls={controls} className="border-b border-seam px-4 py-1" />
   )
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
@@ -506,7 +504,7 @@ export function RunHeader({
   const shared = useSharedPresence(run, agent)
   const { asker } = useTakeoverParty(agent)
   const said = usePresenceSummary(run, agent).summary
-  useHeaderPrimary(focused && Boolean(primary || (kept && !plain && resume)))
+  useHeaderPrimary(focused && Boolean(primary))
   const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
   const { checkout, base } = pullRequest.repos[0]!

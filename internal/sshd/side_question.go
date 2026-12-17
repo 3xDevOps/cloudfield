@@ -66,11 +66,15 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 		return nil, rpcError(err)
 	}
 	profile, shipped := harness.Lookup(run.Harness)
-	if run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI || !shipped || run.Harness == "custom" || s.cfg.Runs.AgentOverridden(run.Harness) {
+	if run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: cmp.Or(profile.Label(), run.Harness) + " cannot answer side questions"}
 	}
-	if p.UseAssistant != (len(profile.SideQuestionArgs) == 0) {
+	native := shipped && len(profile.SideQuestionArgs) > 0 && !s.cfg.Runs.AgentOverridden(run.Harness)
+	if p.UseAssistant == native {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "The side question needs a different answering agent. Reload the session and try again."}
+	}
+	if p.IncludeActivity && (!p.UseAssistant || run.Mode != domain.LaunchACP) {
+		return nil, invalidParams("include_activity requires an Enhanced question to your Assistant")
 	}
 	if p.UseAssistant {
 		if perr = s.requireIn(ctx, member, permissions.Launch, "", protocol.MethodRunSideAsk); perr != nil {
@@ -98,7 +102,7 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	if created {
 		s.publishSideQuestion(ctx, q)
 		if s.beginHandler() {
-			go s.answerSideQuestion(sides, q, run, p.UseAssistant)
+			go s.answerSideQuestion(sides, q, run, p)
 		}
 	}
 	out := sideQuestionWire(q)
@@ -111,7 +115,7 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 // answerSideQuestion asks the agent q and stores its answer, or the error
 // it failed with. One a shutdown cuts off stays pending: the next start
 // fails it.
-func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.SideQuestion, run *domain.Run, useAssistant bool) {
+func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.SideQuestion, run *domain.Run, p protocol.RunSideAskParams) {
 	defer s.wg.Done()
 	ctx := s.authCtx()
 	answered, err := sides.SideQuestions(ctx, q.RunID, store.SideQuestionAnswered, sideQuestionHistory)
@@ -128,8 +132,9 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 			}
 		}
 		req := scheduler.SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: q.Conversation, Question: q.Question, History: history}
-		if useAssistant {
+		if p.UseAssistant {
 			req.Reads = s.cfg.Carry.Reads(carry.Viewer{Member: q.AskerMemberID})
+			req.IncludeActivity = p.IncludeActivity
 			req.Assistant = func(ctx context.Context, prompt []byte) (string, error) {
 				if checkErr := checkSteer(ctx, s.cfg.Store, q.AskerMemberID, q.RunID); checkErr != nil {
 					return "", checkErr
