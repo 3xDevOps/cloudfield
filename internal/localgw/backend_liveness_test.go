@@ -363,29 +363,37 @@ func TestSSHBackendSlowCallFailsAlone(t *testing.T) {
 }
 
 // agent.login.result waits while a sign-in's terminal opens, its container
-// starts and the member signs in, so it is answered past callTimeout.
-func TestSSHBackendWaitsOutALoginSignIn(t *testing.T) {
-	if bound, want := callBound(protocol.MethodAgentLoginResult), protocol.AgentLoginSignInOpenWithin+protocol.AgentLoginSignInProvision+protocol.AgentLoginSignInTimeout; bound <= want {
-		t.Fatalf("agent.login.result bound = %v, want more than the sign-in's %v", bound, want)
-	}
-	oldTimeout := callTimeout
-	callTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { callTimeout = oldTimeout })
-	home := testhome.Isolate(t)
-	server := listen(t)
-	serveControl(t, server, func(method string) json.RawMessage {
-		if method == protocol.MethodAgentLoginResult {
-			time.Sleep(3 * callTimeout)
-		}
-		return json.RawMessage(`{}`)
-	})
-	b := NewSSHBackend(cli.Config{Addr: server.Addr().String(), KnownHosts: filepath.Join(home, "known_hosts")})
-	t.Cleanup(func() { _ = b.Close() })
+// starts and the member signs in, and assistant.reset waits for the
+// Assistant's turn to save to memory, so each is answered past callTimeout.
+func TestSSHBackendWaitsOutALongCall(t *testing.T) {
+	for method, want := range map[string]time.Duration{
+		protocol.MethodAgentLoginResult: protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout,
+		protocol.MethodAssistantReset:   protocol.AssistantMemoryFlushTimeout,
+	} {
+		t.Run(method, func(t *testing.T) {
+			oldTimeout := callTimeout
+			callTimeout = 200 * time.Millisecond
+			t.Cleanup(func() { callTimeout = oldTimeout })
+			if bound := callBound(method); bound <= want {
+				t.Fatalf("%s bound = %v, want more than %v", method, bound, want)
+			}
+			home := testhome.Isolate(t)
+			server := listen(t)
+			serveControl(t, server, func(m string) json.RawMessage {
+				if m == method {
+					time.Sleep(3 * callTimeout)
+				}
+				return json.RawMessage(`{}`)
+			})
+			b := NewSSHBackend(cli.Config{Addr: server.Addr().String(), KnownHosts: filepath.Join(home, "known_hosts")})
+			t.Cleanup(func() { _ = b.Close() })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, perr := b.Call(ctx, protocol.MethodAgentLoginResult, nil); perr != nil {
-		t.Fatalf("agent.login.result answered after %v = %v, want its answer", 3*callTimeout, perr)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if _, perr := b.Call(ctx, method, nil); perr != nil {
+				t.Fatalf("%s answered after %v = %v, want its answer", method, 3*callTimeout, perr)
+			}
+		})
 	}
 }
 

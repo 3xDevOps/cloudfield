@@ -18,21 +18,22 @@ func TestSideQuestionLifecycle(t *testing.T) {
 	ws := mustCreateWorkspace(t, db)
 	m := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
-	ask := func(key, question string) (*SideQuestion, bool, error) {
-		q := &SideQuestion{RunID: run.ID, AskerMemberID: m.ID, Question: question, IdempotencyKey: key}
+	asked := time.Now().UTC()
+	ask := func(key, question string, at time.Time) (*SideQuestion, bool, error) {
+		q := &SideQuestion{RunID: run.ID, AskerMemberID: m.ID, Question: question, IdempotencyKey: key, CreatedAt: at}
 		created, err := db.CreateSideQuestion(ctx, q)
 		return q, created, err
 	}
 
-	first, created, err := ask("k1", "What is left?")
+	first, created, err := ask("k1", "What is left?", asked)
 	if err != nil || !created || first.State != SideQuestionPending || first.WorkspaceID != ws.ID {
 		t.Fatalf("first ask = %+v, %v, %v", first, created, err)
 	}
-	again, created, err := ask("k1", "What is left?")
+	again, created, err := ask("k1", "What is left?", asked)
 	if err != nil || created || again.ID != first.ID {
 		t.Fatalf("retry = %+v, %v, %v; want the stored question", again, created, err)
 	}
-	if _, _, err = ask("k2", "And then?"); !errors.Is(err, ErrSideQuestionBusy) {
+	if _, _, err = ask("k2", "And then?", asked.Add(time.Second)); !errors.Is(err, ErrSideQuestionBusy) {
 		t.Fatalf("a second question while one is pending = %v, want ErrSideQuestionBusy", err)
 	}
 	answered, err := db.FinishSideQuestion(ctx, first.ID, "The tests.", "")
@@ -43,7 +44,7 @@ func TestSideQuestionLifecycle(t *testing.T) {
 		t.Fatalf("finishing an answered question = %v, want ErrNotFound", err)
 	}
 
-	second, _, err := ask("k2", "And then?")
+	second, _, err := ask("k2", "And then?", asked.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
