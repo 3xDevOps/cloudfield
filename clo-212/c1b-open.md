@@ -303,3 +303,5 @@ The card and its push ("<card summary>. <sentence>") name the reason.
 70. `[!]` A push for a question the Assistant may answer is held for 5 minutes, 15 at most.
 200. (awaiting a ruling) Guide, coordination, message fields: "A relayed watch notice or a session wait's wake adds `source_run_id`, the session it is about, while that session exists."
 201. (awaiting a ruling) Guide, coordination, after the history sentence: "Deleting the session a notice is about deletes the notice only where that session ran as a carried session."
+202. (awaiting a ruling) Guide, security, carried sessions: "...your Assistant is on and it may answer questions in that workspace under the workspace's cap, also when..."
+203. (awaiting a ruling) Guide, security, carried sessions: "A session already carried stays carried when a workspace admin caps Assistants there, as under a Pause, and each of its questions waits on a card."
