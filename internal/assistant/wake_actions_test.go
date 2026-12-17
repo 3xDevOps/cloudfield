@@ -123,6 +123,10 @@ type oneOffWorld struct {
 	server *actionServer
 	need   *sharedNeed
 	socket string
+	// cards names each card id in the order the one-off's calls left them.
+	cards map[string]string
+	// end stops the one-off and waits for it to end.
+	end func()
 }
 
 // newOneOffWorld runs a one-off of wake wkb-1, prepared for q-1 of run-1,
@@ -132,7 +136,7 @@ type oneOffWorld struct {
 func newOneOffWorld(t *testing.T, actions bool) *oneOffWorld {
 	t.Helper()
 	w := newIdleWorld(t)
-	o := &oneOffWorld{queueWorld: w, log: &pickLog{}, server: &actionServer{}, need: &sharedNeed{}}
+	o := &oneOffWorld{queueWorld: w, log: &pickLog{}, server: &actionServer{}, need: &sharedNeed{}, cards: map[string]string{}}
 	if _, err := w.db.AddAssistantRule(t.Context(), w.member, store.AssistantRuleKey{Method: protocol.MethodRunKill, WorkspaceID: "ws-1"}, "w", "s"); err != nil {
 		t.Fatal(err)
 	}
@@ -152,17 +156,19 @@ func newOneOffWorld(t *testing.T, actions bool) *oneOffWorld {
 	done := w.runAsync(ctx, OneOffSpec{Kind: OneOffWake, Ref: "wkb-1", Origin: WakeOrigin("wkb-1"), Prompt: acpmock.PromptWait,
 		Instructions: Instructions, Methods: wake.Methods, Deadline: time.Minute})
 	w.untilOneOff()
-	t.Cleanup(func() {
+	o.end = sync.OnceFunc(func() {
 		cancel()
 		w.outcome(done)
 	})
+	t.Cleanup(o.end)
 	o.socket = filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), scheduler.AssistantOneOffSocket)
 	return o
 }
 
 // call makes method's call on the one-off's socket under facts f and
-// returns what it left, with card and member ids replaced by names: the
-// reply, and the picks and counted calls it recorded.
+// returns what it left, with card ids replaced by their names and the
+// member's id by MEMBER: the reply's message, and its code and data, the
+// picks and counted calls it recorded and each card it left or names.
 func (o *oneOffWorld) call(t *testing.T, f needFacts, method string, params any) (reply string, records string) {
 	t.Helper()
 	o.need.set(f)
@@ -174,20 +180,60 @@ func (o *oneOffWorld) call(t *testing.T, f needFacts, method string, params any)
 	if !errors.As(err, &pe) {
 		t.Fatalf("%s = %v, want a refusal, a park or a record", method, err)
 	}
+	type card struct {
+		Method  string
+		Params  json.RawMessage
+		Summary string
+		Daily   *protocol.DailyCard
+	}
+	var cards []card
+	for _, c := range pendingNow(t, o.svc, o.svc.member(o.member)) {
+		_, seen := o.cards[c.ID]
+		if !seen {
+			o.cards[c.ID] = fmt.Sprintf("CARD-%d", len(o.cards)+1)
+		}
+		if !seen || strings.Contains(pe.Message, c.ID) {
+			cards = append(cards, card{c.Method, c.Params, c.Summary, c.Daily})
+		}
+	}
 	o.log.mu.Lock()
 	b, jerr := json.Marshal(struct {
+		Code  int
+		Data  json.RawMessage
 		Calls any
 		Tries any
-	}{o.log.calls[calls:], o.log.tries[tries:]})
+		Cards []card
+	}{pe.Code, pe.Data, o.log.calls[calls:], o.log.tries[tries:], cards})
 	o.log.mu.Unlock()
 	if jerr != nil {
 		t.Fatal(jerr)
 	}
 	reply, records = pe.Message, string(b)
-	for _, c := range pendingNow(t, o.svc, o.svc.member(o.member)) {
-		reply, records = strings.ReplaceAll(reply, c.ID, "CARD"), strings.ReplaceAll(records, c.ID, "CARD")
+	for id, name := range o.cards {
+		reply, records = strings.ReplaceAll(reply, id, name), strings.ReplaceAll(records, id, name)
 	}
 	return reply, strings.ReplaceAll(records, string(o.member), "MEMBER")
+}
+
+// settled is card id once it left pending, approved and running.
+func (o *oneOffWorld) settled(t *testing.T, id string) store.AssistantCard {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		row, err := o.db.AssistantCard(t.Context(), o.member, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch row.State {
+		case protocol.AssistantCardPending, protocol.AssistantCardApproved, protocol.AssistantCardRunning:
+		default:
+			return *row
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("card %s is still %s", id, row.State)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // A one-off's call gets the same reply and leaves the same records with
@@ -212,7 +258,7 @@ func TestAOneOffsCallIsTheSameWithActionsOn(t *testing.T) {
 	}
 	v1, v2 := needFacts{version: 1, grants: true}, needFacts{version: 2, grants: true}
 	recorded := fmt.Sprintf(recordedText, "question q-1")
-	parked := fmt.Sprintf(parkedText, "CARD")
+	parked := func(n int) string { return fmt.Sprintf(parkedText, fmt.Sprintf("CARD-%d", n)) }
 	for _, tc := range []struct {
 		name   string
 		facts  needFacts
@@ -235,9 +281,9 @@ func TestAOneOffsCallIsTheSameWithActionsOn(t *testing.T) {
 		{"launch", v1, protocol.MethodRunLaunch, launch(nil), ""},
 		{"launch with permission_prompts", v1, protocol.MethodRunLaunch, launch(map[string]any{"permission_prompts": "allow", "run_id": "run-1"}), ""},
 		{"launch on a branch", v1, protocol.MethodRunLaunch, launch(map[string]any{"branch": "topic", "run_id": "run-1"}), ""},
-		{"stop covered by a rule", v1, protocol.MethodRunKill, map[string]any{"run_id": "run-1"}, parked},
-		{"message covered by a grant", v1, protocol.MethodRunInject, map[string]any{"run_id": "run-1", "message": "rebase on main"}, parked},
-		{"steer covered by auto-approval", v1, protocol.MethodRunModeSwitch, map[string]any{"run_id": "run-1", "mode": "plan"}, parked},
+		{"stop covered by a rule", v1, protocol.MethodRunKill, map[string]any{"run_id": "run-1"}, parked(1)},
+		{"message covered by a grant", v1, protocol.MethodRunInject, map[string]any{"run_id": "run-1", "message": "rebase on main"}, parked(2)},
+		{"steer covered by auto-approval", v1, protocol.MethodRunModeSwitch, map[string]any{"run_id": "run-1", "mode": "plan"}, parked(3)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			replyOff, recordsOff := off.call(t, tc.facts, tc.method, tc.params)
@@ -248,7 +294,7 @@ func TestAOneOffsCallIsTheSameWithActionsOn(t *testing.T) {
 			switch {
 			case tc.want != "" && replyOn != tc.want:
 				t.Fatalf("reply = %q, want %q", replyOn, tc.want)
-			case tc.want == "" && (replyOn == recorded || replyOn == parked):
+			case tc.want == "" && (replyOn == recorded || strings.HasPrefix(replyOn, strings.SplitN(parkedText, "%", 2)[0])):
 				t.Fatalf("reply = %q, want a refusal", replyOn)
 			}
 			if tc.want == recorded {
@@ -265,6 +311,44 @@ func TestAOneOffsCallIsTheSameWithActionsOn(t *testing.T) {
 			}
 			if on.server.ran(tc.method) || off.server.ran(tc.method) {
 				t.Fatalf("%s reached the session", tc.method)
+			}
+		})
+	}
+}
+
+// A launch a one-off parked, once the person approves its card, ends the
+// same with assistant-actions on as with it off.
+func TestAOneOffsParkedLaunchRunsTheSameWithActionsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string
+		value any
+	}{
+		{"in two workspaces", "extra_workspace_ids", []string{"ws-2"}},
+		{"linked to a Linear issue", "linear_issue_url", "https://linear.app/acme/issue/ENG-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			approved := func(actions bool) string {
+				o := newOneOffWorld(t, actions)
+				reply, _ := o.call(t, needFacts{version: 1, grants: true}, protocol.MethodRunLaunch, map[string]any{"workspace_id": "ws-1", "harness": "claude",
+					"task": "fix", "no_fallback": true, "run_id": "run-1", tc.field: tc.value})
+				if reply != fmt.Sprintf(parkedText, "CARD-1") {
+					t.Fatalf("launch = %q, want it parked", reply)
+				}
+				card := pendingNow(t, o.svc, o.svc.member(o.member))[0]
+				o.end()
+				if err := o.svc.Confirm(t.Context(), o.member, card.ID, true); err != nil {
+					t.Fatal(err)
+				}
+				row := o.settled(t, card.ID)
+				return fmt.Sprintf("%s %q, launched: %t", row.State, row.Error, o.server.ran(protocol.MethodRunLaunch))
+			}
+			off, on := approved(false), approved(true)
+			if on != off {
+				t.Fatalf("with assistant-actions on = %s\nwith it off = %s", on, off)
+			}
+			if want := protocol.AssistantCardSucceeded + ` "", launched: true`; off != want {
+				t.Fatalf("approved card = %s, want %s", off, want)
 			}
 		})
 	}
