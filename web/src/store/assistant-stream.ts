@@ -9,14 +9,22 @@ import { batchNotifications } from '@/store/batch'
 
 const historyPage = 1000
 
-/** The one status read, made before a stream connects; the stream's status frames keep it current. */
+const statusReads = new WeakMap<RootStore, number>()
+
+/**
+ * The one status read, made before a stream connects; the stream's status frames keep it current. Only the latest read
+ * of a store applies, so an older reply arriving last does not overwrite a newer one.
+ */
 export async function refreshAssistant(store: RootStore, client: Api): Promise<void> {
   const identity = store.getState().identityKey
+  const read = (statusReads.get(store) ?? 0) + 1
+  statusReads.set(store, read)
+  const latest = () => statusReads.get(store) === read && store.getState().identityKey === identity
   try {
     const status = await client.assistantStatus()
-    if (store.getState().identityKey === identity) store.getState().setAssistantStatus(status)
+    if (latest()) store.getState().setAssistantStatus(status)
   } catch (err) {
-    if (store.getState().identityKey === identity) store.getState().setAssistantStatusError(message(err))
+    if (latest()) store.getState().setAssistantStatusError(message(err))
   }
 }
 

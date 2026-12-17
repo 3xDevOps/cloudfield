@@ -189,8 +189,9 @@ function UnreadableConversation({ sentence }: { sentence: string }) {
     // Only a conversation the server still cannot read is reset: another tab may have started a readable one.
     api.assistantReset(true).then(({ kept: _kept, ...status }) => {
       if (!current()) return
-      useStore.getState().setAssistantStatus(status)
+      // Restarting clears the cards, so the returned status, whose cards still wait, goes in after.
       useStore.getState().restartAssistantConversation()
+      useStore.getState().setAssistantStatus(status)
     }, (err: unknown) => {
       if (!current()) return
       setError(message(err))

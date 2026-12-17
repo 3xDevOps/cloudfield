@@ -322,10 +322,10 @@ describe('the hold in settings', () => {
       assistantStatus: vi.fn(async () => assistantOn),
     })
     act(() => useStore.getState().setAssistantStatus({ ...assistantOn, resume: held }))
-    const block = await screen.findByText(/^Held since .*: your approval rules, grants and auto-approval ask on a card until you resume them\.$/)
+    const block = await screen.findByText((_, element) => element?.tagName === 'P' && /^Held since .*: your approval rules, grants and auto-approval ask on a card until you resume them\.$/.test(element.textContent ?? ''))
     expect(block.querySelector('time')?.getAttribute('dateTime')).toBe(held.held_since)
     expect(screen.getByText('Always approve launches of claude in api')).toBeDefined()
-    expect(screen.getByText('Still stopped: paused until you run cloudfield grant resume')).toBeDefined()
+    expect(screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === 'Still stopped: paused until you run cloudfield grant resume')).toBeDefined()
     expect(screen.queryByText(/cfd/)).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Resume these' }))
