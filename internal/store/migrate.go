@@ -4553,6 +4553,12 @@ CREATE TABLE assistant_context_options (
 	wake    INTEGER NOT NULL CHECK (wake IN (0, 1))
 );
 `,
+	// v189: what kind of input first brought an Assistant context to its
+	// level (store/context_level.go): '' a read, 'error' a call's error
+	// reply.
+	`
+ALTER TABLE assistant_contexts ADD COLUMN level_cause TEXT NOT NULL DEFAULT '' CHECK (level_cause IN ('', 'error'));
+`,
 	// v189: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the

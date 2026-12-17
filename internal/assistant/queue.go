@@ -412,7 +412,7 @@ func (s *Service) sessionEnded(m *member, live *session) {
 func (s *Service) turnReply(id domain.MemberID) (messageID, reply string, err error) {
 	var items []acphost.Item
 	for before := int64(math.MaxInt64); len(items) < replyScan; {
-		page, err := s.History(id, before, protocol.ACPHistoryMaxLimit)
+		page, err := s.history(s.member(id), before, protocol.ACPHistoryMaxLimit)
 		if err != nil {
 			return "", "", fmt.Errorf("read the transcript: %w", err)
 		}

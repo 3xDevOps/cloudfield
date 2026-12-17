@@ -79,7 +79,7 @@ func TestEnhancedHeldRoomMessageWhoseAgentDisconnectsDuringTheWriteIsUncertain(t
 	var m *store.RoomMessage
 	waitFor(t, "the held message to settle", func() bool {
 		m, err = e.db.GetRoomMessage(t.Context(), result.Message.ID)
-		return err == nil && (m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued)
+		return err == nil && m.State != store.RoomMessageSent
 	})
 	if m.State != store.RoomMessageUncertain || m.Failure == nil || m.Failure.Code != "agent_disconnected" {
 		t.Fatalf("held message the agent received (%q on the wire) before disconnecting is stored %q, failure %+v; its delivered callback got %v (ClassifyReceipt %q); want it uncertain, agent_disconnected",

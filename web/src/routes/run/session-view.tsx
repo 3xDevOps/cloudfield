@@ -36,6 +36,7 @@ import type { RunShells } from '@/routes/run/shells'
 import { useLiveLaunches } from '@/routes/run/subagent-cards'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { agentMailVia } from '@/store/collaboration'
 import { messageScopeKey, useMessageList } from '@/store/messages'
 import type { RunRecord } from '@/store/runs'
 import { liveActivity, rowsOfTurn, type SessionRow, type Turn } from '@/store/session-rows'
@@ -106,7 +107,8 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
     if (row.kind !== 'user') return row
     const imageMessageID = row.images?.[0]?.messageID
     const sameImageMessage = imageMessageID !== undefined && row.images!.every((image) => image.messageID === imageMessageID)
-    const sameText = (m: RoomMessage) => !used.has(m.id) && (m.attachments ?? []).join('\n') === (row.files ?? []).join('\n') && m.body.trim() === row.body.trim() &&
+    // A cancelled message never reached the agent, so no prompt of its is this row.
+    const sameText = (m: RoomMessage) => !used.has(m.id) && m.state !== 'cancelled' && (m.attachments ?? []).join('\n') === (row.files ?? []).join('\n') && m.body.trim() === row.body.trim() &&
       Date.parse(m.created_at) <= Date.parse(row.at) + sameMessageWindow
     // The oldest copy of a repeated prompt may belong to a row that is not loaded,
     // so a delivered copy sent within the loaded items, before this row, comes first.
@@ -123,8 +125,11 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
     if (!steer) return messageID ? { ...row, id: messageID, itemID: row.id } : row
     return { ...row, id: steer.id, itemID: row.id, body: steer.body, images: roomImages(steer) ?? row.images, files: roomFiles(steer) ?? row.files, authorID: steer.actor_id, via: steer.via, ...deliveryOf(steer) }
   }).filter((row): row is SessionRow => row !== null)
+  // A message its author took back leaves; one the server cancelled stays, with why.
+  const cancelledWithWhy = (m: RoomMessage) => m.state === 'cancelled' && !!m.failure && m.via !== agentMailVia
   const waiting = steers
-    .filter((m) => !used.has(m.id) && m.state !== 'cancelled' && (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m)))
+    .filter((m) => !used.has(m.id) && (m.state !== 'cancelled' || cancelledWithWhy(m)) &&
+      (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m) || cancelledWithWhy(m)))
     .map((m): SessionRow => ({ kind: 'user', id: m.id, at: m.created_at, body: m.body, images: roomImages(m), files: roomFiles(m), authorID: m.actor_id, via: m.via, ...deliveryOf(m) }))
   return byTime(matched, waiting)
 }

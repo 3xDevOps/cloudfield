@@ -294,36 +294,52 @@ func (e *supervised) shellLocked() bool {
 // and cannot change, so its record answers. The caller must not hold
 // entry.lifecycleMu.
 func (s *Scheduler) takesTyped(ctx context.Context, entry *supervised) (bool, error) {
+	if standard, err := s.settleTyped(ctx, entry); err != nil || !standard {
+		return !standard, err
+	}
+	runs, agrees, err := s.readTyped(ctx, entry)
+	if err != nil || agrees {
+		return runs, err
+	}
+	return s.syncTerminalNow(ctx, entry)
+}
+
+// settleTyped reports whether entry is a Standard session and, for one,
+// waits until the agent's command has run for the settle time since the
+// server last started it.
+func (s *Scheduler) settleTyped(ctx context.Context, entry *supervised) (bool, error) {
 	s.mu.Lock()
 	standard := entry.launchMode == domain.LaunchTUI
 	wait := time.Until(entry.agentStartedAt.Add(s.cfg.agentSettle))
 	s.mu.Unlock()
-	if !standard {
+	if !standard || wait <= 0 {
+		return standard, nil
+	}
+	select {
+	case <-ctx.Done():
+		return true, fmt.Errorf("wait for the agent to start: %w", ctx.Err())
+	case <-time.After(wait):
 		return true, nil
 	}
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-			return false, fmt.Errorf("wait for the agent to start: %w", ctx.Err())
-		case <-time.After(wait):
-		}
-	}
+}
+
+// readTyped reads whether the agent's command runs in entry's terminal, and
+// whether the record agrees. It takes no lock but s.mu, briefly.
+func (s *Scheduler) readTyped(ctx context.Context, entry *supervised) (runs, agrees bool, err error) {
 	s.mu.Lock()
 	cid, paused, shell := entry.containerID, entry.paused, entry.conversationErr != ""
 	s.mu.Unlock()
 	if paused {
-		return !shell, nil
+		return !shell, true, nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
 	state, err := s.supervisorState(readCtx, cid)
 	cancel()
 	if err != nil {
-		return false, fmt.Errorf("read what the agent's terminal runs: %w", err)
+		return false, false, fmt.Errorf("read what the agent's terminal runs: %w", err)
 	}
-	if runs := agentRuns(state); runs != shell {
-		return runs, nil
-	}
-	return s.syncTerminalNow(ctx, entry)
+	runs = agentRuns(state)
+	return runs, runs != shell, nil
 }
 
 // ControlHeldError refuses a start of a Standard session's agent while

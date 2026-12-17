@@ -278,6 +278,8 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const sender = yours ? 'Your' : own && !row.via && !row.door ? undefined : `${authorID ? name(authorID) : 'User'}${row.door ? ` via ${row.door}` : ''}`
   const author = sender && <SenderLine name={sender} via={row.via} own={yours} />
   const other = authorID !== undefined && authorID !== self
+  // The server cancelled it: the outline keeps the sender's colour off a failed row.
+  const refused = row.delivery === 'Cancelled' && !!row.failure
   const asking = other && row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
   const { deliverNow, takeBack } = ctx
@@ -296,7 +298,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   return (
     <MessageRow
       author={author}
-      border={other ? { color, ...(asking && { from: row.at, until: row.deliverAfter }) } : undefined}
+      border={other ? (refused ? {} : { color, ...(asking && { from: row.at, until: row.deliverAfter }) }) : undefined}
       actions={((authorID && steer) || queued || takable || shownRefusal) && (
         <>
           {authorID && steer
@@ -314,7 +316,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           {author && <span aria-hidden>·</span>}
           {row.delivery && (
             <>
-              <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
+              <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied' || refused) && 'text-state-failed')}>
                 {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery}
               </span>
               <span aria-hidden>·</span>
