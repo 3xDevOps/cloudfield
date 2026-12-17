@@ -37,6 +37,7 @@ type siteWatch struct {
 }
 
 type siteCandidate struct {
+	manual   bool // a person chose this HTTP service even if its root is not a page
 	listener protocol.DevPort
 	retryAt  time.Time // zero after a conclusive probe or a manual open
 	backoff  time.Duration
@@ -189,13 +190,14 @@ func (w *siteWatch) update(g *Gateway, ports []protocol.DevPort, discover bool, 
 					// the URL preference, never an unverified listening tunnel.
 					g.local.forward.StopSite(w.target, port)
 					if !changed || discover {
-						w.ports[port] = siteCandidate{listener: candidate.listener, retryAt: now, previous: site.LocalPort, expires: now.Add(4 * sitePoll)}
+						w.ports[port] = siteCandidate{listener: candidate.listener, manual: candidate.manual && !changed, retryAt: now, previous: site.LocalPort, expires: now.Add(4 * sitePoll)}
 					}
 				}
 				continue
 			}
 			if candidate.listener.Address == "" {
-				w.ports[port] = siteCandidate{listener: p} // first listing after an explicit open
+				candidate.listener = p
+				w.ports[port] = candidate
 			}
 			if !discover {
 				if _, active := g.local.forward.Lookup(w.target, port); !active {
@@ -221,12 +223,13 @@ func (w *siteWatch) update(g *Gateway, ports []protocol.DevPort, discover bool, 
 		p := ports[w.next%len(ports)]
 		w.next = (w.next + 1) % len(ports)
 		prior, checked := w.ports[p.Port]
-		if (!discover && prior.previous == 0) || !webCandidate(p) {
+		restore := prior.manual && prior.previous != 0 && (prior.listener.Address == "" || prior.listener == p)
+		if !restore && ((!discover && prior.previous == 0) || !webCandidate(p)) {
 			continue
 		}
 		if !checked || (!prior.retryAt.IsZero() && !now.Before(prior.retryAt)) {
-			candidate := siteCandidate{listener: p}
-			if _, err := w.start(ctx, g, p.Port, prior.previous, false); err != nil {
+			candidate := siteCandidate{listener: p, manual: restore}
+			if _, err := w.start(ctx, g, p.Port, prior.previous, false, !restore); err != nil {
 				candidate.previous, candidate.expires = prior.previous, prior.expires
 				candidate.backoff = min(time.Minute, max(sitePoll, prior.backoff*2))
 				candidate.retryAt = now.Add(candidate.backoff)
@@ -260,11 +263,11 @@ func (g *Gateway) localForwardSite(r *http.Request, body []byte) (any, *protocol
 	if !time.Now().Before(prior.expires) {
 		prior.previous = 0
 	}
-	site, err := w.start(ctx, g, params.Port, prior.previous, true)
+	site, err := w.start(ctx, g, params.Port, prior.previous, true, false)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
-	w.ports[params.Port] = siteCandidate{listener: prior.listener}
+	w.ports[params.Port] = siteCandidate{listener: prior.listener, manual: true}
 	return struct {
 		localops.ForwardSession
 		State string `json:"state"`
@@ -273,7 +276,7 @@ func (g *Gateway) localForwardSite(r *http.Request, body []byte) (any, *protocol
 
 // start runs with w.mu held. Neither a relink nor a stop has to wait for a
 // probe; check both again before publishing a listener.
-func (w *siteWatch) start(ctx context.Context, g *Gateway, port, previous int, manual bool) (localops.ForwardSession, error) {
+func (w *siteWatch) start(ctx context.Context, g *Gateway, port, previous int, manual, requirePage bool) (localops.ForwardSession, error) {
 	key := siteKey{w.target, port}
 	g.local.mu.Lock()
 	if err := ctx.Err(); err != nil {
@@ -290,7 +293,7 @@ func (w *siteWatch) start(ctx context.Context, g *Gateway, port, previous int, m
 		return active, nil
 	}
 	dial := g.forwardDial(w.ctx, w.target, uint32(port))
-	scheme, err := localops.DetectSite(ctx, port, dial, !manual)
+	scheme, err := localops.DetectSite(ctx, port, dial, requirePage)
 	if err != nil {
 		if !manual {
 			return localops.ForwardSession{}, err

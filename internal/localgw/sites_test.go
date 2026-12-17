@@ -168,6 +168,39 @@ func TestForwardSiteRestartsRecheckServiceAndReuseRemappedPort(t *testing.T) {
 	}
 }
 
+func TestForwardSiteRestoresManuallySelectedAPI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	for _, discover := range []bool{false, true} {
+		g := newVerbGateway(t, &siteBackend{server: server.Listener.Addr()}, cli.Config{})
+		resp := do(g, http.MethodPost, "/local/v1/forward.site", fmt.Sprintf(`{"target":"run:one","port":%d}`, port), true)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("API open: %d %s", resp.Code, resp.Body)
+		}
+		watch := g.watchSites("one", discover)
+		ports := []protocol.DevPort{{Port: port, Address: "127.0.0.1", Process: "uvicorn"}}
+		now := time.Now()
+		watch.update(g, ports, discover, now)
+		initial, ok := g.local.forward.Lookup("run:one", port)
+		if !ok {
+			t.Fatal("API missing before restart")
+		}
+		watch.update(g, nil, discover, now.Add(sitePoll))
+		watch.update(g, ports, discover, now.Add(2*sitePoll))
+		resumed, ok := g.local.forward.Lookup("run:one", port)
+		if !ok || resumed.LocalPort != initial.LocalPort || resumed.Scheme != "http" {
+			t.Fatalf("API after restart with discovery=%t: %+v", discover, resumed)
+		}
+		if err := g.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestForwardSiteMonitorsOnlyTheRequestedPort(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
