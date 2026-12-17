@@ -174,7 +174,7 @@ func (s *Service) create(ctx context.Context, token string, t Target, title, bod
 	if err = s.call(ctx, token, http.MethodPost, repoPath(t)+"/pulls", payload, http.StatusCreated, &record); err != nil {
 		return PR{}, err
 	}
-	pr, err := record.pr()
+	pr, err := record.pr(t.Repository)
 	if err != nil {
 		return PR{}, err
 	}
@@ -225,7 +225,7 @@ func (s *Service) merge(ctx context.Context, token string, t Target, number int,
 	if err := s.call(ctx, token, http.MethodGet, repoPath(t)+"/pulls/"+strconv.Itoa(number), nil, http.StatusOK, &record); err != nil {
 		return PR{}, err
 	}
-	pr, err := record.pr()
+	pr, err := record.pr(t.Repository)
 	if err != nil {
 		return PR{}, err
 	}
@@ -289,7 +289,7 @@ func (s *Service) findOpen(ctx context.Context, token string, t Target) (*PR, er
 		return nil, err
 	}
 	for _, record := range records {
-		pr, err := record.pr()
+		pr, err := record.pr(t.Repository)
 		if err == nil && pr.HeadBranch == t.HeadBranch && pr.State == "open" && strings.EqualFold(record.Head.Repo.FullName, t.Repository) {
 			return &pr, nil
 		}
@@ -413,7 +413,6 @@ func scrubPR(pr PR, token string) PR {
 
 type pullRecord struct {
 	Number int    `json:"number"`
-	URL    string `json:"html_url"`
 	State  string `json:"state"`
 	Title  string `json:"title"`
 	Draft  bool   `json:"draft"`
@@ -430,7 +429,7 @@ type pullRecord struct {
 	} `json:"base"`
 }
 
-func (r pullRecord) pr() (PR, error) {
+func (r pullRecord) pr(repository string) (PR, error) {
 	if r.Number <= 0 || r.State != "open" && r.State != "closed" {
 		return PR{}, errors.New("github.com returned invalid pull request metadata")
 	}
@@ -438,5 +437,5 @@ func (r pullRecord) pr() (PR, error) {
 	if r.Merged {
 		state = "merged"
 	}
-	return PR{Number: r.Number, URL: r.URL, State: state, Title: r.Title, Draft: r.Draft, HeadOID: r.Head.SHA, HeadBranch: r.Head.Ref, BaseBranch: r.Base.Ref}, nil
+	return PR{Number: r.Number, URL: github.PullRequestLink(repository, r.Number), State: state, Title: r.Title, Draft: r.Draft, HeadOID: r.Head.SHA, HeadBranch: r.Head.Ref, BaseBranch: r.Base.Ref}, nil
 }
