@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // withoutSandbox launches a Standard session that records conversation
@@ -52,7 +54,7 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 	resume := profile.ResumeCommand("sess-1", "", row.Model, row.Effort)
 	boots := func(what string, run *domain.Run) {
 		t.Helper()
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile, "")
+		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile, nil)
 		e.sched.finishStandard(t.Context(), entry, open, nil)
 		if err != nil || shell != "" || !slices.Equal(argv, resume) {
 			t.Fatalf("%s boots %q under %q, %v; want the agent on sess-1", what, argv, shell, err)
@@ -67,7 +69,7 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 
 	sub := e.subscribe(t)
 	const why = "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
-	argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile, "")
+	argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile, nil)
 	if err != nil || argv != nil || open != nil {
 		t.Fatalf("the rebuilt Isolated session boots %q, %v; want no agent", argv, err)
 	}
@@ -125,7 +127,7 @@ func TestAQueuedMessageIsTheBootPromptOfATerminalResume(t *testing.T) {
 		if !ok {
 			t.Fatalf("no profile for %s", agent)
 		}
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile, message)
+		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile, func() string { return message })
 		e.sched.finishStandard(t.Context(), entry, open, nil)
 		if err != nil || shell != "" {
 			t.Fatalf("%s boots a shell under %q, %v; want its resume command", agent, shell, err)
@@ -139,11 +141,16 @@ func TestAQueuedMessageIsTheBootPromptOfATerminalResume(t *testing.T) {
 
 // No command can carry a NUL byte, so a held message with one waits for the
 // agent's terminal instead of failing every start of the session.
+// takesAll is a store whose take lets every message through.
+type takesAll struct{ store.Store }
+
+func (takesAll) TakeRoomMessage(context.Context, string) (bool, error) { return true, nil }
+
 func TestAHeldMessageWithANULByteDoesNotRideTheBootCommand(t *testing.T) {
 	t.Parallel()
 	const run = domain.RunID("run-1")
 	held := []parkedPrompt{{prompt: domain.AgentPrompt{Text: "a\x00b", MessageID: "m1"}}, {prompt: domain.AgentPrompt{Text: "next", MessageID: "m2"}}}
-	s := &Scheduler{parked: map[domain.RunID]*parked{run: {prompts: slices.Clone(held)}}}
+	s := &Scheduler{parked: map[domain.RunID]*parked{run: {prompts: slices.Clone(held)}}, cfg: Config{Store: takesAll{}}}
 	if message, text, _ := s.bootPrompt(run); message != "" || text != "" {
 		t.Fatalf("the boot command carries %q (%q), want nothing", message, text)
 	}

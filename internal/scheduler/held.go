@@ -173,43 +173,77 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 
 // bootPrompt takes the oldest message held for run's Standard session out
 // of the hold, to ride as the prompt of the command its new sandbox boots,
-// and returns its room message id and text. settle is told once whether the
-// agent's command took it: it then counts as delivered, and otherwise goes
-// back to the front of the hold, which its row says again.
+// and returns its room message id and text. The message is taken for the
+// agent first, which its row then says; one the take refuses is told why
+// and the next is tried.
+// settle is told once whether the agent's command took it: it then counts
+// as delivered, and otherwise is given back to the front of the hold, which
+// its row says again, or told why the give-back was refused.
 func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
-	s.parkedMu.Lock()
-	q := s.parked[run]
-	// No command can carry a NUL byte: such a message waits for the agent's
-	// terminal, as one sent while it runs does.
-	if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
-		s.parkedMu.Unlock()
-		return "", "", func(bool) {}
-	}
-	p := q.prompts[0]
-	q.prompts = q.prompts[1:]
-	s.parkedMu.Unlock()
-	var once sync.Once
-	return p.prompt.MessageID, p.prompt.TextWithAttachments(), func(rode bool) {
-		once.Do(func() {
-			s.parkedMu.Lock()
-			q := s.parked[run]
-			switch {
-			case !rode && q == nil:
-				s.parked[run] = &parked{prompts: []parkedPrompt{p}}
-			case !rode:
-				q.prompts = append([]parkedPrompt{p}, q.prompts...)
-			// An empty hold left behind would keep every later prompt.
-			case q != nil && len(q.prompts) == 0 && !q.draining:
-				delete(s.parked, run)
-			}
+	for {
+		s.parkedMu.Lock()
+		q := s.parked[run]
+		// No command can carry a NUL byte: such a message waits for the agent's
+		// terminal, as one sent while it runs does.
+		if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
 			s.parkedMu.Unlock()
-			switch {
-			case !rode:
-				s.changedHold(run, p.prompt.MessageID)
-			case p.delivered != nil:
-				p.delivered(nil)
+			return "", "", func(bool) {}
+		}
+		p := q.prompts[0]
+		q.prompts = q.prompts[1:]
+		s.parkedMu.Unlock()
+		id := p.prompt.MessageID
+		s.changedHold(run, id)
+		if err := s.take(id); err != nil {
+			s.dropEmptyHold(run)
+			if p.delivered != nil {
+				p.delivered(err)
 			}
-		})
+			continue
+		}
+		s.changedHold(run, id)
+		var once sync.Once
+		return id, p.prompt.TextWithAttachments(), func(rode bool) {
+			once.Do(func() { s.settleBoot(run, p, rode) })
+		}
+	}
+}
+
+// settleBoot settles p, which bootPrompt took for the command of run's new
+// agent, once that command took it or not.
+func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) {
+	id := p.prompt.MessageID
+	var refused error
+	switch {
+	case rode:
+		s.confirm(id)
+	case id != "":
+		refused = s.giveBack(id)
+	}
+	if rode || refused != nil {
+		s.dropEmptyHold(run)
+		if p.delivered != nil {
+			p.delivered(refused)
+		}
+		return
+	}
+	s.parkedMu.Lock()
+	if q := s.parked[run]; q == nil {
+		s.parked[run] = &parked{prompts: []parkedPrompt{p}}
+	} else {
+		q.prompts = append([]parkedPrompt{p}, q.prompts...)
+	}
+	s.parkedMu.Unlock()
+	s.changedHold(run, id)
+}
+
+// dropEmptyHold removes run's hold once nothing is left in it: an empty hold
+// left behind would keep every later prompt.
+func (s *Scheduler) dropEmptyHold(run domain.RunID) {
+	s.parkedMu.Lock()
+	defer s.parkedMu.Unlock()
+	if q := s.parked[run]; q != nil && len(q.prompts) == 0 && !q.draining {
+		delete(s.parked, run)
 	}
 }
 

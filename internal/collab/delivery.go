@@ -413,8 +413,9 @@ func (s *Service) recordQueued(ctx context.Context, msg *store.RoomMessage) erro
 
 // HoldChanged stores why run's session holds each of messages now, after
 // the session let them go or holds them for another reason, and publishes
-// each that changed: one let go has no cause. A message not recorded as
-// queued yet is left to recordQueued.
+// each that changed: one let go has no cause, and one taken for the agent
+// is published as it reads. A message not recorded as queued yet is left
+// to recordQueued.
 func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
 	held, ok := s.cfg.Store.(store.OpenRoomRequestStore)
 	if !ok || s.cfg.Awaiting == nil {
@@ -429,6 +430,12 @@ func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
 		msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("collab: read held message %s: %w", id, err))
+			continue
+		}
+		if msg.State == store.RoomMessageSent && msg.AgentDelivery == store.AgentTaken {
+			if err = s.publishMessage(ctx, msg); err != nil {
+				errs = append(errs, fmt.Errorf("collab: publish message %s taken for the agent: %w", id, err))
+			}
 			continue
 		}
 		cause := s.cfg.Awaiting(run, id)

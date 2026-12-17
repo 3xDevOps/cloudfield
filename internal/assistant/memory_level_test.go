@@ -3,12 +3,14 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
@@ -19,17 +21,23 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// countedContexts records each Lower of the contexts it keeps.
+// countedContexts records each Lower of the contexts it keeps; hold, when
+// set, runs before each Lower lands.
 type countedContexts struct {
 	contextlevel.Store
 	mu      sync.Mutex
 	lowered []contextlevel.Seen
+	hold    func(contextlevel.Seen)
 }
 
 func (c *countedContexts) Lower(ctx context.Context, r contextlevel.Ref, s contextlevel.Seen) (contextlevel.State, error) {
 	c.mu.Lock()
 	c.lowered = append(c.lowered, s)
+	hold := c.hold
 	c.mu.Unlock()
+	if hold != nil {
+		hold(s)
+	}
 	return c.Store.Lower(ctx, r, s)
 }
 
@@ -614,6 +622,230 @@ func TestAMembersEditKeepsOnlyTheirReason(t *testing.T) {
 		}
 		if got.Entry.Reason != want || got.Entry.Trust != protocol.ContextLevelPerson {
 			t.Errorf("after the member's edit of an entry with a reason by %s: reason %q trust %s; want %q person", by, got.Entry.Reason, got.Entry.Trust, want)
+		}
+	}
+}
+
+// The Assistant's write at person, and its rewrite of an entry the member
+// wrote at any level, store no reason of its own: a new entry has none, and
+// an entry whose reason the member wrote keeps it. A rewrite at server is
+// stored at server trust, and the member's version stays in its history.
+// A new entry at server stores the Assistant's reason as its own.
+func TestAssistantWriteKeepsOnlyTheMembersReason(t *testing.T) {
+	for _, tc := range []struct {
+		level      contextlevel.Level
+		existingBy string
+		reason     string
+		by         string
+	}{
+		{level: contextlevel.Person},
+		{level: contextlevel.Person, existingBy: memstore.ByPerson, reason: "the team agreed", by: memstore.ByPerson},
+		{level: contextlevel.Person, existingBy: memstore.ByAssistant},
+		{level: contextlevel.Server, reason: "the member said so", by: memstore.ByAssistant},
+		{level: contextlevel.Server, existingBy: memstore.ByPerson, reason: "the team agreed", by: memstore.ByPerson},
+		{level: contextlevel.Server, existingBy: memstore.ByAssistant},
+	} {
+		f := newStoreMemFixture(t)
+		if tc.existingBy != "" {
+			e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
+				Reason: "the team agreed", ReasonBy: tc.existingBy, WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings,
+				Trust: memstore.LevelPerson, State: memstore.StateActive})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.a.m.mem.mu.Lock()
+			f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+			f.a.m.mem.mu.Unlock()
+		}
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: tc.level, Method: "start"})
+		var res protocol.AssistantMyMemoryWriteResult
+		if err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson",
+			Body: "squash and rebase before merging", Reason: "the member said so"}, &res); err != nil {
+			t.Fatal(err)
+		}
+		e := entry(t, f, f.a, res.ID)
+		if e.Trust != protocol.ContextLevel(tc.level.String()) || e.Reason != tc.reason || e.ReasonBy != tc.by {
+			t.Errorf("write at %s over a reason by %q: trust %s reason %q by %q; want %q by %q", tc.level, tc.existingBy, e.Trust, e.Reason, e.ReasonBy, tc.reason, tc.by)
+		}
+		if tc.existingBy == "" {
+			continue
+		}
+		v, err := f.db.MemoryVersions(t.Context(), f.a.m.id, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(v) != 2 || v[1].Trust != memstore.LevelPerson || v[1].Body != "squash before merging" || v[0].WrittenBy != memstore.ByAssistant {
+			t.Errorf("write at %s over a reason by %q: versions %+v; want the Assistant's over the member's at person", tc.level, tc.existingBy, v)
+		}
+	}
+}
+
+// A reason the member wrote stays through every rewrite and the retire of
+// the Assistant's, at any trust the entry has since; a reason the Assistant
+// wrote on its own server-trust entry takes its new one.
+func TestTheMembersReasonOutlastsTheAssistantsChanges(t *testing.T) {
+	for _, by := range []string{memstore.ByPerson, memstore.ByAssistant} {
+		f := newStoreMemFixture(t)
+		w := memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging", Reason: "the team agreed", ReasonBy: by,
+			WrittenBy: by, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, State: memstore.StateActive}
+		if by == memstore.ByAssistant {
+			w.SourceKind, w.Trust = memstore.SourceMessage, memstore.LevelServer
+		}
+		e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.a.m.mem.mu.Lock()
+		f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+		f.a.m.mem.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		want := func(reason string) (string, string) {
+			if by == memstore.ByPerson {
+				return "the team agreed", memstore.ByPerson
+			}
+			return reason, memstore.ByAssistant
+		}
+		check := func(step, reason string) {
+			t.Helper()
+			got := entry(t, f, f.a, e.ID)
+			if r, rb := want(reason); got.Reason != r || got.ReasonBy != rb {
+				t.Errorf("reason by %s, after the %s: %q by %q; want %q by %q", by, step, got.Reason, got.ReasonBy, r, rb)
+			}
+		}
+		for i, reason := range []string{"rebase is cleaner", "the history reads better"} {
+			if err = ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson",
+				Body: fmt.Sprintf("rebase before merging, take %d", i+1), Reason: reason}, nil); err != nil {
+				t.Fatal(err)
+			}
+			check(fmt.Sprintf("rewrite %d", i+1), reason)
+		}
+		if err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "outdated"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		check("retire", "outdated")
+	}
+}
+
+// The Assistant's rewrite of an entry keeps the until the member set.
+func TestAssistantRewriteKeepsTheMembersUntil(t *testing.T) {
+	f := newStoreMemFixture(t)
+	until := time.Now().Add(7 * 24 * time.Hour).UTC().Truncate(time.Second)
+	e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "freeze merges",
+		WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, State: memstore.StateActive, UntilAt: until})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.a.m.mem.mu.Lock()
+	f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+	f.a.m.mem.mu.Unlock()
+	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+	if got := entry(t, f, f.a, ls.write(t, "lessons/a.md", "freeze merges to main").ID); !got.UntilAt.Equal(until) {
+		t.Errorf("until after the Assistant's rewrite = %v; want %v", got.UntilAt, until)
+	}
+}
+
+// A rule request can lower a server conversation to outside: one with a
+// predicate does, and the next memory write is kept apart; one without a
+// predicate leaves it at server.
+func TestARuleRequestCanLowerTheConversation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		predicate bool
+		level     contextlevel.Level
+		state     memstore.State
+	}{
+		{"with a predicate", true, contextlevel.Outside, memstore.StateQuarantined},
+		{"without a predicate", false, contextlevel.Server, memstore.StateActive},
+	} {
+		f := newStoreMemFixture(t)
+		ws, _ := ownRun(t, f, f.a)
+		const words = "ask me about database migrations first"
+		f.a.mu.Lock()
+		f.a.msg.Text = words
+		f.a.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		body := map[string]any{"words": words, "scope": map[string]string{"workspace": string(ws.ID)}}
+		if tc.predicate {
+			body["predicate"] = map[string]any{"path_glob": []string{"**/migrations/**"}}
+		}
+		var got protocol.PresentResult
+		err := ls.call(t, protocol.MethodAssistantPresent, map[string]any{"v": 1, "kind": "rule", "key": "k1", "subject": map[string]string{"workspace": string(ws.ID)},
+			"body": body}, &got)
+		if err != nil || got.State != protocol.PresentParked {
+			t.Fatalf("%s: rule request = %+v, %v; want parked", tc.name, got, err)
+		}
+		if level := ls.level(t, f); level != tc.level {
+			t.Fatalf("%s: after the rule request the conversation is at %s; want %s", tc.name, level, tc.level)
+		}
+		if e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "prefer rebasing").ID); e.State != tc.state || e.Trust != protocol.ContextLevel(tc.level.String()) {
+			t.Errorf("%s: write after the rule request: state %s trust %s; want %s at %s", tc.name, e.State, e.Trust, tc.state, tc.level)
+		}
+	}
+}
+
+// The Assistant's read of an entry returns only a reason the member wrote:
+// a rule saved with the Assistant's summary reads back with none.
+func TestMemoryReadReturnsOnlyTheMembersReason(t *testing.T) {
+	for _, by := range []string{memstore.ByAssistant, memstore.ByPerson} {
+		f := newStoreMemFixture(t)
+		if _, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindRule, Slug: "ask-migrations", Body: "ask me about migrations first",
+			Reason: "the release broke twice", ReasonBy: by, WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceMessage,
+			Trust: memstore.LevelPerson, State: memstore.StateActive}); err != nil {
+			t.Fatal(err)
+		}
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		var res protocol.AssistantMyMemoryReadResult
+		if err := ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "rules/ask-migrations.md"}, &res); err != nil {
+			t.Fatal(err)
+		}
+		want, wantBy := "", ""
+		if by == memstore.ByPerson {
+			want, wantBy = "the release broke twice", memstore.ByPerson
+		}
+		if res.Entry.Reason != want || res.Entry.ReasonBy != wantBy {
+			t.Errorf("read of a rule with a reason by %s: reason %q by %q; want %q by %q", by, res.Entry.Reason, res.Entry.ReasonBy, want, wantBy)
+		}
+	}
+}
+
+// A read of a teammate's entry counts for a retire on another connection
+// as soon as the read found it, before the read's reply lowers the
+// conversation: the retire is refused, and so is a write.
+func TestMemoryChangeDuringAReadCountsAtTheReadsLevel(t *testing.T) {
+	for _, change := range []string{protocol.MethodAssistantMyMemoryRetire, protocol.MethodAssistantMyMemoryWrite} {
+		f := newStoreMemFixture(t)
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		kept(t, f, f.a, memstore.LevelTeam, memstore.StateActive, "")
+		reached, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		ls.contexts.mu.Lock()
+		ls.contexts.hold = func(s contextlevel.Seen) {
+			if s.Method == protocol.MethodAssistantMyMemoryRead {
+				once.Do(func() { close(reached) })
+				<-release
+			}
+		}
+		ls.contexts.mu.Unlock()
+		read := make(chan error, 1)
+		go func() {
+			read <- ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/a.md"}, nil)
+		}()
+		<-reached
+		var err error
+		var want string
+		if change == protocol.MethodAssistantMyMemoryRetire {
+			err = ls.call(t, change, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
+			want = refuseLowRetire("lessons/a.md", protocol.ContextLevelTeam).Message
+		} else {
+			err = ls.call(t, change, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase first"}, nil)
+			want = refuseLowChange("lessons/a.md", protocol.ContextLevelTeam).Message
+		}
+		close(release)
+		if readErr := <-read; readErr != nil {
+			t.Fatal(readErr)
+		}
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s while the read lowers the conversation = %v; want %q", change, err, want)
 		}
 	}
 }
