@@ -274,7 +274,13 @@ precedence. Sending or clearing a draft removes its preview.
   message that waited for the agent or the sandbox keeps waiting for up to
   120 seconds from the agent's start, then is sent through the connection
   or reads **Not sent** with that reason. A send whose reply is lost reads
-  **Delivery uncertain**, not **Not sent**.
+  **Delivery uncertain**, not **Not sent**. Cloudfield's own wakes and
+  report reminders to the session follow the same rule. Codex keeps a
+  conversation you started with `/new` and left without sending anything
+  loaded for as long as it runs. While it is loaded beside another,
+  Cloudfield refuses messages to the session. To clear it, open `/agents`
+  in Codex and archive the untitled conversation, or exit Codex and start
+  it again in the terminal, then wait a minute.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
 - **Annotate** on a retained capture sends your notes on it as one such
