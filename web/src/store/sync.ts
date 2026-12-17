@@ -492,8 +492,8 @@ export async function applyEvent(
     const state = store.getState()
     if (signal?.aborted || !ev.run_id || !ev.actor_id || ev.actor_id === state.info?.member.id) return true
     const payload = ev.payload as TypingSignalParams | null
-    if (payload?.stopped) state.clearTyping(ev.run_id, ev.actor_id)
-    else state.noteTyping(ev.run_id, ev.actor_id, Date.now(), payload?.text, payload?.idle)
+    if (payload?.stopped) state.clearTyping(ev.run_id, ev.actor_id, payload.source_id ?? '')
+    else state.noteTyping(ev.run_id, ev.actor_id, Date.now(), payload?.text, payload?.idle, payload?.source_id)
     return true
   }
   if (ev.seq > 0 && ev.seq <= store.getState().lastSeq) {

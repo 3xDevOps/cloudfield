@@ -27,12 +27,13 @@ type PresenceHeartbeatResult struct {
 
 // PresenceTypingParams names the run whose composer the caller is typing in.
 // Text is the current draft. Idle refreshes it without reporting activity.
-// Stopped removes it after the caller sent or cleared it.
+// SourceID distinguishes one member's open composers. Stopped clears that source.
 type PresenceTypingParams struct {
-	RunID   string `json:"run_id"`
-	Text    string `json:"text,omitempty"`
-	Idle    bool   `json:"idle,omitempty"`
-	Stopped bool   `json:"stopped,omitempty"`
+	RunID    string `json:"run_id"`
+	SourceID string `json:"source_id,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Idle     bool   `json:"idle,omitempty"`
+	Stopped  bool   `json:"stopped,omitempty"`
 }
 
 // PresenceRosterParams narrows the roster to a workspace, or to the

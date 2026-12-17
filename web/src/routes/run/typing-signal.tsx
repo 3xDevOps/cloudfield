@@ -129,6 +129,9 @@ export function TypingSignal({ runID }: { runID: string }) {
     return () => window.clearInterval(timer)
   }, [previews, runID, text])
 
-  useLayoutEffect(() => () => publish(runID, { stopped: true }), [runID])
+  useLayoutEffect(() => () => {
+    publish(runID, { stopped: true })
+    useStore.getState().clearTyping(runID)
+  }, [runID])
   return null
 }

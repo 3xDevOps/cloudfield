@@ -481,9 +481,10 @@ func (PresencePayload) EventType() Type { return TypePresence }
 // TypingPayload shares the actor's draft with live watchers. Idle renews a
 // resting draft; Stopped removes it. Older clients report activity alone.
 type TypingPayload struct {
-	Text    string `json:"text,omitempty"`
-	Idle    bool   `json:"idle,omitempty"`
-	Stopped bool   `json:"stopped,omitempty"`
+	SourceID string `json:"source_id,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Idle     bool   `json:"idle,omitempty"`
+	Stopped  bool   `json:"stopped,omitempty"`
 }
 
 func (TypingPayload) EventType() Type { return TypeTyping }

@@ -124,7 +124,7 @@ function SteerCard({ steer, name, harness, agent, room, openTerminal }: {
           <RequestActions>
             {agent.localControl
               ? <DecisionButtons decide={(approve) => room.decide(steer.id, approve ? 'approve' : 'deny')} answers={mail ? mailWakeAnswers : undefined} />
-              : <RequestAction label="Take control to decide" onClick={openTerminal} />}
+              : <RequestAction label="Take control to decide" onClick={agent.leaseHolder ? () => agent.takeForDecision?.() : openTerminal} disabled={!agent.takeForDecision || agent.controlUnavailable} />}
           </RequestActions>
           {refusal && <p role="alert" className="text-ui-sm text-state-failed">{refusal}</p>}
         </RequestFooter>

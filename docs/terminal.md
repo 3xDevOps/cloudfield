@@ -206,7 +206,8 @@ text while the author types. Click a preview to read the whole draft, then
 click again to collapse it. Open the group of avatars to read more drafts.
 **Hide** moves a preview into that group just for you. Use **Show** in the
 group to pin any draft above the box. If three are pinned, the last moves
-into the group. Sending or clearing a draft removes its preview.
+into the group. If someone writes in two tabs, their latest edit takes
+precedence. Sending or clearing a draft removes its preview.
 
 - A message from the current controller reaches the agent's terminal at once
   (**Sends to the agent's terminal.**), also while the controller's dashboard
@@ -217,7 +218,8 @@ into the group. Sending or clearing a draft removes its preview.
 - A message from anyone else waits 45 seconds. In Chat, a border in the
   sender's color counts down on other people's messages. If nobody controls
   the session, or you control it on another device, click **Take control to
-  decide** under the message. Once you have control, you can **Approve** or
+  decide** under the message. An active tab on another device gets a request
+  to hand over control. Once you have control, you can **Approve** or
   **Deny** it right away, even if you sent it yourself. The same choices
   appear in **Details → Needs you**. Taking control alone doesn't send the
   message. Without a decision, it goes to the agent when the countdown ends.

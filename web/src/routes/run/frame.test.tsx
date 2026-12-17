@@ -1821,8 +1821,8 @@ describe('the session composer', () => {
     expect(useStore.getState().route.name).toBe('board')
   })
 
-  it('says a message waits for delivery when the viewer does not control the run', () => {
-    open({}, 'session')
+  it('says a message waits for delivery when another member controls the run', () => {
+    open({ controller_member_id: bob.id }, 'session')
     expect(screen.getByText('Sends a suggestion. Delivers in 45 s unless the controller decides sooner.')).toBeDefined()
   })
 

@@ -74,6 +74,27 @@ describe('typing entries', () => {
     expect(useStore.getState().typing.run_1).toBeUndefined()
   })
 
+  it('keeps the last edited tab visible through renewals and stops from another tab', async () => {
+    const event = { id: 'x', seq: 0, time: '', workspace_id: workspace.id, run_id: 'run_1', actor_id: bob.id, type: 'run.typing' }
+    await applyEvent(useStore, { ...event, payload: { source_id: 'desktop', text: 'first' } })
+    await applyEvent(useStore, { ...event, payload: { source_id: 'phone', text: 'second' } })
+    await applyEvent(useStore, { ...event, payload: { source_id: 'desktop', text: 'first', idle: true } })
+    expect(useStore.getState().typing.run_1?.[bob.id]?.text).toBe('second')
+    await applyEvent(useStore, { ...event, payload: { source_id: 'desktop', stopped: true } })
+    expect(useStore.getState().typing.run_1?.[bob.id]?.text).toBe('second')
+    await applyEvent(useStore, { ...event, payload: { source_id: 'phone', stopped: true } })
+    expect(useStore.getState().typing.run_1).toBeUndefined()
+  })
+
+  it('does not carry a preview across a gap that could have missed a stop', () => {
+    const { noteTyping, setConnection } = useStore.getState()
+    setConnection('live')
+    noteTyping('run_1', bob.id, Date.now(), 'not sent')
+    setConnection('offline')
+    setConnection('live')
+    expect(useStore.getState().typing).toEqual({})
+  })
+
   it('forgets previews when access or identity changes', () => {
     const { noteTyping, setWorkspaces } = useStore.getState()
     noteTyping('run_1', bob.id, Date.now(), 'private to this session')

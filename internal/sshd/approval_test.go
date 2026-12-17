@@ -128,7 +128,7 @@ func TestPresenceTypingPublishesEphemeralEvent(t *testing.T) {
 	}
 	defer func() { _ = sub.Close() }()
 
-	params := protocol.PresenceTypingParams{RunID: string(e.run.ID), Text: strings.Repeat("é", protocol.CollaborationMaxBodyBytes/2)}
+	params := protocol.PresenceTypingParams{RunID: string(e.run.ID), SourceID: "first-tab", Text: strings.Repeat("é", protocol.CollaborationMaxBodyBytes/2)}
 	wantDenied(t, controlAs(t, e, viewerSigner).Call(protocol.MethodPresenceTyping, params, nil), "viewer presence.typing")
 	bobControl := controlAs(t, e, bobSigner)
 	var info protocol.ServerInfoResult
@@ -154,11 +154,11 @@ func TestPresenceTypingPublishesEphemeralEvent(t *testing.T) {
 			t.Fatal("timed out waiting for the typing event")
 		}
 	}
-	send(events.TypingPayload{Text: params.Text})
+	send(events.TypingPayload{SourceID: params.SourceID, Text: params.Text})
 	params.Idle = true
-	send(events.TypingPayload{Text: params.Text, Idle: true})
+	send(events.TypingPayload{SourceID: params.SourceID, Text: params.Text, Idle: true})
 	params.Stopped = true
-	send(events.TypingPayload{Stopped: true})
+	send(events.TypingPayload{SourceID: params.SourceID, Stopped: true})
 	params = protocol.PresenceTypingParams{RunID: string(e.run.ID)}
 	send(events.TypingPayload{})
 	e.runs.mu.Lock()

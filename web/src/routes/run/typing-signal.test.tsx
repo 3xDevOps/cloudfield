@@ -61,6 +61,19 @@ it('sends one leading and one final draft across tiles; only the last field leav
   expect(api.presenceTyping).toHaveBeenCalledTimes(3)
 })
 
+it('does not restore a stale preview after leaving and reopening the session', () => {
+  const view = render(<Session />)
+  const { noteTyping } = useStore.getState()
+  act(() => {
+    noteTyping(runID, bob.id, Date.now(), 'pending')
+    noteTyping('other', bob.id, Date.now(), 'still here')
+  })
+  view.unmount()
+  render(<Session />)
+  expect(useStore.getState().typing[runID]).toBeUndefined()
+  expect(useStore.getState().typing.other?.[bob.id]?.text).toBe('still here')
+})
+
 it('serializes a stop behind a slow preview and discards the unsent edit', async () => {
   const first = Promise.withResolvers<undefined>()
   vi.mocked(api.presenceTyping).mockReturnValueOnce(first.promise)

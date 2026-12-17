@@ -45,6 +45,9 @@ func (s *Server) presenceTyping(ctx context.Context, member domain.MemberID, par
 	if perr != nil {
 		return nil, perr
 	}
+	if len(p.SourceID) > 64 {
+		return nil, invalidParams("source_id exceeds 64 bytes")
+	}
 	if len(p.Text) > protocol.CollaborationMaxBodyBytes {
 		return nil, invalidParams(fmt.Sprintf("text exceeds %d bytes", protocol.CollaborationMaxBodyBytes))
 	}
@@ -61,7 +64,7 @@ func (s *Server) presenceTyping(ctx context.Context, member domain.MemberID, par
 		WorkspaceID: run.WorkspaceID,
 		RunID:       run.ID,
 		ActorID:     member,
-		Payload:     events.TypingPayload{Text: p.Text, Idle: p.Idle, Stopped: p.Stopped},
+		Payload:     events.TypingPayload{SourceID: p.SourceID, Text: p.Text, Idle: p.Idle, Stopped: p.Stopped},
 	}); err != nil {
 		return nil, rpcError(err)
 	}

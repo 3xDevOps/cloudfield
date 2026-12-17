@@ -136,6 +136,7 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const localControl = live && (acp || state.write) && controlMetadata?.has_control === true && steerable && !state.steerDenied
   // The run.controller event names a new holder at once; presence is polled every 10 seconds.
   const leaseHolder = run.controller_member_id !== undefined ? run.controller_member_id || undefined : roomStatus?.controller?.member_id
+  const reserved = roomStatus?.controller?.member_id === leaseHolder && roomStatus?.controller?.connected === false
   const requestAcpTakeover = useCallback((action: TakeoverAction, id: string, generation?: number) => {
     if (action === 'start') useStore.getState().acpTakeover(runID, useStore.getState().acpSessions[runID]?.takeover)
     return requestSessionTakeover(runID, action, id, generation)
@@ -174,6 +175,9 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
     roomControl,
     controlSessionID: controlMetadata?.control_session_id,
     leaseHolder,
+    takeForDecision: !leaseHolder ? control.takeControl
+      : leaseHolder === self.id && takeover.interaction.canStart && !reserved
+        ? takeover.interaction.begin : undefined,
     localControl,
     liveWritable: localControl && !replaying && !readingHistory,
     controlUnavailable: !live || state.steerDenied || !steerable,
@@ -189,7 +193,6 @@ export function useImplicitControl(run: RunRecord, agent: AgentTerminal) {
   const self = useSelf()
   const holder = useStore((s) =>
     run.controller_member_id !== undefined ? run.controller_member_id || undefined : s.roomStatus[run.id]?.controller?.member_id)
-  const holderConnected = useStore((s) => s.roomStatus[run.id]?.controller?.connected !== false)
   const free = !agent.localControl && holder === undefined && agent.steerable && !agent.controlUnavailable
   const implicit = free && run.member_id === self.id
   const [claiming, setClaiming] = useState(false)
@@ -228,5 +231,7 @@ export function useImplicitControl(run: RunRecord, agent: AgentTerminal) {
     claim()
   }
   const canAct = agent.localControl || implicit
-  return { canAct, claiming, claimIfFree: free && self.id ? claim : undefined, waits: !canAct && (holder !== self.id || !holderConnected), withControl }
+  // A lease-less post by the holder (even during reconnect), or the owner when free, sends immediately.
+  const waits = !agent.localControl && (holder ?? run.member_id) !== self.id
+  return { canAct, claiming, claimIfFree: free && self.id ? claim : undefined, waits, withControl }
 }

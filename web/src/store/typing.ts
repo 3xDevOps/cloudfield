@@ -6,6 +6,7 @@ export const typingActiveMs = 1_600
 const legacyTtlMs = 6_000
 
 interface Typer {
+  sourceID: string
   since: number
   until: number
   activeUntil: number
@@ -15,9 +16,9 @@ interface Typer {
 export interface TypingSlice {
   /** Ephemeral: who is typing in each run's composer. Never persisted or counted. */
   typing: Record<string, Record<string, Typer>>
-  noteTyping: (runID: string, memberID: string, now?: number, text?: string, idle?: boolean) => void
+  noteTyping: (runID: string, memberID: string, now?: number, text?: string, idle?: boolean, sourceID?: string) => void
   /** Without a member, the whole run's entries go. */
-  clearTyping: (runID: string, memberID?: string) => void
+  clearTyping: (runID: string, memberID?: string, sourceID?: string) => void
 }
 
 export const createTypingSlice: SliceCreator<TypingSlice> = (set, get, store) => {
@@ -46,6 +47,9 @@ export const createTypingSlice: SliceCreator<TypingSlice> = (set, get, store) =>
     if (!prev) return
     if (s.identityKey !== prev.identityKey || s.info?.member.id !== prev.info?.member.id || (prev.hydrated && !s.hydrated)) {
       if (prev.info || prev.identityKey) set({ typing: {}, presence: s.presence === prev.presence ? [] : s.presence })
+    } else if (prev.connection === 'live' && s.connection !== 'live') {
+      // A stop missed during a gap will never be replayed.
+      set({ typing: {} })
     } else if (s.runs !== prev.runs) {
       const typing = pruneRuns(s.typing, (id) => id in s.runs)
       if (typing !== s.typing) set({ typing })
@@ -59,21 +63,24 @@ export const createTypingSlice: SliceCreator<TypingSlice> = (set, get, store) =>
 
   return {
     typing: {},
-    noteTyping: (runID, memberID, now = Date.now(), text = '', idle = false) => {
+    noteTyping: (runID, memberID, now = Date.now(), text = '', idle = false, sourceID = '') => {
       const { typing, info } = get()
       if (memberID === info?.member.id) return
       const previous = typing[runID]?.[memberID]
       const held = previous && previous.until > now ? previous : undefined
+      // Only an edit, not an idle renewal in another tab, can replace a live draft.
+      if (idle && held && held.sourceID !== sourceID) return
       const until = now + (text ? typingTtlMs : legacyTtlMs)
       const activeUntil = idle ? held?.activeUntil ?? 0 : now + (text ? typingActiveMs : legacyTtlMs)
-      const entry = { since: held?.since ?? now, until, activeUntil, text }
+      const entry = { since: held?.since ?? now, until, activeUntil, text, sourceID }
       schedule(until, now)
       set({ typing: { ...typing, [runID]: { ...typing[runID], [memberID]: entry } } })
     },
-    clearTyping: (runID, memberID) => {
+    clearTyping: (runID, memberID, sourceID) => {
       const { typing } = get()
       const current = typing[runID]
       if (!current || (memberID !== undefined && !current[memberID])) return
+      if (memberID && sourceID !== undefined && current[memberID]?.sourceID !== sourceID) return
       const next = { ...typing }
       if (memberID !== undefined && Object.keys(current).length > 1) {
         next[runID] = { ...current }

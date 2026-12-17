@@ -2063,6 +2063,22 @@ describe('Enhanced multiplayer controls', () => {
     const session = acpSocket().open()
     await userEvent.type(await screen.findByRole('combobox', { name: 'Message the agent' }), 'edit')
     expect(session.socket.frames().slice(1)).toEqual([])
+    expect(screen.queryByText(/Sends a suggestion/) !== null).toBe(member !== alice.id)
+  })
+
+  it('requests a handoff to decide my suggestion when my other tab now controls the session', async () => {
+    const queued = roomMessage({ actor_id: alice.id, kind: 'steer_request', body: 'Check the migration', state: 'queued', deliver_after: '2099-01-01T00:00:00Z' })
+    vi.spyOn(api, 'runRoomList').mockResolvedValue({ messages: [queued] })
+    // The run event already names my other tab; the presence poll still shows the previous holder.
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, connected: false } })
+    open({ member_id: bob.id, controller_member_id: alice.id })
+    const session = acpSocket().open({ has_control: false })
+    const chat = within(await screen.findByRole('log', { name: 'Chat' }))
+    await userEvent.click(await chat.findByRole('button', { name: 'Take control to decide' }))
+    expect(session.socket.frames().slice(1)).toEqual([expect.objectContaining({ type: 'takeover', action: 'start' })])
+    expect(chat.queryByRole('button', { name: 'Approve' })).toBeNull()
+    session.send({ type: 'control', ok: true, has_control: true, control_generation: 7 })
+    expect(await chat.findByRole('button', { name: 'Approve' })).toBeDefined()
   })
 
   it('lets a collaborator take free control and approve their own message before the countdown ends', async () => {

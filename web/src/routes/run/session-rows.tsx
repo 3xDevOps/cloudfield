@@ -189,16 +189,11 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   // The server refuses every steer on a protected session, an admin's too.
   const delivers = Boolean(room) && maySteer && !run.protected && control.canAct
   const takes = useCapability().hasMethod('run.room.take_back') && Boolean(room)
-  // A lease the viewer holds from another device is theirs to move here.
-  const free = useStore((s) => {
-    const holder = run.controller_member_id ?? s.roomStatus[run.id]?.controller?.member_id
-    return !holder || holder === s.info?.member.id
-  })
   const latest = useRef({ agent, nav, room })
   latest.current = { agent, nav, room }
   const steer = !room ? undefined
     : agent.localControl ? 'decide'
-      : free && agent.steerable && !agent.controlUnavailable && maySteer ? 'take-control'
+      : agent.takeForDecision && !agent.controlUnavailable && maySteer ? 'take-control'
         : undefined
   return useMemo(() => ({
     runID: run.id,
@@ -212,7 +207,7 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
     },
     reveal: (id) => latest.current.nav.reveal(id),
     steer: steer === 'decide' ? { decide: (id, approve) => latest.current.room!.decide(id, approve ? 'approve' : 'deny') }
-      : steer === 'take-control' ? { takeControl: () => latest.current.agent.session.takeControl() }
+      : steer === 'take-control' ? { takeControl: () => latest.current.agent.takeForDecision?.() }
         : undefined,
     deliverNow: delivers ? (m) => deliverQueued(run.id, m) : undefined,
     takeBack: takes ? (m) => takeBack(run.id, m, () => latest.current.nav.focusComposer()) : undefined,
