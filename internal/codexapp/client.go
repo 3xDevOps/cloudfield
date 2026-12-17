@@ -79,9 +79,21 @@ type thread struct {
 	ParentThreadID *string       `json:"parentThreadId"`
 	UpdatedAt      int64         `json:"updatedAt"`
 	Status         *threadStatus `json:"status"`
+	// Codex before parentThreadId marks a subagent's thread by these only.
+	AttachedToThreadID *string `json:"attachedToThreadId"`
+	AgentNickname      *string `json:"agentNickname"`
+	AgentRole          *string `json:"agentRole"`
+	// Source is a name, such as "cli", or an object, {"subAgent": ...}.
+	Source json.RawMessage `json:"source"`
 }
 
-func (t thread) terminal() bool { return !t.Ephemeral && t.ParentThreadID == nil }
+func (t thread) terminal() bool {
+	var source struct {
+		SubAgent json.RawMessage `json:"subAgent"`
+	}
+	_ = json.Unmarshal(t.Source, &source)
+	return !t.Ephemeral && t.ParentThreadID == nil && t.AttachedToThreadID == nil && t.AgentNickname == nil && t.AgentRole == nil && source.SubAgent == nil
+}
 
 type threadStatus struct {
 	Type        string   `json:"type"`
@@ -317,9 +329,10 @@ func (c *Client) read(ctx context.Context, id string) (thread, error) {
 	return res.Thread, nil
 }
 
-// Conversation is the one main conversation the app-server has loaded, idle
-// or in a turn, read afresh: the app-server cannot say which conversation
-// the terminal shows, so with none or more than one there is none to send to.
+// Conversation is the one main conversation the app-server has loaded,
+// whatever its status, read afresh: the app-server cannot say which
+// conversation the terminal shows, so with none or more than one there is
+// none to send to.
 func (c *Client) Conversation(ctx context.Context) (string, error) {
 	loaded, err := acp.SendRequest[struct {
 		Data []string `json:"data"`
@@ -330,7 +343,7 @@ func (c *Client) Conversation(ctx context.Context) (string, error) {
 			break
 		}
 		var t thread
-		if t, err = c.read(ctx, id); err == nil && t.ID == id && t.terminal() && t.Status != nil && (t.Status.Type == "idle" || t.Status.Type == "active") {
+		if t, err = c.read(ctx, id); err == nil && t.ID == id && t.terminal() && (t.Status == nil || t.Status.Type != "notLoaded") {
 			found = append(found, id)
 		}
 	}

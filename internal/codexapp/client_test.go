@@ -372,6 +372,31 @@ func TestSendNeedsExactlyOneMainConversation(t *testing.T) {
 	}
 }
 
+// A main conversation is any loaded thread that is not ephemeral, a
+// subagent's or an attached side chat, whatever its status: one whose last
+// turn failed is still the one, and the others never count as a second.
+func TestTheMainConversationIsCountedByKindNotStatus(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	for id, field := range map[string]string{"side": "attachedToThreadId", "nickname": "agentNickname", "role": "agentRole"} {
+		srv.LoadThread(id, false, "", 0)
+		srv.SetField(id, field, "main")
+	}
+	srv.LoadThread("spawned", false, "", 0)
+	srv.SetField("spawned", "source", map[string]any{"subAgent": map[string]any{"thread_spawn": map[string]any{}}})
+	srv.SetStatus("main", "systemError")
+	waitThread(t, c)
+	if err := c.Send(t.Context(), "try again"); err != nil {
+		t.Fatalf("Send to the one main conversation beside subagents and a side chat: %v", err)
+	}
+	srv.EndTurn("main", "completed")
+	srv.LoadThread("other", false, "", 0)
+	if err := c.Send(t.Context(), "which one"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Send with two main conversations loaded = %v, want ErrNoConversation", err)
+	}
+}
+
 // A caller that left before the turn is sent has had nothing sent, and the
 // error says so: the message is then stored not sent, not uncertain.
 func TestSendForACallerThatLeftSendsNothingAndIsNotSent(t *testing.T) {

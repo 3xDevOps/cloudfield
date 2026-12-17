@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"sync"
 )
 
@@ -18,6 +19,8 @@ type thread struct {
 	updatedAt int64
 	status    map[string]any
 	turns     []turn
+	// fields are further thread fields a test sets, such as agentRole.
+	fields map[string]any
 }
 
 type turn struct {
@@ -191,7 +194,19 @@ func (t *thread) json() map[string]any {
 	if t.parent != "" {
 		m["parentThreadId"] = t.parent
 	}
+	maps.Copy(m, t.fields)
 	return m
+}
+
+// SetField sets a further field of the thread, as thread/read returns it.
+func (s *Server) SetField(id, key string, value any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.threads[id]
+	if t.fields == nil {
+		t.fields = map[string]any{}
+	}
+	t.fields[key] = value
 }
 
 // send runs under s.mu, so lines never interleave.
