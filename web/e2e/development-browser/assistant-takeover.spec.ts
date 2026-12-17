@@ -37,8 +37,9 @@ test('a person takes over while a navigate step of the Assistant loads, holds th
 
     const driver = page.getByText('The Assistant is driving', { exact: true })
     const takeOver = page.getByRole('button', { name: 'Take over', exact: true })
-    await expect(driver).toBeVisible({ timeout: 2000 })
-    await expect(takeOver).toBeVisible({ timeout: 2000 })
+    // The tab reads the lease the approved card takes on its 1.5 s poll; the takeover must land within /slow's 6 s load.
+    await expect(driver).toBeVisible({ timeout: 5000 })
+    await expect(takeOver).toBeVisible()
     await takeOver.click()
     await expect(page.getByRole('button', { name: 'Taking over when the page finishes loading', exact: true })).toHaveAttribute('aria-disabled', 'true')
     await expect(page.getByRole('img', { name: 'You are driving', exact: true })).toBeVisible({ timeout: 15000 })
