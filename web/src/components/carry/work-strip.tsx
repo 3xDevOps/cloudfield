@@ -156,6 +156,7 @@ export function WorkStrip({ run }: RunSlotProps) {
           ))}
         </div>
       </div>
+      {carry.ordinary && !unsure && <p className="text-ui-sm text-muted">Your Assistant answers this session's questions and it cannot merge until you allow it; from its next start it runs in a restricted sandbox.</p>}
       {carry.locked && !unsure && <p className="text-ui-sm text-muted">{carry.locked}</p>}
       {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
     </div>

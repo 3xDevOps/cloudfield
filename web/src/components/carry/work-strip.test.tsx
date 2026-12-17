@@ -119,6 +119,8 @@ describe('WorkStrip', () => {
     show({ mode: 'off', version: 0, ordinary: true })
     expect(line()).toBe('Not carried: it started as an ordinary session')
     expect(buttons()).toEqual(['Carry this one'])
+    const what = screen.getByText("Your Assistant answers this session's questions and it cannot merge until you allow it; from its next start it runs in a restricted sandbox.")
+    expect(screen.getByRole('button', { name: 'Carry this one' }).compareDocumentPosition(what) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     vi.mocked(api.carryAdopt).mockReturnValueOnce(new Promise(() => {}))
     fireEvent.click(screen.getByRole('button', { name: 'Carry this one' }))
     expect(api.carryAdopt).toHaveBeenCalledWith(['run_1'])

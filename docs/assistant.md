@@ -462,7 +462,10 @@ line covers too. Only you see it.
   started after that setup without it being carried, such as one a
   connector started. It shows while your sessions in its workspace are
   carried now: your level is saved, your Assistant is on and your grant
-  there answers questions.
+  there answers questions. Under its **Carry this one** the strip says what
+  carrying it does: `Your Assistant answers this session's questions and it
+  cannot merge until you allow it; from its next start it runs in a
+  restricted sandbox.`
 
 With the option off, a session that started as a carried session keeps
 running as one. Its line reads `This session started as a carried session
