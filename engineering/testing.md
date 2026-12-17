@@ -1983,6 +1983,37 @@ scanned as before. `update-smoke.ps1` refuses to run unless these two
 exclusions are the only ones, and fails on any Defender detection made while
 it runs. Nothing Cloudfield ships is excluded.
 
+GitHub's runners can restart Defender after boot, even after it has answered
+as ready. `Prepare` passes on one snapshot of `Get-MpComputerStatus` and
+`Get-MpPreference` in which protection is running and every setting and
+exclusion is as above. A wrong setting or a changed exclusion fails at
+once, even in a snapshot where protection reads off, and so does a disabled
+`WinDefend` service. While Defender restarts, the status can read protection
+off, and cmdlets and `MpCmdRun.exe` fail with `0x800106ba`. Until 5 minutes
+after the script starts, it retries a snapshot whose settings and exclusions
+are right but whose protection reads off, a failure that carries
+`0x800106ba` or `0x80070652`, and any error from reading Defender's status
+while waiting for it to answer as ready. Each snapshot is printed to the job
+log, with Defender's platform and service versions; when protection still
+reads off at that limit, the failure names the `WinDefend` service status.
+The limit is read after a failed attempt, so the last attempt can start up
+to 10 seconds past it.
+`Prepare` starts a stopped `WinDefend` service. Before their own final
+Defender checks, `install-smoke.ps1` and `update-smoke.ps1` run
+`windows-defender.ps1 -Mode Verify`, then read Defender's detections.
+`Verify` makes the same check with the same wait, records no detection
+baseline and starts nothing: a stopped service fails at the limit with its
+status. `install-smoke.ps1` scans its install again, after `Verify`, only
+when `MpCmdRun.exe` exits non-zero with `0x800106ba` in its output, and
+starts no scan more than 5 minutes after the first.
+
+`scripts/windows-defender-test.ps1` checks those rules with every Defender
+cmdlet replaced by a stub, so it needs no Defender and runs on Linux too:
+
+```powershell
+pwsh -NoProfile -File scripts/windows-defender-test.ps1
+```
+
 ## How CI runs the suites
 
 The `CI` workflow (`.github/workflows/ci.yml`) runs on every pull request,

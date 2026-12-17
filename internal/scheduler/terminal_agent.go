@@ -71,13 +71,13 @@ func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *doma
 // a sandbox that starts with none of its processes, a VM started from its
 // disks or a sandbox built anew. argv is the agent's command on the
 // conversation the session records, when Cloudfield can bring that back
-// (conversationReturns), with prompt as its first message where the command
-// takes one; open is what that command gives in the brief's slot, which the
+// (conversationReturns), with what prompt returns as its first message where
+// the command takes one, prompt being called only for such a command; open is what that command gives in the brief's slot, which the
 // caller finishes once the command started. Otherwise argv is nil and shell
 // is the line a login shell shows in the agent's place, and entry's record
 // says why no agent runs. A conversation that went with the sandbox entry
 // no longer has is cleared from the record first.
-func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, prompt string) (argv []string, open *standardOpen, shell string, err error) {
+func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, prompt func() string) (argv []string, open *standardOpen, shell string, err error) {
 	s.mu.Lock()
 	session, rebuilt := cmp.Or(entry.agentSessionID, run.HarnessSessionID), entry.noSandbox()
 	s.mu.Unlock()
@@ -102,7 +102,11 @@ func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *do
 	if open, err = s.openStandard(ctx, run, profile); err != nil {
 		return nil, nil, "", err
 	}
-	return profile.ResumeCommand(session, prompt, run.Model, run.Effort), open, "", nil
+	var text string
+	if prompt != nil {
+		text = prompt()
+	}
+	return profile.ResumeCommand(session, text, run.Model, run.Effort), open, "", nil
 }
 
 // shellNotice is the line the supervisor prints above the login shell of a
