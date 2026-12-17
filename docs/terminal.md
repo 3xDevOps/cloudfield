@@ -262,8 +262,10 @@ precedence. Sending or clearing a draft removes its preview.
   After the start command, a chat message reaches a managed Codex session
   only through Codex's own connection, to the one main conversation
   Cloudfield can identify there; when it cannot identify exactly one, the
-  message is refused. Chat is never typed into the terminal. With two
-  conversations loaded, the message is refused, never guessed. The row and
+  message is refused. Chat is never typed into the terminal. A subagent's
+  thread or a side chat is not a main conversation, and one whose last turn
+  failed still is. With two conversations loaded, the message is refused,
+  never guessed. The row and
   `cfd message` give the reason, `agent prompt was not sent: Cloudfield
   could not identify one main Codex conversation in this session; open or
   resume the conversation in the terminal, then send the message again`. A
