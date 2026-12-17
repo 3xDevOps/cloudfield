@@ -1311,7 +1311,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	// A start over a shell, or a switch, runs the command it writes there
 	// before the swap, which the record may not follow.
 	next, _ := os.ReadFile(filepath.Join(sc.CoordDir, coordtransport.NextCommandName))
-	startedOnAppServer := sc.CoordDir != "" && bytes.Contains(next, []byte("codex-app-server"))
+	startedOnAppServer := r.Harness == "codex" && sc.CoordDir != "" && bytes.Contains(next, []byte("codex-app-server"))
 	// A mode switch writes the sidecar before the run row.
 	acp := r.ACP
 	if mode.Interactive() {

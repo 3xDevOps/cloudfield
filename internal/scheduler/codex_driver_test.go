@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -739,6 +741,46 @@ func TestARecoveredCodexTerminalStartedWithoutItsAppServerIsNotManaged(t *testin
 	s2.mu.Unlock()
 	if managed {
 		t.Fatal("a terminal no start ran on its app-server was taken for a managed one")
+	}
+}
+
+// Only a Codex terminal is managed after a restart, whatever another
+// agent's start command holds.
+func TestARecoveredTerminalOfAnotherAgentIsNotManaged(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "claude")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	sc := entry.sidecar()
+	e.sched.mu.Unlock()
+	if sc.CoordDir == "" {
+		t.Fatal("the session records no session directory")
+	}
+	if err := os.WriteFile(filepath.Join(sc.CoordDir, coordtransport.NextCommandName), []byte("# n\nclaude codex-app-server\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	waitFor(t, "the recovered session", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		return s2.runs[run.ID] != nil
+	})
+	s2.mu.Lock()
+	managed := s2.runs[run.ID].appServer
+	s2.mu.Unlock()
+	if managed {
+		t.Fatal("a Claude Code terminal was taken for a managed Codex one")
 	}
 }
 
