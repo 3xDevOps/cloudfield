@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -48,7 +49,7 @@ type Entry struct {
 // runState is what the index knows about one run: the workspace whose
 // repository its files belong to and that its overlap changes are
 // published under, and the files its last diff snapshot reported. live
-// goes false when the run reaches a terminal status; the entry survives
+// goes false on a failed snapshot or terminal status; the entry survives
 // until its overlap has been announced as cleared. An empty workspace
 // means the diff event carried no scope, and the run is left out of the
 // overlap view rather than matched against unrelated repositories.
@@ -209,8 +210,11 @@ func (i *Index) apply(e events.Event) bool {
 	}
 	switch p := e.Payload.(type) {
 	case events.RunDiffPayload:
-		if p.Repo != "" || p.NotCurrent != nil {
+		if p.Repo != "" {
 			return false
+		}
+		if p.NotCurrent != nil {
+			return i.clear(e.RunID)
 		}
 		files := make(map[string]struct{}, len(p.Files))
 		for _, f := range p.Files {
@@ -221,22 +225,28 @@ func (i *Index) apply(e events.Event) bool {
 		if st == nil {
 			st = &runState{}
 			i.state[e.RunID] = st
+		} else if st.live && st.workspace == e.WorkspaceID && maps.Equal(st.files, files) {
+			i.mu.Unlock()
+			return false
 		}
 		st.workspace, st.files, st.live = e.WorkspaceID, files, true
 		i.mu.Unlock()
 		return true
 	case events.RunStatusPayload:
-		if !p.To.Terminal() {
-			return false
-		}
-		i.mu.Lock()
-		if st := i.state[e.RunID]; st != nil {
-			st.files, st.live = nil, false
-		}
-		i.mu.Unlock()
-		return true
+		return p.To.Terminal() && i.clear(e.RunID)
 	}
 	return false
+}
+
+func (i *Index) clear(id domain.RunID) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	st := i.state[id]
+	if st == nil || !st.live {
+		return false
+	}
+	st.files, st.live = nil, false
+	return true
 }
 
 // Overlaps returns the current overlap set per run. Runs the store no

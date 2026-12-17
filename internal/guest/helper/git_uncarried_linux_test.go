@@ -85,8 +85,8 @@ func TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				runGit(t, p.checkout, "checkout", "-q", "-b", "side")
 				commitRandomIn(t, p.checkout, "side.bin", 100)
 				runGit(t, p.checkout, "checkout", "-q", p.branch)
+				write(t, p.checkout, "work.txt", "work\n")
 			},
-			kept: `local branch "side"`,
 		},
 		{
 			name: "a linked worktree",
@@ -195,6 +195,45 @@ func TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 	}
 }
 
+func TestVMSavedBranchAfterDiskRemoval(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	runGit(t, p.checkout, "switch", "--orphan", "assets")
+	tip := commitRandomIn(t, p.checkout, "preview.bin", 100000)
+	runGit(t, p.checkout, "switch", p.branch)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "20000")
+	if err := p.host.CheckUncarried(ctx, testRun); err == nil {
+		t.Fatal("saved a VM branch over the workspace bound")
+	}
+	if got, err := p.host.SavedBranches(ctx, testWorkspace, testRun); err != nil || len(got) != 0 {
+		t.Fatalf("failed save = %+v, %v", got, err)
+	}
+	runGit(t, p.repo, "config", "receive.maxInputSize", "1m")
+	if _, err := p.host.CommitAll(ctx, testRun, "wip: a task", removalAuthor, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.host.CheckUncarried(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	p.gone.Store(true)
+	if err := p.host.RemoveRunCheckout(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.host.SavedBranches(ctx, testWorkspace, testRun)
+	if err != nil || len(got) != 1 || got[0].Branch != "assets" || got[0].Commit != tip {
+		t.Fatalf("saved VM branches = %+v, %v", got, err)
+	}
+	if err = p.host.RestoreBranch(ctx, testWorkspace, testRun, got[0], "images"); err != nil {
+		t.Fatal(err)
+	}
+	if size := runGit(t, p.repo, "cat-file", "-s", "images:preview.bin"); size != "100000" {
+		t.Fatalf("recovered image size = %s", size)
+	}
+}
+
 // uncarriedReturns is the git service, saying when its Uncarried returns.
 type uncarriedReturns struct {
 	*gitService
@@ -252,9 +291,8 @@ func TestUncarriedLeavesOutWhatHeadHolds(t *testing.T) {
 func TestAGoneVMKeepsWhatItsLastCheckFound(t *testing.T) {
 	p := newGitPair(t, nil)
 	ctx := testContext(t)
-	runGit(t, p.checkout, "checkout", "-q", "-b", "side")
-	commitRandomIn(t, p.checkout, "side.bin", 100)
-	runGit(t, p.checkout, "checkout", "-q", p.branch)
+	runGit(t, p.checkout, "rm", "README")
+	runGit(t, p.checkout, "stash")
 	if err := p.host.CheckUncarried(ctx, testRun); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +301,7 @@ func TestAGoneVMKeepsWhatItsLastCheckFound(t *testing.T) {
 		t.Fatalf("check of a gone VM = %v, want nothing to do", err)
 	}
 	err := p.host.RemoveRunCheckout(ctx, testRun)
-	if !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), `local branch "side"`) {
-		t.Fatalf("removal = %v, want the disk kept for the side branch", err)
+	if !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "a stash") {
+		t.Fatalf("removal = %v, want the disk kept for the stash", err)
 	}
 }

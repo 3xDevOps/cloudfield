@@ -307,6 +307,9 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 // is empty: a kept disk carries the origin of the sandbox before. Any
 // other origin stays what the session made it.
 func reorigin(ctx context.Context, dir, origin string) error {
+	if origin == gitengine.NoCheckoutOrigin {
+		origin = ""
+	}
 	current, err := ownerGitOutput(ctx, dir, nil, "remote", "get-url", "origin")
 	if err != nil {
 		remotes, listErr := ownerGitOutput(ctx, dir, nil, "remote")
@@ -367,19 +370,15 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	}
 	git := func(args ...string) (string, error) {
 		out, gitErr := ownerGitOutput(ctx, dir, nil, args...)
-		// The origin may hold a credential, and this error becomes the session's failure reason.
-		if gitErr != nil && id.Origin != "" {
-			gitErr = errors.New(strings.ReplaceAll(gitErr.Error(), id.Origin, "<origin>"))
-		}
 		return strings.TrimSpace(out), gitErr
+	}
+	if err = gitengine.SetCheckoutOrigin(git, id.Origin, id.BaseBranch, id.Base); err != nil {
+		return err
 	}
 	steps := [][]string{
 		{"config", "cloudfield.base", id.Base},
 		{"config", "cloudfield.branch", id.Branch},
 		{"config", "cloudfield.workspace", id.Workspace},
-	}
-	if id.Origin != "" {
-		steps = append(steps, []string{"remote", "set-url", "origin", id.Origin})
 	}
 	// The index holds the stat data of the server that made the disk, so
 	// git reads every file to tell that none changed. A spare does that
@@ -402,7 +401,11 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	if err != nil {
 		return err
 	}
-	if _, err = git("checkout", "--quiet", "-B", id.Branch, id.Head); err != nil {
+	checkout := []string{"checkout", "--quiet", "-B", id.Branch, id.Head}
+	if id.Branch == "HEAD" {
+		checkout = []string{"checkout", "--quiet", "--detach", id.Head}
+	}
+	if _, err = git(checkout...); err != nil {
 		return err
 	}
 	if _, err = reconvert(git, changed, id.Head); err != nil {

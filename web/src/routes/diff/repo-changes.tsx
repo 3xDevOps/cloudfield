@@ -6,6 +6,7 @@ import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { coarsePointer, useElementSize, useMediaQuery } from '@/lib/hooks'
+import { branchLabel } from '@/lib/repos'
 import type { RunRepo } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import type { PatchFile } from '@/routes/diff/parse'
@@ -97,7 +98,7 @@ function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: Scop
     <section aria-label={repo.name} className="border-b border-seam">
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 bg-chrome px-3 py-1 text-ui-sm">
         <h3 className="font-medium text-text">{repo.name}</h3>
-        <span className="min-w-0 truncate font-code text-muted">{repo.branch}</span>
+        <span className="min-w-0 truncate font-code text-muted">{branchLabel(run)}</span>
         {!patch.loading && !patch.error && (
           <span className="flex items-center gap-2 tabular-nums text-muted">
             {plural(patch.files.length)}
@@ -183,7 +184,7 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
         <div ref={setToolbar} className="sticky top-0 z-20">
           <div role="group" aria-label={`${repo.name} changes`} className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-seam bg-chrome px-2 py-0.5 text-ui-sm text-muted">
             <span className="tabular-nums">{plural(files.length)}</span>
-            <span className="min-w-0 truncate font-code">{repo.branch}</span>
+            <span className="min-w-0 truncate font-code">{branchLabel(run)}</span>
             <RepoPR run={run} agent={agent} agentName={agentName} />
             <span className="ml-auto flex items-center gap-1">
               <Button variant="ghost" size="icon-sm" label="Refresh" onClick={data.refresh}>

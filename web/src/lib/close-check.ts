@@ -22,7 +22,10 @@ export function readCloseCheck(runID: string, outcome?: CloseOutcome): Promise<R
 /** A merged close asserts the work is merged, as the server's check does. */
 export function closeWarned(check: RunCloseCheck | undefined, outcome?: CloseOutcome): boolean {
   if (!check) return false
-  return Boolean(check.error) || check.warnings.some((warning) => !(outcome === 'merged' && warning.kind === 'unmerged_work'))
+  return Boolean(check.error) || check.warnings.some((warning) => {
+    if (outcome === 'completed' && !warning.subsession && (warning.kind === 'unmerged_work' || warning.kind === 'pull_request')) return false
+    return !(outcome === 'merged' && warning.kind === 'unmerged_work')
+  })
 }
 
 /** What a close was asked against; a close is dropped when this changed before it runs, such as after Not yet. */
@@ -32,7 +35,7 @@ export function closeState(run: Pick<Run, 'status_seq' | 'status' | 'review' | '
 
 export const closeBusyText = 'Another close is waiting for your answer, so this session was not closed'
 
-// Mirrors archiveHolding in internal/sshd/close_check.go: what keeps a completed session from being archived.
+// Bulk cleanup leaves open PRs visible. A person can archive one explicitly.
 const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'pull_request', 'awaited'])
 
 /** Every session's check, keyed by run id, 50 to a call; a failed or late call is the error of every session it covers. */

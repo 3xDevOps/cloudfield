@@ -167,6 +167,32 @@ func TestAReopenCutShortByACrashIsMadeAgain(t *testing.T) {
 	s.checkedOut(t, s.commit)
 }
 
+func TestReopenExcludesIntegratedUpstreamWork(t *testing.T) {
+	s := newEndedSession(t, "run-rebased")
+	s.reopen(t)
+	checkout := s.checkedOut(t, s.commit)
+	integrated := commitOn(t, s.repo, s.fork, "main", "upstream.txt")
+	runCheckoutGit(t, checkout, "fetch", s.repo, "main:refs/remotes/origin/main")
+	runCheckoutGit(t, checkout, "-c", "user.name=Agent", "-c", "user.email=agent@example.com", "rebase", "origin/main")
+	rebased := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	if _, err := s.e.PublishRunBranch(t.Context(), s.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.e.RemoveRunCheckout(t.Context(), s.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	latest := commitOn(t, s.repo, integrated, "main", "later.txt")
+	s.reopen(t)
+	s.checkedOut(t, rebased)
+	if tip := s.e.upstreamTip(checkout, "main"); tip != latest {
+		t.Fatalf("origin/main = %s, want %s", tip, latest)
+	}
+	patch, err := s.e.RunPatch(t.Context(), s.run.ID, PatchRequest{})
+	if err != nil || patch.Base != integrated || !strings.Contains(patch.Text, "work.txt") || strings.Contains(patch.Text, "upstream.txt") {
+		t.Fatalf("reopened changes = %+v, %v; want only the session edit", patch, err)
+	}
+}
+
 func TestReopenOfAMovedBranchStartsAtItsNewTip(t *testing.T) {
 	s := newEndedSession(t, "run-moved")
 	pushed := commitOn(t, s.repo, s.commit, s.run.Branch, "pushed.txt")

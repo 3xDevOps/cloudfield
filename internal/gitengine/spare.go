@@ -42,7 +42,7 @@ func publishRefs(run domain.RunID, meta runMeta) (staged, ref string, err error)
 // task names under prefix, and the workspace's repository holds it under
 // spareRefRoot.
 func (e *Engine) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, prefix, "", "", origin, copyObjects, true)
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, prefix, "", "", "", origin, copyObjects, true)
 }
 
 // reserveRunRef reserves at base the ref run publishes to, and returns it

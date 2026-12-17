@@ -44,7 +44,7 @@ test('a turn with no progress reads Possibly stalled with its last progress, and
   await expect(header.getByText(words)).toBeVisible()
   await expect(header.locator('[title^="Possibly stalled since"]')).toHaveAttribute('title', /Why: the stall check found no progress\.$/)
   await expect(runs.getByRole('button', { name: /^Needs you/ })).toHaveCount(0)
-  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Nothing is waiting on you.')
+  await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
   await expect(page.getByText('Disconnected', { exact: true })).toHaveCount(0)
   const row = callout.getByRole('button', { name: /^Possibly stalled/ })
   await expect(row).toContainText(words)

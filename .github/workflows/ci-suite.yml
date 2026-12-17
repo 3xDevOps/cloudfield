@@ -196,7 +196,7 @@ jobs:
             INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)" || status=1
         sudo env "PATH=$PATH" "HOME=$HOME" AETHER_ACP_IMAGE=aether-standard:ci \
           make test-integration INTEGRATION_PKGS=./internal/scheduler \
-            INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$' || status=1
+            INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$" || status=1
         sh scripts/standard-image-smoke.sh aether-standard:ci || status=1
         AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=${smoke:+aether-smoke:ci} AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=${smoke:+aether-smoke:ci} \
           AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=${smoke:+aether-smoke:ci} \

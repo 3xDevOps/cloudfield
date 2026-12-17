@@ -83,18 +83,18 @@ function PublishPanel({ run, client = api, quiet, repoName }: { run: ScopedRun; 
         <DialogHeader>
           <DialogTitle>{repoName ? `Publish ${repoName}` : 'Publish'}</DialogTitle>
           <DialogDescription>
-            Commit, push and open a pull request from the session's checkout with native Git, as the session's account.
+            Commit or push as the session’s account. Opening a pull request is optional.
           </DialogDescription>
         </DialogHeader>
-        <Checkout p={p} />
+        <Checkout p={p} showBranch={step !== 'push'} />
         {!p.canWrite && (
           <p className="text-ui-sm text-muted">You can read this checkout. Committing, pushing and opening a pull request need the collaborator role.</p>
         )}
         {p.status && (
           <Tabs value={step} onValueChange={setStep} className="grid min-w-0 gap-3">
             <TabsList look="segmented" className="justify-self-start">
-              <TabsTrigger value="commit">1 · Commit</TabsTrigger>
-              <TabsTrigger value="push">2 · Push and pull request</TabsTrigger>
+              <TabsTrigger value="commit">Commit · {p.status.changes?.length ?? 0}</TabsTrigger>
+              <TabsTrigger value="push">Push</TabsTrigger>
             </TabsList>
             <TabsContent value="commit">
               <CommitStep p={p} wrap={wrapping ?? coarse} onContinue={() => setStep('push')} />
@@ -109,21 +109,21 @@ function PublishPanel({ run, client = api, quiet, repoName }: { run: ScopedRun; 
   )
 }
 
-function Checkout({ p }: { p: Publish }) {
+function Checkout({ p, showBranch }: { p: Publish; showBranch: boolean }) {
   const status = p.status
   return (
     <section aria-label="Session checkout" className="grid min-w-0 gap-1">
       <div className="flex min-w-0 items-center gap-2 text-ui-sm text-muted">
         {status ? (
           <p className="min-w-0 flex-1 break-words">
-            <span className="font-code text-text">{status.branch || '(detached)'}</span> at{' '}
+            {(showBranch || status.detached) && <><span className="font-code text-text">{status.branch || '(detached)'}</span> at{' '}</>}
             <span className="font-code text-text" title={status.head}>{status.head.slice(0, 8) || '(unborn)'}</span> · as{' '}
-            {status.account_name || status.account_member_id} · GitHub <span className="text-text">{status.identity || 'login unavailable'}</span>
+            {status.account_name || status.account_member_id} · <span className="whitespace-nowrap">GitHub <span className="text-text">{status.identity || 'login unavailable'}</span></span>
           </p>
         ) : (
           <p className="min-w-0 flex-1">{p.errors.status ? 'Native Git status is unavailable.' : 'Loading native Git status…'}</p>
         )}
-        <Button variant="ghost" size="icon-sm" label="Refresh status" disabled={p.busy} onClick={() => void p.perform('status', p.refreshStatus)}>
+        <Button variant="ghost" size="icon-sm" hint="Refresh status" className="-mr-2" label="Refresh status" disabled={p.busy} onClick={() => void p.perform('status', p.refreshStatus)}>
           <RefreshCw className={cn(p.action === 'status' && 'animate-spin motion-reduce:animate-none')} />
         </Button>
       </div>

@@ -56,12 +56,13 @@ import { stateContextOf } from '@/store/selectors'
 
 const emptyMessages: RoomMessage[] = []
 
-export function Section({ id, title, count, inset, children }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode }) {
+export function Section({ id, title, count, inset, children, action }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
       <SectionLabel as="h2" className="flex items-center gap-1.5">
         {title}
         {count !== undefined && count > 0 && <span className="text-text tabular-nums">{count}</span>}
+        {action}
       </SectionLabel>
       {children}
     </section>
@@ -634,7 +635,7 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   const resume = useResumeAction(run, false).action
   const mobile = useIsMobile()
   const action = usePrimaryAction(run, shown, agent, nav) ?? (mobile && !keptCheckout(run) ? resume : null)
-  if (!condition) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
+  if (!condition) return null
   const lost = condition === 'conversation'
   const shell = agentNotRunning(run)
   return (
@@ -672,7 +673,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
   const now = useClock()
   const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
   const presented = useRunPresentation(run)
-  const showNeeds = waiting > 0 || (condition ? condition !== 'checkout-kept' : run.status !== 'merged' && !keptCheckout(run))
+  const showNeeds = waiting > 0 || (condition && condition !== 'checkout-kept')
   return (
     <div className="flex flex-col">
       {room.error && !room.errorFromComposer && (
