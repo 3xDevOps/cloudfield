@@ -24,14 +24,14 @@ type terminalEnv struct {
 	sr *saveRuntime
 }
 
-func newTerminalEnv(t *testing.T) *terminalEnv {
+func newTerminalEnv(t *testing.T, opts ...func(*Config)) *terminalEnv {
 	t.Helper()
 	var sr *saveRuntime
-	e := newSwitchEnv(t, func(cfg *Config) {
+	e := newSwitchEnv(t, append([]func(*Config){func(cfg *Config) {
 		cfg.VMSleepAfter = time.Nanosecond
 		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
 		cfg.Runtime = sr
-	})
+	}}, opts...)...)
 	supervisor := e.sup.exec
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, guestCPUScript) {

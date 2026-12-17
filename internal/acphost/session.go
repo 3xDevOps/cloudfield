@@ -41,6 +41,10 @@ var ErrUnsupportedImage = errors.New("acphost: agent does not support image prom
 // agent already took it, or it was settled otherwise. Nothing was sent.
 var ErrNotQueued = errors.New("acphost: the message is no longer queued behind the turn")
 
+// ErrNotTaken is a tagged prompt that Config.Take or Config.GiveBack did not
+// let through: none of it was written to the agent.
+var ErrNotTaken = fmt.Errorf("acphost: %w: the server did not hand the message to the agent", domain.ErrPromptNotSent)
+
 // RestoreError is why the agent did not restore the session Start was given.
 // No other session was started in its place.
 type RestoreError struct {
@@ -148,6 +152,16 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// Take, when set, records that the prompt sent with WithTag(tag) is
+	// handed to the agent, right before each write of it to the agent; its
+	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
+	// agent did not get after all wait again, with the same error when it
+	// may not. Both are called under the session's lock and must not wait
+	// on the session. Confirm, called without that lock, records that the
+	// agent accepted a prompt Take let through: it started a turn with it
+	// or added it to the running one.
+	Take, GiveBack func(tag string) error
+	Confirm        func(tag string)
 	// OnPart, when set, is called as each request that opens the session
 	// returns, answered or not: initialize, then session_resume,
 	// session_load or session_new as Start sends them.

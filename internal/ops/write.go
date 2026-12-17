@@ -601,9 +601,10 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	if params.IdempotencyKey == "" {
 		params.IdempotencyKey, dup, done = messageKey(info.Member.ID, params, time.Now())
 	}
-	// A refusal lets a keyless repeat through as a new message.
+	// A refusal, or a cancellation the server gave a reason, lets a keyless
+	// repeat through as a new message.
 	ended := func(res protocol.RunRoomPostResult, err error) {
-		refused := err == nil && res.Message.State == protocol.RoomMessageNotSent
+		refused := err == nil && (res.Message.State == protocol.RoomMessageNotSent || res.Message.State == protocol.RoomMessageCancelled && res.Message.Failure != nil)
 		done(err == nil && !refused, refused)
 	}
 	var res protocol.RunRoomPostResult
@@ -647,7 +648,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"idempotency_key %s belongs to a %s in session %s, so nothing was sent to its agent; send the message with another key", params.IdempotencyKey, kind, in.RunID)}
 	}
-	if m.State == protocol.RoomMessageNotSent {
+	if m.State == protocol.RoomMessageNotSent || m.State == protocol.RoomMessageCancelled && m.Failure != nil {
 		code, next := "no reason recorded", "aether_get_session shows the session's state; "
 		if m.Failure != nil {
 			// The result is shared with the calls that joined this delivery.
@@ -669,8 +670,11 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 			}
 		}
 		again := "send it again"
-		if in.IdempotencyKey != "" {
+		switch {
+		case in.IdempotencyKey != "":
 			again += " with a new idempotency_key, since " + in.IdempotencyKey + " returns this refusal"
+		case m.State == protocol.RoomMessageCancelled:
+			again += " with a new idempotency_key"
 		}
 		said := fmt.Sprintf("message to session %s was not sent (%s; the error is under untrusted.failure); %s%s", in.RunID, code, next, again)
 		if !neverReached(m.Failure) {

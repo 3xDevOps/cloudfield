@@ -658,7 +658,9 @@ then delivered into the turn of the agent that picks it up. A member without
 session is protected or the member does not control it, the session is paused
 or has not come back from the wake yet, or the agent does not support
 steering, the call sends nothing: it returns the message as stored, still
-queued, with the reason in `not_delivered`. If the steer itself fails,
+queued, with the reason in `not_delivered`. A message that protecting the
+session cancelled comes back as stored, cancelled, with no `not_delivered`.
+If the steer itself fails,
 the agent may have the message: it reads `uncertain` with the error and is not
 queued again. `cfd message` sends each call under a new key, so it
 cannot deliver a queued message now.
@@ -1146,10 +1148,12 @@ A message sent while no conversation is open is answered as `sent` with
 reaches the agent, in the order sent, once one opens. A move to another
 account keeps it for the conversation the move restores, and a server
 restart keeps it waiting. If the session closes, stops or switches to
-Standard first, the message reads **Not sent**: send it again. The chat
-marks it **Waits for a conversation**, and **Take back** on your own waiting
-message withdraws it and puts its text back in the message box. The session does not fall asleep while it
-waits.
+Standard first, the message reads **Not sent**: send it again. Protecting the
+session cancels it at once, unless you may steer the protected session: an
+admin, or its owner with the collaborator role. The chat marks it **Waits for
+a conversation**,
+and **Take back** on your own waiting message withdraws it and puts its text
+back in the message box. The session does not fall asleep while it waits.
 
 A new conversation starts with nobody's choice only when restoring is
 impossible by design or the earlier one held nothing, and the session's
