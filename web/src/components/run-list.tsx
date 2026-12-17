@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { useClock } from '@/lib/clock'
 import { useDelayed } from '@/lib/hooks'
+import { branchLabel } from '@/lib/repos'
 import { runLabel, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf, type PresentationState } from '@/lib/status'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
@@ -140,6 +141,7 @@ function Row({
   const navigate = useStore((s) => s.navigate)
   const now = useClock()
   const words = stateWords({ state, reason, cause, wait }, undefined, now)
+  const branch = branchLabel(run)
   const title = stateTitle({ state, reason, next, cause, wait }, since, now)
   return (
     <div
@@ -198,21 +200,21 @@ function Row({
             <span>{run.model ? `${run.harness} · ${run.model}` : run.harness}</span>
             <span aria-hidden> · </span>
             <span
-              data-run-navigation-exempt={run.branch ? 'true' : undefined}
-              className={run.branch ? 'select-text font-code' : undefined}
-              title={run.branch || undefined}
+              data-run-navigation-exempt={branch ? 'true' : undefined}
+              className={branch ? 'select-text font-code' : undefined}
+              title={branch || undefined}
               onMouseDown={
-                run.branch
+                branch
                   ? (event) => event.stopPropagation()
                   : undefined
               }
               onClick={
-                run.branch
+                branch
                   ? (event) => event.stopPropagation()
                   : undefined
               }
             >
-              {run.branch || 'No branch assigned'}
+              {branch || 'No branch assigned'}
             </span>
             {words.detail && (
               <>

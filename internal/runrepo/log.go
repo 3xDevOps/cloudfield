@@ -42,6 +42,36 @@ func (s *Service) upstreamBase(ctx context.Context, run Execution, baseBranch, f
 	return "", forkPoint, nil
 }
 
+// One Git read for both the commit and its branch, including detached HEAD.
+// On the closing read, also check any remote-tracking ref the log used.
+func (s *Service) logHead(ctx context.Context, run Execution, baseRef, base string) (Expected, error) {
+	args := []string{"rev-parse", "HEAD^{commit}"}
+	if baseRef != "" {
+		args = append(args, "refs/remotes/"+baseRef+"^{commit}")
+	}
+	args = append(args, "--symbolic-full-name", "HEAD")
+	text, err := complete(s.git(ctx, run, false, args...))
+	if err != nil {
+		return Expected{}, err
+	}
+	head, ref, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if baseRef != "" {
+		actual, branch, _ := strings.Cut(ref, "\n")
+		if actual != base {
+			return Expected{}, fmt.Errorf("runrepo: %s changed while reading the log; refresh before acting", baseRef)
+		}
+		ref = branch
+	}
+	if ref == "HEAD" {
+		return Expected{Head: head}, nil
+	}
+	branch, ok := strings.CutPrefix(ref, "refs/heads/")
+	if !ok {
+		return Expected{}, fmt.Errorf("runrepo: unexpected HEAD ref %q", ref)
+	}
+	return Expected{Branch: branch, Head: head}, nil
+}
+
 // Log reads the run branch against its upstream base: the commits on each
 // side of their merge base and the paths a merge of the two would conflict
 // on. merge-tree writes only unreferenced objects; refs, index and worktree
@@ -55,18 +85,11 @@ func (s *Service) Log(ctx context.Context, run Execution, req LogRequest) (LogRe
 	if req.Limit == 0 {
 		req.Limit = protocol.DefaultRunGitLogLimit
 	}
-	out, err := s.git(ctx, run, false, "rev-parse", "--verify", "HEAD^{commit}")
-	head, err := complete(out, err)
+	expected, err := s.logHead(ctx, run, "", "")
 	if err != nil {
 		return result, err
 	}
-	result.Head = strings.TrimSpace(head)
-	out, err = s.git(ctx, run, false, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err == nil {
-		result.Branch = strings.TrimSpace(out.Stdout)
-	} else if !exitedOne(out, err) {
-		return result, err
-	}
+	result.Head, result.Branch = expected.Head, expected.Branch
 	result.BaseRef, result.Base, err = s.upstreamBase(ctx, run, req.BaseBranch, req.ForkPoint)
 	if err != nil {
 		return result, err
@@ -74,7 +97,7 @@ func (s *Service) Log(ctx context.Context, run Execution, req LogRequest) (LogRe
 	if !validOID(result.Head) || !validOID(result.Base) {
 		return result, errors.New("runrepo: invalid native commit ID")
 	}
-	out, err = s.git(ctx, run, false, "merge-base", result.Head, result.Base)
+	out, err := s.git(ctx, run, false, "merge-base", result.Head, result.Base)
 	if err == nil {
 		result.MergeBase = strings.TrimSpace(out.Stdout)
 	} else if !exitedOne(out, err) {
@@ -104,16 +127,23 @@ func (s *Service) Log(ctx context.Context, run Execution, req LogRequest) (LogRe
 	}
 	if err != nil && (!exitedOne(out, err) || out.Truncated) {
 		result.ConflictsError = err.Error()
-		return result, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		paths := strings.Split(strings.TrimSuffix(out.Stdout, "\x00"), "\x00")
 		for _, path := range paths[1:] {
 			result.Conflicts = append(result.Conflicts, protocol.RunGitConflict{Path: path})
 		}
-		err = s.conflictingCommits(ctx, run, req.Limit, result.Head+".."+result.Base, paths[1:], result.Upstream)
+		if err = s.conflictingCommits(ctx, run, req.Limit, result.Head+".."+result.Base, paths[1:], result.Upstream); err != nil {
+			return result, err
+		}
 	}
-	return result, err
+	actual, err := s.logHead(ctx, run, result.BaseRef, result.Base)
+	if err != nil {
+		return LogResult{}, err
+	}
+	if actual != expected {
+		return LogResult{}, &StaleError{Expected: expected, Actual: actual, Detached: actual.Branch == ""}
+	}
+	return result, nil
 }
 
 // conflictingCommits sets Paths on each of commits that touches one of the

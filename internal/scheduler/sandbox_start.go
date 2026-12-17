@@ -809,7 +809,7 @@ func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool
 
 func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {
 	confined := s.sandboxConfined(run.ID)
-	origins := map[domain.WorkspaceID]string{ws.ID: carry.Origin(ws, confined)}
+	origins := map[domain.WorkspaceID]string{ws.ID: checkoutOrigin(run, ws, confined)}
 	for _, extra := range run.Extras {
 		extraWS, err := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
 		if err != nil {

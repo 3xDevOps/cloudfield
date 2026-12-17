@@ -291,6 +291,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const asked = useRef<RunView | null>(null)
   // A phone's tabs swap the view in place, so back leaves the session instead of stepping through them.
   const go = useCallback((next: RunView, options?: NavigateOptions, extra?: Record<string, string>) => {
+    if (next === 'changes') setOverlayDetails(false)
     const params = { ...extra, runId: run.id, view: next }
     const s = useStore.getState()
     if (mobile) {

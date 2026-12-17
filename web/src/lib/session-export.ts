@@ -4,6 +4,7 @@
 import { ApiError, codeNotFound, codeUnavailable, type Api } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import { message } from '@/lib/format'
+import { branchLabel } from '@/lib/repos'
 import type { SessionFrame, SessionItem, SessionMessage, SessionToolCall } from '@/lib/session-types'
 import { runLabel } from '@/lib/status'
 import type { RecordedPullRequest, Run, TerminalHistoryResult } from '@/lib/types'
@@ -222,10 +223,15 @@ async function terminal(client: Client, runID: string): Promise<string> {
 }
 
 function header(run: Run, pullRequests: RecordedPullRequest[], workspace: string | undefined, now: Date): string {
+  const branch = branchLabel(run)
+  const start = run.start_pr
   const lines = [
     `- Session: \`${run.id}\``,
     `- Workspace: ${workspace ?? run.workspace_id}`,
-    ...(run.branch ? [`- Branch: \`${run.branch}\``] : []),
+    ...(branch ? [`- Branch: \`${branch}\``] : []),
+    ...(start ? [`- Started from: ${start.repository}#${start.number} (\`${start.head_repository}:${start.head_branch}\` → \`${start.base_branch}\`)`] : run.base_branch ? [`- Base: \`${run.base_branch}\``] : []),
+    ...(run.base_commit ? [`- Starting commit: \`${run.base_commit}\``] : []),
+    ...(run.branch && run.branch !== branch ? [`- Cloudfield backup: \`${run.branch}\``] : []),
     `- Agent: ${[run.harness, run.model].filter(Boolean).join(', ')}`,
     `- Status: ${run.status}${run.reason ? ` (${run.reason})` : ''}`,
     ...pullRequests.map((pr) => `- Pull request: ${pr.url} (${pr.state})`),

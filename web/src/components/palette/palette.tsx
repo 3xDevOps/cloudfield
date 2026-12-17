@@ -20,6 +20,7 @@ import {
 } from '@/lib/commands'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
+import { branchLabel } from '@/lib/repos'
 import { presentRun, runLabel, stateLabel, stateTone } from '@/lib/status'
 import { surfaces } from '@/lib/surfaces'
 import { useStore } from '@/store'
@@ -137,7 +138,11 @@ export function PaletteBody({
   const boardActions = board.filter((command) => !navigationCommandIDs.has(command.id))
   // The value is what cmdk scores: the label the row shows, never the full
   // task text. The id keeps two otherwise identical rows distinct.
-  const runValue = (run: RunRecord) => `${runLabel(run)} ${run.branch} ${run.harness} ${workspaces[run.workspace_id]?.name ?? ''} ${run.id}`
+  const runValue = (run: RunRecord) => {
+    const backup = run.working_branch ? ` ${run.branch}` : ''
+    const pr = run.start_pr ? ` ${run.start_pr.repository}#${run.start_pr.number}` : ''
+    return `${runLabel(run)} ${branchLabel(run)}${backup}${pr} ${run.harness} ${workspaces[run.workspace_id]?.name ?? ''} ${run.id}`
+  }
   const runItems = (search ? runs : runs.slice(0, browseRunLimit)).map(({ run, state }) => ({ run, state, value: runValue(run) }))
   const query = search.trim().toLowerCase()
   const people = query.length < 2 ? [] : Object.values(members)
@@ -165,7 +170,7 @@ export function PaletteBody({
       <span className="min-w-0 flex-1">
         <span className="block truncate">{runLabel(run)}</span>
         <span className="block truncate text-ui-sm text-muted">
-          {workspaces[run.workspace_id]?.name ?? 'Workspace'} · {run.branch || 'No branch'}
+          {workspaces[run.workspace_id]?.name ?? 'Workspace'} · {run.start_pr && `#${run.start_pr.number} · `}{branchLabel(run) || 'No branch'}
         </span>
       </span>
       <span className="shrink-0 text-ui-sm font-medium text-muted">
