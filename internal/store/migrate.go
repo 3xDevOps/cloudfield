@@ -4559,13 +4559,15 @@ CREATE TABLE assistant_context_options (
 	`
 ALTER TABLE assistant_contexts ADD COLUMN level_cause TEXT NOT NULL DEFAULT '' CHECK (level_cause IN ('', 'error'));
 `,
-	// v190: a reason stays on a person-trust entry only when the member
-	// wrote it, in every stored version too.
+	// v190: on a person-trust entry that is not a rule, a reason stays
+	// only when the member wrote it, in every stored version too; a rule
+	// keeps the reason the member saved it with.
 	`
 UPDATE assistant_memory SET reason = '', reason_by = ''
-	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
+	WHERE kind <> 'rule' AND trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
 UPDATE assistant_memory_versions SET reason = '', reason_by = ''
-	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
+	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '')
+	AND entry_id IN (SELECT id FROM assistant_memory WHERE kind <> 'rule');
 `,
 }
 

@@ -2,15 +2,17 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 )
 
-// v190: a reason stays on a person-trust entry only when the member wrote
-// it, in the entry and in every stored version; a reason at any other
-// trust stays. An Undo after the upgrade restores no person-trust version
+// v190: on a person-trust entry that is not a rule, a reason stays only
+// when the member wrote it, in the entry and in every stored version; a
+// reason at any other trust stays, and a rule keeps the reason the member
+// saved it with. An Undo after the upgrade restores no person-trust version
 // with a reason the member did not write.
 func TestPersonTrustKeepsOnlyTheMembersReason(t *testing.T) {
 	t.Parallel()
@@ -23,12 +25,15 @@ func TestPersonTrustKeepsOnlyTheMembersReason(t *testing.T) {
 		INSERT INTO assistant_memory (id, member_id, kind, slug, state, written_by, source_kind, trust, confirmed, reason, reason_by, version, body, created_at, updated_at)
 			VALUES ('e1', 'm1', 'lesson', 'a', 'active', 'person', 'settings', 'person', 1, 'a teammate said so', 'assistant', 2, 'squash first', 1, 2),
 			       ('e2', 'm1', 'lesson', 'b', 'active', 'person', 'settings', 'person', 1, 'the team agreed', 'person', 1, 'rebase first', 1, 1),
-			       ('e3', 'm1', 'lesson', 'c', 'active', 'assistant', 'message', 'server', 0, 'seen in a review', 'assistant', 1, 'tag, then promote', 1, 1);
+			       ('e3', 'm1', 'lesson', 'c', 'active', 'assistant', 'message', 'server', 0, 'seen in a review', 'assistant', 1, 'tag, then promote', 1, 1),
+			       ('e4', 'm1', 'rule', 'migrations', 'active', 'person', 'card', 'person', 1, 'the deploy broke last time', 'assistant', 2, 'ask me before migrations', 1, 2);
 		INSERT INTO assistant_memory_versions (entry_id, version, change, body, reason, reason_by, state, share, written_by, source_kind, trust, changed_by, created_at)
 			VALUES ('e1', 1, 'create', 'prefer rebasing', 'a teammate said so', 'assistant', 'quarantined', 'mine', 'assistant', 'message', 'team', 'assistant', 1),
 			       ('e1', 2, 'edit', 'squash first', 'a teammate said so', 'assistant', 'active', 'mine', 'person', 'settings', 'person', 'person', 2),
 			       ('e2', 1, 'create', 'rebase first', 'the team agreed', 'person', 'active', 'mine', 'person', 'settings', 'person', 'person', 1),
-			       ('e3', 1, 'create', 'tag, then promote', 'seen in a review', 'assistant', 'active', 'mine', 'assistant', 'message', 'server', 'assistant', 1);`,
+			       ('e3', 1, 'create', 'tag, then promote', 'seen in a review', 'assistant', 'active', 'mine', 'assistant', 'message', 'server', 'assistant', 1),
+			       ('e4', 1, 'create', 'ask me first', 'the deploy broke last time', 'assistant', 'active', 'mine', 'person', 'card', 'person', 'person', 1),
+			       ('e4', 2, 'edit', 'ask me before migrations', 'the deploy broke last time', 'assistant', 'active', 'mine', 'person', 'card', 'person', 'person', 2);`,
 		testKey(t, "")); err != nil {
 		t.Fatalf("seed rows: %v", err)
 	}
@@ -41,6 +46,7 @@ func TestPersonTrustKeepsOnlyTheMembersReason(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	type reason struct{ text, by string }
+	rule := reason{"the deploy broke last time", "assistant"}
 	for _, tc := range []struct {
 		query string
 		args  []any
@@ -53,6 +59,9 @@ func TestPersonTrustKeepsOnlyTheMembersReason(t *testing.T) {
 		{`SELECT reason, reason_by FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`, []any{"e1", 2}, reason{}},
 		{`SELECT reason, reason_by FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`, []any{"e2", 1}, reason{"the team agreed", "person"}},
 		{`SELECT reason, reason_by FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`, []any{"e3", 1}, reason{"seen in a review", "assistant"}},
+		{`SELECT reason, reason_by FROM assistant_memory WHERE id = ?`, []any{"e4"}, rule},
+		{`SELECT reason, reason_by FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`, []any{"e4", 1}, rule},
+		{`SELECT reason, reason_by FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`, []any{"e4", 2}, rule},
 	} {
 		var got reason
 		if qerr := db.db.QueryRow(tc.query, tc.args...).Scan(&got.text, &got.by); qerr != nil {
@@ -70,6 +79,20 @@ func TestPersonTrustKeepsOnlyTheMembersReason(t *testing.T) {
 	}
 	if _, err = db.UndoMemoryWrite(ctx, "m1", "e1", 3, ""); err != nil {
 		t.Fatal(err)
+	}
+	if _, _, err = db.EditMemoryEntry(ctx, "m1", "e4", 2, memstore.Edit{Body: &body}); !errors.Is(err, memstore.ErrEditRule) {
+		t.Errorf("edit of a rule entry = %v; want %v", err, memstore.ErrEditRule)
+	}
+	if _, err = db.UndoMemoryWrite(ctx, "m1", "e4", 2, ""); !errors.Is(err, memstore.ErrEditRule) {
+		t.Errorf("undo on a rule entry = %v; want %v", err, memstore.ErrEditRule)
+	}
+	var kept int
+	if err = db.db.QueryRow(`SELECT (SELECT COUNT(*) FROM assistant_memory WHERE id = 'e4' AND reason = 'the deploy broke last time' AND reason_by = 'assistant')
+		+ (SELECT COUNT(*) FROM assistant_memory_versions WHERE entry_id = 'e4' AND reason = 'the deploy broke last time' AND reason_by = 'assistant')`).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 3 {
+		t.Errorf("after the refused edit and Undo, %d of the rule entry's 3 rows keep its reason; want 3", kept)
 	}
 	var n int
 	if err = db.db.QueryRow(`SELECT (SELECT COUNT(*) FROM assistant_memory WHERE id = 'e1' AND trust = 'person' AND reason <> '' AND reason_by <> 'person')
