@@ -17,15 +17,43 @@ interface StripLine {
   state: string
   rest: string
   mayMerge?: boolean
-  /** The Assistant is paused: the line says how to resume it. */
-  paused?: boolean
+  /** Each Pause that holds: who resumes it, and the command they run. */
+  resumes?: Resume[]
+}
+
+interface Resume {
+  who: string
+  command: string
+}
+
+const resume = 'cloudfield grant resume'
+
+/** name as one shell word. */
+const shellWord = (name: string) => /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`
+
+const pausedState = {
+  own: 'Carried, but your Assistant is paused',
+  workspace: 'Carried, but Assistants are paused in this workspace',
+  server: 'Carried, but Assistants are paused on this server',
+}
+
+function resumeOf(carry: RunCarryState, by: 'own' | 'workspace' | 'server'): Resume {
+  switch (by) {
+    case 'own':
+      return { who: 'resume it with', command: resume }
+    case 'workspace':
+      return { who: 'a workspace admin resumes them with', command: `${resume} --workspace ${shellWord(carry.paused_workspace ?? '')}` }
+    case 'server':
+      return { who: 'a super admin resumes them with', command: `${resume} --server` }
+  }
 }
 
 /** What the Assistant does on the session, by its tree's mark and mode; null when the strip says nothing. */
 function stripLine(carry: RunCarryState): StripLine | null {
   // A lift lets a tree merge only while it is confined: one that started again unconfined keeps its lift and asks.
   const mayMerge = Boolean(carry.lifted_at) && carry.mode === 'confined'
-  const merges = mayMerge ? '' : ' · cannot merge'
+  // An unconfined sandbox holds the owner's GitHub login and merges with it.
+  const merges = carry.unconfined ? ' · runs with your GitHub login' : mayMerge ? '' : ' · cannot merge'
   if (carry.still_carried) {
     return { state: 'This session started as a carried session and still runs as one.', rest: ' Its merges come to you as requests on Needs you.' }
   }
@@ -37,11 +65,13 @@ function stripLine(carry: RunCarryState): StripLine | null {
     case 'ask_first':
       return { state: 'Your Assistant asks you first on this one', rest: '', mayMerge }
     case 'carried':
-      if (carry.paused) return { state: 'Carried, but your Assistant is paused', rest: `: it answers nothing${merges}`, mayMerge, paused: true }
+      if (carry.paused_by?.length) {
+        return { state: pausedState[carry.paused_by[0]], rest: `: it answers nothing${merges}`, mayMerge, resumes: carry.paused_by.map((by) => resumeOf(carry, by)) }
+      }
       if (mayMerge) return { state: 'Carried by your Assistant', rest: '', mayMerge }
       if (carry.mode === 'confined') return { state: 'Carried by your Assistant', rest: ': answers routine questions and one-time permissions · cannot merge' }
       if (carry.mode === 'fallback') {
-        return { state: 'Carried by your Assistant', rest: `: answers only with this session's own default · cannot merge${carry.reason ? ` · ${carry.reason}` : ''}` }
+        return { state: 'Carried by your Assistant', rest: `: answers only with this session's own default${merges}${carry.reason ? ` · ${carry.reason}` : ''}` }
       }
   }
   return null
@@ -58,8 +88,6 @@ const choices: Record<CarryMark, { label: string; to: CarryMark }[]> = {
   ],
   taken_over: [{ label: 'Carry it again', to: 'carried' }],
 }
-
-const resume = 'cloudfield grant resume'
 
 interface Action {
   label: string
@@ -90,7 +118,7 @@ export function WorkStrip({ run }: RunSlotProps) {
   const line = stripLine(carry)
   if (!line) return null
   const subsessions = carry.subsessions ?? 0
-  const paused = Boolean(line.paused) && !unsure
+  const paused = Boolean(line.resumes) && !unsure
 
   const read = (done: (failed?: unknown) => void) =>
     readCarryTree(useStore, api, run.id).then(() => done(), (failed: unknown) => done(failed))
@@ -140,9 +168,9 @@ export function WorkStrip({ run }: RunSlotProps) {
               {line.rest}
               {line.mayMerge && <> · <span className="text-state-needs-you">may merge</span></>}
               {subsessions > 0 && ` · with ${subsessions} ${subsessions === 1 ? 'subsession' : 'subsessions'}`}
-              {line.paused && (mobile
-                ? <span className="block">Resume it with <Code className="select-all whitespace-nowrap">{resume}</Code></span>
-                : <> · resume it with <Code className="select-all whitespace-nowrap">{resume}</Code></>)}
+              {line.resumes?.map(({ who, command }) => mobile
+                ? <span key={command} className="block">{who.charAt(0).toUpperCase()}{who.slice(1)} <Code className="select-all whitespace-nowrap">{command}</Code></span>
+                : <span key={command}> · {who} <Code className="select-all whitespace-nowrap">{command}</Code></span>)}
             </span>
           )}
         </p>
@@ -156,7 +184,7 @@ export function WorkStrip({ run }: RunSlotProps) {
           ))}
         </div>
       </div>
-      {carry.ordinary && !unsure && <p className="text-ui-sm text-muted">Your Assistant answers this session's questions and it cannot merge until you allow it; from its next start it runs in a restricted sandbox.</p>}
+      {carry.ordinary && !unsure && <p className="text-ui-sm text-muted">Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.</p>}
       {carry.locked && !unsure && <p className="text-ui-sm text-muted">{carry.locked}</p>}
       {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
     </div>

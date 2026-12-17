@@ -109,11 +109,10 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	if err != nil {
 		return nil
 	}
-	paused, err := v.s.paused(ctx, run)
-	if err != nil {
+	if out.PausedBy, out.PausedWorkspace, err = v.s.pauses(ctx, run); err != nil {
 		return nil
 	}
-	out.Subsessions, out.Paused = len(tree)-1, paused
+	out.Subsessions, out.Paused = len(tree)-1, len(out.PausedBy) > 0
 	if row == nil {
 		out.PreSetup = !out.Ordinary
 		return out
@@ -121,6 +120,11 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	out.Mark, out.Version, out.Liftable = row.State, row.Version, st.Liftable
 	if st.Carried && st.Mode == ModeFallback {
 		out.Reason = st.Code.Words()
+		sb, err := v.s.store.NewestCarrySandbox(ctx, run.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		out.Unconfined = err == nil && !sb.Confined
 	}
 	if st.Lifted {
 		lift, held, err := v.s.store.CarryLifted(ctx, row.MemberID, row.RootRunID)
@@ -134,16 +138,30 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	return out
 }
 
-// paused reports whether the member's Pause, the server's or that of run's
-// workspace holds.
-func (s *Service) paused(ctx context.Context, run *domain.Run) (bool, error) {
-	if p, err := s.store.GetPause(ctx, run.MemberID); err != nil || p != nil {
-		return p != nil, err
+// pauses names the Pauses that hold for run's owner, in the order the
+// strip names them: their own, run's workspace's, then the server's; and
+// the name of the workspace whose Pause holds.
+func (s *Service) pauses(ctx context.Context, run *domain.Run) ([]string, string, error) {
+	var by []string
+	var workspace string
+	if p, err := s.store.GetPause(ctx, run.MemberID); err != nil {
+		return nil, "", err
+	} else if p != nil {
+		by = append(by, "own")
 	}
-	for _, scope := range []string{store.ServerScope, store.WorkspaceScope(run.WorkspaceID)} {
-		if p, err := s.store.GetScopePause(ctx, scope); err != nil || p != nil {
-			return p != nil, err
+	if p, err := s.store.GetScopePause(ctx, store.WorkspaceScope(run.WorkspaceID)); err != nil {
+		return nil, "", err
+	} else if p != nil {
+		ws, err := s.store.GetWorkspace(ctx, run.WorkspaceID)
+		if err != nil {
+			return nil, "", err
 		}
+		by, workspace = append(by, "workspace"), ws.Name
 	}
-	return false, nil
+	if p, err := s.store.GetScopePause(ctx, store.ServerScope); err != nil {
+		return nil, "", err
+	} else if p != nil {
+		by = append(by, "server")
+	}
+	return by, workspace, nil
 }

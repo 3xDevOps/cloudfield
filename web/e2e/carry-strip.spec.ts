@@ -124,7 +124,7 @@ test('a session with no carried state has no strip', async ({ page, aether }) =>
 })
 
 test('the strip says a carried session\'s Assistant is paused, and counts the tree\'s subsessions', async ({ page, aether }, testInfo) => {
-  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true })
+  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true, paused_by: ['own'] })
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge · with 2 subsessions · resume it with cloudfield grant resume`)).toBeVisible()
@@ -135,9 +135,48 @@ test('the strip says a carried session\'s Assistant is paused, and counts the tr
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-1280.png'), animations: 'disabled' })
 
-  plant.carry = { ...plant.carry!, paused: undefined, subsessions: 1 }
+  plant.carry = { ...plant.carry!, paused: undefined, paused_by: undefined, subsessions: 1 }
   await page.reload()
   await expect(bar.getByText(`${lines.confined} · with 1 subsession`)).toBeVisible()
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-subsession-1280.png'), animations: 'disabled' })
+})
+
+test('a fallback session that runs unconfined says it runs with the owner\'s GitHub login', async ({ page, aether }, testInfo) => {
+  const { url } = await plantCarried(page, aether,
+    { mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 1, unconfined: true },
+    { mode: 'fallback', reason: 'a repository uses Git LFS' })
+  await page.goto(url)
+  const bar = strip(page)
+  await expect(bar.getByText(`${lines.unconfined} · a repository uses Git LFS`)).toBeVisible()
+  await expect(bar.getByText('cannot merge')).toHaveCount(0)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('carry-strip-unconfined-1280.png'), animations: 'disabled' })
+})
+
+test('the strip names each Pause that holds and who resumes it', async ({ page, aether }, testInfo) => {
+  const { url, plant } = await plantCarried(page, aether,
+    { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['workspace'], paused_workspace: 'acme' })
+  await page.goto(url)
+  const bar = strip(page)
+  await expect(bar.getByText(`${lines.pausedWorkspace}: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace acme`)).toBeVisible()
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-workspace-1280.png'), animations: 'disabled' })
+
+  plant.carry = { ...plant.carry!, paused_by: ['server'], paused_workspace: undefined }
+  await page.reload()
+  await expect(bar.getByText(`${lines.pausedServer}: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`)).toBeVisible()
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-server-1280.png'), animations: 'disabled' })
+
+  plant.carry = { ...plant.carry!, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'acme' }
+  await page.reload()
+  await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge · resume it with cloudfield grant resume · ` +
+    'a workspace admin resumes them with cloudfield grant resume --workspace acme · a super admin resumes them with cloudfield grant resume --server')).toBeVisible()
+  for (const command of await bar.locator('code').all()) {
+    expect(await command.evaluate((el) => el.getClientRects().length), 'each command on one line').toBe(1)
+  }
+  expect(await overflowX(page)).toBe(0)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-all-1280.png'), animations: 'disabled' })
 })

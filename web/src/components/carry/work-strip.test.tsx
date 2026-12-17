@@ -63,19 +63,39 @@ describe('WorkStrip', () => {
   })
 
   it('says a carried session\'s Assistant is paused, in the tone of what waits on the owner, and keeps its buttons', () => {
-    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, lifted_at: '2026-12-15T09:00:00Z', subsessions: 2 })
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['own'], lifted_at: '2026-12-15T09:00:00Z', subsessions: 2 })
     expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · may merge · with 2\u00a0subsessions · resume it with cloudfield grant resume')
     expect(screen.getByText('cloudfield grant resume').tagName).toBe('CODE')
     expect(screen.getByText('cloudfield grant resume').className).toContain('whitespace-nowrap')
     expect(document.querySelector('[data-slot="work-strip"]')!.className).toContain('bg-state-needs-you-soft')
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
     cleanup()
-    show({ mode: 'confined', mark: 'carried', version: 1, paused: true })
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['own'] })
     expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume')
     cleanup()
-    show({ mode: 'confined', mark: 'ask_first', version: 1, paused: true })
+    show({ mode: 'confined', mark: 'ask_first', version: 1, paused: true, paused_by: ['own'] })
     expect(line()).toBe('Your Assistant asks you first on this one')
     expect(document.querySelector('[data-slot="work-strip"]')!.className).not.toContain('bg-state-needs-you-soft')
+  })
+
+  it('says a fallback session that runs unconfined runs with the owner\'s GitHub login, paused or not', () => {
+    show({ mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 2, unconfined: true })
+    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default · runs with your GitHub login · a repository uses Git LFS")
+    cleanup()
+    show({ mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 2, unconfined: true, paused: true, paused_by: ['own'] })
+    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · runs with your GitHub login · resume it with cloudfield grant resume')
+  })
+
+  it('names each Pause that holds and who resumes it, the owner\'s own first', () => {
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['workspace'], paused_workspace: 'acme' })
+    expect(line()).toBe('Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace acme')
+    cleanup()
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['server'] })
+    expect(line()).toBe('Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server')
+    cleanup()
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['own', 'workspace', 'server'], paused_workspace: "Ada's team" })
+    expect(line()).toBe("Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume · a workspace admin resumes them with cloudfield grant resume --workspace 'Ada'\\''s team' · a super admin resumes them with cloudfield grant resume --server")
+    expect(screen.getAllByText(/^cloudfield grant resume/).map((c) => c.tagName)).toEqual(['CODE', 'CODE', 'CODE'])
   })
 
   it('counts the tree\'s subsessions on any line', () => {
@@ -119,7 +139,7 @@ describe('WorkStrip', () => {
     show({ mode: 'off', version: 0, ordinary: true })
     expect(line()).toBe('Not carried: it started as an ordinary session')
     expect(buttons()).toEqual(['Carry this one'])
-    const what = screen.getByText("Your Assistant answers this session's questions and it cannot merge until you allow it; from its next start it runs in a restricted sandbox.")
+    const what = screen.getByText("Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.")
     expect(screen.getByRole('button', { name: 'Carry this one' }).compareDocumentPosition(what) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     vi.mocked(api.carryAdopt).mockReturnValueOnce(new Promise(() => {}))
     fireEvent.click(screen.getByRole('button', { name: 'Carry this one' }))

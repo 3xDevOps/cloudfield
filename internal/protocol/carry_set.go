@@ -44,16 +44,24 @@ type CarryAdoptParams struct {
 // newest sandbox started confined, so it still runs as a carried session;
 // Mark is empty and Version 0.
 type RunCarryState struct {
-	Mode         string `json:"mode"`
-	Reason       string `json:"reason,omitempty"`
-	LiftedAt     string `json:"lifted_at,omitempty"`
-	Liftable     bool   `json:"liftable,omitempty"`
-	Mark         string `json:"mark,omitempty"`
-	Version      int    `json:"version"`
-	PreSetup     bool   `json:"pre_setup,omitempty"`
-	Ordinary     bool   `json:"ordinary,omitempty"`
-	Subsessions  int    `json:"subsessions,omitempty"`
-	Paused       bool   `json:"paused,omitempty"`
+	Mode        string `json:"mode"`
+	Reason      string `json:"reason,omitempty"`
+	LiftedAt    string `json:"lifted_at,omitempty"`
+	Liftable    bool   `json:"liftable,omitempty"`
+	Mark        string `json:"mark,omitempty"`
+	Version     int    `json:"version"`
+	PreSetup    bool   `json:"pre_setup,omitempty"`
+	Ordinary    bool   `json:"ordinary,omitempty"`
+	Subsessions int    `json:"subsessions,omitempty"`
+	Paused      bool   `json:"paused,omitempty"`
+	// PausedBy names each Pause that holds, in this order: "own",
+	// "workspace", "server". PausedWorkspace is the name of the workspace
+	// whose Pause holds.
+	PausedBy        []string `json:"paused_by,omitempty"`
+	PausedWorkspace string   `json:"paused_workspace,omitempty"`
+	// Unconfined is a tree whose session's newest sandbox started
+	// unconfined: it runs with its owner's GitHub login.
+	Unconfined   bool   `json:"unconfined,omitempty"`
 	Locked       string `json:"locked,omitempty"`
 	NoDevice     bool   `json:"no_device,omitempty"`
 	StillCarried bool   `json:"still_carried,omitempty"`

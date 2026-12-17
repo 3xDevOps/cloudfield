@@ -21,6 +21,9 @@ export interface CarryState {
   pre_setup?: boolean
   subsessions?: number
   paused?: boolean
+  paused_by?: ('own' | 'workspace' | 'server')[]
+  paused_workspace?: string
+  unconfined?: boolean
 }
 
 export interface Sent {
@@ -171,4 +174,7 @@ export const lines = {
   takenOver: 'You took this over. Your Assistant does nothing here.',
   preSetup: 'Not carried: started before you set up your Assistant',
   paused: 'Carried, but your Assistant is paused',
+  unconfined: "Carried by your Assistant: answers only with this session's own default · runs with your GitHub login",
+  pausedWorkspace: 'Carried, but Assistants are paused in this workspace',
+  pausedServer: 'Carried, but Assistants are paused on this server',
 }
