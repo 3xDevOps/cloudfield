@@ -105,5 +105,5 @@ func (e *Engine) CheckLaunchBranch(ctx context.Context, ws domain.WorkspaceID, b
 // branch, as a person gave it at launch: exactly that name, or an error
 // wrapping ErrBranchName that says why not.
 func (e *Engine) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (checkoutPath, made string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", "", branch, origin, copyObjects, false)
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, "", "", branch, "", origin, copyObjects, false)
 }

@@ -292,6 +292,16 @@ describe('the lead pull request and the rest', () => {
     expect(await screen.findByRole('dialog', { name: 'Pull request #9' })).toBeTruthy()
   })
 
+  it('links to the starting PR before a recorded state arrives, then uses the recorded result once', async () => {
+    const start = { repository: 'acme/app', number: 7, title: 'Fix login', head_repository: 'alice/app', head_branch: 'fix/login', base_branch: 'release' }
+    renderHeader([recorded(7, { repository: 'Acme/App' })], { status: 'completed', start_pr: start })
+    const group = within(screen.getByRole('group', { name: 'Pull request' }))
+    expect(group.getByRole('link', { name: 'Pull request #7 on GitHub' })).toHaveProperty('href', 'https://github.com/acme/app/pull/7')
+    expect(group.getByText('At launch')).toBeTruthy()
+    expect(await group.findByText('Merged')).toBeTruthy()
+    expect(group.queryByRole('button', { name: /Show all/ })).toBeNull()
+  })
+
   it('keeps an ended session\'s newest open pull request in the header, with its state in place of checks', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderHeader([recorded(8, { state: 'open', draft: true }), recorded(7)], { status: 'completed' })

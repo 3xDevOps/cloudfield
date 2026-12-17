@@ -63,7 +63,7 @@ type Reopened []ReopenedCheckout
 // sandbox is or ever was confined; only then does a kept checkout take its
 // origin from origins. A failure leaves nothing it made.
 func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool) (Reopened, error) {
-	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Branch: run.Branch, BaseBranch: run.BaseBranch, BaseCommit: run.BaseCommit, Key: run.ID}}, run.Extras...)
+	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Branch: run.Branch, WorkingBranch: run.WorkingBranch, BaseBranch: run.BaseBranch, BaseCommit: run.BaseCommit, Key: run.ID}}, run.Extras...)
 	out := make(Reopened, len(repos))
 	errs := make([]error, len(repos))
 	var wg sync.WaitGroup
@@ -118,7 +118,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 	if err != nil {
 		return ReopenedCheckout{}, err
 	}
-	meta := runMeta{Base: r.BaseCommit, Branch: r.Branch, BaseBranch: r.BaseBranch, Workspace: r.WorkspaceID}
+	meta := runMeta{Base: r.BaseCommit, Branch: r.Branch, WorkingBranch: r.WorkingBranch, BaseBranch: r.BaseBranch, Workspace: r.WorkspaceID}
 	if e.cfg.VM != nil {
 		// The disk is cut over the base branch's prepared disk, which the
 		// server keeps, unless the base is another session's branch.

@@ -175,6 +175,8 @@ import type {
   UpdateBuildStatus,
   UpdateStatus,
   Workspace,
+  WorkspaceBranches,
+  SavedBranch,
   WorkspaceEnvironment,
   WorkspaceVariable,
   SystemStatsParams,
@@ -584,6 +586,10 @@ export interface RunLaunchParams {
   linear_issue_url?: string
   /** The session's branch, used as given; absent lets the agent name it. */
   branch?: string
+  from_branch?: string
+  from_workspace?: boolean
+  continue_branch?: boolean
+  pull_request?: number
   workspace_id: string
   task?: string
   harness: string
@@ -721,6 +727,10 @@ export const api = {
   /** Without limits it reads them; an admin's limits change them. */
   workspaceChildLimits: (workspaceID: string, limits: Partial<ChildLimits> = {}) =>
     call<ChildLimits>('workspace.child_limits', { workspace_id: workspaceID, ...limits }),
+  savedBranches: (runID: string, repo?: string) =>
+    call<{ branches: SavedBranch[] }>('run.saved_branches', { run_id: runID, repo }).then((r) => r.branches),
+  restoreBranch: (runID: string, saved: SavedBranch, name: string, repo?: string) =>
+    call<SavedBranch>('run.restore_branch', { run_id: runID, repo, ...saved, name }),
   runGitStatus: (params: RunGitStatusParams) =>
     call<RunGitStatusResult>('run.git.status', params),
   runGitDiff: (params: RunGitDiffParams) =>
@@ -1103,6 +1113,8 @@ export const api = {
     call<{ workspace: Workspace }>('workspace.add', params).then(
       (r) => r.workspace,
     ),
+  workspaceBranches: (workspaceID: string, query?: string, page?: number) =>
+    call<WorkspaceBranches>('workspace.branches', { workspace_id: workspaceID, query, page }),
   workspaceListFull: () =>
     call<{ workspaces: Workspace[] }>('workspace.list').then(
       (r) => r.workspaces,

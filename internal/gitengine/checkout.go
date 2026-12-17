@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,8 +44,9 @@ const (
 // keeps every per-run operation self-describing from the run id alone, so
 // the engine still needs no registration step after a restart.
 type runMeta struct {
-	Base   string `json:"base"`
-	Branch string `json:"branch"`
+	Base          string `json:"base"`
+	Branch        string `json:"branch"`
+	WorkingBranch string `json:"working_branch,omitempty"`
 	// BaseBranch is the branch the run forked from; empty for checkouts
 	// created before it was recorded.
 	BaseBranch string             `json:"base_branch,omitempty"`
@@ -167,10 +169,23 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
 func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, task, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, prefix, task, "", origin, copyObjects, false)
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, prefix, task, "", "", origin, copyObjects, false)
 }
 
-func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, task, named, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
+// CreateContinuingCheckout checks out an existing name in the isolated clone.
+// Automatic publication reserves its own ref, never the developer's branch.
+func (e *Engine) CreateContinuingCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, working, origin string, copyObjects bool) (checkoutPath, backup string, err error) {
+	if !validWorkingBranch(working) || working == "HEAD" || e.checkBranchName(ctx, working) != nil {
+		return "", "", fmt.Errorf("%w %q: cannot check out this branch", ErrBranchName, working)
+	}
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, prefix, "", "", working, origin, copyObjects, false)
+}
+
+func validWorkingBranch(name string) bool {
+	return name == "HEAD" || len(name) <= 1024 && validStartBranch(name) && name != PreparedBranch && !strings.HasPrefix(name, PreparedBranch+"/")
+}
+
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, task, named, working, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -193,7 +208,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return "", "", fmt.Errorf("gitengine: base commit %q for branch %q is not a commit", baseCommit, baseBranch)
 	}
 	if e.cfg.VM != nil {
-		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, prefix, task, named, origin, spare)
+		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, prefix, task, named, working, origin, spare)
 	}
 
 	if cloneErr := e.cloneCheckout(ctx, ws, repo, checkoutPath, copyObjects); cloneErr != nil {
@@ -216,7 +231,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 				"run", run, "branch", branch, "error", delErr)
 		}
 	}
-	if err := e.checkOutAt(ctx, run, checkoutPath, baseCommit, origin, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, Spare: spare}); err != nil {
+	if err := e.checkOutAt(ctx, run, checkoutPath, baseCommit, origin, runMeta{Base: baseCommit, Branch: branch, WorkingBranch: working, BaseBranch: baseBranch, Workspace: ws, Spare: spare}); err != nil {
 		cleanup()
 		return "", "", err
 	}
@@ -233,18 +248,23 @@ func (e *Engine) cloneCheckout(ctx context.Context, ws domain.WorkspaceID, repo,
 	return e.cloneRepo(ctx, ws, checkout, objects, "--no-checkout", repo, checkout)
 }
 
-// checkOutAt puts the clone at checkout on meta's branch at commit, records
+// checkOutAt puts the clone on the working branch at commit, records
 // meta in its git config and as run's identity, and points its origin
 // remote at origin when that is set.
 func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, commit, origin string, meta runMeta) error {
-	if _, err := e.git(ctx, checkout, "checkout", "-B", meta.Branch, commit); err != nil {
+	working := cmp.Or(meta.WorkingBranch, meta.Branch)
+	args := []string{"checkout", "-B", working, commit}
+	if working == "HEAD" {
+		args = []string{"checkout", "--detach", commit}
+	}
+	if _, err := e.git(ctx, checkout, args...); err != nil {
 		return err
 	}
 	// git flushes no loose object by default, so a sandbox that stops
 	// uncleanly can leave one cut short, which the server then refuses.
 	for key, val := range map[string]string{
 		cfgBase:            meta.Base,
-		cfgBranch:          meta.Branch,
+		cfgBranch:          working,
 		cfgWorkspace:       string(meta.Workspace),
 		"core.fsync":       "objects,derived-metadata",
 		"core.fsyncMethod": "batch",

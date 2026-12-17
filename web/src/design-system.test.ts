@@ -72,7 +72,6 @@ const rules: Rule[] = [
       'components/feed-entry.tsx',
       'components/run-input-indicator.tsx',
       'components/run-list.tsx',
-      'routes/diff/conflict-chips.tsx',
     ],
   },
   {

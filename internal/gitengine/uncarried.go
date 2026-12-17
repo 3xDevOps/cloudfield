@@ -357,11 +357,10 @@ func (e *Engine) worktreeDirty(ctx context.Context, key domain.RunID, checkout, 
 	return out != "", err
 }
 
-// CheckUncarried records, in the store of run's checkout and of each of its
-// extra repositories, what the checkout holds that a commit of it cannot
-// carry and the workspace has not saved, for RemoveRunCheckout to keep
-// the checkout; it clears the record of a checkout that holds
-// nothing more. A checkout in a VM is listed by its guest, so the VM must
+// CheckUncarried privately saves local branches that would otherwise be
+// lost and records what still needs the checkout, for RemoveRunCheckout.
+// Each extra repository is checked separately. A clean check clears its
+// previous record. A checkout in a VM is listed by its guest, so the VM must
 // run; one whose VM the runtime no longer has is left as it is. A check
 // that cannot run is recorded as the reason to keep the checkout and
 // returned: guest.ErrGuestCheckOutdated for a guest older than the check,
@@ -397,19 +396,26 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	} else if err != nil {
 		return nil, false, err
 	}
+	list := func() ([]UncarriedWork, error) { return e.ListUncarried(ctx, key) }
 	if meta.VM {
-		var g *guest.Git
-		g, err = e.vmGit(ctx, key)
+		g, err := e.vmGit(ctx, key)
 		if errors.Is(err, guest.ErrVMNotRunning) && errors.Is(err, runtime.ErrNotFound) {
 			return nil, false, nil
 		}
-		if err == nil {
-			found, err = g.Uncarried(ctx, string(key))
-			err = vmErr(err)
+		if err != nil {
+			return nil, true, err
 		}
-	} else {
-		found, err = e.ListUncarried(ctx, key)
+		// A refusal writes a marker in the snapshot store. Initialize it
+		// first even if the VM has not yet sent a diff or a commit.
+		if _, storeErr := e.vmStore(ctx, key, meta); storeErr != nil {
+			return nil, true, storeErr
+		}
+		list = func() ([]UncarriedWork, error) {
+			work, listErr := g.Uncarried(ctx, string(key))
+			return work, vmErr(listErr)
+		}
 	}
+	found, err = list()
 	if err != nil {
 		return nil, true, err
 	}
@@ -419,98 +425,39 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	} else if err != nil {
 		return nil, true, err
 	}
-	found = slices.DeleteFunc(found, func(w UncarriedWork) bool {
-		if !validObjectID(w.Commit) {
-			return false
-		}
-		refs := []string{"--no-replace-objects", "for-each-ref", "--count=1", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/"}
-		if w.Kind == uncarriedBranch {
-			refs = append(refs, landedRef(key, w.Commit))
-		}
-		held, _ := e.git(ctx, repo, refs...)
-		return held != ""
-	})
-	found, err = e.saveLandedBranches(ctx, key, meta, repo, found)
-	return found, true, err
-}
-
-func landedRef(key domain.RunID, tip string) string {
-	run, _ := domain.ParentRun(key)
-	return "refs/aether/landed/" + string(run) + "/" + tip
-}
-
-// Switching branches in a checkout moves the workspace session branch to
-// the new HEAD. After a squash the old tip is on neither branch. Only the
-// server's own publish log can establish that this exact tip was published;
-// neither a local branch name nor the session's close outcome can.
-func (e *Engine) saveLandedBranches(ctx context.Context, key domain.RunID, meta runMeta, repo string, found []UncarriedWork) ([]UncarriedWork, error) {
-	// A candidate becomes safe to drop only when the pin transaction succeeds.
-	candidates := make(map[string]bool)
+	var remaining, branches []UncarriedWork
 	for _, w := range found {
-		if w.Kind == uncarriedBranch && validObjectID(w.Commit) {
-			candidates[w.Commit] = false
+		if len(w.Commit) == len(meta.Base) && validObjectID(w.Commit) {
+			// Cleanup can still move the backup to HEAD after this check.
+			held, checkErr := e.git(ctx, repo, "--no-replace-objects", "for-each-ref", "--count=2", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/")
+			if checkErr == nil && held != "" && (w.Kind != uncarriedBranch || held != "refs/heads/"+meta.Branch) {
+				continue
+			}
+			if w.Kind == uncarriedBranch {
+				branches = append(branches, w)
+				continue
+			}
 		}
+		remaining = append(remaining, w)
 	}
-	if len(candidates) == 0 {
-		return found, nil
+	if len(branches) == 0 {
+		return remaining, true, ctx.Err()
 	}
-	base, err := workspaceBranchRef(meta.BaseBranch)
+	if err = e.saveBranches(ctx, key, meta, repo, branches); err != nil {
+		return append(remaining, branches...), true, fmt.Errorf("gitengine: save the session's local branches: %w", err)
+	}
+	// A pack can take long enough for another writer to move a branch or
+	// leave more work. Never retire the checkout on the earlier listing.
+	again, err := list()
 	if err != nil {
-		return found, nil
+		return remaining, true, err
 	}
-	at := readRefBestEffort(ctx, e, repo, base)
-	if at == "" {
-		return found, nil
+	if !slices.Equal(found, again) {
+		return again, true, errors.New("gitengine: the checkout changed while saving its local branches")
 	}
-	log, err := e.git(ctx, repo, "--no-replace-objects", "reflog", "show", "-n", "1024", "--format=%H %gs", "refs/heads/"+meta.Branch, "--")
-	if err != nil {
-		if exists, refErr := e.branchExists(ctx, repo, meta.Branch); refErr == nil && !exists {
-			return found, nil
-		}
-		return found, err
-	}
-	var saved []string
-	for line := range strings.SplitSeq(log, "\n") {
-		id, message, _ := strings.Cut(line, " ")
-		if matched, ok := candidates[id]; !ok || matched || message != publishMessage(key) {
-			continue
-		}
-		// The close check's cache may predate a rewrite of the base.
-		landed, _, mergeErr := e.landedSince(ctx, repo, at, id, "", false)
-		if mergeErr != nil {
-			return found, mergeErr
-		}
-		if landed {
-			candidates[id] = true
-			saved = append(saved, id)
-		} else {
-			delete(candidates, id)
-		}
-	}
-	if len(saved) == 0 {
-		return found, nil
-	}
-	// Keep the original commits as well as the merged changes. The reflog
-	// expires, and the evidence prune can run between the walk and this pin.
-	release, err := e.fenceRepo(ctx, repo)
-	if err != nil {
-		return found, err
-	}
-	defer release()
-	args := append([]string{"--no-replace-objects", "rev-list", "--objects", "--quiet"}, saved...)
-	if _, err = e.git(ctx, repo, append(args, "--not", "--branches", "--tags")...); err != nil {
-		return found, err
-	}
-	lines := []string{"verify " + base + " " + at}
-	for _, tip := range saved {
-		lines = append(lines, "update "+landedRef(key, tip)+" "+tip)
-	}
-	if err = e.updateRefs(ctx, repo, "", lines...); err != nil {
-		return found, fmt.Errorf("gitengine: save the session's earlier commits: %w", err)
-	}
-	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
-		return w.Kind == uncarriedBranch && candidates[w.Commit]
-	}), nil
+	return slices.DeleteFunc(remaining, func(w UncarriedWork) bool {
+		return w.Kind == uncarriedWorktree && slices.ContainsFunc(branches, func(b UncarriedWork) bool { return b.Commit == w.Commit })
+	}), true, nil
 }
 
 // recordUncarried writes found, and failure when the check failed or ran

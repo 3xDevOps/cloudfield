@@ -402,7 +402,11 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	if err != nil {
 		return err
 	}
-	if _, err = git("checkout", "--quiet", "-B", id.Branch, id.Head); err != nil {
+	checkout := []string{"checkout", "--quiet", "-B", id.Branch, id.Head}
+	if id.Branch == "HEAD" {
+		checkout = []string{"checkout", "--quiet", "--detach", id.Head}
+	}
+	if _, err = git(checkout...); err != nil {
 		return err
 	}
 	if _, err = reconvert(git, changed, id.Head); err != nil {

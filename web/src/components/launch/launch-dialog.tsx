@@ -3,7 +3,8 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } fr
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
-import { launchDraftGatewayPending, type LaunchDraft } from '@/components/launch/draft'
+import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
+import { BranchPicker } from '@/components/launch/branch-picker'
 import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
 import { agentLabel } from '@/components/launch/modes'
@@ -138,6 +139,15 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
   const [task, setTask] = useState(restored?.task ?? prefill)
   const [branch, setBranch] = useState(restored?.branch ?? '')
+  const [startWorkspace, setStartWorkspace] = useState(restored?.workspace ?? workspaceID)
+  const [selectedStart, setSelectedStart] = useState<BranchStart | undefined>(restored?.start)
+  if (startWorkspace !== workspaceID) {
+    setStartWorkspace(workspaceID)
+    setSelectedStart(undefined)
+  }
+  const startOffered = features?.includes('branch-start')
+  const start = startOffered ? selectedStart : undefined
+  const continuing = start && ('number' in start || start.continue)
   const pictures = useLaunchImages()
   const imagesOffered = cap.hasMethod('terminal.image') && cap.hasMethod('run.inject')
   const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
@@ -294,6 +304,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     permission, childRuns, limits, harness, mode, model, effort, task,
     ...(link ? { linear: link } : {}),
     ...(branch ? { branch } : {}),
+    ...(selectedStart && { start: selectedStart }),
     ...(login ? { login } : {}),
     ...(codex.pick && { codexLogin: codex.pick }),
     ...(followUp ? { followUp } : {}),
@@ -306,7 +317,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, link, login, codex.pick, followUp, reopened, launchDraftError])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -403,6 +414,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   }
 
   const launchRun = async () => {
+    if (selectedStart && !startOffered) throw new Error('This server cannot start from the branch or pull request in this draft. Update the server or start a new session.')
     const trimmed = task.trim()
     const chosenModel = model.trim()
     const signedIn = sameIdentity()
@@ -427,7 +439,12 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
-      ...(branch.trim() ? { branch: branch.trim() } : {}),
+      ...(start && ('number' in start ? { pull_request: start.number } : {
+        from_branch: start.name,
+        ...(start.workspace && { from_workspace: true }),
+        ...(start.continue && { continue_branch: true }),
+      })),
+      ...(!continuing && branch.trim() ? { branch: branch.trim() } : {}),
       ...(sharedAccount ? { account_member_id: account } : {}),
       ...(codex.pick
         ? { login: codex.pick.id, no_fallback: true }
@@ -633,7 +650,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
   const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
-  const branchChoice = <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={workspace?.base_branch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
+  const branchStart = startOffered && workspace && (
+    <BranchPicker key={workspaceID} phone={phone} workspace={workspace} start={start} branch={branch.trim()} disabled={launching}
+      onChange={(next) => { setError(null); setSelectedStart(next) }} />
+  )
+  const branchChoice = !continuing && <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={start && 'name' in start ? start.name : workspace?.base_branch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
   const launchLabel = (
@@ -677,6 +698,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         onAgent={(name) => { setError(null); choice.choose(name) }}
         workspaces={allWorkspaces}
         workspace={workspace}
+        branchStart={branchStart && <div className="grid min-w-0 gap-2">{branchStart}{branchChoice}</div>}
         onWorkspace={(id) => { setError(null); setPickedWorkspace(id) }}
         accountName={sharedAccount ? accountName : undefined}
         login={loginChoice || undefined}
@@ -691,7 +713,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             {childRunsChoice}
             {reposChoice}
             {limitsChoice}
-            <div className={group}>{branchChoice}</div>
+            {!branchStart && <div className={group}>{branchChoice}</div>}
           </>
         }
         notes={notes}
@@ -735,7 +757,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       >
         <DialogHeader>
           <DialogTitle>New session</DialogTitle>
-          <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace's base branch.</DialogDescription>
+          <DialogDescription className="sr-only">Starts an agent in its own sandbox.</DialogDescription>
         </DialogHeader>
         <form
           id="launch-form"
@@ -749,6 +771,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             <AgentOptions choice={choice} onSetUp={setUp} onChoice={edited} disabled={launching} />
             {notes}
           </div>
+          {branchStart && <div className={group}>{branchStart}{branchChoice}</div>}
           <div className={group}>{accountChoice}</div>
           <div className={group}>
             {permissionChoice}
@@ -759,13 +782,13 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             {reposChoice}
             {limitsChoice}
           </div>
-          <div className={group}>{branchChoice}</div>
+          {!branchStart && <div className={group}>{branchChoice}</div>}
           {failure}
         </form>
         {summary}
         <DialogFooter className="sm:items-center">
           <div className="min-w-0 max-sm:order-last sm:mr-auto">
-            <WorkspaceLine workspace={workspace} />
+            {branchStart ? <p aria-label="Target workspace" title={workspace.name} className="truncate text-ui-sm text-muted">In <span className="text-text">{workspace.name}</span></p> : <WorkspaceLine workspace={workspace} />}
           </div>
           {reopened
             ? <Button variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={() => discard(false)}>Delete draft</Button>

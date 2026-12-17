@@ -4,7 +4,7 @@ import { GitBranch } from '@/components/icons'
 import { MissingRun } from '@/components/missing-run'
 import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
-import { useAhead } from '@/components/workflow/git-data'
+import { refreshGitLog, useAhead } from '@/components/workflow/git-data'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
@@ -199,6 +199,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               onRefresh={() => {
                 useStore.getState().refreshDiff(runID)
                 loadPatch(runID, from)
+                if ((run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.log')) refreshGitLog(runID)
               }}
               onJump={jump}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}

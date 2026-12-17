@@ -1323,6 +1323,10 @@ session branches and pull requests go. A source URL must not contain credentials
 
 - Mirroring private source shares its code with every member and run in the
   workspace. It does not lend them the admin's GitHub login.
+- After adoption, members who can launch can select other branches of the
+  configured source. PR starts fetch the head through that source, not a
+  contributor's URL. Review the code before running it: the checkout can
+  contain setup scripts or instructions from a fork.
 - The server administrator can copy the deploy key, and a backup of `mirrors/`
   is a credential backup. On GitHub, install only the printed public key and
   leave **Allow write access** off.

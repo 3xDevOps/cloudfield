@@ -8,6 +8,7 @@ import { api } from '@/lib/api'
 import { clockTime, elapsed, errorSentence } from '@/lib/format'
 import { useCanResume } from '@/lib/resume'
 import { stateName, stateWords } from '@/lib/status'
+import { branchLabel } from '@/lib/repos'
 import { overlapFileCount } from '@/lib/types'
 import { CardActionButton, cardAction, HeldResume, ResumeButton } from '@/routes/board/card-action'
 import type { LaneEdge } from '@/routes/board/lanes/edges'
@@ -51,6 +52,7 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
 }) {
   const { card } = lane
   const { run } = card
+  const branch = branchLabel(run)
   const navigate = useStore((s) => s.navigate)
   const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0])
   const overlaps = useStore((s) => s.overlaps[run.id])
@@ -75,7 +77,7 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
           words.label !== stateName(card) && words.label,
           words.detail,
           card.next,
-          run.branch && `${run.branch}${totals && !snapshot?.notCurrent ? ` +${totals.additions} −${totals.deletions}` : ''}`,
+          branch && `${branch}${totals && !snapshot?.notCurrent ? ` +${totals.additions} −${totals.deletions}` : ''}`,
           snapshot?.notCurrent && notCurrentLine(snapshot.notCurrent, now),
           pending > 0 && `${pending} ${pending === 1 ? 'input' : 'inputs'} waiting`,
           overlaps !== undefined && overlaps.length > 0 && `Overlaps ${overlaps.length} ${overlaps.length === 1 ? 'session' : 'sessions'} on ${sharedFiles} files`,

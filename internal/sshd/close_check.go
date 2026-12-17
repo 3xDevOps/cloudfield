@@ -179,8 +179,11 @@ func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome doma
 	}
 	merged := s.workMerged(ctx, run, prs, true)
 	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork,
-			Detail: "Commits on " + run.Branch + " are not merged into " + cmp.Or(run.BaseBranch, "its base branch")})
+		detail := "Commits on " + run.Branch + " are not merged into " + cmp.Or(run.BaseBranch, "its base branch")
+		if run.WorkingBranch != "" {
+			detail = "Working on " + run.WorkingBranch + ". Cloudfield backup: " + run.Branch
+		}
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Detail: detail})
 	}
 	return out, merged, nil
 }
@@ -218,6 +221,9 @@ type fetchlessKey struct{}
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) bool {
 	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
 	if slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		if run.WorkingBranch != "" && (pr.HeadBranch != run.WorkingBranch || run.WorkingBranch == "HEAD") {
+			return false
+		}
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	}) {
 		return true
@@ -339,8 +345,8 @@ func plural(n int, one, many string) string {
 
 // archiveHolds refuses to archive a completed session whose result still
 // awaits review, which would hide a standing need, or that still holds work a
-// close would warn about: live subsessions, a pull request not merged, or
-// sessions waiting on it. A Final session was closed past those warnings
+// close would interrupt: live subsessions or sessions waiting on it.
+// Archiving a session has no effect on its PRs. A Final session was closed past those warnings
 // already. The check runs before SetArchived takes its lock, so work that
 // appears in between is not seen.
 func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id domain.RunID) *protocol.Error {
@@ -376,7 +382,7 @@ func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id do
 
 func archiveHolding(kind string) bool {
 	switch kind {
-	case protocol.CloseWarningSubsessions, protocol.CloseWarningPullRequest, protocol.CloseWarningAwaited:
+	case protocol.CloseWarningSubsessions, protocol.CloseWarningAwaited:
 		return true
 	}
 	return false

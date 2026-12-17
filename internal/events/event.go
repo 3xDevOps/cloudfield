@@ -399,6 +399,8 @@ type RunDiffPayload struct {
 	// differs from the previous snapshot's means a commit landed between them.
 	Head        string `json:"head,omitempty"`
 	HeadSubject string `json:"head_subject,omitempty"`
+	// Only a switch needs to report the checkout name. It can change without a new commit.
+	WorkingBranch string `json:"working_branch,omitempty"`
 	// Tree is the git tree recorded for this snapshot: the whole worktree's
 	// content at that instant. Empty when the tree could not be written, or
 	// on events from a server that predates snapshot trees.

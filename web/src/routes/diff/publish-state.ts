@@ -6,8 +6,8 @@ import type {
   FileRead, RunGitCommitResult, RunGitDiffResult, RunGitExpected, RunGitPushResult,
   RunGitPushTarget, RunGitStatusResult, RunPRCreateResult, RunPRStatusResult, RunPRTarget,
 } from '@/lib/types'
-import { refreshPullRequest, repoParam, repoWorkspaceID, trackPullRequest, type ScopedRun } from '@/routes/diff/publish-pr'
-import { completeTarget, defaultPRTarget, defaultPushTarget } from '@/routes/diff/publish-target'
+import { refreshPullRequest, repoParam, repoWorkspaceID, trackPullRequest, usePullRequest, type ScopedRun } from '@/routes/diff/publish-pr'
+import { checkoutPR, completeTarget, defaultPRTarget, defaultPushTarget, publishSource, pushMatches, sameBranch, type PublishSource } from '@/routes/diff/publish-target'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
 
@@ -44,11 +44,13 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
   const [commitMessage, setCommitMessage] = useState('')
   const [commit, setCommit] = useState<RunGitCommitResult | null>(null)
   const [push, setPush] = useState<RunGitPushResult | null>(null)
-  const [source, setSource] = useState<string>()
+  const [source, setSource] = useState<PublishSource>({})
   const [pushEdit, setPushEdit] = useState<Partial<RunGitPushTarget>>({})
   const [targetEdit, setTargetEdit] = useState<Partial<RunPRTarget>>({})
   const [prReview, setPRReview] = useState<PRReview | null>(null)
   const [discoverable, setDiscoverable] = useState(false)
+  const [requestPR, setRequestPR] = useState<boolean>()
+  const tracked = usePullRequest(run, false)
   const [creation, setCreation] = useState<RunPRCreateResult | null>(null)
   // The exact target of a creation whose outcome is unknown. Until it is found, nothing else is looked up.
   const [unsettled, setUnsettled] = useState<RunPRTarget | null>(null)
@@ -65,12 +67,22 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
   // The server needs push in the run's workspace and in the repository's.
   const canWrite = [self.role, runRole].every((role) => isAdminRole(role) || role === 'collaborator')
   const expected = statusReady && status && !status.error ? { branch: status.branch, head: status.head } : null
-  const pushTarget = { ...(status ? defaultPushTarget(status, workspace?.origin) : noPush), ...pushEdit }
-  const target = unsettled ?? { ...defaultPRTarget(pushTarget, run.base_branch || workspace?.base_branch || '', source), ...targetEdit }
+  const start = checkoutPR(run, status)
+  const defaultPush = status ? defaultPushTarget(status, workspace?.origin, start) : noPush
+  const pushTarget = { ...defaultPush, ...pushEdit }
+  if (status && pushEdit.remote && pushEdit.remote !== defaultPush.remote && pushEdit.head_branch === undefined) {
+    pushTarget.head_branch = status.branch
+  }
+  const target = unsettled ?? { ...defaultPRTarget(pushTarget, run.base_branch || workspace?.base_branch || '', source, start), ...targetEdit }
   const targetComplete = completeTarget(target)
+  const existing = tracked.feedback?.pull_request
+  const trackedOpen = existing?.state === 'open' && tracked.checkout === status?.branch && pushMatches(pushTarget, existing) &&
+    existing.repository === target.repository && existing.base_branch === target.base_branch
+  const wantsPR = requestPR ?? (!run.working_branch && !start && !!status?.identity && !!target.repository && !sameBranch(target) &&
+    caps.hasMethod('run.pr.status') && caps.hasMethod('run.pr.create'))
   // A run that has committed nothing still has its base's subject at HEAD.
   const title = titleEdit ?? (status && status.head !== run.base_commit ? status.head_subject ?? '' : '')
-  const currentPRReview = prReview && expected && prReview.expected.branch === expected.branch && prReview.expected.head === expected.head &&
+  const currentPRReview = prReview && status && prReview.expected.branch === status.branch && prReview.expected.head === status.head &&
     JSON.stringify(prReview.target) === JSON.stringify(target) ? prReview : null
   /** This dialog already pushed the HEAD on screen to the destination on screen. */
   const pushed = !!push?.pushed && push.head === expected?.head && JSON.stringify(push.target) === JSON.stringify(pushTarget)
@@ -81,12 +93,17 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
   }, [])
 
   useEffect(() => {
-    if (!open || requested.current) return
+    if (!open) {
+      requested.current = false
+      return
+    }
+    if (requested.current) return
     requested.current = true
     void perform('status', refreshStatus)
   }, [open])
 
-  const discovers = open && discoverable && !busy && !uncertain && !!expected && targetComplete && !!status?.identity && caps.hasMethod('run.pr.status')
+  const discovers = open && discoverable && !busy && !uncertain && !!expected && targetComplete && !!status?.identity &&
+    (wantsPR || !!start || trackedOpen) && caps.hasMethod('run.pr.status')
   useEffect(() => {
     if (!discovers) return
     setDiscoverable(false)
@@ -114,10 +131,19 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
     setPRReview(null)
     const [next, mirror] = await Promise.all([
       client.runGitStatus({ run_id: run.id, ...repoParam(run) }),
-      // Without the source, the pull request defaults to the repository pushed to.
-      client.workspaceMirrorStatus(repoWorkspaceID(run)).then((result) => result.source_url, () => undefined),
+      publishSource(client, repoWorkspaceID(run)),
     ])
     if (!mounted.current) return
+    if (status && !next.error && status.branch !== next.branch) {
+      // Keep an explicitly chosen remote, never a previous branch's head or PR.
+      setPushEdit(!run.start_pr && pushEdit.remote ? { remote: pushEdit.remote, repository: pushEdit.repository } : {})
+      setTargetEdit({})
+      setRequestPR(undefined)
+      setTitle(null)
+      setBody('')
+      setDraft(false)
+      setPaths([])
+    }
     setStatus(next)
     setSource(mirror)
     setStatusReady(true)
@@ -182,7 +208,7 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
     setStatusReady(false)
     const result = await client.runGitPush({ run_id: run.id, ...repoParam(run), expected, target: pushTarget })
     setPush(result)
-    if (result.pushed) void refreshPullRequest(run, client)
+    if (result.pushed && (wantsPR || start || trackedOpen || currentPRReview?.result.pull_request)) void refreshPullRequest(run, client)
     await refreshStatus()
   }
 
@@ -192,6 +218,11 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
     const result = await client.runPRStatus({ run_id: run.id, ...repoParam(run), expected, target })
     if (!mounted.current) return
     setPRReview({ target: { ...target }, expected, result })
+    if (result.actual) {
+      setStatusReady(false)
+      setReviewed(null)
+      return
+    }
     if (!result.pull_request || result.error) return
     setUnsettled(null)
     void follow(target)
@@ -200,7 +231,7 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
   // Only a destination the member chose is pinned: the checkout's own is found again as the checkout moves.
   function follow(found: RunPRTarget) {
     const chosen = Object.keys(pushEdit).length + Object.keys(targetEdit).length > 0
-    return chosen ? trackPullRequest(run, found, client) : refreshPullRequest(run, client)
+    return chosen ? trackPullRequest(run, found, client, status?.branch) : refreshPullRequest(run, client)
   }
 
   async function create(review: PRReview) {
@@ -212,6 +243,10 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
       expected_login: review.result.identity, title, body, draft,
     })
     setCreation(result)
+    if (result.actual) {
+      setStatusReady(false)
+      setReviewed(null)
+    }
     setUnsettled(result.creation_uncertain ? review.target : null)
     if (result.pull_request) {
       setPRReview({ ...review, result: {
@@ -223,13 +258,13 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
   }
 
   async function createPR() {
-    if (currentPRReview && !uncertain) await create(currentPRReview)
+    if (expected && currentPRReview && !uncertain && currentPRReview.result.pull_request?.state !== 'open') await create(currentPRReview)
   }
 
   /** Each half keeps its own outcome and error: a push that landed stays reported whatever the pull request did. */
   async function pushAndOpen() {
     const review = currentPRReview
-    if (!expected || !review || uncertain) return
+    if (!expected || !review || uncertain || review.result.pull_request?.state === 'open' || !pushMatches(pushTarget, review.target)) return
     setStatusReady(false)
     setErrors((all) => ({ ...all, create: undefined }))
     const result = await client.runGitPush({ run_id: run.id, ...repoParam(run), expected, target: pushTarget })
@@ -241,6 +276,7 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
   // Only the fields a member edited stop following the checkout. An edit
   // waits for Discover: looking a target up on every keystroke would not.
   function changeTarget(key: keyof RunPRTarget, value: string) {
+    setRequestPR(true)
     setTargetEdit((edit) => ({ ...edit, [key]: value }))
     setDiscoverable(false)
     setPRReview(null)
@@ -252,13 +288,19 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
     setDiscoverable(false)
   }
 
+  function togglePR(checked: boolean) {
+    setRequestPR(checked)
+    setDiscoverable(checked && !currentPRReview)
+  }
+
   return {
     run, caps, canWrite, busy, action, errors, perform,
     status, statusReady, expected, refreshStatus,
     paths, selectPath, patches, untracked, reviewed, reviewPaths,
     commitMessage, setCommitMessage, commit, commitPaths,
     pushTarget, changePushTarget, push, pushed, pushBranch, pushAndOpen,
-    target, targetComplete, changeTarget, currentPRReview, discoverPR, uncertain,
+    start, target, targetComplete, changeTarget, currentPRReview, discoverPR, uncertain, wantsPR, togglePR,
+    sourceError: target.head_repository && !target.repository ? source.error : undefined,
     title, setTitle, body, setBody, draft, setDraft, creation, createPR,
   }
 }

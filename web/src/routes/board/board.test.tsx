@@ -314,7 +314,7 @@ describe('board columns', () => {
   })
 
   it('renders an overlap count on a card', () => {
-    seed([working])
+    seed([working, run({ id: 'run_peer', member_id: bob.id })])
     useStore.setState({ overlaps: { [working.id]: [{ run_id: 'run_peer', member_id: bob.id, files: ['src/a.ts'] }] } })
     renderBoard()
 

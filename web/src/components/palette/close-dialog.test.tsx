@@ -56,12 +56,22 @@ describe('close dialog', () => {
     useStore.setState({ info: { ...serverInfo, features: ['sandbox'] }, runs: { run_1: toRecord(run({ id: 'run_1', status: 'running', state: 'finished' })) } })
     const { unmount } = render(<CloseDialog />)
     await screen.findByRole('button', { name: 'Close as merged' })
-    expect(screen.getByRole('dialog').textContent).toContain('Its branch stays. Its work is committed to the branch, then its sandbox is removed with the files git ignores and the processes in it. Resume starts a new sandbox on the branch.')
+    expect(screen.getByRole('dialog').textContent).toContain('Closing does not push, merge or close a pull request.')
+    expect(screen.getByRole('dialog').textContent).toContain('Resume starts a new sandbox from the saved work.')
     unmount()
     useStore.setState({ runs: { run_1: toRecord(run({ id: 'run_1', status: 'abandoned' })) } })
     render(<CloseDialog />)
     await screen.findByRole('button', { name: 'Close as merged' })
     expect(screen.getByRole('dialog').textContent).not.toContain('sandbox')
+  })
+
+  it('finishes an investigation without claiming a merge or an abandonment', async () => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, runs: { run_1: toRecord(run({ status: 'running', id: 'run_1' })) } })
+    render(<CloseDialog />)
+    await screen.findByRole('button', { name: 'Close as merged' })
+    fireEvent.click(screen.getByRole('button', { name: 'Mark complete' }))
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+    expect(api.runClose).not.toHaveBeenCalled()
   })
 
   it('keeps a close the server published before refusing, and shows the refusal', async () => {

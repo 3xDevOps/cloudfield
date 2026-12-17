@@ -8,7 +8,7 @@ Cloudfield, sets up the server over ssh, and launches and follows sessions throu
 Cloudfield's terms: the **server** is the Linux machine where agents run
 (`cloudfield-server`); this computer is a **client** (`cloudfield`). A **workspace** is
 one repository on the server. A **session** is one agent working on one task in its
-own sandbox (a container or virtual machine), on its own git branch. The
+ own sandbox (a container or virtual machine), with its own git checkout. The
 **edge** is a relay with GitHub sign-in at `https://edge.cloudfield.ai` that the
 server and clients dial out to, so neither needs an open port. The
 [glossary](README.md#concepts) has the rest.
@@ -234,13 +234,30 @@ there is room; the dashboard lists it with **Cancel launch**.
 before, and so do a server that does not keep launches and
 `cloudfield session --template`.
 
-`--branch <name>` creates the session on the branch `<name>`, exactly as
-typed: no prefix is added, and the agent cannot rename it. The server
-refuses a name that is taken, protected or not a valid branch name, and the
-command prints its error, such as
-`rpc error -32602: cannot name the branch "main": it is a protected branch name. Choose another name.`
-Without `--branch`, the agent
-[names the branch](coordination.md#name-the-session-branch).
+By default a session starts a new branch from the workspace base and the
+agent [names it](coordination.md#name-the-session-branch). To choose another
+starting point for the primary repository:
+
+```sh
+cloudfield session "backport the fix" --agent claude --from release --branch fix/backport
+cloudfield session "finish the migration" --agent claude --continue-branch migration
+cloudfield session "address review comments" --agent claude --pr 42
+```
+
+- `--from <branch>` starts a **new** branch from that branch. With or without
+  `--from`, `--branch <name>` sets the new name exactly, without a prefix.
+  Choose an unused, unprotected name. The agent can't rename that branch
+  through Cloudfield.
+- `--continue-branch <branch>` checks out the **existing** branch, even
+  `main`. On a mirrored workspace, both branch selectors read the source by
+  default. Add `--from-workspace` to read the workspace's copy instead.
+- `--pr <number>` checks out the head branch of a pull request on the
+  workspace's GitHub source, including a fork's branch.
+
+None of these commands pushes upstream. `cloudfield sessions <session-id>`
+shows the working branch and, when different, the backup branch that
+`cloudfield pull` fetches. With `--json`, read `working_branch` when present
+and `branch` otherwise. `HEAD` means a detached checkout.
 
 `--linear-issue <url>` links the session to a Linear issue, for example
 `--linear-issue https://linear.app/acme/issue/ENG-123`. Without it, the first
@@ -273,8 +290,8 @@ clone to its workspace.
 cloudfield session "rename the /users endpoint in the API and the web client" --workspace web --repo api --agent claude
 ```
 
-Each `--repo` workspace is checked out at `/repos/<name>` on its own branch.
-`cloudfield pull <session-id>` fetches every repo's branch into the clone linked for
+ Each `--repo` workspace is checked out at `/repos/<name>` on its own branch.
+ `cloudfield pull <session-id>` fetches every repo's backup branch into the clone linked for
 its workspace.
 
 ## Add another laptop
@@ -1118,24 +1135,34 @@ another member controls the session it fails with their name.
 
 ## Bring results back and publish
 
-```sh
-cloudfield github connect
-cloudfield publish <session-id>
-cloudfield close <session-id> --outcome merged
-cloudfield pull <session-id>
-```
+Ask the human before pushing or opening a pull request. Ask before
+`cloudfield github connect`: it grants `repo`, `read:org`, `gist` and
+`admin:ssh_signing_key`. **Human:** open the URL and enter the code.
 
-Publish before you close: a finished session needs `cloudfield resume <session-id>` first.
-Publish pushes commits only; if it reports uncommitted changes, ask the agent
-to commit with `cloudfield message <session-id> "commit your changes"`, then publish
-again.
+Choose one command while the session is open:
 
-`cloudfield pull` fetches the session's branch into the linked clone without merging.
-The branch gets the agent's work when the session closes, so pull after close.
-Ask the human before `cloudfield github connect`: it grants `repo`, `read:org`,
-`gist` and `admin:ssh_signing_key`. **Human:** open the URL and enter the code.
-Ask before `cloudfield publish`: it pushes the branch and opens a pull request.
-`--outcome abandoned` closes a session without its result.
+- `cloudfield publish <session-id> --push-only` pushes commits without
+  looking up or opening a pull request. This can update `main` directly.
+- `cloudfield publish <session-id> --pr` pushes and opens or updates a
+  GitHub pull request. A new branch targets its starting branch. A
+  continued branch targets the workspace base.
+
+For a new branch, plain `cloudfield publish <session-id>` includes the pull
+request on GitHub. For a session started with `--pr`, it updates that open
+request. Stay on the pull request's branch and use a push remote for its
+head repository, not a branch of the same name on another fork.
+For `--continue-branch` or after switching away from a new branch, choose
+a mode explicitly. Pushes use the branch's upstream or, without one, the
+workspace origin. For other destinations, use Git in the session terminal.
+
+Publish never force-pushes. It pushes commits only. If needed, ask the
+agent to commit with `cloudfield message <session-id> "commit your changes"`.
+A finished session needs `cloudfield resume <session-id>` before publishing.
+
+`cloudfield close <session-id> --outcome completed` finishes a task without
+claiming a merge. Use `--outcome merged` after merging, or `--outcome abandoned`
+for work you decided against. None of these pushes or merges. After close,
+`cloudfield pull <session-id>` fetches the backup branch into the linked clone.
 
 When an ended session's branch did not reach its workspace (its final commit
 or publish failed, the workspace's size bound refused it, or the server

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { api } from '@/lib/api'
@@ -110,20 +110,38 @@ it('reaches the merge, its method and the confirm by keyboard, and shows GitHubâ
 
 it('asks the agent to resolve conflicts, naming the base and each file', async () => {
   vi.mocked(api.runGitLog).mockResolvedValue(log({ base_ref: 'origin/main', behind: 1, conflicts: [{ path: 'upload.go' }, { path: 'web/retry.ts' }] }))
-  vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({ mergeable: 'CONFLICTING', merge_state_status: 'DIRTY' }))
+  vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({
+    mergeable: 'CONFLICTING', merge_state_status: 'DIRTY',
+    checks: [{ name: 'test', status: 'completed', conclusion: 'failure' }],
+  }))
   const user = userEvent.setup()
   const record = renderCard()
   const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
   await user.click(await card.findByRole('button', { name: '2 conflicts' }))
   const files = await screen.findByText('web/retry.ts')
   expect(files).toBeTruthy()
+  expect(screen.getByText('aether/run-1 @ aaaaaaa vs origin/main @ bbbbbbb')).toBeTruthy()
   await user.keyboard('{Escape}')
 
   await user.click(card.getByRole('button', { name: 'Ask agent to resolve conflicts' }))
   await waitFor(() => expect(api.runRoomPost).toHaveBeenCalled())
   expect(vi.mocked(api.runRoomPost).mock.calls[0]![0]).toMatchObject({ run_id: record.id, kind: 'steer_request' })
-  expect(vi.mocked(api.runRoomPost).mock.calls[0]![0].body).toContain('Merging origin/main (bbbbbbbbbbbb) into aether/run-1 conflicts in these files:\n- upload.go\n- web/retry.ts')
+  expect(vi.mocked(api.runRoomPost).mock.calls[0]![0].body).toContain('origin/main (bbbbbbbbbbbb) as last fetched. File names:\n- "upload.go"\n- "web/retry.ts"')
   expect(await card.findByText('Sent conflict list to Claude Code.')).toBeTruthy()
+})
+
+it('discards a superseded conflict check before the new checkout answers', async () => {
+  useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.git.log'], ws: [] } })
+  const first = Promise.withResolvers<RunGitLogResult>()
+  const next = Promise.withResolvers<RunGitLogResult>()
+  vi.mocked(api.runGitLog).mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise)
+  const record = renderCard()
+  act(() => useStore.getState().bumpWorkflowSignal('gitSeq', record.id))
+  await act(async () => first.resolve(log({ conflicts: [{ path: 'old.go' }] })))
+  expect(screen.queryByRole('button', { name: '1 conflict' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Ask agent to resolve conflicts' })).toBeNull()
+  await act(async () => next.resolve(log({ branch: 'new-target' })))
+  expect(screen.getByRole('region', { name: 'Branch and pull request' }).textContent).toContain('new-target')
 })
 
 it('offers a viewer no merge and no send, only the pull request on GitHub', async () => {

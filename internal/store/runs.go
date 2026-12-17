@@ -125,6 +125,10 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	if err != nil {
 		return fmt.Errorf("store: create session: fallback order: %w", err)
 	}
+	startPR, err := jsonText(r.StartPR, "")
+	if err != nil {
+		return fmt.Errorf("store: create session: pull request: %w", err)
+	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: create session: begin: %w", err)
@@ -137,19 +141,27 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status,
-		                   reason, branch, branch_source, worktree, protected, created_at, started_at,
+		                   reason, branch, branch_source, working_branch, start_pr, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
 		                   harness_session_id, base_commit, base_branch, base_source, base_checked_at, acp,
 		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, prompt_policy, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, r.WorkspaceID, r.MemberID, r.AccountMemberID, r.HomeMemberID, r.Task, r.Harness, r.Mode, r.Status,
-		r.Reason, r.Branch, r.BranchSource, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
+		r.Reason, r.Branch, r.BranchSource, r.WorkingBranch, startPR, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.ACP, createdAt,
 		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.PromptPolicy, r.Via,
 		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare, r.Machine, r.VMGeneration,
 	); err != nil {
 		return fmt.Errorf("store: create session: %w", mapConstraint(err, ErrNotFound))
+	}
+	if pr := r.StartPR; pr != nil {
+		url := fmt.Sprintf("https://github.com/%s/pull/%d", pr.Repository, pr.Number)
+		if _, err = tx.ExecContext(ctx, `INSERT INTO run_pull_requests
+			(run_id, workspace_id, repo, number, url, state, title, head_branch, base_branch, created_at, checked_at)
+			VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`, id, r.WorkspaceID, pr.Repository, pr.Number, url, pr.Title, pr.HeadBranch, pr.BaseBranch, createdAt, baseCheckedAt); err != nil {
+			return fmt.Errorf("store: link starting pull request: %w", err)
+		}
 	}
 	// Readers judge a run by every workspace it touches, so its extras must exist as soon as it does.
 	if err := upsertRunRepos(ctx, tx, domain.RunID(id), r.Extras); err != nil {
@@ -181,9 +193,10 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		sandboxReleasedAt     *int64
 		lastUsedAt            *int64
 		fallbackOrder         string
+		startPR               string
 	)
 	if err := row.Scan(&r.ID, &r.WorkspaceID, &r.MemberID, &r.AccountMemberID, &r.HomeMemberID, &r.Task, &r.Harness,
-		&r.Mode, &r.Status, &r.Reason, &r.Activity, &r.StatusSeq, &r.StatusChangedSeq, &r.Branch, &r.BranchSource, &r.Worktree, &r.Protected,
+		&r.Mode, &r.Status, &r.Reason, &r.Activity, &r.StatusSeq, &r.StatusChangedSeq, &r.Branch, &r.BranchSource, &r.WorkingBranch, &startPR, &r.Worktree, &r.Protected,
 		&createdAt, &startedAt, &finishedAt, &r.ProfileSnapshotID, &r.Title,
 		&r.LastCommit, &lastCommitAt, &r.HarnessSessionID, &r.BaseCommit, &r.BaseBranch,
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
@@ -193,6 +206,11 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
 		return nil, err
+	}
+	if startPR != "" {
+		if err := json.Unmarshal([]byte(startPR), &r.StartPR); err != nil {
+			return nil, fmt.Errorf("store: decode session pull request: %w", err)
+		}
 	}
 	if err := json.Unmarshal([]byte(fallbackOrder), &r.Fallback.Order); err != nil {
 		return nil, fmt.Errorf("store: decode session fallback order: %w", err)
@@ -216,7 +234,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 }
 
 const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member_id, COALESCE(runs.home_member_id, ''), runs.task, runs.harness, runs.mode, runs.status,
-	runs.reason, runs.activity, runs.status_seq, runs.status_changed_seq, runs.branch, runs.branch_source, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
+	runs.reason, runs.activity, runs.status_seq, runs.status_changed_seq, runs.branch, runs.branch_source, runs.working_branch, runs.start_pr, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
 	runs.title, runs.last_commit, runs.last_commit_at, runs.harness_session_id, runs.base_commit, runs.base_branch, runs.base_source,
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
@@ -667,7 +685,7 @@ func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) err
 // other column untouched.
 func (d *DB) SetRunBranch(ctx context.Context, id domain.RunID, branch string, source domain.BranchSource) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE runs SET branch = ?, branch_source = ? WHERE id = ?`, branch, source, id))
+		`UPDATE runs SET branch = ?1, branch_source = ?2, working_branch = CASE WHEN working_branch = ?1 THEN '' ELSE working_branch END WHERE id = ?3`, branch, source, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: set session branch: %w", err)
 	}

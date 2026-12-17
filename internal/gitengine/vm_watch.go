@@ -416,7 +416,7 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		if tree != payload.Tree {
 			leftOut = nil
 		}
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) && slices.Equal(leftOut, w.leftOut) {
+		if payload.WorkingBranch == "" && tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		files, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
@@ -585,6 +585,9 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, string, bool, error) {
 		if file.Path != "" && len(file.Path) <= maxLeftOutPathBytes && file.Size >= 0 && len(p.LeftOut) < largestNewFiles {
 			p.LeftOut = append(p.LeftOut, file)
 		}
+	}
+	if !validWorkingBranch(p.WorkingBranch) {
+		p.WorkingBranch = ""
 	}
 	p.Repo = ""
 	return p, sessionText(reported), refused, nil

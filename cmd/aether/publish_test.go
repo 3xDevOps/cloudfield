@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -29,12 +30,88 @@ func publishControl(t *testing.T, found *protocol.RunPullRequest) (*protocol.Cli
 	return fakeControlMethods(t, replies), replies
 }
 
+func TestPublishContinuedBranchNeedsAChoiceAndPushOnlySkipsGitHub(t *testing.T) {
+	_, replies := publishControl(t, nil)
+	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running", Branch: "cloudfield/run-x", WorkingBranch: "main"}})
+	target := protocol.RunGitPushTarget{Remote: "origin", Repository: "https://github.com/me/api.git", HeadBranch: "main"}
+	replies[protocol.MethodRunGitStatus].answer(protocol.RunGitStatusResult{Branch: "main", Head: "abcdef", Remotes: []protocol.RunGitRemote{{Name: target.Remote, PushURLs: []string{target.Repository}}}})
+	replies[protocol.MethodRunGitPush].answer(protocol.RunGitPushResult{Pushed: true, Head: "abcdef", Target: target})
+	fakeLinkedServer(t, replies)
+	if err := runPublish([]string{"r1"}); err == nil || !strings.Contains(err.Error(), "--push-only") || replies[protocol.MethodRunGitPush].params() != nil {
+		t.Fatalf("publish without a choice: %v; push %s", err, replies[protocol.MethodRunGitPush].params())
+	}
+	out, err := captureStdout(t, func() error { return runPublish([]string{"r1", "--push-only"}) })
+	if err != nil || !strings.Contains(out, "pushed commit abcdef to https://github.com/me/api.git as branch main") {
+		t.Fatalf("publish --push-only: %q, %v", out, err)
+	}
+	var push protocol.RunGitPushParams
+	if err := json.Unmarshal(replies[protocol.MethodRunGitPush].params(), &push); err != nil || push.Target != target || push.Expected != (protocol.RunGitExpected{Branch: "main", Head: "abcdef"}) {
+		t.Fatalf("push = %+v, %v", push, err)
+	}
+	for _, method := range []string{protocol.MethodWorkspaceMirrorStatus, protocol.MethodRunPRStatus, protocol.MethodRunPRCreate} {
+		if replies[method].params() != nil {
+			t.Errorf("publish --push-only called %s", method)
+		}
+	}
+}
+
+func TestPublishPRUsesOnlyItsRecordedForkAndOpenRequest(t *testing.T) {
+	const fork = "git@github.com:contributor/api.git"
+	c, replies := publishControl(t, nil)
+	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running", Branch: "cloudfield/run-x", WorkingBranch: "fix",
+		StartPR: &protocol.BranchPR{Number: 42, HeadRepository: "Contributor/api", HeadBranch: "fix", Repository: "upstream/api", BaseBranch: "release"}}})
+	st := protocol.RunGitStatusResult{Branch: "fix", Head: "abcdef", Remotes: []protocol.RunGitRemote{{Name: "origin", PushURLs: []string{"https://github.com/me/api.git"}}}}
+	replies[protocol.MethodRunGitStatus].answer(st)
+	var out, notes bytes.Buffer
+	for _, opts := range []publishOptions{{}, {pushOnly: true}} {
+		if err := publish(c, &out, &notes, "r1", opts); err == nil || !strings.Contains(err.Error(), "Contributor/api:fix") || replies[protocol.MethodRunGitPush].params() != nil {
+			t.Fatalf("missing fork remote: %v; push %s", err, replies[protocol.MethodRunGitPush].params())
+		}
+	}
+	st.Remotes = append(st.Remotes, protocol.RunGitRemote{Name: "fork", PushURLs: []string{fork}})
+	st.Branch = "other"
+	replies[protocol.MethodRunGitStatus].answer(st)
+	if err := publish(c, &out, &notes, "r1", publishOptions{}); err == nil || !strings.Contains(err.Error(), "other") || replies[protocol.MethodRunGitPush].params() != nil {
+		t.Fatalf("switched branch: %v; push %s", err, replies[protocol.MethodRunGitPush].params())
+	}
+	c2, changed := publishControl(t, nil)
+	changed[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running", Branch: "backup", StartPR: &protocol.BranchPR{Number: 42, HeadBranch: "fix", HeadRepository: "Contributor/api"}}})
+	changed[protocol.MethodRunGitStatus].answer(st)
+	if err := publish(c2, &out, &notes, "r1", publishOptions{pushOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	var switched protocol.RunGitPushParams
+	if err := json.Unmarshal(changed[protocol.MethodRunGitPush].params(), &switched); err != nil || switched.Target.HeadBranch != "other" || switched.Target.Remote != "origin" || changed[protocol.MethodRunPRStatus].params() != nil {
+		t.Fatalf("current branch inherited an unrelated PR: %+v, %v", switched, err)
+	}
+	st.Branch = "fix"
+	replies[protocol.MethodRunGitStatus].answer(st)
+	for _, pr := range []*protocol.RunPullRequest{nil, {Number: 42, State: "closed"}, {Number: 49, State: "open"}} {
+		replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{Identity: "alice", PullRequest: pr})
+		if err := publish(c, &out, &notes, "r1", publishOptions{}); err == nil || !strings.Contains(err.Error(), "#42") || replies[protocol.MethodRunGitPush].params() != nil {
+			t.Fatalf("stale PR %+v: %v; push %s", pr, err, replies[protocol.MethodRunGitPush].params())
+		}
+	}
+	replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{PullRequest: &protocol.RunPullRequest{Number: 42, State: "open"}})
+	if err := publish(c, &out, &notes, "r1", publishOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var status protocol.RunPRStatusParams
+	if err := json.Unmarshal(replies[protocol.MethodRunPRStatus].params(), &status); err != nil || status.Target != (protocol.RunPRTarget{Repository: "upstream/api", BaseBranch: "release", HeadRepository: "Contributor/api", HeadBranch: "fix"}) {
+		t.Fatalf("PR lookup = %+v, %v", status, err)
+	}
+	var push protocol.RunGitPushParams
+	if err := json.Unmarshal(replies[protocol.MethodRunGitPush].params(), &push); err != nil || push.Target != (protocol.RunGitPushTarget{Remote: "fork", Repository: fork, HeadBranch: "fix"}) || replies[protocol.MethodRunPRCreate].params() != nil {
+		t.Fatalf("push = %+v, %v; PR creation %s", push, err, replies[protocol.MethodRunPRCreate].params())
+	}
+}
+
 // aether publish pushes where the dashboard's Publish does, then opens the
 // pull request into the workspace source, a fork's upstream here.
 func TestPublishPushesThenOpensAPullRequest(t *testing.T) {
 	c, replies := publishControl(t, nil)
 	var out, notes bytes.Buffer
-	if err := publish(c, &out, &notes, "r1", ""); err != nil {
+	if err := publish(c, &out, &notes, "r1", publishOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	want := "pushed commit 1a2b3c4d to https://github.com/me/api.git as branch aether/run-x (never a force push)\n" +
@@ -60,7 +137,7 @@ func TestPublishPushesThenOpensAPullRequest(t *testing.T) {
 func TestPublishShowsAnOpenPullRequestInsteadOfOpeningAnother(t *testing.T) {
 	c, _ := publishControl(t, &protocol.RunPullRequest{Number: 3, State: "OPEN", URL: "https://github.com/acme/api/pull/3"})
 	var out bytes.Buffer
-	if err := publish(c, &out, &bytes.Buffer{}, "r1", ""); err != nil {
+	if err := publish(c, &out, &bytes.Buffer{}, "r1", publishOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); !strings.HasSuffix(got, "pull request #3 is open: https://github.com/acme/api/pull/3\n") {
@@ -74,7 +151,7 @@ func TestPublishOpensANewPullRequestWhenTheFoundOneWasClosed(t *testing.T) {
 		PullRequest: &protocol.RunPullRequest{Number: 4, URL: "https://github.com/acme/api/pull/4"}}}
 	c := fakeControlMethods(t, replies)
 	var out bytes.Buffer
-	if err := publish(c, &out, &bytes.Buffer{}, "r1", ""); err != nil {
+	if err := publish(c, &out, &bytes.Buffer{}, "r1", publishOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if replies[protocol.MethodRunPRCreate].params() == nil {
@@ -88,7 +165,7 @@ func TestPublishOpensANewPullRequestWhenTheFoundOneWasClosed(t *testing.T) {
 func TestPublishRefusesAFinishedRunAndNamesReopen(t *testing.T) {
 	c, replies := publishControl(t, nil)
 	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", Status: "completed", WorkspaceID: "ws1"}})
-	err := publish(c, &bytes.Buffer{}, &bytes.Buffer{}, "r1", "")
+	err := publish(c, &bytes.Buffer{}, &bytes.Buffer{}, "r1", publishOptions{})
 	if err == nil || !strings.Contains(err.Error(), named("cloudfield resume r1, then cloudfield publish r1")) || !strings.Contains(err.Error(), named("cloudfield pull r1")) {
 		t.Fatalf("publish error = %v", err)
 	}
@@ -110,7 +187,7 @@ func TestPublishWithNoCommitBeyondBaseNamesUncommittedChanges(t *testing.T) {
 	} {
 		c, replies := publishControl(t, nil)
 		replies[protocol.MethodRunGitStatus].answer(protocol.RunGitStatusResult{Branch: "aether/run-x", Head: "base000", Changes: tc.changes})
-		err := publish(c, &bytes.Buffer{}, &bytes.Buffer{}, "r1", "")
+		err := publish(c, &bytes.Buffer{}, &bytes.Buffer{}, "r1", publishOptions{})
 		if err == nil || err.Error() != tc.want {
 			t.Errorf("publish error = %v\nwant %s", err, tc.want)
 		}
@@ -127,7 +204,7 @@ func TestPublishExtraRepoTargetsItsCapturedBase(t *testing.T) {
 	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", Status: "running", WorkspaceID: "ws0", BaseBranch: "main", BaseCommit: "base000",
 		Repos: []protocol.RunRepo{{WorkspaceID: "ws0", Primary: true, BaseBranch: "main"}, {WorkspaceID: "ws1", Name: "api", BaseBranch: "release"}}}})
 	var out, notes bytes.Buffer
-	if err := publish(c, &out, &notes, "r1", "api"); err != nil {
+	if err := publish(c, &out, &notes, "r1", publishOptions{repo: "api"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(replies[protocol.MethodRunPRCreate].params()); !strings.Contains(got, `"base_branch":"release"`) || !strings.Contains(got, `"repo":"ws1"`) {

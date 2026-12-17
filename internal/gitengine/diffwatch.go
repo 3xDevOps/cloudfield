@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -107,6 +108,7 @@ type diffWatch struct {
 	lastSnap         time.Time
 	lastHead         string
 	snapHead         string // the HEAD the last snapshot read
+	lastBranch       string
 	lastTree         string
 	subjectHead      string
 	subject          string
@@ -206,13 +208,14 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		now:          make(chan chan struct{}),
 		// Nothing has been published yet, so the MinInterval floor must not
 		// delay the first snapshot: only QuietPeriod gates it.
-		lastSnap:  time.Now().Add(-e.cfg.MinInterval),
-		lastHead:  published,
-		headDirty: published != head,
-		headEvent: time.Now(),
-		lastTree:  lastTree,
-		lastBase:  lastBase,
-		lastTip:   e.upstreamTip(checkout, meta.BaseBranch),
+		lastSnap:   time.Now().Add(-e.cfg.MinInterval),
+		lastHead:   published,
+		lastBranch: cmp.Or(meta.WorkingBranch, meta.Branch),
+		headDirty:  published != head,
+		headEvent:  time.Now(),
+		lastTree:   lastTree,
+		lastBase:   lastBase,
+		lastTip:    e.upstreamTip(checkout, meta.BaseBranch),
 	}
 	_, gapErr := os.Stat(filepath.Join(checkout+snapshotStoreSuffix, "history-gap"))
 	w.historyGap = !errors.Is(gapErr, os.ErrNotExist)
@@ -704,6 +707,9 @@ func (w *diffWatch) loop() {
 			}
 			if w.underGit(ev.Name) {
 				w.headDirty = true
+				if ev.Name == filepath.Join(w.checkout, ".git", "HEAD") {
+					w.dirty, w.lastEvent = true, now
+				}
 				w.headEvent = now
 				w.headRetryAt = time.Time{}
 				if w.ignoreStateEvent(ev.Name) {
@@ -913,7 +919,12 @@ func (w *diffWatch) snapshot() {
 	ctx, cancel := context.WithTimeout(w.ctx, limit)
 	defer cancel()
 
-	head, headErr := w.e.checkoutHead(ctx, w.run, w.checkout)
+	ref, head, headErr := w.e.checkoutHEADRef(w.checkout)
+	if headErr == nil {
+		head, headErr = w.e.checkedHead(ctx, w.run, w.checkout, head)
+	}
+	branch := strings.TrimPrefix(ref, "refs/heads/")
+	switched := branch != w.lastBranch && headErr == nil && validWorkingBranch(branch)
 	if headErr != nil {
 		head = ""
 		w.warnSnapshot(headErr)
@@ -956,8 +967,14 @@ func (w *diffWatch) snapshot() {
 				w.warnSnapshot(err)
 			}
 		}
+		if switched {
+			payload.WorkingBranch = branch
+		}
 		if err := w.e.publishRunDiff(ctx, w.run, payload); err != nil {
 			return err
+		}
+		if switched {
+			w.lastBranch = branch
 		}
 		if w.notCurrent != nil {
 			w.notCurrent = nil
@@ -971,7 +988,7 @@ func (w *diffWatch) snapshot() {
 	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string, leftOut []events.DiffLeftOut) error {
 		// Only a durable unchanged boundary suppresses publication. A failed
 		// append must retry even if the checkout has not changed again.
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
+		if !switched && tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		attempted = true
@@ -1142,6 +1159,11 @@ func (e *Engine) publishRunDiff(ctx context.Context, key domain.RunID, payload e
 	e.mu.Unlock()
 	run, scope, repo := info.events(key)
 	payload.Repo = repo
+	if payload.WorkingBranch != "" && e.cfg.OnCheckoutBranch != nil {
+		if err := e.cfg.OnCheckoutBranch(ctx, run, repo, payload.WorkingBranch); err != nil {
+			return err
+		}
+	}
 	_, err := e.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: scope,
 		RunID:       run,

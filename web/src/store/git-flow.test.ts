@@ -159,7 +159,7 @@ describe('readiness', () => {
     expect(state(log(), feedback({ checks: [] }))[0]).toBe('checks:unknown:No check has reported yet')
     expect(state(log(), feedback({ error: 'gh: rate limited' }))[0]).toBe('checks:unknown:Incomplete answer from GitHub')
     expect(state(log({ conflicts: [{ path: 'a.go' }, { path: 'b.go' }] }), feedback({ mergeable: 'CONFLICTING', merge_state_status: 'DIRTY' }))[1])
-      .toBe('conflicts:blocked:GitHub reports conflicts with main: 2 files')
+      .toBe('conflicts:blocked:GitHub reports conflicts with main · 2 files as last fetched')
     expect(state(log(), feedback({
       reviews: [
         { id: 'r1', author: 'bob', body: '', state: 'APPROVED', submitted_at: '2026-10-20T10:05:00Z' },
@@ -206,9 +206,31 @@ describe('readiness', () => {
     const release = feedback({ pull_request: { ...pr, base_branch: 'release' }, mergeable: 'CONFLICTING', merge_state_status: 'DIRTY' })
     const ready = readiness(log({ base_ref: 'origin/main', conflicts: [{ path: 'a.go' }] }), release)
     expect(ready.items[1]).toMatchObject({ state: 'blocked', text: 'GitHub reports conflicts with release', short: 'conflicts' })
-    expect(resolvePrompt(log({ base_ref: 'origin/main', conflicts: [{ path: 'a.go' }] }), release.pull_request)).toContain(
-      'GitHub reports that pull request #128 conflicts with release.\n\nFetch origin/release, merge it into aether/run-1',
-    )
+    const prompt = resolvePrompt(log({ base_ref: 'origin/main', conflicts: [{ path: 'a.go' }] }), release.pull_request)
+    expect(prompt).toContain('GitHub reports that pull request #128 conflicts with acme/app:release.')
+    expect(prompt).not.toContain('a.go')
+  })
+
+  it('does not present the fork point as a clean merge with a missing target', () => {
+    const ready = readiness(log({ base_ref: '' }), undefined)
+    expect(ready.items[1]).toMatchObject({ state: 'unknown', text: 'No target branch fetched' })
+    expect(ready.conflictLog).toBeUndefined()
+  })
+
+  it('never attributes local paths to another repository or another PR head', () => {
+    const checkout = log({ base_ref: 'origin/main', conflicts: [{ path: 'local.go' }] })
+    for (const other of [{ ...pr, head_repository: 'alice/fork' }, { ...pr, head_oid: 'newer' }]) {
+      const ready = readiness(checkout, feedback({ pull_request: other, mergeable: 'CONFLICTING' }))
+      expect(ready.conflictLog).toBeUndefined()
+      expect(ready.items[1]?.short).toBe('conflicts')
+      const prompt = resolvePrompt(checkout, other)
+      expect(prompt).not.toContain('local.go')
+      expect(prompt).toContain('acme/app:main')
+      expect(prompt).not.toContain('origin/main')
+    }
+    const changed = { ...pr, head_oid: 'newer' }
+    const ready = readiness(checkout, feedback({ pull_request: changed, mergeable: 'CONFLICTING' }))
+    expect(chooseAction(checkout, changed, ready, everyone, true)).toBe('github')
   })
 
   it('holds the merge while the checkout has commits the pull request does not', () => {
@@ -269,6 +291,7 @@ describe('chooseAction', () => {
 
 it('names the base and every conflicting file the checkout found in the prompt', () => {
   const text = resolvePrompt(log({ base: 'abcdef0123456789', conflicts: [{ path: 'a.go' }, { path: 'web/b.ts' }] }), null)
-  expect(text).toContain('Merging main (abcdef012345) into aether/run-1 conflicts in these files:\n- a.go\n- web/b.ts')
-  expect(text).toContain('Fetch main, merge it into aether/run-1')
+  expect(text).toContain('main (abcdef012345) as last fetched. File names:\n- "a.go"\n- "web/b.ts"')
+  expect(text).toContain('Verify the checkout is still on aether/run-1 at own2')
+  expect(text).toContain('Do not push.')
 })

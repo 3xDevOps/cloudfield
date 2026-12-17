@@ -13,6 +13,7 @@ import { useDelayed } from '@/lib/hooks'
 import { memberName } from '@/lib/member-name'
 import { backgroundReason, liveStateOf, runLabel, stateTone } from '@/lib/status'
 import { RunFileLinks } from '@/routes/files/path-link'
+import { branchLabel } from '@/lib/repos'
 import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { FrameFocusContext } from '@/routes/run/agent-context'
@@ -205,6 +206,7 @@ function useAnnouncement(run: RunRecord, rows: SessionRow[], session: AcpSession
 }
 
 function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string }) {
+  const branch = branchLabel(run)
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const owner = useStore((s) => memberName(s, run.member_id))
   return (
@@ -219,7 +221,7 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
         <dl className="flex w-full min-w-0 flex-col gap-2 text-center text-ui-sm text-muted">
           <div className="flex flex-wrap justify-center gap-x-2"><dt>Workspace</dt><dd className="min-w-0 break-words">{workspace}</dd></div>
           <div className="flex flex-wrap justify-center gap-x-2"><dt>Agent</dt><dd className="min-w-0 break-words">{agentName} · {modeLabel[run.mode] ?? run.mode}</dd></div>
-          <div className="flex flex-wrap justify-center gap-x-2"><dt>Branch</dt><dd className="min-w-0 font-code break-all">{run.branch}</dd></div>
+          {branch && <div className="flex flex-wrap justify-center gap-x-2"><dt>Branch</dt><dd className="min-w-0 font-code break-all">{branch}</dd></div>}
           <div className="flex flex-wrap justify-center gap-x-2"><dt>Owner</dt><dd className="min-w-0 break-words">{owner}</dd></div>
           <div className="flex flex-wrap justify-center gap-x-2"><dt>Created</dt><dd><RelativeTime at={run.created_at} /></dd></div>
         </dl>

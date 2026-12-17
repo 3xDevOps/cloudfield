@@ -71,6 +71,14 @@ func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *do
 			checkout, branch, errs[0] = s.cfg.Git.CreateSpareCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, ws.Origin, copyObjects)
 			return
 		}
+		if run.WorkingBranch != "" {
+			if confined {
+				errs[0] = errors.New("a carried session can push only its own new branch; choose New branch instead of continuing an existing branch")
+				return
+			}
+			checkout, branch, errs[0] = s.cfg.Git.CreateContinuingCheckout(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.WorkingBranch, ws.Origin, copyObjects)
+			return
+		}
 		if named != "" {
 			checkout, branch, errs[0] = s.cfg.Git.CreateNamedRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, named, carry.Origin(ws, confined), copyObjects)
 			return

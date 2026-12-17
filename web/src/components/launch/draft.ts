@@ -4,6 +4,10 @@ import type { LaunchMode, LinearLink, Permission } from '@/lib/types'
 import { message } from '@/lib/format'
 import type { LaunchFollowUp } from '@/store/palette'
 
+export type BranchStart =
+  | { name: string; workspace?: boolean; continue: boolean }
+  | { number: number; title?: string; repository?: string; head_branch?: string; head_repository?: string; base_branch?: string }
+
 export interface LaunchDraft {
   version: 1
   id: string
@@ -21,6 +25,7 @@ export interface LaunchDraft {
   task: string
   /** The branch name typed for the launch; absent for none. */
   branch?: string
+  start?: BranchStart
   /** The Linear issue the launch will link; absent for none. */
   linear?: LinearLink
   /** The login picked for the launch, with its name to show while the list is read; absent for Automatic. */
@@ -62,6 +67,15 @@ export function readClosedLaunchDrafts(identity: string, persistent = true): { d
   }
 }
 
+function validStart(start: BranchStart | undefined) {
+  if (start === undefined) return true
+  if (!start || typeof start !== 'object') return false
+  if ('number' in start) return Number.isSafeInteger(start.number) && start.number > 0 &&
+    [start.title, start.repository, start.head_branch, start.head_repository, start.base_branch].every((part) => part === undefined || typeof part === 'string')
+  return typeof start.name === 'string' && !!start.name && typeof start.continue === 'boolean' &&
+    (start.workspace === undefined || typeof start.workspace === 'boolean')
+}
+
 function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
   const draft = value as LaunchDraft | null
   return !(!draft || typeof draft !== 'object' || draft.version !== 1 || !draft.id || (closed ? typeof draft.closedAt !== 'string' : draft.closedAt !== undefined) ||
@@ -71,6 +85,7 @@ function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
     !(draft.reopened === undefined || draft.reopened === true) ||
     !['root', 'default', 'isolated'].includes(draft.permission) || !['', 'on', 'off'].includes(draft.childRuns) ||
     !(draft.branch === undefined || typeof draft.branch === 'string') ||
+    !validStart(draft.start) ||
     !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
     !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||
     !(draft.codexLogin === undefined || (typeof draft.codexLogin?.id === 'string' && typeof draft.codexLogin.name === 'string' &&

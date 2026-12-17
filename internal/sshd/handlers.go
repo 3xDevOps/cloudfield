@@ -46,7 +46,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart}
 	if s.cfg.Services.Approvals != nil {
 		features = append(features, protocol.FeatureDraftPreviews)
 	}
@@ -176,6 +176,23 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	}
 	if p.WorkspaceID == "" || p.Harness == "" {
 		return nil, invalidParams("workspace_id and harness are required")
+	}
+	if p.FromBranch != "" || p.PullRequest != 0 || p.FromWorkspace || p.ContinueBranch {
+		id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+		switch {
+		case fromAssistant(ctx) || id.connector != "":
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "Choose the starting branch or pull request from the dashboard or cloudfield session."}
+		case p.CachedBase != "":
+			return nil, invalidParams("cached_base cannot override a selected branch or pull request")
+		case p.PullRequest != 0:
+			if p.PullRequest < 0 || p.FromBranch != "" || p.FromWorkspace || p.ContinueBranch || p.Branch != "" {
+				return nil, invalidParams("pull_request must be a positive number and cannot be combined with branch options")
+			}
+		case p.FromBranch == "":
+			return nil, invalidParams("from_branch is required to select a workspace branch or continue an existing branch")
+		case p.ContinueBranch && p.Branch != "":
+			return nil, invalidParams("choose a new branch name or continue the existing branch, not both")
+		}
 	}
 	if perr = s.launchAdditions(ctx, p); perr != nil {
 		return nil, perr
@@ -346,8 +363,18 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		launched.LinearIssueURL = linkedIssue
 		launched.Limits = &protocol.RunLimits{CPUs: granted.CPUs, MemoryBytes: granted.MemoryBytes, Pids: granted.Pids}
 		var refused error
+		var selected *domain.LaunchBase
+		if attempt != nil {
+			selected = &attempt.intent.Base
+		} else if p.FromBranch != "" || p.PullRequest != 0 {
+			base, startErr := s.selectedStart(ctx, member, p)
+			if startErr != nil {
+				return nil, startErr
+			}
+			selected = &base
+		}
 		try := func(queue bool) (*domain.Run, *protocol.Error) {
-			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, queue, &refused, func(id domain.RunID) {
+			return s.launchRun(ctx, caller, member, launched, mode, policy, selected, attempt, queue, &refused, func(id domain.RunID) {
 				if created != nil {
 					created(id)
 				}
@@ -366,7 +393,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 			attempt.refused = refused
 		}
 		if launchErr != nil && wait && attempt == nil && scheduler.IsCapacityRefusal(refused) {
-			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, granted, refused)
+			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, granted, refused, selected)
 			if waitErr != nil {
 				return nil, waitErr
 			}
@@ -414,7 +441,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 // starts, if any; queue sends it behind the launches already waiting; and
 // refused receives the launch's own error when the scheduler refuses it.
 func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, p protocol.RunLaunchParams, mode domain.LaunchMode, policy domain.AccountFallback,
-	attempt *launchAttempt, queue bool, refused *error, created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
+	selected *domain.LaunchBase, attempt *launchAttempt, queue bool, refused *error, created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
 	ctx = runtime.WithSteps(ctx)
 	workspaces := append([]domain.WorkspaceID{domain.WorkspaceID(p.WorkspaceID)}, workspaceIDs(p.ExtraWorkspaceIDs)...)
 	authorize := func() (LaunchAdmission, *protocol.Error) {
@@ -456,7 +483,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	}
 	var warming sync.WaitGroup
 	// A waiting launch starts from the base it kept.
-	if mirrors := s.cfg.Services.Mirrors; mirrors != nil && p.CachedBase == "" && attempt == nil {
+	if mirrors := s.cfg.Services.Mirrors; mirrors != nil && p.CachedBase == "" && selected == nil {
 		// The launch's own base capture reports a refresh that fails.
 		warming.Go(func() { _ = mirrors.Warm(ctx, domain.WorkspaceID(p.WorkspaceID)) })
 	}
@@ -518,12 +545,12 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	opts := domain.LaunchOptions{
 		Limits:     limits,
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: policy,
-		Admitted: unlockAuthorization, Created: created, Queue: queue,
+		Admitted: unlockAuthorization, Created: created, Queue: queue, Base: selected,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch,
 	}
 	if attempt != nil {
 		in := attempt.intent
-		opts.ReservedRunID, opts.Intent, opts.Base, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, &in.Base, true, attempt.reclaim, false, ""
+		opts.ReservedRunID, opts.Intent, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, true, attempt.reclaim, false, ""
 	}
 	run, err := launchWithOptions(ctx, s.cfg.Runs, domain.WorkspaceID(p.WorkspaceID), member, account, p.Task, p.Harness, mode, opts)
 	if err != nil {

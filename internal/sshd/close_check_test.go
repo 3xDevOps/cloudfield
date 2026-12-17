@@ -24,6 +24,15 @@ func (f fetchingMirrors) WarmAhead(context.Context, domain.WorkspaceID) error {
 	return nil
 }
 
+func TestCloseCheckDoesNotApplyAPreviousBranchesMerge(t *testing.T) {
+	e := newTestEnv(t, nil)
+	r := &domain.Run{Branch: "backup", WorkingBranch: "new-feature", BaseBranch: "develop", BaseCommit: "base", LastCommit: "local"}
+	prior := &store.RunPullRequest{State: "merged", HeadBranch: "old-feature"}
+	if e.srv.workMerged(t.Context(), r, []*store.RunPullRequest{prior}, false) {
+		t.Fatal("a different branch's PR suggested closing this work as merged")
+	}
+}
+
 func TestRunCloseCheckKinds(t *testing.T) {
 	t.Parallel()
 	var fetch func()

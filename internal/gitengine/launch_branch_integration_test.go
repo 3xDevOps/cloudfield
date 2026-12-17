@@ -9,9 +9,51 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
+
+func TestSwitchAtSameCommitSurvivesResume(t *testing.T) {
+	ctx := t.Context()
+	bus, err := events.NewInProc(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	e := newTestEngine(t, bus)
+	seedWorkspace(t, e, serveTransport(t, e), "ws1")
+	base := bareRevParse(t, e, "ws1", "refs/heads/main")
+	checkout, backup, err := e.CreateContinuingCheckout(ctx, "ws1", "run1", base, "main", "cloudfield/", "main", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := subscribeTypes(t, bus, events.TypeRunDiff)
+	if err = e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, checkout, "switch", "-c", "backports/auth")
+	ev, ok := nextEvent(t, sub, 10*time.Second)
+	if !ok {
+		t.Fatal("switching branches without editing a file did not reach the dashboard")
+	}
+	p := ev.Payload.(events.RunDiffPayload)
+	if p.WorkingBranch != "backports/auth" || p.Head != base {
+		t.Fatalf("switch = %+v", p)
+	}
+	e.StopDiffWatch("run1")
+	if err = endCheckout(t, e, ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	r := &domain.Run{ID: "run1", WorkspaceID: "ws1", Branch: backup, BaseCommit: base, BaseBranch: "main", WorkingBranch: p.WorkingBranch}
+	if _, err = e.ReopenRunCheckout(ctx, r, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if name := gitc(t, checkout, "branch", "--show-current"); name != "backports/auth" {
+		t.Fatalf("resumed on %q instead of the developer's branch", name)
+	}
+}
 
 // heldRefs lists every branch, owned marker and spare ref of ws1's repository.
 func heldRefs(t *testing.T, e *Engine) string {
