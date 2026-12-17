@@ -63,8 +63,9 @@ Assistant wrote this on 14 Dec after reading text from outside your team ·
 not used`. Its buttons:
 
 - **Edit** changes the body, at most 8 KiB. Your edit makes you the
-  author. A change made since you opened it fails with
-  `entry <id> changed since you saw it, so nothing was changed; reload it`
+  author and drops a `because …` reason marked `(the Assistant's
+  summary)`; a reason you wrote stays. A change made since you opened it
+  fails with `entry <id> changed since you saw it, so nothing was changed; reload it`
   and offers **Show the new version**.
 - **History** lists every version; open one for its **Changes** or
   **Whole text**. Versions are kept for a year.

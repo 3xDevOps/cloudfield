@@ -406,7 +406,8 @@ func (d *DB) changeMemoryEntry(ctx context.Context, member domain.MemberID, id s
 }
 
 // EditMemoryEntry is the person's Edit on the Memory page: refused on a
-// rule, a decision and a quarantined entry.
+// rule, a decision and a quarantined entry. A new body makes the entry the
+// person's, so it keeps only a reason the person wrote.
 func (d *DB) EditMemoryEntry(ctx context.Context, member domain.MemberID, id string, expectVersion int, ed memstore.Edit) (old, cur memstore.Entry, err error) {
 	return d.changeMemoryEntry(ctx, member, id, expectVersion, func(_ *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
 		switch {
@@ -424,6 +425,9 @@ func (d *DB) EditMemoryEntry(ctx context.Context, member domain.MemberID, id str
 			e.Body = *ed.Body
 			e.WrittenBy, e.Trust, e.Confirmed = memstore.ByPerson, memstore.LevelPerson, true
 			e.SourceKind, e.SourceRef = memstore.SourceSettings, ""
+			if e.ReasonBy != memstore.ByPerson {
+				e.Reason, e.ReasonBy = "", ""
+			}
 		}
 		if ed.Reason != nil {
 			e.Reason, e.ReasonBy = *ed.Reason, ed.ReasonBy

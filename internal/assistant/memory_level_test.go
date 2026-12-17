@@ -571,3 +571,43 @@ func ownWritesCountAsOutside(t *testing.T, outside bool, levels []contextlevel.L
 		}
 	}
 }
+
+// A member's edit of an entry's body makes it theirs: it drops a reason
+// the Assistant wrote and keeps one the member wrote.
+func TestAMembersEditKeepsOnlyTheirReason(t *testing.T) {
+	for _, by := range []string{memstore.ByAssistant, memstore.ByPerson} {
+		f := newStoreMemFixture(t)
+		ctx := t.Context()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Team, Method: "start"})
+		var res protocol.AssistantMyMemoryWriteResult
+		if err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson",
+			Body: "prefer rebasing", Reason: "a teammate said so"}, &res); err != nil {
+			t.Fatal(err)
+		}
+		e, err := f.db.KeepQuarantined(ctx, f.a.m.id, res.ID, res.Version, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reason := "the team agreed"
+		if by == memstore.ByPerson {
+			if _, e, err = f.db.EditMemoryEntry(ctx, f.a.m.id, e.ID, e.Version, memstore.Edit{Reason: &reason, ReasonBy: memstore.ByPerson}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body := "squash before merging"
+		if _, _, err = f.db.EditMemoryEntry(ctx, f.a.m.id, e.ID, e.Version, memstore.Edit{Body: &body}); err != nil {
+			t.Fatal(err)
+		}
+		var got protocol.AssistantMyMemoryReadResult
+		if err = ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/a.md"}, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if by == memstore.ByPerson {
+			want = reason
+		}
+		if got.Entry.Reason != want || got.Entry.Trust != protocol.ContextLevelPerson {
+			t.Errorf("after the member's edit of an entry with a reason by %s: reason %q trust %s; want %q person", by, got.Entry.Reason, got.Entry.Trust, want)
+		}
+	}
+}
