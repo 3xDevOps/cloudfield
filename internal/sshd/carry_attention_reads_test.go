@@ -18,8 +18,8 @@ import (
 // controls a carried session reads its agent's request (its title, its
 // options' labels, its form and its link), its questions' options' labels
 // and the label of a default it took, and no person reads the line. An
-// outsider's Assistant reads the line in their place, while that it went
-// ahead on its default still reads.
+// outsider's Assistant reads the line in their place and none of an ask's
+// options, while that it went ahead on its default still reads.
 func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	svc := questionService(t, c.testEnv)
@@ -111,8 +111,8 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 			len(request.Options) != 2 || request.Options[0].Label != line || request.Options[0].ID != "a1" {
 			t.Errorf("%s reads the request %+v, want the line in its title and labels, with its option ids", who, request)
 		}
-		if asked == nil || len(asked.Question.Options) != 2 || asked.Question.Options[1].Label != line || asked.Question.Options[1].ID != "go" {
-			t.Errorf("%s reads the ask %+v, want the line in its labels", who, asked)
+		if asked == nil || asked.Question.Text != line || asked.Question.Options != nil {
+			t.Errorf("%s reads the ask %+v, want the line and none of its options", who, asked)
 		}
 		if went == nil || went.Reason != wentAhead+line {
 			t.Errorf("%s reads the defaulted ask %+v, want %q", who, went, wentAhead+line)

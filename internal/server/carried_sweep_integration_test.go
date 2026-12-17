@@ -907,14 +907,14 @@ func TestCarriedTextSweep(t *testing.T) {
 	call(child2Socket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeNeedsInput, Summary: notice,
 		IdempotencyKey: "sweep-needs-input"}, &protocol.CoordReportResult{})
 	// The root files its questions with a report: mail does not wake a
-	// fake agent, so it cannot ask with to owner. The option ids, pick,
-	// default and group id it chooses name the canary too.
+	// fake agent, so it cannot ask with to owner. The option ids, pick
+	// and default it chooses name the canary too.
 	var asked protocol.CoordReportResult
 	call(rootSocket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "quokkawaiting on its subsessions",
 		Until: []string{"run:" + child2.RunID + ":finished"}, IdempotencyKey: "sweep-questions", Questions: []protocol.CoordQuestion{
 			{Text: question, CoordQuestionChoice: protocol.CoordQuestionChoice{
 				Options: []protocol.CoordQuestionOption{{ID: "quokkawait", Label: "quokkawait"}, {ID: "quokkago", Label: "quokkago"}},
-				Pick:    "quokkago", Default: "quokkawait", Group: &protocol.QuestionGroup{ID: "quokkagroup"},
+				Pick:    "quokkago", Default: "quokkawait",
 				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
 			}},
 			// A question that took its default: its controller reads that
