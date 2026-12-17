@@ -903,8 +903,8 @@ func TestARelayWrittenBeforeItsSourceIsAboutTheWatchedRun(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	for id, want := range map[string]string{"relayed": "watched", "sent": ""} {
 		var source string
-		if err := db.db.QueryRow(`SELECT COALESCE(source_run, '') FROM run_messages WHERE id = ?`, id).Scan(&source); err != nil || source != want {
-			t.Errorf("message %s is about %q, %v; want %q", id, source, err, want)
+		if qerr := db.db.QueryRow(`SELECT COALESCE(source_run, '') FROM run_messages WHERE id = ?`, id).Scan(&source); qerr != nil || source != want {
+			t.Errorf("message %s is about %q, %v; want %q", id, source, qerr, want)
 		}
 	}
 	if err = db.DeleteRun(context.Background(), "watched"); err != nil {
