@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import { api, ApiError, type Api, type ApiErrorData } from '@/lib/api'
 import { edgeHost, errorSentence } from '@/lib/format'
+import { watchForwards } from '@/lib/ports'
 import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
 import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
@@ -1024,6 +1025,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
   paintSnapshot(store)
   const stopOutcomeSeen = watchOutcomeSeen(store, client)
   const stopPush = watchPush(store, client)
+  const stopForwards = watchForwards(store, client)
 
   // Listeners hear one change per drained burst rather than one per write.
   const drain = () => batchNotifications(store, async () => {
@@ -1275,6 +1277,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
     stopHistory()
     stopOutcomeSeen()
     stopPush()
+    stopForwards()
     if (retryTimer) clearTimeout(retryTimer)
     stopStream()
   }

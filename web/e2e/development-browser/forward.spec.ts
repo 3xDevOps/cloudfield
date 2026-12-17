@@ -1,0 +1,44 @@
+import { expect, test } from '../fixtures'
+import { dockerReachable } from '../harness/server'
+import { launchBrowserFixture, showBrowser } from './fixture'
+import type { LocalForwardStatusResult } from '../../src/lib/api'
+
+test.skip(!dockerReachable(), 'Website discovery requires a running session')
+
+test('a loopback site is available before opening Browser and remains independent of the shared page', async ({ page, context, aether }) => {
+  const fixture = await launchBrowserFixture(aether)
+  try {
+    const { member, runID } = fixture
+    const mapped = async () => (await member.api.local<LocalForwardStatusResult>('forward.status')).forwards
+      .find((item) => item.target === `run:${runID}` && item.port === 31873)
+    await page.goto(`${member.url}&run=${runID}`)
+    await expect.poll(mapped).toMatchObject({ scheme: 'http' })
+    const address = `http://localhost:${(await mapped())!.local_port}`
+    const outside = await context.newPage()
+    await outside.goto(address)
+    await outside.getByLabel('Shared note').fill('Private draft')
+    await expect(outside.getByText('Note: Private draft')).toBeVisible()
+    await page.bringToFront()
+    await showBrowser(page)
+    await page.getByRole('button', { name: /^Open localhost:31873/ }).click()
+    await fixture.waitText('Shared login app')
+    const shared = (await fixture.snapshot()).nodes.find((node) => node.role === 'textbox' && node.name === 'Shared note')
+    expect(shared).toBeDefined()
+    expect(shared?.value ?? '').toBe('')
+    await fixture.hotUpdate()
+    await fixture.waitText('Updated without logout')
+    await expect(outside.getByRole('heading')).toHaveText('Updated without logout')
+    await expect(outside.getByLabel('Shared note')).toHaveValue('Private draft')
+    await page.getByRole('button', { name: /^Ports,/ }).click()
+    await expect(page.getByRole('link', { name: address })).toHaveAttribute('href', address)
+    const toggle = page.getByRole('switch', { name: /Forward to this computer.*31873/ })
+    await expect(toggle).toBeChecked()
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    await expect.poll(mapped).toBeUndefined()
+    await fixture.waitText('Updated without logout')
+    await toggle.press('Space')
+    await expect(toggle).toBeChecked()
+    await expect.poll(mapped).toMatchObject({ scheme: 'http' })
+  } finally { await fixture.stop() }
+})

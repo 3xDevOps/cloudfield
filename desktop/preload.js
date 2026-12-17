@@ -1,7 +1,5 @@
-// Minimal, deliberately boring preload: the SPA gets to know it is inside the
-// desktop shell, on which platform, and how to drive its own title bar's
-// window buttons. No raw ipcRenderer and no Node reaches the page - it stays a
-// plain browser client of the tokened gateway.
+// Only the dashboard gets this bridge. Neither raw IPC nor Node reaches it,
+// and preview guests have no preload.
 
 'use strict'
 
@@ -54,6 +52,14 @@ const controls =
 
 contextBridge.exposeInMainWorld('aetherDesktop', {
   platform: process.platform,
+  preview: {
+    command: (guestID, runID, request) => ipcRenderer.invoke('preview:command', guestID, runID, request),
+    onWindowBlur: (cb) => {
+      const listener = () => cb()
+      ipcRenderer.on('window:blur', listener)
+      return () => ipcRenderer.removeListener('window:blur', listener)
+    },
+  },
   // The onboarding wizard's Repository step asks for a folder on this
   // machine, which only the main process can browse.
   chooseFolder: () => ipcRenderer.invoke('dialog:choose-folder'),

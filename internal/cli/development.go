@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"time"
 
@@ -10,16 +11,16 @@ import (
 )
 
 type developmentStream struct {
-	io.ReadCloser
+	io.ReadWriteCloser
 	stop func() bool
 }
 
 func (s *developmentStream) Close() error {
 	s.stop()
-	return s.ReadCloser.Close()
+	return s.ReadWriteCloser.Close()
 }
 
-func (c *Conn) openDevelopment(ctx context.Context, subsystem string, request any) (io.ReadCloser, protocol.DevStreamResponse, error) {
+func (c *Conn) openDevelopment(ctx context.Context, subsystem string, request any) (io.ReadWriteCloser, protocol.DevStreamResponse, error) {
 	var ack protocol.DevStreamResponse
 	if err := ctx.Err(); err != nil {
 		return nil, ack, err
@@ -57,7 +58,15 @@ func (c *Conn) openDevelopment(ctx context.Context, subsystem string, request an
 		cleanup()
 		return nil, ack, &protocol.Error{Code: ack.Code, Message: ack.Error, Data: ack.Data}
 	}
-	return &developmentStream{ReadCloser: out, stop: stop}, ack, nil
+	return &developmentStream{ReadWriteCloser: out, stop: stop}, ack, nil
+}
+
+func (c *Conn) Preview(ctx context.Context, req protocol.DevRunParams) (io.ReadWriteCloser, protocol.DevStreamResponse, error) {
+	stream, ack, err := c.openDevelopment(ctx, protocol.SubsystemDevPreview, req)
+	if errors.Is(err, errSubsystemRefused) {
+		return nil, ack, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "this server does not support local previews"}
+	}
+	return stream, ack, err
 }
 
 func (c *Conn) BrowserFrames(ctx context.Context, req protocol.DevBrowserStreamRequest) (io.ReadCloser, error) {
