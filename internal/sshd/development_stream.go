@@ -241,6 +241,27 @@ func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.Memb
 	if strings.HasPrefix(req.ArtifactID, "room:") {
 		return protocol.DevArtifact{}, nil, nil, invalidParams("room image selectors are required")
 	}
+	if id, ok := strings.CutPrefix(req.ArtifactID, "reply:"); ok {
+		if req.EvidencePacketID != "" {
+			return protocol.DevArtifact{}, nil, nil, invalidParams("a reply image cannot select evidence")
+		}
+		run := domain.RunID(req.RunID)
+		authorize := func(ctx context.Context) error {
+			if err := s.checkMember(ctx, member); err != nil {
+				return err
+			}
+			return checkRunView(ctx, s.cfg.Store, member, run)
+		}
+		if err := authorize(ctx); err != nil {
+			return protocol.DevArtifact{}, nil, nil, err
+		}
+		data, mime, err := s.cfg.Runs.ReadACPImage(run, id)
+		if err != nil {
+			return protocol.DevArtifact{}, nil, nil, err
+		}
+		artifact := protocol.DevArtifact{ID: req.ArtifactID, RunID: req.RunID, ContentType: mime, Bytes: int64(len(data))}
+		return artifact, io.NopCloser(bytes.NewReader(data)), authorize, nil
+	}
 	if req.EvidencePacketID == "" {
 		run, principal, authorize, err := s.developmentAuthority(ctx, member, req.RunID)
 		if err != nil {

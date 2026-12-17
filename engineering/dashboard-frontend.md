@@ -961,9 +961,10 @@ iOS's Done close the keyboard without a blur, so focus alone is not enough.
 
 On a phone the strip shows only while someone else watches, another member
 or another of your tabs holds control, the session is not yours, or control,
-presence or the stream failed (`useSharedPresence`). Only the owner takes
-free control implicitly, by sending a message or changing a model, mode or
-effort option. What waits for control runs in the order it was asked, each after the one before settles, so an
+presence or the stream failed (`useSharedPresence`). A press or first edit
+in the composer takes free control for anyone who may steer. The owner can
+also take it by sending a message or changing a model, mode or effort
+option. What waits for control runs in the order it was asked, each after the one before settles, so an
 option chosen before a send reaches the agent first. An option change that does not
 get control within 10 seconds says so at the composer. Details lists the people. A hidden tab bar removes
 `--phone-tabs-height`, so toasts fall back to the bottom safe area.
@@ -4045,23 +4046,20 @@ closed; each older page merges below the pages before it, so same-instant
 messages keep the server's order. It polls presence every ten seconds with an abortable 15-second
 deadline.
 
-While another member types in the session, the composer shows a 16px line
-above the message box: `Alice is typing...`,
-`Alice and Bob are typing...`, `Alice, Bob and Carol are typing...`, and
-`Several people are typing...` past three. The line takes no room while
-nobody types, so the conversation and the bars above the composer move up
-24px when a name appears and back when the last one lapses, while the
-message box stays put; reserving the room instead left a gap above the box
-of every shared session. Its `role="status"` region stays mounted and
-empty meanwhile, so a screen reader announces a name when it arrives. The
-dots animate unless
-`prefers-reduced-motion` is set. Your own typing is never listed. Each
-keystroke in a draft calls `presence.typing` (Steer on the session), at most once
-every 3 seconds; clearing the draft, sending it or closing the composer calls
-it once more with `stopped: true`. A received entry lapses 6 seconds after its
-last signal, so a closed tab or lost connection stops showing. A restored draft
-signals nothing until it changes. Typing is held in memory only and feeds no
-count, chart or timeline.
+While other members draft prompts, Chat pins up to three previews above
+the composer in the order they appeared. A preview follows the last edit
+in three lines; pressing it reveals the full draft. Hidden and additional
+drafts stay live in the avatar popover. Only active edits shimmer, and the
+live region announces names, not the text of each edit.
+
+On servers advertising `draft-previews`, `presence.typing` (Steer on the
+session) shares the current message box text with other people watching
+that session. One sender per session coalesces edits, including a trailing
+update. Idle renewals keep the preview visible without counting as activity.
+Clearing, sending or closing the last field stops it; a lost sender's draft
+expires after 30 seconds. Attachments and `/btw` side questions stay out of
+previews. Older clients and servers show names only. No preview is saved
+in the event log, transcript, timeline or feed.
 
 The first keystroke in the Chat view's composer of a sleeping session also
 calls `run.wake`, once per sleep, so the wake runs while the member writes.
@@ -4676,7 +4674,7 @@ the group nor its seam.
 
 An owner alone sees none of it (`useSharedPresence`, the rule the phone strip
 uses): with nobody else watching and no other member or tab in control,
-their first message takes free control. It appears when a teammate opens the
+using the message box takes free control. It appears when a teammate opens the
 session, someone else or another tab holds control, the stream drops
 (**Reconnecting** or **Offline**), or control or presence fails. A member who
 does not own the session always has it, so **Release** stays reachable. An
@@ -5435,7 +5433,9 @@ Background session, while connecting, or while the controller has a pending
 request (keeping **Interrupt**). An authorized non-controller can **Send**
 through the existing 45-second moderated path even while an agent request
 waits for an answer; model and mode menus stay disabled and the hint explains
-controller approval. `useImplicitControl`
+controller approval. A press or first edit in the composer asks for free
+control, never a takeover. A send during that request waits for this tab's
+grant, not just a controller event naming the same person. `useImplicitControl`
 (`agent-terminal.ts`) lets the owner of a session nobody controls act in one step
 on any screen: Send, the Standard composer's Send and a request's options
 request the lease and run the action once it is held (given up after 10
@@ -7816,7 +7816,7 @@ in **Needs you**.
     only, with `seq` 0, so it is never stored, replayed, counted or added
     to the live feed. It sets the actor's entry in `typing` (`src/store/typing.ts`)
     and returns before the cursor check, so it cannot move `lastSeq`.
-    `stopped: true`, or that member's `workspace.room_message`, removes the entry.
+    `stopped: true` removes the entry.
   These reads start without holding up the events queued behind them (only a
   session fetch does, for the cursor rule), and each is coalesced in
   `src/store/coalesce.ts`: per workspace, one in flight and one queued, so a

@@ -237,6 +237,7 @@ type RunController interface {
 	// zero reads from the newest.
 	ACPHistory(run domain.RunID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	ACPItem(run domain.RunID, seq int64) (acphost.Item, error)
+	ReadACPImage(run domain.RunID, id string) ([]byte, string, error)
 	AgentSwitchable(ctx context.Context, member, account domain.MemberID, harness string) (bool, error)
 	AgentOverridden(name string) bool
 	// WakeRefusal is why a run of agent that waits for mail cannot run in
