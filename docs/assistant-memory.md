@@ -119,6 +119,9 @@ starts at `outside`. A level only goes down until **New conversation**.
   retire an entry you kept. Open it from **Review** or the Quarantined
   list, then **Keep** it into its folder or **Drop** it (`Drop for good`).
 
+The Assistant's own memory write, retire and rule request never ask with
+a card at any level; what they may do at a level is the list above.
+
 Reading an entry, or a search that returns it, lowers the conversation to
 the entry's level. **Undo** on a chip works for 24 hours and only while
 the entry has not changed since.

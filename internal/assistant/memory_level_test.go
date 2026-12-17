@@ -2,8 +2,10 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,19 +33,45 @@ func (c *countedContexts) Lower(ctx context.Context, r contextlevel.Ref, s conte
 	return c.Store.Lower(ctx, r, s)
 }
 
-// levelSocket serves mc's memory tools on a tool socket. With start set,
-// the socket keeps its conversation's context in the fixture's database,
-// opened at start; without it the socket keeps none.
+// levelSocket serves mc's memory and present tools on a tool socket. With
+// start set, the socket keeps its conversation's context in the fixture's
+// database, opened at start; without it the socket keeps none. asked
+// records each call the socket asked the member about with a card, which
+// it refuses.
 type levelSocket struct {
 	path     string
 	ref      contextlevel.Ref
 	contexts *countedContexts
+	asked    *askedCards
+}
+
+type askedCards struct {
+	mu      sync.Mutex
+	methods []string
+}
+
+func (a *askedCards) confirm(_ context.Context, c protocol.AssistantConfirmation) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.methods = append(a.methods, c.Method)
+	return errors.New("refused by the test")
+}
+
+func (a *askedCards) list() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.methods)
 }
 
 func serveLevels(t *testing.T, f *memFixture, mc *memberCtx, start *contextlevel.Seen) levelSocket {
 	t.Helper()
-	ls := levelSocket{path: filepath.Join(t.TempDir(), "a.sock"), ref: contextlevel.Ref{Member: mc.m.id, Kind: contextlevel.KindConversation, Generation: 1}}
-	srv := &tools.Server{Caller: mc.c, Member: string(mc.m.id)}
+	ls := levelSocket{path: filepath.Join(t.TempDir(), "a.sock"), ref: contextlevel.Ref{Member: mc.m.id, Kind: contextlevel.KindConversation, Generation: 1},
+		asked: &askedCards{}}
+	srv := &tools.Server{Caller: mc.c, Member: string(mc.m.id), Confirm: ls.asked.confirm}
+	level := &socketLevel{s: f.svc, srv: srv}
+	present := f.svc.presentCaller(mc.m, level, f.next)
+	present.prompt = mc.c.prompt
+	mc.c.Caller, mc.c.level = present, level
 	if start != nil {
 		ls.contexts = &countedContexts{Store: f.db}
 		f.svc.cfg.Contexts, f.svc.cfg.Levels = ls.contexts, &contextlevel.Resolver{}
@@ -52,7 +80,6 @@ func serveLevels(t *testing.T, f *memFixture, mc *memberCtx, start *contextlevel
 		}
 		f.svc.levelTools(srv, ls.ref)
 	}
-	mc.c.level = &socketLevel{s: f.svc, srv: srv}
 	ln, err := net.Listen("unix", ls.path)
 	if err != nil {
 		t.Fatal(err)
@@ -113,8 +140,8 @@ func TestMemoryWriteTakesTheConversationsLevel(t *testing.T) {
 func TestMemoryRetireFollowsTheConversationsLevel(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
-	ls.write(t, "lessons/a.md", "kept")
-	ls.write(t, "lessons/b.md", "kept too")
+	keptAndRead(t, f, f.a, "a")
+	keptAndRead(t, f, f.a, "b")
 	var res protocol.AssistantMyMemoryWriteResult
 	if err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, &res); err != nil {
 		t.Fatalf("retire from a server conversation: %v", err)
@@ -129,6 +156,20 @@ func TestMemoryRetireFollowsTheConversationsLevel(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), refuseLowRetire("lessons/b.md").Message) {
 		t.Fatalf("retire from a team conversation = %v; want %q", err, refuseLowRetire("lessons/b.md").Message)
 	}
+}
+
+// keptAndRead adds an active lesson at slug that mc's conversation has
+// read.
+func keptAndRead(t *testing.T, f *memFixture, mc *memberCtx, slug string) {
+	t.Helper()
+	e, err := f.db.PutMemoryEntry(t.Context(), mc.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: slug, Body: "squash before merging",
+		WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc.m.mem.mu.Lock()
+	mc.m.mem.in(mc.m.conversation()).read[e.ID] = e.Version
+	mc.m.mem.mu.Unlock()
 }
 
 // A socket that keeps no context counts as outside: its write is kept
@@ -146,7 +187,8 @@ func TestMemoryWriteOnASocketWithoutLevelsIsOutside(t *testing.T) {
 	}
 }
 
-// Reading an entry lowers the conversation to the entry's level once.
+// Reading an entry lowers the conversation once, to the entry's level or
+// below.
 func TestMemoryReadLowersTheConversationOnce(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Team, Method: "start"})
@@ -168,8 +210,8 @@ func TestMemoryReadLowersTheConversationOnce(t *testing.T) {
 	ls.contexts.mu.Lock()
 	lowered := ls.contexts.lowered
 	ls.contexts.mu.Unlock()
-	if len(lowered) != 1 || lowered[0].Level != contextlevel.Team || lowered[0].Method != protocol.MethodAssistantMyMemoryRead {
-		t.Fatalf("the read lowered the conversation by %+v; want once, to team", lowered)
+	if len(lowered) != 1 || lowered[0].Level > contextlevel.Team || lowered[0].Method != protocol.MethodAssistantMyMemoryRead {
+		t.Fatalf("the read lowered the conversation by %+v; want once, to team or below", lowered)
 	}
 	drops, err := f.db.Drops(t.Context(), ls.ref)
 	if err != nil {
@@ -266,5 +308,55 @@ func TestRememberFollowsTheConversationsLevel(t *testing.T) {
 	}
 	if _, err = f.remember(protocol.AssistantRememberParams{Text: "keep commit messages short"}); errCode(err) != protocol.CodeDenied {
 		t.Fatalf("remember from a team conversation = %v; want denied", err)
+	}
+}
+
+// With the sandbox option on, the Assistant's own memory write, retire and
+// rule request from a team or outside conversation raise no card: the
+// write lands quarantined, the retire of a kept entry is refused and the
+// rule request waits for Save rule.
+func TestOwnWritesFromALowConversationRaiseNoCard(t *testing.T) {
+	for _, level := range []contextlevel.Level{contextlevel.Team, contextlevel.Outside} {
+		f := newStoreMemFixture(t)
+		f.svc.cfg.Sandbox = true
+		ctx := t.Context()
+		ws := &domain.Workspace{Name: "shop"}
+		if err := f.db.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.PutMemoryEntry(ctx, f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "kept", Body: "squash before merging",
+			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
+			t.Fatal(err)
+		}
+		const words = "ask me about database migrations first"
+		f.a.mu.Lock()
+		f.a.msg.Text = words
+		f.a.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: level, Method: "start"})
+		if !mustSocketLevel(t, f.a.c).srv.LevelGate {
+			t.Fatal("the socket's level gate is off with the sandbox option on")
+		}
+
+		var res protocol.AssistantMyMemoryWriteResult
+		err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "prefer rebasing"}, &res)
+		if err != nil || res.State != string(memstore.StateQuarantined) {
+			t.Errorf("write from a %s conversation = %+v, %v; want quarantined", level, res, err)
+		}
+		if err = ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/kept.md"}, nil); err != nil {
+			t.Fatalf("read of the kept entry from a %s conversation: %v", level, err)
+		}
+		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/kept.md", Reason: "outdated"}, nil)
+		if want := refuseLowRetire("lessons/kept.md").Message; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("retire of a kept entry from a %s conversation = %v; want %q", level, err, want)
+		}
+		var got protocol.PresentResult
+		err = ls.call(t, protocol.MethodAssistantPresent, map[string]any{"v": 1, "kind": "rule", "key": "k1", "subject": map[string]string{"workspace": string(ws.ID)},
+			"body": map[string]any{"words": words, "scope": map[string]string{"workspace": string(ws.ID)}, "predicate": map[string]any{"path_glob": []string{"**/migrations/**"}}}}, &got)
+		if err != nil || got.State != protocol.PresentParked {
+			t.Errorf("rule request from a %s conversation = %+v, %v; want parked", level, got, err)
+		}
+		if asked := ls.asked.list(); len(asked) != 0 {
+			t.Errorf("a %s conversation's own writes raised cards for %v", level, asked)
+		}
 	}
 }
