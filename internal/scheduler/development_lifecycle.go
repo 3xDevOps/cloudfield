@@ -62,6 +62,13 @@ func (s *Scheduler) closeDevelopmentAdmission(id domain.RunID, cid containerrunt
 	if err := os.WriteFile(path, []byte(cid), 0o600); err != nil {
 		return err
 	}
+	d := s.developmentState()
+	d.mu.Lock()
+	if preview := d.previews[id]; preview != nil {
+		delete(d.previews, id)
+		preview.cancel()
+	}
+	d.mu.Unlock()
 	if s.cfg.Control != nil {
 		if _, err := s.cfg.Control.RevokeRunSurfaces(string(id), func() error { return nil }); err != nil {
 			return err

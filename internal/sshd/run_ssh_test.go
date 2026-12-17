@@ -1042,6 +1042,29 @@ func TestRunSSHBoundsSessionsForwardsAndConnections(t *testing.T) {
 	}
 }
 
+func TestRunSSHForwardCountsTowardCapButDoesNotRecordALogin(t *testing.T) {
+	e := newTestEnv(t, nil)
+	installRunSSHTestService(t, e)
+	// Fail the first timeline write. A site request must still work,
+	// and a real SSH login while the relay is live must still be audited.
+	bus := &failingPublishBus{Bus: e.bus, failAt: 1, err: errors.New("event log unavailable")}
+	e.srv.cfg.Bus = bus
+	ch := openDirectTCPIPChannel(t, e, e.signer, forwardTestPayload{
+		DestHost: "run:" + string(e.run.ID), DestPort: uint32(listenLoopback(t, "site")),
+	})
+	defer func() { _ = ch.Close() }()
+	if nested, ack := dialRunSSH(t, e.dial(t), string(e.run.ID)); nested != nil || ack.Code != protocol.CodeInternal ||
+		ack.Error != "record the ssh connection on the timeline: event log unavailable" {
+		t.Fatalf("first login while forwarding = %+v, want timeline failure", ack)
+	}
+	for range maxRunSSHMemberConns - 1 {
+		mustDialRunSSH(t, e, e.signer)
+	}
+	if nested, ack := dialRunSSH(t, e.dial(t), string(e.run.ID)); nested != nil || ack.Code != protocol.CodeConflict {
+		t.Fatalf("login past the cap with one live relay = %+v, want conflict", ack)
+	}
+}
+
 func TestRunSSHTimelineNamesWhoConnected(t *testing.T) {
 	e := newTestEnv(t, nil)
 	installRunSSHTestService(t, e)

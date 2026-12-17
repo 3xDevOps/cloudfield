@@ -19,6 +19,7 @@ const { boundCli } = require('./cli-binding')
 const { SCHEMES, deepLinkSuffix, findDeepLink } = require('./deep-link')
 const { EDITOR_LINK } = require('./editor-link')
 const notify = require('./notify')
+const { previews } = require('./preview')
 const { relaunchOptions, relaunchTarget, sidecarExitAction } = require('./sidecar-exit')
 const { chooseUserData } = require('./user-data')
 const zoom = require('./zoom')
@@ -63,6 +64,7 @@ function main() {
   // The `aether gui --json` URL: http://<addr>/?token=<token>.
   let gatewayURL = ''
   let gatewayOrigin = ''
+  const preview = previews(session, () => gatewayURL, () => import(app.isPackaged ? './inspect.mjs' : '../images/browser/inspect.mjs'))
   let respawns = 0
   let quitting = false
   // What a deep link appends to the gateway URL, held until the gateway is
@@ -225,6 +227,7 @@ function main() {
         handshakeTimer = null
       }
       child = null
+      gatewayURL = gatewayOrigin = ''
       notify.stop()
       if (quitting) return
       // The gateway replaced this app on disk (`update.apply`). Respawning
@@ -333,9 +336,14 @@ function main() {
   // sender, never from the `win` closure variable: a stale reference must not
   // be able to drive a different window than the one that asked.
   function senderWindow(event) {
-    const target = BrowserWindow.fromWebContents(event.sender)
-    return target && !target.isDestroyed() ? target : null
+    if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return null
+    return gatewayOrigin && event.senderFrame.url.startsWith(gatewayOrigin + '/') ? win : null
   }
+
+  ipcMain.handle('preview:command', (event, guestID, runID, request) => {
+    if (!senderWindow(event)) return { error: { code: 'unavailable', message: 'Preview requires the dashboard' } }
+    return preview.command(event.sender, guestID, runID, request)
+  })
 
   ipcMain.on('window:minimize', (event) => {
     senderWindow(event)?.minimize()
@@ -378,7 +386,8 @@ function main() {
     if (target && (step === 'in' || step === 'out' || step === 'reset')) zoom.zoomWindow(target, step)
   })
 
-  ipcMain.on('updates:notify', (_event, update) => {
+  ipcMain.on('updates:notify', (event, update) => {
+    if (!senderWindow(event)) return
     const { key, title, body } = update || {}
     if (typeof key !== 'string' || !/^(server|cli):\S{1,64}$/.test(key)) return
     if (typeof title !== 'string' || typeof body !== 'string') return
@@ -484,6 +493,7 @@ function main() {
       backgroundColor: '#181825',
       webPreferences: {
         contextIsolation: true,
+        webviewTag: true,
         nodeIntegration: false,
         sandbox: true,
         backgroundThrottling: false,
@@ -497,6 +507,11 @@ function main() {
     // this window, not the `win` closure, so a later window cannot be driven
     // by an older window's events.
     const created = win
+    preview.install(created.webContents)
+    // DOM blur also fires when the page hands focus to a guest.
+    created.on('blur', () => {
+      if (!created.webContents.isDestroyed()) created.webContents.send('window:blur')
+    })
     const sendMaximized = (maximized) => () => {
       if (created.isDestroyed()) return
       created.webContents.send('window:maximized-change', maximized)
@@ -530,14 +545,11 @@ function main() {
       openExternalURL(target)
       return { action: 'deny' }
     })
+    win.webContents.on('will-redirect', (event, target) => {
+      if (!gatewayOrigin || !target.startsWith(gatewayOrigin + '/')) event.preventDefault()
+    })
     win.webContents.on('will-navigate', (event, target) => {
-      let sameGateway = false
-      try {
-        sameGateway = new URL(target).origin === gatewayOrigin
-      } catch {
-        // Invalid navigation targets are denied without launching anything.
-      }
-      if (!sameGateway) {
+      if (!gatewayOrigin || !target.startsWith(gatewayOrigin + '/')) {
         event.preventDefault()
         openExternalURL(target)
       }

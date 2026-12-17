@@ -795,7 +795,12 @@ type DevArtifactRetainResult struct {
 	PacketID string `json:"packet_id"`
 }
 
-type DevPortListParams struct{ DevRunParams }
+type DevPortListParams struct {
+	DevRunParams
+	// OwnedOnly fences automatic website discovery across a handoff. A
+	// teammate with steer access can still explicitly list and open ports.
+	OwnedOnly bool `json:"owned_only,omitempty"`
+}
 
 // DevPort is one TCP port a process in the run's network namespace listens
 // on. Address is what it is bound to: 0.0.0.0 or :: for every interface,

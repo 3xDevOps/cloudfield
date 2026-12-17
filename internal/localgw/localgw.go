@@ -118,11 +118,17 @@ func New(cfg Config) (*Gateway, error) {
 		ctx:     ctx,
 		cancel:  cancel,
 	}
+	ws := []string{"events", "attach", "acp", "assistant", "terminal", "dev/browser"}
+	preview, _ := cfg.Backend.(previewBackend)
+	enablePreview := preview != nil && cfg.Packaged == ""
+	if enablePreview {
+		ws = append(ws, "dev/preview")
+	}
 	core, err := webgate.New(webgate.Config{
 		Authorize: g.authorize,
 		Capabilities: protocol.GatewayCapabilities{
 			Gateway:   "local",
-			WS:        []string{"events", "attach", "acp", "assistant", "terminal", "dev/browser"},
+			WS:        ws,
 			Local:     g.verbs,
 			FreshPort: cfg.Port == 0,
 		},
@@ -133,6 +139,9 @@ func New(cfg Config) (*Gateway, error) {
 		return nil, err
 	}
 	g.core = core
+	if enablePreview {
+		core.HandleFunc("GET /ws/dev/preview", g.handlePreview(preview))
+	}
 	core.HandleFunc("POST /local/v1/{verb}", g.handleLocal)
 	// 405 like the core's own routes, not the core's 404.
 	core.HandleFunc("/local/", func(w http.ResponseWriter, _ *http.Request) {
