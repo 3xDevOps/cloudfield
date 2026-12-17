@@ -31,15 +31,16 @@ type writeContext struct {
 }
 
 // socketLevel is the context the tool socket srv keeps, read when a call
-// runs. A socket that keeps none, and a context with no stored state, count
-// as outside.
+// runs. A socket that keeps none or does not gate on it, a conversation
+// marked as one that read outside text, and a context with no stored state
+// count as outside.
 type socketLevel struct {
 	s   *Service
 	srv *tools.Server
 }
 
 func (l *socketLevel) current(ctx context.Context) (contextlevel.State, error) {
-	if l.srv.Levels == nil {
+	if l.srv.Levels == nil || !l.srv.LevelGate || l.srv.Marked != nil && l.srv.Marked(ctx) {
 		return contextlevel.Unknown, nil
 	}
 	st, err := l.srv.Levels.Current(ctx, l.srv.Ref())
