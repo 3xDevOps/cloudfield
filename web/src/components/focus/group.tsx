@@ -237,9 +237,11 @@ const shownInNeedsYou = (questionID: string) => {
 }
 
 /** One decision of a group opened in Focus; an answer sent or a dismissal returns to the group if the person is still on it. */
-export function OpenDecision({ group, questionID, onBack, onOpen, showing = shownInNeedsYou, surface = 'needs-you', onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
+export function OpenDecision({ group, questionID, stepped, onBack, onOpen, showing = shownInNeedsYou, surface = 'needs-you', onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
   group: DecisionGroup
   questionID: string
+  /** As `Decision` takes it. */
+  stepped?: boolean
   onBack: () => void
   onOpen: (questionID: string) => void
   /** Whether the place that opened it still shows this question, so a late outcome does not move the person. */
@@ -263,6 +265,7 @@ export function OpenDecision({ group, questionID, onBack, onOpen, showing = show
       position={index + 1}
       total={group.items.length}
       blockers={blockers}
+      stepped={stepped}
       onBack={onBack}
       onReview={onOpen}
       onSent={(sent) => {

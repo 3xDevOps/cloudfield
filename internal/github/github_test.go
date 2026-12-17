@@ -499,7 +499,7 @@ func TestSessionPullRequestsKeepsTheLoginsPullRequestsWithTheWholeLine(t *testin
 	got, err := s.SessionPullRequests(context.Background(), "member-1", "run-abc")
 	opened, merged := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	want := []SessionPullRequest{
-		{Repository: "acme/app", Number: 1, CreatedAt: opened, PullRequest: PullRequest{URL: "https://github.com/Acme/App/pull/1", State: "open", Title: "Fix #1"}},
+		{Repository: "acme/app", Number: 1, CreatedAt: opened, PullRequest: PullRequest{URL: "https://github.com/acme/app/pull/1", State: "open", Title: "Fix #1"}},
 		{Repository: "acme/app", Number: 2, CreatedAt: opened, PullRequest: PullRequest{URL: "https://github.com/acme/app/pull/2", State: "closed", Title: "Fix #2"}},
 		{Repository: "acme/app", Number: 3, CreatedAt: opened, PullRequest: PullRequest{URL: "https://github.com/acme/app/pull/3", State: "merged", Title: "Fix #3", MergedAt: &merged}},
 	}

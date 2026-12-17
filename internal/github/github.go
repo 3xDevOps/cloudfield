@@ -197,7 +197,6 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	}
 	var record struct {
 		Number   int        `json:"number"`
-		URL      string     `json:"html_url"`
 		State    string     `json:"state"`
 		Title    string     `json:"title"`
 		Draft    bool       `json:"draft"`
@@ -215,7 +214,7 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	if record.Number != number || record.State != "open" && record.State != "closed" {
 		return Account{}, PullRequest{}, errors.New("github: API returned invalid pull request metadata")
 	}
-	pr := PullRequest{URL: record.URL, State: record.State, Title: record.Title, Draft: record.Draft, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
+	pr := PullRequest{URL: PullRequestLink(fullName, number), State: record.State, Title: record.Title, Draft: record.Draft, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
 	if pr.MergedAt != nil {
 		pr.State = "merged"
 	}
@@ -250,7 +249,6 @@ func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberI
 	var found struct {
 		Items []struct {
 			Number        int       `json:"number"`
-			URL           string    `json:"html_url"`
 			State         string    `json:"state"`
 			Title         string    `json:"title"`
 			RepositoryURL string    `json:"repository_url"`
@@ -276,7 +274,7 @@ func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberI
 			continue
 		}
 		pr := SessionPullRequest{Repository: repository, Number: item.Number, CreatedAt: item.CreatedAt,
-			PullRequest: PullRequest{URL: item.URL, State: item.State, Title: item.Title, MergedAt: item.PullRequest.MergedAt}}
+			PullRequest: PullRequest{URL: PullRequestLink(repository, item.Number), State: item.State, Title: item.Title, MergedAt: item.PullRequest.MergedAt}}
 		if pr.MergedAt != nil {
 			pr.State = "merged"
 		}
