@@ -19,17 +19,23 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// countedContexts records each Lower of the contexts it keeps.
+// countedContexts records each Lower of the contexts it keeps; hold, when
+// set, runs before each Lower lands.
 type countedContexts struct {
 	contextlevel.Store
 	mu      sync.Mutex
 	lowered []contextlevel.Seen
+	hold    func(contextlevel.Seen)
 }
 
 func (c *countedContexts) Lower(ctx context.Context, r contextlevel.Ref, s contextlevel.Seen) (contextlevel.State, error) {
 	c.mu.Lock()
 	c.lowered = append(c.lowered, s)
+	hold := c.hold
 	c.mu.Unlock()
+	if hold != nil {
+		hold(s)
+	}
 	return c.Store.Lower(ctx, r, s)
 }
 
@@ -679,5 +685,47 @@ func TestMemoryWriteAfterARuleRequestIsKeptApart(t *testing.T) {
 	}
 	if e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "prefer rebasing").ID); e.State != memstore.StateQuarantined || e.Trust != protocol.ContextLevelOutside {
 		t.Errorf("write after a rule request: state %s trust %s; want quarantined at outside", e.State, e.Trust)
+	}
+}
+
+// A read of a teammate's entry counts for a retire on another connection
+// as soon as the read found it, before the read's reply lowers the
+// conversation: the retire is refused, and so is a write.
+func TestMemoryChangeDuringAReadCountsAtTheReadsLevel(t *testing.T) {
+	for _, change := range []string{protocol.MethodAssistantMyMemoryRetire, protocol.MethodAssistantMyMemoryWrite} {
+		f := newStoreMemFixture(t)
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		kept(t, f, f.a, memstore.LevelTeam, memstore.StateActive, "")
+		reached, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		ls.contexts.mu.Lock()
+		ls.contexts.hold = func(s contextlevel.Seen) {
+			if s.Method == protocol.MethodAssistantMyMemoryRead {
+				once.Do(func() { close(reached) })
+				<-release
+			}
+		}
+		ls.contexts.mu.Unlock()
+		read := make(chan error, 1)
+		go func() {
+			read <- ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/a.md"}, nil)
+		}()
+		<-reached
+		var err error
+		var want string
+		if change == protocol.MethodAssistantMyMemoryRetire {
+			err = ls.call(t, change, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
+			want = refuseLowRetire("lessons/a.md", protocol.ContextLevelTeam).Message
+		} else {
+			err = ls.call(t, change, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase first"}, nil)
+			want = refuseLowChange("lessons/a.md", protocol.ContextLevelTeam).Message
+		}
+		close(release)
+		if readErr := <-read; readErr != nil {
+			t.Fatal(readErr)
+		}
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s while the read lowers the conversation = %v; want %q", change, err, want)
+		}
 	}
 }

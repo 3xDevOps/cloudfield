@@ -219,12 +219,12 @@ func TestUndoCannotPromoteModelText(t *testing.T) {
 		WrittenBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelOwn, State: memstore.StateActive, WorkspaceID: ws.ID}); err != nil {
 		t.Fatal(err)
 	}
-	f.a.say(2)
-	f.a.setLevel(protocol.ContextLevelServer)
-	if _, perr := f.a.read("procedures/release.md"); perr != nil {
-		t.Fatal(perr)
+	edit, err := f.db.PutMemoryEntry(ctx, f.a.m.id, memstore.Write{Kind: memstore.KindProcedure, Slug: "release", Body: "# Release steps\npromote at once",
+		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelServer,
+		State: memstore.StateActive, WorkspaceID: ws.ID, ExpectedVersion: 1, FromConversation: true})
+	if err != nil {
+		t.Fatal(err)
 	}
-	edit := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\npromote at once")
 
 	got, err := f.svc.UndoMemoryWrite(ctx, f.a.m.id, edit.ID, 2, "dev-1")
 	if err != nil {

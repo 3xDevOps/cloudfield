@@ -53,6 +53,10 @@ type memoryState struct {
 	read   map[string]int
 	turn   string
 	writes int
+	// readLevel is the least trusted entry a read found, "" before any:
+	// a write or retire counts at most at it, also while the read's reply
+	// is still lowering the conversation.
+	readLevel protocol.ContextLevel
 	// flushedTurn is the live session's turn the last flush ran in: the
 	// one after the turn it saved from.
 	flushedTurn int64
@@ -62,7 +66,7 @@ type memoryState struct {
 // held. The caller holds mu.
 func (st *memoryState) in(conv context.Context) *memoryState {
 	if st.conv != conv {
-		st.conv, st.read, st.turn, st.writes, st.flushedTurn = conv, map[string]int{}, "", 0, 0
+		st.conv, st.read, st.turn, st.writes, st.readLevel, st.flushedTurn = conv, map[string]int{}, "", 0, "", 0
 	}
 	return st
 }
@@ -343,7 +347,7 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	level, read, err := c.writeLevel(ctx)
+	level, read, err := c.writeLevel(ctx, st)
 	if err != nil {
 		return nil, err
 	}
@@ -414,8 +418,11 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 // writeLevel is the level a write or retire is made at, and the context's
 // own level: own counts as outside, since only person and server write an
 // entry that takes effect.
-func (c *memoryCaller) writeLevel(ctx context.Context) (at, read protocol.ContextLevel, err error) {
+func (c *memoryCaller) writeLevel(ctx context.Context, st *memoryState) (at, read protocol.ContextLevel, err error) {
 	read, err = c.level.Of(ctx)
+	if err == nil && st.readLevel != "" && levelRank(st.readLevel) < levelRank(read) {
+		read = st.readLevel
+	}
 	if err != nil || read != protocol.ContextLevelOwn {
 		return read, read, err
 	}
@@ -472,7 +479,7 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 	case !exists:
 		return nil, c.retiredOrMissing(ctx, st, t, k, slug, p.Path)
 	}
-	level, read, err := c.writeLevel(ctx)
+	level, read, err := c.writeLevel(ctx, st)
 	if err != nil {
 		return nil, err
 	}
@@ -604,7 +611,11 @@ func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	c.m.mem.mu.Lock()
-	c.m.mem.in(t.conv).read[e.ID] = e.Version
+	st := c.m.mem.in(t.conv)
+	st.read[e.ID] = e.Version
+	if st.readLevel == "" || levelRank(e.Trust) < levelRank(st.readLevel) {
+		st.readLevel = e.Trust
+	}
 	c.m.mem.mu.Unlock()
 	return protocol.AssistantMyMemoryReadResult{Entry: protocol.AssistantMemoryEntryFrom(e), Level: e.Trust}, nil
 }
