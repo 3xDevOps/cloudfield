@@ -396,8 +396,9 @@ type OpenRoomRequestStore interface {
 	// right before the write to it, and ConfirmRoomMessage that the agent
 	// accepted it; GiveBackRoomMessage has one the agent did not get wait
 	// again. Take and GiveBack report ErrProtected once the message's
-	// session is protected and its sender may not steer it so, and Take
-	// false once the message no longer waits.
+	// session is protected and its sender may not steer it so, a
+	// SteerRefusedError once its sender may not steer it otherwise, and
+	// Take false once the message no longer waits.
 	TakeRoomMessage(ctx context.Context, id string) (bool, error)
 	ConfirmRoomMessage(ctx context.Context, id string) error
 	GiveBackRoomMessage(ctx context.Context, id string) (bool, error)
