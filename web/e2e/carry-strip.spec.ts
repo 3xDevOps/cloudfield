@@ -183,7 +183,7 @@ test('the strip names each Pause that holds and who resumes it', async ({ page, 
   for (const [text, command] of [['Resume it with', 'cloudfield grant resume'], ['A workspace admin resumes them with', 'cloudfield grant resume --workspace shop'],
     ['A super admin resumes them with', 'cloudfield grant resume --server']]) {
     await expect(bar.getByText(`${text} ${command}`)).toBeVisible()
-    tops.push((await bar.getByRole('button', { name: `Copy ${command}` }).boundingBox())!.y)
+    tops.push((await bar.getByRole('button', { name: `Copy ${command}`, exact: true }).boundingBox())!.y)
   }
   expect(new Set(tops).size, 'one line per Pause').toBe(3)
   expect(await overflowX(page)).toBe(0)
