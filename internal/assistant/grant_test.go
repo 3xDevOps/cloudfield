@@ -32,6 +32,12 @@ func (*memStore) GetWatch(context.Context, string) (*store.Watch, error) {
 	return nil, store.ErrNotFound
 }
 
+func (*memStore) InCarryScope(domain.RunID) bool { return false }
+
+func (*memStore) CarriedTreeOf(context.Context, domain.MemberID, domain.RunID) (*store.CarriedTree, error) {
+	return nil, store.ErrNotFound
+}
+
 func (*memStore) QuestionByID(context.Context, string) (*store.Question, error) {
 	return nil, store.ErrNotFound
 }

@@ -774,14 +774,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
-		Access:    cfg.AssistantAccess,
-		Actions:   cfg.AssistantActions,
-		Rules:     s.db,
-		Snapshots: s.git,
-		WakeReads: s.db,
-		Picks:     picks,
-		Contexts:  s.db,
-		Levels:    levels,
+		Access:       cfg.AssistantAccess,
+		Actions:      cfg.AssistantActions,
+		CarryAnswers: carryAnswers,
+		Rules:        s.db,
+		Snapshots:    s.git,
+		WakeReads:    s.db,
+		Picks:        picks,
+		Contexts:     s.db,
+		Levels:       levels,
 		NoteWakeCall: func(ctx context.Context, batch string, t store.WakeTry, card string) (bool, error) {
 			if s.wake == nil {
 				return false, errWakeOff

@@ -138,7 +138,9 @@ type Config struct {
 		run func() (json.RawMessage, *protocol.Error)) (json.RawMessage, *protocol.Error)
 	// Actions is the server's assistant-actions option: it lets the
 	// assistant offer, each on a card, the actions served only with it on.
-	Actions bool
+	Actions bool // CarryAnswers is the server's assistant-carry-answers option, as
+	// grant.Decider reads it.
+	CarryAnswers bool
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
@@ -199,7 +201,7 @@ type Service struct {
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
-		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now, Holds: cfg.Wake, Actions: cfg.Actions}}
+		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now, Holds: cfg.Wake, Actions: cfg.Actions, Carried: cfg.CarryAnswers}}
 	s.doors = &grant.Doors{Decider: s.grants, Facts: wakeFacts{s}, WakeOn: cfg.Wake}
 	if cfg.MemoryIndex != nil && !cfg.MemoryNeverOn {
 		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}

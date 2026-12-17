@@ -59,6 +59,12 @@ func (p *pauseStore) GetWatch(context.Context, string) (*store.Watch, error) {
 	return nil, store.ErrNotFound
 }
 
+func (*pauseStore) InCarryScope(domain.RunID) bool { return false }
+
+func (*pauseStore) CarriedTreeOf(context.Context, domain.MemberID, domain.RunID) (*store.CarriedTree, error) {
+	return nil, store.ErrNotFound
+}
+
 // TestPauseRefusesEveryUnconfirmedToolCallInARunningTurn: while the
 // member's, the workspace's or the server's Pause holds, every tool call
 // that changes state and runs without a card in a turn is refused with

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -89,6 +90,8 @@ type Store interface {
 	QuestionByID(ctx context.Context, id string) (*store.Question, error)
 	GetWatch(ctx context.Context, id string) (*store.Watch, error)
 	AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error)
+	InCarryScope(run domain.RunID) bool
+	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*store.CarriedTree, error)
 }
 
 // Decider decides calls. Scopes names the connector scopes, any one of
@@ -110,6 +113,10 @@ type Decider struct {
 	// Conditions finds the carry judge of a capability; nil is the
 	// conditions carry registered.
 	Conditions func(store.GrantCapability) (carry.Condition, bool)
+	// Carried is the server's assistant-carry-answers option: only with it
+	// on does a session tree its owner took over or set to ask first send
+	// every grant's answer in it to a card.
+	Carried bool
 }
 
 // RuleMethods are the methods an approval rule or auto-approval may pass.
@@ -309,6 +316,9 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		if p != nil {
 			return scopePausedDecision(p), nil
 		}
+		if card, terr := d.treeHeld(ctx, run); card != nil {
+			return *card, terr
+		}
 	}
 	if dec.Kind == Pass && a.Grant.Level != "" {
 		if dec, err = d.judged(ctx, c, q, p.OptionID, a, dec); err != nil {
@@ -319,6 +329,30 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		dec.NeedKey = domain.QuestionNeed(q.ID)
 	}
 	return dec, nil
+}
+
+// treeHeld is the card for an answer in run's tree when its owner took the
+// tree over or set it to ask first, whatever wrote the grant, and nil
+// otherwise. It reads the tree's row only with the option on and run in
+// the store's carry scope.
+func (d *Decider) treeHeld(ctx context.Context, run *domain.Run) (*Decision, error) {
+	if !d.Carried || !d.Store.InCarryScope(run.ID) {
+		return nil, nil
+	}
+	row, err := d.Store.CarriedTreeOf(ctx, run.MemberID, run.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return &Decision{Kind: CardOnly, Reason: "the carried tree of session " + string(run.ID) + " could not be read",
+			NotAlone: HeldSentence(reason.ReadError, "")}, fmt.Errorf("grant: read the carried tree of %s: %w", run.ID, err)
+	}
+	code := map[string]reason.Reason{store.CarriedAskFirst: reason.AskFirst, store.CarriedTakenOver: reason.TakenOver}[row.State]
+	if code == "" {
+		return nil, nil
+	}
+	return &Decision{Kind: CardOnly, Reason: "the tree of session " + string(run.ID) + " is " + string(code) + ", so no grant answers in it alone",
+		NotAlone: HeldSentence(code, "")}, nil
 }
 
 // resumesEnded reports a run.resume of an ended session, which reopens it

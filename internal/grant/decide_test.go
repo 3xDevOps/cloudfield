@@ -40,6 +40,26 @@ type fakeStore struct {
 	// pausedIn are workspaces whose own Pause holds.
 	pausedIn map[domain.WorkspaceID]*store.ScopedPause
 	watch    *store.Watch
+	// tree is the carried tree row of run-1 for m1, in the carry scope
+	// when set; treeErr is its read's fault, and treeReads counts its reads.
+	tree      *store.CarriedTree
+	treeErr   error
+	treeReads int
+}
+
+func (f *fakeStore) InCarryScope(run domain.RunID) bool {
+	return (f.tree != nil || f.treeErr != nil) && run == "run-1"
+}
+
+func (f *fakeStore) CarriedTreeOf(_ context.Context, member domain.MemberID, run domain.RunID) (*store.CarriedTree, error) {
+	f.treeReads++
+	if f.treeErr != nil {
+		return nil, f.treeErr
+	}
+	if f.tree == nil || member != "m1" || run != "run-1" {
+		return nil, store.ErrNotFound
+	}
+	return f.tree, nil
 }
 
 func (f *fakeStore) GetWatch(_ context.Context, id string) (*store.Watch, error) {

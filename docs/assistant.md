@@ -1284,7 +1284,10 @@ carried sessions pass that answer as it would run. Otherwise the question
 waits on a card that says why, such as `Ada controls this session, so it is
 theirs to answer.`, and its notification says the same; neither an approval
 rule nor auto-approval passes that card. A grant you set by capabilities is
-not checked this way.
+not checked this way. In a session tree you took over or set to ask first,
+no grant answers alone, whichever wrote it: the question waits on a card
+that says `This one is yours: you took this session over.` or `This one is
+yours: this session is set to ask you first.`
 
 A workspace admin can cap every assistant in the workspace at a level
 (`cfd grant ceiling --workspace <name> --level answer_routine`) or pause them
