@@ -111,7 +111,7 @@ func isMemoryTool(method string) bool {
 
 func (c *memoryCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if !isMemoryTool(method) {
-		if c.flushing() {
+		if c.m.flushing() {
 			return nil, refuseFlushOther(method)
 		}
 		return c.Caller.Call(ctx, method, params)
@@ -147,11 +147,12 @@ func (c *memoryCaller) Call(ctx context.Context, method string, params json.RawM
 	return raw, nil
 }
 
-func (c *memoryCaller) flushing() bool {
-	conv := c.m.conversation()
-	c.m.mem.mu.Lock()
-	defer c.m.mem.mu.Unlock()
-	return c.m.mem.in(conv).flushing
+// flushing reports whether a flush turn runs in m's conversation.
+func (m *member) flushing() bool {
+	conv := m.conversation()
+	m.mem.mu.Lock()
+	defer m.mem.mu.Unlock()
+	return m.mem.in(conv).flushing
 }
 
 // memoryTurn is the turn a memory call runs in.

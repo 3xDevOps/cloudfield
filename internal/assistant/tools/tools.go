@@ -140,6 +140,9 @@ type Server struct {
 	Follow func(ctx context.Context, runID string)
 	// View is the member's latest view context.
 	View func() protocol.AssistantViewContextResult
+	// ViewRefused, when set, refuses assistant.view_context while it
+	// returns an error.
+	ViewRefused func() *protocol.Error
 	// Delegates reports whether the member uses grants (store.DelegateEngaged);
 	// question.answer is refused to anyone else. Nil refuses it.
 	Delegates func(ctx context.Context) (bool, error)
@@ -1514,6 +1517,11 @@ func serveDocs(raw json.RawMessage) (json.RawMessage, *protocol.Error) {
 }
 
 func (s *Server) serveView() (json.RawMessage, *protocol.Error) {
+	if s.ViewRefused != nil {
+		if rpcErr := s.ViewRefused(); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
 	var out protocol.AssistantViewContextResult
 	if s.View != nil {
 		out = s.View()

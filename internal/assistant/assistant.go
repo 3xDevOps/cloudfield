@@ -201,6 +201,9 @@ func New(cfg Config) *Service {
 	if cfg.MemoryIndex != nil && !cfg.MemoryNeverOn {
 		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}
 	}
+	if cfg.Sandbox && cfg.Memory {
+		s.OnBeforeContextReplaced(s.memoryFlush(s.flushTurn).hook)
+	}
 	return s
 }
 
@@ -690,6 +693,13 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
 		Pictures:  func() bool { return pictures(m) },
 		Shown:     memberShown{m}}
+	// The flush turn reads only memory.
+	srv.ViewRefused = func() *protocol.Error {
+		if m.flushing() {
+			return refuseFlushOther(protocol.MethodAssistantViewContext)
+		}
+		return nil
+	}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -1023,7 +1033,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	}
 	// The hooks run while the turn still holds its origin, so a connector
 	// turn reads no view context during them.
-	s.contextReplaced(ctx, m.id, reason)
+	notices := s.contextReplaced(ctx, m.id, reason)
 	// Once its hooks ran, the replacement finishes even when its caller
 	// stopped waiting; only the service's end stops it.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -1080,6 +1090,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 		return hide(errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)))
 	}
 	s.retireConversation(m)
+	lines = append(notices, lines...)
 	if unreadable == nil {
 		if err = removeKept(kept); err != nil {
 			slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)

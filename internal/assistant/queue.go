@@ -36,6 +36,8 @@ var (
 
 	errAlreadySent = errors.New("this prompt was already sent")
 	errQueueReset  = errors.New("New conversation removed it")
+
+	errSessionEndedInTurn = errors.New("the assistant's session ended before the turn finished")
 )
 
 // Entry is one prompt of a member's queue: the entry the member sees, the
@@ -400,7 +402,7 @@ func (s *Service) sessionEnded(m *member, live *session) {
 	}
 	m.mu.Unlock()
 	if id != "" {
-		s.endEntry(m, id, protocol.AssistantQueueFailed, store.AssistantQueueMove{Error: "the assistant's session ended before the turn finished", Sent: true})
+		s.endEntry(m, id, protocol.AssistantQueueFailed, store.AssistantQueueMove{Error: errSessionEndedInTurn.Error(), Sent: true})
 	}
 	if err := s.advance(s.ctx, m, ""); err != nil && s.ctx.Err() == nil {
 		slog.Warn("assistant: send the next queued prompt", "member", m.id, "error", err)

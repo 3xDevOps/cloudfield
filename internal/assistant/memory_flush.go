@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
-	flushLimit  = 60 * time.Second
+	// flushLimit ends before contextReplacedLimit, which leaves the
+	// interrupt time to finish within the hook's limit.
+	flushLimit  = 50 * time.Second
 	flushPrompt = "The member is starting a new conversation. Save with the memory tools anything from this conversation worth keeping: lessons, procedures, context, promises. Save nothing else and do not reply to the member."
 )
 
@@ -86,10 +91,98 @@ func (f *memoryFlush) flush(ctx context.Context, member domain.MemberID, _ Conte
 	}
 }
 
+// hook is flush as a hook before a replacement, whose failure the
+// replacement records in the new conversation.
+func (f *memoryFlush) hook(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) error {
+	if err := f.flush(ctx, member, reason); err != nil {
+		return &noticeError{notice: memoryFlushNotice(err), err: err}
+	}
+	return nil
+}
+
 // memoryFlushNotice is the notice a failed flush leaves in the new
 // conversation.
 func memoryFlushNotice(err error) acphost.Notice {
 	return acphost.Notice{Severity: "warning", Title: "Saving what I learned before the new conversation failed: " + err.Error()}
+}
+
+// flushEntry is the running entry of a flush turn: with the dashboard door
+// as its origin, its memory calls pass as a turn the member started.
+const flushEntry = "memory-flush"
+
+// flushTurn runs prompt as one turn of m's live session, after stopping
+// the turn that runs, and returns when it ends. It runs while a
+// replacement holds m.op.
+func (s *Service) flushTurn(ctx context.Context, m *member, prompt string) error {
+	live := m.live()
+	if live == nil {
+		return ErrNotRunning
+	}
+	if st := live.acp.State(); st.TurnInFlight {
+		if err := s.Cancel(ctx, m.id); err != nil {
+			return err
+		}
+		if err := waitTurn(ctx, live, st.Turn); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	running, sentOn, origin := m.running, m.sentOn, m.origin
+	m.running, m.sentOn, m.origin = flushEntry, nil, Door(protocol.AssistantDoorDashboard)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.running, m.sentOn, m.origin = running, sentOn, origin
+		m.mu.Unlock()
+	}()
+	started, err := promptLive(ctx, live, prompt, nil, nil, nil)
+	if err != nil {
+		return err
+	}
+	if !started {
+		return ErrTurnRunning
+	}
+	turn := live.acp.Turn()
+	if err = waitTurn(ctx, live, turn); err != nil {
+		return err
+	}
+	return turnFailure(live.acp, turn)
+}
+
+// waitTurn returns once live's turn numbered turn has ended.
+func waitTurn(ctx context.Context, live *session, turn int64) error {
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		st := live.acp.State()
+		switch {
+		case st.Closed:
+			return errSessionEndedInTurn
+		case !st.TurnInFlight || st.Turn > turn:
+			return nil
+		}
+		select {
+		case <-live.acp.Done():
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+// turnFailure is the failure turn ended with, as the error notice sess
+// recorded in it says; nil for a turn with none.
+func turnFailure(sess *acphost.Session, turn int64) error {
+	items, err := sess.Log().ReadBefore(math.MaxInt64, protocol.ACPHistoryMaxLimit)
+	if err != nil {
+		return err
+	}
+	for _, it := range slices.Backward(items) {
+		if it.Turn == turn && it.Kind == acphost.KindNotice && it.Notice != nil && it.Notice.Severity == "error" {
+			return errors.New(it.Notice.Title + ": " + it.Notice.Description)
+		}
+	}
+	return nil
 }
 
 func liveTurn(m *member) (int64, bool) {
