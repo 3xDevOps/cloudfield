@@ -32,6 +32,15 @@ async function showNeedsYou(items: AttentionItem[]) {
 }
 
 describe('Needs you cards', () => {
+  it('leads with the kept local commit even before the session loads, and offers its full reason', async () => {
+    const error = `it holds work a commit cannot carry: local branch "export" at ${'1234abcd'.repeat(5)}, which no branch or tag of the workspace holds`
+    const cards = await showNeedsYou([{ ...base, kind: 'checkout-kept', run_id: 'run_q', title: 'Export', reason: `Checkout kept for branch export: ${error}` }])
+    const summary = cards.getByRole('button', { name: /Checkout kept.*1234abcd/ })
+    expect(summary.textContent).not.toContain('a commit cannot carry')
+    fireEvent.click(summary)
+    expect(cards.getByText(error).tagName).toBe('PRE')
+  })
+
   it('opens a session title on its last chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'disconnected', run_id: 'run_q', title: 'lost connection', reason: 'Agent disconnected',

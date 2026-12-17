@@ -17,7 +17,7 @@ var ServiceAudited = slices.Concat(preferenceWrites, ownWrites)
 
 var (
 	preferenceWrites = []string{protocol.MethodAssistantRemember, protocol.MethodAssistantForget}
-	ownWrites        = []string{protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire, protocol.MethodAssistantPresent}
+	ownWrites        = tools.OwnWrites
 )
 
 // auditedPreferences audits remember and forget, which preferenceCaller

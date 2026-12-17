@@ -741,10 +741,9 @@ func TestInboxBatchFitsRunMessageBatchBytes(t *testing.T) {
 	})
 }
 
-// A message about a session goes with it: deleting the session deletes
-// the messages that relay a notice about it, and one written about it
-// after is refused and not written.
-func TestAMessageAboutASessionGoesWithIt(t *testing.T) {
+// TestMailAboutACarriedSessionGoesWithIt: deleting a session that wrote
+// as a carried session deletes the mail about it; nothing new may name it.
+func TestMailAboutACarriedSessionGoesWithIt(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -752,6 +751,9 @@ func TestAMessageAboutASessionGoesWithIt(t *testing.T) {
 	m := mustCreateMember(t, db)
 	about := mustCreateRun(t, db, w.ID, m.ID, domain.RunFailed)
 	reader := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	if _, err := db.db.ExecContext(ctx, `UPDATE runs SET carried_writer = ? WHERE id = ?`, m.ID, about.ID); err != nil {
+		t.Fatal(err)
+	}
 	relay := func(key string) error {
 		return db.AppendRunMessage(ctx, &RunMessage{WorkspaceID: w.ID, FromRun: reader.ID, ToRun: reader.ID, SourceRun: about.ID,
 			Body: "a notice about the session", IdempotencyKey: key}, 10)
@@ -771,9 +773,105 @@ func TestAMessageAboutASessionGoesWithIt(t *testing.T) {
 	}
 }
 
+// TestMailAboutACarriedSessionGoesAfterItsMarkDoes: a session that wrote
+// as a carried session keeps its writer, so the mail about it goes when it
+// is deleted after its tree was taken over, carrying was turned off or its
+// member was merged into another.
+func TestMailAboutACarriedSessionGoesAfterItsMarkDoes(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	for name, after := range map[string]func(t *testing.T, db *DB, m domain.MemberID, root domain.RunID){
+		"taken over": func(t *testing.T, db *DB, m domain.MemberID, root domain.RunID) {
+			if _, err := db.SetCarriedTree(context.Background(), CarryWrite{Member: m, Run: root, To: CarriedTakenOver, Source: CarrySourcePerson,
+				Device: "dev-1", Version: 1, At: now}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"carrying off": func(_ *testing.T, db *DB, _ domain.MemberID, _ domain.RunID) { db.SetCarryLaunch(nil) },
+		"member merged": func(t *testing.T, db *DB, m domain.MemberID, _ domain.RunID) {
+			ctx := context.Background()
+			keep := mustCreateMember(t, db)
+			if err := db.CreateMergeCode(ctx, keep.ID, "code", now, now.Add(10*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := db.PlanMerge(ctx, "code", m, "account", now)
+			if err != nil {
+				t.Fatalf("PlanMerge: %v", err)
+			}
+			pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: m, Keep: keep.ID, Digest: plan.Digest, Policy: "account",
+				Now: now, Expires: now.Add(time.Minute)})
+			if err != nil {
+				t.Fatalf("ProposeMerge: %v", err)
+			}
+			if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: keep.ID, Digest: plan.Digest, Policy: "account",
+				Now: now, ConfirmedByKind: "ssh", ConfirmedBy: "test"}); err != nil {
+				t.Fatalf("AcceptMerge: %v", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := openTestDB(t)
+			ctx := context.Background()
+			w, m, _ := levelGrantMember(t, db)
+			reader := mustCreateRun(t, db, w.ID, m.ID, domain.RunCompleted)
+			db.SetCarryLaunch(db.LaunchRule(time.Now))
+			root := mustCreateRun(t, db, w.ID, m.ID, domain.RunCompleted)
+			mustMarked(t, db, root.ID, true, "the root")
+			if err := db.AppendRunMessage(ctx, &RunMessage{WorkspaceID: w.ID, FromRun: reader.ID, ToRun: reader.ID, SourceRun: root.ID,
+				Body: "a notice about the session", IdempotencyKey: "relay:1"}, 10); err != nil {
+				t.Fatalf("relay a notice: %v", err)
+			}
+			after(t, db, m.ID, root.ID)
+			if err := db.DeleteRun(ctx, root.ID); err != nil {
+				t.Fatalf("DeleteRun: %v", err)
+			}
+			var left int
+			if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_messages WHERE to_run = ?`, reader.ID).Scan(&left); err != nil || left != 0 {
+				t.Errorf("%d messages about the deleted session left, %v; want none", left, err)
+			}
+		})
+	}
+}
+
+// TestMailAboutAnOrdinarySessionStaysAsHistory: deleting an ordinary
+// session keeps the notices relayed about it, read or not, in the
+// receiver's inbox, about no session.
+func TestMailAboutAnOrdinarySessionStaysAsHistory(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	about := mustCreateRun(t, db, w.ID, m.ID, domain.RunFailed)
+	reader := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	for _, key := range []string{"relay:read", "relay:unread"} {
+		if err := db.AppendRunMessage(ctx, &RunMessage{WorkspaceID: w.ID, FromRun: reader.ID, ToRun: reader.ID, SourceRun: about.ID,
+			Body: "a notice about the session", IdempotencyKey: key}, 10); err != nil {
+			t.Fatalf("relay a notice: %v", err)
+		}
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE run_messages SET delivered_at = 1, acked_at = 1 WHERE idempotency_key = 'relay:read'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteRun(ctx, about.ID); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
+	}
+	page, err := db.ListRunMessages(ctx, RunMessageFilter{WorkspaceID: w.ID, RunID: reader.ID})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("messages left = %+v, %v; want both notices", page, err)
+	}
+	for _, msg := range page.Items {
+		if msg.SourceRun != "" || msg.Body != "a notice about the session" {
+			t.Errorf("kept notice = %+v; want its text, about no session", msg)
+		}
+	}
+}
+
 // TestARelayWrittenBeforeItsSourceIsAboutTheWatchedRun: a watch's relay
 // written before messages carried the run they are about takes the
-// watched run on the upgrade; other messages keep none.
+// watched run on the upgrade; other messages keep none. Deleting that
+// ordinary watched run keeps the relay, about no session.
 func TestARelayWrittenBeforeItsSourceIsAboutTheWatchedRun(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, 182)
@@ -805,8 +903,15 @@ func TestARelayWrittenBeforeItsSourceIsAboutTheWatchedRun(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	for id, want := range map[string]string{"relayed": "watched", "sent": ""} {
 		var source string
-		if err := db.db.QueryRow(`SELECT COALESCE(source_run, '') FROM run_messages WHERE id = ?`, id).Scan(&source); err != nil || source != want {
-			t.Errorf("message %s is about %q, %v; want %q", id, source, err, want)
+		if qerr := db.db.QueryRow(`SELECT COALESCE(source_run, '') FROM run_messages WHERE id = ?`, id).Scan(&source); qerr != nil || source != want {
+			t.Errorf("message %s is about %q, %v; want %q", id, source, qerr, want)
 		}
+	}
+	if err = db.DeleteRun(context.Background(), "watched"); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
+	}
+	var source *string
+	if err = db.db.QueryRow(`SELECT source_run FROM run_messages WHERE id = 'relayed'`).Scan(&source); err != nil || source != nil {
+		t.Errorf("relay after its watched run is deleted: about %v, %v; want kept, about no session", source, err)
 	}
 }

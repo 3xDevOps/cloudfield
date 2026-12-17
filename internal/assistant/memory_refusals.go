@@ -36,7 +36,6 @@ var (
 	refuseNoBody    = memInvalid("body is required")
 	refuseActive    = memDenied("the member keeps 1000 active entries, the limit; retire some, or ask the member to review them under Keep or remove in Settings → Memory")
 	refusePerTurn   = memDenied("one turn writes at most 5 memory entries; save the rest next turn or ask the member which matter")
-	refuseQuarCap   = memDenied("50 entries already wait for the member's review, the limit; nothing more is kept from a context that read text from teammates or from outside the team until they keep or drop some in Settings → Memory")
 	refuseNoReason  = memInvalid("reason is required: say why the entry is no longer true")
 	refuseLogRead   = memInvalid("log/ is not read by path; search it with aether_my_memory_search")
 	refuseTeamRead  = memInvalid("team/ notes are read with aether_memory_search")
@@ -80,8 +79,17 @@ func refuseChanged(path string, read, now int) *protocol.Error {
 	return memConflict("%s changed since you read it: you read version %d, it is now version %d; read it again", path, read, now)
 }
 
-func refuseLowChange(path string) *protocol.Error {
-	return memDenied("this context has read text from teammates or from outside the team, so it cannot change %s; write a new path and it is kept apart for the member to review", path)
+// lowText is the text a context at level read that keeps it from
+// changing or retiring an entry.
+func lowText(level protocol.ContextLevel) string {
+	if level == protocol.ContextLevelOwn {
+		return "from the member's sessions"
+	}
+	return "from teammates or from outside the team"
+}
+
+func refuseLowChange(path string, level protocol.ContextLevel) *protocol.Error {
+	return memDenied("this context has read text %s, so it cannot change %s; write a new path and it is kept apart for the member to review", lowText(level), path)
 }
 
 func refuseMissing(path string) *protocol.Error {
@@ -90,8 +98,12 @@ func refuseMissing(path string) *protocol.Error {
 
 func refuseRetired(path string) *protocol.Error { return memConflict("%s is already retired", path) }
 
-func refuseLowRetire(path string) *protocol.Error {
-	return memDenied("this context has read text from teammates or from outside the team, so it cannot retire %s; ask the member", path)
+func refuseQuarCap(level protocol.ContextLevel) *protocol.Error {
+	return memDenied("50 entries already wait for the member's review, the limit; nothing more is kept from a context that read text %s until they keep or drop some in Settings → Memory", lowText(level))
+}
+
+func refuseLowRetire(path string, level protocol.ContextLevel) *protocol.Error {
+	return memDenied("this context has read text %s, so it cannot retire %s; ask the member", lowText(level), path)
 }
 
 func refuseUndo(path string) *protocol.Error {

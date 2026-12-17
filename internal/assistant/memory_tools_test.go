@@ -44,12 +44,15 @@ func TestMemoryRefusalTexts(t *testing.T) {
 		{refusePerDay(time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)), protocol.CodeDenied, "the Assistant wrote 50 memory entries in the last 24 hours, the limit; the next is possible after 2026-12-16T09:00:00Z"},
 		{refuseNotRead("lessons/a.md", 2), protocol.CodeConflict, "lessons/a.md already exists at version 2; read it with aether_my_memory_read first, then write the whole new text"},
 		{refuseChanged("lessons/a.md", 2, 3), protocol.CodeConflict, "lessons/a.md changed since you read it: you read version 2, it is now version 3; read it again"},
-		{refuseLowChange("lessons/a.md"), protocol.CodeDenied, "this context has read text from teammates or from outside the team, so it cannot change lessons/a.md; write a new path and it is kept apart for the member to review"},
-		{refuseQuarCap, protocol.CodeDenied, "50 entries already wait for the member's review, the limit; nothing more is kept from a context that read text from teammates or from outside the team until they keep or drop some in Settings → Memory"},
+		{refuseLowChange("lessons/a.md", protocol.ContextLevelTeam), protocol.CodeDenied, "this context has read text from teammates or from outside the team, so it cannot change lessons/a.md; write a new path and it is kept apart for the member to review"},
+		{refuseLowChange("lessons/a.md", protocol.ContextLevelOwn), protocol.CodeDenied, "this context has read text from the member's sessions, so it cannot change lessons/a.md; write a new path and it is kept apart for the member to review"},
+		{refuseQuarCap(protocol.ContextLevelTeam), protocol.CodeDenied, "50 entries already wait for the member's review, the limit; nothing more is kept from a context that read text from teammates or from outside the team until they keep or drop some in Settings → Memory"},
+		{refuseQuarCap(protocol.ContextLevelOwn), protocol.CodeDenied, "50 entries already wait for the member's review, the limit; nothing more is kept from a context that read text from the member's sessions until they keep or drop some in Settings → Memory"},
 		{refuseNoReason, protocol.CodeInvalidParams, "reason is required: say why the entry is no longer true"},
 		{refuseMissing("lessons/a.md"), protocol.CodeNotFound, "no entry at lessons/a.md; search with aether_my_memory_search"},
 		{refuseRetired("lessons/a.md"), protocol.CodeConflict, "lessons/a.md is already retired"},
-		{refuseLowRetire("lessons/a.md"), protocol.CodeDenied, "this context has read text from teammates or from outside the team, so it cannot retire lessons/a.md; ask the member"},
+		{refuseLowRetire("lessons/a.md", protocol.ContextLevelTeam), protocol.CodeDenied, "this context has read text from teammates or from outside the team, so it cannot retire lessons/a.md; ask the member"},
+		{refuseLowRetire("lessons/a.md", protocol.ContextLevelOwn), protocol.CodeDenied, "this context has read text from the member's sessions, so it cannot retire lessons/a.md; ask the member"},
 		{refuseLogRead, protocol.CodeInvalidParams, "log/ is not read by path; search it with aether_my_memory_search"},
 		{refuseTeamRead, protocol.CodeInvalidParams, "team/ notes are read with aether_memory_search"},
 		{refuseUndo("lessons/a.md"), protocol.CodeConflict, "lessons/a.md changed after this, or the change is more than 24 hours old; open it in Settings → Memory to change it"},
@@ -307,7 +310,7 @@ func TestMemoryWriteFromTeamOrOutsideIsQuarantined(t *testing.T) {
 			t.Errorf("write at %s: state %s trust %s", l, res.State, e.Trust)
 		}
 	}
-	for _, l := range []protocol.ContextLevel{protocol.ContextLevelPerson, protocol.ContextLevelServer, protocol.ContextLevelOwn} {
+	for _, l := range []protocol.ContextLevel{protocol.ContextLevelPerson, protocol.ContextLevelServer} {
 		f := newMemFixture(t)
 		f.a.setLevel(l)
 		if res := f.a.mustWrite("lessons/a.md", "lesson", "x"); res.State != string(memstore.StateActive) {
@@ -318,7 +321,7 @@ func TestMemoryWriteFromTeamOrOutsideIsQuarantined(t *testing.T) {
 
 func TestMemoryWriteQuarantinedWhenContextLevelUnknown(t *testing.T) {
 	f := newMemFixture(t)
-	f.a.c.level = unknownContext{}
+	f.a.c.level = noLevels(f.svc)
 	res := f.a.mustWrite("procedures/release.md", "procedure", "tag, wait for CI, promote")
 	e := f.store.entries[res.ID]
 	if e.State != memstore.StateQuarantined || e.Trust != protocol.ContextLevelOutside || e.WorkspaceID != "" {
@@ -336,8 +339,8 @@ func TestMemoryQuarantineCapFifty(t *testing.T) {
 	f.a.setLevel(protocol.ContextLevelOutside)
 	f.store.extra[f.a.m.id] = memstore.Counts{Quarantined: 50}
 	_, perr := f.a.write("lessons/a.md", "lesson", "x")
-	refused(t, "51st quarantined", perr, refuseQuarCap)
-	f.a.setLevel(protocol.ContextLevelOwn)
+	refused(t, "51st quarantined", perr, refuseQuarCap(protocol.ContextLevelTeam))
+	f.a.setLevel(protocol.ContextLevelServer)
 	f.a.mustWrite("lessons/a.md", "lesson", "x")
 }
 
@@ -347,9 +350,9 @@ func TestMemoryTeamContextCannotReplaceOrRetireAKeptEntry(t *testing.T) {
 	f.a.setLevel(protocol.ContextLevelTeam)
 	f.a.say(2)
 	_, perr := f.a.write("lessons/a.md", "lesson", "changed")
-	refused(t, "team write over a kept entry", perr, refuseLowChange("lessons/a.md"))
+	refused(t, "team write over a kept entry", perr, refuseLowChange("lessons/a.md", protocol.ContextLevelTeam))
 	_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"})
-	refused(t, "team retire of a kept entry", perr, refuseLowRetire("lessons/a.md"))
+	refused(t, "team retire of a kept entry", perr, refuseLowRetire("lessons/a.md", protocol.ContextLevelTeam))
 	if res := f.a.mustWrite("lessons/b.md", "lesson", "new"); res.State != string(memstore.StateQuarantined) {
 		t.Errorf("new path from team: %s", res.State)
 	}
@@ -359,7 +362,7 @@ func TestMemoryWriteNeverLiftsQuarantine(t *testing.T) {
 	f := newMemFixture(t)
 	f.a.setLevel(protocol.ContextLevelOutside)
 	f.a.mustWrite("lessons/a.md", "lesson", "from outside")
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	res := f.a.mustWrite("lessons/a.md", "lesson", "rewritten")
 	if res.State != string(memstore.StateQuarantined) || res.Version != 2 {
 		t.Errorf("own write over a quarantined entry = %+v", res)
@@ -377,28 +380,11 @@ func TestMemoryReadResultCarriesEntryTrust(t *testing.T) {
 	if got.Level != protocol.ContextLevelTeam || got.Entry.Trust != protocol.ContextLevelTeam {
 		t.Errorf("read level %s trust %s, want team", got.Level, got.Entry.Trust)
 	}
-	if l := f.a.level.lowered; len(l) != 1 || l[0] != protocol.ContextLevelTeam {
-		t.Errorf("the read lowered the context to %v, want [team]", l)
-	}
 	if !slices.Contains(f.store.touched, res.ID) {
 		t.Error("the read counted no use")
 	}
 	if byID, perr := f.a.read("lessons/" + res.ID); perr != nil || byID.Entry.ID != res.ID {
 		t.Errorf("read by folder and id = %+v, %v", byID, perr)
-	}
-}
-
-func TestMemorySourceRowsReadLevelFromResult(t *testing.T) {
-	for raw, want := range map[string]protocol.ContextLevel{
-		`{"level":"own"}`:    protocol.ContextLevelOwn,
-		`{"level":"person"}`: protocol.ContextLevelPerson,
-		`{}`:                 protocol.ContextLevelOutside,
-		`{"level":"admin"}`:  protocol.ContextLevelOutside,
-		`not json`:           protocol.ContextLevelOutside,
-	} {
-		if got := memoryLevel(json.RawMessage(raw)); got != want {
-			t.Errorf("memoryLevel(%s) = %s, want %s", raw, got, want)
-		}
 	}
 }
 
@@ -608,7 +594,7 @@ func TestMemoryWriteHoldsNoCall(t *testing.T) {
 	f.a.setLevel(protocol.ContextLevelOutside)
 	f.a.mustWrite("lessons/a.md", "lesson", "x")
 	_, _ = f.a.write("rules/a.md", "rule", "x")
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	f.a.mustWrite("lessons/b.md", "lesson", "x")
 	if _, perr := f.a.call(protocol.MethodRunList, struct{}{}); perr != nil {
 		t.Fatal(perr)

@@ -871,7 +871,7 @@ func TestSubsessionsRunOnTheParentsOrASharedAccount(t *testing.T) {
 // marked and writes under the tree's owner.
 func TestASubsessionOnASharedAccountIsOfItsCarriedTree(t *testing.T) {
 	h := newHarness(t)
-	h.db.SetCarryLaunch(store.LaunchRule(time.Now))
+	h.db.SetCarryLaunch(h.db.LaunchRule(time.Now))
 	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
 		t.Fatal(err)
 	}

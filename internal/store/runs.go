@@ -1192,7 +1192,10 @@ func deleteRunRows(ctx context.Context, tx *sql.Tx, id domain.RunID) error {
 		// the row it came from is gone; see foldDeletedRunCostSQL.
 		{foldDeletedRunCostSQL, []any{id}},
 		{`DELETE FROM run_costs WHERE run_id = ?`, []any{id}},
-		{`DELETE FROM run_messages WHERE from_run = ? OR to_run = ? OR source_run = ?`, []any{id, id, id}},
+		// Mail about the run goes with it only where it wrote as a carried
+		// session; other mail about it stays, about no session.
+		{`DELETE FROM run_messages WHERE from_run = ?1 OR to_run = ?1 OR (source_run = ?1 AND ` + writerOf(`?1`) + ` IS NOT NULL)`, []any{id}},
+		{`UPDATE run_messages SET source_run = NULL WHERE source_run = ?`, []any{id}},
 		// The task and purpose the run gave its subsessions stay its text.
 		{`UPDATE run_children SET parent_writer = ` + writerOf(`?1`) + ` WHERE parent_run_id = ?1 AND parent_writer IS NULL`, []any{id}},
 		{`DELETE FROM run_steerers WHERE run_id = ?`, []any{id}},

@@ -18,7 +18,7 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useMayDiscard } from '@/components/unpublished-branches'
+import { KeptCheckouts, useMayDiscard } from '@/components/unpublished-branches'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
 import { type Always, api } from '@/lib/api'
@@ -537,6 +537,7 @@ function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object })
   const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
+  const checkouts = item.kind === 'checkout-kept' ? run?.publish_refusals?.filter((r) => r.outcome === 'checkout-kept') : undefined
   const noteID = useId()
   // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
   // says in full why it waits and since when.
@@ -561,10 +562,14 @@ function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object })
           </>
         ) : (
           <>
-            <span className="text-text">
-              {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}
-              {reason.split(/(git [a-z-]+(?: -[^\s,]+)+)/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
-            </span>
+            {item.kind === 'checkout-kept' ? (
+              <KeptCheckouts checkouts={checkouts?.length ? checkouts : [{ branch: '', error: reason.replace(/^Checkout kept for branch [^:]+: /, ''), note: '' }]} />
+            ) : (
+              <span className="text-text">
+                {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}
+                {reason.split(/(git [a-z-]+(?: -[^\s,]+)+)/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
+              </span>
+            )}
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}

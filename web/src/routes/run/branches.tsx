@@ -8,6 +8,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { copyText } from '@/lib/clipboard'
 import { timeAgo } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
+import { keptCheckout } from '@/lib/needs-you'
 import { cn } from '@/lib/utils'
 import { Row, Section } from '@/routes/run/details'
 import type { RunNavigation } from '@/routes/run/header'
@@ -45,13 +46,13 @@ function RepoBranch({ run, group, openChecks }: { run: RunRecord; group: RepoPul
   return (
     <>
       <dl className="text-ui-sm">
-        <Row label="Branch">
+        <Row label={group.checkout || keptCheckout(run) ? 'Session branch' : 'Branch'}>
           <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${branch}`} className="max-w-full items-start whitespace-normal text-left" onClick={(event) => void copyText(branch, event.currentTarget)}>
             <span className="min-w-0 break-all font-code">{branch}</span>
             <Copy aria-hidden />
           </Button>
-          {group.checkout && <span className="block truncate text-muted">now on <span className="font-code">{group.checkout}</span></span>}
         </Row>
+        {group.checkout && <Row label="Current branch"><span className="font-code break-all">{group.checkout}</span></Row>}
         {!group.run.repo && run.last_commit && run.last_commit_at && (
           <Row label="Last commit"><Code title={run.last_commit}>{run.last_commit.slice(0, 8)}</Code> <span className="text-muted"><RelativeTime at={run.last_commit_at} /></span></Row>
         )}
