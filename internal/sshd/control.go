@@ -75,13 +75,12 @@ func (s *Server) serveControlFrame(ctx context.Context, member domain.MemberID, 
 	if len(bytes.TrimSpace(line)) == 0 {
 		return true
 	}
-	if calls, ok := ctx.Value(connCallsKey{}).(*connCalls); ok {
-		if !calls.start() {
-			return false
-		}
-		defer calls.done()
-	}
 	slot := &afterResponse{}
+	defer func() {
+		if slot.unmark != nil {
+			slot.unmark()
+		}
+	}()
 	ctx = context.WithValue(ctx, frameReleaseKey{}, func(maxLine int) {
 		if len(line) <= maxLine {
 			input.releaseSlot()
@@ -259,7 +258,10 @@ func respond(w io.Writer, resp protocol.Response, slot *afterResponse) error {
 // because it re-executes the binary, and a member merge because it closes
 // the caller's connection: a client that never saw the result could not
 // tell either from a dropped connection.
-type afterResponse struct{ fn func() }
+//
+// unmark, set by markOwnClose, runs once the response is written or
+// abandoned.
+type afterResponse struct{ fn, unmark func() }
 
 type afterResponseKey struct{}
 

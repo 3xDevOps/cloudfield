@@ -1044,8 +1044,8 @@ func (s *Server) closeConns(match func(connIdentity) bool) {
 
 // closeConnsAfterReply closes the connections match picks, except the
 // caller's own, which closes once the caller has the reply. watchDevice
-// closes a revoked device's connection within revalidateInterval even if
-// that reply's write never returns.
+// closes it anyway defaultOwnCloseLimit after markOwnClose even if that
+// reply's write never returns.
 func (s *Server) closeConnsAfterReply(ctx context.Context, match func(connIdentity) bool) {
 	own, _ := ctx.Value(ownConnKey{}).(net.Conn)
 	var doomed []net.Conn
@@ -1110,9 +1110,9 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 // process, such as `aether-server device review`, which cannot reach this
 // server's connections, or its lease ran out on a direct or tailnet
 // connection. A revocation through this server closes them at once instead.
-// The requests the connection was already answering get their replies first,
-// for at most endedSignInGrace; it accepts nothing new.
-func (s *Server) watchDevice(ctx context.Context, id connIdentity, calls *connCalls, abort func()) {
+// A connection whose own request ends its sign-in (markOwnClose) is closed
+// once that reply is written, or when the limit from its first mark ends.
+func (s *Server) watchDevice(ctx context.Context, id connIdentity, marks *ownClose, abort func()) {
 	ticker := time.NewTicker(s.cfg.revalidateInterval)
 	defer ticker.Stop()
 	for {
@@ -1122,13 +1122,15 @@ func (s *Server) watchDevice(ctx context.Context, id connIdentity, calls *connCa
 		case <-ticker.C:
 			if err := s.checkConnIdentity(ctx, id); err != nil && ctx.Err() == nil {
 				slog.Info("sshd: device no longer admitted; closing connection", "member", id.member, "device", id.device, "error", err)
-				grace := time.NewTimer(s.cfg.endedSignInGrace)
-				select {
-				case <-calls.end():
-				case <-grace.C:
-				case <-ctx.Done():
+				if cleared, at := marks.pending(); cleared != nil {
+					limit := time.NewTimer(time.Until(at.Add(s.cfg.ownCloseLimit)))
+					select {
+					case <-cleared:
+					case <-limit.C:
+					case <-ctx.Done():
+					}
+					limit.Stop()
 				}
-				grace.Stop()
 				abort()
 				return
 			}
@@ -1136,54 +1138,60 @@ func (s *Server) watchDevice(ctx context.Context, id connIdentity, calls *connCa
 	}
 }
 
-// defaultEndedSignInGrace bounds how long a connection whose sign-in ended
-// waits for the replies it was already writing.
-const defaultEndedSignInGrace = 5 * time.Second
+// defaultOwnCloseLimit bounds how long a connection whose own request ends
+// its sign-in stays open for that request's reply.
+const defaultOwnCloseLimit = 5 * time.Second
 
-// connCalls counts the control requests a connection is answering.
-type connCalls struct {
-	mu    sync.Mutex
-	n     int
-	ended bool
-	idle  chan struct{}
+// ownClose counts a connection's requests that end its own sign-in and
+// have not written their reply yet. at is the first mark's time; it is
+// never reset.
+type ownClose struct {
+	mu      sync.Mutex
+	at      time.Time
+	n       int
+	cleared chan struct{}
 }
 
-type connCallsKey struct{}
+type ownCloseKey struct{}
 
-// start counts one more request in, or reports false once end was called.
-func (c *connCalls) start() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ended {
-		return false
+// markOwnClose marks the caller's connection, when match picks it, until
+// this request's reply is written. Call it right before the commit that
+// ends the connection's sign-in.
+func markOwnClose(ctx context.Context, match func(connIdentity) bool) {
+	m, marks := ctx.Value(ownCloseKey{}).(*ownClose)
+	slot, inLoop := ctx.Value(afterResponseKey{}).(*afterResponse)
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if !marks || !inLoop || slot.unmark != nil || !match(id) {
+		return
 	}
-	c.n++
-	return true
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.at.IsZero() {
+		m.at = time.Now()
+	}
+	if m.n == 0 {
+		m.cleared = make(chan struct{})
+	}
+	m.n++
+	slot.unmark = m.unmark
 }
 
-func (c *connCalls) hasEnded() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.ended
-}
-
-func (c *connCalls) done() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.n--
-	if c.ended && c.n == 0 {
-		close(c.idle)
+func (m *ownClose) unmark() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.n--
+	if m.n == 0 {
+		close(m.cleared)
 	}
 }
 
-// end refuses every later start and returns a channel closed once the
-// requests already started are done. Call it once.
-func (c *connCalls) end() <-chan struct{} {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ended = true
-	if c.n == 0 {
-		close(c.idle)
+// pending returns, while a request is marked, a channel closed once none
+// is, and the first mark's time.
+func (m *ownClose) pending() (<-chan struct{}, time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.n == 0 {
+		return nil, time.Time{}
 	}
-	return c.idle
+	return m.cleared, m.at
 }

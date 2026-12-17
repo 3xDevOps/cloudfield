@@ -52,12 +52,7 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 	started := false
 	var previewClosed chan struct{}
 
-	calls := ctx.Value(connCallsKey{}).(*connCalls)
 	for req := range reqs {
-		if calls.hasEnded() {
-			reply(req, false)
-			continue
-		}
 		switch req.Type {
 		case "pty-req":
 			var p struct {

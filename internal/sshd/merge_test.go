@@ -443,7 +443,7 @@ func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 	t.Parallel()
 	e, whois := mergeEnv(t, func(c *Config) {
 		c.revalidateInterval = time.Millisecond
-		c.endedSignInGrace = time.Nanosecond
+		c.ownCloseLimit = time.Nanosecond
 	})
 	ctx := context.Background()
 	viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
@@ -472,6 +472,34 @@ func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 			t.Fatalf("Vi's Always allow choice 5s after Vi was merged into Tina: %+v, %v", a, err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The absorbed member's connection, kept open for its accept's reply,
+// closes when the limit ends though the reply is never written.
+func TestMergeAbsorbedCallersConnectionClosesAtTheLimit(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.ownCloseLimit = 200 * time.Millisecond
+	})
+	viKey, _ := addMember(t, e, "Vi", domain.RoleCollaborator, false)
+	client := e.dialWithTest(t, viKey)
+	vc := controlClientOn(t, client)
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	e.runs.whileForgettingOMPAccount = func(context.Context) { <-stuck }
+	proposal := mustPropose(t, tc, mergeStart(t, vc), string(tina.ID))
+	results := make(chan error, 1)
+	go func() {
+		_, err := mergeAccept(vc, proposal, false)
+		results <- err
+	}()
+	waitClosed(t, client)
+	if err := <-results; err == nil {
+		t.Fatal("accept answered though its handler never finished")
 	}
 }
 

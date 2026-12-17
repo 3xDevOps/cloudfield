@@ -43,6 +43,11 @@ const mergeCodeTTL = 10 * time.Minute
 // mergeCodeBytes is 80 bits, 16 base32 characters.
 const mergeCodeBytes = 10
 
+// cleanUpLimit bounds the clean-up after a merge or a member removal has
+// committed, which does not stop when the caller's connection closes, so
+// a stalled call cannot hold its locks or a server shutdown.
+const cleanUpLimit = 30 * time.Second
+
 func (s *Server) mergeStore() (store.MergeStore, *protocol.Error) {
 	ms, ok := s.cfg.Store.(store.MergeStore)
 	if !ok {
@@ -317,6 +322,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		noteChange(ctx)
 		return nil
 	}
+	markOwnClose(ctx, func(id connIdentity) bool { return id.member == absorbed })
 	// Only a run where either member holds the lease or a browser or shell
 	// surface has control the merge changes: the absorbed member's ends,
 	// and the survivor's role may drop. AdmitRevoke fences both.
@@ -333,7 +339,8 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	}
 	// What follows the commit finishes even if the caller's connection
 	// closes.
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+	defer cancel()
 	// Taking a lease does not hold authorizationMu, so a lease either
 	// member took after the check above is fenced now. A lease taken from
 	// here on is the survivor's, under its merged role.

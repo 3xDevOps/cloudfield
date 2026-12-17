@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -401,11 +402,27 @@ func TestOwnDeviceRevokeRepliesWhileTheSignInIsChecked(t *testing.T) {
 	waitClosed(t, live)
 }
 
-// dictatingDevice is a connection signed in with an edge device, checked
-// every millisecond, whose dictation requests wait on the returned engine,
-// and that device's id.
-func dictatingDevice(t *testing.T, grace time.Duration) (*testEnv, *ssh.Client, *blockingEngine, domain.DeviceID) {
-	t.Helper()
+// Removing the account a connection's device signed in with answers on that
+// connection, though its sign-in is checked every millisecond.
+func TestOwnIdentityRemoveRepliesWhileTheSignInIsChecked(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Millisecond })
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	live := e.mustDialEdge(t, octo, newSigner(t), "laptop")
+	self := controlClientOn(t, live)
+	m := serverInfoMember(t, self)
+	if err := self.Call(protocol.MethodMemberIdentityRemove,
+		protocol.MemberIdentityRemoveParams{MemberID: m.ID, Provider: octo.Provider, Subject: octo.Subject}, nil); err != nil {
+		t.Fatalf("remove the account of this connection: %v", err)
+	}
+	waitClosed(t, live)
+}
+
+// A connection whose sign-in ended without a request of its own ending it
+// closes at the check: a request in flight gets no reply and an open stream
+// ends, though the limit for a connection's own request is a minute.
+func TestEndedSignInClosesAtTheCheck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -413,7 +430,7 @@ func dictatingDevice(t *testing.T, grace time.Duration) (*testEnv, *ssh.Client, 
 	engine := &blockingEngine{started: make(chan struct{}, 8), release: make(chan struct{})}
 	e := newTestEnv(t, func(c *Config) {
 		c.revalidateInterval = time.Millisecond
-		c.endedSignInGrace = grace
+		c.ownCloseLimit = time.Minute
 		c.Services.Dictation = dictation.New(dictation.NewLocal(dir, engine))
 	})
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
@@ -423,66 +440,28 @@ func dictatingDevice(t *testing.T, grace time.Duration) (*testEnv, *ssh.Client, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return e, live, engine, dev.ID
-}
-
-// A connection whose sign-in ended accepts nothing new: no control
-// request, no channel and no subsystem on a channel opened before the end.
-// It answers the request it was answering, then closes.
-func TestEndedSignInAcceptsNothingNew(t *testing.T) {
-	t.Parallel()
-	e, live, engine, dev := dictatingDevice(t, time.Minute)
-	busy, idle := controlClientOn(t, live), controlClientOn(t, live)
-	serverInfoMember(t, idle)
-	spare, err := live.NewSession()
-	if err != nil {
-		t.Fatal(err)
-	}
-	results := make(chan error, 1)
+	stream := openSubsystem(t, live, protocol.SubsystemEvents, nil)
+	streamEnded := make(chan struct{})
 	go func() {
-		results <- busy.Call(protocol.MethodDictationTranscribe, protocol.DictationTranscribeParams{AudioBase64: testWAV(16000, 1, 32000)}, nil)
+		_, _ = io.Copy(io.Discard, stream)
+		close(streamEnded)
 	}()
-	<-engine.started
-	if err := identities(t, e).RevokeDevice(context.Background(), dev, ""); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for idle.Call(protocol.MethodServerInfo, struct{}{}, nil) == nil {
-		if time.Now().After(deadline) {
-			t.Fatal("server.info still answered 5s after the device was revoked")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if err := spare.RequestSubsystem(protocol.SubsystemEvents); err == nil {
-		t.Fatal("a subsystem started after the sign-in ended")
-	}
-	if ch, _, err := live.OpenChannel("session", nil); err == nil {
-		_ = ch.Close()
-		t.Fatal("a channel opened after the sign-in ended")
-	}
-	close(engine.release)
-	if err := <-results; err != nil {
-		t.Fatalf("the request in flight when the sign-in ended: %v", err)
-	}
-	waitClosed(t, live)
-}
-
-// A request that never finishes keeps a connection whose sign-in ended no
-// longer than the grace.
-func TestEndedSignInClosesAfterTheGrace(t *testing.T) {
-	t.Parallel()
-	e, live, engine, dev := dictatingDevice(t, 100*time.Millisecond)
 	results := make(chan error, 1)
 	go func() {
 		results <- controlClientOn(t, live).Call(protocol.MethodDictationTranscribe, protocol.DictationTranscribeParams{AudioBase64: testWAV(16000, 1, 32000)}, nil)
 	}()
 	<-engine.started
-	if err := identities(t, e).RevokeDevice(context.Background(), dev, ""); err != nil {
+	if err := identities(t, e).RevokeDevice(context.Background(), dev.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitClosed(t, live)
 	if err := <-results; err == nil {
-		t.Fatal("a request that never finished was answered")
+		t.Fatal("the request in flight at the check was answered")
+	}
+	select {
+	case <-streamEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the events stream still open 5s after the connection closed")
 	}
 }
 

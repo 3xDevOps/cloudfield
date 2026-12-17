@@ -482,7 +482,7 @@ type fakeRuns struct {
 	// before its callback.
 	whileTerminalStopped func()
 	// whileForgettingOMPAccount, when set, runs inside ForgetOMPAccount.
-	whileForgettingOMPAccount func()
+	whileForgettingOMPAccount func(context.Context)
 	// startLogins are what StartLogin answers, one per call, then "".
 	startLogins []domain.LoginID
 	// perUse are the logins LoginUsageUnknown reports billed per use.
@@ -1195,9 +1195,9 @@ func (f *fakeRuns) StopTerminal(_ context.Context, member domain.MemberID) error
 	return f.terminalStopErr
 }
 
-func (f *fakeRuns) ForgetOMPAccount(context.Context, domain.MemberID) {
+func (f *fakeRuns) ForgetOMPAccount(ctx context.Context, _ domain.MemberID) {
 	if f.whileForgettingOMPAccount != nil {
-		f.whileForgettingOMPAccount()
+		f.whileForgettingOMPAccount(ctx)
 	}
 }
 

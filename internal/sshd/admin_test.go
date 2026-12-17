@@ -200,7 +200,7 @@ func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T)
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) {
 		c.revalidateInterval = time.Millisecond
-		c.endedSignInGrace = time.Nanosecond
+		c.ownCloseLimit = time.Nanosecond
 	})
 	asSuperAdmin(t, e)
 	ctx := context.Background()
@@ -230,7 +230,8 @@ func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T)
 }
 
 // closeBeforeForgetting holds ForgetOMPAccount, which a merge and a member
-// removal call after their commit, until client's connection has closed.
+// removal call after their commit, until client's connection has closed,
+// and checks that the clean-up it runs in has a deadline.
 func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client) {
 	t.Helper()
 	closed := make(chan struct{})
@@ -238,11 +239,14 @@ func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client) {
 		_ = client.Wait()
 		close(closed)
 	}()
-	e.runs.whileForgettingOMPAccount = func() {
+	e.runs.whileForgettingOMPAccount = func(ctx context.Context) {
 		select {
 		case <-closed:
 		case <-time.After(5 * time.Second):
 			t.Error("the caller's connection was still open 5s after the commit")
+		}
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) > cleanUpLimit {
+			t.Errorf("clean-up deadline = %v, %t; want one within %v", d, ok, cleanUpLimit)
 		}
 	}
 }

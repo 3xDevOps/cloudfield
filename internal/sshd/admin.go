@@ -234,6 +234,8 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	// Lock order is terminal lifecycle -> cache; never call StopTerminal while
 	// holding the cache lock.
 	var keyErr, linearErr, slackErr, connectionErr error
+	cancelCleanUp := context.CancelFunc(func() {})
+	defer func() { cancelCleanUp() }()
 	remove := func() error {
 		stopped := false
 		err := s.cfg.Runs.WithStoppedTerminal(ctx, id, func() error {
@@ -262,7 +264,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 			noteChange(ctx)
 			// What follows the delete, here and after remove returns,
 			// finishes even if the caller's connection closes.
-			ctx = context.WithoutCancel(ctx)
+			ctx, cancelCleanUp = context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
 			s.accessChanged()
 			s.cfg.Runs.ForgetOMPAccount(ctx, id)
 			if err := s.removeAssistant(ctx, id); err != nil {
@@ -310,6 +312,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 		}
 		return err
 	}
+	markOwnClose(ctx, func(c connIdentity) bool { return c.member == id })
 	if len(activeRuns) == 0 || s.cfg.Control == nil {
 		if err := remove(); err != nil {
 			return nil, rpcError(err)

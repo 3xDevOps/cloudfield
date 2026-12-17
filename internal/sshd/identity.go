@@ -172,6 +172,7 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 	slackErr := s.endSlackLink(ctx, dev.Member, []domain.DeviceID{dev.ID},
 		fmt.Sprintf("the device it was linked from, %s, was revoked", dev.ID), s.callerText(ctx))
 	// Only while its status is the one the check above was made on.
+	markOwnClose(ctx, func(id connIdentity) bool { return id.device == dev.ID })
 	if err = ids.RevokeDevice(ctx, dev.ID, dev.Status); errors.Is(err, store.ErrNotFound) {
 		return nil, rpcError(fmt.Errorf("device %s is no longer %s as it was read; nothing was revoked: %w", dev.ID, dev.Status, err))
 	}
@@ -385,6 +386,7 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 	if err = dropInvitations(ctx, ids, accounts); err != nil {
 		return nil, rpcError(err)
 	}
+	markOwnClose(ctx, func(id connIdentity) bool { return slices.Contains(signedIn, id.device) })
 	revoked, err := ids.UnlinkIdentity(ctx, target, p.Provider, p.Subject)
 	if err != nil {
 		return nil, rpcError(err)
