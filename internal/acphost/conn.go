@@ -437,11 +437,34 @@ func Refused(err error) bool {
 	return errors.As(err, &answer) || errors.Is(err, ErrUnknownOption)
 }
 
-// AuthRequired reports a request the agent refused with ACP's
-// auth_required error: it found no usable sign-in.
+// Claude Code keeps the Console profile it opened, even after another
+// sign-in replaces it. claude-agent-acp 0.86 reports these as internal
+// errors, not auth_required. Keep the actual response on the turn.
+type claudeProfileFailure struct{ error }
+
+func (e claudeProfileFailure) Unwrap() error { return e.error }
+
+func claudeProfileError(err error) bool {
+	var re *acp.RequestError
+	if !errors.As(err, &re) || re.Code != acp.NewInternalError(nil).Code {
+		return false
+	}
+	if re.Message == "Internal error: Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile" {
+		return true
+	}
+	file, ok := strings.CutPrefix(re.Message, "Internal error: API Error: Credentials file not found at ")
+	if !ok {
+		return false
+	}
+	file, _, missing := strings.Cut(file, ": Error: ENOENT:")
+	return missing && strings.Contains(file, "/credentials/") && strings.HasSuffix(file, ".json")
+}
+
+// AuthRequired reports a request the agent refused for lack of a usable sign-in.
 func AuthRequired(err error) bool {
 	var re *acp.RequestError
-	return errors.As(err, &re) && re.Code == acp.NewAuthRequired(nil).Code
+	var profile claudeProfileFailure
+	return errors.As(err, &re) && (re.Code == acp.NewAuthRequired(nil).Code || errors.As(err, &profile))
 }
 
 // SessionLost reports whether err, as returned for a failed session/prompt,
