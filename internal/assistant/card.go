@@ -267,10 +267,12 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	for _, row := range open {
 		held, decodeErr := cardOf(row)
 		// A card that would read differently now, in its summary, why the
-		// conversation's level asks or its whole daily card, acts on a newer version of its row, or another
-		// connector's turn raised, is not this call's.
+		// conversation's level asks, why the Assistant did not answer alone
+		// or its whole daily card, acts on a newer version of its row, or
+		// another connector's turn raised, is not this call's.
 		if decodeErr != nil || row.Generation != conv.Generation || row.Method != c.Method || row.Params != string(c.Params) ||
-			held.Summary != c.Summary || held.LevelNote != c.LevelNote || !reflect.DeepEqual(held.Daily, c.Daily) || !row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
+			held.Summary != c.Summary || held.LevelNote != c.LevelNote || held.NotAlone != c.NotAlone || !reflect.DeepEqual(held.Daily, c.Daily) ||
+			!row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
 			continue
 		}
 		c.ID, c.CreatedAt, c.ExpiresAt, c.State = row.ID, row.CreatedAt, row.ExpiresAt, row.State
