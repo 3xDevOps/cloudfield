@@ -650,12 +650,13 @@ repeat `run.inject` with the message's `idempotency_key` and `steer: true`.
 Nothing is sent unless the agent's session still holds the message queued, so
 the agent gets it once, in the turn or at its end. A room row the agent can
 take this way carries `behind_turn_steerable`. The repeat needs what a new
-steer needs now: **Steer** on the session, the session unprotected, and control
-of it, or no controller and being its owner. Like every `run.inject`, it first
+steer needs now: **Steer** on the session, which on a protected session only an
+admin or its owner with the collaborator role has, and control of it, or no
+controller and being its owner. Like every `run.inject`, it first
 wakes a sleeping or saved session; a message kept while the VM was saved is
 then delivered into the turn of the agent that picks it up. A member without
 **Steer** is refused like any message to the session. Otherwise, when the
-session is protected or the member does not control it, the session is paused
+member does not control the session, the session is paused
 or has not come back from the wake yet, or the agent does not support
 steering, the call sends nothing: it returns the message as stored, still
 queued, with the reason in `not_delivered`. A message that protecting the

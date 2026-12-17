@@ -132,8 +132,8 @@ running turn, or for the session's sandbox, agent or conversation. Each reads
 already took reads **Sent**. Messages already waiting from someone who may
 steer the protected session, an admin or its owner with the collaborator role,
 stay waiting. They reach the agent unless their sender can no longer steer it
-when the agent takes them. While protected, other members cannot message the
-session.
+when the agent takes them. While protected, only they can send the session a
+new message.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session

@@ -1539,7 +1539,7 @@ unchanged with no `outcome` when the agent no longer held it queued; or
 failed. A member without **Steer** on the session is denied (`-32001`) by the
 route's guard before the repeat is looked at, as for any `run.inject`. A
 repeat that sends nothing because its text or attachments differ from the
-stored message, the session is protected, the member does not control it, the
+stored message, the member does not control the session, the
 session is paused, still waking or starting, or the agent does not support
 steering returns the message as stored, still queued, with the reason in
 `not_delivered`. A message that protecting the session cancelled comes back as
