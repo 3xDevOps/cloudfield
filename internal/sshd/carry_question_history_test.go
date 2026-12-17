@@ -16,7 +16,9 @@ import (
 // TestCarriedQuestionHistoryReadByKind: in question.history, the member a
 // carried session was handed to reads the title it set and every version
 // of what it asked, and their Assistant, outside its tree, reads the
-// carried title and the line in their place.
+// carried title and the line in their place, and none of the options,
+// pick, default, group or answered option the session chose, in any
+// version.
 func TestCarriedQuestionHistoryReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	ctx := t.Context()
@@ -59,11 +61,11 @@ func TestCarriedQuestionHistoryReadByKind(t *testing.T) {
 	}
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
 	it := agent.Items[0]
-	if it.Title != fmt.Sprintf(carry.HiddenTitle, "Ada") || it.Question.Text != line || it.Question.Pick != "go" || it.Question.Options[1].Label != line ||
-		it.Question.Options[1].Pictures[0].Alt != line || it.AnswerOption != "wait" {
-		t.Errorf("Bob's Assistant reads %+v, want the carried title and the line, with the option ids", it)
+	if q := it.Question; it.Title != fmt.Sprintf(carry.HiddenTitle, "Ada") || q.Text != line || q.Options != nil || q.Pick != "" || q.Reason != "" ||
+		q.Default != "" || q.Group != nil || it.AnswerOption != "" {
+		t.Errorf("Bob's Assistant reads %+v, want the carried title and the line, with none of the question's options, pick, default, group or answered option", it)
 	}
-	if len(it.Earlier) != 1 || it.Earlier[0].Options[0].Label != line || it.Earlier[0].Options[1].Pictures[0].Caption != line || it.Earlier[0].Pick != "go" {
-		t.Errorf("Bob's Assistant reads the earlier versions %+v, want the line", it.Earlier)
+	if len(it.Earlier) != 1 || it.Earlier[0].Options != nil || it.Earlier[0].Pick != "" || it.Earlier[0].Reason != "" {
+		t.Errorf("Bob's Assistant reads the earlier versions %+v, want none of their options or pick", it.Earlier)
 	}
 }

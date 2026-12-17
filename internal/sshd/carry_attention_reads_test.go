@@ -155,7 +155,8 @@ func carriedAsk(t *testing.T, c *liftEnv) (*domain.Run, string) {
 // TestCarriedAskGroupAndPicturesReadByKind: in attention.list, the owner
 // of a carried session reads its question's group name and its pictures'
 // captions and alt text, and the Assistant of a member who controls it
-// reads the line in their place.
+// reads the line and none of the options, pick, default or group the
+// session chose.
 func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	run, id := carriedAsk(t, c)
@@ -190,9 +191,8 @@ func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
-	q := find(list)
-	if p := picture(q); p == nil || q.Group.ID != "g1" || q.Group.Name != line || p.Caption != line || p.Alt != line || p.ArtifactID != "ar2" {
-		t.Errorf("the Assistant reads the ask %+v, want the line in its group name, caption and alt text", q)
+	if q := find(list); q == nil || q.Text != line || q.Options != nil || q.Pick != "" || q.Reason != "" || q.Default != "" || q.Group != nil {
+		t.Errorf("the Assistant reads the ask %+v, want the line and none of its options, pick, default or group", q)
 	}
 }
 

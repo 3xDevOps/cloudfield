@@ -3,7 +3,6 @@ package sshd
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -79,28 +78,10 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 	return nil
 }
 
-// hideQuestion puts line in place of what q's session wrote: its text, its
-// group's name and its options' labels, captions and alt text. The reason
-// for its pick goes.
+// hideQuestion puts line in place of q's text and drops what q's session
+// chose: its options, its pick and the reason for it, its default and its
+// group.
 func hideQuestion(q *protocol.AttentionQuestion, line string) {
-	q.Text, q.Reason = line, ""
-	if q.Group != nil && q.Group.Name != "" {
-		q.Group = &protocol.QuestionGroup{ID: q.Group.ID, Name: line}
-	}
-	q.Options = hideOptions(q.Options, line)
-}
-
-// hideOptions is options with line in place of each label, caption and alt
-// text.
-func hideOptions(options []protocol.CoordQuestionOption, line string) []protocol.CoordQuestionOption {
-	options = slices.Clone(options)
-	for o := range options {
-		options[o].Label = line
-		pictures := slices.Clone(options[o].Pictures)
-		for p := range pictures {
-			pictures[p].Caption, pictures[p].Alt = line, line
-		}
-		options[o].Pictures = pictures
-	}
-	return options
+	q.Text = line
+	q.Options, q.Pick, q.Reason, q.Default, q.Group = nil, "", "", "", nil
 }

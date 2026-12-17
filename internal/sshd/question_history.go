@@ -143,6 +143,9 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 		default:
 			item.AnswerText = q.Answer
 		}
+		if line != "" {
+			item.AnswerOption = ""
+		}
 		for _, v := range versions[q.ID] {
 			if v.Version >= q.Version {
 				continue
@@ -150,7 +153,7 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 			earlier := protocol.QuestionVersion{Version: v.Version, AskedAt: since(&v.CreatedAt),
 				Options: attentionOptions(v.Options), Pick: v.Pick, Reason: v.Reason}
 			if line != "" {
-				earlier.Options, earlier.Reason = hideOptions(earlier.Options, line), ""
+				earlier.Options, earlier.Pick, earlier.Reason = nil, "", ""
 			}
 			item.Earlier = append(item.Earlier, earlier)
 		}

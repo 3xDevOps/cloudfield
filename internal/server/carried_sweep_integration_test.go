@@ -191,7 +191,7 @@ var sweepParams = map[string]any{
 	protocol.MethodPushActive:              sweepIDs{},
 	protocol.MethodPushStatus:              protocol.PushStatusParams{},
 	protocol.MethodPushUnsubscribe:         protocol.PushEndpointParams{Endpoint: "https://push.example.invalid/zebu"},
-	protocol.MethodQuestionAnswer:          protocol.QuestionAnswerParams{OptionID: "go", Version: 1},
+	protocol.MethodQuestionAnswer:          protocol.QuestionAnswerParams{OptionID: "quokkago", Version: 1},
 	protocol.MethodQuestionDismiss:         protocol.QuestionDismissParams{},
 	protocol.MethodQuestionHistory:         protocol.QuestionHistoryParams{},
 	protocol.MethodQuestionPicturesRequest: protocol.QuestionPicturesRequestParams{Version: 1},
@@ -907,19 +907,21 @@ func TestCarriedTextSweep(t *testing.T) {
 	call(child2Socket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeNeedsInput, Summary: notice,
 		IdempotencyKey: "sweep-needs-input"}, &protocol.CoordReportResult{})
 	// The root files its questions with a report: mail does not wake a
-	// fake agent, so it cannot ask with to owner.
+	// fake agent, so it cannot ask with to owner. The option ids, pick,
+	// default and group id it chooses name the canary too.
 	var asked protocol.CoordReportResult
 	call(rootSocket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "quokkawaiting on its subsessions",
 		Until: []string{"run:" + child2.RunID + ":finished"}, IdempotencyKey: "sweep-questions", Questions: []protocol.CoordQuestion{
 			{Text: question, CoordQuestionChoice: protocol.CoordQuestionChoice{
-				Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago"}},
-				Default: "wait", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+				Options: []protocol.CoordQuestionOption{{ID: "quokkawait", Label: "quokkawait"}, {ID: "quokkago", Label: "quokkago"}},
+				Pick:    "quokkago", Default: "quokkawait", Group: &protocol.QuestionGroup{ID: "quokkagroup"},
+				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
 			}},
 			// A question that took its default: its controller reads that
 			// it went ahead on its default, its owner the default's label.
 			{Text: "which release?", CoordQuestionChoice: protocol.CoordQuestionChoice{
-				Options: []protocol.CoordQuestionOption{{ID: "later", Label: "quokkalater"}, {ID: "now", Label: "quokkanow"}},
-				Default: "later", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+				Options: []protocol.CoordQuestionOption{{ID: "quokkalater", Label: "quokkalater"}, {ID: "quokkanow", Label: "quokkanow"}},
+				Default: "quokkalater", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
 			}},
 		}}, &asked)
 	if len(asked.QuestionIDs) != 2 {
@@ -929,8 +931,8 @@ func TestCarriedTextSweep(t *testing.T) {
 	for _, to := range []string{cySession.ID, other.ID} {
 		call(rootSocket, protocol.MethodCoordSend, protocol.CoordSendParams{ToRunID: to, Body: mail, IdempotencyKey: "sweep-mail-" + to}, &protocol.CoordSendResult{})
 	}
-	if _, _, err := srv.srv.db.CloseQuestion(ctx, store.QuestionClose{ID: defaultedID, To: protocol.QuestionDefaulted, Answer: "later",
-		Kind: protocol.AnswerKindDefault, OptionID: "later", At: time.Now()}); err != nil {
+	if _, _, err := srv.srv.db.CloseQuestion(ctx, store.QuestionClose{ID: defaultedID, To: protocol.QuestionDefaulted, Answer: "quokkalater",
+		Kind: protocol.AnswerKindDefault, OptionID: "quokkalater", At: time.Now()}); err != nil {
 		t.Fatalf("take the question's default: %v", err)
 	}
 	rootRun, err := srv.srv.db.GetRun(ctx, domain.RunID(root.ID))
