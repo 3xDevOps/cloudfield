@@ -6,7 +6,7 @@ import { needsYou, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
-import { finishedReason, outcomeState, presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
+import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
 import { sandboxFeature, type Member, type Run, type RunWait, type ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
 import { commandName } from '@/store/updates'
@@ -70,9 +70,7 @@ export function useNeedsYouByWorkspace(): Record<string, number> {
 export function useRunPresentation(run: RunRecord, surface?: 'header'): RunPresentation {
   const now = useClock()
   const key = useStore((s) => {
-    const shown = presentRun(run, stateContextOf(s, now))
-    // The checkout has its own callout. Keep the session's outcome in the header and the owner's alert in lists.
-    if (surface === 'header' && shown.needsYou?.id === 'checkout-kept') return JSON.stringify([outcomeState(run.status), finishedReason(run)])
+    const shown = presentRun(run, stateContextOf(s, now), surface)
     return JSON.stringify([shown.state, shown.reason, shown.next, shown.cause, shown.wait])
   })
   return useMemo(() => {

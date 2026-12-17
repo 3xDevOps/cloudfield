@@ -229,6 +229,14 @@ describe('run presentation', () => {
     expect(groupLabel.review).toBe('Finished: review')
   })
 
+  it.each(['ready', 'later'] as const)('keeps a %s review visible alongside a kept checkout', (review) => {
+    const kept = { branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' } as const
+    const session = toRecord(run({ status: 'completed', review, publish_refusals: [kept] }))
+    expect(presentRun(session, ctx).needsYou?.id).toBe('checkout-kept')
+    expect(presentRun(session, ctx, 'header').state).toBe('ready')
+    expect(presentRun({ ...session, parent_run_id: 'parent' }, ctx, 'header').state).toBe('reported')
+  })
+
   it('labels a live run without a known state honestly, never Working', () => {
     expect(shown({ status: 'running', state: '' })).toEqual({ state: 'running', reason: 'Running' })
     expect(shown({ status: 'needs-attention', state: undefined, reason: 'agent idle' })).toEqual({

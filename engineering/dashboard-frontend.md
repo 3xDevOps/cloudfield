@@ -4351,7 +4351,7 @@ for a kept checkout, is plain text in a wrapped monospace block. One
 **Checkout kept** row groups all `checkout-kept` entries. It summarizes
 what was kept; expanding it shows each session branch, the server's full
 reason with **Copy error**, and why a VM did not boot when the timeline
-says. The header and session tree keep the session's outcome. The owner's
+says. The header and session tree keep the review state or outcome. The owner's
 **Needs you** list shows the same expandable summary. A box whose
 entry has `retry` has **Publish again** for whoever may close the session
 (`allowed('kill', …)`), hidden while the session is ending; one without says
@@ -5690,7 +5690,9 @@ the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
-sandbox.
+sandbox. When **Checkout kept** shows, its **Resume** replaces the one in
+the header, on the disk-limit row and in the phone's Details sheet, and
+the **No sandbox since** row above the terminal is omitted.
 
 An ended session the viewer can resume keeps its message box in Chat, in
 both modes. With the box empty its **Send** is disabled, since the header

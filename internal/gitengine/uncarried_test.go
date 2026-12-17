@@ -382,6 +382,26 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 	}
 }
 
+func TestMissingSessionBranchKeepsTheLocalBranchReason(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "removed", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "switch", "-c", "side")
+	tip := commitRandom(t, checkout, "draft", 20)
+	runCheckoutGit(t, checkout, "switch", branch)
+	runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/"+branch)
+	if err = e.CheckUncarried(ctx, "run1"); err != nil {
+		t.Fatalf("a missing publish log stopped checkout cleanup: %v", err)
+	}
+	err = e.RemoveRunCheckout(ctx, "run1")
+	if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), `local branch "side" at `+tip) {
+		t.Fatalf("checkout removal = %v, want the local branch and its commit", err)
+	}
+}
+
 func TestCheckoutAfterSwitchingBranches(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -2794,8 +2794,9 @@ with `the session's sandbox was removed at its disk limit (<size> of
 <limit>); only a person's Resume starts a new one`, and mail from another
 session is answered `<status>, whose sandbox Cloudfield removed at its
 disk limit, and this message starts none: ...`. The session's page shows
-the row **Sandbox removed at its disk limit** with **Resume**; `cfd
-sessions <session-id>` prints `removed  at its disk limit: <size> of
+the row **Sandbox removed at its disk limit**. Choose **Resume** there or,
+if you see [**Checkout kept**](#a-kept-checkout), beside that summary.
+`cfd sessions <session-id>` prints `removed  at its disk limit: <size> of
 <limit>`, and `cfd message` prints `its sandbox was removed at its disk
 limit: <size> of <limit>` with the resume command. A parent session hears
 once its subsession has stood removed for a minute: `Subsession <id>

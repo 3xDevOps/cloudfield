@@ -464,6 +464,9 @@ func (e *Engine) saveLandedBranches(ctx context.Context, key domain.RunID, meta 
 	}
 	log, err := e.git(ctx, repo, "--no-replace-objects", "reflog", "show", "-n", "1024", "--format=%H %gs", "refs/heads/"+meta.Branch, "--")
 	if err != nil {
+		if exists, refErr := e.branchExists(ctx, repo, meta.Branch); refErr == nil && !exists {
+			return found, nil
+		}
 		return found, err
 	}
 	var saved []string
