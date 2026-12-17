@@ -7031,10 +7031,9 @@ Nothing in this session is listening on a port yet. Start a server in the Termin
 A read that fails shows the server's error where the list would be.
 
 The desktop and local gateway watch running sessions for websites even when
-this pane is closed. The port row shows the actual local address, which can
-have a different port when the requested one is busy. **Forward to this
-computer** switches forwarding on or off for that port. When on, the row
-lets a person copy the address or open it independently. OAuth callbacks
+this pane is closed. Each port has one row with the session address, the
+forwarding switch and the external open button. When forwarded, the row also
+has a copy button and shows the local port if it differs. OAuth callbacks
 still require the exact port. See [Forwarding a port](../docs/local-gateway.md#forwarding-a-port).
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.

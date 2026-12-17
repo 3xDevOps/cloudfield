@@ -158,7 +158,7 @@ describe('opening a port on this computer', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
     expect(api.localForwardStop).toHaveBeenCalledWith('run:run_1', 5173)
-    expect(link.isConnected).toBe(false)
+    expect(link.hasAttribute('href')).toBe(false)
     fireEvent.click(toggle)
     expect(await screen.findByRole('link', { name: 'https://localhost:43101' })).toBeDefined()
     expect(toggle.getAttribute('aria-checked')).toBe('true')

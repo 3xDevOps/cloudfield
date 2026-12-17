@@ -1,18 +1,17 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { ForwardLink } from '@/components/forward-link'
+import { useEffect, useRef, useState } from 'react'
 import { Cable, Copy, ExternalLink } from '@/components/icons'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
-import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { Tooltip } from '@/components/ui/tooltip'
 import { api, type LocalForwardStatusResult } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
-import { forwardCommand, openOnThisComputer, portAddress, refreshForwards, runOnly, runOnlyReason, useForwards } from '@/lib/ports'
+import { forwardCommand, forwardURL, openOnThisComputer, portAddress, refreshForwards, runOnly, runOnlyReason, useForwards } from '@/lib/ports'
 import type { DevPort } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useCapability } from '@/store/hooks'
@@ -82,7 +81,6 @@ function PortList({ runID, ports, available, onOpen }: {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [forwarding, setForwarding] = useState<number | null>(null)
   const command = useRef<HTMLElement>(null)
-  const switchID = useId()
 
   const toggle = async (port: DevPort, stop: boolean) => {
     if (forwarding !== null) return
@@ -106,54 +104,62 @@ function PortList({ runID, ports, available, onOpen }: {
   }
 
   return (
-    <div className="flex w-80 max-w-full flex-col gap-2">
+    <div className="flex w-[min(352px,calc(100vw-16px))] max-w-full flex-col gap-2">
       {!available && <p className="text-left text-ui-sm text-muted">The shared browser is unavailable. You can still open a forwarded site on this computer.</p>}
       <ul aria-label="Listening ports" className="flex min-w-0 flex-col gap-2">
         {ports.list?.map((port) => {
           const address = portAddress(port)
           const forward = ports.forwards?.find((item) => item.port === port.port)
-          const switchable = site || !!forward
-          const id = `${switchID}-${port.port}`
+          const url = forward && forwardURL(forward)
+          const mapped = forward && forward.local_port !== port.port
           return (
-            <li key={port.port} className={cn('flex min-w-0 flex-col gap-1 text-left', switchable && 'rounded-panel border border-seam bg-chrome p-2')}>
-              {switchable && <span className="text-ui-sm text-muted">In session</span>}
-              <div className="flex min-w-0 items-center gap-1">
+            <li key={port.port} className="@container/port flex min-w-0 items-center gap-1">
+              <Button
+                variant="secondary"
+                className={cn('min-w-0 flex-1 justify-start px-2 coarse:px-2', forward && 'aria-disabled:opacity-100')}
+                aria-label={port.process ? `Open ${address}, ${port.process}` : `Open ${address}`}
+                aria-disabled={!available || undefined}
+                onClick={() => { if (available) onOpen(forward?.scheme ? `${forward.scheme}://${address}` : address) }}
+              >
+                <span className="flex min-w-0 font-code">
+                  <span className={cn('truncate', mapped && 'coarse:@max-[344px]/port:hidden')}>{address.slice(0, address.lastIndexOf(':') + 1)}</span>{port.port}
+                </span>
+                {mapped ? <span className="shrink-0 font-code text-accent">→ {forward.local_port}</span>
+                  : port.process && <span className="min-w-0 flex-1 truncate text-left font-normal text-muted coarse:@max-[344px]/port:hidden">{port.process}</span>}
+              </Button>
+              {site || forward ? (
+                <>
+                  {forwarding === port.port ? <Spinner /> : url && (
+                    <Button variant="ghost" size="icon-sm" label={`Copy ${url}`} onClick={() => void copyText(url, null)}><Copy /></Button>
+                  )}
+                  <Tooltip content="Forward to this computer">
+                    <span className="inline-flex items-center px-1 coarse:px-2">
+                      <Switch checked={!!forward} aria-label={`Forward to this computer: port ${port.port}`}
+                        aria-busy={forwarding === port.port || undefined}
+                        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 coarse:after:-inset-x-2"
+                        disabled={!ports.forwards || (!!forward && !cap.hasLocal('forward.stop'))}
+                        aria-disabled={forwarding !== null || undefined}
+                        onCheckedChange={(on) => void toggle(port, !on)} />
+                    </span>
+                  </Tooltip>
+                  <Tooltip content="Open on this computer">
+                    <a href={url} target="_blank" rel="noreferrer" aria-label={url ?? `Open ${port.port} on this computer`}
+                      aria-disabled={!url || undefined} className={buttonVariants({ variant: 'ghost', size: 'icon' })}>
+                      <ExternalLink aria-hidden />
+                    </a>
+                  </Tooltip>
+                </>
+              ) : (
                 <Button
-                  variant="secondary"
-                  className={cn('min-w-0 flex-1 justify-start', forward && 'aria-disabled:opacity-100')}
-                  aria-label={port.process ? `Open ${address}, ${port.process}` : `Open ${address}`}
-                  aria-disabled={!available || undefined}
-                  onClick={() => { if (available) onOpen(forward?.scheme ? `${forward.scheme}://${address}` : address) }}
+                  variant="ghost"
+                  size="icon"
+                  label={local ? `Open ${port.port} on this computer` : `Open ${port.port} on your own computer`}
+                  hint="Open on this computer"
+                  aria-disabled={forwarding !== null || undefined}
+                  onClick={() => void toggle(port, false)}
                 >
-                  <span className="truncate font-code">{address}</span>
-                  {port.process && <span className="min-w-0 truncate font-normal text-muted">{port.process}</span>}
+                  {forwarding === port.port ? <Spinner /> : <ExternalLink />}
                 </Button>
-                {!switchable && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    label={local ? `Open ${port.port} on this computer` : `Open ${port.port} on your own computer`}
-                    hint={local ? 'Open on this computer' : 'Open on your own computer'}
-                    aria-disabled={forwarding !== null || undefined}
-                    onClick={() => void toggle(port, false)}
-                  >
-                    {forwarding === port.port ? <Spinner /> : <ExternalLink />}
-                  </Button>
-                )}
-              </div>
-              {switchable && (
-                <div className="flex min-w-0 flex-col">
-                  <Label htmlFor={id} className="flex min-h-6 cursor-pointer items-center gap-2 text-ui-sm coarse:min-h-11 coarse:pr-2">
-                    <span className="flex-1">Forward to this computer<span className="sr-only">: port {port.port}</span></span>
-                    {forwarding === port.port && <Spinner />}
-                    <Switch id={id} checked={!!forward} aria-busy={forwarding === port.port || undefined}
-                      className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-                      disabled={!ports.forwards || (!!forward && !cap.hasLocal('forward.stop'))}
-                      aria-disabled={forwarding !== null || undefined}
-                      onCheckedChange={(on) => void toggle(port, !on)} />
-                  </Label>
-                  {forward && <ForwardLink forward={forward} />}
-                </div>
               )}
             </li>
           )
@@ -204,7 +210,7 @@ export function PortsControl({ runID, ports, available, onOpen }: {
           {count > 0 && <span className="tabular-nums">{count}</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent data-browser={runID} align="end" className="flex max-h-[var(--radix-popover-content-available-height)] w-80 flex-col gap-2 overflow-y-auto">
+      <PopoverContent data-browser={runID} align="end" className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(378px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto">
         <SectionLabel>Listening in this session</SectionLabel>
         {ports.error ? <p role="alert" className="break-words text-state-failed">{ports.error}</p>
           : !ports.list ? <Spinner label="Reading the session’s ports" />
