@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -209,15 +210,15 @@ func (g *Gateway) handleDevelopmentArtifact(w http.ResponseWriter, r *http.Reque
 		WriteError(w, http.StatusForbidden, &protocol.Error{Code: protocol.CodeDenied, Message: "capture identity mismatch"})
 		return
 	}
-	if req.RoomMessageID != "" {
+	if req.RoomMessageID != "" || strings.HasPrefix(req.ArtifactID, "reply:") || strings.HasPrefix(req.ArtifactID, "tmp:") {
 		if artifact.Bytes == 0 || artifact.Bytes > domain.MaxImageBytes {
-			WriteError(w, http.StatusForbidden, &protocol.Error{Code: protocol.CodeDenied, Message: "invalid room image size"})
+			WriteError(w, http.StatusForbidden, &protocol.Error{Code: protocol.CodeDenied, Message: "invalid image size"})
 			return
 		}
 		switch artifact.ContentType {
 		case "image/png", "image/jpeg", "image/gif", "image/webp":
 		default:
-			WriteError(w, http.StatusForbidden, &protocol.Error{Code: protocol.CodeDenied, Message: "invalid room image content type"})
+			WriteError(w, http.StatusForbidden, &protocol.Error{Code: protocol.CodeDenied, Message: "invalid image content type"})
 			return
 		}
 	}

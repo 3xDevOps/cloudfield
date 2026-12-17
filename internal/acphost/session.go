@@ -71,6 +71,8 @@ const titleLookupPages = 10
 // Config describes the session to host.
 type Config struct {
 	LogPath string
+	// SaveImage stores a base64 image from an agent reply outside the log.
+	SaveImage func(string) (Content, error)
 	// Cwd is the agent's working directory inside its container.
 	Cwd string
 	// MCPServers is sent on session/new, session/resume and session/load.
@@ -429,6 +431,21 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.turnEnded = sync.NewCond(&s.mu)
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.proj = newProjector(s.projectLocked, s.armFlush, s.activityLocked)
+	if cfg.SaveImage != nil {
+		s.proj.saveImage = func(data string) Content {
+			ref, err := cfg.SaveImage(data)
+			if err != nil {
+				s.logger.Warn("could not save agent image", "error", err)
+				// Report the reason without a server-side storage path.
+				var pathErr *fs.PathError
+				if errors.As(err, &pathErr) {
+					err = pathErr.Err
+				}
+				return Content{Type: "image", Text: err.Error()}
+			}
+			return ref
+		}
+	}
 	// An adapter an earlier server opened may not send assistant frames.
 	s.proj.framed = cfg.ClaudeCode && cfg.Adopt == nil
 	go s.notify.run()

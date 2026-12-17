@@ -421,7 +421,7 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 		return nil, rpcErr, ""
 	}
 	note := s.levelNote(ctx, req, tier)
-	if len(relay) > 0 || asks || note != "" || tier == tierReversible && s.marked(ctx) {
+	if len(relay) > 0 || asks || note != "" || tier == tierReversible && s.marked(ctx) && !slices.Contains(OwnWrites, req.Method) {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier, note)

@@ -961,9 +961,10 @@ iOS's Done close the keyboard without a blur, so focus alone is not enough.
 
 On a phone the strip shows only while someone else watches, another member
 or another of your tabs holds control, the session is not yours, or control,
-presence or the stream failed (`useSharedPresence`). Only the owner takes
-free control implicitly, by sending a message or changing a model, mode or
-effort option. What waits for control runs in the order it was asked, each after the one before settles, so an
+presence or the stream failed (`useSharedPresence`). A press or first edit
+in the composer takes free control for anyone who may steer. The owner can
+also take it by sending a message or changing a model, mode or effort
+option. What waits for control runs in the order it was asked, each after the one before settles, so an
 option chosen before a send reaches the agent first. An option change that does not
 get control within 10 seconds says so at the composer. Details lists the people. A hidden tab bar removes
 `--phone-tabs-height`, so toasts fall back to the bottom safe area.
@@ -3026,7 +3027,8 @@ resume or archive it). One strip: what it ended as and when ("Marked complete 2 
 ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
 is gone and nothing is kept where its work is ("· Work is on *branch* at
 *sha8*.", the branch and commit in the code face, `closedWork` in
-`src/lib/status.ts`), then **Resume** first where the session can resume,
+`src/lib/status.ts`), then **Resume** first where the session can resume
+(except after a merge or when **Checkout kept** offers it),
 and **Archive**
 (the `archive` command). For a `completed` session a member who may archive
 it gets a strip that reads
@@ -4044,23 +4046,20 @@ closed; each older page merges below the pages before it, so same-instant
 messages keep the server's order. It polls presence every ten seconds with an abortable 15-second
 deadline.
 
-While another member types in the session, the composer shows a 16px line
-above the message box: `Alice is typing...`,
-`Alice and Bob are typing...`, `Alice, Bob and Carol are typing...`, and
-`Several people are typing...` past three. The line takes no room while
-nobody types, so the conversation and the bars above the composer move up
-24px when a name appears and back when the last one lapses, while the
-message box stays put; reserving the room instead left a gap above the box
-of every shared session. Its `role="status"` region stays mounted and
-empty meanwhile, so a screen reader announces a name when it arrives. The
-dots animate unless
-`prefers-reduced-motion` is set. Your own typing is never listed. Each
-keystroke in a draft calls `presence.typing` (Steer on the session), at most once
-every 3 seconds; clearing the draft, sending it or closing the composer calls
-it once more with `stopped: true`. A received entry lapses 6 seconds after its
-last signal, so a closed tab or lost connection stops showing. A restored draft
-signals nothing until it changes. Typing is held in memory only and feeds no
-count, chart or timeline.
+While other members draft prompts, Chat pins up to three previews above
+the composer in the order they appeared. A preview follows the last edit
+in three lines; pressing it reveals the full draft. Hidden and additional
+drafts stay live in the avatar popover. Only active edits shimmer, and the
+live region announces names, not the text of each edit.
+
+On servers advertising `draft-previews`, `presence.typing` (Steer on the
+session) shares the current message box text with other people watching
+that session. One sender per session coalesces edits, including a trailing
+update. Idle renewals keep the preview visible without counting as activity.
+Clearing, sending or closing the last field stops it; a lost sender's draft
+expires after 30 seconds. Attachments and `/btw` side questions stay out of
+previews. Older clients and servers show names only. No preview is saved
+in the event log, transcript, timeline or feed.
 
 The first keystroke in the Chat view's composer of a sleeping session also
 calls `run.wake`, once per sleep, so the wake runs while the member writes.
@@ -4346,15 +4345,17 @@ not published** box per branch under the header
 a failed commit, a failed publish of a named commit, the bound's refusal with
 the command that raises it, a member who moved or deleted the branch, or a
 checkout the server keeps. Git's error of a failed one, and the server's
-for a kept checkout, is plain text in a wrapped monospace block. A kept
-checkout's box (`checkout-kept`) is titled **Checkout kept**, shows the
-reason without gitengine's opening clause (**Copy error** copies it whole),
-adds the cause from the timeline note of a VM that did not boot, and says
-what **Resume** and **Discard…** do. A box whose
+for a kept checkout, is plain text in a wrapped monospace block. One
+**Checkout kept** row groups all `checkout-kept` entries. It summarizes
+what was kept; expanding it shows each session branch, the server's full
+reason with **Copy error**, and why a VM did not boot when the timeline
+says. The header and session tree keep the review state or outcome. The owner's
+**Needs you** list shows the same expandable summary. A box whose
 entry has `retry` has **Publish again** for whoever may close the session
 (`allowed('kill', …)`), hidden while the session is ending; one without says
-the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`, the last box
-adds two visible buttons for the whole checkout: **Resume**, which starts a
+the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`,
+**Checkout kept** (otherwise the last box) has two visible buttons for the
+whole checkout: **Resume**, which starts a
 new sandbox with it, and **Discard…**, which opens the Discard dialog, for
 whoever may close the session on a server with the `discard` feature
 ([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). **Publish again** calls `run.republish`: while it runs every box's button is disabled
@@ -4374,6 +4375,7 @@ The actions, in order:
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. An ended
    session, and an open one with no sandbox, get **Resume**
+   in **Checkout kept** alone when present, otherwise in the header
    (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
    **More**), **Retry** after a failed start: the filled action when nothing
    else is, and a plain button beside a filled **Review** or other action,
@@ -4672,7 +4674,7 @@ the group nor its seam.
 
 An owner alone sees none of it (`useSharedPresence`, the rule the phone strip
 uses): with nobody else watching and no other member or tab in control,
-their first message takes free control. It appears when a teammate opens the
+using the message box takes free control. It appears when a teammate opens the
 session, someone else or another tab holds control, the stream drops
 (**Reconnecting** or **Offline**), or control or presence fails. A member who
 does not own the session always has it, so **Release** stays reachable. An
@@ -5431,7 +5433,9 @@ Background session, while connecting, or while the controller has a pending
 request (keeping **Interrupt**). An authorized non-controller can **Send**
 through the existing 45-second moderated path even while an agent request
 waits for an answer; model and mode menus stay disabled and the hint explains
-controller approval. `useImplicitControl`
+controller approval. A press or first edit in the composer asks for free
+control, never a takeover. A send during that request waits for this tab's
+grant, not just a controller event naming the same person. `useImplicitControl`
 (`agent-terminal.ts`) lets the owner of a session nobody controls act in one step
 on any screen: Send, the Standard composer's Send and a request's options
 request the lease and run the action once it is held (given up after 10
@@ -5686,11 +5690,13 @@ the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
-sandbox.
+sandbox. When **Checkout kept** shows, its **Resume** replaces the one in
+the header, on the disk-limit row and in the phone's Details sheet, and
+the **No sandbox since** row above the terminal is omitted.
 
 An ended session the viewer can resume keeps its message box in Chat, in
 both modes. With the box empty its **Send** is disabled, since the header
-and the finish box above offer **Resume**; with text the pill reads
+or **Checkout kept** offers **Resume**; with text the pill reads
 **Resume and send** and is the one filled button. It resumes through
 `useResumeRun`, so a subsession of an ended parent asks first, and sends
 only once the server took the resume; a refusal keeps the draft and shows
@@ -7031,10 +7037,9 @@ Nothing in this session is listening on a port yet. Start a server in the Termin
 A read that fails shows the server's error where the list would be.
 
 The desktop and local gateway watch running sessions for websites even when
-this pane is closed. The port row shows the actual local address, which can
-have a different port when the requested one is busy. **Forward to this
-computer** switches forwarding on or off for that port. When on, the row
-lets a person copy the address or open it independently. OAuth callbacks
+this pane is closed. Each port has one row with the session address, the
+forwarding switch and the external open button. When forwarded, the row also
+has a copy button and shows the local port if it differs. OAuth callbacks
 still require the exact port. See [Forwarding a port](../docs/local-gateway.md#forwarding-a-port).
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.
@@ -7305,7 +7310,8 @@ and applies again once there is room. Sections (`details.tsx`):
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
   these, one card with the needs-you reason and the header's action as a
-  secondary button, or "Nothing is waiting on you."
+  secondary button, or "Nothing is waiting on you." When nothing else is
+  waiting, a merged session or one showing **Checkout kept** omits this section.
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](../docs/watches.md#session-waits)),
   pending first, then the last resolved list under "Nothing is pending. The
@@ -7348,9 +7354,9 @@ and applies again once there is room. Sections (`details.tsx`):
   read already replaced that condition. The section rereads the session on
   every `run.wait.changed` event.
 - **Branch and pull requests** (`branches.tsx`), always: **Branch**, the
-  session's branch, which a click copies, with a muted "now on `<branch>`"
-  under it when the checkout has moved to another branch, then **Last
-  commit**. Under them, every pull request the session opened: those
+  session's branch, which a click copies. When the checkout has moved to
+  another branch the two rows read **Session branch** and **Current
+  branch**. **Last commit** follows. Under them, every pull request the session opened: those
   `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
   agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
   joined on repository and number with the pull request the
@@ -7810,7 +7816,7 @@ in **Needs you**.
     only, with `seq` 0, so it is never stored, replayed, counted or added
     to the live feed. It sets the actor's entry in `typing` (`src/store/typing.ts`)
     and returns before the cursor check, so it cannot move `lastSeq`.
-    `stopped: true`, or that member's `workspace.room_message`, removes the entry.
+    `stopped: true` removes the entry.
   These reads start without holding up the events queued behind them (only a
   session fetch does, for the cursor rule), and each is coalesced in
   `src/store/coalesce.ts`: per workspace, one in flight and one queued, so a

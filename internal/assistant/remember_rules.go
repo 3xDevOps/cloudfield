@@ -21,7 +21,7 @@ func (c *preferenceCaller) legacySave(ctx context.Context, replaces string) erro
 	if replaces != "" {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: "a saved rule is changed only by the member, with Edit in Settings → Rules; save the new words without replaces"}
 	}
-	level, err := unknownContext{}.Of(ctx)
+	level, err := c.level.Of(ctx)
 	if err != nil || levelRank(level) < levelRank(protocol.ContextLevelServer) {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: "preferences are saved only from a conversation that has read nothing but the member's words " +
 			"and server records; send a rule request with aether_present so the member can tap Save rule"}

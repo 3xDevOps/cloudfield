@@ -90,7 +90,7 @@ func TestRuleChipReplacedByLaterItem(t *testing.T) {
 func TestPresentRefusedWhileMemoryOff(t *testing.T) {
 	t.Parallel()
 	svc, _ := newNoticeService(t)
-	c := svc.presentCaller(svc.member("m1"), nil)
+	c := svc.presentCaller(svc.member("m1"), noLevels(svc), nil)
 	_, perr := c.Call(t.Context(), protocol.MethodAssistantPresent, json.RawMessage(`{"v":1,"kind":"rule"}`))
 	if perr == nil || perr.Code != protocol.CodeUnavailable || perr.Message != "`assistant.present`: screen requests are not switched on on this server" {
 		t.Fatalf("got %+v", perr)

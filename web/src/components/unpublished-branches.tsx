@@ -1,15 +1,17 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Spinner } from '@/components/ui/spinner'
+import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { useMoreBelow } from '@/lib/hooks'
 import { allowed } from '@/lib/permissions'
 import { discardFeature, type PublishRefusal } from '@/lib/types'
-import { useResumeAction } from '@/routes/run/resume-action'
+import type { ResumeAction } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -69,26 +71,37 @@ export function useMayDiscard(run: RunRecord): boolean {
 
 type Republish = { branch: string; pending: boolean; error?: string }
 
+type BranchProps = {
+  run: RunRecord
+  resume: ResumeAction | null
+  controls?: boolean
+  primary?: boolean
+  className?: string
+}
+
 /**
  * Each branch Cloudfield has not published, of a session that ended or has no sandbox or one ending, with what publishes
  * it, and Publish again, which asks the server to try now what it tries every hour. While the server keeps the session's
  * checkout for them, Resume starts a new sandbox with it and Discard deletes it. Whoever may close the session may
  * publish again or discard.
  */
-export function UnpublishedBranches({ run, className = '' }: { run: RunRecord; className?: string }) {
-  if (!run.publish_refusals?.length) return null
-  return <Refusals run={run} refusals={run.publish_refusals} className={className} />
+export function UnpublishedBranches(props: BranchProps) {
+  const refusals = props.run.publish_refusals
+  if (!refusals?.length) return null
+  return <Refusals {...props} refusals={refusals} />
 }
 
-function Refusals({ run, refusals, className }: { run: RunRecord; refusals: PublishRefusal[]; className: string }) {
+function Refusals({ run, refusals, resume, controls = true, primary, className = '' }: BranchProps & { refusals: PublishRefusal[] }) {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
-  const resume = useResumeAction(run)
   const [republish, setRepublish] = useState<Republish | null>(null)
   const mayKill = allowed('kill', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const kept = refusals.some((refusal) => refusal.kept)
-  const noBoot = useNoBootCause(run, refusals.some((refusal) => refusal.outcome === 'checkout-kept'))
+  const checkouts = refusals.filter((refusal) => refusal.outcome === 'checkout-kept')
+  const noBoot = useNoBootCause(run, checkouts.length > 0)
   const mayDiscard = useMayDiscard(run)
+  const scroller = useRef<HTMLDivElement>(null)
+  const more = useMoreBelow(scroller, refusals)
   const again = (branch: string) => {
     const identity = useStore.getState().identityKey
     setRepublish({ branch, pending: true })
@@ -98,12 +111,12 @@ function Refusals({ run, refusals, className }: { run: RunRecord; refusals: Publ
       if (s.identityKey === identity) s.patchRun(run.id, { publish_refusals: rows.length ? rows : undefined })
     }, (err: unknown) => setRepublish({ branch, pending: false, error: message(err) }))
   }
-  // Resume and Discard act on the session's whole checkout, so they come once, after its last branch.
-  const keptActions = kept && (resume.action || mayDiscard) && (
-    <>
-      {resume.action && (
-        <Button type="button" size="sm" variant="secondary" disabled={resume.action.disabled} hint="Starts a new sandbox with the session's checkout" onClick={resume.action.act}>
-          {resume.action.label}
+  // Reserve the same space across tile focus changes. Every visible disclosure stays clickable.
+  const keptActions = kept && (resume || mayDiscard) && (
+    <div className={controls ? 'contents' : 'invisible contents'} aria-hidden={!controls || undefined} inert={!controls}>
+      {resume && (
+        <Button type="button" size="sm" variant={primary ? 'primary' : 'secondary'} disabled={resume.disabled} hint="Starts a new sandbox with the session's checkout" onClick={resume.act}>
+          {resume.label}
         </Button>
       )}
       {mayDiscard && (
@@ -112,11 +125,17 @@ function Refusals({ run, refusals, className }: { run: RunRecord; refusals: Publ
           Discard…
         </Button>
       )}
-    </>
+    </div>
   )
   return (
-    <div className={`space-y-2 ${className}`}>
+    <div ref={scroller} data-more={more || undefined} className={`max-h-[50dvh] min-w-0 shrink-0 space-y-2 overflow-y-auto data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] ${className}`}>
+      {checkouts.length > 0 && (
+        <Callout tone="needs-you" role="status" className="@container rounded-control px-2 py-1">
+          <KeptCheckouts checkouts={checkouts} noBoot={noBoot} actions={keptActions} />
+        </Callout>
+      )}
       {refusals.map((refusal, i) => {
+        if (refusal.outcome === 'checkout-kept') return null
         const mine = republish?.branch === refusal.branch ? republish : undefined
         // The session's end publishes it, and the server refuses a try of its own meanwhile.
         const publishAgain = mayKill && refusal.retry && run.sandbox?.state !== 'ending' && (
@@ -126,7 +145,7 @@ function Refusals({ run, refusals, className }: { run: RunRecord; refusals: Publ
             {mine?.pending ? 'Publishing…' : 'Publish again'}
           </Button>
         )
-        const last = i === refusals.length - 1 && keptActions
+        const last = !checkouts.length && i === refusals.length - 1 && keptActions
         const actions = (publishAgain || last) && (
           <>
             {publishAgain}
@@ -134,23 +153,73 @@ function Refusals({ run, refusals, className }: { run: RunRecord; refusals: Publ
             {mine?.error && <p role="alert" className="min-w-0 basis-full break-words text-state-failed">Publish again failed: {mine.error}</p>}
           </>
         )
-        return <UnpublishedBranch key={refusal.branch} refusal={refusal} noBoot={noBoot} actions={actions || undefined} />
+        return <UnpublishedBranch key={`${refusal.branch}:${i}`} refusal={refusal} actions={actions || undefined} />
       })}
     </div>
   )
 }
 
-function UnpublishedBranch({ refusal, noBoot, actions }: { refusal: PublishRefusal; noBoot?: string; actions?: ReactNode }) {
-  const commandRef = useRef<HTMLPreElement>(null)
-  const errorRef = useRef<HTMLPreElement>(null)
-  const { branch, outcome, head, size, whole, bound, command, error, retry, retry_reason: reason } = refusal
-  const title = <span className="flex items-center gap-1.5"><TriangleAlert className="size-3.5 shrink-0" aria-hidden />{outcome === 'checkout-kept' ? 'Checkout kept' : 'Branch not published'}</span>
-  const gitError = error && (
+function GitError({ error }: { error: string }) {
+  const source = useRef<HTMLPreElement>(null)
+  return (
     <div className="mt-1 flex min-w-0 items-start gap-1">
-      <CodeBlock ref={errorRef} className="max-h-64 min-w-0 flex-1 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{outcome === 'checkout-kept' ? keptReason(error) : error}</CodeBlock>
-      <CopyButton text={error} label="Copy error" source={errorRef} />
+      <CodeBlock ref={source} className="max-h-64 min-w-0 flex-1 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{error}</CodeBlock>
+      <CopyButton text={error} label="Copy error" source={source} />
     </div>
   )
+}
+
+type Checkout = Pick<PublishRefusal, 'branch' | 'error' | 'note'>
+
+// Only for the short label. The server's outcome and kept flag decide the actions, never the text of a git error.
+function checkoutSummary(checkouts: Checkout[]) {
+  if (checkouts.length > 1) return `${checkouts.length} repositories may have work saved only in their checkouts.`
+  const reason = keptReason(checkouts[0]!.error ?? '')
+  if (reason.includes('; ')) return 'The checkout may contain work missing from the workspace.'
+  const local = /^it holds work a commit cannot carry: local branch "[^"\\]+" at ([0-9a-f]{40}|[0-9a-f]{64}), which no branch or tag of the workspace holds/.exec(reason)
+  if (local) return <>A local branch points to <Code>{local[1]!.slice(0, 8)}</Code>. No workspace branch or tag contains that commit.</>
+  if (reason.startsWith('it holds work a commit cannot carry: a stash (')) return 'The checkout contains a local stash.'
+  return 'The checkout may contain work missing from the workspace.'
+}
+
+export function KeptCheckouts({ checkouts, noBoot, actions }: { checkouts: Checkout[]; noBoot?: string; actions?: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const panel = useId()
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <WorkGroup
+          className="min-w-0 flex-1 basis-64 text-text"
+          summary={<><span className="block font-medium text-state-needs-you">Checkout kept</span>{checkoutSummary(checkouts)}</>}
+          expanded={open}
+          controls={panel}
+          wrap
+          onToggle={() => setOpen(!open)}
+        />
+        {actions && <div className="flex flex-wrap items-center gap-2 @max-md:pb-1 @max-md:pl-5.5">{actions}</div>}
+      </div>
+      <div id={panel} hidden={!open} className="space-y-2 pt-1 pb-1 pl-5.5 text-ui-sm">
+        {noBoot && <p>The VM did not boot: <Code>{noBoot}</Code></p>}
+        {checkouts.map(({ branch, error, note }, index) => (
+          <div key={index}>
+            {branch && <p>Session branch: <Code>{branch}</Code></p>}
+            {(error || note) && <GitError error={error || note} />}
+          </div>
+        ))}
+        {checkouts.some(({ error }) => keptReason(error ?? '').startsWith('it holds work a commit cannot carry: local branch ')) && (
+          <p className="text-muted">Local and workspace branches with the same name can point to different commits.</p>
+        )}
+        <p>Resume opens a new sandbox. Discard deletes all kept checkouts and any work saved only there.</p>
+      </div>
+    </>
+  )
+}
+
+function UnpublishedBranch({ refusal, actions }: { refusal: PublishRefusal; actions?: ReactNode }) {
+  const commandRef = useRef<HTMLPreElement>(null)
+  const { branch, outcome, head, size, whole, bound, command, error, retry, retry_reason: reason } = refusal
+  const title = <span className="flex items-center gap-1.5"><TriangleAlert className="size-3.5 shrink-0" aria-hidden />Branch not published</span>
+  const gitError = error && <GitError error={error} />
   const untried = !retry && reason && <p className="mt-1">{reason}</p>
   if (outcome === 'commit-failed') {
     return (
@@ -172,16 +241,6 @@ function UnpublishedBranch({ refusal, noBoot, actions }: { refusal: PublishRefus
         <p>Cloudfield could not publish commit <Code>{head}</Code> to branch <Code>{branch}</Code>. Git said:</p>
         {gitError}
         {untried || <p className="mt-1">The commit stays with the session&apos;s checkout; the server publishes it again within the hour, or when it next starts.</p>}
-      </Callout>
-    )
-  }
-  if (outcome === 'checkout-kept') {
-    return (
-      <Callout tone="needs-you" role="status" title={title} actions={actions}>
-        <p>The session&apos;s checkout holds work that branch <Code>{branch}</Code> lacks, so Cloudfield keeps it:</p>
-        {gitError}
-        {noBoot && <p className="mt-1">The VM did not boot: <Code>{noBoot}</Code></p>}
-        <p className="mt-1">Resume starts a new sandbox with this checkout. Discard deletes it and that work.</p>
       </Callout>
     )
   }

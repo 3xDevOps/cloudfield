@@ -38,7 +38,11 @@ func (d *developmentTestService) Call(ctx context.Context, run domain.Run, princ
 	if err := authorize(ctx); err != nil {
 		return nil, err
 	}
-	if principal.Kind != control.PrincipalMember || principal.RunID != "" {
+	want := control.PrincipalMember
+	if fromAssistant(ctx) {
+		want = control.PrincipalAssistant
+	}
+	if principal.Kind != want || principal.RunID != "" {
 		panic("human transport spoofed principal")
 	}
 	if method == protocol.MethodDevControlRelease {

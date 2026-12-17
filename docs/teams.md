@@ -455,6 +455,12 @@ branch named `cloudfield` or `aether` once session branches under that name
 exist, in the server's repository or in the publish destination.
 `cfd pull <session>` brings a session's branches into the linked clones.
 
+Switching branches with `git switch` inside a session changes the local
+branch, not the name on the server. Cloudfield publishes the current `HEAD`
+to the same workspace branch. After a squash merge, the previous local
+branch may still point to the original commits. [Checkout cleanup](failure-handling.md#a-kept-checkout)
+checks those commits separately.
+
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Base branch | `main` | New sessions branch from it. Set with `--base` at creation |
