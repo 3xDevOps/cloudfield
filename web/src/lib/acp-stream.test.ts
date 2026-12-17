@@ -113,4 +113,24 @@ describe('the session stream client', () => {
     expect(StubSocket.opened).toHaveLength(1)
     expect(states.at(-1)).toBe('refused')
   })
+
+  it('stops with the reason on a refusal whose reason a retry cannot change, and retries one without', () => {
+    const onState = vi.fn()
+    connectSessionStream('run_1', handlers({ onState }).h)
+    const refuse = (reason: string) => {
+      const session = ScriptedSession.last()
+      act(() => {
+        session.socket.onopen?.()
+        session.socket.onmessage?.({ data: JSON.stringify({ ok: false, code: -32603, error: 'This conversation could not be read. Start a new conversation.', reason }) })
+      })
+    }
+    refuse('new_conversation_unfinished')
+    vi.advanceTimersByTime(0)
+    expect(StubSocket.opened).toHaveLength(2)
+
+    refuse('conversation_unreadable')
+    vi.advanceTimersByTime(60_000)
+    expect(StubSocket.opened).toHaveLength(2)
+    expect(onState).toHaveBeenLastCalledWith('refused', 'This conversation could not be read. Start a new conversation.', 'conversation_unreadable')
+  })
 })

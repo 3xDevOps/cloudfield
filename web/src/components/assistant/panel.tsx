@@ -6,6 +6,7 @@ import { ActionHistory } from '@/components/assistant/action-history'
 import { assistantTriggerID, useAssistantAllowed, useAssistantAvailable } from '@/components/assistant/button'
 import { AssistantRequestCard, cardsHeading, ConfirmationCard, NewConversation, QueuedPrompt } from '@/components/assistant/cards'
 import { AssistantComposer } from '@/components/assistant/composer'
+import { HeldResume } from '@/components/assistant/held'
 import { TemporaryChatToggle } from '@/components/assistant/temporary'
 import { AssistantFailed, AssistantSetup, EmptyConversation } from '@/components/assistant/states'
 import { ApprovalChoice, AutoApproveConfirm } from '@/components/assistant/approval-choice'
@@ -24,6 +25,7 @@ import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
 import { carryAnswersFeature } from '@/lib/assistant-setup'
+import { message } from '@/lib/format'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
 import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
 import { useDrag } from '@/lib/hooks'
@@ -174,8 +176,42 @@ function AutoApproveLine() {
   )
 }
 
+/** A conversation the server cannot read: its sentence, and New conversation at one tap, since nothing readable is lost. */
+function UnreadableConversation({ sentence }: { sentence: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const start = () => {
+    setBusy(true)
+    setError(null)
+    const at = useStore.getState()
+    const current = () => {
+      const now = useStore.getState()
+      return now.identityKey === at.identityKey && now.assistantGeneration === at.assistantGeneration
+    }
+    // Only a conversation the server still cannot read is reset: another tab may have started a readable one.
+    api.assistantReset(true).then(({ kept: _kept, ...status }) => {
+      if (!current()) return
+      // Restarting clears the cards, so the returned status, whose cards still wait, goes in after.
+      useStore.getState().restartAssistantConversation()
+      useStore.getState().setAssistantStatus(status)
+    }, (err: unknown) => {
+      if (!current()) return
+      setError(message(err))
+      setBusy(false)
+    })
+  }
+  return (
+    <Callout tone="failed" role="alert" className="mx-3 mt-3 shrink-0">
+      <p>{sentence}</p>
+      <Button size="sm" className="mt-2 max-md:w-full" disabled={busy} onClick={start}>{busy ? 'Starting…' : 'New conversation'}</Button>
+      {error && <p role="alert" className="mt-1 text-ui-sm text-state-failed">{error}</p>}
+    </Callout>
+  )
+}
+
 function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | null> }) {
   const { status, session, confirmations, running } = useAssistantState()
+  const unreadable = useStore((s) => s.assistantUnreadable)
   const phone = useIsMobile()
   const error = useStore((s) => s.assistantStatusError)
   const setDraft = useStore((s) => s.setAssistantDraft)
@@ -211,6 +247,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       // Cards, decisions and setup share one height: setup stays reachable by scrolling past them.
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <DecidedCard />
+        {unreadable && <UnreadableConversation sentence={unreadable} />}
+        <HeldResume client={api} where="panel" />
         {cards}
         <AssistantDecisions />
         {prompts.length > 0 && (
@@ -233,12 +271,13 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       <DecidedCard />
       {failed && <AssistantFailed error={status.error} />}
       {failed && cards}
-      {session?.stream === 'refused' && (
+      {unreadable ? <UnreadableConversation sentence={unreadable} /> : session?.stream === 'refused' && (
         <Callout tone="failed" role="alert" className="mx-3 mt-3 shrink-0" title="The conversation stream was refused">
           {session.streamError}
         </Callout>
       )}
-      {status.auto_approve && <AutoApproveLine />}
+      <HeldResume client={api} where="panel" />
+      {!status.resume && status.auto_approve && <AutoApproveLine />}
       {session?.truncatedBefore && (
         <Callout tone="needs-you" role="status" className="mx-3 mt-3 shrink-0">
           Earlier conversation has expired. Retained items remain.
@@ -252,7 +291,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
       ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
-      ) : waiting || unasked ? (
+      ) : waiting || unreadable || unasked ? (
         <div className="flex-1" />
       ) : (
         <>
@@ -346,6 +385,9 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
     </>
   )
 }
+
+/** A refused stream stops; opening the panel or coming back to the window connects it again. */
+const streamRefused = () => useStore.getState().acpSessions[assistantSessionID]?.stream === 'refused'
 
 function docks(main: number): boolean {
   return main - minReadableWidth >= minAssistantWidth
@@ -448,6 +490,7 @@ export function AssistantPanel() {
   const allowed = useAssistantAllowed()
   const supported = useAssistantAvailable()
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const [reconnect, setReconnect] = useState(0)
   const shown = supported && open
   const cards = useStore((s) => s.assistantConfirmations.length > 0)
   // Stored cards stay decidable in setup, so their status updates must arrive.
@@ -474,12 +517,15 @@ export function AssistantPanel() {
   // Read once on load and on each open, before the stream decides whether there is a session; the read also says whether the switch is on.
   useEffect(() => {
     if (allowed && identityKnown && (open || useStore.getState().assistantStatus === null)) void refreshAssistant(useStore, api)
+    if (open && streamRefused()) setReconnect((n) => n + 1)
   }, [allowed, identityKnown, open, identity])
   // Another tab or device may have turned the switch since: read again when this window comes back.
   useEffect(() => {
     if (!allowed || !identityKnown) return
     const reread = () => {
-      if (document.visibilityState === 'visible') void refreshAssistant(useStore, api)
+      if (document.visibilityState !== 'visible') return
+      void refreshAssistant(useStore, api)
+      if (streamRefused()) setReconnect((n) => n + 1)
     }
     window.addEventListener('focus', reread)
     document.addEventListener('visibilitychange', reread)
@@ -488,7 +534,7 @@ export function AssistantPanel() {
       document.removeEventListener('visibilitychange', reread)
     }
   }, [allowed, identityKnown, identity])
-  useEffect(() => (streamable ? connectAssistant(useStore, api) : undefined), [streamable, generation, identity])
+  useEffect(() => (streamable ? connectAssistant(useStore, api) : undefined), [streamable, generation, identity, reconnect])
   useEffect(() => (supported && share ? trackViewContext(useStore) : undefined), [supported, share, identity])
   useEffect(() => (shown && hasSession && share ? syncViewContext(useStore, api) : undefined), [shown, hasSession, share, identity])
 

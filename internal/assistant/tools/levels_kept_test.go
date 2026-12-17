@@ -139,6 +139,7 @@ var keptReplies = map[string]any{
 	protocol.MethodMemoryShow:              protocol.MemoryShowResult{},
 	protocol.MethodMemorySearch:            protocol.MemorySearchResult{},
 	protocol.MethodMemoryRm:                protocol.MemoryRmResult{},
+	protocol.MethodRunSideAsk:              protocol.RunSideAskResult{},
 }
 
 // keptParams are the params of a call whose row needs them; a file of no
@@ -313,9 +314,9 @@ func pruned(v any, path string, keep func(string) bool) (any, bool) {
 	return nil, false
 }
 
-// Every field of a kept method's reply type is kept or named here as
-// outside text, so a field added to a reply is outside until a row keeps
-// it; a kept path names a field of the type.
+// Every field of a kept method's reply type is in exactly one of kept,
+// labels and outsidePaths, so a field added to a reply is outside until a
+// row keeps it; an echo is a field outsidePaths names.
 func TestEveryFieldOfAKeptReplyIsChosen(t *testing.T) {
 	for _, method := range slices.Sorted(maps.Keys(kept)) {
 		reply, ok := keptReplies[method]
@@ -324,26 +325,50 @@ func TestEveryFieldOfAKeptReplyIsChosen(t *testing.T) {
 			continue
 		}
 		paths := replyPaths(reflect.TypeOf(reply))
+		classes := map[string]int{}
 		for p := range kept[method] {
-			if !slices.Contains(paths, p) {
-				t.Errorf("kept %s names %s, which is not a field of %T", method, p, reply)
-			}
+			classes[p]++
+		}
+		for p := range labels[method] {
+			classes[p]++
 		}
 		for _, p := range outsidePaths[method] {
-			if kept[method][p] || !slices.Contains(paths, p) {
-				t.Errorf("outsidePaths %s names %s, which is kept or not a field of %T", method, p, reply)
+			classes[p]++
+		}
+		for p, n := range classes {
+			if !slices.Contains(paths, p) {
+				t.Errorf("%s names %s, which is not a field of %T", method, p, reply)
+			}
+			if n > 1 {
+				t.Errorf("%s: field %s is in %d of kept, labels and outsidePaths", method, p, n)
 			}
 		}
 		for _, p := range paths {
-			if !kept[method][p] && !slices.Contains(outsidePaths[method], p) {
-				t.Errorf("%s: field %s of %T is neither kept nor in outsidePaths", method, p, reply)
+			if classes[p] == 0 {
+				t.Errorf("%s: field %s of %T is in none of kept, labels and outsidePaths", method, p, reply)
 			}
+		}
+		for _, e := range echoes[method] {
+			if !slices.Contains(outsidePaths[method], e.path) {
+				t.Errorf("%s: echo %s is not in outsidePaths", method, e.path)
+			}
+		}
+	}
+	for method := range labels {
+		if _, ok := kept[method]; !ok {
+			t.Errorf("labels names %s, which kept does not declare", method)
+		}
+	}
+	for method := range echoes {
+		if _, ok := kept[method]; !ok {
+			t.Errorf("echoes names %s, which kept does not declare", method)
 		}
 	}
 }
 
 // A kept method's reply with every kept field set keeps its row's level;
-// each other field set alone with them lowers the conversation to outside.
+// each label set alone with them lowers the conversation to team, or
+// keeps a lower row's level, and each other field lowers it to outside.
 func TestEachFieldAKeptRowDoesNotHoldLowersToOutside(t *testing.T) {
 	for _, method := range slices.Sorted(maps.Keys(keptReplies)) {
 		full := filled(t, reflect.TypeOf(keptReplies[method]))
@@ -359,8 +384,14 @@ func TestEachFieldAKeptRowDoesNotHoldLowersToOutside(t *testing.T) {
 			return raw
 		}
 		params := cmp.Or(keptParams[method], `{}`)
-		if got := lowered(t, method, params, only(""), nil); got == contextlevel.Outside {
+		row := lowered(t, method, params, only(""), nil)
+		if row == contextlevel.Outside {
 			t.Errorf("%s with only its kept fields %s = outside; want its row's level", method, only(""))
+		}
+		for p := range labels[method] {
+			if got, want := lowered(t, method, params, only(p), nil), min(row, contextlevel.Team); got != want {
+				t.Errorf("%s with label %s set = %s; want %s", method, p, got, want)
+			}
 		}
 		for _, p := range outsidePaths[method] {
 			if got := lowered(t, method, params, only(p), nil); got != contextlevel.Outside {
@@ -440,8 +471,7 @@ var outsidePaths = func() map[string][]string {
 			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.ready_since
 			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
 			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
-			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning
-			carry.locked`
+			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning`
 		watch = `conditions[] error label last_notification.body last_notification.condition last_notification.deliveries[].at
 			last_notification.deliveries[].channel last_notification.deliveries[].detail
 			last_notification.deliveries[].run_id last_notification.deliveries[].status last_notification.link
@@ -453,22 +483,22 @@ var outsidePaths = func() map[string][]string {
 			question.options[].pictures[].artifact_id question.options[].pictures[].caption
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick
-			question.pictures_requested.at question.pictures_requested.by_name question.state
+			question.pictures_requested.at question.state
 			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
 			hold.error`
-		message = `actor_display_name agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
+		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
-		workspace = "base_branch branch_prefix created_at name origin role steer_others"
-		account   = "color display_name git_email git_name role"
+		workspace = "base_branch branch_prefix created_at origin role steer_others"
+		account   = "color git_email git_name role"
 		posted    = "not_delivered outcome"
 		mirror    = `accepted_commit branch key_fingerprint last_error observed_commit public_key source_identity
 			source_url`
 		launchDefaults = `defaults.agent defaults.agents invalid[].field invalid[].reason invalid[].value unknown[].field
 			unknown[].reason unknown[].value`
-		template = "effort harness model name params task"
-		member   = "color display_name git_email git_name"
-		note     = "author_name body commit files[] harness pinned_by_name pr_state pr_url source_ref title"
+		template = "effort harness model params task"
+		member   = "color git_email git_name"
+		note     = "body commit files[] harness pr_state pr_url source_ref title"
 	)
 	runResult := under("run.", run) + ` pull_requests[].base_branch pull_requests[].head_branch
 		pull_requests[].repository pull_requests[].state pull_requests[].title pull_requests[].url`
@@ -493,9 +523,9 @@ var outsidePaths = func() map[string][]string {
 			changes[].status.state changes[].status.to changes[].status.wait changes[].status.warning changes[].ts
 			changes[].type changes[].untrusted.reason changes[].untrusted.report_id changes[].untrusted.summary head
 			next_cursor`,
-		protocol.MethodInsightsGet: `bucket by_agent[].harness by_agent[].model by_workspace[].name cost.by_agent[].harness
+		protocol.MethodInsightsGet: `bucket by_agent[].harness by_agent[].model cost.by_agent[].harness
 			coverage.pull_requests_since coverage.state_times_since from generated_at heatmap[].date
-			outcomes.members[].color outcomes.members[].display_name outcomes.members[].series[].start
+			outcomes.members[].color outcomes.members[].series[].start
 			outcomes.series[].start recent[].created_at recent[].finished_at recent[].harness recent[].model
 			recent[].pr_state recent[].pr_url recent[].reason recent[].status recent[].title series[].start time_zone to`,
 		protocol.MethodWatchList: under("watches[].", watch),
@@ -531,7 +561,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodLaunchDefaultsSet:        launchDefaults,
 		protocol.MethodTemplateList:             under("templates[].", template),
 		protocol.MethodTemplateSave:             under("template.", template),
-		protocol.MethodScheduleSave:             "schedule.cron schedule.template",
+		protocol.MethodScheduleSave:             "schedule.cron",
 		protocol.MethodFilesTree:                "entries[].name",
 		protocol.MethodFilesRead:                "content revision",
 		protocol.MethodFilesFind:                "paths[]",
@@ -585,6 +615,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodMemoryShow:              under("item.", note) + " " + under("chain[].", note),
 		protocol.MethodMemorySearch:            under("items[].", note),
 		protocol.MethodMemoryRm:                "warnings[]",
+		protocol.MethodRunSideAsk:              "side_question.answer side_question.error side_question.question",
 		protocol.MethodAccountList:             under("accounts[].", account) + " " + under("shared_with[].", account),
 		protocol.MethodWorkspaceList:           under("workspaces[].", workspace),
 		protocol.MethodWorkspaceGet:            under("workspace.", workspace),
@@ -593,8 +624,8 @@ var outsidePaths = func() map[string][]string {
 			connectors[].notice.state connectors[].notice.url connectors[].redirect_host connectors[].resource
 			connectors[].scopes[] universal_url universal_urls[] url`,
 		protocol.MethodSlackStatus: "bot error link.linked_at link.team_id link.user_id team",
-		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind logins[].name
-			logins[].organization_id logins[].organization_name logins[].plan logins[].problem sign_in.login_id sign_in.name
+		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind
+			logins[].organization_id logins[].organization_name logins[].plan logins[].problem sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
 			hosts[].report.vm_host_error hosts[].workspaces[]`,

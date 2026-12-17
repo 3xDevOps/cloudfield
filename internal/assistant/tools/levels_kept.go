@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"encoding/json"
+	"maps"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -20,6 +22,15 @@ func keepPaths(lists ...string) fieldSet {
 	return out
 }
 
+// joined is the paths of every set.
+func joined(sets ...fieldSet) fieldSet {
+	out := fieldSet{}
+	for _, s := range sets {
+		maps.Copy(out, s)
+	}
+	return out
+}
+
 // under is list with each path under prefix.
 func under(prefix, list string) string {
 	paths := strings.Fields(list)
@@ -33,8 +44,9 @@ func under(prefix, list string) string {
 // the server, or someone the method's source row resolves: numbers,
 // booleans and times, ids the store makes, values a schema constraint or
 // a check before the write holds to a fixed set, and words the row counts
-// by who wrote them. Any other field set in a reply counts as outside
-// text, and so does every success reply of a method with no entry.
+// by who wrote them. Any other field set in a reply, but a label or an
+// echo equal to its param, counts as outside text, and so does every
+// success reply of a method with no entry.
 var kept = map[string]fieldSet{
 	protocol.MethodRunGet:        runResultKept,
 	protocol.MethodRunArchive:    runResultKept,
@@ -208,7 +220,96 @@ var kept = map[string]fieldSet{
 	protocol.MethodMemoryShow:              keepPaths(under("item.", memoryKept), under("chain[].", memoryKept)),
 	protocol.MethodMemorySearch:            keepPaths("next_cursor", under("items[].", memoryKept)),
 	protocol.MethodMemoryRm:                keepPaths("ids[]"),
+	protocol.MethodRunSideAsk:              keepPaths(under("side_question.", "id run_id asker_member_id state created_at answered_at")),
 }
+
+// echo is a reply field that repeats the call's param. It is kept only
+// when its value equals the param and, with asker set, when the reply's
+// asker field names the member the Assistant acts for.
+type echo struct{ path, param, asker string }
+
+// echoes are, by method, the reply fields kept only as an echo.
+var echoes = map[string][]echo{
+	protocol.MethodAssistantMyMemorySearch: {{path: "query", param: "query"}},
+	protocol.MethodAssistantMyMemoryWrite:  {{path: "path", param: "path"}},
+	protocol.MethodAssistantMyMemoryRetire: {{path: "path", param: "path"}},
+	protocol.MethodScheduleSave:            {{path: "schedule.cron", param: "cron"}},
+	protocol.MethodRunSideAsk: {{path: "side_question.question", param: "question",
+		asker: "side_question.asker_member_id"}},
+}
+
+// echoed is the echoes of method in reply that equal the call's params,
+// for member.
+func echoed(method, member string, params json.RawMessage, reply any) fieldSet {
+	var p any
+	_ = json.Unmarshal(params, &p)
+	out := fieldSet{}
+	for _, e := range echoes[method] {
+		v, ok := at(reply, e.path).(string)
+		if ok && v == at(p, e.param) && (e.asker == "" || at(reply, e.asker) == member) {
+			out[e.path] = true
+		}
+	}
+	return out
+}
+
+// at is the value at path, dot-separated, in v, or nil.
+func at(v any, path string) any {
+	for k := range strings.SplitSeq(path, ".") {
+		m, _ := v.(map[string]any)
+		v = m[k]
+	}
+	return v
+}
+
+// labels are, by method, the reply fields that hold a name a member set:
+// a teammate's words, whoever's name it is.
+var labels = map[string]fieldSet{
+	protocol.MethodRunGet:            runLabels,
+	protocol.MethodRunArchive:        runLabels,
+	protocol.MethodRunClose:          runLabels,
+	protocol.MethodRunProtect:        runLabels,
+	protocol.MethodRunRelaunch:       runLabels,
+	protocol.MethodRunResume:         runLabels,
+	protocol.MethodRunModeSwitch:     runLabels,
+	protocol.MethodRunLaunch:         runLabels,
+	protocol.MethodTemplateLaunch:    runLabels,
+	protocol.MethodRunList:           keepPaths("runs[].carry.locked"),
+	protocol.MethodRunRoomList:       keepPaths("messages[].actor_display_name"),
+	protocol.MethodRunRoomPost:       keepPaths("message.actor_display_name"),
+	protocol.MethodRunInject:         keepPaths("message.actor_display_name"),
+	protocol.MethodRunRoomResolve:    keepPaths("message.actor_display_name"),
+	protocol.MethodRunRoomTakeBack:   keepPaths("message.actor_display_name"),
+	protocol.MethodWorkspaceList:     keepPaths("workspaces[].name"),
+	protocol.MethodWorkspaceGet:      keepPaths("workspace.name"),
+	protocol.MethodWorkspaceAdd:      keepPaths("workspace.name"),
+	protocol.MethodWorkspaceSettings: keepPaths("workspace.name"),
+	protocol.MethodWorkspaceOrigin:   keepPaths("workspace.name"),
+	protocol.MethodMemberColor:       keepPaths("member.display_name"),
+	protocol.MethodMemberGit:         keepPaths("member.display_name"),
+	protocol.MethodMemberRename:      keepPaths("member.display_name"),
+	protocol.MethodMemberList:        keepPaths("members[].display_name"),
+	protocol.MethodServerInfo:        keepPaths("member.display_name"),
+	protocol.MethodAccountList:       keepPaths("accounts[].display_name shared_with[].display_name"),
+	protocol.MethodInsightsGet:       keepPaths("by_workspace[].name outcomes.members[].display_name"),
+	protocol.MethodAttentionList: keepPaths("items[].question.pictures_requested.by_name",
+		"defaulted[].question.pictures_requested.by_name"),
+	protocol.MethodAgentLoginList: keepPaths("logins[].name sign_in.name"),
+	protocol.MethodTemplateList:   keepPaths("templates[].name"),
+	protocol.MethodTemplateSave:   keepPaths("template.name"),
+	protocol.MethodScheduleSave:   keepPaths("schedule.template"),
+	protocol.MethodMemoryAdd:      keepPaths(under("item.", noteLabels), under("similar[].", noteLabels)),
+	protocol.MethodMemoryPin:      keepPaths(under("item.", noteLabels)),
+	protocol.MethodMemoryUnpin:    keepPaths(under("item.", noteLabels)),
+	protocol.MethodMemoryShow:     keepPaths(under("item.", noteLabels), under("chain[].", noteLabels)),
+	protocol.MethodMemorySearch:   keepPaths(under("items[].", noteLabels)),
+}
+
+const noteLabels = "author_name pinned_by_name"
+
+// runLabels are the labels of a reply that holds one session: who controls
+// it, by name, when that keeps its owner from changing its carry mark.
+var runLabels = keepPaths("run.carry.locked")
 
 // memoryKept are a team note's kept fields. Its title and body are not: a
 // connector or a teammate's answer may have written them.

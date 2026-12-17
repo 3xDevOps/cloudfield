@@ -377,6 +377,19 @@ type AssistantStartParams struct {
 	Agent string `json:"agent,omitempty"`
 }
 
+type AssistantResetParams struct {
+	// UnreadableOnly starts a new conversation only while the current one
+	// cannot be read.
+	UnreadableOnly bool `json:"unreadable_only,omitempty"`
+}
+
+// AssistantResetResult is the status after assistant.reset. Kept is true
+// when UnreadableOnly found the conversation readable and reset nothing.
+type AssistantResetResult struct {
+	AssistantStatus
+	Kept bool `json:"kept,omitempty"`
+}
+
 type AssistantPromptParams struct {
 	Text           string                `json:"text"`
 	IdempotencyKey string                `json:"idempotency_key"`

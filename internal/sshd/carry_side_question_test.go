@@ -60,3 +60,41 @@ func TestCarriedSideQuestionsReadByKind(t *testing.T) {
 		t.Errorf("the Assistant reads %+v, want the line in place of the answer and the error", res.SideQuestions)
 	}
 }
+
+// TestCarriedSideQuestionReplayReadByKind: a run.side.ask repeated under
+// its key answers with the stored side question, read as run.side.list
+// reads it: a person reads the carried session's answer, the Assistant of
+// a member who controls the session reads the line in its place.
+func TestCarriedSideQuestionReplayReadByKind(t *testing.T) {
+	c := newLiftEnv(t)
+	ctx := t.Context()
+	run := c.run.ID
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	di := carryOutsiders(t, c, run)["a member who controls the session"]
+	q := &store.SideQuestion{RunID: run, AskerMemberID: di, Conversation: c.run.HarnessSessionID, Question: "What is left?", IdempotencyKey: "k1"}
+	if _, err := c.db.CreateSideQuestion(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.FinishSideQuestion(ctx, q.ID, "quokkaanswer", ""); err != nil {
+		t.Fatal(err)
+	}
+	params := json.RawMessage(`{"run_id":"` + string(run) + `","question":"What is left?","idempotency_key":"k1"}`)
+	raw, perr := callJSON(t, c.testEnv, di, protocol.MethodRunSideAsk, params)
+	if perr != nil || !strings.Contains(string(raw), "quokkaanswer") {
+		t.Errorf("the member reads %s (%v), want the answer", raw, perr)
+	}
+	raw, perr = c.srv.AssistantLocal(di).Call(ctx, protocol.MethodRunSideAsk, params)
+	if perr != nil {
+		t.Fatalf("run.side.ask: %v", perr)
+	}
+	var res protocol.RunSideAskResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	if got := res.SideQuestion; got.ID != q.ID || got.Answer != line {
+		t.Errorf("the Assistant reads %s, want the line in place of the answer", raw)
+	}
+}
