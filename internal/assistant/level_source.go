@@ -68,9 +68,9 @@ func (l levelSource) run(ctx context.Context, id domain.RunID) (*domain.Run, err
 // agent's session serves on srv. A Claude Code session with the sandbox on
 // offers no tool but Cloudfield's, so its context starts at server; any
 // other, and a conversation resumed with no stored context, starts at
-// outside. A stored context keeps its state, except that an agent the
-// conversation has not recorded takes its own start level when that is
-// lower.
+// outside. A stored context keeps its state, except that with the sandbox
+// on any agent but Claude Code lowers it to outside: the context's level
+// matches the agent that runs in it.
 func (s *Service) openContext(ctx context.Context, srv *tools.Server, member domain.MemberID, agent string, row *store.AssistantSession) error {
 	ref := contextlevel.Ref{Member: member, Kind: contextlevel.KindConversation, Generation: row.Generation}
 	s.levelTools(srv, ref)
@@ -84,7 +84,7 @@ func (s *Service) openContext(ctx context.Context, srv *tools.Server, member dom
 	if err := s.cfg.Contexts.Open(ctx, ref, start); err != nil {
 		return fmt.Errorf("assistant: open the conversation's context: %w", err)
 	}
-	if s.cfg.Sandbox && start.Level == contextlevel.Outside && row.Agent != agent {
+	if s.cfg.Sandbox && agent != "claude" {
 		if _, err := s.cfg.Contexts.Lower(ctx, ref, start); err != nil {
 			return fmt.Errorf("assistant: open the conversation's context: %w", err)
 		}
