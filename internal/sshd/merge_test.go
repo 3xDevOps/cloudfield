@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -562,6 +563,74 @@ func TestMergeAcceptAfterARefusedOneStillReplies(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond)
 	if _, err := mergeAccept(ada, proposal, true); err != nil {
 		t.Fatalf("accept with keep_admin: %v", err)
+	}
+}
+
+// subscribedEvents subscribes to ws's events on client and returns a
+// channel that yields, once the stream ends, the lines read after the
+// subscription's answer.
+func subscribedEvents(t *testing.T, client *ssh.Client, ws domain.WorkspaceID) <-chan []string {
+	t.Helper()
+	stream := openSubsystem(t, client, protocol.SubsystemEvents, nil)
+	sub, _ := json.Marshal(protocol.SubscribeRequest{WorkspaceID: string(ws)})
+	if _, err := stream.Write(append(sub, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(stream)
+	var ack protocol.SubscribeResponse
+	if readJSONLine(t, r, &ack); !ack.OK {
+		t.Fatalf("subscribe: %+v", ack)
+	}
+	ended := make(chan []string, 1)
+	go func() {
+		var lines []string
+		for {
+			line, err := protocol.ReadLine(r)
+			if err != nil {
+				ended <- lines
+				return
+			}
+			lines = append(lines, string(line))
+		}
+	}()
+	return ended
+}
+
+// A merge closes the absorbed member's connections before it ends that
+// member's Always allow choices: its open events stream gets nothing from
+// the merge.
+func TestMergeClosesTheAbsorbedMembersStreamsFirst(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	if err := e.db.GrantWorkspace(ctx, e.ws.ID, tina.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, zed := addMember(t, e, "Zed", domain.RoleCollaborator, false)
+	for range 20 {
+		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: zed.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+		if err := e.store.CreateRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: tina.ID, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := controlClient(t, e)
+	proposal := mustPropose(t, tailnetDial(t, e, whois, tina.TailnetLogin), mergeStart(t, admin), string(e.member.ID))
+	events := subscribedEvents(t, tailnetConn(t, e, whois, tina.TailnetLogin), e.ws.ID)
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	select {
+	case lines := <-events:
+		if len(lines) != 0 {
+			t.Fatalf("Tina's events stream got %q after the merge", lines)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Tina's events stream still open 5s after the merge")
 	}
 }
 
