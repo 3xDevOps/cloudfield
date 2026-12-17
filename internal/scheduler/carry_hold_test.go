@@ -591,10 +591,11 @@ func TestHeldMessageDuringRefusedMoveWaitsForTheNextStart(t *testing.T) {
 	}
 	e.confine(run.ID, true)
 	var d delivery
+	m1 := e.sending(t, run.ID, "carry on")
 	// The conversation's hold parks a prompt while the move holds the
 	// session; Inject refuses one with ErrMoving.
 	ci.during = func() {
-		e.sched.park(parkedPrompt{ctx: t.Context(), run: run, prompt: domain.AgentPrompt{Text: "carry on", MessageID: "m1"}, delivered: d.of("carry on")}, func() bool { return true })
+		e.sched.park(parkedPrompt{ctx: t.Context(), run: run, prompt: domain.AgentPrompt{Text: "carry on", MessageID: m1}, delivered: d.of("carry on")}, func() bool { return true })
 	}
 	ci.after(reason.CIUnparsed)
 	e.revoke(t)
@@ -606,7 +607,7 @@ func TestHeldMessageDuringRefusedMoveWaitsForTheNextStart(t *testing.T) {
 	if sent, settled := d.got("carry on"); settled {
 		t.Fatalf("the refused move settled the held message: %v", sent)
 	}
-	if got := e.sched.Awaiting(run.ID, "m1"); got != store.CauseSandbox {
+	if got := e.sched.Awaiting(run.ID, m1); got != store.CauseSandbox {
 		t.Fatalf("the message is held for %q after the refused move, want the sandbox", got)
 	}
 
