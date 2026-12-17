@@ -572,6 +572,20 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err == nil && (open.carried() || riding) {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
+	if riding && started != nil {
+		// Off disk before the give-back, so a restart does not record that
+		// the agent has it.
+		s.mu.Lock()
+		if entry.starting != nil {
+			intent := *entry.starting
+			intent.Boot = ""
+			entry.starting = &intent
+			if werr := s.writeSidecar(entry.sidecar()); werr != nil {
+				slog.Warn("scheduler: forget the message the agent did not start with", "run", run.ID, "error", werr)
+			}
+		}
+		s.mu.Unlock()
+	}
 	rode(riding && started == nil)
 	s.finishStandard(ctx, entry, open, started)
 	open = nil

@@ -289,6 +289,55 @@ func TestAMessageOnTheStartCommandAcrossARestart(t *testing.T) {
 	}
 }
 
+// A server stop after the agent's command exited as it started, and gave the
+// message on it back, leaves that message waiting for the agent: the
+// session's record no longer names it as the message the start carried.
+func TestAGivenBackStartMessageStaysWaitingAcrossARestart(t *testing.T) {
+	t.Parallel()
+	e, run := bootEnv(t)
+	r, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, send, _ := protectedRoomAs(t, e.testEnv, r, e.member.ID)
+	id := queuedSend(t, send, "run the tests again")
+	e.sup.setState("exited 1\n")
+	var (
+		once  sync.Once
+		sc    sidecar
+		scErr error
+	)
+	e.git.watchHook = func(domain.RunID) { once.Do(func() { sc, scErr = e.sched.readSidecar(run) }) }
+	resume(t, e, run)
+	if scErr != nil {
+		t.Fatal(scErr)
+	}
+	waitCause(t, e.testEnv, id, store.CauseAgentNotRunning, store.AgentQueued)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.writeSidecar(sc); err != nil {
+		t.Fatal(err)
+	}
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	t.Cleanup(func() { _ = s2.Close() })
+	room, _ := roomSender(t, e.testEnv, r, func(cfg *collab.Config) {
+		cfg.Inject, cfg.SteerQueued, cfg.Ready = s2.Inject, s2.SteerQueued, make(chan struct{})
+		cfg.Reattached, cfg.Awaiting, cfg.TakeBackHeld = s2.Reattached, s2.Awaiting, s2.TakeBackHeld
+	})
+	t.Cleanup(func() { _ = room.Close() })
+	if err = room.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s2.recoverRuns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m, err := e.db.GetRoomMessage(t.Context(), id)
+	if err != nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued || m.Cause != store.CauseAgentNotRunning {
+		t.Fatalf("after the restart the given-back message is %+v, %v; want it waiting for the agent", m, err)
+	}
+}
+
 // A start that fails gives the message on the command back, held in front
 // as before, unless its sender may no longer steer the session: then it
 // reads not sent with the rule.
