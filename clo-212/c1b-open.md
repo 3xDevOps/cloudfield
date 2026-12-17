@@ -28,7 +28,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Judge fact reader (unwired) | on `cloudfield/c1b-judge-2` at `fcfef4907`, no caller; both rounds and the security pass done (0 findings in the pass) | none open | lands unwired on the release branch after the merge of main, with its own landing run; wired when a W part gives the missing facts a source | 0 |
 | Design fixes for the wiring screens | on `cloudfield/c1b-design-1` at `f37e6e035`; design review done (2 must, 7 should, 7 consider), pictures re-shot; first round done | first round: 6 medium from one reader, 1 low from the other (shared): 4 to fix, 2 answered with a test each; with lane D | second round on the fixes; lands after the merge of main | 4-8 |
 
-Release branch `cloudfield/c1b-answers` is at `728e45136` and holds main `4ad58ef8c`; the pull request conflicts with main, so its CI waits for the merge. Lane C has merged main `306f321c2` on `cloudfield/c1b-main-2` and merges `4f2211769` (through v189) next. Migrations after that merge, by position: v190 grant store, v191 setup, v192 to v194 carried sets, v195 setup defaults and the in-person launch column. The ledger is positional, so no number can be left free: they become v191 to v196 if another range reaches main first. Re-checked right before ready.
+Release branch `cloudfield/c1b-answers` is at `23dd8e2c7` and holds main `4f2211769`; pull request CI runs on it. Migrations by position: main's end at v189; ours are v190 grant store, v191 setup, v192 to v194 carried sets, v195 setup defaults and the in-person launch column. They become v191 to v196 if another range reaches main first; re-checked right before ready.
 
 ## Open questions
 
