@@ -169,8 +169,8 @@ export function finishedReason(run: RunRecord): string {
   }
 }
 
-export function presentRun(run: RunRecord, ctx: StateContext): RunPresentation {
-  const shown = presentation(run, ctx)
+export function presentRun(run: RunRecord, ctx: StateContext, surface?: 'header'): RunPresentation {
+  const shown = presentation(run, ctx, surface)
   // The cause and the wait explain the server's state only: none where the dashboard shows another.
   // A request the viewer answers still shows the wait; one that waits on someone else names them instead.
   const served = !isTerminal(run.status) &&
@@ -186,11 +186,12 @@ export function closedWork(run: Pick<RunRecord, 'status' | 'sandbox' | 'branch' 
   return `Work is on ${run.branch} at ${run.last_commit.slice(0, 8)}.`
 }
 
-function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
+function presentation(run: RunRecord, ctx: StateContext, surface?: 'header'): RunPresentation {
   // Nothing the session asks of anyone applies once its end has started.
   if (run.sandbox?.state === 'ending') return { state: 'closing', reason: run.sandbox.step || 'Saving work' }
   const condition = needsYou(run, ctx)
-  if (condition) {
+  // The header has its own checkout callout, separate from review or the final outcome.
+  if (condition && !(surface === 'header' && condition.id === 'checkout-kept')) {
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }

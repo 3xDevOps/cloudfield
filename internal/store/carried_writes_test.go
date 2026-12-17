@@ -268,7 +268,7 @@ func TestANewSubsessionOfAnOldMarkIsNoWriterWithNoLaunchRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	w, m, _ := levelGrantMember(t, db)
 	fallback, confined := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning), mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
 	for run, sb := range map[domain.RunID]CarrySandbox{
@@ -307,7 +307,7 @@ func TestANewSubsessionOfAnOldMarkIsNoWriterWithNoLaunchRule(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	mustMarked(t, db, unruled.ID, true, "a subsession of a tree carried earlier")
-	if err = db.StartCarrying(ctx, LaunchRule(time.Now)); err != nil {
+	if err = db.StartCarrying(ctx, db.LaunchRule(time.Now)); err != nil {
 		t.Fatal(err)
 	}
 	mustWroteCarried(t, db, unruled.ID, m.ID, "a subsession started without the rule, once carrying starts again")
@@ -333,7 +333,7 @@ func TestStartCarryingRecordsTheWriterOfADeletedRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	w, m, _ := levelGrantMember(t, db)
 	root := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
 	mustMarked(t, db, root.ID, true, "a root carried from its launch")
@@ -365,7 +365,7 @@ func TestStartCarryingRecordsTheWriterOfADeletedRoot(t *testing.T) {
 		}
 	}
 	reopen()
-	if err = db.StartCarrying(ctx, LaunchRule(time.Now)); err != nil {
+	if err = db.StartCarrying(ctx, db.LaunchRule(time.Now)); err != nil {
 		t.Fatal(err)
 	}
 	for _, run := range []domain.RunID{child.ID, grandchild.ID, orphan.ID} {
@@ -402,11 +402,11 @@ func heldTree(t *testing.T) (db *DB, reopen func() *DB, owner, other domain.Memb
 		if db, err = Open(path); err != nil {
 			t.Fatal(err)
 		}
-		db.SetCarryLaunch(LaunchRule(time.Now))
+		db.SetCarryLaunch(db.LaunchRule(time.Now))
 		return db
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	w, m, _ := levelGrantMember(t, db)
 	o := mustCreateMember(t, db)
 	if err = db.GrantWorkspace(context.Background(), w.ID, o.ID, ""); err != nil {
@@ -497,7 +497,7 @@ func TestASessionHeldByACarriedParentWritesUnderTheTreeOwnerOnceItsRootIsDeleted
 		late := subsessionIn(t, db, root.ID, q, owner, "in a tree taken over")
 		mustWroteCarried(t, db, late.ID, "", "a subsession in a tree taken over")
 		db = reopen()
-		if err := db.StartCarrying(ctx, LaunchRule(time.Now)); err != nil {
+		if err := db.StartCarrying(ctx, db.LaunchRule(time.Now)); err != nil {
 			t.Fatal(err)
 		}
 		mustWroteCarried(t, db, late.ID, "", "a subsession in a tree taken over, once carrying starts")

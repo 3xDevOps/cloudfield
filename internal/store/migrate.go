@@ -4559,7 +4559,17 @@ CREATE TABLE assistant_context_options (
 	`
 ALTER TABLE assistant_contexts ADD COLUMN level_cause TEXT NOT NULL DEFAULT '' CHECK (level_cause IN ('', 'error'));
 `,
-	// v190: the level a member saved for their Assistant and every change
+	// v190: on a person-trust entry that is not a rule, a reason stays
+	// only when the member wrote it, in every stored version too; a rule
+	// keeps the reason the member saved it with.
+	`
+UPDATE assistant_memory SET reason = '', reason_by = ''
+	WHERE kind <> 'rule' AND trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
+UPDATE assistant_memory_versions SET reason = '', reason_by = ''
+	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '')
+	AND entry_id IN (SELECT id FROM assistant_memory WHERE kind <> 'rule');
+`,
+	// v191: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the
 	// server's Assistants (store/delegate_scope.go), and the classes each
@@ -4604,7 +4614,7 @@ CREATE TABLE member_rule_widenings (
 	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
 );
 `,
-	// v191: each member's setup answers and how they were saved
+	// v192: each member's setup answers and how they were saved
 	// (store/assistant_setup.go).
 	`
 CREATE TABLE assistant_setup (
@@ -4629,12 +4639,12 @@ CREATE TABLE assistant_setup (
 	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
 );
 `,
-	// v192: a carried session's owner may be asked to start it as an
+	// v193: a carried session's owner may be asked to start it as an
 	// ordinary session; the pushes of that request are counted, the
 	// first one a device took is timed, and a start it let through that
 	// failed keeps its error.
 	`
-CREATE TABLE carry_requests_v192 (
+CREATE TABLE carry_requests_v193 (
 	id TEXT PRIMARY KEY,
 	run_id TEXT NOT NULL,
 	workspace_id TEXT NOT NULL,
@@ -4658,14 +4668,14 @@ CREATE TABLE carry_requests_v192 (
 	first_pushed_at INTEGER,
 	failed TEXT NOT NULL DEFAULT ''
 );
-INSERT INTO carry_requests_v192 (id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+INSERT INTO carry_requests_v193 (id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
 	merge_method, state, created_at, decided_at, decided_by, decided_device, result) SELECT id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
 	merge_method, state, created_at, decided_at, decided_by, decided_device, result FROM carry_requests;
 DROP TABLE carry_requests;
-ALTER TABLE carry_requests_v192 RENAME TO carry_requests;
+ALTER TABLE carry_requests_v193 RENAME TO carry_requests;
 CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
 `,
-	// v193: the session trees a member carries, the needs whose push waits
+	// v194: the session trees a member carries, the needs whose push waits
 	// for what the Assistant may answer, the proposals to carry more,
 	// the tree owner each session that wrote while carried wrote for, and
 	// when a start of a session was first held for its owner, and why it
@@ -4728,7 +4738,7 @@ ALTER TABLE runs ADD COLUMN carried_writer TEXT;
 ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
 ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 `,
-	// v194: the run a message relays a notice about, whose tree decides
+	// v195: the run a message relays a notice about, whose tree decides
 	// which agents read it; a watch's relay written before takes its
 	// watched run, or for a pull request the first run that recorded it.
 	// And the carried writer of a deleted parent session, kept for the
@@ -4740,7 +4750,7 @@ UPDATE run_messages SET source_run = (
 		WHERE lower(p.repo) = lower(w.repo) AND p.number = w.pr_number ORDER BY p.rowid LIMIT 1))
 	FROM watches w WHERE w.id = run_messages.correlation_id)
 WHERE source_run IS NULL AND from_run = to_run AND idempotency_key LIKE 'relay:%';`,
-	// v195: when a member first saved their setup with its defaults, its
+	// v196: when a member first saved their setup with its defaults, its
 	// answers or their settings kept; no later save moves or clears it.
 	// Whether a waiting launch was asked for by its member in person.
 	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;

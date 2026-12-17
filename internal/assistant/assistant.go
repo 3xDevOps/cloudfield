@@ -681,7 +681,8 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 // toolServer is the member's tool socket server, which also runs the calls
 // of cards approved after their call stopped waiting.
 func (s *Service) toolServer(m *member) *tools.Server {
-	srv := &tools.Server{Caller: grantGate{Caller: auditedOwnWrites{Caller: s.memoryCaller(m, s.presentCaller(m, auditedPreferences{Caller: s.preferenceCaller(m, actionCaller{Caller: tools.Served(s.cfg.Caller(m.id)), s: s, m: m}), s: s, m: m})), s: s, m: m}, s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
+	level := &socketLevel{s: s}
+	srv := &tools.Server{Caller: grantGate{Caller: auditedOwnWrites{Caller: s.memoryCaller(m, level, s.presentCaller(m, level, auditedPreferences{Caller: s.preferenceCaller(m, level, actionCaller{Caller: tools.Served(s.cfg.Caller(m.id)), s: s, m: m}), s: s, m: m})), s: s, m: m}, s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
 		Access:    s.cfg.Access,
@@ -690,6 +691,7 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
 		Pictures:  func() bool { return pictures(m) },
 		Shown:     memberShown{m}}
+	level.srv = srv
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {

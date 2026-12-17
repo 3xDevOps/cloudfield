@@ -823,10 +823,13 @@ func carryAudit(t *CarriedTree, from string) *AuditEntry {
 
 // LaunchRule carries a launch of a member who saved a level, has the
 // Assistant on, and holds an Assistant grant in the run's workspace that
-// answers questions at now: not revoked, not expired. A Pause stops the
-// Assistant acting, not marking. A setup shown, its card shown or kept
-// saves no level and carries nothing.
-func LaunchRule(now func() time.Time) CarryLaunch {
+// answers questions at now: not revoked, not expired, and where a level
+// wrote it, the level that holds under the workspace's cap answers, with
+// d's steps on; a grant set by capabilities answers where the cap allows
+// it, as grant.Holds reads. A Pause stops the Assistant acting, not
+// marking. A setup shown, its card shown or kept saves no level and
+// carries nothing.
+func (d *DB) LaunchRule(now func() time.Time) CarryLaunch {
 	return func(ctx context.Context, tx *sql.Tx, r *domain.Run) (string, int, bool, error) {
 		at, err := encodeTime(now())
 		if err != nil {
@@ -848,6 +851,28 @@ func LaunchRule(now func() time.Time) CarryLaunch {
 		if err != nil {
 			return "", 0, false, fmt.Errorf("read the launch grant of %s: %w", r.MemberID, err)
 		}
+		answers, err := d.answersUnderCap(ctx, tx, r)
+		if err != nil || !answers {
+			return "", 0, false, err
+		}
 		return grant, version, true, nil
 	}
+}
+
+func (d *DB) answersUnderCap(ctx context.Context, tx *sql.Tx, r *domain.Run) (bool, error) {
+	g, err := getGrant(ctx, tx, r.MemberID, r.WorkspaceID)
+	if err != nil {
+		return false, fmt.Errorf("read the launch grant of %s: %w", r.MemberID, err)
+	}
+	c, err := getCeiling(ctx, tx, r.WorkspaceID)
+	if err != nil {
+		return false, fmt.Errorf("read the cap of %s: %w", r.WorkspaceID, err)
+	}
+	held := c.Capabilities
+	if g.Level != "" {
+		steps := d.StepsOn()
+		capsOf := func(l Level) []GrantCapability { return GrantHolds(g, l, steps) }
+		held = capsOf(UnderCeiling(g.Level, c, capsOf))
+	}
+	return slices.Contains(held, CapAnswerQuestions), nil
 }

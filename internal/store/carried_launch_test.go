@@ -52,7 +52,7 @@ func TestInvitationAloneDoesNotCarry(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := context.Background()
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	for _, outcome := range []string{"shown", "card_shown", "kept"} {
 		w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
 		if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions},
@@ -74,7 +74,7 @@ func TestLaunchCarriesARootOfAMemberWithALevelAndGrant(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := context.Background()
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	w, m, g := levelGrantMember(t, db)
 	r := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
 	mustMarked(t, db, r.ID, true, "a root of a member with a level and a grant")
@@ -94,7 +94,7 @@ func TestLaunchRuleSkipsAssistantOffRevokedExpiredOrOtherWorkspace(t *testing.T)
 	db := openTestDB(t)
 	ctx := context.Background()
 	now := time.Now()
-	db.SetCarryLaunch(LaunchRule(func() time.Time { return now }))
+	db.SetCarryLaunch(db.LaunchRule(func() time.Time { return now }))
 
 	w, m, _ := levelGrantMember(t, db)
 	settings, err := db.AssistantSettings(ctx, m.ID)
@@ -166,7 +166,7 @@ func TestASpareIsNotClaimedForASessionCarriedByThen(t *testing.T) {
 	claim := func(r *domain.Run) error {
 		return db.ClaimSpareRun(ctx, &domain.Run{ID: r.ID, Mode: domain.LaunchTUI, Status: domain.RunQueued, Task: "claimed", InPerson: true})
 	}
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	w, m, _ := levelGrantMember(t, db)
 	if err := claim(spareOf(w.ID, m.ID, "")); !errors.Is(err, ErrSpareCarried) {
 		t.Fatalf("claim of a root spare the launch rule carries = %v, want ErrSpareCarried", err)
@@ -216,7 +216,7 @@ func TestOnlyALaunchMadeInPersonIsCarried(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openTestDB(t)
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	w, m, _ := levelGrantMember(t, db)
 	r := &domain.Run{WorkspaceID: w.ID, MemberID: m.ID, Task: "connector", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Via: "ChatGPT"}
 	if got, err := db.CarriedAtLaunch(ctx, r); err != nil || got {
@@ -237,7 +237,7 @@ func TestALaunchInAWorkspaceJoinedAfterTheLevelIsCarried(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openTestDB(t)
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	_, m, _ := levelGrantMember(t, db)
 	joined := mustCreateWorkspace(t, db)
 	if err := db.GrantWorkspace(ctx, joined.ID, m.ID, ""); err != nil {
@@ -276,7 +276,7 @@ func TestTheLaunchRuleIsReadAsItStands(t *testing.T) {
 	if ok, err := db.CarryRuleHolds(ctx, m.ID, ws.ID); err != nil || ok {
 		t.Fatalf("with no launch rule set = %v, %v; want no", ok, err)
 	}
-	db.SetCarryLaunch(LaunchRule(time.Now))
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
 	if ok, err := db.CarryRuleHolds(ctx, m.ID, ws.ID); err != nil || !ok {
 		t.Fatalf("where the member's grant answers questions = %v, %v; want yes", ok, err)
 	}
@@ -350,4 +350,60 @@ func TestAnOrdinarySpareClaimReadsNothingOfCarrying(t *testing.T) {
 	if calls != 0 {
 		t.Errorf("the launch rule ran %d times, want none", calls)
 	}
+}
+
+// TestLaunchCarriesOnlyWhereTheLevelUnderTheCapAnswers: a launch is carried
+// only where the level that holds under the workspace's cap answers
+// questions, at launch and in the rule the strip reads. A cap that still
+// allows answering carries; a tree marked before a cap stays marked.
+func TestLaunchCarriesOnlyWhereTheLevelUnderTheCapAnswers(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	db.SetCarryLaunch(db.LaunchRule(time.Now))
+	capWith := func(w domain.WorkspaceID, m domain.MemberID, level Level, caps []GrantCapability) {
+		t.Helper()
+		writer := GrantWriter{By: m, Via: "cli"}
+		var err error
+		if level != "" {
+			_, err = db.SetCeilingLevel(ctx, w, level, 0, writer)
+		} else {
+			_, err = db.SetCeiling(ctx, w, caps, 0, writer)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		what    string
+		level   Level
+		caps    []GrantCapability
+		carried bool
+	}{
+		{"cap at Ask me everything", LevelAskEverything, nil, false},
+		{"cap by capabilities without answering", "", []GrantCapability{CapObserve}, false},
+		{"cap by capabilities that answers", "", Preset(LevelAnswerRoutine, db.StepsOn()), true},
+		{"cap at Answer the routine", LevelAnswerRoutine, nil, true},
+	} {
+		w, m, _ := levelGrantMember(t, db)
+		before := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+		capWith(w.ID, m.ID, c.level, c.caps)
+		if holds, err := db.CarryRuleHolds(ctx, m.ID, w.ID); err != nil || holds != c.carried {
+			t.Errorf("%s: rule holds = %v, %v; want %v", c.what, holds, err, c.carried)
+		}
+		launchOf(t, db, w.ID, m.ID, c.carried, c.what)
+		mustMarked(t, db, before.ID, true, c.what+": marked before the cap")
+	}
+
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	if _, err := db.SaveLevel(ctx, LevelChange{Member: m.ID, Level: LevelKeepMoving, StepsOn: db.StepsOn(), SourceRef: "settings",
+		Writer: GrantWriter{By: m.ID, Via: "dashboard"}, FirstSave: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions},
+		Writer: GrantWriter{By: m.ID, Via: "cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	capWith(w.ID, m.ID, "", []GrantCapability{CapObserve})
+	launchOf(t, db, w.ID, m.ID, false, "a grant set by hand under a cap without answering")
 }

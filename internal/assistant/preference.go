@@ -40,10 +40,11 @@ type preferenceCaller struct {
 	m *member
 	// prompt is the member's message of the turn running now.
 	prompt func() (acphost.UserMessage, bool)
+	level  contextLevel
 }
 
-func (s *Service) preferenceCaller(m *member, next tools.Caller) *preferenceCaller {
-	return &preferenceCaller{Caller: next, s: s, m: m, prompt: func() (acphost.UserMessage, bool) {
+func (s *Service) preferenceCaller(m *member, level contextLevel, next tools.Caller) *preferenceCaller {
+	return &preferenceCaller{Caller: next, s: s, m: m, level: level, prompt: func() (acphost.UserMessage, bool) {
 		live := m.live()
 		if live == nil {
 			return acphost.UserMessage{}, false

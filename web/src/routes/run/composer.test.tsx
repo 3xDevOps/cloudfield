@@ -89,7 +89,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
   it('keeps a live message box, whose Resume and send resumes, then sends', async () => {
     open()
     expect(screen.getByText('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.').className).not.toContain('sr-only')
-    expect(screen.queryByRole('button', { name: 'Resume' }), 'the header and the finish box hold Resume').toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resume' }), 'the header holds Resume').toBeNull()
     expect(box().getAttribute('placeholder')).toBe('Write a message to send when it resumes')
     expect(screen.getByRole('button', { name: /^Send/ })).toHaveProperty('disabled', true)
     fireEvent.change(box(), { target: { value: 'carry on with the tests' } })
@@ -100,6 +100,13 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     await waitFor(() => expect(sent()).toHaveBeenCalled())
     expect(api.runResume).toHaveBeenCalledWith('run_1')
     expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
+  })
+
+  it('keeps the resume description accessible without repeating the checkout callout below the box', () => {
+    open({ publish_refusals: [{ branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' }] })
+    const hint = screen.getByText(/Resume starts a new sandbox with the checkout Cloudfield kept/)
+    expect(hint.className).toContain('sr-only')
+    expect(box().getAttribute('aria-describedby')).toContain(hint.id)
   })
 
   it('starts nothing while someone types', () => {

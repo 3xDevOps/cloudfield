@@ -134,13 +134,17 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	return out
 }
 
-// paused reports whether the member's Pause, the server's or that of run's
-// workspace holds.
+// paused reports whether the member's Pause, the server's or that of a
+// workspace run reaches holds.
 func (s *Service) paused(ctx context.Context, run *domain.Run) (bool, error) {
 	if p, err := s.store.GetPause(ctx, run.MemberID); err != nil || p != nil {
 		return p != nil, err
 	}
-	for _, scope := range []string{store.ServerScope, store.WorkspaceScope(run.WorkspaceID)} {
+	scopes := []string{store.ServerScope, store.WorkspaceScope(run.WorkspaceID)}
+	for _, ws := range run.ExtraWorkspaces() {
+		scopes = append(scopes, store.WorkspaceScope(ws))
+	}
+	for _, scope := range scopes {
 		if p, err := s.store.GetScopePause(ctx, scope); err != nil || p != nil {
 			return p != nil, err
 		}

@@ -28,6 +28,10 @@ func (*memStore) GetRun(context.Context, domain.RunID) (*domain.Run, error) {
 	return nil, store.ErrNotFound
 }
 
+func (*memStore) GetWatch(context.Context, string) (*store.Watch, error) {
+	return nil, store.ErrNotFound
+}
+
 func (*memStore) QuestionByID(context.Context, string) (*store.Question, error) {
 	return nil, store.ErrNotFound
 }

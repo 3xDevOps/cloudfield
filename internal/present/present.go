@@ -54,7 +54,7 @@ type Service struct {
 }
 
 // Call is one assistant.present call: the member of the tool socket, the
-// member's own caller, and the turn it came in.
+// member's own caller, the turn it came in and the level of its context.
 type Call struct {
 	Member     domain.MemberID
 	Caller     tools.Caller
@@ -62,13 +62,10 @@ type Call struct {
 	Wake       bool
 	Prompt     acphost.UserMessage
 	HavePrompt bool
+	Level      protocol.ContextLevel
 }
 
 const method = protocol.MethodAssistantPresent
-
-// contextLevel is the turn's context level. Until levels are tracked every
-// turn counts as outside, so every rule request waits for the person's tap.
-func contextLevel(context.Context) string { return "outside" }
 
 func refuse(code int, format string, args ...any) *protocol.Error {
 	return &protocol.Error{Code: code, Message: fmt.Sprintf(format, args...)}
@@ -118,7 +115,7 @@ func (s *Service) Present(ctx context.Context, c Call, raw json.RawMessage) (pro
 	// and hash.
 	r := store.PresentRequest{MemberID: c.Member, WorkspaceID: p.Subject.Workspace, Kind: p.Kind, Key: p.Key, PayloadHash: hash,
 		Subject: string(subject), State: protocol.PresentParked,
-		Origin: "conversation", ContextLevel: contextLevel(ctx), CreatedAt: now}
+		Origin: "conversation", ContextLevel: string(c.Level), CreatedAt: now}
 	if c.Wake {
 		r.Origin = "wake"
 	}
