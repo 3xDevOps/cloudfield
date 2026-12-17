@@ -247,8 +247,9 @@ func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T)
 		t.Fatalf("the message that rode the boot is settled %v with %v; want it delivered", ok, err)
 	}
 	waitFor(t, "the next message typed", func() bool { return slices.Equal(e.typed(run), []string{"then push"}) })
-	if err, ok := d.got("then push"); !ok || err != nil {
-		t.Fatalf("the message behind it is settled %v with %v; want it delivered", ok, err)
+	waitFor(t, "the next message settled", func() bool { _, settled := d.got("then push"); return settled })
+	if err, _ := d.got("then push"); err != nil {
+		t.Fatalf("the message behind it is settled with %v; want it delivered", err)
 	}
 }
 

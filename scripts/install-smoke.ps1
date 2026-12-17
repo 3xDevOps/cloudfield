@@ -379,6 +379,7 @@ const endpoint = process.argv[3]
     if (-not $appChild.WaitForExit(15000)) { throw 'The instrumented desktop left its CLI sidecar running.' }
     Write-Host 'The shell-catalogued Cloudfield shortcut found the CLI without an updated PATH and loaded its dashboard.'
 
+    & "$PSScriptRoot/windows-defender.ps1" -Mode Verify
     $preferences = Get-MpPreference
     if ((Get-MpComputerStatus).RealTimeProtectionEnabled -ne $true -or $preferences.MAPSReporting -ne 2 -or $preferences.DisableRealtimeMonitoring -or $preferences.DisableIOAVProtection -or $preferences.DisableBehaviorMonitoring) {
         throw 'Defender realtime/cloud protection is not enabled; this would not verify installation safety.'
@@ -394,8 +395,23 @@ const endpoint = process.argv[3]
             throw "Installation changed Defender $property."
         }
     }
-    & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $root
-    if ($LASTEXITCODE -ne 0) { throw "Defender installation scan failed (exit $LASTEXITCODE)." }
+    # A rescan after a Defender restart is safe: the detection check below
+    # still sees anything an interrupted scan found.
+    $scanDeadline = [DateTime]::UtcNow.AddMinutes(5)
+    while ($true) {
+        $scan = (& "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $root) -join "`n"
+        $code = $LASTEXITCODE
+        Write-Host $scan
+        if ($code -eq 0) { break }
+        if ($scan -notmatch '0x800106ba' -or [DateTime]::UtcNow -ge $scanDeadline) {
+            throw "Defender installation scan failed (exit $code)."
+        }
+        Write-Host 'The Defender scan hit a Defender restart; scanning again once protection is verified.'
+        & "$PSScriptRoot/windows-defender.ps1" -Mode Verify
+        if ([DateTime]::UtcNow -ge $scanDeadline) {
+            throw "Defender installation scan failed (exit $code)."
+        }
+    }
     $detections = @(Get-MpThreatDetection | Where-Object { $_.DetectionID -notin $knownDetections })
     if ($detections.Count -gt 0) {
         throw ("Defender detected threats during installation, even if remediated: " + ($detections | Format-List | Out-String))
