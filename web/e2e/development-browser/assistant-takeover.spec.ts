@@ -37,14 +37,15 @@ test('a person takes over while a navigate step of the Assistant loads, holds th
 
     const driver = page.getByText('The Assistant is driving', { exact: true })
     const takeOver = page.getByRole('button', { name: 'Take over', exact: true })
-    // The tab reads the lease the approved card takes on its 1.5 s poll; the takeover must land within /slow's 6 s load.
-    await expect(driver).toBeVisible({ timeout: 5000 })
+    // /slow loads until the spec releases it, so the takeover is pressed while step 1's page still loads.
+    await expect(driver).toBeVisible()
     await expect(takeOver).toBeVisible()
     await takeOver.click()
     await expect(page.getByRole('button', { name: 'Taking over when the page finishes loading', exact: true })).toHaveAttribute('aria-disabled', 'true')
+    await fixture.releaseSlow()
     await expect(page.getByRole('img', { name: 'You are driving', exact: true })).toBeVisible({ timeout: 15000 })
     await expect(driver).toHaveCount(0)
-    await expect(assistant).toContainText('Stopped at step 2: you took over.', { timeout: 10000 })
+    await expect(assistant).toContainText('Stopped at step 2: you took over.')
     expect((await fixture.currentPage()).url).toBe(`http://${appAddress}/slow`)
   } finally {
     await fixture.stop()

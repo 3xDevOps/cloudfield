@@ -48,8 +48,9 @@ for (const width of [390, 360]) {
         await expect(sheet).toBeHidden()
         await showBrowser(page)
 
-        // The Assistant panel is closed: the tab reads the card from the Assistant's status alone.
-        await expect(page.getByText('The Assistant is driving', { exact: true })).toBeVisible({ timeout: 2000 })
+        // The Assistant panel is closed: the tab reads the card from the Assistant's status alone. /slow
+        // loads until the spec releases it, which it never does, so step 1's page still loads at Stop steps.
+        await expect(page.getByText('The Assistant is driving', { exact: true })).toBeVisible()
         await page.getByRole('button', { name: 'Take over', exact: true }).tap()
         const waiting = page.getByRole('button', { name: 'Taking over when the page finishes loading', exact: true })
         const stop = page.getByRole('button', { name: 'Stop steps', exact: true })
@@ -69,7 +70,7 @@ for (const width of [390, 360]) {
         await expect(page.locator('[data-browser]').getByRole('alert')).toHaveCount(0)
         await page.goto(`${fixture.member.url}&run=${fixture.runID}&assistant=1`)
         // The first step's page stops loading when the steps end, so the page stays where it was.
-        await expect(sheet).toContainText('Stopped at step 1: you pressed Stop steps.', { timeout: 10000 })
+        await expect(sheet).toContainText('Stopped at step 1: you pressed Stop steps.')
         expect((await fixture.currentPage()).url).toBe(`http://${appAddress}/`)
       } finally {
         await fixture.stop()
