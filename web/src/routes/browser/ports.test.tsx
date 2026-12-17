@@ -4,7 +4,8 @@ import type { DevBrowserPage, DevController, DevPort } from '@/lib/types'
 import { BrowserView } from '@/routes/browser'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
-import { run, workspace } from '@/test/fixtures'
+import { run, serverInfo, workspace } from '@/test/fixtures'
+import { refreshForwards } from '@/lib/ports'
 import { StubSocket } from '@/test/stub-socket'
 
 const surface = { kind: 'browser' as const, id: 'browser', incarnation: 'browser-1' }
@@ -124,11 +125,105 @@ describe('opening a port on this computer', () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await listed()
     fireEvent.click(screen.getByRole('button', { name: 'Open 8000 on this computer' }))
-    const link = await screen.findByRole('link', { name: 'localhost:8000' })
+    const link = await screen.findByRole('link', { name: 'http://localhost:8000' })
     expect(link.getAttribute('href')).toBe('http://localhost:8000')
     expect(api.localForwardStart).toHaveBeenCalledWith('run:run_1', 8000)
     expect(window.open).toHaveBeenLastCalledWith('http://localhost:8000', '_blank', 'noopener,noreferrer')
     expect(api.devBrowserOpen).not.toHaveBeenCalled()
+  })
+
+  it('links and copies only this session’s mapped website, then stops and restarts by session port', async () => {
+    useStore.setState({ capabilities: { ...local, local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop', 'forward.watch'] } })
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const mapped = { target: 'run:run_1', port: 5173, local_port: 43100, conns: 1, scheme: 'https' as const }
+    const status = vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [
+      { ...mapped, target: 'run:run_2', local_port: 5173 }, mapped,
+    ] })
+    vi.spyOn(api, 'localForwardStop').mockImplementation(async (target, port) => {
+      status.mockResolvedValue({ forwards: [] })
+      return { target, port, state: 'stopped' }
+    })
+    vi.spyOn(api, 'localForwardSite').mockImplementation(async () => {
+      status.mockResolvedValue({ forwards: [{ ...mapped, local_port: 43101 }] })
+      return { ...mapped, local_port: 43101, state: 'active' }
+    })
+    render(<BrowserView {...shared} runID="run_1" />)
+    const link = await screen.findByRole('link', { name: 'https://localhost:43100' })
+    expect(link.getAttribute('href')).toBe('https://localhost:43100')
+    expect(link.getAttribute('target')).toBe('_blank')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy https://localhost:43100' }))
+    expect(writeText).toHaveBeenCalledWith('https://localhost:43100')
+    const toggle = screen.getByRole('switch', { name: /Forward to this computer.*5173/, checked: true })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    expect(api.localForwardStop).toHaveBeenCalledWith('run:run_1', 5173)
+    expect(link.hasAttribute('href')).toBe(false)
+    const disabledCopy = screen.getByRole('button', { name: 'Copy local address for port 5173' })
+    expect(disabledCopy.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(disabledCopy)
+    expect(writeText).toHaveBeenCalledTimes(1)
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('link', { name: 'https://localhost:43101' })).toBeDefined()
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(api.localForwardSite).toHaveBeenCalledWith('run:run_1', 5173)
+    expect(api.localForwardStart).not.toHaveBeenCalled()
+  })
+
+  it('keeps the switch on and the local link usable if stopping fails', async () => {
+    useStore.setState({ capabilities: { ...local, local: ['forward.site', 'forward.status', 'forward.stop'] } })
+    vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [{ target: 'run:run_1', port: 5173, local_port: 43100, conns: 0 }] })
+    const stop = vi.spyOn(api, 'localForwardStop').mockRejectedValue(new Error('connection lost'))
+    render(<BrowserView {...shared} runID="run_1" />)
+    const toggle = await screen.findByRole('switch', { name: /5173/, checked: true })
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    expect((await screen.findByRole('alert')).textContent).toBe('connection lost')
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('link', { name: 'http://localhost:43100' })).toBeDefined()
+  })
+
+  it('keeps the shared desktop page while a dev server restarts and links to its new local port', async () => {
+    const session_id = 'preview-29d9b18d-f7e0-4096-92ef-99a28bd28616'
+    const localPage = { ...page, session_id, url: 'http://localhost:5173/draft?theme=dark#note' }
+    vi.stubGlobal('aetherDesktop', { platform: 'linux', preview: { command: vi.fn(), onWindowBlur: vi.fn() } })
+    useStore.setState({ info: serverInfo, capabilities: { ...local, ws: ['dev/preview'], local: ['forward.site', 'forward.status', 'forward.stop'] } })
+    const site = { target: 'run:run_1', port: 5173, local_port: 41000, scheme: 'http' as const, conns: 1 }
+    const status = vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [site] })
+    vi.mocked(api.devBrowserOpen).mockImplementationOnce(async (request) => {
+      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, session_id, state: 'running' })
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [localPage], selected_page_id: localPage.page_id })
+      return { page: localPage, control: request }
+    })
+    render(<BrowserView {...shared} runID="run_1" />)
+    await screen.findByRole('link', { name: 'http://localhost:41000' })
+    fireEvent.click(await listed())
+    await waitFor(() => expect(StubSocket.last()?.url).toContain('/ws/dev/preview'))
+    const socket = StubSocket.last()
+    act(() => socket.onmessage!({ data: JSON.stringify({ ok: true, session_id }) }))
+    const external = () => screen.findByRole('link', { name: 'Open in my browser' })
+    expect((await external()).getAttribute('href')).toBe('http://localhost:41000/draft?theme=dark#note')
+    status.mockResolvedValue({ forwards: [] })
+    act(refreshForwards)
+    await screen.findByText(/This site is not forwarded/)
+    expect(screen.queryByRole('link', { name: 'Open in my browser' })).toBeNull()
+    status.mockResolvedValue({ forwards: [{ ...site, local_port: 41001 }] })
+    act(refreshForwards)
+    expect((await external()).getAttribute('href')).toBe('http://localhost:41001/draft?theme=dark#note')
+    expect(socket.closed).toBe(false)
+    expect(screen.getByRole('button', { name: 'Desktop' }).getAttribute('aria-pressed')).toBe('true')
+    expect(api.devBrowserOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the sandbox interface address when opening a forwarded site in the server browser', async () => {
+    useStore.setState({ capabilities: { ...local, local: ['forward.site', 'forward.status', 'forward.stop'] } })
+    vi.mocked(api.devPortList).mockResolvedValue({ ports: [{ ...served, address: '172.17.0.2' }] })
+    vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [{ target: 'run:run_1', port: 8000, local_port: 48111, scheme: 'http', conns: 0 }] })
+    render(<BrowserView {...shared} runID="run_1" />)
+    await screen.findByRole('link', { name: 'http://localhost:48111' })
+    fireEvent.click(screen.getByRole('button', { name: 'Open 172.17.0.2:8000, python3.12' }))
+    await waitFor(() => expect(api.devBrowserOpen).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://172.17.0.2:8000' })))
   })
 
   it('names the address of a port only the run can reach instead of forwarding it', async () => {

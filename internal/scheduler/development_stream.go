@@ -25,7 +25,7 @@ func (s *Scheduler) DevelopmentBrowserFrames(ctx context.Context, id domain.RunI
 	if err != nil {
 		return nil, nil, err
 	}
-	status, client, err := s.browserClient(ctx, live, false)
+	status, client, err := s.activeBrowser(ctx, live, false)
 	if err != nil {
 		return nil, nil, err
 	}

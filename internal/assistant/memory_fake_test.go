@@ -247,13 +247,12 @@ func (f *fakeMemory) MarkPrivateRead(_ context.Context, member domain.MemberID) 
 	return nil
 }
 
-// fakeLevel is a context whose level, kind and workspaces a test sets.
+// fakeLevel is a context whose level and kind a test sets.
 type fakeLevel struct {
-	mu        sync.Mutex
-	level     protocol.ContextLevel
-	wake      string
-	inWake    bool
-	workspace domain.WorkspaceID
+	mu     sync.Mutex
+	level  protocol.ContextLevel
+	wake   string
+	inWake bool
 }
 
 func (l *fakeLevel) Of(context.Context) (protocol.ContextLevel, error) {
@@ -266,12 +265,6 @@ func (l *fakeLevel) Wake(context.Context) (string, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.wake, l.inWake
-}
-
-func (l *fakeLevel) Write(context.Context) (writeContext, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return writeContext{Level: l.level, Workspace: l.workspace, Known: l.level != protocol.ContextLevelOwn || l.workspace != ""}, nil
 }
 
 // noLevels is the level of a tool socket that keeps no context.

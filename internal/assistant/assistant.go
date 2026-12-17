@@ -1188,13 +1188,35 @@ func (s *Service) Remove(ctx context.Context, id domain.MemberID) error {
 }
 
 func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.AssistantStatus, error) {
+	status, _, err := s.reset(ctx, id, false)
+	return status, err
+}
+
+// ResetUnreadable is Reset while the member's item log cannot be read.
+// Over a readable or missing log it changes nothing and kept is true.
+func (s *Service) ResetUnreadable(ctx context.Context, id domain.MemberID) (status protocol.AssistantStatus, kept bool, err error) {
+	return s.reset(ctx, id, true)
+}
+
+func (s *Service) reset(ctx context.Context, id domain.MemberID, unreadableOnly bool) (protocol.AssistantStatus, bool, error) {
+	// A readable log is kept before side questions are stopped; the check
+	// that decides is the one under m.op.
+	if unreadableOnly && s.logReadable(id) {
+		status, err := s.Status(ctx, id)
+		return status, true, err
+	}
 	m := s.member(id)
 	defer m.blockSideQuestions(ErrNotRunning)()
 	m.op.Lock()
+	if unreadableOnly && s.logReadable(id) {
+		m.op.Unlock()
+		status, err := s.Status(ctx, id)
+		return status, true, err
+	}
 	err := s.resetLocked(ctx, m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
-		return protocol.AssistantStatus{}, err
+		return protocol.AssistantStatus{}, false, err
 	}
 	// The new conversation is committed: what fails from here is the
 	// server's to log, not the person's to retry.
@@ -1205,9 +1227,9 @@ func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.Assis
 	if err != nil {
 		// Not wrapped: a client reads the first protocol error in the chain,
 		// which would drop that the conversation started.
-		return protocol.AssistantStatus{}, fmt.Errorf("assistant: the new conversation started, but reading the Assistant's status failed: %s", err.Error())
+		return protocol.AssistantStatus{}, false, fmt.Errorf("assistant: the new conversation started, but reading the Assistant's status failed: %s", err.Error())
 	}
-	return status, nil
+	return status, false, nil
 }
 
 type attempt struct {

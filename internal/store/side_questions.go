@@ -20,6 +20,10 @@ const (
 // session waits for its answer.
 var ErrSideQuestionBusy = errors.New("store: a side question of the session is still pending")
 
+// ErrSideQuestionKeyInUse refuses a side question under an idempotency key
+// a different asker holds on the same session.
+var ErrSideQuestionKeyInUse = errors.New("store: the idempotency key is in use on the session")
+
 // SideQuestion is a question a person asked a session's agent beside its
 // conversation, and its answer, or the error it failed with.
 type SideQuestion struct {
@@ -65,9 +69,10 @@ func scanSideQuestion(row interface{ Scan(...any) error }) (*SideQuestion, error
 }
 
 // CreateSideQuestion stores q pending and reports whether it is new: a
-// retry under q's idempotency key fills q with the question stored under
-// it. It fails ErrSideQuestionBusy while another question of the run is
-// pending.
+// retry by q's asker under q's idempotency key fills q with the question
+// stored under it. It fails ErrSideQuestionKeyInUse when a different asker
+// holds the key on the run, and ErrSideQuestionBusy while another question
+// of the run is pending.
 func (d *DB) CreateSideQuestion(ctx context.Context, q *SideQuestion) (bool, error) {
 	id, ts, err := prepareCreate("sq", q.CreatedAt)
 	if err != nil {
@@ -76,13 +81,22 @@ func (d *DB) CreateSideQuestion(ctx context.Context, q *SideQuestion) (bool, err
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		prior, txErr := scanSideQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+sideQuestionCols+` FROM side_questions WHERE run_id = ? AND idempotency_key = ?`, q.RunID, q.IdempotencyKey))
+			`SELECT `+sideQuestionCols+` FROM side_questions WHERE run_id = ? AND idempotency_key = ? AND asker_member_id = ?`,
+			q.RunID, q.IdempotencyKey, q.AskerMemberID))
 		if txErr == nil {
 			*q = *prior
 			return nil
 		}
 		if !errors.Is(txErr, sql.ErrNoRows) {
 			return txErr
+		}
+		var held bool
+		if txErr = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM side_questions WHERE run_id = ? AND idempotency_key = ?)`,
+			q.RunID, q.IdempotencyKey).Scan(&held); txErr != nil {
+			return txErr
+		}
+		if held {
+			return ErrSideQuestionKeyInUse
 		}
 		if txErr = tx.QueryRowContext(ctx, `SELECT workspace_id FROM visible_runs WHERE id = ?`, q.RunID).Scan(&q.WorkspaceID); txErr != nil {
 			return mapNoRows(txErr)

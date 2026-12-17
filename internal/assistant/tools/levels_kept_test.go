@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"encoding"
 	"encoding/json"
 	"maps"
@@ -40,6 +41,130 @@ var keptReplies = map[string]any{
 	protocol.MethodSlackStatus:      protocol.SlackStatusResult{},
 	protocol.MethodAgentLoginList:   protocol.AgentLoginListResult{},
 	protocol.MethodHostList:         protocol.HostListResult{},
+	protocol.MethodRunArchive:       protocol.RunResult{},
+	protocol.MethodRunClose:         protocol.RunResult{},
+	protocol.MethodRunProtect:       protocol.RunResult{},
+	protocol.MethodRunRelaunch:      protocol.RunResult{},
+	protocol.MethodRunResume:        protocol.RunResult{},
+	protocol.MethodRunModeSwitch:    protocol.RunResult{},
+	protocol.MethodRunLaunch:        protocol.RunLaunchResult{},
+	protocol.MethodTemplateLaunch:   protocol.TemplateLaunchResult{},
+	protocol.MethodRunKill:          struct{}{},
+	protocol.MethodRunPause:         struct{}{},
+	protocol.MethodRunRelease:       struct{}{},
+	protocol.MethodRunWake:          struct{}{},
+	protocol.MethodRunInterrupt:     struct{}{},
+	protocol.MethodRunDiscard:       struct{}{},
+	protocol.MethodRunHandoff:       struct{}{},
+	protocol.MethodRunConversation:  protocol.RunConversationResult{},
+	protocol.MethodRunChildrenAllow: protocol.RunChildrenAllowResult{},
+	protocol.MethodRunInputRespond:  protocol.RunInputRespondResult{},
+	protocol.MethodEnvSave:          protocol.EnvSaveResult{},
+	protocol.MethodRunReportGet:     protocol.RunReportGetResult{},
+	protocol.MethodRunRepublish:     protocol.RunRepublishResult{},
+	protocol.MethodRunOverlaps:      protocol.RunOverlapsResult{},
+	protocol.MethodRunHeld:          protocol.RunHeld{},
+	protocol.MethodRunRoomResolve:   protocol.RunRoomResolveResult{},
+	protocol.MethodRunRoomTakeBack:  protocol.RunRoomTakeBackResult{},
+	protocol.MethodRunRoomStatus:    protocol.RunRoomStatusResult{},
+	protocol.MethodPresenceRoster:   protocol.PresenceRosterResult{},
+	protocol.MethodQuestionAnswer:   protocol.QuestionAnswerResult{},
+	protocol.MethodQuestionDismiss:  protocol.QuestionAnswerResult{},
+
+	protocol.MethodWorkspaceAdd:             protocol.WorkspaceAddResult{},
+	protocol.MethodWorkspaceSettings:        protocol.WorkspaceSettingsResult{},
+	protocol.MethodWorkspaceOrigin:          protocol.WorkspaceOriginResult{},
+	protocol.MethodWorkspaceDelete:          protocol.WorkspaceDeleteResult{},
+	protocol.MethodWorkspaceAccessList:      protocol.WorkspaceAccessResult{},
+	protocol.MethodWorkspaceAccessRevoke:    protocol.WorkspaceAccessResult{},
+	protocol.MethodWorkspaceMirrorConfigure: protocol.WorkspaceMirrorResult{},
+	protocol.MethodWorkspaceMirrorRefresh:   protocol.WorkspaceMirrorResult{},
+	protocol.MethodWorkspaceMirrorAdopt:     protocol.WorkspaceMirrorResult{},
+	protocol.MethodWorkspaceMirrorDisable:   protocol.WorkspaceMirrorResult{},
+	protocol.MethodWorkspaceMirrorWarm:      struct{}{},
+	protocol.MethodLaunchDefaultsGet:        protocol.LaunchDefaultsResult{},
+	protocol.MethodLaunchDefaultsSet:        protocol.LaunchDefaultsResult{},
+	protocol.MethodTemplateList:             protocol.TemplateListResult{},
+	protocol.MethodTemplateSave:             protocol.TemplateSaveResult{},
+	protocol.MethodTemplateDelete:           struct{}{},
+	protocol.MethodScheduleSave:             protocol.ScheduleSaveResult{},
+	protocol.MethodScheduleDelete:           struct{}{},
+	protocol.MethodFilesTree:                protocol.FilesTreeResult{},
+	protocol.MethodFilesRead:                protocol.FilesReadResult{},
+	protocol.MethodFilesFind:                protocol.FilesFindResult{},
+
+	protocol.MethodAgentLoginRename:       struct{}{},
+	protocol.MethodMemberInvitationRevoke: struct{}{},
+	protocol.MethodMemberColor:            protocol.MemberColorResult{},
+	protocol.MethodMemberGit:              protocol.MemberGitResult{},
+	protocol.MethodMemberRename:           protocol.MemberRenameResult{},
+	protocol.MethodMemberList:             protocol.MemberListResult{},
+	protocol.MethodMemberDeviceList:       protocol.MemberDeviceListResult{},
+	protocol.MethodAgentList:              protocol.AgentListResult{},
+	protocol.MethodGrantGet:               protocol.GrantGetResult{},
+	protocol.MethodGrantRevoke:            protocol.GrantResult{},
+	protocol.MethodCeilingGet:             protocol.CeilingResult{},
+	protocol.MethodCostReport:             protocol.CostReportResult{},
+	protocol.MethodBudgetGet:              protocol.BudgetResult{},
+	protocol.MethodAuditList:              protocol.AuditListResult{},
+	protocol.MethodNotifyPrefsGet:         protocol.NotifyPrefs{},
+	protocol.MethodNotifyPrefsSet:         protocol.NotifyPrefs{},
+	protocol.MethodConnectorRevoke:        protocol.ConnectorRevokeResult{},
+	protocol.MethodDailyKnowledgePropose:  protocol.KnowledgeItemResult{},
+
+	protocol.MethodServerInfo:         protocol.ServerInfoResult{},
+	protocol.MethodServerSysboxStatus: protocol.SysboxStatus{},
+	protocol.MethodTerminalStatus:     protocol.TerminalStatusResult{},
+	protocol.MethodServerEdge:         protocol.ServerEdgeResult{},
+	protocol.MethodServerUpdateStatus: protocol.ServerUpdateStatusResult{},
+	protocol.MethodServerDisk:         protocol.ServerDiskResult{},
+	protocol.MethodSystemStats:        protocol.SystemStatsResult{},
+	protocol.MethodServerCapacity:     protocol.ServerCapacityResult{},
+
+	protocol.MethodAssistantDocs:           protocol.AssistantDocsResult{},
+	protocol.MethodAssistantViewContext:    protocol.AssistantViewContextResult{},
+	protocol.MethodAssistantPreferences:    protocol.AssistantPreferencesResult{},
+	protocol.MethodAssistantRemember:       protocol.PreferenceResult{},
+	protocol.MethodAssistantForget:         protocol.PreferenceDeleteResult{},
+	protocol.MethodAssistantPresent:        protocol.PresentResult{},
+	protocol.MethodAssistantRules:          protocol.AssistantRulesResult{},
+	protocol.MethodAssistantRuleRevoke:     struct{}{},
+	protocol.MethodAssistantMyMemoryRead:   protocol.AssistantMyMemoryReadResult{},
+	protocol.MethodAssistantMyMemorySearch: protocol.AssistantMyMemorySearchResult{},
+	protocol.MethodAssistantMyMemoryWrite:  protocol.AssistantMyMemoryWriteResult{},
+	protocol.MethodAssistantMyMemoryRetire: protocol.AssistantMyMemoryWriteResult{},
+	protocol.MethodMemoryAdd:               protocol.MemoryAddResult{},
+	protocol.MethodMemoryPin:               protocol.MemoryPinResult{},
+	protocol.MethodMemoryUnpin:             protocol.MemoryUnpinResult{},
+	protocol.MethodMemoryShow:              protocol.MemoryShowResult{},
+	protocol.MethodMemorySearch:            protocol.MemorySearchResult{},
+	protocol.MethodMemoryRm:                protocol.MemoryRmResult{},
+	protocol.MethodRunSideAsk:              protocol.RunSideAskResult{},
+}
+
+// keptParams are the params of a call whose row needs them; a file of no
+// session is the repository's.
+var keptParams = map[string]string{
+	protocol.MethodFilesTree: `{"run_id":"run-1"}`,
+	protocol.MethodFilesRead: `{"run_id":"run-1"}`,
+	protocol.MethodFilesFind: `{"run_id":"run-1"}`,
+}
+
+// keptValues are, by method, values of a filled reply its row reads: a
+// stated level.
+var keptValues = map[string]map[string]any{
+	protocol.MethodAssistantMyMemoryRead:   {"level": "team"},
+	protocol.MethodAssistantMyMemorySearch: {"level": "team"},
+}
+
+// set sets path, dot-separated, in v to value.
+func set(v map[string]any, path string, value any) {
+	head, rest, nested := strings.Cut(path, ".")
+	if !nested {
+		v[head] = value
+		return
+	}
+	set(v[head].(map[string]any), rest, value)
 }
 
 // replyPaths are the leaf paths of the JSON form of reply type t, in the
@@ -129,6 +254,12 @@ func fill(v reflect.Value, name string) {
 	case v.Kind() == reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
 		fill(v.Index(0), name)
+	case v.Kind() == reflect.Map:
+		key, elem := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fill(key, "")
+		fill(elem, name)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(key, elem)
 	case v.Kind() == reflect.Struct:
 		for i := range v.NumField() {
 			if f := v.Type().Field(i); f.IsExported() {
@@ -183,9 +314,9 @@ func pruned(v any, path string, keep func(string) bool) (any, bool) {
 	return nil, false
 }
 
-// Every field of a kept method's reply type is kept or named here as
-// outside text, so a field added to a reply is outside until a row keeps
-// it; a kept path names a field of the type.
+// Every field of a kept method's reply type is in exactly one of kept,
+// labels and outsidePaths, so a field added to a reply is outside until a
+// row keeps it; an echo is a field outsidePaths names.
 func TestEveryFieldOfAKeptReplyIsChosen(t *testing.T) {
 	for _, method := range slices.Sorted(maps.Keys(kept)) {
 		reply, ok := keptReplies[method]
@@ -194,29 +325,56 @@ func TestEveryFieldOfAKeptReplyIsChosen(t *testing.T) {
 			continue
 		}
 		paths := replyPaths(reflect.TypeOf(reply))
+		classes := map[string]int{}
 		for p := range kept[method] {
-			if !slices.Contains(paths, p) {
-				t.Errorf("kept %s names %s, which is not a field of %T", method, p, reply)
-			}
+			classes[p]++
+		}
+		for p := range labels[method] {
+			classes[p]++
 		}
 		for _, p := range outsidePaths[method] {
-			if kept[method][p] || !slices.Contains(paths, p) {
-				t.Errorf("outsidePaths %s names %s, which is kept or not a field of %T", method, p, reply)
+			classes[p]++
+		}
+		for p, n := range classes {
+			if !slices.Contains(paths, p) {
+				t.Errorf("%s names %s, which is not a field of %T", method, p, reply)
+			}
+			if n > 1 {
+				t.Errorf("%s: field %s is in %d of kept, labels and outsidePaths", method, p, n)
 			}
 		}
 		for _, p := range paths {
-			if !kept[method][p] && !slices.Contains(outsidePaths[method], p) {
-				t.Errorf("%s: field %s of %T is neither kept nor in outsidePaths", method, p, reply)
+			if classes[p] == 0 {
+				t.Errorf("%s: field %s of %T is in none of kept, labels and outsidePaths", method, p, reply)
 			}
+		}
+		for _, e := range echoes[method] {
+			if !slices.Contains(outsidePaths[method], e.path) {
+				t.Errorf("%s: echo %s is not in outsidePaths", method, e.path)
+			}
+		}
+	}
+	for method := range labels {
+		if _, ok := kept[method]; !ok {
+			t.Errorf("labels names %s, which kept does not declare", method)
+		}
+	}
+	for method := range echoes {
+		if _, ok := kept[method]; !ok {
+			t.Errorf("echoes names %s, which kept does not declare", method)
 		}
 	}
 }
 
 // A kept method's reply with every kept field set keeps its row's level;
-// each other field set alone with them lowers the conversation to outside.
+// each label set alone with them lowers the conversation to team, or
+// keeps a lower row's level, and each other field lowers it to outside.
 func TestEachFieldAKeptRowDoesNotHoldLowersToOutside(t *testing.T) {
 	for _, method := range slices.Sorted(maps.Keys(keptReplies)) {
 		full := filled(t, reflect.TypeOf(keptReplies[method]))
+		for p, v := range keptValues[method] {
+			set(full, p, v)
+		}
 		only := func(extra string) json.RawMessage {
 			v, _ := pruned(full, "", func(p string) bool { return kept[method][p] || p == extra && p != "" })
 			if v == nil {
@@ -225,11 +383,18 @@ func TestEachFieldAKeptRowDoesNotHoldLowersToOutside(t *testing.T) {
 			raw, _ := json.Marshal(v)
 			return raw
 		}
-		if got := lowered(t, method, `{}`, only(""), nil); got == contextlevel.Outside {
+		params := cmp.Or(keptParams[method], `{}`)
+		row := lowered(t, method, params, only(""), nil)
+		if row == contextlevel.Outside {
 			t.Errorf("%s with only its kept fields %s = outside; want its row's level", method, only(""))
 		}
+		for p := range labels[method] {
+			if got, want := lowered(t, method, params, only(p), nil), min(row, contextlevel.Team); got != want {
+				t.Errorf("%s with label %s set = %s; want %s", method, p, got, want)
+			}
+		}
 		for _, p := range outsidePaths[method] {
-			if got := lowered(t, method, `{}`, only(p), nil); got != contextlevel.Outside {
+			if got := lowered(t, method, params, only(p), nil); got != contextlevel.Outside {
 				t.Errorf("%s with %s set = %s; want outside", method, p, got)
 			}
 		}
@@ -318,19 +483,38 @@ var outsidePaths = func() map[string][]string {
 			question.options[].pictures[].artifact_id question.options[].pictures[].caption
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick
-			question.pictures_requested.at question.pictures_requested.by_name question.source question.state
+			question.pictures_requested.at question.state
 			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title`
-		message = `actor_display_name agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
+		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
-		workspace = "base_branch branch_prefix created_at name origin role steer_others"
-		account   = "color display_name git_email git_name role"
-		posted    = "not_delivered outcome receipt"
+		workspace = "base_branch branch_prefix created_at origin role steer_others"
+		account   = "color git_email git_name role"
+		posted    = "not_delivered outcome"
+		mirror    = `accepted_commit branch key_fingerprint last_error observed_commit public_key source_identity
+			source_url`
+		launchDefaults = `defaults.agent defaults.agents invalid[].field invalid[].reason invalid[].value unknown[].field
+			unknown[].reason unknown[].value`
+		template = "effort harness model params task"
+		member   = "color git_email git_name"
+		note     = "body commit files[] harness pr_state pr_url source_ref title"
 	)
+	runResult := under("run.", run) + ` pull_requests[].base_branch pull_requests[].head_branch
+		pull_requests[].repository pull_requests[].state pull_requests[].title pull_requests[].url`
 	out := map[string]string{
-		protocol.MethodRunGet: under("run.", run) + ` pull_requests[].base_branch pull_requests[].head_branch
-			pull_requests[].repository pull_requests[].state pull_requests[].title pull_requests[].url`,
-		protocol.MethodRunList: under("runs[].", run) + " history[].next_before",
+		protocol.MethodRunGet:        runResult,
+		protocol.MethodRunArchive:    runResult,
+		protocol.MethodRunClose:      runResult,
+		protocol.MethodRunProtect:    runResult,
+		protocol.MethodRunRelaunch:   runResult,
+		protocol.MethodRunResume:     runResult,
+		protocol.MethodRunModeSwitch: runResult,
+		protocol.MethodRunLaunch: under("run.", run) + ` skipped_fallback_accounts[].account_member_id waiting.harness
+			waiting.idempotency_key waiting.refusal waiting.task`,
+		protocol.MethodTemplateLaunch: under("run.", run) + " base_branch base_commit base_source",
+		protocol.MethodRunRepublish:   under("publish_refusals[].", "branch command error head note"),
+		protocol.MethodRunOverlaps:    "overlaps[].with[].files[]",
+		protocol.MethodRunList:        under("runs[].", run) + " history[].next_before",
 		protocol.MethodChangesList: `changes[].actor changes[].kind changes[].lifecycle.action changes[].lifecycle.to_member_id
 			changes[].message.correlation_id changes[].message.from_run_id changes[].message.kind
 			changes[].message.message_id changes[].message.to_run_id changes[].pr.state changes[].pr.url
@@ -338,9 +522,9 @@ var outsidePaths = func() map[string][]string {
 			changes[].status.state changes[].status.to changes[].status.wait changes[].status.warning changes[].ts
 			changes[].type changes[].untrusted.reason changes[].untrusted.report_id changes[].untrusted.summary head
 			next_cursor`,
-		protocol.MethodInsightsGet: `bucket by_agent[].harness by_agent[].model by_workspace[].name cost.by_agent[].harness
+		protocol.MethodInsightsGet: `bucket by_agent[].harness by_agent[].model cost.by_agent[].harness
 			coverage.pull_requests_since coverage.state_times_since from generated_at heatmap[].date
-			outcomes.members[].color outcomes.members[].display_name outcomes.members[].series[].start
+			outcomes.members[].color outcomes.members[].series[].start
 			outcomes.series[].start recent[].created_at recent[].finished_at recent[].harness recent[].model
 			recent[].pr_state recent[].pr_url recent[].reason recent[].status recent[].title series[].start time_zone to`,
 		protocol.MethodWatchList: under("watches[].", watch),
@@ -361,16 +545,86 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodRunRoomList:      under("messages[].", message) + " next_before",
 		protocol.MethodRunRoomPost:      under("message.", message) + " " + posted,
 		protocol.MethodRunInject:        under("message.", message) + " " + posted,
-		protocol.MethodAccountList:      under("accounts[].", account) + " " + under("shared_with[].", account),
-		protocol.MethodWorkspaceList:    under("workspaces[].", workspace),
-		protocol.MethodWorkspaceGet:     under("workspace.", workspace),
+		protocol.MethodRunRoomResolve:   under("message.", message+" body idempotency_key via"),
+		protocol.MethodRunRoomTakeBack:  under("message.", message+" body idempotency_key via"),
+		protocol.MethodRunRoomStatus:    "controller.control_session_id",
+
+		protocol.MethodWorkspaceAdd:             under("workspace.", workspace),
+		protocol.MethodWorkspaceSettings:        under("workspace.", workspace),
+		protocol.MethodWorkspaceOrigin:          under("workspace.", workspace),
+		protocol.MethodWorkspaceMirrorConfigure: mirror,
+		protocol.MethodWorkspaceMirrorRefresh:   mirror,
+		protocol.MethodWorkspaceMirrorAdopt:     mirror,
+		protocol.MethodWorkspaceMirrorDisable:   mirror,
+		protocol.MethodLaunchDefaultsGet:        launchDefaults,
+		protocol.MethodLaunchDefaultsSet:        launchDefaults,
+		protocol.MethodTemplateList:             under("templates[].", template),
+		protocol.MethodTemplateSave:             under("template.", template),
+		protocol.MethodScheduleSave:             "schedule.cron",
+		protocol.MethodFilesTree:                "entries[].name",
+		protocol.MethodFilesRead:                "content revision",
+		protocol.MethodFilesFind:                "paths[]",
+
+		protocol.MethodMemberColor:      under("member.", member),
+		protocol.MethodMemberGit:        under("member.", member),
+		protocol.MethodMemberRename:     under("member.", member),
+		protocol.MethodMemberList:       under("members[].", member),
+		protocol.MethodMemberDeviceList: under("devices[].", "account approved_by fingerprint label provider"),
+		protocol.MethodAgentList: under("agents[].", `console_login_command default_mode display_name effort_levels[] enhanced
+			enhanced_install_script executable glyph install_script login_command login_kind login_problem name saved_login_kind
+			source unavailable wake_standard_refusal`),
+		protocol.MethodAuditList: under("entries[].", "client method target via workspace_id"),
+		protocol.MethodConnectorRevoke: under("connector.", `client_id client_name notice.date notice.state notice.url
+			redirect_host resource`),
+		protocol.MethodDailyKnowledgePropose: under("item.", `approved_at approved_by body expires_at files[] harness note_kind
+			pinned_at pinned_by run_id scope_ref state_by state_reason superseded_by title`),
+
+		protocol.MethodServerInfo: under("member.", member) + ` dashboard_url tailnet_addr tailnet_dashboard_error
+			tailnet_hostname`,
+		protocol.MethodServerSysboxStatus: "log reason",
+		protocol.MethodTerminalStatus:     "image tabs[]",
+		protocol.MethodServerEdge: `edge_url notice.date notice.moved_to notice.replacement owner.login owner.provider
+			pending.date pending.edge_url pending.replacement`,
+		protocol.MethodServerUpdateStatus: `auto_update channel channel_pointers check_error decline_note declined.channel
+			declined.version error from_version incapable last.at last.detail last.outcome last.rule last.version latest
+			latest_channel latest_commit latest_published_at latest_version manual_commands[] notes.error notes.fetched_at
+			notes.tag notes.text notes_url pending.requested_at pending.requested_by pending.rule pending.version phase prompt
+			schedule_error to_version waiting.retry_at`,
+		protocol.MethodServerDisk: `containers_error docker.error entries[].error entries[].kind entries[].owner_id entries[].pool
+			entries[].reason warnings[]`,
+		protocol.MethodSystemStats: "containers[].title containers_error host_error",
+		protocol.MethodServerCapacity: `day[].cause day[].kind day[].op disk_error disks[].name fortnight[].cause fortnight[].kind
+			fortnight[].op last_launch_refusal.cause last_launch_refusal.op last_launch_refusal.run_id last_launch_refusal.text
+			last_wake_refusal.cause last_wake_refusal.op last_wake_refusal.run_id last_wake_refusal.text memory_error
+			stall_error`,
+
+		protocol.MethodAssistantViewContext: under("view_context.", `attachments[].check attachments[].failure
+			attachments[].kind attachments[].pr attachments[].repository attachments[].run_id attachments[].seq
+			attachments[].workspace_id open_file.kind open_file.path open_file.run_id open_file.workspace_id recent[].at
+			recent[].name recent[].run_id recent[].subagent recent[].view recent[].workspace_id route.name route.run_id
+			route.subagent route.view route.workspace_id`),
+		protocol.MethodAssistantPresent:        "reason rule.reason rule.sentence",
+		protocol.MethodAssistantRules:          "rules[].inactive rules[].method rules[].summary rules[].wording",
+		protocol.MethodAssistantMyMemorySearch: "query",
+		protocol.MethodAssistantMyMemoryWrite:  "path",
+		protocol.MethodAssistantMyMemoryRetire: "path",
+		protocol.MethodMemoryAdd:               under("item.", note) + " " + under("similar[].", note) + " warnings[]",
+		protocol.MethodMemoryPin:               under("item.", note) + " warnings[]",
+		protocol.MethodMemoryUnpin:             under("item.", note) + " warnings[]",
+		protocol.MethodMemoryShow:              under("item.", note) + " " + under("chain[].", note),
+		protocol.MethodMemorySearch:            under("items[].", note),
+		protocol.MethodMemoryRm:                "warnings[]",
+		protocol.MethodRunSideAsk:              "side_question.answer side_question.error side_question.question",
+		protocol.MethodAccountList:             under("accounts[].", account) + " " + under("shared_with[].", account),
+		protocol.MethodWorkspaceList:           under("workspaces[].", workspace),
+		protocol.MethodWorkspaceGet:            under("workspace.", workspace),
 		protocol.MethodConnectorList: `connectors[].client_id connectors[].client_name connectors[].created_at
 			connectors[].device_id connectors[].id connectors[].last_used_at connectors[].member_id connectors[].notice.date
 			connectors[].notice.state connectors[].notice.url connectors[].redirect_host connectors[].resource
 			connectors[].scopes[] universal_url universal_urls[] url`,
 		protocol.MethodSlackStatus: "bot error link.linked_at link.team_id link.user_id team",
-		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind logins[].name
-			logins[].organization_id logins[].organization_name logins[].plan logins[].problem sign_in.login_id sign_in.name
+		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind
+			logins[].organization_id logins[].organization_name logins[].plan logins[].problem sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
 			hosts[].report.vm_host_error hosts[].workspaces[]`,

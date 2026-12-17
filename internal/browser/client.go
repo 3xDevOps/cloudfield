@@ -196,6 +196,10 @@ func (c *Client) capture(ctx context.Context, endpoint string, request any, time
 	if err != nil {
 		return Capture{}, err
 	}
+	return validatePNG(capture)
+}
+
+func validatePNG(capture Capture) (Capture, error) {
 	if !bytes.HasPrefix(capture.Bytes, []byte("\x89PNG\r\n\x1a\n")) {
 		return Capture{}, errors.New("browser returned invalid PNG signature")
 	}

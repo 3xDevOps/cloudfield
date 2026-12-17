@@ -4559,6 +4559,14 @@ CREATE TABLE assistant_context_options (
 	`
 ALTER TABLE assistant_contexts ADD COLUMN level_cause TEXT NOT NULL DEFAULT '' CHECK (level_cause IN ('', 'error'));
 `,
+	// v190: a reason stays on a person-trust entry only when the member
+	// wrote it, in every stored version too.
+	`
+UPDATE assistant_memory SET reason = '', reason_by = ''
+	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
+UPDATE assistant_memory_versions SET reason = '', reason_by = ''
+	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

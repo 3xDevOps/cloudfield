@@ -63,8 +63,9 @@ Assistant wrote this on 14 Dec after reading text from outside your team ·
 not used`. Its buttons:
 
 - **Edit** changes the body, at most 8 KiB. Your edit makes you the
-  author. A change made since you opened it fails with
-  `entry <id> changed since you saw it, so nothing was changed; reload it`
+  author and drops a `because …` reason marked `(the Assistant's
+  summary)`; a reason you wrote stays. A change made since you opened it
+  fails with `entry <id> changed since you saw it, so nothing was changed; reload it`
   and offers **Show the new version**.
 - **History** lists every version; open one for its **Changes** or
   **Whole text**. Versions are kept for a year.
@@ -109,22 +110,25 @@ words), `server` (Cloudfield's own records), `own` (your sessions), `team`
 CI or a tool's error). A new Claude Code conversation with the server
 option `assistant-sandbox` on starts at `server`; any other conversation
 starts at `outside`. A level only goes down until **New conversation**.
-While `assistant-memory` is on, every conversation counts as outside; the
-levels above apply once `assistant-sandbox` can be on with it.
+Reading or searching the Assistant's memory lowers it to the least trusted
+entry returned. While `assistant-memory` is on, every conversation counts
+as outside; the levels above apply once `assistant-sandbox` can be on with
+it.
 
 - At `person` or `server`, a write lands in its folder and the Assistant
   can change or retire an entry you kept.
-- A conversation at `own` that read one session tree scopes a new entry
-  to that session's workspace while you reach it; otherwise its write
-  counts as `outside`. It changes or retires an entry you kept only when
-  the entry is scoped to that workspace.
-- At `team` or `outside`, a write lands in **Quarantined**: never loaded
-  and never shared until you keep it, and the Assistant cannot change or
-  retire an entry you kept. Open it from **Review** or the Quarantined
+- At `own`, `team` or `outside` a write is kept apart and a retire is
+  refused; only a conversation at `person` or `server` writes an entry
+  that takes effect or retires one. A kept-apart write lands in
+  **Quarantined**: never loaded and never shared until you keep it, and
+  the Assistant cannot change an entry you kept. A write from `own` is
+  stored as from `outside`. Open it from **Review** or the Quarantined
   list, then **Keep** it into its folder or **Drop** it (`Drop for good`).
 
 The Assistant's own memory write, retire and rule request never ask with
-a card at any level; what they may do at a level is the list above.
+a card at any level; what they may do is the list above for the
+conversation's level, or for `outside` in a conversation that read text
+through [assistant access](assistant.md#what-it-reads).
 
 **Undo** on a chip works for 24 hours and only while the entry has not
 changed since.

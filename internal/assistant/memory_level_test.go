@@ -19,33 +19,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// countedContexts records each Lower of the contexts it keeps. Once
-// lowerOnReread names a level, every read after the next one finds the
-// context lowered to it, as a read on the same socket would.
+// countedContexts records each Lower of the contexts it keeps.
 type countedContexts struct {
 	contextlevel.Store
 	mu      sync.Mutex
 	lowered []contextlevel.Seen
-	reread  contextlevel.Level
-	reads   int
-}
-
-func (c *countedContexts) lowerOnReread(l contextlevel.Level) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.reread, c.reads = l, 0
-}
-
-func (c *countedContexts) Current(ctx context.Context, r contextlevel.Ref) (contextlevel.State, error) {
-	c.mu.Lock()
-	c.reads++
-	reread, reads := c.reread, c.reads
-	c.mu.Unlock()
-	st, err := c.Store.Current(ctx, r)
-	if err == nil && reread != 0 && reads > 1 {
-		st = contextlevel.Combine(st, contextlevel.Seen{Level: reread})
-	}
-	return st, err
 }
 
 func (c *countedContexts) Lower(ctx context.Context, r contextlevel.Ref, s contextlevel.Seen) (contextlevel.State, error) {
@@ -96,7 +74,7 @@ func serveLevels(t *testing.T, f *memFixture, mc *memberCtx, start *contextlevel
 	mc.c.Caller, mc.c.level = present, level
 	if start != nil {
 		ls.contexts = &countedContexts{Store: f.db}
-		f.svc.cfg.Contexts, f.svc.cfg.Levels = ls.contexts, &contextlevel.Resolver{}
+		f.svc.cfg.Contexts, f.svc.cfg.Levels, f.svc.cfg.Sandbox = ls.contexts, &contextlevel.Resolver{}, true
 		if err := ls.contexts.Open(t.Context(), ls.ref, *start); err != nil {
 			t.Fatal(err)
 		}
@@ -160,41 +138,113 @@ func TestMemoryWriteTakesTheConversationsLevel(t *testing.T) {
 	}
 }
 
-// A server conversation retires an entry it read; once it reads a
-// teammate's words, its retire is refused.
-func TestMemoryRetireFollowsTheConversationsLevel(t *testing.T) {
-	f := newStoreMemFixture(t)
-	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
-	keptAndRead(t, f, f.a, "a")
-	keptAndRead(t, f, f.a, "b")
-	var res protocol.AssistantMyMemoryWriteResult
-	if err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, &res); err != nil {
-		t.Fatalf("retire from a server conversation: %v", err)
-	}
-	if res.State != string(memstore.StateRetired) {
-		t.Fatalf("retire from a server conversation = %+v", res)
-	}
-	if _, err := ls.contexts.Lower(t.Context(), ls.ref, contextlevel.Seen{Level: contextlevel.Team, Method: "test"}); err != nil {
-		t.Fatal(err)
-	}
-	err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/b.md", Reason: "wrong"}, nil)
-	if err == nil || !strings.HasPrefix(err.Error(), refuseLowRetire("lessons/b.md").Message) {
-		t.Fatalf("retire from a team conversation = %v; want %q", err, refuseLowRetire("lessons/b.md").Message)
+// A server conversation that reads or searches a kept entry through the
+// socket is lowered to the entry's level and no further: after finding and
+// reading an entry you wrote it retires it, staying at that level, and
+// after finding one a teammate's words wrote, its retire is refused.
+func TestMemoryRetireAfterAReadFollowsTheEntrysLevel(t *testing.T) {
+	for _, look := range []struct {
+		name string
+		do   func(*testing.T, levelSocket)
+	}{
+		{"read", func(t *testing.T, ls levelSocket) { ls.read(t) }},
+		{"search", func(t *testing.T, ls levelSocket) { ls.search(t, "squash") }},
+	} {
+		for _, tc := range []struct {
+			trust memstore.Level
+			state memstore.State
+			level contextlevel.Level
+			ok    bool
+		}{
+			{memstore.LevelPerson, memstore.StateActive, contextlevel.Server, true},
+			{memstore.LevelTeam, memstore.StateActive, contextlevel.Team, false},
+			{memstore.LevelTeam, memstore.StateQuarantined, contextlevel.Team, false},
+		} {
+			if look.name == "search" && tc.state == memstore.StateQuarantined {
+				continue
+			}
+			f := newStoreMemFixture(t)
+			ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+			kept(t, f, f.a, tc.trust, tc.state, "")
+			look.do(t, ls)
+			if got := ls.level(t, f); got != tc.level {
+				t.Fatalf("after a %s of a %s entry the conversation is at %s; want %s", look.name, tc.trust, got, tc.level)
+			}
+			ls.read(t)
+			err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
+			switch want := refuseLowRetire("lessons/a.md", protocol.ContextLevelTeam).Message; {
+			case tc.ok && err != nil:
+				t.Errorf("retire after a %s of a %s entry: %v", look.name, tc.trust, err)
+			case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), want)):
+				t.Errorf("retire after a %s of a %s entry = %v; want %q", look.name, tc.trust, err, want)
+			}
+			if got := ls.level(t, f); tc.ok && got != tc.level {
+				t.Errorf("after a retire of a %s entry the conversation is at %s; want %s", tc.trust, got, tc.level)
+			}
+		}
 	}
 }
 
-// keptAndRead adds an active lesson at slug that mc's conversation has
-// read.
-func keptAndRead(t *testing.T, f *memFixture, mc *memberCtx, slug string) {
+// A write's reply leaves a server conversation at server, so a second
+// write in it lands active too.
+func TestMemoryWritesFromAServerConversationStayActive(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+	for _, path := range []string{"lessons/a.md", "lessons/b.md"} {
+		res := ls.write(t, path, "prefer rebasing")
+		if got := ls.level(t, f); got != contextlevel.Server {
+			t.Fatalf("after writing %s the conversation is at %s; want server", path, got)
+		}
+		if e := entry(t, f, f.a, res.ID); e.State != memstore.StateActive {
+			t.Errorf("%s: state %s; want active", path, e.State)
+		}
+	}
+}
+
+func (ls levelSocket) level(t *testing.T, f *memFixture) contextlevel.Level {
 	t.Helper()
-	e, err := f.db.PutMemoryEntry(t.Context(), mc.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: slug, Body: "squash before merging",
-		WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson})
+	st, err := f.db.Current(t.Context(), ls.ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mc.m.mem.mu.Lock()
-	mc.m.mem.in(mc.m.conversation()).read[e.ID] = e.Version
-	mc.m.mem.mu.Unlock()
+	return st.Level
+}
+
+func (ls levelSocket) search(t *testing.T, query string) {
+	t.Helper()
+	var res protocol.AssistantMyMemorySearchResult
+	if err := ls.call(t, protocol.MethodAssistantMyMemorySearch, protocol.AssistantMyMemorySearchParams{Query: query}, &res); err != nil {
+		t.Fatalf("search %q: %v", query, err)
+	}
+	if len(res.Results) == 0 {
+		t.Fatalf("search %q found nothing", query)
+	}
+}
+
+// kept adds a lesson at lessons/a.md with trust, state and scope. An
+// active entry at team or outside is one the person kept from quarantine.
+func kept(t *testing.T, f *memFixture, mc *memberCtx, trust memstore.Level, state memstore.State, scope domain.WorkspaceID) {
+	t.Helper()
+	keep := state == memstore.StateActive && memstore.StateOnWrite(trust) == memstore.StateQuarantined
+	if keep {
+		state = memstore.StateQuarantined
+	}
+	e, err := f.db.PutMemoryEntry(t.Context(), mc.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
+		WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: trust, State: state, WorkspaceID: scope})
+	if err == nil && keep {
+		_, err = f.db.KeepQuarantined(t.Context(), mc.m.id, e.ID, e.Version, "")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// read reads lessons/a.md.
+func (ls levelSocket) read(t *testing.T) {
+	t.Helper()
+	if err := ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/a.md"}, nil); err != nil {
+		t.Fatalf("read lessons/a.md: %v", err)
+	}
 }
 
 // A socket that keeps no context counts as outside: its write is kept
@@ -212,8 +262,7 @@ func TestMemoryWriteOnASocketWithoutLevelsIsOutside(t *testing.T) {
 	}
 }
 
-// Reading an entry lowers the conversation once, to the entry's level or
-// below.
+// Reading an entry lowers the conversation once, to the entry's level.
 func TestMemoryReadLowersTheConversationOnce(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Team, Method: "start"})
@@ -235,8 +284,8 @@ func TestMemoryReadLowersTheConversationOnce(t *testing.T) {
 	ls.contexts.mu.Lock()
 	lowered := ls.contexts.lowered
 	ls.contexts.mu.Unlock()
-	if len(lowered) != 1 || lowered[0].Level > contextlevel.Team || lowered[0].Method != protocol.MethodAssistantMyMemoryRead {
-		t.Fatalf("the read lowered the conversation by %+v; want once, to team or below", lowered)
+	if len(lowered) != 1 || lowered[0].Level != contextlevel.Team || lowered[0].Method != protocol.MethodAssistantMyMemoryRead {
+		t.Fatalf("the read lowered the conversation by %+v; want once, to team", lowered)
 	}
 	drops, err := f.db.Drops(t.Context(), ls.ref)
 	if err != nil {
@@ -280,192 +329,61 @@ func entry(t *testing.T, f *memFixture, mc *memberCtx, id string) memstore.Entry
 	return e
 }
 
-// An own conversation that read one session tree scopes its write to that
-// tree's workspace while the member reaches it. A tree in a workspace the
-// member no longer reaches, or whose session is gone, gives no scope: the
-// write counts as outside and is kept apart.
-func TestMemoryWriteFromAnOwnConversationTakesItsWorkspace(t *testing.T) {
+// A conversation at own writes as one at team: a new entry is kept apart
+// with outside trust and no scope, an edit of a kept entry is refused and
+// so is a retire, whether it read one session tree or several and whether
+// or not the entry is scoped to that tree's workspace.
+func TestMemoryFromAnOwnConversationIsKeptApart(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		after func(t *testing.T, f *memFixture, ws *domain.Workspace, run *domain.Run)
-		state memstore.State
-		trust protocol.ContextLevel
+		trees func(*testing.T, *memFixture, *domain.Workspace, *domain.Run) []domain.RunID
 		scope bool
 	}{
-		{"reached", func(*testing.T, *memFixture, *domain.Workspace, *domain.Run) {}, memstore.StateActive, protocol.ContextLevelOwn, true},
-		{"grant revoked", func(t *testing.T, f *memFixture, ws *domain.Workspace, _ *domain.Run) {
-			if err := f.db.RevokeWorkspaceGrant(t.Context(), ws.ID, f.a.m.id, ""); err != nil {
+		{"one tree, entry in its workspace", func(_ *testing.T, _ *memFixture, _ *domain.Workspace, run *domain.Run) []domain.RunID {
+			return []domain.RunID{run.ID}
+		}, true},
+		{"one tree, entry for every workspace", func(_ *testing.T, _ *memFixture, _ *domain.Workspace, run *domain.Run) []domain.RunID {
+			return []domain.RunID{run.ID}
+		}, false},
+		{"two trees", func(t *testing.T, f *memFixture, ws *domain.Workspace, run *domain.Run) []domain.RunID {
+			more := &domain.Run{WorkspaceID: ws.ID, MemberID: f.a.m.id, Task: "t2", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunCompleted}
+			if err := f.db.CreateRun(t.Context(), more); err != nil {
 				t.Fatal(err)
 			}
-		}, memstore.StateQuarantined, protocol.ContextLevelOutside, false},
-		{"session deleted", func(t *testing.T, f *memFixture, _ *domain.Workspace, run *domain.Run) {
-			if err := f.db.DeleteRun(t.Context(), run.ID); err != nil {
-				t.Fatal(err)
-			}
-		}, memstore.StateQuarantined, protocol.ContextLevelOutside, false},
+			return []domain.RunID{run.ID, more.ID}
+		}, true},
 	} {
-		f := newStoreMemFixture(t)
-		ws, run := ownRun(t, f, f.a)
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
-		tc.after(t, f, ws, run)
-		e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "x").ID)
-		want := domain.WorkspaceID("")
-		if tc.scope {
-			want = ws.ID
-		}
-		if e.State != tc.state || e.Trust != tc.trust || e.WorkspaceID != want {
-			t.Errorf("%s: write from an own conversation: state %s trust %s scope %q; want %s %s %q", tc.name, e.State, e.Trust, e.WorkspaceID, tc.state, tc.trust, want)
-		}
-	}
-}
-
-// An own conversation whose reading is anything but one session tree
-// writes as outside: a second tree in the same workspace, own text of no
-// named tree, and more trees than a context names.
-func TestMemoryWriteFromAnOwnConversationOfSeveralTreesIsKeptApart(t *testing.T) {
-	for _, name := range []string{"own text of no tree between two sessions", "more trees than a context names"} {
-		f := newStoreMemFixture(t)
-		ws, first := ownRun(t, f, f.a)
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{first.ID}, Method: "start"})
-		var later []contextlevel.Seen
-		if name == "own text of no tree between two sessions" {
-			later = append(later, contextlevel.Seen{Level: contextlevel.Own, Method: "test"}, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{moreRun(t, f, ws).ID}, Method: "test"})
-		} else {
-			for range contextlevel.MaxTrees {
-				later = append(later, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{moreRun(t, f, ws).ID}, Method: "test"})
+		for _, retire := range []bool{false, true} {
+			f := newStoreMemFixture(t)
+			ws, run := ownRun(t, f, f.a)
+			scope := domain.WorkspaceID("")
+			if tc.scope {
+				scope = ws.ID
+			}
+			kept(t, f, f.a, memstore.LevelPerson, memstore.StateActive, scope)
+			ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: tc.trees(t, f, ws, run), Method: "start"})
+			if got := ls.level(t, f); got != contextlevel.Own {
+				t.Fatalf("%s: the conversation is at %s; want own", tc.name, got)
+			}
+			if e := entry(t, f, f.a, ls.write(t, "lessons/b.md", "x").ID); e.State != memstore.StateQuarantined ||
+				e.Trust != protocol.ContextLevelOutside || e.WorkspaceID != "" {
+				t.Errorf("%s: new write: state %s trust %s scope %q; want quarantined outside, no scope", tc.name, e.State, e.Trust, e.WorkspaceID)
+			}
+			ls.read(t)
+			// A refused call lowers the conversation, so each conversation
+			// makes one of them.
+			if retire {
+				err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
+				if want := refuseLowRetire("lessons/a.md", protocol.ContextLevelOwn).Message; err == nil || !strings.HasPrefix(err.Error(), want) {
+					t.Errorf("%s: retire of a kept entry = %v; want %q", tc.name, err, want)
+				}
+				continue
+			}
+			err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase first"}, nil)
+			if want := refuseLowChange("lessons/a.md", protocol.ContextLevelOwn).Message; err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("%s: edit of a kept entry = %v; want %q", tc.name, err, want)
 			}
 		}
-		for _, seen := range later {
-			if _, err := ls.contexts.Lower(t.Context(), ls.ref, seen); err != nil {
-				t.Fatal(err)
-			}
-		}
-		e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "x").ID)
-		if e.State != memstore.StateQuarantined || e.Trust != protocol.ContextLevelOutside || e.WorkspaceID != "" {
-			t.Errorf("%s: state %s trust %s scope %q; want quarantined, outside, every workspace", name, e.State, e.Trust, e.WorkspaceID)
-		}
-	}
-}
-
-// moreRun adds another finished session of the member in ws.
-func moreRun(t *testing.T, f *memFixture, ws *domain.Workspace) *domain.Run {
-	t.Helper()
-	run := &domain.Run{WorkspaceID: ws.ID, MemberID: f.a.m.id, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunCompleted}
-	if err := f.db.CreateRun(t.Context(), run); err != nil {
-		t.Fatal(err)
-	}
-	return run
-}
-
-// An own conversation edits a kept entry only when the entry is scoped to
-// the conversation's one workspace; an entry for every workspace or for
-// another one is changed only as from outside, so the edit is refused.
-func TestMemoryEditFromAnOwnConversationNeedsTheEntrysWorkspace(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		scope func(a, b domain.WorkspaceID) domain.WorkspaceID
-		ok    bool
-	}{
-		{"same workspace", func(a, _ domain.WorkspaceID) domain.WorkspaceID { return a }, true},
-		{"every workspace", func(_, _ domain.WorkspaceID) domain.WorkspaceID { return "" }, false},
-		{"another workspace", func(_, b domain.WorkspaceID) domain.WorkspaceID { return b }, false},
-	} {
-		f := newStoreMemFixture(t)
-		a, run := ownRun(t, f, f.a)
-		b := &domain.Workspace{Name: "docs"}
-		if err := f.db.CreateWorkspace(t.Context(), b); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.db.GrantWorkspace(t.Context(), b.ID, f.a.m.id, ""); err != nil {
-			t.Fatal(err)
-		}
-		e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
-			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, WorkspaceID: tc.scope(a.ID, b.ID)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.a.m.mem.mu.Lock()
-		f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
-		f.a.m.mem.mu.Unlock()
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
-		err = ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase"}, nil)
-		switch {
-		case tc.ok && err != nil:
-			t.Errorf("%s: edit from an own conversation: %v", tc.name, err)
-		case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), refuseLowChange("lessons/a.md").Message)):
-			t.Errorf("%s: edit from an own conversation = %v; want %q", tc.name, err, refuseLowChange("lessons/a.md").Message)
-		}
-	}
-}
-
-// An own conversation retires a kept entry only when its whole reading is
-// one session tree in a workspace the member reaches and the entry is
-// scoped to that workspace; any other retire is refused as from outside.
-func TestMemoryRetireFromAnOwnConversationNeedsOneTreeAndTheEntrysWorkspace(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		// scope picks the entry's scope from the tree's workspace a and another b.
-		scope func(a, b domain.WorkspaceID) domain.WorkspaceID
-		after func(t *testing.T, f *memFixture, ls levelSocket, a *domain.Workspace, run *domain.Run)
-		ok    bool
-	}{
-		{"one tree, entry in its workspace", sameWorkspace, nothingAfter, true},
-		{"two trees", sameWorkspace, func(t *testing.T, f *memFixture, ls levelSocket, a *domain.Workspace, _ *domain.Run) {
-			lowerBy(t, ls, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{moreRun(t, f, a).ID}, Method: "test"})
-		}, false},
-		{"own text of no tree", sameWorkspace, func(t *testing.T, _ *memFixture, ls levelSocket, _ *domain.Workspace, _ *domain.Run) {
-			lowerBy(t, ls, contextlevel.Seen{Level: contextlevel.Own, Method: "test"})
-		}, false},
-		{"entry in another workspace", func(_, b domain.WorkspaceID) domain.WorkspaceID { return b }, nothingAfter, false},
-		{"entry for every workspace", func(_, _ domain.WorkspaceID) domain.WorkspaceID { return "" }, nothingAfter, false},
-		{"grant revoked", sameWorkspace, func(t *testing.T, f *memFixture, _ levelSocket, a *domain.Workspace, _ *domain.Run) {
-			if err := f.db.RevokeWorkspaceGrant(t.Context(), a.ID, f.a.m.id, ""); err != nil {
-				t.Fatal(err)
-			}
-		}, false},
-		{"session deleted", sameWorkspace, func(t *testing.T, f *memFixture, _ levelSocket, _ *domain.Workspace, run *domain.Run) {
-			if err := f.db.DeleteRun(t.Context(), run.ID); err != nil {
-				t.Fatal(err)
-			}
-		}, false},
-	} {
-		f := newStoreMemFixture(t)
-		a, run := ownRun(t, f, f.a)
-		b := &domain.Workspace{Name: "docs"}
-		if err := f.db.CreateWorkspace(t.Context(), b); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.db.GrantWorkspace(t.Context(), b.ID, f.a.m.id, ""); err != nil {
-			t.Fatal(err)
-		}
-		e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
-			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, WorkspaceID: tc.scope(a.ID, b.ID)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.a.m.mem.mu.Lock()
-		f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
-		f.a.m.mem.mu.Unlock()
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
-		tc.after(t, f, ls, a, run)
-		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "outdated"}, nil)
-		switch want := refuseLowRetire("lessons/a.md").Message; {
-		case tc.ok && err != nil:
-			t.Errorf("%s: retire from an own conversation: %v", tc.name, err)
-		case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), want)):
-			t.Errorf("%s: retire from an own conversation = %v; want %q", tc.name, err, want)
-		}
-	}
-}
-
-func sameWorkspace(a, _ domain.WorkspaceID) domain.WorkspaceID { return a }
-
-func nothingAfter(*testing.T, *memFixture, levelSocket, *domain.Workspace, *domain.Run) {}
-
-func lowerBy(t *testing.T, ls levelSocket, seen contextlevel.Seen) {
-	t.Helper()
-	if _, err := ls.contexts.Lower(t.Context(), ls.ref, seen); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -500,19 +418,6 @@ func TestMemoryEditKeepsTheEntrysScope(t *testing.T) {
 	}
 }
 
-// A write takes its trust and its scope from one read of the context, so a
-// lowering between them never leaves own trust without the scope.
-func TestMemoryWriteTakesTrustAndScopeFromOneRead(t *testing.T) {
-	f := newStoreMemFixture(t)
-	ws, run := ownRun(t, f, f.a)
-	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
-	ls.contexts.lowerOnReread(contextlevel.Team)
-	e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "x").ID)
-	if e.Trust != protocol.ContextLevelOwn || e.WorkspaceID != ws.ID {
-		t.Fatalf("write: trust %s scope %q; want own in %s", e.Trust, e.WorkspaceID, ws.ID)
-	}
-}
-
 func mustSocketLevel(t *testing.T, c *memoryCaller) *socketLevel {
 	t.Helper()
 	l, ok := c.level.(*socketLevel)
@@ -526,7 +431,7 @@ func mustSocketLevel(t *testing.T, c *memoryCaller) *socketLevel {
 // the level the socket keeps, and a wake socket's context is a wake turn.
 func TestToolSocketCallersReadItsLevel(t *testing.T) {
 	f := newStoreMemFixture(t)
-	f.svc.cfg.Contexts, f.svc.cfg.Levels = f.db, &contextlevel.Resolver{}
+	f.svc.cfg.Contexts, f.svc.cfg.Levels, f.svc.cfg.Sandbox = f.db, &contextlevel.Resolver{}, true
 	ref := contextlevel.Ref{Member: f.a.m.id, Kind: contextlevel.KindConversation, Generation: 1}
 	if err := f.db.Open(t.Context(), ref, contextlevel.Seen{Level: contextlevel.Server, Method: "start"}); err != nil {
 		t.Fatal(err)
@@ -554,7 +459,7 @@ func TestToolSocketCallersReadItsLevel(t *testing.T) {
 // refused from a team one.
 func TestRememberFollowsTheConversationsLevel(t *testing.T) {
 	f := newPrefFixtureWith(t, func(db *store.DB, cfg *Config) {
-		cfg.Memory, cfg.Contexts, cfg.Levels = true, db, &contextlevel.Resolver{}
+		cfg.Memory, cfg.Contexts, cfg.Levels, cfg.Sandbox = true, db, &contextlevel.Resolver{}, true
 	})
 	if err := f.db.Open(t.Context(), f.ref, contextlevel.Seen{Level: contextlevel.Server, Method: "start"}); err != nil {
 		t.Fatal(err)
@@ -572,62 +477,143 @@ func TestRememberFollowsTheConversationsLevel(t *testing.T) {
 	}
 }
 
-// With the sandbox option on, the Assistant's own memory write, retire and
-// rule request from a team or outside conversation raise no card: the
-// write lands quarantined, the retire of a kept entry is refused and the
-// rule request waits for Save rule.
-func TestOwnWritesFromALowConversationRaiseNoCard(t *testing.T) {
-	ownWritesRaiseNoCard(t)
-}
-
-// So do they in a conversation marked as one that read outside text.
-func TestOwnWritesFromAMarkedConversationRaiseNoCard(t *testing.T) {
-	ownWritesRaiseNoCard(t, func(srv *tools.Server) { srv.Marked = func(context.Context) bool { return true } })
-}
-
-func ownWritesRaiseNoCard(t *testing.T, mods ...func(*tools.Server)) {
-	t.Helper()
-	for _, level := range []contextlevel.Level{contextlevel.Team, contextlevel.Outside} {
-		f := newStoreMemFixture(t)
-		f.svc.cfg.Sandbox = true
-		ctx := t.Context()
-		ws := &domain.Workspace{Name: "shop"}
-		if err := f.db.CreateWorkspace(ctx, ws); err != nil {
+// Without assistant-sandbox, and in a conversation marked as one that
+// read outside text, remember is refused whatever level the conversation
+// stored.
+func TestRememberWithoutTheLevelGateOrMarkedIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		sandbox bool
+		marked  bool
+	}{{"without the sandbox", false, false}, {"marked", true, true}} {
+		f := newPrefFixtureWith(t, func(db *store.DB, cfg *Config) {
+			cfg.Memory, cfg.Contexts, cfg.Levels, cfg.Sandbox = true, db, &contextlevel.Resolver{}, tc.sandbox
+		})
+		f.marked.Store(tc.marked)
+		if err := f.db.Open(t.Context(), f.ref, contextlevel.Seen{Level: contextlevel.Server, Method: "start"}); err != nil {
 			t.Fatal(err)
 		}
+		f.say(1, "Prefer table output.")
+		if _, err := f.remember(protocol.AssistantRememberParams{Text: "prefer table output"}); errCode(err) != protocol.CodeDenied {
+			t.Errorf("remember %s from a server conversation = %v; want denied", tc.name, err)
+		}
+	}
+}
+
+// The Assistant's own write, retire and rule request raise no card from a
+// team or outside conversation: the write is kept apart, the retire is
+// refused and the rule request waits for Save rule.
+func TestOwnWritesFromALowConversationRaiseNoCard(t *testing.T) {
+	ownWritesCountAsOutside(t, false, []contextlevel.Level{contextlevel.Team, contextlevel.Outside})
+}
+
+// In a conversation marked as one that read outside text they count as
+// outside at every level, and still raise no card.
+func TestOwnWritesFromAMarkedConversationCountAsOutside(t *testing.T) {
+	ownWritesCountAsOutside(t, true, []contextlevel.Level{contextlevel.Server, contextlevel.Own, contextlevel.Team, contextlevel.Outside},
+		func(srv *tools.Server) { srv.Marked = func(context.Context) bool { return true } })
+}
+
+// A socket that does not gate on the level counts every conversation as
+// outside, whatever level it stored.
+func TestOwnWritesWithoutTheLevelGateCountAsOutside(t *testing.T) {
+	ownWritesCountAsOutside(t, true, []contextlevel.Level{contextlevel.Server, contextlevel.Own},
+		func(srv *tools.Server) { srv.LevelGate = false })
+}
+
+// ownWritesCountAsOutside calls the three own writes from a conversation
+// at each of levels; outside is whether they count it as outside rather
+// than at its own level.
+func ownWritesCountAsOutside(t *testing.T, outside bool, levels []contextlevel.Level, mods ...func(*tools.Server)) {
+	t.Helper()
+	for _, level := range levels {
+		f := newStoreMemFixture(t)
+		ctx := t.Context()
+		ws, run := ownRun(t, f, f.a)
 		if _, err := f.db.PutMemoryEntry(ctx, f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "kept", Body: "squash before merging",
-			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
+			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, WorkspaceID: ws.ID}); err != nil {
 			t.Fatal(err)
 		}
 		const words = "ask me about database migrations first"
 		f.a.mu.Lock()
 		f.a.msg.Text = words
 		f.a.mu.Unlock()
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: level, Method: "start"}, mods...)
-		if !mustSocketLevel(t, f.a.c).srv.LevelGate {
-			t.Fatal("the socket's level gate is off with the sandbox option on")
+		start := contextlevel.Seen{Level: level, Method: "start"}
+		if level == contextlevel.Own {
+			start.Trees = []domain.RunID{run.ID}
 		}
+		ls := serveLevels(t, f, f.a, &start, mods...)
 
 		var res protocol.AssistantMyMemoryWriteResult
 		err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "prefer rebasing"}, &res)
-		if err != nil || res.State != string(memstore.StateQuarantined) {
-			t.Errorf("write from a %s conversation = %+v, %v; want quarantined", level, res, err)
+		if err != nil {
+			t.Fatalf("write from a %s conversation: %v", level, err)
 		}
-		if err = ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/kept.md"}, nil); err != nil {
-			t.Fatalf("read of the kept entry from a %s conversation: %v", level, err)
+		trust := protocol.ContextLevel(level.String())
+		if outside {
+			trust = protocol.ContextLevelOutside
 		}
-		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/kept.md", Reason: "outdated"}, nil)
-		if want := refuseLowRetire("lessons/kept.md").Message; err == nil || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("retire of a kept entry from a %s conversation = %v; want %q", level, err, want)
+		if e := entry(t, f, f.a, res.ID); e.State != memstore.StateQuarantined || e.Trust != trust || e.WorkspaceID != "" {
+			t.Errorf("write from a %s conversation: state %s trust %s scope %q; want quarantined %s", level, e.State, e.Trust, e.WorkspaceID, trust)
 		}
 		var got protocol.PresentResult
 		err = ls.call(t, protocol.MethodAssistantPresent, map[string]any{"v": 1, "kind": "rule", "key": "k1", "subject": map[string]string{"workspace": string(ws.ID)},
 			"body": map[string]any{"words": words, "scope": map[string]string{"workspace": string(ws.ID)}, "predicate": map[string]any{"path_glob": []string{"**/migrations/**"}}}}, &got)
 		if err != nil || got.State != protocol.PresentParked {
-			t.Errorf("rule request from a %s conversation = %+v, %v; want parked", level, got, err)
+			t.Fatalf("rule request from a %s conversation = %+v, %v; want parked", level, got, err)
+		}
+		if row, rowErr := f.db.PresentRequest(ctx, f.a.m.id, got.RequestID); rowErr != nil || row.ContextLevel != string(trust) {
+			t.Errorf("rule request from a %s conversation stored level %q, %v; want %s", level, row.ContextLevel, rowErr, trust)
+		}
+		if err = ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/kept.md"}, nil); err != nil {
+			t.Fatalf("read of the kept entry from a %s conversation: %v", level, err)
+		}
+		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/kept.md", Reason: "outdated"}, nil)
+		if want := refuseLowRetire("lessons/kept.md", trust).Message; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("retire of a kept entry from a %s conversation = %v; want %q", level, err, want)
 		}
 		if asked := ls.asked.list(); len(asked) != 0 {
 			t.Errorf("a %s conversation's own writes raised cards for %v", level, asked)
+		}
+	}
+}
+
+// A member's edit of an entry's body makes it theirs: it drops a reason
+// the Assistant wrote and keeps one the member wrote.
+func TestAMembersEditKeepsOnlyTheirReason(t *testing.T) {
+	for _, by := range []string{memstore.ByAssistant, memstore.ByPerson} {
+		f := newStoreMemFixture(t)
+		ctx := t.Context()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Team, Method: "start"})
+		var res protocol.AssistantMyMemoryWriteResult
+		if err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson",
+			Body: "prefer rebasing", Reason: "a teammate said so"}, &res); err != nil {
+			t.Fatal(err)
+		}
+		e, err := f.db.KeepQuarantined(ctx, f.a.m.id, res.ID, res.Version, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reason := "the team agreed"
+		if by == memstore.ByPerson {
+			if _, e, err = f.db.EditMemoryEntry(ctx, f.a.m.id, e.ID, e.Version, memstore.Edit{Reason: &reason, ReasonBy: memstore.ByPerson}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body := "squash before merging"
+		if _, _, err = f.db.EditMemoryEntry(ctx, f.a.m.id, e.ID, e.Version, memstore.Edit{Body: &body}); err != nil {
+			t.Fatal(err)
+		}
+		var got protocol.AssistantMyMemoryReadResult
+		if err = ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/a.md"}, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if by == memstore.ByPerson {
+			want = reason
+		}
+		if got.Entry.Reason != want || got.Entry.Trust != protocol.ContextLevelPerson {
+			t.Errorf("after the member's edit of an entry with a reason by %s: reason %q trust %s; want %q person", by, got.Entry.Reason, got.Entry.Trust, want)
 		}
 	}
 }

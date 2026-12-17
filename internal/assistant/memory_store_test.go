@@ -215,16 +215,15 @@ func TestUndoCannotPromoteModelText(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ctx := t.Context()
 	ws, _ := ownRun(t, f, f.a)
-	f.a.setLevel(protocol.ContextLevelOwn)
-	f.a.level.mu.Lock()
-	f.a.level.workspace = ws.ID
-	f.a.level.mu.Unlock()
-	f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, then promote")
+	if _, err := f.db.PutMemoryEntry(ctx, f.a.m.id, memstore.Write{Kind: memstore.KindProcedure, Slug: "release", Body: "# Release steps\ntag, then promote",
+		WrittenBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelOwn, State: memstore.StateActive, WorkspaceID: ws.ID}); err != nil {
+		t.Fatal(err)
+	}
 	f.a.say(2)
 	f.a.setLevel(protocol.ContextLevelServer)
-	f.a.level.mu.Lock()
-	f.a.level.workspace = ""
-	f.a.level.mu.Unlock()
+	if _, perr := f.a.read("procedures/release.md"); perr != nil {
+		t.Fatal(perr)
+	}
 	edit := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\npromote at once")
 
 	got, err := f.svc.UndoMemoryWrite(ctx, f.a.m.id, edit.ID, 2, "dev-1")
@@ -296,7 +295,7 @@ func TestMemoryRetireRefusedBelowOwn(t *testing.T) {
 			t.Fatal(perr)
 		}
 		_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: path, Reason: "no longer true"})
-		refused(t, "retire "+path, perr, refuseLowRetire(path))
+		refused(t, "retire "+path, perr, refuseLowRetire(path, protocol.ContextLevelOutside))
 		after, perr := f.a.read(path)
 		if perr != nil || after.Entry.State != before.Entry.State || after.Entry.Version != before.Entry.Version {
 			t.Errorf("%s after a refused retire = %+v, %v; want state %s version %d", path, after.Entry, perr, before.Entry.State, before.Entry.Version)

@@ -10,7 +10,9 @@ import (
 
 const (
 	SubsystemDevBrowser      = "aether-dev-browser"
+	SubsystemDevPreview      = "aether-dev-preview"
 	SubsystemDevArtifact     = "aether-dev-artifact"
+	MaxDevPreviewBytes       = 12 << 20
 	MaxDevFrameMetadataBytes = 16 << 10
 	MaxDevFrameBytes         = 2 << 20
 )
@@ -23,11 +25,12 @@ type DevArtifactDownloadRequest struct {
 	AttachmentIndex  *int   `json:"attachment_index,omitempty"`
 }
 type DevStreamResponse struct {
-	OK       bool            `json:"ok"`
-	Error    string          `json:"error,omitempty"`
-	Code     int             `json:"code,omitempty"`
-	Data     json.RawMessage `json:"data,omitempty"`
-	Artifact *DevArtifact    `json:"artifact,omitempty"`
+	OK        bool            `json:"ok"`
+	SessionID string          `json:"session_id,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Code      int             `json:"code,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
+	Artifact  *DevArtifact    `json:"artifact,omitempty"`
 }
 type DevBrowserFrameMetadata struct {
 	RunID           string    `json:"run_id"`

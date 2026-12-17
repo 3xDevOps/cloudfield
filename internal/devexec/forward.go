@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
@@ -19,6 +20,11 @@ const (
 	Forward = "forward"
 	SFTP    = "sftp"
 )
+
+// SessionTCPIP is the relay channel for run:<id>. Unlike direct-tcpip from
+// an SSH login, it also reaches services bound to the sandbox's own IPs.
+// Neither channel accepts a caller-supplied non-loopback destination.
+const SessionTCPIP = "session-tcpip@cloudfield"
 
 const forwardDialTimeout = 10 * time.Second
 
@@ -54,9 +60,9 @@ func LoopbackAddrs(host string) ([]string, error) {
 	return nil, fmt.Errorf("port forwarding reaches only the session's own loopback: forward to localhost, not %q", host)
 }
 
-// ServeForward serves the SSH channel protocol on conn and relays each
-// direct-tcpip channel to this network namespace's loopback. The caller owns
-// both ends of conn, so the connection carries no authentication of its own.
+// ServeForward serves the SSH channel protocol on conn and relays forwards
+// within this network namespace. The caller owns both ends of conn, so the
+// connection carries no authentication of its own.
 func ServeForward(conn net.Conn) error {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -80,7 +86,8 @@ func ServeForward(conn net.Conn) error {
 }
 
 func forwardChannel(nc ssh.NewChannel) {
-	if nc.ChannelType() != "direct-tcpip" {
+	session := nc.ChannelType() == SessionTCPIP
+	if !session && nc.ChannelType() != "direct-tcpip" {
 		_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		return
 	}
@@ -94,16 +101,36 @@ func forwardChannel(nc ssh.NewChannel) {
 		_ = nc.Reject(ssh.Prohibited, "invalid port forwarding payload")
 		return
 	}
+	if session && payload.DestHost != "localhost" {
+		_ = nc.Reject(ssh.Prohibited, "session forwards have no selectable host")
+		return
+	}
 	addrs, err := LoopbackAddrs(payload.DestHost)
 	if err != nil {
 		_ = nc.Reject(ssh.Prohibited, err.Error())
 		return
 	}
+	port := strconv.Itoa(int(payload.DestPort))
 	var conn net.Conn
+	dialer := net.Dialer{Deadline: time.Now().Add(forwardDialTimeout)}
 	for _, addr := range addrs {
-		conn, err = net.DialTimeout("tcp", net.JoinHostPort(addr, strconv.Itoa(int(payload.DestPort))), forwardDialTimeout)
+		conn, err = dialer.Dial("tcp", net.JoinHostPort(addr, port))
 		if err == nil {
 			break
+		}
+	}
+	if err != nil && session {
+		// Only consult local interfaces when neither localhost listener
+		// answered. Never resolve a supplied hostname or use an address
+		// from the server's namespace (which may be outside the VM).
+		for _, ip := range sessionInterfaces() {
+			// Bind the source too, so an address that ceased to belong to
+			// this sandbox between enumeration and dial fails the bind.
+			dialer.LocalAddr = &net.TCPAddr{IP: ip.AsSlice()}
+			conn, err = dialer.Dial("tcp", net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				break
+			}
 		}
 	}
 	if err != nil {
@@ -137,4 +164,23 @@ func forwardChannel(nc ssh.NewChannel) {
 	<-done
 	_ = tcp.Close()
 	_ = ch.Close()
+}
+
+// sessionInterfaces returns the sandbox's own unicast interface addresses
+// in the same order as dev.port.list, not routing peers or link-local ones.
+func sessionInterfaces() []netip.Addr {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var ips []netip.Addr
+	for _, addr := range addrs {
+		if network, ok := addr.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(network.IP); ok && ip.IsGlobalUnicast() {
+				ips = append(ips, ip.Unmap())
+			}
+		}
+	}
+	slices.SortFunc(ips, netip.Addr.Compare)
+	return ips
 }
