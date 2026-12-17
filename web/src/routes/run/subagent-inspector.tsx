@@ -165,6 +165,7 @@ export function SubagentInspector({ run, agentID, agent: terminal, nav, onClose 
   }
 
   return (
+    <RunFileLinks run={run}>
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
       <div className="flex shrink-0 items-center gap-1 border-b border-seam bg-chrome px-2 py-1">
         <nav aria-label="Subagent path" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-ui-sm text-muted">
@@ -258,14 +259,13 @@ export function SubagentInspector({ run, agentID, agent: terminal, nav, onClose 
             }
             return (
               <div key={entry.key} role="article" aria-posinset={at + 1} aria-setsize={entries.length} className={cn('w-full px-4', rowGap(entry), at === entries.length - 1 && 'pb-4')}>
-                <RunFileLinks run={run}>
-                  <TimelineRow item={entry} ctx={ctx} />
-                </RunFileLinks>
+                <TimelineRow item={entry} ctx={ctx} />
               </div>
             )
           }}
         </VList>
       )}
     </div>
+    </RunFileLinks>
   )
 }

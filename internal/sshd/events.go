@@ -94,6 +94,9 @@ func (s *Server) serveEvents(ctx context.Context, member domain.MemberID, ch sub
 			return s.cfg.Carry.Reads(carryViewer(streamCtx, member)).Event(streamCtx, ev)
 		},
 	}
+	if presence := s.cfg.Services.Approvals; presence != nil {
+		scope.Watching = presence.Watching
+	}
 	_ = events.StreamWire(sub, member, scope, func(ev protocol.Event) error { return writeJSONLine(ch, ev) })
 }
 

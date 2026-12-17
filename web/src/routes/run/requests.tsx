@@ -21,7 +21,7 @@ import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
 import { SessionRequestCard } from '@/routes/run/session-requests'
 import { useStore } from '@/store'
-import { agentMailVia, heldFor, sentVia, unansweredQuestions } from '@/store/collaboration'
+import { agentMailVia, heldFor, queuedSteers, sentVia, unansweredQuestions } from '@/store/collaboration'
 import { useSelf, useStale } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
@@ -46,7 +46,7 @@ export function DeliveryCountdown({ deliverAfter, mail = false }: { deliverAfter
 /** A held mail wake is typed or dismissed, not approved or denied. */
 export const mailWakeAnswers: DecisionAnswers = { approve: ['Type it now', 'Typing…'], deny: ['Dismiss', 'Dismissing…'], denyVariant: 'secondary' }
 
-export function useRunRequests(run: RunRecord) {
+export function useRunRequests(run: RunRecord, localControl: boolean) {
   const room = useStore((s) => s.roomMessages[run.id] ?? emptyMessages)
   const selfID = useStore((s) => s.info?.member.id)
   const sessionRequests = useStore((s) => (run.acp ? s.acpSessions[run.id]?.pending : undefined)) ?? emptyRequests
@@ -55,7 +55,7 @@ export function useRunRequests(run: RunRecord) {
     inputs: run.acp ? [] : inputs.filter((input) => !isSudo(input)),
     sudo: inputs.filter(isSudo),
     sessionRequests,
-    steers: heldFor(room, selfID),
+    steers: localControl ? queuedSteers(room) : heldFor(room, selfID),
     questions: unansweredQuestions(room).filter((m) => m.actor_id !== run.member_id),
   }
 }
@@ -108,12 +108,13 @@ function SteerCard({ steer, name, harness, agent, room, openTerminal }: {
   const remaining = useSecondsUntil(steer.deliver_after)
   const total = steer.deliver_after ? Date.parse(steer.deliver_after) - Date.parse(steer.created_at) : 0
   const mail = steer.via === agentMailVia
+  const own = useStore((s) => s.info?.member.id === steer.actor_id)
   const refusal = useStore((s) => s.roomActionError[steer.id])
   return (
     <RequestCard
       id={requestCardID.steer(steer.id)}
       avatar={mail ? <IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile> : <MemberAvatar id={steer.actor_id} name={name} />}
-      title={mail ? 'Unread agent mail' : <><SenderName via={steer.via}>{name}</SenderName> sent the agent a message</>}
+      title={mail ? 'Unread agent mail' : own && !steer.via ? 'Your queued message' : <><SenderName via={steer.via}>{name}</SenderName> sent the agent a message</>}
       meta={deliveryText(remaining, mail)}
       description={<Clamped className="max-h-[6lh]">{steer.body}</Clamped>}
       timeBar={remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}
@@ -123,7 +124,7 @@ function SteerCard({ steer, name, harness, agent, room, openTerminal }: {
           <RequestActions>
             {agent.localControl
               ? <DecisionButtons decide={(approve) => room.decide(steer.id, approve ? 'approve' : 'deny')} answers={mail ? mailWakeAnswers : undefined} />
-              : <RequestAction label="Take control to decide" onClick={openTerminal} />}
+              : <RequestAction label="Take control to decide" onClick={agent.leaseHolder ? () => agent.takeForDecision?.() : openTerminal} disabled={!agent.takeForDecision || agent.controlUnavailable} />}
           </RequestActions>
           {refusal && <p role="alert" className="text-ui-sm text-state-failed">{refusal}</p>}
         </RequestFooter>
@@ -190,7 +191,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
 }) {
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)
-  const { inputs, sudo, sessionRequests, steers, questions } = useRunRequests(run)
+  const { inputs, sudo, sessionRequests, steers, questions } = useRunRequests(run, agent.localControl)
   const name = (id: string, snapshot?: string) => memberNameOr({ members, mergedInto }, id, snapshot)
   const openTerminal = () => {
     nav.go('terminal', { remember: false })

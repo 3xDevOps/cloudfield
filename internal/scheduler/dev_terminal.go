@@ -967,7 +967,7 @@ func (s *Scheduler) DevelopmentTerminal(ctx context.Context, run domain.RunID, p
 		if principal.RunID != run || principal.RunID == "" || principal.MemberID != "" {
 			return nil, control.ErrInvalid
 		}
-	case control.PrincipalMember:
+	case control.PrincipalMember, control.PrincipalAssistant:
 		if principal.MemberID == "" || principal.RunID != "" {
 			return nil, control.ErrInvalid
 		}

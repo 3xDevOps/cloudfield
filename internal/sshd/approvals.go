@@ -20,6 +20,8 @@ type ApprovalService interface {
 	// Roster lists present members, narrowed to a workspace and to the
 	// watchers of one run when either is given.
 	Roster(workspace domain.WorkspaceID, run domain.RunID) []approvals.Presence
+	// Watching reports whether the member holds an attach on this run.
+	Watching(member domain.MemberID, workspace domain.WorkspaceID, run domain.RunID) bool
 	// TTL is how long presence survives without a heartbeat.
 	TTL() time.Duration
 }

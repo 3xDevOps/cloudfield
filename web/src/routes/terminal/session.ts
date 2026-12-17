@@ -721,8 +721,9 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     freedAskRef.current = null
     takenOverRef.current = false
     rememberWriteIntent(true)
+    setTerminal(runID, { message: null })
     attachmentRef.current?.setControl(true)
-  }, [rememberWriteIntent])
+  }, [rememberWriteIntent, runID, setTerminal])
 
   const releaseControl = useCallback(() => {
     freedAskRef.current = null
