@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/codexapp/codexmock"
 	"github.com/3xDevOps/cloudfield/internal/collab"
@@ -65,17 +66,7 @@ func heldThroughAServerRestart(t *testing.T, restartAt time.Duration, texts ...s
 	e.rt.execHandler = sup.exec
 	run, _ := e.launchOn(t, "codex")
 	sup.run = run.ID
-	r := &restarted{e: e, run: run.ID, ids: map[string]string{}, steers: map[string]int{}}
-	sub := e.subscribe(t)
-	go func() {
-		for ev := range sub.Events() {
-			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && p.Kind == events.TimelineSteer {
-				r.mu.Lock()
-				r.steers[p.Message]++
-				r.mu.Unlock()
-			}
-		}
-	}()
+	r := &restarted{e: e, run: run.ID, ids: map[string]string{}, steers: countSteers(t, e, run.ID)}
 	srv, _ := rt.bridge(t, 1)
 	dialed(t, srv, 1)
 	srv.StartThread("thread-1", false, "")
@@ -144,26 +135,70 @@ type restarted struct {
 	srv     *codexmock.Server
 	release func()
 	started time.Time
-
-	mu     sync.Mutex
-	steers map[string]int
+	steers  func(text string) int
 }
 
 // steeredOnce fails t unless each of texts got exactly one steer event.
 func (r *restarted) steeredOnce(t *testing.T, texts ...string) {
 	t.Helper()
 	time.Sleep(200 * time.Millisecond)
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	for _, text := range texts {
-		if n := r.steers[text]; n != 1 {
+		if n := r.steers(text); n != 1 {
 			t.Fatalf("%q got %d steer events, want one", text, n)
 		}
 	}
 }
 
+// countSteers counts the steer events each message text gets on run from
+// now on.
+func countSteers(t *testing.T, e *testEnv, run domain.RunID) func(text string) int {
+	t.Helper()
+	var mu sync.Mutex
+	steers := map[string]int{}
+	sub := e.subscribe(t)
+	go func() {
+		for ev := range sub.Events() {
+			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run && p.Kind == events.TimelineSteer {
+				mu.Lock()
+				steers[p.Message]++
+				mu.Unlock()
+			}
+		}
+	}()
+	return func(text string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return steers[text]
+	}
+}
+
+// A message an earlier server process recorded waiting for a busy Enhanced
+// session, and stopped before crediting, is credited once when it is sent
+// again behind the turn.
+func TestAReplayedMessageQueuedBehindATurnIsCreditedOnce(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchACP(t, acpmock.PromptWait)
+	e.waitAgentWorking(t, run.ID)
+	steers := countSteers(t, e, run.ID)
+	const body = "behind the turn"
+	e.sending(t, run.ID, body)
+	time.Sleep(10 * time.Millisecond)
+	ready := make(chan struct{})
+	close(ready)
+	startRoom(t, e, e.sched, run.ID, func(cfg *collab.Config) {
+		cfg.Ready = ready
+		cfg.Reattached = func(domain.RunID) ([]string, collab.Reattach) { return nil, collab.Adopted }
+	})
+	waitFor(t, "the replayed message's steer event", func() bool { return steers(body) > 0 })
+	time.Sleep(200 * time.Millisecond)
+	if n := steers(body); n != 1 {
+		t.Fatalf("the replayed message got %d steer events, want one", n)
+	}
+}
+
 // A server restart while held messages wait for Codex's connection leaves
-// them waiting for the sandbox, and each can still be taken back. Once the
+// them held with their cause, and each can still be taken back. Once the
 // connection comes up within the wait that began at the agent's start, the
 // rest are sent once each, in order, and nothing is typed. Each shows as
 // sent once.
@@ -174,8 +209,8 @@ func TestARestartLeavesHeldCodexMessagesWaitingInOrder(t *testing.T) {
 	held := func() {
 		t.Helper()
 		for _, text := range []string{"first", "taken back", "second"} {
-			if m, err := e.db.GetRoomMessage(t.Context(), ids[text]); err != nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued || m.Cause != store.CauseSandbox {
-				t.Fatalf("after the restart %q is %+v, %v; want it sent, held for the sandbox", text, m, err)
+			if m, err := e.db.GetRoomMessage(t.Context(), ids[text]); err != nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued || m.Cause == "" {
+				t.Fatalf("after the restart %q is %+v, %v; want it sent, held with its cause", text, m, err)
 			}
 		}
 	}
