@@ -571,8 +571,9 @@ test('the page revision moves when the main frame loads another document or chan
   state.revisionURL = recorded;
 
   const routed = await go(`${origin}/router`);
-  await delay(2000);
-  assert.ok((await shown()).page_revision >= routed.page_revision + 3, 'a page pushing new addresses kept its revision');
+  let routing = await shown();
+  for (const deadline = Date.now() + 20000; routing.page_revision < routed.page_revision + 3 && Date.now() < deadline; routing = await shown()) await delay(100);
+  assert.ok(routing.page_revision >= routed.page_revision + 3, 'a page pushing new addresses kept its revision');
 
   const long = await go(`${origin}/long?x=${'a'.repeat(2900)}#summary`);
   await native.evaluate(() => { location.hash = 'editor'; });
