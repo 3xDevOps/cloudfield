@@ -524,6 +524,14 @@ func (e *supervised) atPrompt() bool {
 	return len(e.pendingInputs) != 0 || len(e.sudo) != 0
 }
 
+// asksInTerminal reports whether the agent reports a question or permission
+// request open in its terminal, which a message typed there would answer: a
+// request its status reporter opened, or a Codex turn waiting on an approval
+// or on the user's input. The caller must hold s.mu.
+func (e *supervised) asksInTerminal() bool {
+	return len(e.pendingInputs) != 0 || e.agentReport.State == agentstatus.Idle && e.agentReport.Reason == appServerAskingReason
+}
+
 // asks reports whether the run's outcome is a question for its user. The
 // caller must hold s.mu.
 func (e *supervised) asks() bool {

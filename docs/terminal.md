@@ -220,9 +220,14 @@ attach them.
   there, it would become the answer. The row, the composer,
   `cfd message` and the Slack bot give the reason, `agent prompt was
   not sent: the agent is waiting for an answer in its terminal; answer it
-  there, then send the message again`. A message refused as you send it stays
-  in the composer as your draft. One that waited for the controller is refused
-  when it is approved or comes due, and its text stays only in its row. If
+  there, then send the message again`. The server checks this again right
+  before it types, so a request the agent opens after you sent is covered
+  too. A message refused as you send it stays
+  in the composer as your draft. One that waited for the controller or for
+  the agent to run is refused when it would be typed, and its text stays only
+  in its row. A Standard Codex message typed while its app-server is not
+  connected is refused the same way while the session waits with the reason
+  `waiting for your answer in the terminal`. If
   Claude Code's report of an answer is lost, its terminal shows no question
   and messages stay refused until its main agent finishes a turn: type the
   message into the terminal to start one. A turn you interrupt, or one that
@@ -390,7 +395,8 @@ queued behind each other can.
 
 While the agent is not running, nothing is typed: a message is answered as
 queued, wakes nothing, and reaches the agent, in the order
-sent, once it runs; `cfd message` prints `queued until its agent runs` with
+sent, once it runs, unless the agent then waits for an answer in its
+terminal ([Messages and notes](#messages-and-notes)); `cfd message` prints `queued until its agent runs` with
 the reason and the commands, and the chat marks it **Waits for the agent**.
 A server restart keeps it waiting. If the session closes first, the message
 reads **Not sent**: send it again. **Take back** on your own waiting message
