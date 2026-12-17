@@ -477,6 +477,7 @@ type fakeRuns struct {
 	acpPending     map[domain.RunID][]acphost.Request
 	sudo           map[domain.RunID][]domain.RunInputRequest
 	readImage      func(context.Context, domain.RunID, string) ([]byte, string, error)
+	readACPImage   func(domain.RunID, string) ([]byte, string, error)
 	// whileTerminalStopped, when set, runs inside WithStoppedTerminal
 	// before its callback.
 	whileTerminalStopped func()
@@ -1044,6 +1045,10 @@ func (f *fakeRuns) setPaused(run domain.RunID, paused bool) {
 
 func (f *fakeRuns) Inject(_ context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
 	return "", f.record(fmt.Sprintf("inject:%s:%s:%s", run, actor, prompt.TextWithAttachments()))
+}
+
+func (f *fakeRuns) ReadACPImage(run domain.RunID, id string) ([]byte, string, error) {
+	return f.readACPImage(run, id)
 }
 
 func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference string) ([]byte, string, error) {

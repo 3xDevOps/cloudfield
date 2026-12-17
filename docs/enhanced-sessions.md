@@ -452,6 +452,35 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - `Esc` in an empty composer moves focus to the timeline. `Esc` again leaves the
   session.
 
+### Pictures, diagrams and math
+
+Ask any Enhanced agent to include a screenshot in its reply, for example
+`![Desktop preview](sandbox:/tmp/desktop.png)`. Click or tap a picture to
+open it full size. Click again or pinch to zoom. If it fails, check the
+path in **Copy the reply**, then choose **Retry**.
+
+- Relative paths and `/workspace/…` read the session's current checkout.
+  For `/tmp/…`, you need permission to steer the session and use its login.
+  Temporary images must be regular PNG, JPEG, GIF or WebP files up to 8 MiB,
+  not links. If the session is asleep, choose **Resume** to load them.
+  Sessions started before the image reader was installed need a
+  new sandbox. Ask the agent to copy the file into the checkout and link it
+  there before closing: closing removes `/tmp`.
+- Pictures the agent sends directly as ACP image blocks stay with the
+  conversation. Anyone who can read the chat can see them. The same formats
+  and size limit apply, up to 64 distinct images or 128 MiB per session.
+- Web images load from their site. For a private picture, use a session
+  path instead of publishing it.
+
+Ask for a `mermaid` code block to see a diagram, or for LaTeX between
+`$…$` for inline math and `$$…$$` for a separate equation. Chat renders both
+locally. Choose **Expand** to zoom a diagram. **Show source** reveals the
+original diagram or block equation.
+Unfinished or unsupported diagrams stay as code. Tables, task lists and
+fenced code also work.
+
+### After a turn
+
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
 **Close** ends the session: its work is committed to its branch and its

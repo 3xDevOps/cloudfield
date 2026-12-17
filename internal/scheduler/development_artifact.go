@@ -379,7 +379,13 @@ func (s *Scheduler) OpenDevelopmentArtifact(ctx context.Context, id domain.RunID
 	if err := auth(); err != nil {
 		return artifact, nil, err
 	}
-	artifact, reader, err := s.OpenEvidenceArtifact(ctx, id, handle)
+	var reader io.ReadCloser
+	var err error
+	if strings.HasPrefix(handle, tmpImagePrefix) {
+		artifact, reader, err = s.openTmpImage(ctx, id, handle, auth)
+	} else {
+		artifact, reader, err = s.OpenEvidenceArtifact(ctx, id, handle)
+	}
 	if err != nil {
 		return artifact, nil, err
 	}

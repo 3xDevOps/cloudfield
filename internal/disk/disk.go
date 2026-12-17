@@ -338,6 +338,7 @@ func componentOwner(name string) (kind, key string) {
 		}
 		return "checkout", key
 	case transcriptsDir:
+		key = strings.TrimSuffix(key, ".items.jsonl.images")
 		key = strings.TrimSuffix(strings.TrimSuffix(key, ".items.jsonl"), ".cast")
 		key, _, _ = strings.Cut(key, ".~")
 		return "transcript", key

@@ -107,16 +107,16 @@ func TestMeasureRootAliasDoesNotStealHomeOwnership(t *testing.T) {
 
 func TestMeasureAggregatesTranscriptSegments(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "transcripts"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "transcripts", "run.items.jsonl.images"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"run.cast", "run.items.jsonl", "run.~first.cast", "run.~second.cast"} {
+	for _, name := range []string{"run.cast", "run.items.jsonl", "run.items.jsonl.images/picture", "run.~first.cast", "run.~second.cast"} {
 		if err := os.WriteFile(filepath.Join(dir, "transcripts", name), []byte("data"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	u := components(dir)
-	if u.TranscriptBytes != 16 || len(u.Entries) != 1 || u.Entries[0].Kind != "transcript" || u.Entries[0].Key != "run" || u.Entries[0].Bytes != 16 {
+	if u.TranscriptBytes != 20 || len(u.Entries) != 1 || u.Entries[0].Kind != "transcript" || u.Entries[0].Key != "run" || u.Entries[0].Bytes != 20 {
 		t.Fatalf("transcript segments were not aggregated: %+v", u)
 	}
 }
