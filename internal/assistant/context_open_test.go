@@ -21,6 +21,10 @@ func (o *openedContexts) Open(_ context.Context, r contextlevel.Ref, s contextle
 	return nil
 }
 
+func (o *openedContexts) Lower(context.Context, contextlevel.Ref, contextlevel.Seen) (contextlevel.State, error) {
+	return contextlevel.State{}, nil
+}
+
 // A new Claude Code conversation with the sandbox on opens at server;
 // Codex, the sandbox off, or a conversation resumed without its stored
 // context opens at outside.
