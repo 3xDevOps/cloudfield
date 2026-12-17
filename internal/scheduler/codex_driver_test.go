@@ -703,6 +703,41 @@ func TestAStandardCodexStartedOverAShellIsManagedHoweverItsStartEnds(t *testing.
 	}
 }
 
+// A Codex agent started over a shell with no connection connects although
+// the start's answer is lost, and takes messages through it.
+func TestAStandardCodexStartWithALostAnswerConnects(t *testing.T) {
+	t.Parallel()
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord, faults: []string{"lost"}}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	// As a terminal that booted a shell, with no connection.
+	e.sched.appServer.disconnect(run.ID)
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err == nil {
+		t.Fatal("Resume whose start lost its answer succeeded")
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
+		t.Fatalf("Inject after the start lost its answer: %v", err)
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"hello"}) {
+		t.Fatalf("turn/start inputs = %q, want the message", got)
+	}
+}
+
 // Messages held while a Standard Codex agent was not running stay held,
 // and can be taken back, until the agent's restart connects to its
 // app-server, which then takes them in order; nothing is typed. The

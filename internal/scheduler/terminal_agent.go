@@ -485,6 +485,8 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 			if werr := s.acp.persist(entry, func() { entry.sideBoundary = prior }); werr != nil {
 				slog.Warn("scheduler: restore the previous conversation boundary", "run", entry.runID, "error", werr)
 			}
+		} else if runs && profile.Capabilities.Steer {
+			s.appServer.connect(entry, nil)
 		}
 		return err
 	}
