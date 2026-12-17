@@ -222,10 +222,11 @@ func (s *Service) startRequest(ctx context.Context, id string) (*store.CarryRequ
 	return r, err
 }
 
-// startWaits reports whether a request to start a session is among inputs.
-func (s *Service) startWaits(ctx context.Context, inputs []domain.RunInputRequest) (bool, error) {
+// startWaits reports whether a request to start run that waits on run's
+// member is among inputs.
+func (s *Service) startWaits(ctx context.Context, run *domain.Run, inputs []domain.RunInputRequest) (bool, error) {
 	for _, in := range inputs {
-		if !isCarry(in) {
+		if !isCarry(in) || in.For != run.MemberID {
 			continue
 		}
 		start, err := s.startRequest(ctx, in.ID)

@@ -833,12 +833,13 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 			break
 		}
 	}
-	// A session refused a start it can only make carried is announced by
-	// the request to start it, which is raised after the refusal is
-	// written: its status waits startAskSettle for that request, and is
-	// not pushed once its owner kept the held start stopped.
+	// A session refused a start it can only make carried is announced to
+	// its member by the request to start it when that request waits on
+	// them, which is raised after the refusal is written: its status waits
+	// startAskSettle for that request, and is not pushed once its owner
+	// kept the held start stopped.
 	if len(needs) == 1 && strings.HasPrefix(needs[0].key, "status:") && domain.CarriedRefusal(run.Reason) {
-		quiet, werr := s.startWaits(ctx, inputs)
+		quiet, werr := s.startWaits(ctx, run, inputs)
 		if werr == nil && !quiet {
 			quiet, werr = s.keptStopped(ctx, run)
 		}

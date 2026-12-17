@@ -258,6 +258,30 @@ func TestAHeldLaunchIsPushedOnlyAsItsStartRequest(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 }
 
+// TestAHandedOffHeldStartIsPushedAsItsStatusToItsMember: after a hand-off
+// the request to start a held session still waits on its tree's owner,
+// who is pushed it, and the session's member is pushed its status.
+func TestAHandedOffHeldStartIsPushedAsItsStatusToItsMember(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	phone.startPushed(t, id, title)
+	if err := h.db.TransferRun(h.ctx, run.ID, h.bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := h.db.GetRun(h.ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.status(moved, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.SandboxNotStartedReasonPrefix+carriedOnlyLFS)
+	h.clock.advance(startAskSettle)
+	h.svc.Recheck(run.ID)
+	bobs.expect(t, notification{Title: "Fix the login form", Body: "Sandbox did not start: " + carriedOnlyLFS, Run: string(run.ID)})
+	expectQuiet(t, phone, bobs)
+}
+
 const carriedOnlyLFS = domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS."
 
 // A launch held for its owner whose request to start it comes after its
