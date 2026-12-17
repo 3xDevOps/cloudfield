@@ -121,6 +121,34 @@ func TestAnOutsideAgentReadsACarriedSessionsWaitAsTheLine(t *testing.T) {
 	}
 }
 
+// TestAnOutsideAgentReadsNoHoldTimeOfACarriedSession: in a carried
+// session's run.status event an agent outside its tree reads no hold time,
+// as it reads no wait; people and the owner's own agents read it.
+func TestAnOutsideAgentReadsNoHoldTimeOfACarriedSession(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root := f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	held := f.now.Add(-time.Hour)
+	for _, c := range []struct {
+		who   string
+		reads *carry.Reads
+		shown bool
+	}{
+		{"the owner", f.svc.Reads(carry.Person(f.owner.ID)), true},
+		{"another member", f.svc.Reads(carry.Person(f.other.ID)), true},
+		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), true},
+		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), false},
+	} {
+		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunStatusPayload{To: domain.RunNeedsAttention, HeldSince: &held}})
+		if got := ev.Payload.(events.RunStatusPayload).HeldSince; (got != nil) != c.shown {
+			t.Errorf("%s reads the hold time as %v, want shown %v", c.who, got, c.shown)
+		}
+	}
+}
+
 // TestAnOutsideAgentReadsANoteNamingWhatACarriedAgentChoseAsTheLine: an
 // agent outside a carried session's tree reads the line in place of a
 // timeline note that names a host or a branch its agent chose, and any

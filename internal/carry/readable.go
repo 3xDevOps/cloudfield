@@ -477,7 +477,8 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 
 // Event is ev as reader reads it: a report or a status reason a carried
 // session wrote becomes the line, marked as such, and so does an activity
-// detail its agent wrote, its agent's usage-limit message, its wait (Wait),
+// detail its agent wrote, its agent's usage-limit message, its wait (Wait)
+// and, where the wait reads as the line, the start of a hold of its start,
 // a note that names what its agent chose and its diff's text (diffRead). An Assistant notice about such a session reads as its
 // carried title and the line. Its branch reads as Branch reads it, and
 // its paths in an overlap or a sync conflict are left out.
@@ -499,6 +500,9 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 			p.Reason, p.ReasonRedacted = reason, true
 		}
 		p.Wait = v.Wait(ctx, ev.RunID, p.Wait)
+		if p.HeldSince != nil && v.Line(ctx, ev.RunID) != "" {
+			p.HeldSince = nil
+		}
 		ev.Payload = p
 	case events.RunTitlePayload:
 		if title, hidden := v.Title(ctx, ev.RunID, p.Title); hidden {
