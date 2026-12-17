@@ -38,7 +38,8 @@ func (s *Server) sideQuestionStore() (store.SideQuestionStore, *protocol.Error) 
 }
 
 // runSideAsk stores the question pending and answers it after it returns:
-// the answer takes seconds, longer than a call may wait.
+// the answer takes seconds, longer than a call may wait. A repeat under its
+// key answers with the stored side question, read as runSideList reads it.
 func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunSideAskParams](raw)
 	if perr != nil {
@@ -100,7 +101,11 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 			go s.answerSideQuestion(sides, q, run, p.UseAssistant)
 		}
 	}
-	return protocol.RunSideAskResult{SideQuestion: sideQuestionWire(q)}, nil
+	out := sideQuestionWire(q)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	out.Answer, _ = reads.Text(ctx, q.RunID, out.Answer)
+	out.Error, _ = reads.Text(ctx, q.RunID, out.Error)
+	return protocol.RunSideAskResult{SideQuestion: out}, nil
 }
 
 // answerSideQuestion asks the agent q and stores its answer, or the error
