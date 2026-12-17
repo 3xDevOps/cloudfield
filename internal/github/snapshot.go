@@ -180,12 +180,11 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 	if prev != nil && (prev.Repo != repo || prev.Number != number) {
 		prev = nil
 	}
-	snap := Snapshot{Repo: repo, Number: number}
+	snap := Snapshot{Repo: repo, Number: number, URL: PullRequestLink(repo, number)}
 	pullPath := "/repos/" + repo + "/pulls/" + strconv.Itoa(number)
 	var pull struct {
 		Number   int        `json:"number"`
 		Title    string     `json:"title"`
-		URL      string     `json:"html_url"`
 		State    string     `json:"state"`
 		MergedAt *time.Time `json:"merged_at"`
 		Draft    bool       `json:"draft"`
@@ -213,15 +212,15 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return Snapshot{}, &PullRequestError{Err: err}
 	}
 	if notModified {
-		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.HeadRef, snap.BaseRef = prev.State, prev.MergedAt, prev.Draft, prev.Title, prev.URL, prev.HeadSHA, prev.HeadRef, prev.BaseRef
+		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.HeadSHA, snap.HeadRef, snap.BaseRef = prev.State, prev.MergedAt, prev.Draft, prev.Title, prev.HeadSHA, prev.HeadRef, prev.BaseRef
 		snap.ClosedAt = prev.ClosedAt
 		snap.ReviewRequested = prev.ReviewRequested
 		snap.Mergeable, snap.MergeableState = prev.Mergeable, prev.MergeableState
 	} else {
-		if pull.Number != number || pull.State != "open" && pull.State != "closed" || !validSHA(pull.Head.SHA) || !strings.HasPrefix(pull.URL, "https://github.com/") {
+		if pull.Number != number || pull.State != "open" && pull.State != "closed" || !validSHA(pull.Head.SHA) {
 			return Snapshot{}, errors.New("github: API returned invalid pull request metadata")
 		}
-		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.HeadRef, snap.BaseRef = pull.State, pull.MergedAt, pull.Draft, pull.Title, pull.URL, pull.Head.SHA, pull.Head.Ref, pull.Base.Ref
+		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.HeadSHA, snap.HeadRef, snap.BaseRef = pull.State, pull.MergedAt, pull.Draft, pull.Title, pull.Head.SHA, pull.Head.Ref, pull.Base.Ref
 		snap.ClosedAt = pull.ClosedAt
 		snap.ReviewRequested = len(pull.RequestedReviewers)+len(pull.RequestedTeams) > 0
 		snap.Mergeable, snap.MergeableState = pull.Mergeable, pull.MergeableState
@@ -307,6 +306,9 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return Snapshot{}, err
 	}
 	snap.CheckRuns, snap.Pages = runs, append(snap.Pages, pages...)
+	for i := range snap.CheckRuns {
+		snap.CheckRuns[i].URL = CheckLink(repo, snap.CheckRuns[i].URL)
+	}
 
 	if slices.ContainsFunc(runs, func(run CheckRun) bool {
 		return run.Conclusion == "cancelled" && slices.ContainsFunc(runs, func(newer CheckRun) bool {
@@ -341,6 +343,9 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return Snapshot{}, err
 	}
 	snap.Statuses, snap.Pages = statuses, append(snap.Pages, pages...)
+	for i := range snap.Statuses {
+		snap.Statuses[i].TargetURL = HTTPSLink(snap.Statuses[i].TargetURL)
+	}
 
 	type reviewRecord struct {
 		ID          int64      `json:"id"`
