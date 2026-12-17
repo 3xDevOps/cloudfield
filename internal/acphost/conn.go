@@ -440,7 +440,9 @@ func Refused(err error) bool {
 // Claude Code keeps the Console profile it opened, even after another
 // sign-in replaces it. claude-agent-acp 0.86 reports these as internal
 // errors, not auth_required. Keep the actual response on the turn.
-var errClaudeProfile = errors.New("Authentication required")
+type claudeProfileFailure struct{ error }
+
+func (e claudeProfileFailure) Unwrap() error { return e.error }
 
 func claudeProfileError(err error) bool {
 	var re *acp.RequestError
@@ -461,7 +463,8 @@ func claudeProfileError(err error) bool {
 // AuthRequired reports a request the agent refused for lack of a usable sign-in.
 func AuthRequired(err error) bool {
 	var re *acp.RequestError
-	return errors.Is(err, errClaudeProfile) || errors.As(err, &re) && re.Code == acp.NewAuthRequired(nil).Code
+	var profile claudeProfileFailure
+	return errors.As(err, &re) && (re.Code == acp.NewAuthRequired(nil).Code || errors.As(err, &profile))
 }
 
 // SessionLost reports whether err, as returned for a failed session/prompt,

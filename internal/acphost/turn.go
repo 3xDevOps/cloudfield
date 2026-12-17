@@ -467,12 +467,14 @@ func awaitAccept(ctx context.Context, ack *turnAck) (Receipt, error) {
 	return Receipt{Outcome: OutcomeSent}, nil
 }
 
+const mailOrigin = "mail"
+
 type mailWakeKey struct{}
 
 // WithMailWake distinguishes an inbox prompt from other idle prompts such
 // as a report reminder. Only inbox prompts can be offered again on sign-in.
 func WithMailWake(ctx context.Context) context.Context {
-	return context.WithValue(ctx, mailWakeKey{}, true)
+	return context.WithValue(ctx, mailWakeKey{}, mailOrigin)
 }
 
 // PromptIdle starts a turn only when no prompt or autonomous turn is running
@@ -492,8 +494,8 @@ func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, del
 		s.mu.Unlock()
 		return false, nil
 	}
-	ack := s.beginTurnLocked(blocks, nil, delivered, tagOf(ctx))
-	ack.mailWake, _ = ctx.Value(mailWakeKey{}).(bool)
+	origin, _ := ctx.Value(mailWakeKey{}).(string)
+	ack := s.beginTurnLocked(blocks, nil, delivered, tagOf(ctx), origin)
 	s.mu.Unlock()
 	if _, err := awaitAccept(ctx, ack); err != nil {
 		return false, err
@@ -514,12 +516,12 @@ func (s *Session) validatePromptImages(blocks []acp.ContentBlock) error {
 
 func (s *Session) startTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, delivered func(error), tag string) *turnAck {
 	s.warning = ""
-	return s.beginTurnLocked(blocks, rebuild, delivered, tag)
+	return s.beginTurnLocked(blocks, rebuild, delivered, tag, "")
 }
 
 func (s *Session) startQueuedLocked(q queuedPrompt, delivered func(error)) *turnAck {
 	if q.shown != s.warnings {
-		return s.beginTurnLocked(q.blocks, q.rebuild, delivered, q.tag)
+		return s.beginTurnLocked(q.blocks, q.rebuild, delivered, q.tag, "")
 	}
 	return s.startTurnLocked(q.blocks, q.rebuild, delivered, q.tag)
 }
@@ -527,16 +529,16 @@ func (s *Session) startQueuedLocked(q queuedPrompt, delivered func(error)) *turn
 // beginTurnLocked starts a turn that keeps the warning: a prompt the server
 // sends, such as the report reminder that holds back the end of the turn
 // that warned, has no member to see it.
-func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, delivered func(error), tag string) *turnAck {
+func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, delivered func(error), tag, origin string) *turnAck {
 	// Before the turn is recorded: Cancel does not take mu, and a cancel
 	// sent after the turn shows in the log must wait for its prompt.
 	sent := s.conn.w.sendingPrompt(tag, s.turn+1)
-	ack := &turnAck{done: make(chan struct{}), delivered: delivered, tag: tag}
+	ack := &turnAck{done: make(chan struct{}), delivered: delivered, tag: tag, mailWake: origin == mailOrigin}
 	s.starting = ack
 	s.turn++
 	s.turnActive, s.holdIdle, s.owedUntil, s.unrecorded = true, false, time.Time{}, nil
 	s.turnAt = time.Now()
-	s.emitLocked(Item{Kind: KindTurnStart})
+	s.emitLocked(Item{Kind: KindTurnStart, Origin: origin})
 	s.relogTasksLocked()
 	s.userMessageLocked(blocks)
 	if s.resets(blocks) {
@@ -673,7 +675,12 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	stop, spent, err := s.conn.prompt(s.ctx, blocks)
 	sent()
 	if err != nil && s.cfg.ClaudeCode && claudeProfileError(err) {
-		err = fmt.Errorf("%w: %w", errClaudeProfile, err)
+		err = claudeProfileFailure{err}
+	}
+	// Finish the wake before the session becomes idle or starts its next
+	// queued prompt. Neither a queue nor the restart limit settles mail.
+	if ack.mailWake && s.cfg.OnMailWakeEnd != nil && (err == nil || AuthRequired(err)) {
+		s.cfg.OnMailWakeEnd(err != nil)
 	}
 	lost := blocks == nil && errors.Is(err, errNothingToAdopt)
 	s.mu.Lock()
@@ -747,7 +754,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		// Tasks still report back; the failure shows until the agent works
 		// again.
 		s.holdIdle, s.idleStop = true, ""
-		s.stateLocked(TurnState{Reason: reason, Failed: failed, MailWake: ack.mailWake})
+		s.stateLocked(TurnState{Reason: reason, Failed: failed})
 	case reason == "interrupted":
 		s.stateLocked(TurnState{Reason: reason})
 	default:

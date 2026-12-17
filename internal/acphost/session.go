@@ -150,6 +150,9 @@ type Config struct {
 	// written to the agent, as soon as the write returns, with the turn the
 	// prompt starts and the write's error.
 	OnPromptWritten func(turn int64, err error)
+	// OnMailWakeEnd reports a mail prompt's success or sign-in refusal,
+	// even when the agent streamed an update before refusing.
+	OnMailWakeEnd func(refused bool)
 	// OnCleared reports a prompt that asks the agent to start a new
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
@@ -205,9 +208,6 @@ type TurnState struct {
 	// Failed is the error a turn's prompt failed with while the agent stayed
 	// connected.
 	Failed error
-	// MailWake marks a failed inbox prompt, even when the agent streamed
-	// an update accepting the prompt before reporting the failure.
-	MailWake bool
 	// Warning says what the session could not record for the member to see
 	// since the last Prompt or autonomous turn started; a PromptIdle turn,
 	// and the turn of a prompt queued before a state carried it, keeps it.

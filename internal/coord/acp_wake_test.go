@@ -478,7 +478,7 @@ func TestEnhancedWakeRefusedAfterAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := waker.next(t)
-	h.svc.EnhancedWakeRefused(b)
+	h.svc.EnhancedWakeEnded(b, true)
 	waker.endTurn(b)
 	h.svc.wakeEnhanced(b)
 	if waker.count() != 1 {
@@ -493,6 +493,32 @@ func TestEnhancedWakeRefusedAfterAcceptance(t *testing.T) {
 	h.svc.wakeEnhanced(b)
 	if n := waker.count(); n != 2 {
 		t.Fatalf("got %d wakes, want one per opening", n)
+	}
+}
+
+func TestSuccessfulWakeAcrossReopenSupersedesRefusal(t *testing.T) {
+	waker := newFakeWaker()
+	var h *coordHarness
+	h = newHarness(t, 2, func(c *Config) {
+		c.Waker = waker
+		c.WakeAdmission = func(_ context.Context, run domain.RunID, send func() error) error {
+			h.svc.EnhancedWakeEnded(run, true)
+			h.svc.EnhancedSessionOpened(run)
+			return send()
+		}
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	waker.endTurn(b)
+	if _, err := h.svc.Send(t.Context(), a, sendParams(b, "arrived during restart")); err != nil {
+		t.Fatal(err)
+	}
+	waker.next(t)
+	h.svc.EnhancedWakeEnded(b, false)
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 1 {
+		t.Fatalf("the old refusal invalidated the replacement's delivery: %d wakes", n)
 	}
 }
 

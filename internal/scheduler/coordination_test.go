@@ -155,10 +155,12 @@ func (f *fakeCoordinator) EnhancedSessionOpened(run domain.RunID) {
 	f.opened = append(f.opened, run)
 }
 
-func (f *fakeCoordinator) EnhancedWakeRefused(run domain.RunID) {
+func (f *fakeCoordinator) EnhancedWakeEnded(run domain.RunID, refused bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.refusedWakes = append(f.refusedWakes, run)
+	if refused {
+		f.refusedWakes = append(f.refusedWakes, run)
+	}
 }
 
 func (f *fakeCoordinator) ConversationCleared(run domain.RunID) {

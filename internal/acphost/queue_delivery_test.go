@@ -97,11 +97,34 @@ func TestClaudeProfilePromptErrors(t *testing.T) {
 			rec.mu.Lock()
 			defer rec.mu.Unlock()
 			for _, got := range []error{err, rec.failed} {
-				if !Refused(got) || !strings.Contains(got.Error(), tc.message) || AuthRequired(got) != tc.auth {
+				if !Refused(got) || !strings.Contains(got.Error(), tc.message) || strings.Contains(got.Error(), "Authentication required") || AuthRequired(got) != tc.auth {
 					t.Fatalf("refusal = %v, want original error and auth required = %t", got, tc.auth)
 				}
 			}
 		})
+	}
+}
+
+func TestMailWakeRefusalSurvivesAQueuedPrompt(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	release := make(chan struct{})
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "sign-in failed"}})
+		<-release
+		return nil, acp.NewAuthRequired(nil)
+	}
+	var results []bool
+	s, rec := startMock(t, m, Config{OnMailWakeEnd: func(refused bool) { results = append(results, refused) }})
+	if ok, err := s.PromptIdle(WithMailWake(t.Context()), textPrompt("mail"), nil); err != nil || !ok {
+		t.Fatalf("wake = %t, %v", ok, err)
+	}
+	r, err := s.Prompt(t.Context(), textPrompt("from the member"), false, nil)
+	close(release)
+	if err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("member prompt = %+v, %v", r, err)
+	}
+	if reason := rec.waitIdle(t); reason != "error" || len(results) != 1 || !results[0] {
+		t.Fatalf("end = %s, mail outcomes = %v, want just the refused wake", reason, results)
 	}
 }
 

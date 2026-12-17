@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
@@ -93,6 +94,52 @@ func TestClaudeProfileLostOnMailWake(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "answer after restart", turnEnded("end_turn", 2))
 	if got := sentPrompts(t, rt.all()[1]); !slices.Equal(got, []string{"say pong"}) {
 		t.Fatalf("prompts to replacement = %q, want only the new wake", got)
+	}
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, acpmock.PromptMissingProfile); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the refusal at the restart limit", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && row.Status == domain.RunNeedsAttention && strings.HasPrefix(row.Reason, acpTurnFailedReason) &&
+			strings.HasSuffix(row.Reason, "Start a new session, or if Ada's Claude Code login is signed out, sign in: "+claudeSignIn)
+	})
+	coord.mu.Lock()
+	defer coord.mu.Unlock()
+	if len(rt.all()) != 2 || !slices.Equal(coord.refusedWakes, []domain.RunID{run.ID, run.ID}) {
+		t.Fatalf("want the second wake still owed without a restart: %v, %d agents", coord.refusedWakes, len(rt.all()))
+	}
+}
+
+func TestClaudeProfileFailureThenRefusedRestore(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	writeClaudeLogin(t, e, signedIn())
+	run := e.launchClaudeACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "first answer", turnEnded("end_turn", 1))
+	rt.fixture.RefuseSessions = true
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptMissingProfile}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the new agent's explicit refusal on the account", func() bool {
+		problem, blocks := loginProblem(t, e)
+		return problem == refusedProblem && !blocks
+	})
+}
+
+func TestClaudeSignInRestartKeepsTheChildsAnswer(t *testing.T) {
+	shortProvisionalGrace(t)
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "test cli")))
+	c, _ := withCoordination(t, e)
+	parent := e.launchACP(t, "")
+	c.remind = func(ctx context.Context, run domain.RunID, _ string) error {
+		_, err := e.sched.Inject(ctx, run, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptMissingProfile}, false, nil)
+		return err
+	}
+	child := launchChildRun(t, e, parent, "claude", domain.LaunchACP)
+	waitItems(t, e.sched, child.ID, "the sign-in restart", noticeTitled("Sign-in refused"))
+	waitFor(t, "the answer forwarded to the parent", func() bool { return len(c.provisionalReports()) > 0 })
+	if got := c.provisionalReports(); len(got) != 1 || got[0].run != child.ID || !strings.Contains(got[0].message, "pong") || strings.Contains(got[0].message, "credentials/") {
+		t.Fatalf("want only the child's answer, got %+v", got)
 	}
 }
 

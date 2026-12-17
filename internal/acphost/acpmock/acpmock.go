@@ -180,7 +180,7 @@ type Fixture struct {
 	// List holds successive session/list results; the last one repeats.
 	List []json.RawMessage `json:"list"`
 	// RefusePrompts makes the agent refuse every prompt with authRequired,
-	// and RefuseSessions every session/new.
+	// and RefuseSessions every conversation open.
 	RefusePrompts  bool `json:"-"`
 	RefuseSessions bool `json:"-"`
 	// RefuseModes makes the agent refuse every session/set_mode, as
@@ -421,6 +421,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		return a.fix.SessionNew, nil
 	case acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
+		if a.fix.RefuseSessions {
+			return nil, acp.NewAuthRequired(nil)
+		}
 		if a.fix.LoseSessions != nil && a.fix.LoseSessions.Load() {
 			return nil, acp.NewInternalError(map[string]any{"details": "Session not found"})
 		}

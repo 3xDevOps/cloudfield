@@ -981,8 +981,17 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	defer func() { d.dropKeeperAhead(entry.runID, ahead) }()
 	var held *acpRun
 	var sess *acphost.Session
+	var asked *askedTurn
 	if how == openNew {
 		held, sess = d.holds(entry.runID)
+	} else if how == openRestore {
+		// A sign-in restart during a report reminder still owes the parent
+		// the child's answer, not the reminder's error.
+		d.mu.Lock()
+		if prior := d.runs[entry.runID]; prior != nil {
+			asked = prior.asked
+		}
+		d.mu.Unlock()
 	}
 	if held == nil {
 		if stopErr := d.stopAdapterLocked(ctx, entry.runID); stopErr != nil {
@@ -1392,7 +1401,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	r := held
 	if r == nil {
-		r = &acpRun{exec: exec, keeper: keeper, bridge: bridge, stderr: stderr}
+		r = &acpRun{exec: exec, keeper: keeper, bridge: bridge, stderr: stderr, asked: asked}
 	}
 	// The keeper's replay can end a turn before setRun, and turnState needs
 	// the published session to forward a child run's last message.
@@ -1482,6 +1491,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				return
 			}
 			d.turnState(entry, r, oneShot, st)
+		},
+		OnMailWakeEnd: func(refused bool) {
+			<-published
+			if c := d.s.coordinationSeam(); c != nil && c.enabled && !d.stopping(r) {
+				c.svc.EnhancedWakeEnded(runID, refused)
+			}
 		},
 		OnInputs:   func(pending []domain.RunInputRequest) { d.inputs(runID, r, pending) },
 		OnActivity: func(kind, target string) { d.activity(entry, kind, target) },
@@ -1679,6 +1694,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	r.held, r.brief = false, brief
 	d.mu.Unlock()
 	d.setRun(runID, r)
+	if c := d.s.coordinationSeam(); c != nil && c.enabled && !oneShot {
+		c.svc.EnhancedSessionOpened(runID)
+	}
 	close(published)
 	// After the session is published: a prompt sent meanwhile is parked
 	// behind those the open hands on, or finds the session.
@@ -1688,10 +1706,6 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	if packLater {
 		d.s.afterOwnership(runID, func() { d.packAfterOwnership(entry, notGivenAt(how)) })
-	}
-	c := d.s.coordinationSeam()
-	if c != nil && c.enabled && !oneShot {
-		c.svc.EnhancedSessionOpened(runID)
 	}
 	if coordDir != "" && fresh {
 		d.noteInstructions(ctx, run, systemPrompt != "")

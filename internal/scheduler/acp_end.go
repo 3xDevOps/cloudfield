@@ -114,7 +114,7 @@ func (d *acpDriver) reauth(entry *supervised, lost *acpRun, st acphost.TurnState
 		d.s.mu.Unlock()
 		return
 	}
-	title, detail := "Sign-in refused", "The agent refused a turn with \"Authentication required\"; "+signIn+"."
+	title, detail := "Sign-in refused", "The agent could not use its sign-in. "+signIn+"."
 	if fileProblem != "" {
 		title, detail = "Agent signed out", detail+" The login file reads: "+fileProblem+"."
 	}
@@ -124,11 +124,6 @@ func (d *acpDriver) reauth(entry *supervised, lost *acpRun, st acphost.TurnState
 	defer d.needGuest(entry)()
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
-	if st.MailWake {
-		if c := d.s.coordinationSeam(); c != nil && c.enabled {
-			c.svc.EnhancedWakeRefused(entry.runID)
-		}
-	}
 	// The restored session's idle state must not hide the refusal: nothing
 	// sends a refused task again.
 	d.record(entry, func() {
@@ -140,7 +135,7 @@ func (d *acpDriver) reauth(entry *supervised, lost *acpRun, st acphost.TurnState
 		entry.authRefused = nil
 		d.s.mu.Unlock()
 		if acphost.AuthRequired(err) {
-			err = fmt.Errorf("%w; %s", err, d.s.loginRefusedAdvice(d.s.runLogin(ctx, entry.runID), st.Failed, refusedAfterRestart))
+			err = fmt.Errorf("%w; %s", err, d.s.loginRefusedAdvice(d.s.runLogin(ctx, entry.runID), err, refusedAfterRestart))
 		}
 		d.fail(entry, err)
 	}
