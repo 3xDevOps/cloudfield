@@ -1,90 +1,71 @@
-import { Fragment } from 'react'
-import { TriangleAlert } from '@/components/icons'
+import { useShallow } from 'zustand/react/shallow'
+import { Users } from '@/components/icons'
 import { registerSlot, type CardSlotProps } from '@/components/slots'
-import { Tooltip } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { coarsePointer, useMediaQuery } from '@/lib/hooks'
-import { memberName, resolveMember } from '@/lib/member-name'
-import { overlapFileCount } from '@/lib/types'
-import { cn, focusRing } from '@/lib/utils'
+import { memberName } from '@/lib/member-name'
+import { runLabel } from '@/lib/status'
+import { overlapFileCount, workingBranch, type OverlapPeer } from '@/lib/types'
 import { useStore } from '@/store'
+import { isTerminal } from '@/store/runs'
 
-/** A finger has no hover, so on a coarse pointer the tooltip's list is also
- * written out beside the chip. */
-export function ConflictChips({ run }: CardSlotProps) {
-  const peers = useStore((s) => s.overlaps[run.id])
-  const members = useStore((s) => s.members)
-  const mergedInto = useStore((s) => s.mergedInto)
+function SharedFiles({ run, peer }: CardSlotProps & { peer: OverlapPeer }) {
+  const other = useStore((s) => s.runs[peer.run_id])
+  const who = useStore((s) => memberName(s, other?.member_id ?? peer.member_id))
   const navigate = useStore((s) => s.navigate)
-  const coarse = useMediaQuery(coarsePointer)
-  if (!peers?.length) return null
-
-  return peers.map((peer) => {
-    const member = resolveMember({ members, mergedInto }, peer.member_id).member
-    const who = memberName({ members, mergedInto }, peer.member_id)
-    const [first = ''] = peer.files
-    const count = overlapFileCount(peer)
-    // The server names the first shared files and counts the rest.
-    const listed = count > peer.files.length ? [...peer.files, `and ${count - peer.files.length} more`] : peer.files
-    return (
-      <Fragment key={peer.run_id}>
-        <Tooltip content={`${listed.join('\n')}\n\nalso being changed by ${who}`}>
-          <button
-            type="button"
-            onClick={() => {
-              navigate('run', { runId: peer.run_id })
-            }}
-            aria-label={`${count} overlapping file${count === 1 ? '' : 's'} with ${who}, open their session`}
-            className={cn(
-              focusRing,
-              'inline-flex min-h-[22px] coarse:min-h-11 min-w-0 max-w-full items-center gap-1.5 border border-state-needs-you/40 bg-state-needs-you/10 px-1.5 text-ui-sm hover:bg-state-needs-you/20',
-            )}
-          >
-            <TriangleAlert className="size-3.5 shrink-0 text-state-needs-you" aria-hidden />
-            <span className="max-w-32 truncate font-code">{basename(first)}</span>
-            {count > 1 && (
-              <span className="shrink-0 text-muted">+{count - 1}</span>
-            )}
-            <span className="max-w-28 shrink-0 truncate" style={{ color: member?.color }}>
-              {who}
-            </span>
-          </button>
-        </Tooltip>
-        {coarse && (
-          <span className="min-w-0 basis-full break-all font-code text-ui-xs text-muted">
-            {listed.join(' ')} - also being changed by {who}
-          </span>
-        )}
-      </Fragment>
-    )
-  })
+  if (!other) return null
+  const count = overlapFileCount(peer)
+  const branch = workingBranch(other)
+  const base = other.base_branch
+  return (
+    <li className="grid min-w-0 gap-0.5 py-2 last:pb-0">
+      <p className="truncate font-medium">{who} · {runLabel(other)}</p>
+      <p className="break-all text-muted">
+        <span className="font-code">{branch === 'HEAD' ? 'Detached HEAD' : branch}</span>
+        {base && <> · {base === run.base_branch ? 'same base' : 'base'} <span className="font-code">{base}</span></>}
+      </p>
+      {peer.files.map((path) => (
+        <Button
+          key={path}
+          variant="ghost"
+          size="sm"
+          className="h-auto min-h-6 min-w-0 justify-start px-1 text-left font-code break-all whitespace-normal text-accent coarse:h-auto coarse:min-h-11 coarse:px-0"
+          aria-label={`Open ${path} in ${who}’s changes`}
+          onClick={() => navigate('run', { runId: peer.run_id, view: 'changes', file: path })}
+        >
+          {path}
+        </Button>
+      ))}
+      {count > peer.files.length && <p className="text-muted">Showing {peer.files.length} of {count} shared files</p>}
+    </li>
+  )
 }
 
-function basename(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1)
-}
-
-function ConflictWarning({ run }: CardSlotProps) {
-  const peers = useStore((s) => s.overlaps[run.id])
-  if (!peers?.length) return null
+export function ConflictChips({ run }: CardSlotProps) {
+  // A handoff, loss of access or completion can arrive before the next overlap event.
+  const peers = useStore(useShallow((s) => s.overlaps[run.id]?.filter(({ run_id }) => {
+    const other = s.runs[run_id]
+    return other?.workspace_id === run.workspace_id && !isTerminal(other.status)
+  })))
+  if (!peers?.length || isTerminal(run.status)) return null
   const label = `Files also changed by ${peers.length} other session${peers.length === 1 ? '' : 's'}`
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button variant="link" size="sm" hint={label}>
-          <TriangleAlert />
-          {peers.length} {peers.length === 1 ? 'overlap' : 'overlaps'}
+          <Users aria-hidden />
+          <span>{peers.length} <span className="max-md:sr-only">{peers.length === 1 ? 'overlap' : 'overlaps'}</span></span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent aria-label="File overlap warnings">
-        <p className="mb-2 font-medium">Overlapping files</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <ConflictChips run={run} />
-        </div>
+      <PopoverContent aria-label="Shared files" className="text-ui-sm">
+        <p className="font-medium">Shared files</p>
+        <p className="text-muted">Edits to the same file can merge cleanly. Open a file to compare the other session’s changes.</p>
+        <ul className="divide-y divide-seam">
+          {peers.map((peer) => <SharedFiles key={peer.run_id} run={run} peer={peer} />)}
+        </ul>
       </PopoverContent>
     </Popover>
   )
 }
 
-registerSlot('card:meta', 'conflict', ConflictWarning)
+registerSlot('card:meta', 'conflict', ConflictChips)

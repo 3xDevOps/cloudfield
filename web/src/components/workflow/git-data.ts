@@ -9,7 +9,6 @@ import { coalesce } from '@/store/coalesce'
 
 interface TrackedLog {
   log?: RunGitLogResult
-  /** The last read's failure, kept beside the last good log it could not replace. */
   error?: string
   reading: boolean
 }
@@ -29,10 +28,10 @@ onPullRequestPoll((runID) => {
 useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useGitLogs.setState({}, true)
   if (state.gitSeq === previous.gitSeq) return
-  for (const runID of watched.keys()) {
-    if (state.gitSeq[runID] !== previous.gitSeq[runID]) {
-      refreshGitLog(runID)
-    }
+  for (const runID in useGitLogs.getState()) {
+    if (state.gitSeq[runID] === previous.gitSeq[runID]) continue
+    useGitLogs.setState({ [runID]: none })
+    if (watched.has(runID)) refreshGitLog(runID)
   }
 })
 
@@ -41,13 +40,14 @@ const logLimit = 50
 export function refreshGitLog(runID: string, client: Api = api): void {
   useGitLogs.setState((all) => ({ [runID]: { ...all[runID], reading: true } }))
   coalesce(owner, runID, async () => {
-    const identity = useStore.getState().identityKey
+    const { identityKey, gitSeq } = useStore.getState()
     const patch = await client.runGitLog({ run_id: runID, limit: logLimit }).then(
       (log): Partial<TrackedLog> => (log.error ? { error: log.error } : { log, error: undefined }),
       (cause): Partial<TrackedLog> => ({ error: message(cause) }),
     )
-    if (useStore.getState().identityKey !== identity) return
-    useGitLogs.setState((all) => ({ [runID]: { ...all[runID], ...patch, reading: false } }))
+    const state = useStore.getState()
+    if (state.identityKey !== identityKey || state.gitSeq[runID] !== gitSeq[runID]) return
+    useGitLogs.setState({ [runID]: { ...patch, reading: false } })
   })
 }
 

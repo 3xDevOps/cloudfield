@@ -209,6 +209,7 @@ func repoView(run *domain.Run, repoID string) (domain.Run, error) {
 	view := *run
 	view.WorkspaceID, view.Branch, view.Worktree = extra.WorkspaceID, extra.Branch, extra.Worktree
 	view.BaseBranch, view.BaseCommit = extra.BaseBranch, extra.BaseCommit
+	view.WorkingBranch, view.StartPR = extra.WorkingBranch, nil
 	return view, nil
 }
 
@@ -243,7 +244,7 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	// A session with no sandbox has no working tree to read: its recorded
 	// branch and published head answer, with why nothing more is known.
 	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && s.noSandbox(call.run.ID) {
-		result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: call.repo.Branch, AccountMemberID: string(call.account),
+		result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: cmp.Or(call.repo.WorkingBranch, call.repo.Branch), AccountMemberID: string(call.account),
 			Changes: []protocol.RunGitChange{}, Remotes: []protocol.RunGitRemote{}, Error: repoError(err)}
 		if call.repoOwner() == "" {
 			result.Head = call.run.LastCommit

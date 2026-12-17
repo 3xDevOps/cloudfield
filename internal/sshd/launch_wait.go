@@ -97,7 +97,7 @@ func wireWaiting(in *domain.LaunchIntent) *protocol.LaunchWaiting {
 // to start when there is room. The base is captured now, so the wait does
 // not move it. Over the member's cap the refusal stands; a launch that was
 // only sent behind the waiting ones then has none, and comes back untried.
-func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, granted domain.RunLimits, refusal error) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
+func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, granted domain.RunLimits, refusal error, selected *domain.LaunchBase) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
 	// What is refused here was not kept, so its refusal must not say it
 	// waits. A launch sent behind the waiting ones was never tried: it is
 	// neither kept nor refused, and its caller tries it, with untried as
@@ -115,17 +115,18 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	if len(params) > maxWaitingParams {
 		return notKept(fmt.Sprintf("this launch was not kept to wait: its request is %d bytes, and a launch that waits may be at most %d bytes", len(params), maxWaitingParams))
 	}
-	base, err := s.cfg.Runs.CaptureLaunchBase(ctx, domain.WorkspaceID(p.WorkspaceID), p.CachedBase)
-	if err != nil {
-		// The launch could not start with room either: its own error,
-		// with its code, is the answer.
-		return nil, "", rpcError(err)
+	if selected == nil {
+		base, captureErr := s.cfg.Runs.CaptureLaunchBase(ctx, domain.WorkspaceID(p.WorkspaceID), p.CachedBase)
+		if captureErr != nil {
+			return nil, "", rpcError(captureErr)
+		}
+		selected = &base
 	}
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
 		MemberID: member, WorkspaceID: domain.WorkspaceID(p.WorkspaceID), IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: params,
 		Harness: p.Harness, Task: strings.ToValidUTF8(p.Task[:min(len(p.Task), waitingTaskBytes)], ""),
-		Base: base, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, InPerson: domain.InPersonFrom(ctx), Refusal: refusal.Error(),
+		Base: *selected, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, InPerson: domain.InPersonFrom(ctx), Refusal: refusal.Error(),
 	}, maxWaitingLaunches, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):

@@ -36,6 +36,61 @@ func awaitWatchPatch(t *testing.T, e *Engine, diffs events.Subscription, run dom
 	}
 }
 
+func TestDiffWatchResumesSwitchedCheckoutAtSameTip(t *testing.T) {
+	ctx := t.Context()
+	bus, err := events.NewInProc(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	e := newTestEngine(t, bus)
+	seedWorkspace(t, e, serveTransport(t, e), "ws1")
+	base := bareRevParse(t, e, "ws1", "refs/heads/main")
+	// The source branch is a file where the backup's parent directory
+	// would be. Only the bare workspace needs that directory.
+	checkout, backup, err := e.CreateContinuingCheckout(ctx, "ws1", "run1", base, "main", "cloudfield/", "cloudfield", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs := subscribeTypes(t, bus, events.TypeRunDiff)
+	start := func() {
+		t.Helper()
+		if err = e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantBranch := func(name string) {
+		t.Helper()
+		ev, ok := nextEvent(t, diffs, 5*time.Second)
+		if !ok {
+			t.Fatalf("no switch to %s reported", name)
+		}
+		if p := ev.Payload.(events.RunDiffPayload); p.WorkingBranch != name || p.Head != base {
+			t.Fatalf("want %s at %s, got %+v", name, base, p)
+		}
+	}
+	start()
+	gitc(t, checkout, "switch", "-c", "topic/fix")
+	wantBranch("topic/fix")
+	e.StopDiffWatch("run1")
+	start()
+	gitc(t, checkout, "switch", "cloudfield")
+	wantBranch("cloudfield")
+	e.StopDiffWatch("run1")
+	gitc(t, checkout, "switch", "--detach")
+	start()
+	wantBranch("HEAD")
+	gitc(t, checkout, "switch", "topic/fix")
+	wantBranch("topic/fix")
+	branches := subscribeTypes(t, bus, events.TypeGitBranch)
+	tip := gitc(t, checkout, "commit-tree", "HEAD^{tree}", "-p", base, "-m", "commit only")
+	gitc(t, checkout, "update-ref", "refs/heads/topic/fix", tip, base)
+	ev, ok := nextEvent(t, branches, 5*time.Second)
+	if !ok || ev.Payload.(events.GitBranchPayload).Commit != tip || bareRevParse(t, e, "ws1", "refs/heads/"+backup) != tip {
+		t.Fatalf("a ref-only update on the switched branch did not reach %s: %+v", backup, ev.Payload)
+	}
+}
+
 func TestDiffWatchContinuesAfterBackendError(t *testing.T) {
 	bus, err := events.NewInProc(t.Context(), nil)
 	if err != nil {

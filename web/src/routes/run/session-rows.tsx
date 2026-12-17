@@ -187,8 +187,7 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const control = useImplicitControl(run, agent)
-  // The server refuses every steer on a protected session, an admin's too.
-  const delivers = Boolean(room) && maySteer && !run.protected && control.canAct
+  const delivers = Boolean(room) && maySteer && control.canAct
   const takes = useCapability().hasMethod('run.room.take_back') && Boolean(room)
   const latest = useRef({ agent, nav, room })
   latest.current = { agent, nav, room }

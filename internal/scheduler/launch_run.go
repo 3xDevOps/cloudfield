@@ -70,6 +70,8 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		Status:          domain.RunQueued,
 		BaseCommit:      base.Commit,
 		BaseBranch:      base.Branch,
+		WorkingBranch:   base.WorkingBranch,
+		StartPR:         base.StartPR,
 		BaseSource:      source,
 		BaseCheckedAt:   base.CheckedAt,
 		Fallback:        opts.Fallback,
@@ -88,6 +90,10 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 // anything of the session exists, and returns opts with the name as run's
 // repository takes it. A blank name lets the server name the branch.
 func (s *Scheduler) launchBranch(ctx context.Context, run *domain.Run, opts domain.LaunchOptions) (domain.LaunchOptions, error) {
+	if run.WorkingBranch != "" {
+		run.BranchSource = domain.BranchLaunch
+		return opts, nil
+	}
 	if strings.TrimSpace(opts.Branch) == "" {
 		opts.Branch = ""
 		return opts, nil

@@ -157,6 +157,8 @@ type Run struct {
 	// live or ended, on run.get and run.list.
 	WaitConditions []WaitCondition `json:"wait_conditions,omitempty"`
 	Branch         string          `json:"branch"`
+	WorkingBranch  string          `json:"working_branch,omitempty"`
+	StartPR        *BranchPR       `json:"start_pr,omitempty"`
 	// BranchSource is who named Branch: agent, fallback, or launch for a
 	// person at launch; empty while the name is provisional.
 	BranchSource string `json:"branch_source,omitempty"`
@@ -233,12 +235,13 @@ func RunLivenessFromDomain(l domain.RunLiveness) *RunLiveness {
 }
 
 type RunRepo struct {
-	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
-	Path        string `json:"path"`
-	Branch      string `json:"branch"`
-	BaseBranch  string `json:"base_branch,omitempty"`
-	Primary     bool   `json:"primary"`
+	WorkspaceID   string `json:"workspace_id"`
+	Name          string `json:"name"`
+	Path          string `json:"path"`
+	Branch        string `json:"branch"`
+	WorkingBranch string `json:"working_branch,omitempty"`
+	BaseBranch    string `json:"base_branch,omitempty"`
+	Primary       bool   `json:"primary"`
 }
 
 func RunRepos(r *domain.Run, primaryName string) []RunRepo {
@@ -247,10 +250,10 @@ func RunRepos(r *domain.Run, primaryName string) []RunRepo {
 	}
 	repos := make([]RunRepo, 0, 1+len(r.Extras))
 	repos = append(repos, RunRepo{
-		WorkspaceID: string(r.WorkspaceID), Name: primaryName, Path: domain.PrimaryRepoPath, Branch: r.Branch, BaseBranch: r.BaseBranch, Primary: true,
+		WorkspaceID: string(r.WorkspaceID), Name: primaryName, Path: domain.PrimaryRepoPath, Branch: r.Branch, WorkingBranch: r.WorkingBranch, BaseBranch: r.BaseBranch, Primary: true,
 	})
 	for _, extra := range r.Extras {
-		repos = append(repos, RunRepo{WorkspaceID: string(extra.WorkspaceID), Name: extra.Name, Path: extra.Path, Branch: extra.Branch, BaseBranch: extra.BaseBranch})
+		repos = append(repos, RunRepo{WorkspaceID: string(extra.WorkspaceID), Name: extra.Name, Path: extra.Path, Branch: extra.Branch, WorkingBranch: extra.WorkingBranch, BaseBranch: extra.BaseBranch})
 	}
 	return repos
 }
@@ -410,6 +413,8 @@ func RunFromDomain(r *domain.Run) Run {
 		PendingInputs:       []domain.RunInputRequest{},
 		Branch:              r.Branch,
 		BranchSource:        string(r.BranchSource),
+		WorkingBranch:       r.WorkingBranch,
+		StartPR:             r.StartPR,
 		LastCommit:          r.LastCommit,
 		LastCommitAt:        rfc3339ValuePtr(r.LastCommitAt),
 		Protected:           r.Protected,
@@ -531,6 +536,8 @@ type ServerInfoResult struct {
 }
 
 const FeatureMultiRepo = "multi-repo"
+
+const FeatureBranchStart = "branch-start"
 
 // FeaturePermission marks a server whose run.launch takes permission; an
 // older one drops it and runs the agent as root.
@@ -734,6 +741,13 @@ type RunLaunchParams struct {
 	// https://linear.app/<workspace>/issue/<TEAM>-<number>[/<slug>]. Empty
 	// takes the first such link in Task.
 	LinearIssueURL string `json:"linear_issue_url,omitempty"`
+	FromBranch     string `json:"from_branch,omitempty"`
+	FromWorkspace  bool   `json:"from_workspace,omitempty"`
+	ContinueBranch bool   `json:"continue_branch,omitempty"`
+	PullRequest    int    `json:"pull_request,omitempty"`
+	// PullRequestRepository binds a picker selection to the reviewed source.
+	// A number alone looks up the PR in the current source (session --pr).
+	PullRequestRepository string `json:"pull_request_repository,omitempty"`
 	// Branch is the name of the session's branch, used exactly as given
 	// after trimming the space around it, and final: the agent cannot
 	// rename it. The launch is refused with -32602 when the name is not a

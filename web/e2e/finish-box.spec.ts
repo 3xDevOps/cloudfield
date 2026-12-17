@@ -129,18 +129,18 @@ test('work merged into its base closes as merged, then Archive opens the next se
   await box(page).getByRole('button', { name: 'Archive' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Rename the billing webhooks' })).toBeAttached()
   expect(planted.sent[1]).toBe('run.archive {"run_id":"run-finish-1","archived":true}')
-  await expect(box(page)).toContainText('Finished · no unmerged commits')
+  await expect(box(page)).toContainText('Finished · ready for review')
 })
 
-test('unmerged work is named on the row and Close anyway closes without a second dialog', async ({ page, aether }) => {
+test('a session can finish successfully without merging its commits', async ({ page, aether }) => {
   const planted = await open(page, aether, { check: { warnings: [unmerged] } })
   const row = box(page).getByRole('button', { name: 'Finished · commits not merged into main' })
   await expect(row).toBeVisible()
   expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(36)
   await row.click()
   await expect(box(page).getByText('Commits on cloudfield/run-finish-1 are not merged into main. The branch stays.')).toBeVisible()
-  await expect(box(page).getByRole('button', { name: 'Mark complete' })).toHaveCount(0)
-  await box(page).getByRole('button', { name: 'Close anyway' }).click()
+  await expect(box(page).getByRole('button', { name: 'Close anyway' })).toHaveCount(0)
+  await box(page).getByRole('button', { name: 'Mark complete' }).click()
   await ends(page, planted, 'Marked complete')
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])

@@ -386,16 +386,14 @@ affects, such as **Finished · merged into main** or **Finished · commits not
 merged into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
-  the branch and removes the sandbox like **Close**. The row offers it when
-  the close affects nothing it would have to name.
+  the backup branch and removes the sandbox like **Close**. An open PR or
+  commits not merged into the base do not stop you from finishing.
 - **Close as merged** is offered instead when the session's work is merged
   and none of its pull requests is still open; it records the session as
   `merged`. The server reads that from its own copy of the repository, so a
   pull request the agent opened and merged itself with `gh` counts.
-- **Close anyway** is whichever of those two closes applies, offered when the
-  row names something the close affects. It closes on the click when the row
-  names only an open pull request or unmerged commits; anything else asks in
-  a dialog that lists it.
+- **Close anyway** means the check failed or the close affects something
+  else, such as a running subsession. Expand the row to see the details.
 - **Not yet** says the work is not finished: the session leaves review and
   reads **Answered**, "Not finished yet". Once the server
   accepts it, the session's Chat view opens with the composer focused so you
@@ -428,6 +426,11 @@ the same warnings itself and asks only over those other than an open pull
 request or unmerged commits. A check that fails shows its error and
 still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
+
+**Mark complete** and `cfd close <session-id> --outcome completed` save the
+work without claiming a merge. Neither asks again just because a PR is open
+or a commit is unmerged. You can archive the completed session individually
+without changing the PR. Bulk cleanup still leaves open PRs visible.
 
 `cfd close` prints the warnings to stderr and asks `Close anyway? [y/N]` on
 a terminal; `--force` skips the question. Without a terminal it prints them
@@ -2904,7 +2907,7 @@ describe how a new sandbox replaces the old one.
 
 | Action | Sandbox | Checkout | Resume |
 | --- | --- | --- | --- |
-| **Close** (`cfd close <session-id> --outcome merged` or `abandoned`) and **Mark complete** | Removed by the session's end once it has committed and published the work, with every disk, the files git ignores and what was installed ([How a session ends](#how-a-session-ends)). | Removed by the end once its branch, or another branch or tag of the workspace, holds all of its work; kept otherwise, with why ([A kept checkout](#a-kept-checkout)). | In a new sandbox on its branch: **Resume** or `cfd resume <session-id>` ([Resuming an ended session](#resuming-an-ended-session)). |
+| **Close** (`cfd close <session-id> --outcome completed`, `merged` or `abandoned`) and **Mark complete** | Removed by the session's end once it has committed and published the work, with every disk, the files git ignores and what was installed ([How a session ends](#how-a-session-ends)). | Removed by the end once its branch, or another branch or tag of the workspace, holds all of its work; kept otherwise, with why ([A kept checkout](#a-kept-checkout)). | In a new sandbox on its branch: **Resume** or `cfd resume <session-id>` ([Resuming an ended session](#resuming-an-ended-session)). |
 | A Background session finishes | As **Close**. | As **Close**. | As **Close**; it reopens as a Standard session. |
 | **Kill run** (`cfd kill <session-id>`) | As **Close**; the commit is a `wip:` one. | As **Close**. | As **Close**. |
 | **Delete run** (`cfd delete <session-id>`) | Removed. | Removed with the transcript and records. | No. |
@@ -3414,25 +3417,17 @@ capture that fails, keeps them all:
   alone`. The session's reason then gains `work could not be captured: the
   session VM stopped before its final commit and is gone`.
 
-**After a squash merge.** A session can switch local branches while
-[its workspace branch keeps the same name](teams.md#workspaces). The old
-commits may be missing from the base branch's history even though their
-changes landed. Cloudfield checks the last 1,024 updates to the workspace
-branch for the exact tip it published for this session. If merging that tip
-into the base branch or a commit since the fork adds nothing, Cloudfield
-saves the original commits too, instead of keeping the whole checkout for
-that branch. An empty diff alone does not count. This exception does not
-cover stashes, unfinished operations or uncommitted files.
+**Recover a local branch.** When a checkout is removed, Cloudfield saves
+local branch commits that would otherwise be lost, including screenshots
+on a separate branch or original commits after a squash. The session owner
+can open **Branch and pull requests → Saved branches**, select **Restore…**,
+enter an unused name and choose **Create branch**. This makes that history
+visible to the workspace. It does not push upstream. To use it, start a
+[new session from that workspace branch](teams.md#working-on-branches).
 
-An admin can list the saved tips on the server and recover one as a
-branch. For an extra repository use that workspace's ID, with the same
-session ID. Like session branches, the saved tips stay until the workspace
-is deleted.
-
-```sh
-sudo git -C /var/lib/aether/repos/<workspace-id>.git for-each-ref refs/aether/landed/<session-id>/
-sudo git -C /var/lib/aether/repos/<workspace-id>.git branch recovered <commit>
-```
+Saving is subject to the workspace's [push limit](teams.md#push-and-publish-bounds).
+If it fails, Cloudfield keeps the checkout. Resume to save the work yourself.
+A stash, dirty worktree or unfinished operation can still need the checkout.
 
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes

@@ -14,11 +14,11 @@ import (
 // RunFilter narrows the runs run.list reads. A nil Reach keeps every
 // workspace; otherwise a run is kept when all its workspaces, those of its
 // extra repositories included, are in it. Query keeps the runs that hold
-// each of its words in their title, task, branch, ID, agent or workspace
-// name, ignoring ASCII case. TopLevel pages the rows of a list that draws
-// subsessions under their parent, in the order it shows them: the finished
-// runs listed under another are left out, the ones that ended failed or
-// interrupted come first, and archived ones the last archived first.
+// each of its words in their title, task, working or backup branch, starting
+// PR, ID, agent or workspace name, ignoring ASCII case. TopLevel pages the
+// rows of a list that draws subsessions under their parent, in the order
+// it shows them: finished runs listed under another are left out, failed or
+// interrupted runs come first, and archived ones the last archived first.
 type RunFilter struct {
 	Workspace domain.WorkspaceID
 	Reach     []domain.WorkspaceID
@@ -158,19 +158,23 @@ func (f RunFilter) where() (string, []any, error) {
 	return strings.Join(clauses, " AND "), args, nil
 }
 
+const startingPRKey = `CASE WHEN r.start_pr = '' THEN '' ELSE
+	lower(json_extract(r.start_pr, '$.repository')) || '#' || json_extract(r.start_pr, '$.number') END`
+
 // holdsWord is whether the run under alias r holds a word in what a member
 // searches it by, bound by wordArgs. A Searcher does not search by what a
 // carried session wrote that they do not read: the title the run wrote,
-// the task its parent session gave it, and the branch named from either.
+// the task its parent session gave it, and the branches and pull request
+// it started from or named from either.
 func (f RunFilter) holdsWord() string {
 	if f.Searcher == "" {
-		return wordIn(`r.title`, `r.task`, `r.branch`)
+		return wordIn(`r.title`, `r.task`, `r.branch || char(10) || r.working_branch || char(10) || `+startingPRKey)
 	}
 	parent := `COALESCE(` + writerOf(`(SELECT parent_run_id FROM run_children WHERE run_id = r.id)`) +
 		`, (SELECT parent_writer FROM run_children WHERE run_id = r.id)) <> ?`
 	return wordIn(`CASE WHEN `+hiddenFrom(`r.id`)+` THEN '' ELSE r.title END`,
 		`CASE WHEN `+parent+` THEN '' ELSE r.task END`,
-		`CASE WHEN `+hiddenFrom(`r.id`)+` OR `+parent+` THEN '' ELSE r.branch END`)
+		`CASE WHEN `+hiddenFrom(`r.id`)+` OR `+parent+` THEN '' ELSE r.branch || char(10) || r.working_branch || char(10) || `+startingPRKey+` END`)
 }
 
 // searchedBy is f with no Searcher while this database carries nothing,

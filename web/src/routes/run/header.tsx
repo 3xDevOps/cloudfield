@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState, type Ref } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, MessagesSquare, Network, PanelRight, ScrollText, Users } from '@/components/icons'
+import { ArrowUpRight, Camera, Copy, Eye, GitBranch, GitCommitHorizontal, MessageSquarePlus, MessagesSquare, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -509,6 +509,26 @@ export function RunHeader({
   useHeaderPrimary(focused && Boolean(primary || (kept && !plain && resume)))
   const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
+  const { checkout, base } = pullRequest.repos[0]!
+  const detached = checkout === 'HEAD'
+  const branchName = detached ? 'Detached HEAD' : checkout
+  const prefix = mobile ? '' : branchName.slice(0, Math.min(branchName.indexOf('/') + 1, 12))
+  const branch = controls && checkout && (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Branch details: ${branchName}`}
+      hint={`${branchName}${base ? ` · Base: ${base}` : ''} · Show branch details`}
+      onClick={() => nav.reveal('details-branches')}
+      className={mobile ? 'relative mr-1 max-w-[35vw] self-center border border-seam coarse:h-9 coarse:px-2 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2' : 'min-w-0 max-w-[min(30cqw,26rem)] shrink @max-[860px]/views:max-w-28 @max-[660px]/views:px-1.5'}
+    >
+      {detached ? <GitCommitHorizontal aria-hidden /> : <GitBranch aria-hidden />}
+      <span className="flex min-w-0 font-code @max-[660px]/views:hidden">
+        {prefix && <span className="shrink-0">{prefix}</span>}
+        <span className="min-w-0 truncate [direction:rtl]"><span dir="ltr">{branchName.slice(prefix.length)}</span></span>
+      </span>
+    </Button>
+  )
   const presence = controls && run.mode === 'acp' && shared
   // The viewer's own login gives way first, then the watchers, the words, the multiplayer controls' words a step at a time,
   // the Side questions toggle, the pull request, the panel switches, which people use most, and last whose account pays
@@ -572,6 +592,7 @@ export function RunHeader({
           onWorkflow={onWorkflow}
           sideQuestions={sideItem}
           extra={extra}
+          branch={branch}
           pullRequest={pullRequest.status}
         />
         {!keyboard && <WaitLine run={run} />}
@@ -610,6 +631,7 @@ export function RunHeader({
         {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
         {/* It holds the row's end padding, which Chromium leaves out of an overflowing row's scrollWidth. */}
         <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1 pr-2">
+          {branch}
           {pullRequestShown && !pullRequestFolded && pullRequest.status}
           {controls && beside && <Button size="sm" variant="secondary" disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
           {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}

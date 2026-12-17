@@ -7,8 +7,47 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
+
+func TestVMPreparedOriginDoesNotStandInForSource(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	runGit(t, root, "init", "-b", "main", repo)
+	runGit(t, repo, "commit", "--allow-empty", "-m", "workspace")
+	runGit(t, repo, "switch", "-c", "incoming")
+	runGit(t, repo, "commit", "--allow-empty", "-m", "source")
+	source := runGit(t, repo, "rev-parse", "HEAD")
+	runGit(t, repo, "switch", "main")
+	for _, id := range []guest.Checkout{
+		{Branch: "backport", BaseBranch: "main", Base: source, Origin: repo},
+		{Branch: "main", BaseBranch: "main", Base: source, Head: source, Origin: gitengine.NoCheckoutOrigin},
+	} {
+		dir := filepath.Join(root, id.Branch)
+		runGit(t, root, "clone", "--no-checkout", repo, dir)
+		runGit(t, dir, "checkout", "-b", gitengine.PreparedBranch, source)
+		if err := prepareBranch(t.Context(), dir, id); err != nil {
+			t.Fatal(err)
+		}
+		if got := runGit(t, dir, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main"); got != "" && got != source {
+			t.Fatalf("%s compares with workspace main at %s", id.Branch, got)
+		}
+		if id.Head != "" {
+			if got := runGit(t, dir, "remote"); got != "" {
+				t.Fatalf("fork checkout inherited remotes: %s", got)
+			}
+			runGit(t, dir, "remote", "add", "origin", repo)
+			if err := prepareBranch(t.Context(), dir, id); err != nil {
+				t.Fatal(err)
+			}
+			if got := runGit(t, dir, "remote", "get-url", "origin"); got != repo {
+				t.Fatalf("reboot lost the chosen origin: %s", got)
+			}
+		}
+	}
+}
 
 func (p *gitPair) boot(t *testing.T, origin string) {
 	t.Helper()

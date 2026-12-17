@@ -142,10 +142,7 @@ func TestRunSeenAuthorization(t *testing.T) {
 	}
 }
 
-// A completed session archives once nothing it holds would be lost: an open
-// pull request refuses it, while possibly unmerged commits or protection,
-// which a close only warns about, do not.
-func TestRunArchiveCompletedHoldsOpenWork(t *testing.T) {
+func TestRunArchiveCompletedKeepsOpenPRAndRequiresReview(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
@@ -159,8 +156,12 @@ func TestRunArchiveCompletedHoldsOpenWork(t *testing.T) {
 	}
 	err := admin.Call(protocol.MethodRunArchive, protocol.RunArchiveParams{RunID: string(open.ID), Archived: true}, nil)
 	var pe *protocol.Error
-	if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "acme/api#7") {
-		t.Fatalf("archive of a completed session with an open pull request = %v, want CodeInvalidState naming it", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prs, readErr := db.RunPullRequests(ctx, open.ID)
+	if readErr != nil || len(prs) != 1 || prs[0].State != "open" {
+		t.Fatalf("recorded PR after archiving its session = %+v, %v", prs, readErr)
 	}
 
 	review := createRunWithStatus(t, e, domain.RunCompleted)

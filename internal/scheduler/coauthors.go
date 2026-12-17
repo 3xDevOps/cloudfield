@@ -99,6 +99,10 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 			g.Questions = ws.Questions && !r.Protected
 		}
 		g.Parent = string(r.ParentRunID)
+		g.BranchFixed, g.ReviewBase = r.BranchSource != "" || r.WorkingBranch != "", r.BaseBranch
+		if r.StartPR != nil {
+			g.PullRequest = r.StartPR.Number
+		}
 		g.LinearIssue, g.LinearIssueURL, _ = linear.ParseIssueURL(r.LinearIssueURL)
 	}
 	return g

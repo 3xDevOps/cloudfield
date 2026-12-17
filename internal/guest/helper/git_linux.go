@@ -329,6 +329,9 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 // other origin stays what the session made it. A boot at the carried
 // endpoint also drops the checkout's redirects (gitengine.DropRedirects).
 func reorigin(ctx context.Context, dir, origin string) error {
+	if origin == gitengine.NoCheckoutOrigin {
+		origin = ""
+	}
 	if domain.CarriedOrigin(origin) {
 		if err := gitengine.DropRedirects(dir, func(args ...string) (string, error) { return ownerGitOutput(ctx, dir, nil, args...) }); err != nil {
 			return fmt.Errorf("reset redirects: %w", err)
@@ -394,11 +397,10 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	}
 	git := func(args ...string) (string, error) {
 		out, gitErr := ownerGitOutput(ctx, dir, nil, args...)
-		// The origin may hold a credential, and this error becomes the session's failure reason.
-		if gitErr != nil && id.Origin != "" {
-			gitErr = errors.New(strings.ReplaceAll(gitErr.Error(), id.Origin, "<origin>"))
-		}
 		return strings.TrimSpace(out), gitErr
+	}
+	if err = gitengine.SetCheckoutOrigin(git, id.Origin, id.BaseBranch, id.Base); err != nil {
+		return err
 	}
 	steps := gitengine.VMCheckoutSettings(id)
 	// The index holds the stat data of the server that made the disk, so
@@ -422,7 +424,11 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	if err != nil {
 		return err
 	}
-	if _, err = git("checkout", "--quiet", "-B", id.Branch, id.Head); err != nil {
+	checkout := []string{"checkout", "--quiet", "-B", id.Branch, id.Head}
+	if id.Branch == "HEAD" {
+		checkout = []string{"checkout", "--quiet", "--detach", id.Head}
+	}
+	if _, err = git(checkout...); err != nil {
 		return err
 	}
 	if _, err = reconvert(git, changed, id.Head); err != nil {

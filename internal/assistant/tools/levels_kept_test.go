@@ -458,10 +458,11 @@ var outsidePaths = func() map[string][]string {
 			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
 			publish_refusals[].branch publish_refusals[].command publish_refusals[].error publish_refusals[].head
 			publish_refusals[].note publish_refusals[].outcome publish_refusals[].retry_reason reason refused_model
-			repos[].base_branch repos[].branch repos[].name repos[].path repos[].workspace_id review
+			repos[].base_branch repos[].branch repos[].name repos[].path repos[].working_branch repos[].workspace_id review
 			sandbox.disk.measured_at sandbox.ended_before sandbox.error sandbox.instance sandbox.released_at
-			sandbox.released_for sandbox.retry_at sandbox.state sandbox.step stalled state subsessions.next_before
-			switching task title turn_started_at via wait.detail wait.error wait.kind wait_conditions[].created_at
+			sandbox.released_for sandbox.retry_at sandbox.state sandbox.step stalled start_pr.base_branch start_pr.head_branch
+			start_pr.head_repository start_pr.number start_pr.repository start_pr.title state subsessions.next_before
+			switching task title turn_started_at via working_branch wait.detail wait.error wait.kind wait_conditions[].created_at
 			wait_conditions[].delivered_at wait_conditions[].detail wait_conditions[].ended_by_member_id
 			wait_conditions[].ended_cause wait_conditions[].expires_at wait_conditions[].head_sha wait_conditions[].id
 			wait_conditions[].kind wait_conditions[].last_checked_at wait_conditions[].last_delivery_error

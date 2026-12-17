@@ -225,6 +225,9 @@ const (
 // CoordStatusResult is the result of coord.status: who the caller is,
 // exactly the peers it may message, and how many messages are waiting.
 type CoordStatusResult struct {
+	BranchFixed   bool   `json:"branch_fixed,omitempty"`
+	ReviewBase    string `json:"review_base,omitempty"`
+	PullRequest   int    `json:"pull_request,omitempty"`
 	WireVersion   string `json:"wire_version"`
 	RunID         string `json:"run_id"`
 	WorkspaceID   string `json:"workspace_id"`

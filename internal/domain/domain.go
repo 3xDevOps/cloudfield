@@ -1098,6 +1098,10 @@ type Run struct {
 	Branch string
 	// BranchSource is who named Branch.
 	BranchSource BranchSource
+	// WorkingBranch is the checkout's local name when it differs from the
+	// session's backup branch. HEAD means detached, never a push target.
+	WorkingBranch string
+	StartPR       *BranchPR
 	// LastCommit is the most recently published commit on the run branch.
 	LastCommit   string
 	LastCommitAt time.Time
@@ -1344,14 +1348,15 @@ func (b ServerBusy) Idle() bool {
 }
 
 type RunRepo struct {
-	WorkspaceID WorkspaceID
-	Name        string
-	Path        string
-	Branch      string
-	BaseBranch  string
-	BaseCommit  string
-	Worktree    string
-	Key         RunID
+	WorkspaceID   WorkspaceID
+	Name          string
+	Path          string
+	Branch        string
+	WorkingBranch string
+	BaseBranch    string
+	BaseCommit    string
+	Worktree      string
+	Key           RunID
 }
 
 const PrimaryRepoPath = "/workspace"

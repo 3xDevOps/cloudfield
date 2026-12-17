@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -87,6 +88,39 @@ func failVMSnapshot(t *testing.T, w *vmWatch, next func(time.Duration) *events.R
 	return *got.NotCurrent
 }
 
+func TestVMSwitchDuringRepeatedSnapshotFailureSurvivesRecovery(t *testing.T) {
+	r := newBaseReceive(t)
+	_, next := vmDiffs(t, r)
+	w := r.watch(t)
+	first := failVMSnapshot(t, w, next)
+	var saved string
+	r.e.cfg.OnCheckoutBranch = func(_ context.Context, run domain.RunID, repo domain.WorkspaceID, name string) error {
+		if run != baseRun || repo != "" {
+			t.Fatalf("unexpected checkout %s/%s", run, repo)
+		}
+		saved = name
+		return nil
+	}
+	failed, err := json.Marshal(events.RunDiffPayload{WorkingBranch: "backports/auth", NotCurrent: &events.DiffNotCurrent{Error: "git add: disk full"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.record(failed); err != nil {
+		t.Fatal(err)
+	}
+	got := next(5 * time.Second)
+	if got == nil || got.NotCurrent == nil || !got.NotCurrent.Since.Equal(first.Since) || got.WorkingBranch != "backports/auth" || saved != got.WorkingBranch {
+		t.Fatalf("same failure after switching published %+v, saved %q", got, saved)
+	}
+	tree, data := r.reportedSnapshot(t)
+	if err = w.record(data); err != nil {
+		t.Fatal(err)
+	}
+	if got = next(5 * time.Second); got == nil || got.NotCurrent != nil || got.Tree != tree || saved != "backports/auth" {
+		t.Fatalf("recovery without another switch published %+v, saved %q", got, saved)
+	}
+}
+
 // A tree whose file list is too long to list is recorded and acknowledged;
 // only its list is marked not current, from the first moment it stopped
 // being current until a tree whose list is shown.
@@ -130,26 +164,30 @@ func TestATreeTooLongToListMarksTheDiffNotCurrent(t *testing.T) {
 	if !first.Since.Equal(got.NotCurrent.Since) {
 		t.Fatalf("a failure after a tree too long to list is not current since %v, want since %v", first.Since, got.NotCurrent.Since)
 	}
-	if err := w.record(data); err != nil {
+	switched, err := json.Marshal(events.RunDiffPayload{Tree: tree, Head: gitOutput(t, r.checkout, "rev-parse", "HEAD"), WorkingBranch: "topic/fix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.record(switched); err != nil {
 		t.Fatalf("a tree too long to list after a failure = %v, want it recorded", err)
 	}
 	got = next(10 * time.Second)
-	if got == nil || got.NotCurrent == nil || got.NotCurrent.Error != "2 files changed: too many to list." || !got.NotCurrent.Since.Equal(first.Since) {
+	if got == nil || got.WorkingBranch != "topic/fix" || got.NotCurrent == nil || got.NotCurrent.Error != "2 files changed: too many to list." || !got.NotCurrent.Since.Equal(first.Since) {
 		t.Fatalf("a tree too long to list published %+v, want the diff still not current since %v", got, first.Since)
 	}
-	if err := os.Remove(tooLong); err != nil {
+	if err = os.Remove(tooLong); err != nil {
 		t.Fatal(err)
 	}
 	r.write(t, "more.txt", "a listable change\n")
 	r.commit(t, "more")
 	_, data = r.reportedSnapshot(t)
-	if err := w.record(data); err != nil {
+	if err = w.record(data); err != nil {
 		t.Fatalf("a listable tree = %v, want it recorded", err)
 	}
 	if got = next(10 * time.Second); got == nil || got.NotCurrent != nil || len(got.Files) == 0 {
 		t.Fatalf("a listable tree after one too long to list published %+v, want its files as current", got)
 	}
-	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) || w.notCurrent != nil {
+	if _, err = os.Stat(marker); !errors.Is(err, os.ErrNotExist) || w.notCurrent != nil {
 		t.Fatalf("a listable tree left the not-current state %+v, marker: %v", w.notCurrent, err)
 	}
 }

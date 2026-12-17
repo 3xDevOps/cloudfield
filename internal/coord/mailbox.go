@@ -102,11 +102,16 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	if capabilities, rpcErr = s.memoryCapabilities(ctx, self, capabilities); rpcErr != nil {
 		return protocol.CoordStatusResult{}, rpcErr
 	}
+	startPR := 0
+	if self.StartPR != nil {
+		startPR = self.StartPR.Number
+	}
 	if s.cfg.Disabled {
 		task, taskBytes, taskTruncated := boundStatusText(self.Task)
 		return protocol.CoordStatusResult{
 			WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
 			WorkspaceID: string(self.WorkspaceID), MemberID: string(self.MemberID),
+			BranchFixed: self.BranchSource != "" || self.WorkingBranch != "", ReviewBase: self.BaseBranch, PullRequest: startPR,
 			Task: task, TaskBytes: taskBytes, TaskTruncated: taskTruncated,
 			Peers: []protocol.CoordPeer{}, Capabilities: capabilities,
 		}, nil
@@ -158,6 +163,7 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	return protocol.CoordStatusResult{
 		WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
 		WorkspaceID: string(self.WorkspaceID), MemberID: string(self.MemberID),
+		BranchFixed: self.BranchSource != "" || self.WorkingBranch != "", ReviewBase: self.BaseBranch, PullRequest: startPR,
 		Task: task, TaskBytes: taskBytes, TaskTruncated: taskTruncated,
 		ParentRunID: parent, Peers: peers, PeerTotal: total,
 		PeersTruncated: total > len(peers), Unread: unread,

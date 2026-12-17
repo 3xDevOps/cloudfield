@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -40,6 +41,9 @@ func init() {
 			"cloudfield session \"fix the flaky login test\" --agent claude --permission-prompts allow\n" +
 			"cloudfield session set run-d6ay38tj8j --permission-prompts ask\n" +
 			"cloudfield session \"fix the login redirect\" --agent claude --branch fix/login-redirect\n" +
+			"cloudfield session \"backport the fix\" --agent claude --from release --branch fix/backport\n" +
+			"cloudfield session \"finish the migration\" --agent codex --continue-branch migration\n" +
+			"cloudfield session \"address review comments\" --agent codex --pr 42\n" +
 			"cloudfield session conversation run-d6ay38tj8j retry\n" +
 			"cloudfield session lift run-d6ay38tj8j",
 		flags: true,
@@ -79,7 +83,11 @@ func runRun(args []string) error {
 	idempotencyKey := fs.String("idempotency-key", "", "the key a failed or interrupted launch printed: the retry returns that launch's session instead of starting another (default: a new key)")
 	noWait := fs.Bool("no-wait", false, "fail at once when the server has no memory or disk for the session, instead of waiting until it has")
 	linearIssue := fs.String("linear-issue", "", "link the session to a Linear issue, https://linear.app/<workspace>/issue/<TEAM>-<number> (default: the first Linear issue link in the task)")
-	branch := fs.String("branch", "", "name of the session's branch, used exactly as typed: no prefix is added, and the agent cannot rename it (default: the agent names the branch)")
+	branch := fs.String("branch", "", "name the new branch exactly, without a prefix (default: the agent names it)")
+	from := fs.String("from", "", "start a new branch from this branch instead of the workspace base; optionally name it with --branch")
+	cont := fs.String("continue-branch", "", "work on this existing branch instead of creating a new one; does not push")
+	fromWorkspace := fs.Bool("from-workspace", false, "read --from or --continue-branch from the workspace instead of its mirror source")
+	pr := fs.String("pr", "", "work on the head branch of this GitHub pull request `number`; does not push")
 	var repos stringList
 	fs.Var(&repos, "repo", "also check out this workspace ID or name at /repos/<name> with its own session branch (repeatable)")
 	params := kvFlag{}
@@ -96,10 +104,17 @@ func runRun(args []string) error {
 	}
 	loginGiven := false
 	promptsGiven := false
+	var emptySource string
 	fs.Visit(func(f *flag.Flag) {
 		loginGiven = loginGiven || f.Name == "login"
 		promptsGiven = promptsGiven || f.Name == "permission-prompts"
+		if (f.Name == "from" || f.Name == "continue-branch" || f.Name == "pr") && strings.TrimSpace(f.Value.String()) == "" {
+			emptySource = f.Name
+		}
 	})
+	if emptySource != "" {
+		return fmt.Errorf("--%s needs a value", emptySource)
+	}
 	if loginGiven && *login == "" {
 		return fmt.Errorf("--login needs a name: %s lists yours", listLoginsCommand(*agent))
 	}
@@ -109,7 +124,11 @@ func runRun(args []string) error {
 	}
 	if i := slices.IndexFunc(rest, func(arg string) bool {
 		name, _, _ := strings.Cut(arg, "=")
-		return name == "--login" || name == "-login"
+		switch name {
+		case "--login", "-login", "--from", "-from", "--branch", "-branch", "--continue-branch", "-continue-branch", "--from-workspace", "-from-workspace", "--pr", "-pr":
+			return true
+		}
+		return false
 	}); i >= 0 {
 		stop := fs.Arg(0)
 		if parsed := len(args) - fs.NArg(); parsed > 0 && args[parsed-1] == "--" {
@@ -121,11 +140,34 @@ func runRun(args []string) error {
 		task = fs.Arg(0)
 	}
 	*branch = strings.TrimSpace(*branch)
+	*from, *cont = strings.TrimSpace(*from), strings.TrimSpace(*cont)
+	branchStart := *from != "" || *cont != "" || *pr != "" || *fromWorkspace
 	if *template != "" {
+		if branchStart {
+			return errors.New("--template launches a saved definition: drop --from, --continue-branch, --from-workspace and --pr")
+		}
 		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" || *branch != "" {
 			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, --branch, and --idempotency-key")
 		}
 		return launchTemplate(*workspace, *template, params)
+	}
+	switch {
+	case *pr != "" && (*from != "" || *cont != "" || *branch != "" || *fromWorkspace):
+		return errors.New("--pr selects the pull request's branch: drop --from, --continue-branch, --branch and --from-workspace")
+	case *cont != "" && (*from != "" || *branch != ""):
+		return errors.New("--continue-branch works on an existing branch: drop --from and --branch")
+	case *fromWorkspace && *from == "" && *cont == "":
+		return errors.New("--from-workspace requires --from or --continue-branch")
+	case branchStart && *cachedBase != "":
+		return errors.New("--cached-base applies only to a launch from the workspace base")
+	}
+	var pullRequest int
+	if *pr != "" {
+		n, err := strconv.Atoi(*pr)
+		if err != nil || n <= 0 {
+			return errors.New("--pr needs a positive GitHub pull request number")
+		}
+		pullRequest = n
 	}
 	if *mode != "" {
 		wireMode, err := parseLaunchMode(*mode)
@@ -145,7 +187,7 @@ func runRun(args []string) error {
 		return fmt.Errorf("invalid --children %q: want on or off", *children)
 	}
 	if *agent == "" || fs.NArg() > 1 || (task == "" && *mode == "headless") {
-		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [--branch <name>] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
+		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [[--from <branch>] [--branch <name>] | --continue-branch <branch> | --pr <number>] [--from-workspace] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
 	}
 	fromStdin := task == "-"
 	task, err = stdinText(task, "task", os.Stdin)
@@ -164,8 +206,11 @@ func runRun(args []string) error {
 		// Only an option that needs a feature needs the answer: a plain
 		// launch goes ahead, without waiting, when it cannot be read.
 		var info protocol.ServerInfoResult
-		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil && (len(repos) > 0 || *permission != "" || *prompts != "" || *login != "") {
+		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil && (branchStart || len(repos) > 0 || *permission != "" || *prompts != "" || *login != "") {
 			return err
+		}
+		if branchStart && !slices.Contains(info.Features, protocol.FeatureBranchStart) {
+			return fmt.Errorf("server %s cannot start a session from a branch or pull request; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if len(repos) > 0 && !slices.Contains(info.Features, protocol.FeatureMultiRepo) {
 			return fmt.Errorf("--repo: server %s does not support sessions with several repositories; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
@@ -204,6 +249,10 @@ func runRun(args []string) error {
 		params.PermissionPrompts = *prompts
 		params.LinearIssueURL = *linearIssue
 		params.Branch = *branch
+		params.FromBranch = cmp.Or(*from, *cont)
+		params.ContinueBranch = *cont != ""
+		params.FromWorkspace = *fromWorkspace
+		params.PullRequest = pullRequest
 		params.IdempotencyKey = cmp.Or(*idempotencyKey, cli.NewControlSessionID())
 		for _, repo := range repos {
 			id, err := workspaceIDIn(list.Workspaces, repo)
@@ -484,6 +533,19 @@ func launchCommand(params protocol.RunLaunchParams, fromStdin bool) string {
 	if params.LinearIssueURL != "" {
 		args = append(args, "--linear-issue", shellquote.Quote(params.LinearIssueURL))
 	}
+	if params.FromBranch != "" {
+		flag := "--from"
+		if params.ContinueBranch {
+			flag = "--continue-branch"
+		}
+		args = append(args, flag, shellquote.Quote(params.FromBranch))
+	}
+	if params.FromWorkspace {
+		args = append(args, "--from-workspace")
+	}
+	if params.PullRequest != 0 {
+		args = append(args, "--pr", strconv.Itoa(params.PullRequest))
+	}
 	if params.Branch != "" {
 		args = append(args, "--branch", shellquote.Quote(params.Branch))
 	}
@@ -551,7 +613,7 @@ func setupOutput(err error) string {
 // The retry differs from the refused launch, so it takes a new key.
 func cachedBaseLaunchError(err error, params protocol.RunLaunchParams, fromStdin bool) error {
 	var rpcErr *protocol.Error
-	if !errors.As(err, &rpcErr) || rpcErr == nil || len(rpcErr.Data) == 0 {
+	if params.FromBranch != "" || params.PullRequest != 0 || !errors.As(err, &rpcErr) || rpcErr == nil || len(rpcErr.Data) == 0 {
 		return err
 	}
 	var failure protocol.MirrorFailure

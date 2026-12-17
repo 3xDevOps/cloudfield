@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -61,17 +62,14 @@ type FreshSettings struct {
 const LFSConfigChanged = ".lfsconfig in the work tree differs from the base commit."
 
 // VMCheckoutSettings are the git configuration steps the first boot of a
-// VM checkout applies to its prepared clone, in order.
+// VM checkout applies to its prepared clone, in order, after
+// SetCheckoutOrigin.
 func VMCheckoutSettings(id guest.Checkout) [][]string {
-	steps := [][]string{
+	return [][]string{
 		{"config", cfgBase, id.Base},
 		{"config", cfgBranch, id.Branch},
 		{"config", cfgWorkspace, id.Workspace},
 	}
-	if id.Origin != "" {
-		steps = append(steps, []string{"remote", "set-url", "origin", id.Origin})
-	}
-	return steps
 }
 
 // freshSettings are the settings a new checkout of key's session gets with
@@ -91,12 +89,16 @@ func (e *Engine) freshSettings(ctx context.Context, key domain.RunID, meta runMe
 	if err = e.cloneRepo(ctx, meta.Workspace, dir, "--quiet", "--shared", "--no-checkout", repo, dir); err != nil {
 		return FreshSettings{}, err
 	}
-	steps := checkoutSettings(meta, origin)
+	steps := checkoutSettings(meta)
 	if meta.VM {
-		steps = VMCheckoutSettings(guest.Checkout{Base: meta.Base, Branch: meta.Branch, Workspace: string(meta.Workspace), Origin: origin})
+		steps = VMCheckoutSettings(guest.Checkout{Base: meta.Base, Branch: cmp.Or(meta.WorkingBranch, meta.Branch), Workspace: string(meta.Workspace)})
 	}
-	if err = e.applySettings(ctx, key, dir, origin, steps); err != nil {
+	if err = e.applySettings(ctx, dir, steps); err != nil {
 		return FreshSettings{}, err
+	}
+	git := func(args ...string) (string, error) { return e.git(ctx, dir, args...) }
+	if err = SetCheckoutOrigin(git, origin, "", ""); err != nil {
+		return FreshSettings{}, fmt.Errorf("gitengine: make the git settings of session %s: %w", key, err)
 	}
 	var fresh FreshSettings
 	if fresh.Config, err = os.ReadFile(filepath.Join(dir, ".git", "config")); err != nil {

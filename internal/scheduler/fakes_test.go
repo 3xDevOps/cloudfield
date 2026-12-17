@@ -933,6 +933,10 @@ func (g *fakeGit) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.Worksp
 	return checkout, branch, nil
 }
 
+func (g *fakeGit) CreateContinuingCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, working, origin string, copyObjects bool) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, prefix, "", origin, copyObjects)
+}
+
 func (g *fakeGit) CheckLaunchBranch(_ context.Context, _ domain.WorkspaceID, _, name string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

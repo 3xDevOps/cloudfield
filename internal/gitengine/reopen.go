@@ -68,7 +68,7 @@ type Reopened []ReopenedCheckout
 // is not confined, replaces (ResetCarriedGit). A failure leaves nothing it
 // made.
 func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool, resetAfter string) (Reopened, error) {
-	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Branch: run.Branch, BaseBranch: run.BaseBranch, BaseCommit: run.BaseCommit, Key: run.ID}}, run.Extras...)
+	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Branch: run.Branch, WorkingBranch: run.WorkingBranch, BaseBranch: run.BaseBranch, BaseCommit: run.BaseCommit, Key: run.ID}}, run.Extras...)
 	out := make(Reopened, len(repos))
 	errs := make([]error, len(repos))
 	var wg sync.WaitGroup
@@ -123,7 +123,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 	if err != nil {
 		return ReopenedCheckout{}, err
 	}
-	meta := runMeta{Base: r.BaseCommit, Branch: r.Branch, BaseBranch: r.BaseBranch, Workspace: r.WorkspaceID}
+	meta := runMeta{Base: r.BaseCommit, Branch: r.Branch, WorkingBranch: r.WorkingBranch, BaseBranch: r.BaseBranch, Workspace: r.WorkspaceID}
 	if e.cfg.VM != nil {
 		// The disk is cut over the base branch's prepared disk, which the
 		// server keeps, unless the base is another session's branch.
@@ -274,8 +274,12 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 // (DropRedirects), and one given resetAfter its git settings (resetKept).
 // A VM checkout's origin is its metadata's, which its VM applies at the
 // next boot, beside whether that boot is confined and the settings a
-// reset puts in place.
+// reset puts in place, which take origin as a new checkout does.
 func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool, resetAfter, agent string) error {
+	given := origin
+	if origin == NoCheckoutOrigin {
+		origin = ""
+	}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
 		reset := resetAfter != "" && meta.ResetAfter != resetAfter
 		if !carried && !domain.CarriedOrigin(meta.Origin) && !reset {
@@ -290,7 +294,7 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		}
 		meta.Origin, meta.Confined = origin, confined
 		if reset {
-			fresh, freshErr := e.freshSettings(ctx, key, meta, origin)
+			fresh, freshErr := e.freshSettings(ctx, key, meta, given)
 			if freshErr != nil {
 				return freshErr
 			}
@@ -302,7 +306,7 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		return e.writeRunMeta(key, meta)
 	}
 	if resetAfter != "" {
-		if err := e.resetKept(ctx, key, checkout, origin, resetAfter, agent); err != nil {
+		if err := e.resetKept(ctx, key, checkout, given, resetAfter, agent); err != nil {
 			return err
 		}
 	}

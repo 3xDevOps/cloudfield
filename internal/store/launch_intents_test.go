@@ -108,6 +108,49 @@ func TestLaunchIntentsMadeAtTheSameInstantKeepTheirOrder(t *testing.T) {
 // The session of an intent and the intent's start are one write: a session
 // exists exactly when its intent is started, and never for one a cancel
 // reached first.
+func TestWaitingPRKeepsItsBranchTargetAndTipThroughStart(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	pr := domain.BranchPR{Number: 42, Repository: "team/shop", HeadRepository: "alice/shop", HeadBranch: "patch", BaseBranch: "release"}
+	base := domain.LaunchBase{Branch: "release", WorkingBranch: "patch", Commit: "1234567890123456789012345678901234567890", StartPR: &pr, CheckedAt: time.Now().UTC()}
+	in, _, err := db.CreateLaunchIntent(ctx, &domain.LaunchIntent{WorkspaceID: w.ID, MemberID: m.ID, Task: "fix", Harness: "claude", Base: base, Method: "run.launch", Params: []byte(`{"pull_request":42}`)}, 8, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.LaunchIntentRequest(ctx, in.ID)
+	if err != nil || got.Base.StartPR == nil || *got.Base.StartPR != pr || got.Base.WorkingBranch != "patch" || got.Base.Commit != base.Commit {
+		t.Fatalf("queued PR = %+v, %v", got, err)
+	}
+	if err = db.ClaimLaunchIntent(ctx, got.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := intentRun(got)
+	r.WorkingBranch, r.Branch, r.BaseBranch, r.StartPR, r.BaseCheckedAt = got.Base.WorkingBranch, "backup", got.Base.Branch, got.Base.StartPR, got.Base.CheckedAt
+	if err = db.CreateRunForIntent(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	prs, err := db.RunPullRequests(ctx, r.ID)
+	if err != nil || len(prs) != 1 || prs[0].URL != "https://github.com/team/shop/pull/42" || prs[0].BaseBranch != "release" {
+		t.Fatalf("session pull requests = %+v, %v", prs, err)
+	}
+	for _, name := range []string{"patch", "next", "backup"} {
+		if name != "patch" {
+			if err = db.RecordWorkingBranch(ctx, r.ID, "", name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stored, readErr := db.GetRun(ctx, r.ID)
+		want := name
+		if name == "backup" {
+			want = ""
+		}
+		if readErr != nil || stored.StartPR == nil || *stored.StartPR != pr || stored.Branch != "backup" || stored.WorkingBranch != want {
+			t.Fatalf("session after switch to %s = %+v, %v", name, stored, readErr)
+		}
+	}
+}
+
 func TestAnIntentsSessionAndItsStartAreOneWrite(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()

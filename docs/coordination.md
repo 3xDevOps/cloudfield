@@ -1298,6 +1298,11 @@ A recorded pull request counts in
 
 ### Name the session branch
 
+When the launcher picked an existing branch, a PR or an exact name, keep
+that branch. Check `git branch --show-current` before committing and the
+remote before pushing. A PR's head repository can be a fork. The session's
+backup branch is not a push instruction.
+
 A session's branch starts as `<prefix><task>`, named after its task under
 the workspace's branch prefix, `cloudfield/` by default. After reading its
 first prompt, the agent names it:
