@@ -109,18 +109,18 @@ func (d *DB) AddPresentRequest(ctx context.Context, r *PresentRequest) error {
 		question = r.QuestionID
 	}
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO present_requests (id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject,
+		if _, txErr := tx.ExecContext(ctx, `INSERT INTO present_requests (id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject,
 			reason, body, state, refusal, refusal_limit, origin, context_level, created_at, question_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, r.MemberID, r.WorkspaceID, r.Kind, r.Key, r.PayloadHash, r.Subject, r.Reason, r.Body, r.State, r.Refusal, r.RefusalLimit,
-			r.Origin, r.ContextLevel, r.CreatedAt.Unix(), question); err != nil {
-			return err
+			r.Origin, r.ContextLevel, r.CreatedAt.Unix(), question); txErr != nil {
+			return txErr
 		}
 		if r.Kind != "recommend" || r.State != "shown" || r.QuestionID == "" {
 			return nil
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE assistant_picks SET seen = 1 WHERE member_id = ? AND item_key = ? AND revealed_at IS NULL`,
+		_, txErr := tx.ExecContext(ctx, `UPDATE assistant_picks SET seen = 1 WHERE member_id = ? AND item_key = ? AND revealed_at IS NULL`,
 			r.MemberID, shadow.QuestionItem(r.QuestionID))
-		return err
+		return txErr
 	})
 	if err != nil {
 		return fmt.Errorf("store: add present request: %w", mapConstraint(err, ErrNotFound))
@@ -156,15 +156,15 @@ func (d *DB) Recommendations(ctx context.Context, member domain.MemberID, questi
 	out, err := collect(rows, func(row interface{ Scan(...any) error }) (*Recommendation, error) {
 		var rec Recommendation
 		var body string
-		if err := row.Scan(&rec.QuestionID, &body); err != nil {
-			return nil, err
+		if scanErr := row.Scan(&rec.QuestionID, &body); scanErr != nil {
+			return nil, scanErr
 		}
 		var b struct {
 			Version int    `json:"version"`
 			Option  string `json:"option"`
 		}
-		if err := json.Unmarshal([]byte(body), &b); err != nil {
-			return nil, fmt.Errorf("recommend body: %w", err)
+		if decodeErr := json.Unmarshal([]byte(body), &b); decodeErr != nil {
+			return nil, fmt.Errorf("recommend body: %w", decodeErr)
 		}
 		rec.Version, rec.Option = b.Version, b.Option
 		return &rec, nil
