@@ -265,6 +265,16 @@ func at(v any, path string) any {
 // labels are, by method, the reply fields that hold a name a member set:
 // a teammate's words, whoever's name it is.
 var labels = map[string]fieldSet{
+	protocol.MethodRunGet:            runLabels,
+	protocol.MethodRunArchive:        runLabels,
+	protocol.MethodRunClose:          runLabels,
+	protocol.MethodRunProtect:        runLabels,
+	protocol.MethodRunRelaunch:       runLabels,
+	protocol.MethodRunResume:         runLabels,
+	protocol.MethodRunModeSwitch:     runLabels,
+	protocol.MethodRunLaunch:         runLabels,
+	protocol.MethodTemplateLaunch:    runLabels,
+	protocol.MethodRunList:           keepPaths("runs[].carry.locked"),
 	protocol.MethodRunRoomList:       keepPaths("messages[].actor_display_name"),
 	protocol.MethodRunRoomPost:       keepPaths("message.actor_display_name"),
 	protocol.MethodRunInject:         keepPaths("message.actor_display_name"),
@@ -296,6 +306,10 @@ var labels = map[string]fieldSet{
 }
 
 const noteLabels = "author_name pinned_by_name"
+
+// runLabels are the labels of a reply that holds one session: who controls
+// it, by name, when that keeps its owner from changing its carry mark.
+var runLabels = keepPaths("run.carry.locked")
 
 // memoryKept are a team note's kept fields. Its title and body are not: a
 // connector or a teammate's answer may have written them.

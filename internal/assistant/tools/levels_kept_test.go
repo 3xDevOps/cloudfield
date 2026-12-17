@@ -471,8 +471,7 @@ var outsidePaths = func() map[string][]string {
 			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.ready_since
 			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
 			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
-			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning
-			carry.locked`
+			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning`
 		watch = `conditions[] error label last_notification.body last_notification.condition last_notification.deliveries[].at
 			last_notification.deliveries[].channel last_notification.deliveries[].detail
 			last_notification.deliveries[].run_id last_notification.deliveries[].status last_notification.link

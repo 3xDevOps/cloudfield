@@ -9,7 +9,8 @@ import (
 )
 
 // A carried session's state and hold keep the level with the words the
-// server picks; a member's name or a wake's error lowers it to outside.
+// server picks; who controls the session lowers it to team, as a member's
+// name does, and a wake's error lowers it to outside.
 func TestCarriedStateKeepsTheLevelUntilItHoldsFreeText(t *testing.T) {
 	const (
 		run = `{"run":{"id":"run-1","title_redacted":true,"branch_redacted":true,"carry":{"mode":"fallback",
@@ -23,16 +24,19 @@ func TestCarriedStateKeepsTheLevelUntilItHoldsFreeText(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		method, reply string
-		outside       bool
+		want          func(row contextlevel.Level) contextlevel.Level
 	}{
-		{protocol.MethodRunGet, run, false},
-		{protocol.MethodRunGet, locked, true},
-		{protocol.MethodAttentionList, held, false},
-		{protocol.MethodAttentionList, failed, true},
+		{protocol.MethodRunGet, run, func(row contextlevel.Level) contextlevel.Level { return row }},
+		{protocol.MethodRunGet, locked, func(row contextlevel.Level) contextlevel.Level { return min(row, contextlevel.Team) }},
+		{protocol.MethodAttentionList, held, func(row contextlevel.Level) contextlevel.Level { return row }},
+		{protocol.MethodAttentionList, failed, func(contextlevel.Level) contextlevel.Level { return contextlevel.Outside }},
 	} {
-		got := lowered(t, tc.method, `{"run_id":"run-1"}`, json.RawMessage(tc.reply), nil)
-		if (got == contextlevel.Outside) != tc.outside {
-			t.Errorf("%s %s = %s; want outside %v", tc.method, tc.reply, got, tc.outside)
+		row := lowered(t, tc.method, `{"run_id":"run-1"}`, json.RawMessage(`{}`), nil)
+		if row == contextlevel.Outside {
+			t.Fatalf("%s with an empty reply = outside; want its row's level", tc.method)
+		}
+		if got, want := lowered(t, tc.method, `{"run_id":"run-1"}`, json.RawMessage(tc.reply), nil), tc.want(row); got != want {
+			t.Errorf("%s %s = %s; want %s", tc.method, tc.reply, got, want)
 		}
 	}
 }
