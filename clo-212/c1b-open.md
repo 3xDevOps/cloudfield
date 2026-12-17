@@ -28,7 +28,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Judge fact reader (unwired) | on `cloudfield/c1b-judge-2` at `fcfef4907`, no caller; both rounds and the security pass done (0 findings in the pass) | none open | lands unwired on the release branch after the merge of main, with its own landing run; wired when a W part gives the missing facts a source | 0 |
 | Design fixes for the wiring screens | on `cloudfield/c1b-design-1` at `37e765e9f`; design review applied, pictures re-shot (`75e47b524`); first round's four fixed with tests, two answered | second round running (one reader, the fixes only) | its real findings fixed with a test each; a security pass; lands on the release branch | 2-5 |
 
-Release branch `cloudfield/c1b-answers` is at `aedfcaa77` and holds main `97ace913d`; pull request CI is green on it (18 pass, 1 skipped). Migrations by position: main's end at v189; ours are v190 grant store, v191 setup, v192 to v194 carried sets, v195 setup defaults and the in-person launch column. They become v191 to v196 if another range reaches main first; re-checked right before ready.
+Release branch `cloudfield/c1b-answers` is at `952270363` and holds main `97ace913d`; pull request CI was green on `aedfcaa77` (18 pass, 1 skipped) and runs on the new head. Migrations by position: main's end at v189; ours are v190 grant store, v191 setup, v192 to v194 carried sets, v195 setup defaults and the in-person launch column. They become v191 to v196 if another range reaches main first; re-checked right before ready.
 
 ## Open questions
 
