@@ -119,7 +119,7 @@ func (c presentCaller) Call(ctx context.Context, method string, params json.RawM
 		return c.next.Call(ctx, method, params)
 	}
 	res, perr := c.ps.Present(ctx, present.Call{Member: c.member, Caller: c.next, Origin: protocol.AssistantOrigin{Door: protocol.AssistantDoorDashboard},
-		Prompt: acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: c.prompt}, HavePrompt: true}, params)
+		Prompt: acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: c.prompt}, HavePrompt: true, Level: protocol.ContextLevelOutside}, params)
 	if perr != nil {
 		return nil, perr
 	}

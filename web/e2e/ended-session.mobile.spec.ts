@@ -42,7 +42,8 @@ for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted
     await page.goto(`${url}&run=run-ended-1&view=session`)
     const box = page.getByRole('textbox', { name: 'Message the agent' })
     await expect(page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
-    await expect(page.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+    if (status === 'merged') await expect(page.getByRole('main').getByRole('button', { name: 'Resume', exact: true })).toHaveCount(1)
+    else await expect(page.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
     await expect(box).toBeInViewport()
     await expect(box).toBeEditable()
     await expect(page.getByRole('main').getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
@@ -53,6 +54,27 @@ for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted
     await expect(filledButtons(page)).toHaveText(['Resume and send'])
   })
 }
+
+test('a merged session keeps one pair of checkout actions in reach across many repositories', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const refusals = Array.from({ length: 8 }, (_, index) => ({
+    branch: `cloudfield/${'nightly-export-'.repeat(6)}${index}`, outcome: 'checkout-kept', kept: true,
+    error: `the check for work a commit cannot carry did not run: ${'x'.repeat(500)}-${index}`,
+  }))
+  const { url } = await plantEnded(page, aether, true, { status: 'merged', finish_unopened: false, publish_refusals: refusals })
+  await page.goto(`${url}&run=run-ended-1&view=session`)
+  const details = page.getByRole('button', { name: /Checkout kept.*8 repositories/ })
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Discard…', exact: true })).toBeInViewport()
+  await expect(filledButtons(page)).toHaveText(['Resume'])
+  await details.tap()
+  await expect(page.getByRole('button', { name: 'Copy error' })).toHaveCount(refusals.length)
+  await expect(page.getByRole('textbox', { name: 'Message the agent' })).toBeInViewport()
+  const box = page.getByRole('status').filter({ hasText: 'Checkout kept' })
+  expect(await box.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  await details.tap()
+  await expect(page.getByRole('button', { name: 'Copy error' })).toHaveCount(0)
+})
 
 test('the header Resume of an ended session keeps the bar’s padding above and below it at 390px, and a 44px touch target', async ({ page, aether }) => {
   await page.setViewportSize({ width: 390, height: 844 })

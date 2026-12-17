@@ -297,8 +297,13 @@ With the server option `assistant-wake` on ([While you are away](#while-you-are-
 turning it off also holds your [approval rules](#approval-rules),
 [grants](#grants-and-pause) and [auto-approval](#auto-approval): until you
 resume them, none of them passes a call, and a call one of them would have
-passed shows you a card instead. The card does not name the hold.
-`cfd member assistant` does, with the time it began, and its auto-approve
+passed shows you a card instead. Once the Assistant is on again and while
+the hold stands, **Settings → Assistant** shows it under **Use the Assistant**, with the time it began,
+each item it keeps and **Resume these**. The Assistant panel shows it in one
+line in place of the auto-approval line, with **Resume these** and **What
+resumes (N)**, which opens the same list. After a resume the dashboard
+confirms `Resumed: a Pause or a revoked grant still stops what it covers.`
+`cfd member assistant` names the hold too, with the time it began, and its auto-approve
 line reads `on, held` while auto-approval is on;
 `cfd member assistant resume` names it with what it keeps. With the option
 off, turning the
@@ -307,7 +312,8 @@ prints `nothing is held`. Once a server turns the option on, a hold written
 while it was off applies, to a member who turned the assistant off or had it
 off when the server was upgraded, until they resume. Turning it on again lifts the hold at once
 only when you keep no rule, no grant, revoked or not, and auto-approval is
-off. Otherwise list what waits, then resume that list:
+off. Otherwise select **Resume these** in the dashboard, or list what waits
+and resume that list with the CLI:
 
 ```sh
 cfd member assistant resume                     # list what the hold keeps
@@ -324,8 +330,8 @@ Resuming is all or nothing and lifts only the hold; revoke what you do not
 want first. The resume is refused while the assistant is off. If anything
 the list shows changed since you printed it, or you turned the assistant
 off and on again, the resume fails with
-`what resumes changed since you looked; review the new list` and prints
-the new list. Only you can resume, with the CLI; the
+`what resumes changed since you looked; review the new list` and shows
+the new list; the dashboard puts it in place of the old one. Only you can resume, in the dashboard or with the CLI; the
 assistant and connectors are refused. Each resume is a security entry in
 the audit log.
 
@@ -675,7 +681,10 @@ After one of these reads returns text, a result or an error, the assistant asks
 before every action for the rest of the conversation the read started in, even
 when the call that made the read hung up before the reply was sent: grants,
 approval rules and auto-approval pass nothing in it, and a pause, resume, watch
-or saved preference shows its card too. A read refused whole, such as
+or saved preference shows its card too. Its own memory writes, retires and
+rule requests are the exception: they never ask; from such a conversation a
+write is kept apart, a retire is refused and a rule request waits for Save
+rule. A read refused whole, such as
 `credential file: not read`, returns none. A conversation that had a turn
 before the server last started counts as one that did. After a restart with
 the option off, a conversation that called one of these reads, whatever it
@@ -765,6 +774,16 @@ and `dev.terminal.wait` with `contains`, answering `invalid params: json:
 unknown field "format"` or `"contains"`. A read starts no released sandbox and
 no browser and takes no control; nothing the assistant can call types, clicks,
 navigates, snapshots a page or takes a screenshot.
+
+The assistant reads only the server browser. While you share a desktop
+preview of a session ([local-gateway.md](local-gateway.md)), its browser
+reads and its read of who controls the browser fail with `the session is
+showing a desktop preview; the Assistant uses only the server browser`,
+before anything reaches your desktop; click **Server browser** to read the
+browser again. A screenshot taken in a desktop preview is left out of the
+assistant's capture lists and evidence packets, a question's picture of it
+reaches the assistant with its caption only, and `show` answers not found for
+it. You still see and open it yourself.
 
 **Pull requests** (`aether_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the
@@ -922,6 +941,23 @@ launch dialog and **Settings → Launch** show the same choices.
 the action with the reason, for example `run.kill was not approved: the member
 declined this action`. The assistant is told to report the failure and not
 retry. The assistant cannot approve for you.
+
+Above **Decline** and **Approve**, a card may carry one line on why an
+automatic approval did not apply. It may show whether or not an
+[approval rule](#approval-rules), a [grant](#grants-and-pause) or
+[auto-approval](#auto-approval) covered the call. The line is one of:
+
+| Line | When |
+|---|---|
+| `Asked because this conversation has read text from outside your team.` | The conversation read a pull request, an issue or other text written outside your team |
+| `Asked because this conversation has read a teammate's words.` | The conversation read words a teammate wrote |
+| `Asked because this conversation has read more than one of your sessions, and these words would go to another.` | The call sends words, and the conversation read more than one of your sessions |
+| `Asked because this conversation would send words from one session to another.` | The call sends words read in one of your sessions to a different one |
+| `Asked because an earlier action failed and its error message came from outside your team.` | A failed call returned an error written outside your team |
+
+On a card from a turn the Assistant started on its own
+([While you are away](#while-you-are-away)), `this conversation` reads
+`this turn your Assistant started on its own`.
 
 A card outlives the turn that raised it. The server stores it with the exact
 call, so it shows after a reload, on your phone or desktop, after a server
@@ -1238,6 +1274,10 @@ A one-off session reads what the need is about, and it never acts:
   **Needs you**. A refused action changes nothing for you: each need of
   that session stays under **Needs you** with its notification.
 
+With `assistant-actions` on as well, a one-off session acts no more than
+without it: its answers are still recorded as picks, and no action from
+its cards runs until you approve it.
+
 Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you
 [Pause](#grants-and-pause), in a workspace whose grant you revoked, while
@@ -1364,7 +1404,9 @@ you can read, change or forget your preferences; teammates, admins, your session
 and connected apps such as ChatGPT cannot reach them.
 
 With the server option `assistant-memory` on, your preferences become judged
-rules in **Settings → Rules**, the assistant cannot save one itself, and
+rules in **Settings → Rules**, the assistant saves one itself only from a
+conversation at `person` or `server`
+([levels](assistant-memory.md#what-the-assistant-writes)), and
 **Settings → Memory** shows its memory instead of this list
 ([Assistant memory and rules](assistant-memory.md)). The rest of this
 section describes the option off.
@@ -1456,7 +1498,7 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
 | `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u aether-server`) |
 | `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u aether-server`) |
-| The Assistant panel is empty where a conversation was; a client that reads the conversation gets `This conversation could not be read. Start a new conversation.` | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation**. The cause is in the server log (`sudo journalctl -u aether-server`) |
+| `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. If the conversation can be read by then, for example because you started a new one on another device, it is kept and shown instead. The cause is in the server log (`sudo journalctl -u aether-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |

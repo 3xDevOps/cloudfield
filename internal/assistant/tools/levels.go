@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -599,7 +600,8 @@ func fromServedCall(ctx context.Context, rpcErr *protocol.Error) bool {
 
 // seen is what the reply of req holds. An error, unless the server words
 // every error of the method, a reply that is not JSON, and a reply that
-// sets a field its method's kept entry does not hold, hold outside text.
+// sets a field its method's kept entry, labels and equal echoes do not
+// hold, hold outside text; a label set holds at most team text.
 func (s *Server) seen(ctx context.Context, req protocol.Request, result json.RawMessage, rpcErr *protocol.Error) (contextlevel.Seen, error) {
 	var cause contextlevel.Cause
 	if rpcErr != nil && !serverErrors[req.Method] && fromServedCall(ctx, rpcErr) {
@@ -619,8 +621,12 @@ func (s *Server) seen(ctx context.Context, req protocol.Request, result json.Raw
 		var v any
 		_ = json.Unmarshal(result, &v)
 		keep, declared := kept[req.Method]
-		if !declared || unkept(v, "", keep) {
+		keep = joined(keep, echoed(req.Method, s.Member, req.Params, v))
+		switch {
+		case !declared || unkept(v, "", joined(keep, labels[req.Method])):
 			src.Fixed = contextlevel.Outside
+		case unkept(v, "", keep):
+			src.Fixed = min(cmp.Or(src.Fixed, contextlevel.Team), contextlevel.Team)
 		}
 	}
 	seen, err := s.Resolver.Resolve(ctx, domain.MemberID(s.Member), src)
@@ -652,10 +658,16 @@ func (s *Server) lower(ctx context.Context, req protocol.Request, result json.Ra
 	return nil
 }
 
+// OwnWrites are the Assistant's own memory write, retire and present. They
+// do not ask at any level, nor in a conversation marked as one that read
+// outside text; what they may do at a level is decided by the memory
+// tools.
+var OwnWrites = []string{protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire, protocol.MethodAssistantPresent}
+
 // levelNote is why the context's level makes req, a call that changes
 // state, ask first, or "" when it does not.
 func (s *Server) levelNote(ctx context.Context, req protocol.Request, tier string) string {
-	if !s.LevelGate || s.Levels == nil || tier == tierRead {
+	if !s.LevelGate || s.Levels == nil || tier == tierRead || slices.Contains(OwnWrites, req.Method) {
 		return ""
 	}
 	st, err := s.Levels.Current(ctx, s.Ref())

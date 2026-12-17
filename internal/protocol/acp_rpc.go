@@ -17,6 +17,17 @@ const (
 	// ErrorReasonAlreadyAnswered is the data.reason of the CodeConflict
 	// run.input.answer and question.answer return when another answer won.
 	ErrorReasonAlreadyAnswered = "already_answered"
+	// The reasons below name an error whose message is a sentence written
+	// for a person: a client shows it with no label of its own.
+	//
+	// ErrorReasonConversationUnreadable is the reason of the refused
+	// assistant stream, assistant.history and assistant.item when the
+	// member's conversation cannot be read: only a new conversation helps.
+	ErrorReasonConversationUnreadable = "conversation_unreadable"
+	// ErrorReasonNewConversationUnfinished is the data.reason of
+	// assistant.reset when New conversation over an unreadable conversation
+	// did not finish.
+	ErrorReasonNewConversationUnfinished = "new_conversation_unfinished"
 
 	// MethodRunModeSwitch moves a live run between Standard (tui) and
 	// Enhanced (acp). It needs Steer and, while anyone holds the run's

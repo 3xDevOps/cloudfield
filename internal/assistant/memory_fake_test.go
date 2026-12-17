@@ -247,15 +247,12 @@ func (f *fakeMemory) MarkPrivateRead(_ context.Context, member domain.MemberID) 
 	return nil
 }
 
-// fakeLevel is a context whose level, kind and workspaces a test sets;
-// lowered records each Lower.
+// fakeLevel is a context whose level and kind a test sets.
 type fakeLevel struct {
-	mu         sync.Mutex
-	level      protocol.ContextLevel
-	wake       string
-	inWake     bool
-	workspaces []domain.WorkspaceID
-	lowered    []protocol.ContextLevel
+	mu     sync.Mutex
+	level  protocol.ContextLevel
+	wake   string
+	inWake bool
 }
 
 func (l *fakeLevel) Of(context.Context) (protocol.ContextLevel, error) {
@@ -264,24 +261,14 @@ func (l *fakeLevel) Of(context.Context) (protocol.ContextLevel, error) {
 	return l.level, nil
 }
 
-func (l *fakeLevel) Lower(_ context.Context, to protocol.ContextLevel) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.lowered = append(l.lowered, to)
-	return nil
-}
-
 func (l *fakeLevel) Wake(context.Context) (string, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.wake, l.inWake
 }
 
-func (l *fakeLevel) Workspaces(context.Context) ([]domain.WorkspaceID, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.workspaces, nil
-}
+// noLevels is the level of a tool socket that keeps no context.
+func noLevels(s *Service) *socketLevel { return &socketLevel{s: s, srv: &tools.Server{}} }
 
 // passed records the calls the memory caller passed on.
 type passed struct {
@@ -355,9 +342,8 @@ func (f *memFixture) member(name string) *memberCtx {
 	if err := f.db.PutAssistantSession(context.Background(), &store.AssistantSession{MemberID: dm.ID, Agent: "claude", HarnessSessionID: "sess-" + name}); err != nil {
 		f.t.Fatal(err)
 	}
-	mc := &memberCtx{f: f, m: inTurn(f.svc.member(dm.ID)), level: &fakeLevel{level: protocol.ContextLevelOwn}}
-	mc.c = f.svc.memoryCaller(mc.m, f.next)
-	mc.c.level = mc.level
+	mc := &memberCtx{f: f, m: inTurn(f.svc.member(dm.ID)), level: &fakeLevel{level: protocol.ContextLevelServer}}
+	mc.c = f.svc.memoryCaller(mc.m, mc.level, f.next)
 	mc.c.prompt = func() (acphost.UserMessage, bool) {
 		mc.mu.Lock()
 		defer mc.mu.Unlock()

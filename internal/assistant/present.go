@@ -21,15 +21,20 @@ type presentCaller struct {
 	s      *Service
 	m      *member
 	prompt func() (acphost.UserMessage, bool)
+	level  contextLevel
 }
 
-func (s *Service) presentCaller(m *member, next tools.Caller) presentCaller {
-	return presentCaller{Caller: next, s: s, m: m, prompt: s.preferenceCaller(m, nil).prompt}
+func (s *Service) presentCaller(m *member, level contextLevel, next tools.Caller) presentCaller {
+	return presentCaller{Caller: next, s: s, m: m, level: level, prompt: s.preferenceCaller(m, level, nil).prompt}
 }
 
 func (c presentCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if method != protocol.MethodAssistantPresent {
 		return c.Caller.Call(ctx, method, params)
+	}
+	level, err := c.level.Of(ctx)
+	if err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
 	}
 	origin, _ := c.m.turn()
 	msg, ok := c.prompt()
@@ -37,7 +42,7 @@ func (c presentCaller) Call(ctx context.Context, method string, params json.RawM
 		Record: func(ctx context.Context, _ domain.MemberID, sc protocol.Screen) (int64, error) {
 			return c.s.recordScreen(ctx, c.m, sc)
 		}}
-	res, perr := svc.Present(ctx, present.Call{Member: c.m.id, Caller: c.Caller, Origin: origin.AssistantOrigin, Prompt: msg, HavePrompt: ok}, params)
+	res, perr := svc.Present(ctx, present.Call{Member: c.m.id, Caller: c.Caller, Origin: origin.AssistantOrigin, Prompt: msg, HavePrompt: ok, Level: level}, params)
 	if perr != nil {
 		return nil, perr
 	}

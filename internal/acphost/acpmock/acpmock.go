@@ -91,6 +91,7 @@ const (
 	// PromptRelease ends the turn, and BackgroundDelay later ends HeldTaskID
 	// and runs its follow-up turn.
 	PromptRelease = "release background"
+	PromptPalette = "Show the dusk palette and how to export it."
 	// PromptDemo plays a paced turn with a thought, a plan, reads, a
 	// command with output, an edit with a diff and a markdown answer.
 	PromptDemo = "demo"
@@ -727,6 +728,11 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
 		}
 		a.text(ctx, "async: "+res.Action)
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptPalette:
+		if err := a.palette(ctx); err != nil {
+			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
+		}
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptDemo, PromptDemoEdit:
 		return a.demo(ctx, cancelled, text == PromptDemoEdit, false), nil

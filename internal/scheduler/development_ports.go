@@ -62,7 +62,7 @@ func (s *Scheduler) developmentPorts(ctx context.Context, id domain.RunID, p con
 	if err != nil {
 		return nil, err
 	}
-	if req.OwnedOnly && (p.Kind != control.PrincipalMember || live.Run.MemberID != p.MemberID) {
+	if req.OwnedOnly && (p.Kind == control.PrincipalRunAgent || live.Run.MemberID != p.MemberID) {
 		return nil, permissions.ErrDenied
 	}
 	ports, err := s.listeningPorts(ctx, live.ContainerID)
