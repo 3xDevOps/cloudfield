@@ -1111,7 +1111,7 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 // server's connections, or its lease ran out on a direct or tailnet
 // connection. A revocation through this server closes them at once instead.
 // The requests the connection was already answering get their replies first,
-// for at most endedSignInGrace; it answers no new one.
+// for at most endedSignInGrace; it accepts nothing new.
 func (s *Server) watchDevice(ctx context.Context, id connIdentity, calls *connCalls, abort func()) {
 	ticker := time.NewTicker(s.cfg.revalidateInterval)
 	defer ticker.Stop()
@@ -1159,6 +1159,12 @@ func (c *connCalls) start() bool {
 	}
 	c.n++
 	return true
+}
+
+func (c *connCalls) hasEnded() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ended
 }
 
 func (c *connCalls) done() {

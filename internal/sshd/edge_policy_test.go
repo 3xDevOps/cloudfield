@@ -426,13 +426,18 @@ func dictatingDevice(t *testing.T, grace time.Duration) (*testEnv, *ssh.Client, 
 	return e, live, engine, dev.ID
 }
 
-// A connection whose sign-in ended answers the request it was answering,
-// and no request after the end, then closes.
-func TestEndedSignInAnswersOnlyTheRequestInFlight(t *testing.T) {
+// A connection whose sign-in ended accepts nothing new: no control
+// request, no channel and no subsystem on a channel opened before the end.
+// It answers the request it was answering, then closes.
+func TestEndedSignInAcceptsNothingNew(t *testing.T) {
 	t.Parallel()
 	e, live, engine, dev := dictatingDevice(t, time.Minute)
 	busy, idle := controlClientOn(t, live), controlClientOn(t, live)
 	serverInfoMember(t, idle)
+	spare, err := live.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
 	results := make(chan error, 1)
 	go func() {
 		results <- busy.Call(protocol.MethodDictationTranscribe, protocol.DictationTranscribeParams{AudioBase64: testWAV(16000, 1, 32000)}, nil)
@@ -447,6 +452,13 @@ func TestEndedSignInAnswersOnlyTheRequestInFlight(t *testing.T) {
 			t.Fatal("server.info still answered 5s after the device was revoked")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if err := spare.RequestSubsystem(protocol.SubsystemEvents); err == nil {
+		t.Fatal("a subsystem started after the sign-in ended")
+	}
+	if ch, _, err := live.OpenChannel("session", nil); err == nil {
+		_ = ch.Close()
+		t.Fatal("a channel opened after the sign-in ended")
 	}
 	close(engine.release)
 	if err := <-results; err != nil {

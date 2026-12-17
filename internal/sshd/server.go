@@ -711,6 +711,10 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 
 	var forwards runForwards
 	for nc := range chans {
+		if calls.hasEnded() {
+			_ = nc.Reject(ssh.Prohibited, "this connection's sign-in ended")
+			continue
+		}
 		switch nc.ChannelType() {
 		case "session":
 			s.spawn(func() { s.handleSession(connCtx, member, nc, abortConn) })
