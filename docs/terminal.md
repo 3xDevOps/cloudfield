@@ -173,11 +173,11 @@ sandbox shows the row **No sandbox since <time>** with **Resume**, which
 starts a new one on its branch; a key typed in the terminal starts one too,
 unless the session is paused, its last start failed, or its sandbox was
 removed at its [disk limit](failure-handling.md#disk-limit-per-session),
-which shows the row **Sandbox removed at its disk limit** instead. If you
-see [**Checkout kept**](failure-handling.md#a-kept-checkout), use **Resume**
-there. It starts a new sandbox with the kept checkout instead of a fresh
-copy of the branch. Without permission to steer, the line under the
-toolbar reads **You can watch this session but not type in it.**
+which shows the row **Sandbox removed at its disk limit** instead. If the
+server [kept the checkout](failure-handling.md#a-kept-checkout), choose
+**Resume** in the session header. It starts a new sandbox with that checkout
+instead of a fresh copy of the branch. Without permission to steer, the
+line under the toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
 text size** (on a phone, **Fit to width** in its place), **Copy selection**, **Copy screen**, **Paste** and **Upload

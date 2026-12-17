@@ -3030,7 +3030,7 @@ ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
 is gone and nothing is kept where its work is ("· Work is on *branch* at
 *sha8*.", the branch and commit in the code face, `closedWork` in
 `src/lib/status.ts`), then **Resume** first where the session can resume
-(except after a merge or when **Checkout kept** offers it),
+(except after a merge or when the server kept a checkout),
 and **Archive**
 (the `archive` command). For a `completed` session a member who may archive
 it gets a strip that reads
@@ -4337,30 +4337,25 @@ no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
 
-An ended session, or an open one with no sandbox or one ending, with a
-branch Cloudfield has not published (`publish_refusals`) gets a **Branch
-not published** box per branch under the header
-(`components/unpublished-branches.tsx`). It names what happened:
-a failed commit, a failed publish of a named commit, the bound's refusal with
-the command that raises it, a member who moved or deleted the branch, or a
-checkout the server keeps. Git's error of a failed one, and the server's
-for a kept checkout, is plain text in a wrapped monospace block. One
-**Checkout kept** row groups all `checkout-kept` entries. It summarizes
-what was kept; expanding it shows each session branch, the server's full
-reason with **Copy error**, and why a VM did not boot when the timeline
-says. The header and session tree keep the review state or outcome. The owner's
-**Needs you** list shows the same expandable summary. A box whose
-entry has `retry` has **Publish again** for whoever may close the session
-(`allowed('kill', …)`), hidden while the session is ending; one without says
-the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`,
-**Checkout kept** (otherwise the last box) has two visible buttons for the
-whole checkout: **Resume**, which starts a
-new sandbox with it, and **Discard…**, which opens the Discard dialog, for
-whoever may close the session on a server with the `discard` feature
-([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). **Publish again** calls `run.republish`: while it runs every box's button is disabled
-and the pressed one reads **Publishing…**; its answer replaces the boxes, and
-a refusal shows under the pressed button as `Publish again failed: <error>`.
-A timeline note that a branch's outcome changed re-reads the session.
+A session with `publish_refusals` gets one expandable row under the header
+(`components/unpublished-branches.tsx`). It reads **Branch not published**,
+**N unpublished branches**, or **Checkout kept** when there are only kept
+checkouts. Expand it for the affected backup branches, Git errors with
+**Copy error**, the command to raise a size bound, and the reason a VM did
+not boot if the timeline says. Identical checkout errors share a block.
+The details scroll independently of the summary and actions. A kept
+checkout also has an expandable summary in the owner's **Needs you** list.
+The header and session tree keep the session's review state or outcome.
+
+**Publish again** makes one `run.republish` call for all retryable branches
+in the session. The button reads **Publishing…** and is disabled until
+the answer replaces the list. A refusal opens the details with
+`Publish again failed: <error>`. The button appears only for someone who
+may close the session, with a `retry` entry and no end in progress.
+**Discard…** opens the confirmation for all kept checkouts if the viewer
+may close the session and the server offers `discard`
+([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). A timeline
+note that a branch's outcome changed re-reads the session.
 
 The actions, in order:
 
@@ -4374,7 +4369,7 @@ The actions, in order:
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. An ended
    session, and an open one with no sandbox, get **Resume**
-   in **Checkout kept** alone when present, otherwise in the header
+   in the header
    (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
    **More**), **Retry** after a failed start: the filled action when nothing
    else is, and a plain button beside a filled **Review** or other action,
@@ -5689,19 +5684,20 @@ the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
-sandbox. When **Checkout kept** shows, its **Resume** replaces the one in
-the header, on the disk-limit row and in the phone's Details sheet, and
-the **No sandbox since** row above the terminal is omitted.
+sandbox. When any `publish_refusals` entry is `kept`, the disk-limit row
+and the phone's Details sheet omit their **Resume**, and the terminal
+omits the **No sandbox since** row.
 
 An ended session the viewer can resume keeps its message box in Chat, in
 both modes. With the box empty its **Send** is disabled, since the header
-or **Checkout kept** offers **Resume**; with text the pill reads
+offers **Resume**; with text the pill reads
 **Resume and send** and is the one filled button. It resumes through
 `useResumeRun`, so a subsession of an ended parent asks first, and sends
 only once the server took the resume; a refusal keeps the draft and shows
 the **Resume failed** row above the box. Its placeholder reads `Write a
 message to send when it resumes`. Attaching files waits for the
-resume, and typing starts nothing. The line under the box (`endedHint` in
+resume, and typing starts nothing. The line under the box (screen-reader
+only for a kept checkout, `endedHint` in
 `composer-state.ts`) reads "This session has finished. Resume starts a new
 sandbox on its branch; running processes and installed packages do not
 come back.", with "with the checkout Cloudfield kept" in place of "on its

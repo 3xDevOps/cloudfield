@@ -555,8 +555,8 @@ repository does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is
-refused, its page shows one **Branch not published** row under the header,
-with a count if several branches failed. Expand it to see each repository,
+refused, its page shows one **Branch not published** row under the header
+(**N unpublished branches** if several failed). Expand it to see each repository,
 copy the command and check for any other work kept in a checkout. The
 session's status and reason stay what its end set. Its timeline reads:
 
