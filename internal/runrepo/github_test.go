@@ -2,6 +2,7 @@ package runrepo
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -123,10 +124,25 @@ type githubFixture struct {
 	mergeable        *bool
 	mergeableState   string
 	movedHead        string
+	// Links the replies carry; empty gives GitHub's own.
+	pullLink, checkLink, commentLink string
+}
+
+type fixturePR struct {
+	githubPR
+	URL string `json:"html_url"`
+}
+
+func (f *githubFixture) reply(prs ...githubPR) []fixturePR {
+	out := []fixturePR{}
+	for _, pr := range prs {
+		out = append(out, fixturePR{pr, cmp.Or(f.pullLink, "https://github.com/"+f.target.Repository+"/pull/"+strconv.Itoa(pr.Number))})
+	}
+	return out
 }
 
 func (f *githubFixture) pull(number int, headRepo string) githubPR {
-	pr := githubPR{Number: number, URL: "https://github.com/" + f.target.Repository + "/pull/" + strconv.Itoa(number), State: "open", Title: "Native pull request"}
+	pr := githubPR{Number: number, State: "open", Title: "Native pull request"}
 	pr.Base.Ref, pr.Head.Ref, pr.Head.SHA = f.target.BaseBranch, f.target.HeadBranch, f.head
 	pr.Base.Repo = &struct {
 		FullName string `json:"full_name"`
@@ -182,7 +198,7 @@ func (f *githubFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		writeJSON(pr)
+		writeJSON(f.reply(pr)[0])
 	case path == "/repos/"+f.target.Repository+"/pulls":
 		owner, _, _ := strings.Cut(f.target.HeadRepository, "/")
 		if r.URL.Query().Get("base") != f.target.BaseBranch || r.URL.Query().Get("head") != owner+":"+f.target.HeadBranch {
@@ -202,7 +218,7 @@ func (f *githubFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				query.Set("page", strconv.Itoa(page+1))
 				w.Header().Set("Link", "<https://"+r.Host+r.URL.Path+"?"+query.Encode()+">; rel=\"next\"")
 			}
-			writeJSON(f.prs[page-1 : page])
+			writeJSON(f.reply(f.prs[page-1 : page]...))
 		}
 	case strings.HasPrefix(path, "/repos/"+f.target.Repository+"/pulls/") && !strings.Contains(strings.TrimPrefix(path, "/repos/"+f.target.Repository+"/pulls/"), "/"):
 		state := f.mergeableState
@@ -215,7 +231,7 @@ func (f *githubFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(map[string]any{"head": map[string]string{"sha": head}, "mergeable": f.mergeable, "mergeable_state": state})
 	case strings.HasSuffix(path, "/check-runs"):
-		writeJSON(map[string]any{"check_runs": []map[string]string{{"name": "build", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/check/1"}}})
+		writeJSON(map[string]any{"check_runs": []map[string]string{{"name": "build", "status": "completed", "conclusion": "failure", "html_url": cmp.Or(f.checkLink, "https://github.com/"+f.target.Repository+"/actions/runs/5/job/6")}}})
 	case strings.HasSuffix(path, "/statuses"):
 		writeJSON([]map[string]string{{"context": "deploy", "state": "failure", "target_url": "https://example.test/deploy"}, {"context": "deploy", "state": "success", "target_url": "https://example.test/old"}})
 	case strings.Contains(path, "/issues/") && strings.HasSuffix(path, "/comments"):
@@ -235,7 +251,7 @@ func (f *githubFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON([]map[string]any{{"id": 71, "user": map[string]string{"login": "reviewer"}, "body": "Please fix the race", "state": "CHANGES_REQUESTED", "submitted_at": "2026-09-25T10:00:00Z"}})
 	case strings.HasSuffix(path, "/comments"):
-		writeJSON([]map[string]any{{"id": 72, "pull_request_review_id": 71, "user": map[string]string{"login": "reviewer"}, "body": "Hold the native reference transaction", "path": "selected", "line": 3, "original_line": 2, "side": "RIGHT", "diff_hunk": "@@ -1 +1 @@", "commit_id": f.head, "html_url": "https://github.com/comment/72"}})
+		writeJSON([]map[string]any{{"id": 72, "pull_request_review_id": 71, "user": map[string]string{"login": "reviewer"}, "body": "Hold the native reference transaction", "path": "selected", "line": 3, "original_line": 2, "side": "RIGHT", "diff_hunk": "@@ -1 +1 @@", "commit_id": f.head, "html_url": cmp.Or(f.commentLink, "https://github.com/"+f.target.Repository+"/pull/42#discussion_r72")}})
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(map[string]string{"message": "unexpected fixture endpoint " + path})

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -19,6 +20,20 @@ const checkProjection = `.check_runs | map({name,status,conclusion,url:.html_url
 // GitHub computes mergeability in the background: a null mergeable is UNKNOWN until it has.
 const mergeabilityProjection = `{head:.head.sha,mergeable:(if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end),merge_state_status:((.mergeable_state // "unknown")|ascii_upcase)}`
 const statusProjection = `map({name:.context,status:(if .state == "pending" then "IN_PROGRESS" else "COMPLETED" end),conclusion:(if .state == "pending" then "" else .state end),url:.target_url})`
+
+// repositoryLink is the form of a github.com link inside repository whose
+// path after it matches rest. GitHub spells owner and name in any case.
+func repositoryLink(repository, rest string) *regexp.Regexp {
+	return regexp.MustCompile(`^https://github\.com/(?i:` + regexp.QuoteMeta(repository) + `)/` + rest + `$`)
+}
+
+// sameForm passes link on only in form, and otherwise gives no link.
+func sameForm(form *regexp.Regexp, link string) string {
+	if form.MatchString(link) {
+		return link
+	}
+	return ""
+}
 
 // feedbackPages visits bounded REST pages without asking gh to aggregate an
 // unbounded history. A one-page lookahead distinguishes exactly-full responses
@@ -108,6 +123,8 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 	if mergeability.Head == pr.Head {
 		result.Mergeable, result.MergeStateStatus = mergeability.Mergeable, mergeability.MergeStateStatus
 	}
+	checkLink := repositoryLink(target.Repository, `(?:runs/[0-9]+|actions/runs/[0-9]+/job/[0-9]+)`)
+	commentLink := repositoryLink(target.Repository, `pull/`+strconv.Itoa(pr.Number)+`#(?:issuecomment-|pullrequestreview-|discussion_r)[0-9]+`)
 	budget := protocol.MaxRunRepoOutputBytes
 	seenStatus := make(map[string]bool)
 	for index, collection := range []struct {
@@ -120,6 +137,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
+			item.URL = sameForm(checkLink, item.URL)
 			result.Checks = append(result.Checks, item)
 			return nil
 		}},
@@ -142,6 +160,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
+			item.URL = sameForm(commentLink, item.URL)
 			result.Comments = append(result.Comments, item)
 			return nil
 		}},
@@ -158,6 +177,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
+			item.URL = sameForm(commentLink, item.URL)
 			result.ReviewComments = append(result.ReviewComments, item)
 			return nil
 		}},
