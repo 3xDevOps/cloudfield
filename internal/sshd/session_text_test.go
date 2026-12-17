@@ -62,7 +62,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunRepublish:          "runRepublish: refuses the Assistant, no connector scope names it, the run socket does not serve it",
 	protocol.MethodCoordMessagesList:     "coordMessagesList: WireMessage",
 	protocol.MethodRunReportGet:          "runReportGet: WireReport",
-	protocol.MethodInsightsGet:           "insightsGet: Reason, Task, Title",
+	protocol.MethodInsightsGet:           "insightsGet: Reason, Task, Title, Model",
 	protocol.MethodSystemStats:           "systemStats: Title",
 	protocol.MethodWatchCreate:           "watchMethod: carriedWatches",
 	protocol.MethodWatchList:             "watchMethod: carriedWatches",

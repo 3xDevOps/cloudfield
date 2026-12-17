@@ -343,7 +343,19 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		want(toast.Title, "ibex pull request", name)
 		want(toast.Body, "ibex checks failed", line)
 		read := *root
+		read.Model, read.RefusedModel, read.ModelError, read.Effort = "ibex-model", "ibex-asked", "ibex refused", "ibex-effort"
 		c.reads.DomainRun(ctx, &read)
 		want(read.Title, root.Title, name)
+		want(read.Model+read.RefusedModel+read.ModelError+read.Effort, "ibex-modelibex-askedibex refusedibex-effort", "")
+		wire := protocol.Run{ID: string(root.ID), Model: "ibex-model", RefusedModel: "ibex-asked", ModelError: "ibex refused", Effort: "ibex-effort"}
+		c.reads.WireRun(ctx, &wire)
+		want(wire.Model+wire.RefusedModel+wire.ModelError+wire.Effort, "ibex-modelibex-askedibex refusedibex-effort", "")
+		child := protocol.Child{RunID: string(root.ID), Model: "ibex-model"}
+		c.reads.WireChild(ctx, &child, root)
+		want(child.Model, "ibex-model", "")
+		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunModelPayload{Model: "ibex-model"}})
+		want(ev.Payload.(events.RunModelPayload).Model, "ibex-model", "")
+		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunEffortPayload{Effort: "ibex-effort"}})
+		want(ev.Payload.(events.RunEffortPayload).Effort, "ibex-effort", "")
 	}
 }

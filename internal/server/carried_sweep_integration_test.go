@@ -1004,6 +1004,18 @@ func TestCarriedTextSweep(t *testing.T) {
 			t.Fatalf("publish the root's agent activity: %v", err)
 		}
 	}
+	// Its harness reports a model and an effort the session chose.
+	if err = srv.srv.db.SetRunModel(ctx, domain.RunID(root.ID), transcript+"model"); err != nil {
+		t.Fatalf("set the root's model: %v", err)
+	}
+	if err = srv.srv.db.SetRunEffort(ctx, domain.RunID(root.ID), transcript+"effort"); err != nil {
+		t.Fatalf("set the root's effort: %v", err)
+	}
+	for _, setting := range []events.Payload{events.RunModelPayload{Model: transcript + "model"}, events.RunEffortPayload{Effort: transcript + "effort"}} {
+		if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID), Payload: setting}); err != nil {
+			t.Fatalf("publish the root's setting: %v", err)
+		}
+	}
 	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
 		Payload: events.RunStatusPayload{From: domain.RunRunning, To: domain.RunRunning, Activity: domain.ActivityWaiting,
 			Wait: &domain.RunWait{Kind: domain.WaitFault, Detail: "pr:acme/" + transcript + "wait#7 errored", Error: transcript + "waiterror"}}}); err != nil {

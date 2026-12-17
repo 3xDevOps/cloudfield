@@ -147,6 +147,8 @@ var eventReadsSessionText = map[string]string{
 	"AgentEventPayload":       "agentEvent",
 	"AssistantNoticePayload":  "Name and Line",
 	"RunUsageLimitPayload":    "the agent's message: Text; no session id",
+	"RunModelPayload":         "no model",
+	"RunEffortPayload":        "no effort",
 	"GitBranchPayload":        "sessionBranch",
 	"GitBranchRenamedPayload": "Branch and sessionBranch",
 	"RunDiffPayload":          "diffRead",
@@ -170,7 +172,7 @@ func init() {
 			"CoordMessagePayload", "CoordMessageAckedPayload", "RoomMessagePayload", "RunQuestionPayload", "RunSideQuestionPayload",
 		},
 		"a setting of the session, its account or its sandbox, and the server's own errors": {
-			"RunModePayload", "RunModelPayload", "RunEffortPayload", "RunSleepPayload", "RunRetentionPayload", "RunAccountPayload",
+			"RunModePayload", "RunSleepPayload", "RunRetentionPayload", "RunAccountPayload",
 		},
 		"members, the server and workspaces; names no session's text": {
 			"MemberDevicePayload", "MemberChangedPayload", "MemberMergedPayload", "BudgetPayload", "ServerUpdatePayload",

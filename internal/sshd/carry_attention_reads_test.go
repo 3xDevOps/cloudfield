@@ -3,6 +3,7 @@ package sshd
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,12 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := c.store.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "", domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.db.SetRunModel(ctx, run.ID, "quokkamodel"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.db.SetRunEffort(ctx, run.ID, "quokkaeffort"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
@@ -132,11 +139,82 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 		if want := openedAt.Format(time.RFC3339Nano); got.Run.NeedsYouSince == nil || *got.Run.NeedsYouSince != want {
 			t.Errorf("%s reads in run.get that the session needs someone since %v, want %s", who, got.Run.NeedsYouSince, want)
 		}
+		if got.Run.Model != "" || got.Run.Effort != "" {
+			t.Errorf("%s reads the session's model %q and effort %q in run.get, want none", who, got.Run.Model, got.Run.Effort)
+		}
+		option, _ := json.Marshal(protocol.RunOptionSetParams{RunID: string(run.ID), Model: "QuokkaNew", Effort: "QuokkaHigh"})
+		if out, perr := c.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodRunOptionSet, option); strings.Contains(string(out), "quokka") {
+			t.Errorf("%s reads the session's model or effort in the reply to run.option.set: %s (%v)", who, out, perr)
+		}
 		if asked == nil || asked.Question.Text != line || asked.Question.Options != nil {
 			t.Errorf("%s reads the ask %+v, want the line and none of its options", who, asked)
 		}
 		if went == nil || went.Reason != wentAhead+line {
 			t.Errorf("%s reads the defaulted ask %+v, want %q", who, went, wentAhead+line)
+		}
+	}
+}
+
+// TestACarriedSessionsModelReadsAsNoneInInsights: in insights.get, an
+// outsider's Assistant reads a finished carried session's recent row with
+// no model and counts it by agent under none, while it is carried and
+// once it is taken over; its owner reads the model in both.
+func TestACarriedSessionsModelReadsAsNoneInInsights(t *testing.T) {
+	c := newLiftEnv(t)
+	ctx := t.Context()
+	run := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "ship it", Harness: "codex", Model: "quokkamodel", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := c.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	finished := time.Now()
+	if _, err := c.store.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, &finished); err != nil {
+		t.Fatal(err)
+	}
+	from, to := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	params, _ := json.Marshal(protocol.InsightsParams{Scope: protocol.InsightsScopeEveryone, From: from, To: to, TimeZone: "UTC"})
+	model := func(who string, raw json.RawMessage, perr *protocol.Error) string {
+		t.Helper()
+		var res protocol.InsightsResult
+		if perr != nil || json.Unmarshal(raw, &res) != nil {
+			t.Fatalf("%s: insights.get: %s, %v", who, raw, perr)
+		}
+		agents := 0
+		for _, a := range res.ByAgent {
+			if a.Harness == "codex" {
+				agents++
+			}
+		}
+		if agents != 1 {
+			t.Fatalf("%s lists %+v by agent, want the session's one row", who, res.ByAgent)
+		}
+		for _, r := range res.Recent {
+			if r.RunID == string(run.ID) {
+				return r.Model + "|" + res.ByAgent[slices.IndexFunc(res.ByAgent, func(a protocol.InsightsAgent) bool { return a.Harness == "codex" })].Model
+			}
+		}
+		t.Fatalf("%s lists no recent row of the session: %s", who, raw)
+		return ""
+	}
+	raw, perr := c.srv.dispatch(ctx, c.member.ID, protocol.MethodInsightsGet, params)
+	if got := model("the owner", raw, perr); got != "quokkamodel|quokkamodel" {
+		t.Errorf("the owner reads the model as %q in its recent row and by agent, want quokkamodel in both", got)
+	}
+	outsiders := carryOutsiders(t, c, run.ID)
+	for _, mark := range []string{"carried", "taken over"} {
+		if mark == "taken over" {
+			if _, err := c.db.SetCarriedTree(ctx, store.CarryWrite{Member: c.member.ID, Run: run.ID, To: store.CarriedTakenOver,
+				Source: store.CarrySourcePerson, Device: "dev-test", Version: 1, At: time.Now()}); err != nil {
+				t.Fatalf("take the tree over: %v", err)
+			}
+		}
+		for who, member := range outsiders {
+			raw, perr = c.srv.AssistantLocal(member).Call(ctx, protocol.MethodInsightsGet, params)
+			if got := model(who+"'s Assistant", raw, perr); got != "|" {
+				t.Errorf("%s: %s's Assistant reads the model as %q in its recent row and by agent, want none in either", mark, who, got)
+			}
 		}
 	}
 }

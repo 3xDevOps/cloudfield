@@ -106,6 +106,10 @@ func (s *Server) insightsGet(ctx context.Context, member domain.MemberID, raw js
 		return nil, invalidParams(fmt.Sprintf("range with its comparison and heatmap must lie within %s and %s",
 			time.Unix(0, math.MinInt64).UTC().Format(time.RFC3339), time.Unix(0, math.MaxInt64).UTC().Format(time.RFC3339)))
 	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if !reads.HidesNothing() {
+		q.ModelHidden = func(ctx context.Context, run domain.RunID) bool { return reads.Line(ctx, run) != "" }
+	}
 	got, err := s.cfg.Store.Insights(ctx, q)
 	if err != nil {
 		return nil, rpcError(err)
@@ -195,7 +199,6 @@ func (s *Server) insightsGet(ctx context.Context, member domain.MemberID, raw js
 			Harness: a.Harness, Model: a.Model, Launched: a.Launched, Finished: a.Finished, Failed: a.Failed,
 		})
 	}
-	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, r := range got.Recent {
 		start := r.CreatedAt
 		if r.StartedAt != nil {
@@ -207,9 +210,13 @@ func (s *Server) insightsGet(ctx context.Context, member domain.MemberID, raw js
 			title, titleHidden = reads.Name(ctx, r.ID), true
 		}
 		reason, reasonHidden := reads.Reason(ctx, r.ID, r.Reason, "")
+		model := r.Model
+		if reads.Line(ctx, r.ID) != "" {
+			model = ""
+		}
 		out.Recent = append(out.Recent, protocol.InsightsRecentRun{
 			RunID: string(r.ID), Title: push.RunTitle(&domain.Run{Title: title, Task: task}), WorkspaceID: string(r.WorkspaceID), Status: string(r.Status),
-			TitleRedacted: titleHidden, Reason: reason, ReasonRedacted: reasonHidden, Harness: r.Harness, Model: r.Model,
+			TitleRedacted: titleHidden, Reason: reason, ReasonRedacted: reasonHidden, Harness: r.Harness, Model: model,
 			CreatedAt: r.CreatedAt.Format(time.RFC3339), FinishedAt: r.FinishedAt.Format(time.RFC3339),
 			DurationSeconds: seconds(r.FinishedAt.Sub(start)), PRURL: r.PRURL, PRState: r.PRState,
 		})

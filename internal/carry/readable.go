@@ -292,7 +292,8 @@ func (v *Reads) Head(ctx context.Context, run *domain.Run, head string) string {
 }
 
 // WireRun puts in r, in place of each field its session or its parent
-// session wrote that reader does not read, the line, and marks the field.
+// session wrote that reader does not read, the line, and marks the field;
+// such a reader reads no model or effort of the session.
 func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	id, parent := domain.RunID(r.ID), domain.RunID(r.ParentRunID)
 	r.Reason, r.ReasonRedacted = v.Reason(ctx, id, r.Reason, domain.RunActivity(r.Activity))
@@ -311,6 +312,9 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 		for i := range r.Repos {
 			r.Repos[i].Branch = ""
 		}
+	}
+	if v.Line(ctx, id) != "" {
+		r.Model, r.RefusedModel, r.ModelError, r.Effort = "", "", "", ""
 	}
 }
 
@@ -376,6 +380,9 @@ func (v *Reads) WireChild(ctx context.Context, c *protocol.Child, run *domain.Ru
 		source = run.BranchSource
 	}
 	c.Branch, c.BranchRedacted = v.Branch(ctx, id, c.Branch, source)
+	if v.Line(ctx, id) != "" {
+		c.Model = ""
+	}
 	if c.Report != nil {
 		c.Report.Summary, c.Report.SummaryRedacted = v.Text(ctx, id, c.Report.Summary)
 	}
@@ -532,6 +539,9 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 			r.Extras[i].Branch = ""
 		}
 	}
+	if v.Line(ctx, r.ID) != "" {
+		r.Model, r.RefusedModel, r.ModelError, r.Effort = "", "", "", ""
+	}
 	v.Hold(ctx, r)
 }
 
@@ -547,9 +557,11 @@ func (v *Reads) Hold(ctx context.Context, r *domain.Run) {
 // session wrote becomes the line, marked as such, and so does an activity
 // detail its agent wrote, its agent's usage-limit message, its wait (Wait)
 // and, where the wait reads as the line, the start of a hold of its start,
-// a note that names what its agent chose and its diff's text (diffRead). An Assistant notice about such a session reads as its
-// carried title and the line. Its branch reads as Branch reads it, and
-// its paths in an overlap or a sync conflict are left out.
+// a note that names what its agent chose and its diff's text (diffRead).
+// An Assistant notice about such a session reads as its carried title and
+// the line. Its branch reads as Branch reads it, its agent events as
+// agentEvent, its model and effort and its usage limit's session id are
+// left out, and so are its paths in an overlap or a sync conflict.
 func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	switch p := ev.Payload.(type) {
 	case events.TimelinePayload:
@@ -588,6 +600,16 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 		source := cmp.Or(p.SourceRunID, p.RunID)
 		if line := v.Line(ctx, source); line != "" {
 			p.Title, p.Body = v.Name(ctx, source), line
+			ev.Payload = p
+		}
+	case events.RunModelPayload:
+		if v.Line(ctx, ev.RunID) != "" {
+			p.Model = ""
+			ev.Payload = p
+		}
+	case events.RunEffortPayload:
+		if v.Line(ctx, ev.RunID) != "" {
+			p.Effort = ""
 			ev.Payload = p
 		}
 	case events.RunUsageLimitPayload:
