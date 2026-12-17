@@ -257,6 +257,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 			if prefs := s.cfg.Services.Preferences; prefs != nil {
 				deleteMember = prefs.DeleteMember
 			}
+			markOwnClose(ctx, func(c connIdentity) bool { return c.member == id })
 			if err := deleteMember(ctx, id, member); err != nil {
 				return memberGuardError(err, id, "delete", "removing")
 			}
@@ -312,7 +313,6 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 		}
 		return err
 	}
-	markOwnClose(ctx, func(c connIdentity) bool { return c.member == id })
 	if len(activeRuns) == 0 || s.cfg.Control == nil {
 		if err := remove(); err != nil {
 			return nil, rpcError(err)

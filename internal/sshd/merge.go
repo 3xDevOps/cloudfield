@@ -313,6 +313,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 				return fmt.Errorf("%s: copy the absorbed member's agent conversations into the surviving home: %w", method, err)
 			}
 		}
+		markOwnClose(ctx, func(id connIdentity) bool { return id.member == absorbed })
 		if merge, err = ms.AcceptMerge(ctx, accept); err != nil {
 			if uerr := uncarry(); uerr != nil {
 				err = errors.Join(err, fmt.Errorf("%s: take the copied agent conversations back out of the surviving home: %w", method, uerr))
@@ -322,7 +323,6 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		noteChange(ctx)
 		return nil
 	}
-	markOwnClose(ctx, func(id connIdentity) bool { return id.member == absorbed })
 	// Only a run where either member holds the lease or a browser or shell
 	// surface has control the merge changes: the absorbed member's ends,
 	// and the survivor's role may drop. AdmitRevoke fences both.
