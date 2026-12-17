@@ -111,6 +111,9 @@ func TestASubsessionsBranchesReadByTheRuleOfWhoNamedThem(t *testing.T) {
 	typed := sub("typed", "cloudfield/typed-at-launch", domain.BranchLaunch)
 	named := sub("named", "cloudfield/quokka-named", domain.BranchByAgent)
 	hidden := sub("hidden", "cloudfield/quokka-hidden", domain.BranchByAgent)
+	if err := c.db.RecordWorkingBranch(ctx, hidden, "", "quokka-switched"); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: named, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
 		State: "open", Title: "a subsession's pull request", HeadBranch: "cloudfield/quokka-named", BaseBranch: parentBranch, ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
@@ -177,12 +180,11 @@ func TestASubsessionsBranchesReadByTheRuleOfWhoNamedThem(t *testing.T) {
 		if err := json.Unmarshal(raw, &check); err != nil {
 			t.Fatal(err)
 		}
-		hiddenBranch := "its branch"
+		hiddenWork := "Commits on its branch are not merged into its base branch"
 		if r.person {
-			hiddenBranch = "cloudfield/quokka-hidden"
+			hiddenWork = "Merge not confirmed for work on quokka-switched. Cloudfield backup: cloudfield/quokka-hidden"
 		}
-		for i, want := range []string{"Commits on cloudfield/typed-at-launch are not merged into " + cmp.Or(wantBase, "its base branch"),
-			"Commits on " + hiddenBranch + " are not merged into " + cmp.Or(wantBase, "its base branch")} {
+		for i, want := range []string{"Commits on cloudfield/typed-at-launch are not merged into " + cmp.Or(wantBase, "its base branch"), hiddenWork} {
 			if len(check.Runs) != 2 || !slices.ContainsFunc(check.Runs[i].Warnings, func(w protocol.CloseWarning) bool { return w.Detail == want }) {
 				t.Errorf("%s reads the close check %+v, want the warning %q", r.who, check.Runs, want)
 			}

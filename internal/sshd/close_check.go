@@ -184,7 +184,7 @@ func (s *Server) workWarnings(ctx context.Context, reads *carry.Reads, run *doma
 	base := reads.Base(ctx, run.ParentRunID, run.BaseBranch, run.BaseSource)
 	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
 		detail := "Commits on " + cmp.Or(branch, "its branch") + " are not merged into " + cmp.Or(base, "its base branch")
-		if working := run.WorkingBranch; working != "" {
+		if working := run.WorkingBranch; working != "" && reads.Line(ctx, run.ID) == "" {
 			detail = "Merge not confirmed for work on " + working + ". Cloudfield backup: " + cmp.Or(branch, "its branch")
 		}
 		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Detail: detail})

@@ -344,12 +344,18 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		want(toast.Body, "ibex checks failed", line)
 		read := *root
 		read.Model, read.RefusedModel, read.ModelError, read.Effort = "ibex-model", "ibex-asked", "ibex refused", "ibex-effort"
+		read.WorkingBranch, read.Extras = "ibex-switch", []domain.RunRepo{{WorkingBranch: "ibex-extra"}}
 		c.reads.DomainRun(ctx, &read)
 		want(read.Title, root.Title, name)
 		want(read.Model+read.RefusedModel+read.ModelError+read.Effort, "ibex-modelibex-askedibex refusedibex-effort", "")
-		wire := protocol.Run{ID: string(root.ID), Model: "ibex-model", RefusedModel: "ibex-asked", ModelError: "ibex refused", Effort: "ibex-effort"}
+		want(read.WorkingBranch+read.Extras[0].WorkingBranch, "ibex-switchibex-extra", "")
+		wire := protocol.Run{ID: string(root.ID), Model: "ibex-model", RefusedModel: "ibex-asked", ModelError: "ibex refused", Effort: "ibex-effort",
+			WorkingBranch: "ibex-switch", Repos: []protocol.RunRepo{{WorkingBranch: "ibex-extra"}}}
 		c.reads.WireRun(ctx, &wire)
 		want(wire.Model+wire.RefusedModel+wire.ModelError+wire.Effort, "ibex-modelibex-askedibex refusedibex-effort", "")
+		want(wire.WorkingBranch+wire.Repos[0].WorkingBranch, "ibex-switchibex-extra", "")
+		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunDiffPayload{WorkingBranch: "ibex-switch"}})
+		want(ev.Payload.(events.RunDiffPayload).WorkingBranch, "ibex-switch", "")
 		child := protocol.Child{RunID: string(root.ID), Model: "ibex-model"}
 		c.reads.WireChild(ctx, &child, root)
 		want(child.Model, "ibex-model", "")

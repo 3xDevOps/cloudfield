@@ -293,7 +293,8 @@ func (v *Reads) Head(ctx context.Context, run *domain.Run, head string) string {
 
 // WireRun puts in r, in place of each field its session or its parent
 // session wrote that reader does not read, the line, and marks the field;
-// such a reader reads no model or effort of the session.
+// such a reader reads no model or effort of the session, and no name of a
+// branch its checkout switched to.
 func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	id, parent := domain.RunID(r.ID), domain.RunID(r.ParentRunID)
 	r.Reason, r.ReasonRedacted = v.Reason(ctx, id, r.Reason, domain.RunActivity(r.Activity))
@@ -315,6 +316,10 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	}
 	if v.Line(ctx, id) != "" {
 		r.Model, r.RefusedModel, r.ModelError, r.Effort = "", "", "", ""
+		r.WorkingBranch = ""
+		for i := range r.Repos {
+			r.Repos[i].WorkingBranch = ""
+		}
 	}
 }
 
@@ -541,6 +546,13 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 	}
 	if v.Line(ctx, r.ID) != "" {
 		r.Model, r.RefusedModel, r.ModelError, r.Effort = "", "", "", ""
+		r.WorkingBranch = ""
+		if len(r.Extras) > 0 {
+			r.Extras = slices.Clone(r.Extras)
+			for i := range r.Extras {
+				r.Extras[i].WorkingBranch = ""
+			}
+		}
 	}
 	v.Hold(ctx, r)
 }
@@ -658,10 +670,10 @@ func (v *Reads) sessionBranch(ctx context.Context, run domain.RunID, branch stri
 }
 
 // diffRead is a diff snapshot with its paths, its head commit's subject
-// and its errors read as line. Files stays an empty list, which the
+// and its errors read as line, and no branch its checkout switched to. Files stays an empty list, which the
 // dashboard reads as a snapshot with no changed file.
 func diffRead(p events.RunDiffPayload, line string) events.RunDiffPayload {
-	p.Files, p.LeftOut = []events.FileDiffStat{}, nil
+	p.Files, p.LeftOut, p.WorkingBranch = []events.FileDiffStat{}, nil, ""
 	if p.HeadSubject != "" {
 		p.HeadSubject = line
 	}

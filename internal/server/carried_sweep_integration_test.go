@@ -1013,7 +1013,12 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err = srv.srv.db.SetRunEffort(ctx, domain.RunID(root.ID), transcript+"effort"); err != nil {
 		t.Fatalf("set the root's effort: %v", err)
 	}
-	for _, setting := range []events.Payload{events.RunModelPayload{Model: transcript + "model"}, events.RunEffortPayload{Effort: transcript + "effort"}} {
+	// Its checkout switches to a branch its agent named.
+	if err = srv.srv.db.RecordWorkingBranch(ctx, domain.RunID(root.ID), "", transcript+"switch"); err != nil {
+		t.Fatalf("record the root's working branch: %v", err)
+	}
+	for _, setting := range []events.Payload{events.RunModelPayload{Model: transcript + "model"}, events.RunEffortPayload{Effort: transcript + "effort"},
+		events.RunDiffPayload{WorkingBranch: transcript + "switch"}} {
 		if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID), Payload: setting}); err != nil {
 			t.Fatalf("publish the root's setting: %v", err)
 		}
