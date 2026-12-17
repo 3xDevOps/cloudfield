@@ -101,8 +101,8 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	wait_conditions[].observed.checks.pending wait_conditions[].observed.checks.cancelled
 	wait_conditions[].observed.checks.required_only wait_conditions[].observed.in_merge_queue
 	wait_conditions[].consecutive_failures wait_conditions[].delivery_attempts
-	title_redacted reason_redacted task_redacted branch_redacted carry.version carry.liftable carry.lifted_at
-	carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.no_device carry.still_carried`
+	title_redacted reason_redacted task_redacted branch_redacted carry.mode carry.reason carry.mark
+	carry.version carry.liftable carry.lifted_at carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.no_device carry.still_carried`
 
 const (
 	runTotals   = "launched completed merged failed interrupted abandoned killed active finished"
@@ -124,7 +124,7 @@ const attentionKept = `kind run_id workspace_id since request.carry message.id m
 	question.text question.options[].label question.reason question.version question.current_dirty
 	question.options[].pictures[].verified question.options[].pictures[].width question.options[].pictures[].height
 	question.options[].pictures[].expired question.in_person question.ended question.to_parent question.answers
-	hold.until hold.waited`
+	request.carry_kind hold.state hold.until hold.waited hold.why`
 
 // roomMessageKept are a room message's kept fields: its body and key by
 // its sender, including the notes a person sends on a capture.
