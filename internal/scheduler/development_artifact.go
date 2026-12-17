@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -215,7 +216,7 @@ func (s *Scheduler) saveDevelopmentCapture(ctx context.Context, id domain.RunID,
 	}
 	return out, nil
 }
-func (s *Scheduler) developmentArtifact(id domain.RunID, method string, raw json.RawMessage, auth func() error) (any, error) {
+func (s *Scheduler) developmentArtifact(id domain.RunID, p control.Principal, method string, raw json.RawMessage, auth func() error) (any, error) {
 	d := s.developmentState()
 	d.captures.Lock()
 	defer d.captures.Unlock()
@@ -238,6 +239,9 @@ func (s *Scheduler) developmentArtifact(id domain.RunID, method string, raw json
 		captures, err := listCaptures(dir, id)
 		if err != nil {
 			return nil, err
+		}
+		if p.Kind == control.PrincipalAssistant {
+			captures = slices.DeleteFunc(captures, PreviewCapture)
 		}
 		start := 0
 		if req.After != "" {
@@ -280,6 +284,9 @@ func (s *Scheduler) developmentArtifact(id domain.RunID, method string, raw json
 			return nil, err
 		}
 		artifact, err := readCapture(dir, id, req.ArtifactID)
+		if err == nil && p.Kind == control.PrincipalAssistant && PreviewCapture(artifact) {
+			return nil, fs.ErrNotExist
+		}
 		return protocol.DevArtifactGetResult{Artifact: artifact}, err
 	case protocol.MethodDevArtifactDelete:
 		var req protocol.DevArtifactDeleteParams
@@ -382,6 +389,10 @@ func (s *Scheduler) OpenDevelopmentArtifact(ctx context.Context, id domain.RunID
 	artifact, reader, err := s.OpenEvidenceArtifact(ctx, id, handle)
 	if err != nil {
 		return artifact, nil, err
+	}
+	if p.Kind == control.PrincipalAssistant && PreviewCapture(artifact) {
+		_ = reader.Close()
+		return protocol.DevArtifact{}, nil, fs.ErrNotExist
 	}
 	return artifact, &admittedArtifactReader{ReadCloser: reader, authorize: auth}, nil
 }

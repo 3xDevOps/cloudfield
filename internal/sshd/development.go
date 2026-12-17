@@ -120,6 +120,9 @@ func (s *Server) developmentAuthority(ctx context.Context, member domain.MemberI
 
 func (s *Server) developmentAccess(ctx context.Context, member domain.MemberID, runID string, ownerOnly bool) (*domain.Run, control.Principal, func(context.Context) error, error) {
 	principal := control.Principal{Kind: control.PrincipalMember, MemberID: member}
+	if fromAssistant(ctx) {
+		principal.Kind = control.PrincipalAssistant
+	}
 	if runID == "" {
 		return nil, principal, nil, invalidParams("run_id is required")
 	}

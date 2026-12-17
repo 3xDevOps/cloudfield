@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -146,5 +147,152 @@ func TestDesktopPreviewAgentAndMemberShareOnlyTheLiveGuest(t *testing.T) {
 	status := memberCall(protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{}).(protocol.DevBrowserStatusResult)
 	if status.Running || status.SessionID == ack.SessionID {
 		t.Fatalf("expected server fallback after disconnect, got %+v", status)
+	}
+}
+
+// TestAssistantCallsNeverReachADesktopPreview: while a member shares a
+// desktop preview, every browser call of their Assistant is refused before
+// any command reaches the preview, and the member's own calls still do.
+func TestAssistantCallsNeverReachADesktopPreview(t *testing.T) {
+	e, run := developmentFixture(t)
+	s := e.sched
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	owner := control.Principal{Kind: control.PrincipalMember, MemberID: run.MemberID}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: run.MemberID}
+	allow := func() error { return nil }
+	server, desktop := net.Pipe()
+	defer func() { _ = desktop.Close() }()
+	go func() { _ = s.ServePreview(ctx, run.ID, owner, server, func(context.Context) error { return nil }) }()
+	decoder := json.NewDecoder(desktop)
+	var ack protocol.DevStreamResponse
+	if err := decoder.Decode(&ack); err != nil || !ack.OK {
+		t.Fatalf("connect: %+v, %v", ack, err)
+	}
+	received := make(chan string, 64)
+	go func() {
+		for {
+			var cmd struct {
+				ID      uint64          `json:"id"`
+				Request browser.Request `json:"request"`
+			}
+			if decoder.Decode(&cmd) != nil {
+				return
+			}
+			received <- cmd.Request.Operation
+			if json.NewEncoder(desktop).Encode(map[string]any{"id": cmd.ID, "result": browser.Result{SessionID: ack.SessionID}}) != nil {
+				return
+			}
+		}
+	}()
+	surface := protocol.DevSurface{Kind: "browser", ID: "browser", Incarnation: ack.SessionID}
+	target := protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{SessionID: ack.SessionID}, PageID: "guest", PageRevision: 1}
+	calls := map[string]any{
+		protocol.MethodDevBrowserStatus:   protocol.DevBrowserStatusParams{},
+		protocol.MethodDevBrowserPages:    protocol.DevBrowserPagesParams{DevBrowserTarget: target.DevBrowserTarget},
+		protocol.MethodDevBrowserConsole:  protocol.DevBrowserConsoleParams{DevBrowserPageTarget: target},
+		protocol.MethodDevBrowserNetwork:  protocol.DevBrowserNetworkParams{DevBrowserPageTarget: target},
+		protocol.MethodDevBrowserOpen:     protocol.DevBrowserOpenParams{URL: "http://localhost:5173/"},
+		protocol.MethodDevBrowserNavigate: protocol.DevBrowserNavigateParams{DevBrowserPageTarget: target, URL: "http://localhost:5173/"},
+		protocol.MethodDevControlStatus:   protocol.DevControlStatusParams{Surface: surface},
+	}
+	for method, params := range calls {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CallDevelopment(ctx, run.ID, assistant, method, raw, allow); !errors.Is(err, ErrDesktopPreview) {
+			t.Errorf("Assistant %s with a desktop preview shared = %v, want %v", method, err, ErrDesktopPreview)
+		}
+	}
+	if _, _, err := s.DevelopmentBrowserFrames(ctx, run.ID, assistant, target, allow); !errors.Is(err, ErrDesktopPreview) {
+		t.Errorf("Assistant browser frames with a desktop preview shared = %v, want %v", err, ErrDesktopPreview)
+	}
+	select {
+	case op := <-received:
+		t.Fatalf("an Assistant call reached the desktop preview as %q", op)
+	default:
+	}
+	raw, err := json.Marshal(calls[protocol.MethodDevBrowserPages])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CallDevelopment(ctx, run.ID, owner, protocol.MethodDevBrowserPages, raw, allow); err != nil {
+		t.Fatalf("member's page list with a desktop preview shared: %v", err)
+	}
+	if op := <-received; op != "pages" {
+		t.Fatalf("member's page list reached the preview as %q", op)
+	}
+}
+
+// TestAssistantCaptureListLeavesOutPreviewCaptures: the Assistant's capture
+// list holds no capture taken in a desktop preview, page by page, while the
+// member's list holds every capture.
+func TestAssistantCaptureListLeavesOutPreviewCaptures(t *testing.T) {
+	e, run := developmentFixture(t)
+	s := e.sched
+	png := captureFixture(t, s, run.ID)
+	saved := map[string]protocol.DevArtifact{}
+	for i, incarnation := range []string{"server-1", "preview-1", "preview-2", "server-2", "preview-3"} {
+		capture := browser.Capture{Bytes: make([]byte, png.Bytes), Metadata: browser.Metadata{Page: browser.Page{SessionID: incarnation, PageID: "page", PageRevision: 1, ViewportID: "viewport", URL: "http://localhost:5173/" + incarnation, Width: png.Width, Height: png.Height},
+			ContentType: "image/png", CapturedAt: time.Now().UTC().Add(time.Duration(i+1) * time.Second)}}
+		artifact, err := s.saveDevelopmentCapture(t.Context(), run.ID, "browser", "", capture, 0, checkoutSeen{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved[incarnation] = artifact
+	}
+	list := func(p control.Principal) []string {
+		var got []string
+		after := ""
+		for {
+			raw, _ := json.Marshal(protocol.DevArtifactListParams{After: after, Limit: 1})
+			res, err := s.CallDevelopment(t.Context(), run.ID, p, protocol.MethodDevArtifactList, raw, func() error { return nil })
+			if err != nil {
+				t.Fatalf("%s capture list: %v", p.Kind, err)
+			}
+			page := res.(protocol.DevArtifactListResult)
+			for _, a := range page.Artifacts {
+				got = append(got, a.Incarnation)
+			}
+			if page.Next == "" {
+				return got
+			}
+			if len(page.Artifacts) == 0 {
+				t.Fatalf("%s capture list gave an empty page with next %q", p.Kind, page.Next)
+			}
+			after = page.Next
+		}
+	}
+	assistant := list(control.Principal{Kind: control.PrincipalAssistant, MemberID: run.MemberID})
+	if strings.Join(assistant, ",") != "session-1,server-1,server-2" {
+		t.Fatalf("Assistant capture list = %v, want only the server browser's captures", assistant)
+	}
+	member := list(control.Principal{Kind: control.PrincipalMember, MemberID: run.MemberID})
+	if strings.Join(member, ",") != "session-1,server-1,preview-1,preview-2,server-2,preview-3" {
+		t.Fatalf("member capture list = %v, want every capture", member)
+	}
+	if !PreviewCapture(saved["preview-1"]) || PreviewCapture(saved["server-1"]) || PreviewCapture(png) {
+		t.Fatal("PreviewCapture does not tell a preview capture by its incarnation")
+	}
+	allow := func() error { return nil }
+	for kind, want := range map[control.PrincipalKind]bool{control.PrincipalAssistant: false, control.PrincipalMember: true} {
+		p := control.Principal{Kind: kind, MemberID: run.MemberID}
+		for _, incarnation := range []string{"preview-1", "server-1"} {
+			id := saved[incarnation].ID
+			shown := want || incarnation == "server-1"
+			raw, _ := json.Marshal(protocol.DevArtifactGetParams{ArtifactID: id})
+			res, err := s.CallDevelopment(t.Context(), run.ID, p, protocol.MethodDevArtifactGet, raw, allow)
+			if got := err == nil; got != shown || !shown && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("%s dev.artifact.get of %s = %+v, %v; want shown %v", kind, incarnation, res, err, shown)
+			}
+			artifact, reader, err := s.OpenDevelopmentArtifact(t.Context(), run.ID, p, id, allow)
+			if reader != nil {
+				_ = reader.Close()
+			}
+			if got := err == nil; got != shown || !shown && (!errors.Is(err, fs.ErrNotExist) || artifact.URL != "") {
+				t.Fatalf("%s open of %s = %+v, %v; want shown %v", kind, incarnation, artifact, err, shown)
+			}
+		}
 	}
 }

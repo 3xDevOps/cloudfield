@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -261,6 +262,7 @@ func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.Memb
 		return protocol.DevArtifact{}, nil, nil, lookupErr
 	}
 	workspace := initial.WorkspaceID
+	assistant := fromAssistant(ctx)
 	// The retained packet, not the live development session, is the authority
 	// boundary. Reuse the evidence View policy and expiry on every recheck.
 	authorize := func(ctx context.Context) error {
@@ -292,7 +294,7 @@ func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.Memb
 			return collaborationRPCError(evidence.ErrExpired)
 		}
 		for _, capture := range packet.Captures {
-			if capture.ID == req.ArtifactID && capture.RunID == req.RunID {
+			if capture.ID == req.ArtifactID && capture.RunID == req.RunID && (!assistant || !scheduler.PreviewCapture(capture)) {
 				return nil
 			}
 		}
