@@ -34,6 +34,7 @@ import { EnteringRow, rowGap, sessionColumn, TimelineRow, useArrivals, useFlatRo
 import { NotesRail, NotesStrip } from '@/routes/run/session-notes'
 import type { RunShells } from '@/routes/run/shells'
 import { useLiveLaunches } from '@/routes/run/subagent-cards'
+import { TypingIndicator } from '@/routes/run/typing'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
@@ -554,6 +555,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         </div>
       </div>
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
+      <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
       <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}

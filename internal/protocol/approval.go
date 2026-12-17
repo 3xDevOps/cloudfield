@@ -1,6 +1,9 @@
 package protocol
 
-// Wave 4 presence methods.
+// FeatureDraftPreviews marks servers that share drafts with watchers and
+// don't count idle renewals as typing activity.
+const FeatureDraftPreviews = "draft-previews"
+
 const (
 	// MethodPresenceHeartbeat refreshes the caller's presence.
 	MethodPresenceHeartbeat = "presence.heartbeat"
@@ -23,9 +26,12 @@ type PresenceHeartbeatResult struct {
 }
 
 // PresenceTypingParams names the run whose composer the caller is typing in.
-// Stopped reports that they sent or cleared their draft instead.
+// Text is the current draft. Idle refreshes it without reporting activity.
+// Stopped removes it after the caller sent or cleared it.
 type PresenceTypingParams struct {
 	RunID   string `json:"run_id"`
+	Text    string `json:"text,omitempty"`
+	Idle    bool   `json:"idle,omitempty"`
 	Stopped bool   `json:"stopped,omitempty"`
 }
 

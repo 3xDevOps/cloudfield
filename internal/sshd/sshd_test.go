@@ -393,6 +393,7 @@ type fakeRuns struct {
 	// NoteUse was told a person used.
 	connected    []domain.RunID
 	used         []domain.RunID
+	typed        []domain.RunID
 	loginProblem string
 	err          error
 	// sandboxes are the runs Sandbox reports as other than awake.
@@ -967,7 +968,11 @@ func (f *fakeRuns) uses() []domain.RunID {
 	return slices.Clone(f.used)
 }
 
-func (f *fakeRuns) NoteTyping(domain.RunID) {}
+func (f *fakeRuns) NoteTyping(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typed = append(f.typed, run)
+}
 
 func (f *fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
 func (f *fakeRuns) InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time {

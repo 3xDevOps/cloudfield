@@ -498,6 +498,9 @@ set the agent's mode, and its model and effort together (**Fable 5.2 / High**). 
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
 
+People watching this session can [preview your draft](terminal.md#messages-and-notes)
+while it's in the message box. Click a teammate's preview to expand it.
+
 An unsent message stays with its session across pages, mode switches and reconnects.
 Reloading the page discards it. While the agent reconnects, the composer keeps
 its shape and Send stays disabled until it is back; an empty box and Send's
@@ -512,9 +515,11 @@ retry is refused with the server's error.
 
 Steering, answering, interrupting and changing options need control of the session.
 The owner's desktop tab takes it when it first shows Chat and nobody holds
-it. Without control you still get **Send**, and the message waits for the
-controller as in a Standard session ([Messages and
-notes](terminal.md#messages-and-notes)). From a shell,
+it. Clicking the box or starting to type takes control if it's free. If
+another person controls the session, **Send** makes a suggestion without
+requesting control. If they release control while your suggestion waits,
+click **Take control to decide** under your message, then **Approve** to
+skip the rest of the 45-second wait. From a shell,
 `cfd interrupt <session-id>` stops the turn and
 `cfd session set <session-id>` changes the model or effort
 ([Launch an Enhanced session](#launch-an-enhanced-session)): they work while

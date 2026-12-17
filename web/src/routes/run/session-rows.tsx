@@ -141,7 +141,7 @@ export interface RowContext {
   hasAgentTerminal: boolean
   openTerminal: () => void
   reveal: RunNavigation['reveal']
-  /** How the viewer settles another member's queued message, when they may. */
+  /** How the viewer settles a message waiting for the controller. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
   /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
   deliverNow?: (message: RoomMessage) => Promise<void>
@@ -280,7 +280,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const other = authorID !== undefined && authorID !== self
   // The server cancelled it: the outline keeps the sender's colour off a failed row.
   const refused = row.delivery === 'Cancelled' && !!row.failure
-  const asking = other && row.deliverAfter !== undefined
+  const asking = row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
   const { deliverNow, takeBack } = ctx
   const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))

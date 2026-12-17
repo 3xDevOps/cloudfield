@@ -1,8 +1,12 @@
 package sshd
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,17 +128,91 @@ func TestPresenceTypingPublishesEphemeralEvent(t *testing.T) {
 	}
 	defer func() { _ = sub.Close() }()
 
-	params := protocol.PresenceTypingParams{RunID: string(e.run.ID)}
+	params := protocol.PresenceTypingParams{RunID: string(e.run.ID), Text: strings.Repeat("é", protocol.CollaborationMaxBodyBytes/2)}
 	wantDenied(t, controlAs(t, e, viewerSigner).Call(protocol.MethodPresenceTyping, params, nil), "viewer presence.typing")
-	if err := controlAs(t, e, bobSigner).Call(protocol.MethodPresenceTyping, params, nil); err != nil {
-		t.Fatalf("presence.typing: %v", err)
+	bobControl := controlAs(t, e, bobSigner)
+	var info protocol.ServerInfoResult
+	if err := bobControl.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil || !slices.Contains(info.Features, protocol.FeatureDraftPreviews) {
+		t.Fatalf("server.info features = %v, %v; want draft previews", info.Features, err)
 	}
-	select {
-	case ev := <-sub.Events():
-		if ev.ActorID != bob.ID || ev.RunID != e.run.ID || ev.Seq != 0 {
-			t.Fatalf("typing event = actor %s session %s seq %d, want Bob on Ada's run with no sequence", ev.ActorID, ev.RunID, ev.Seq)
+	tooLong := params
+	tooLong.Text += "x"
+	if err := wireErrOf(t, bobControl.Call(protocol.MethodPresenceTyping, tooLong, nil)); err.Code != protocol.CodeInvalidParams {
+		t.Fatalf("oversized draft: %v", err)
+	}
+	send := func(want events.TypingPayload) {
+		t.Helper()
+		if err := bobControl.Call(protocol.MethodPresenceTyping, params, nil); err != nil {
+			t.Fatalf("presence.typing: %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the typing event")
+		select {
+		case ev := <-sub.Events():
+			if ev.ActorID != bob.ID || ev.RunID != e.run.ID || ev.Seq != 0 || ev.Payload != want {
+				t.Fatalf("unexpected typing event: actor %s session %s seq %d, payload matches = %v", ev.ActorID, ev.RunID, ev.Seq, ev.Payload == want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for the typing event")
+		}
 	}
+	send(events.TypingPayload{Text: params.Text})
+	params.Idle = true
+	send(events.TypingPayload{Text: params.Text, Idle: true})
+	params.Stopped = true
+	send(events.TypingPayload{Stopped: true})
+	params = protocol.PresenceTypingParams{RunID: string(e.run.ID)}
+	send(events.TypingPayload{})
+	e.runs.mu.Lock()
+	defer e.runs.mu.Unlock()
+	if !slices.Equal(e.runs.typed, []domain.RunID{e.run.ID, e.run.ID}) {
+		t.Fatalf("typing activity = %v, want only the two active edits", e.runs.typed)
+	}
+}
+
+func TestTypingStreamRequiresLiveWatchAndEveryWorkspace(t *testing.T) {
+	t.Parallel()
+	w := newScopeWorld(t)
+	s := w.e.srv
+	stream, err := s.Local(w.a.ID).Events(t.Context(), protocol.SubscribeRequest{
+		Types: []string{string(events.TypeTyping), string(events.TypeServerUpdate)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	r := bufio.NewReader(stream)
+	watch := func(run *domain.Run, state events.PresenceState) {
+		t.Helper()
+		s.publishPresence(run, w.a.ID, state)
+		eventually(t, "A's watch transition", func() bool {
+			return s.cfg.Services.Approvals.Watching(w.a.ID, run.WorkspaceID, run.ID) == (state == events.PresenceWatching)
+		})
+	}
+	check := func(run *domain.Run, want bool) {
+		t.Helper()
+		params := protocol.PresenceTypingParams{RunID: string(run.ID), Text: "  unsent\n", Idle: true}
+		if err := w.call(t, "S", protocol.MethodPresenceTyping, params, nil); err != nil {
+			t.Fatal(err)
+		}
+		w.endStream(t)
+		var ev protocol.Event
+		readJSONLine(t, r, &ev)
+		if want {
+			var draft events.TypingPayload
+			if ev.Type != string(events.TypeTyping) || ev.RunID != params.RunID || json.Unmarshal(ev.Payload, &draft) != nil || draft.Text != params.Text || !draft.Idle {
+				t.Fatalf("expected idle draft for %s, got %+v", run.ID, ev)
+			}
+			readJSONLine(t, r, &ev)
+		}
+		if ev.Type != string(events.TypeServerUpdate) {
+			t.Fatalf("unexpected event before stream marker: %+v", ev)
+		}
+	}
+	// A owns the primary workspace, but not runA's extra repository.
+	watch(w.runA, events.PresenceWatching)
+	check(w.runA, false)
+	check(w.runUA, false)
+	watch(w.runUA, events.PresenceWatching)
+	check(w.runUA, true)
+	watch(w.runUA, events.PresenceOnline)
+	check(w.runUA, false)
 }

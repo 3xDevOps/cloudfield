@@ -1,49 +1,88 @@
+import { pruneRuns } from '@/store/runs'
 import type { SliceCreator } from '@/store/slice'
 
-/** Longer than the sender's throttle, so a member who keeps typing never flickers off. */
-export const typingTtlMs = 6_000
-export const typingThrottleMs = 3_000
+export const typingTtlMs = 30_000
+export const typingActiveMs = 1_600
+const legacyTtlMs = 6_000
 
 interface Typer {
   since: number
   until: number
+  activeUntil: number
+  text: string
 }
 
 export interface TypingSlice {
   /** Ephemeral: who is typing in each run's composer. Never persisted or counted. */
   typing: Record<string, Record<string, Typer>>
-  noteTyping: (runID: string, memberID: string, now?: number) => void
+  noteTyping: (runID: string, memberID: string, now?: number, text?: string, idle?: boolean) => void
   /** Without a member, the whole run's entries go. */
   clearTyping: (runID: string, memberID?: string) => void
 }
 
-export const createTypingSlice: SliceCreator<TypingSlice> = (set, get) => ({
-  typing: {},
-  noteTyping: (runID, memberID, now = Date.now()) =>
-    set((s) => {
-      const typing: Record<string, Record<string, Typer>> = {}
-      for (const [id, entries] of Object.entries(s.typing)) {
-        const live = Object.entries(entries).filter(([, t]) => t.until > now)
-        if (live.length) typing[id] = Object.fromEntries(live)
+export const createTypingSlice: SliceCreator<TypingSlice> = (set, get, store) => {
+  // Expire the text even if nobody has a view mounted or ever sends again.
+  let expiry: number | undefined
+  let due = Infinity
+  function schedule(until: number, now: number) {
+    if (until >= due) return
+    window.clearTimeout(expiry)
+    due = until
+    expiry = window.setTimeout(() => {
+      due = Infinity
+      const now = Date.now()
+      const { typing, clearTyping } = get()
+      for (const runID in typing) {
+        for (const [id, entry] of Object.entries(typing[runID]!)) {
+          if (entry.until <= now) clearTyping(runID, id)
+          else schedule(entry.until, now)
+        }
       }
-      const held = typing[runID]?.[memberID]
-      typing[runID] = { ...typing[runID], [memberID]: { since: held?.since ?? now, until: now + typingTtlMs } }
-      return { typing }
-    }),
-  clearTyping: (runID, memberID) => {
-    const current = get().typing[runID]
-    if (!current || (memberID !== undefined && !current[memberID])) return
-    set((s) => {
-      const kept = memberID === undefined ? [] : Object.entries(current).filter(([id]) => id !== memberID)
-      const typing = { ...s.typing }
-      if (kept.length) typing[runID] = Object.fromEntries(kept)
-      else delete typing[runID]
-      return { typing }
-    })
-  },
-})
+    }, until - now)
+  }
 
-/** Who is typing at `now`, longest-typing first, never `selfID`. */
+  store.subscribe((s, prev) => {
+    if (s.identityKey !== prev.identityKey || s.info?.member.id !== prev.info?.member.id || (prev.hydrated && !s.hydrated)) {
+      if (prev.info || prev.identityKey) set({ typing: {}, presence: s.presence === prev.presence ? [] : s.presence })
+    } else if (s.runs !== prev.runs) {
+      const typing = pruneRuns(s.typing, (id) => id in s.runs)
+      if (typing !== s.typing) set({ typing })
+    }
+    if (s.typing !== prev.typing && expiry !== undefined && !Object.keys(s.typing).length) {
+      window.clearTimeout(expiry)
+      expiry = undefined
+      due = Infinity
+    }
+  })
+
+  return {
+    typing: {},
+    noteTyping: (runID, memberID, now = Date.now(), text = '', idle = false) => {
+      const { typing, info } = get()
+      if (memberID === info?.member.id) return
+      const previous = typing[runID]?.[memberID]
+      const held = previous && previous.until > now ? previous : undefined
+      const until = now + (text ? typingTtlMs : legacyTtlMs)
+      const activeUntil = idle ? held?.activeUntil ?? 0 : now + (text ? typingActiveMs : legacyTtlMs)
+      const entry = { since: held?.since ?? now, until, activeUntil, text }
+      schedule(until, now)
+      set({ typing: { ...typing, [runID]: { ...typing[runID], [memberID]: entry } } })
+    },
+    clearTyping: (runID, memberID) => {
+      const { typing } = get()
+      const current = typing[runID]
+      if (!current || (memberID !== undefined && !current[memberID])) return
+      const next = { ...typing }
+      if (memberID !== undefined && Object.keys(current).length > 1) {
+        next[runID] = { ...current }
+        delete next[runID][memberID]
+      } else delete next[runID]
+      set({ typing: next })
+    },
+  }
+}
+
+/** Live drafts (including resting ones), longest first, never `selfID`. */
 export function activeTypers(entries: Record<string, Typer> | undefined, now: number, selfID: string): string[] {
   return Object.entries(entries ?? {})
     .filter(([id, t]) => id !== selfID && t.until > now)
@@ -67,8 +106,12 @@ export function typingLabel(names: string[]): string {
   }
 }
 
-/** The moment the first of these entries expires, undefined for none. */
+/** The next change in activity or visibility. */
 export function nextTypingExpiry(entries: Record<string, Typer> | undefined, now: number): number | undefined {
-  const pending = Object.values(entries ?? {}).map((t) => t.until).filter((until) => until > now)
-  return pending.length ? Math.min(...pending) : undefined
+  let next = Infinity
+  for (const id in entries) {
+    const { activeUntil, until } = entries[id]!
+    if (until > now) next = Math.min(next, activeUntil > now ? activeUntil : until)
+  }
+  return next === Infinity ? undefined : next
 }
