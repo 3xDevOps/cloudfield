@@ -24,6 +24,40 @@ func (f fetchingMirrors) WarmAhead(context.Context, domain.WorkspaceID) error {
 	return nil
 }
 
+func TestCloseCheckDoesNotApplyAPreviousBranchesMerge(t *testing.T) {
+	e := newTestEnv(t, nil)
+	r := &domain.Run{Branch: "backup", WorkingBranch: "new-feature", BaseBranch: "develop", BaseCommit: "base", LastCommit: "local"}
+	prior := &store.RunPullRequest{State: "merged", HeadBranch: "old-feature"}
+	if e.srv.workMerged(t.Context(), r, []*store.RunPullRequest{prior}, false) {
+		t.Fatal("a different branch's PR suggested closing this work as merged")
+	}
+}
+
+func TestCloseCheckStartingPRMergeNeedsEvidenceOfLocalWork(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	merged := time.Now().UTC()
+	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "continue PR", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+		Branch: "backup", WorkingBranch: "feature", BaseBranch: "main", BaseCommit: "original", BaseCheckedAt: merged.Add(-2 * time.Hour), LastCommit: "fix", LastCommitAt: merged.Add(-time.Hour),
+		StartPR: &domain.BranchPR{Repository: "acme/api", Number: 42, HeadRepository: "fork/api", HeadBranch: "feature", BaseBranch: "main"}}
+	if err := e.db.CreateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.ObserveRunPullRequest(ctx, &store.RunPullRequest{RunID: r.ID, Repository: "acme/api", Number: 42, State: "merged", HeadBranch: "feature",
+		URL: "https://github.com/acme/api/pull/42", MergedAt: &merged, ObservedAt: merged}); err != nil {
+		t.Fatal(err)
+	}
+	warnings, landed, err := e.srv.workWarnings(ctx, r, "")
+	if err != nil || landed || len(warnings) != 1 || warnings[0].Kind != protocol.CloseWarningUnmergedWork {
+		t.Fatalf("PR merged without local fix: warnings=%+v landed=%v err=%v", warnings, landed, err)
+	}
+	e.git.land("fix")
+	warnings, landed, err = e.srv.workWarnings(ctx, r, "")
+	if err != nil || !landed || len(warnings) != 0 {
+		t.Fatalf("base now holds local fix: warnings=%+v landed=%v err=%v", warnings, landed, err)
+	}
+}
+
 func TestRunCloseCheckKinds(t *testing.T) {
 	t.Parallel()
 	var fetch func()

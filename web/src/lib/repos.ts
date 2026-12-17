@@ -1,4 +1,9 @@
-import type { RunRepo } from '@/lib/types'
+import { workingBranch, type RunRepo } from '@/lib/types'
+
+export function branchLabel(run: Pick<RunRepo, 'branch' | 'working_branch'>): string {
+  const branch = workingBranch(run)
+  return branch === 'HEAD' ? 'Detached HEAD' : branch
+}
 
 export const multiRepoMethod = 'run.repos'
 

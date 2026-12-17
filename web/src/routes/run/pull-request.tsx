@@ -5,7 +5,7 @@ import { Eye, GitPullRequest, Sparkles } from '@/components/icons'
 import type { ExtraItem } from '@/components/run-actions'
 import { Button } from '@/components/ui/button'
 import { StatusDot } from '@/components/ui/status-dot'
-import type { RunRepo } from '@/lib/types'
+import { workingBranch, type RunRepo } from '@/lib/types'
 import { PRFeedback } from '@/routes/diff/publish-feedback'
 import { repoWorkspaceID, summarizePR, usePullRequestList } from '@/routes/diff/publish-pr'
 import { useRepoRuns, type ScopedRecord } from '@/routes/diff/repos'
@@ -31,8 +31,7 @@ export interface RepoPullRequests {
   key: string
   repo?: RunRepo
   run: ScopedRecord
-  /** The branch the checkout is on now, when it is not the session branch. */
-  checkout?: string
+  checkout: string
   base: string
   pullRequests: SessionPullRequest[]
 }
@@ -46,7 +45,8 @@ export interface RepoPullRequests {
 export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentName: string, nav: RunNavigation): RunPullRequest {
   const caps = useCapability()
   const sandbox = run.sandbox?.state
-  const watch = (run.status === 'running' || run.status === 'needs-attention') && sandbox !== 'none' && sandbox !== 'starting' && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
+  const awake = (sandbox === undefined || sandbox === 'awake') && !run.asleep_since && !run.waking
+  const watch = awake && (run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
   const extra = useRepoRuns(run)
   const entries: { repo?: RunRepo; run: ScopedRecord }[] = extra.length > 0 ? extra : [{ run }]
   const tracked = usePullRequestList(entries.map((entry) => entry.run), watch)
@@ -59,8 +59,8 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
       return feedback && pr ? [{ ...pr, repo: scoped.repo, checks: summarizePR(pr, feedback) }] : []
     })
     : []
-  const rows = joinPullRequests(recorded ?? [], trackedRows)
-  const lead = leadPullRequest(rows)
+  const rows = joinPullRequests(recorded ?? [], trackedRows, run.start_pr)
+  const lead = leadPullRequest(rows, run.start_pr)
   const watched = useStore((s) => {
     const target = lead ? pullRequestTarget(lead.url) : null
     return target && Object.values(s.watches).find((w) => w.target.kind === 'pr' && w.target.repo === target.repo && w.target.number === target.number && isLive(w))
@@ -69,14 +69,14 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
   const openWatchDialog = useStore((s) => s.openWatchDialog)
   const workspaces = useStore((s) => s.workspaces)
   const repos = entries.map(({ repo, run: scoped }, index) => {
-    const branch = watch ? tracked[index]!.asked?.expected.branch : undefined
+    const branch = watch ? tracked[index]!.checkout : undefined
     return {
       key: repoWorkspaceID(scoped),
       repo,
       run: scoped,
-      checkout: branch !== scoped.branch ? branch : undefined,
-      base: repo?.base_branch || scoped.base_branch || workspaces[repoWorkspaceID(scoped)]?.base_branch || '',
-      pullRequests: rows.filter((pr) => pr.repo === scoped.repo).sort(byRank),
+      checkout: branch || workingBranch(scoped),
+      base: scoped.base_branch || repo?.base_branch || workspaces[repoWorkspaceID(scoped)]?.base_branch || '',
+      pullRequests: rows.filter((pr) => pr.repo === scoped.repo && pr.state !== 'at-launch').sort(byRank),
     }
   })
   const panel = watch && entries.map(({ run: scoped }, index) => tracked[index]!.feedback?.pull_request && (
@@ -95,10 +95,11 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
   const label = `${entries.find((entry) => entry.run.repo === lead.repo)?.repo?.name ?? ''}#${lead.number}`
   const open = lead.state === 'open'
   const failing = lead.checks?.tone === 'failed'
-  const state = lead.state === 'merged' ? 'Merged' : lead.state === 'closed' ? 'Closed' : lead.draft ? 'Draft' : 'Open'
+  const state = lead.state === 'at-launch' ? 'At launch' : lead.state === 'merged' ? 'Merged' : lead.state === 'closed' ? 'Closed' : lead.draft ? 'Draft' : 'Open'
   const live = open ? lead.checks : undefined
   const openChecks = () => setChecks(lead.repo ?? run.workspace_id)
-  const all = `Show all ${rows.length} pull requests`
+  const count = rows.length
+  const all = `Show all ${count} pull requests`
   const reveal = () => nav.reveal('details-branches')
   return {
     ...shared,
@@ -149,11 +150,11 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
               <span className="sr-only @min-[480px]/views:not-sr-only">{live.text}</span>
             </Button>
           )
-          : <span className="px-1 text-muted">{state}</span>}
-        {rows.length > 1 && (
+          : <span className="flex items-center gap-1.5 px-1 text-muted"><StatusDot tone={open ? 'working' : state === 'Merged' ? 'done' : 'neutral'} />{state}</span>}
+        {count > 1 && (
           <Button variant="ghost" size="sm" hint={all} aria-label={all} onClick={reveal}>
             {rows.some((pr) => pr !== lead && pr.checks?.tone === 'failed') && <StatusDot tone="failed" />}
-            <span className="tabular-nums">+{rows.length - 1} {rows.length === 2 ? 'PR' : 'PRs'}</span>
+            <span className="tabular-nums">+{count - 1} {count === 2 ? 'PR' : 'PRs'}</span>
           </Button>
         )}
       </div>
@@ -166,7 +167,7 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
         Icon: GitPullRequest,
         onSelect: () => (live ? openChecks() : window.open(lead.url, '_blank', 'noopener,noreferrer')),
       },
-      ...(rows.length > 1 ? [{ id: 'pull-requests', label: `All pull requests (${rows.length})`, Icon: GitPullRequest, onSelect: reveal }] : []),
+      ...(count > 1 ? [{ id: 'pull-requests', label: `All pull requests (${count})`, Icon: GitPullRequest, onSelect: reveal }] : []),
     ],
   }
 }

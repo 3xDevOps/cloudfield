@@ -136,8 +136,8 @@ running turn, or for the session's sandbox, agent or conversation. Each reads
 already took reads **Sent**. Messages already waiting from someone who may
 steer the protected session, an admin or its owner with the collaborator role,
 stay waiting. They reach the agent unless their sender can no longer steer it
-when the agent takes them. While protected, other members cannot message the
-session.
+when the agent takes them. While protected, only an admin or the owner with
+the collaborator role can send the session a new message.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session
@@ -173,11 +173,11 @@ sandbox shows the row **No sandbox since <time>** with **Resume**, which
 starts a new one on its branch; a key typed in the terminal starts one too,
 unless the session is paused, its last start failed, or its sandbox was
 removed at its [disk limit](failure-handling.md#disk-limit-per-session),
-which shows the row **Sandbox removed at its disk limit** instead. If you
-see [**Checkout kept**](failure-handling.md#a-kept-checkout), use **Resume**
-there. It starts a new sandbox with the kept checkout instead of a fresh
-copy of the branch. Without permission to steer, the line under the
-toolbar reads **You can watch this session but not type in it.**
+which shows the row **Sandbox removed at its disk limit** instead. If the
+server [kept the checkout](failure-handling.md#a-kept-checkout), choose
+**Resume** in the session header. It starts a new sandbox with that checkout
+instead of a fresh copy of the branch. Without permission to steer, the
+line under the toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
 text size** (on a phone, **Fit to width** in its place), **Copy selection**, **Copy screen**, **Paste** and **Upload

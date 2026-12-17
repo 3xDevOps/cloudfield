@@ -13,6 +13,7 @@ import { cn, surface } from '@/lib/utils'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
+import { branchLabel } from '@/lib/repos'
 import type { RunWait } from '@/lib/types'
 
 interface Shown {
@@ -158,7 +159,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
         <dt>Agent</dt>
         <dd className="truncate">{agent} · {modeLabel[run.mode] ?? run.mode}</dd>
         <dt>Branch</dt>
-        <dd className="truncate font-code">{run.branch}</dd>
+        <dd className="truncate font-code">{branchLabel(run) || 'No branch assigned'}</dd>
         {counts && (
           <>
             <dt>Subsessions</dt>

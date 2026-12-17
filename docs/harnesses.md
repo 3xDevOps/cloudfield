@@ -74,7 +74,7 @@ What each agent can do (side questions require a developer nightly):
   stay awake. In a VM, every agent's sessions sleep
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)).
 - **Side questions**: `yes` means the session's own agent can answer. In a
-  Standard or Enhanced session with any other built-in agent, `/btw <question>`
+  Standard or Enhanced session with any other agent, `/btw <question>`
   in the dashboard asks you before sending the question and session context
   to your own Claude Code Assistant instead
   ([Side questions](enhanced-sessions.md#side-questions)).
@@ -1216,7 +1216,9 @@ prints it from the server on a resume or a compaction.
 
 ### Custom and unlisted agents
 
-Any CLI can be a session's agent. Register one for yourself:
+Any CLI can be a session's agent. The dashboard can ask your Assistant
+[side questions](enhanced-sessions.md#side-questions) about its work without
+any special CLI support. Register one for yourself:
 
 ```sh
 cloudfield agent add mycli --standard "mycli {task}" --background "mycli -p {task}"

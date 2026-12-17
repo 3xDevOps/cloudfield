@@ -102,15 +102,36 @@ func TestRestartDoesNotRepublishHistory(t *testing.T) {
 	}
 }
 
-// TestNotCurrentDiffKeepsTheLastFiles pins that a diff that is not current,
-// which carries no files, leaves the run's last known files in place.
-func TestNotCurrentDiffKeepsTheLastFiles(t *testing.T) {
-	idx := NewIndex(nil, oneWorkspace, nil)
-	idx.apply(events.Event{WorkspaceID: "w1", RunID: "r1", Payload: events.RunDiffPayload{Files: []events.FileDiffStat{{Path: "main.go"}}}})
-	if idx.apply(events.Event{WorkspaceID: "w1", RunID: "r1", Payload: events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Now(), Error: "git diff failed"}}}) {
-		t.Fatal("a diff that is not current changed the index")
+func TestOverlapNeedsCurrentPrimaryDiff(t *testing.T) {
+	ctx := context.Background()
+	idx := NewIndex(nil, &fakeLookup{runs: []*domain.Run{{ID: "r1"}, {ID: "r2"}}}, nil)
+	diff := func(id domain.RunID, p events.RunDiffPayload) {
+		t.Helper()
+		if idx.apply(events.Event{WorkspaceID: "w1", RunID: id, Payload: p}) {
+			idx.refresh(ctx, false)
+		}
 	}
-	if _, ok := idx.state["r1"].files["main.go"]; !ok {
-		t.Fatalf("files = %v, want main.go kept", idx.state["r1"].files)
+	current := events.RunDiffPayload{Files: []events.FileDiffStat{{Path: "main.go"}}}
+	diff("r1", current)
+	diff("r2", current)
+	failed := events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Now(), Error: "git diff failed"}}
+	diff("r2", events.RunDiffPayload{Repo: "extra", NotCurrent: failed.NotCurrent})
+	if len(idx.announced) != 2 {
+		t.Fatal("an unrelated checkout failure cleared the primary overlap")
+	}
+	diff("r2", failed)
+	if len(idx.announced) != 0 {
+		t.Fatal("a stale overlap survived a failed primary diff")
+	}
+	if paths, ok, err := idx.Snapshot(ctx, "r2"); err != nil || ok {
+		t.Fatalf("failed diff snapshot = %v, %v, %v; want unavailable", paths, ok, err)
+	}
+	diff("r2", current)
+	if len(idx.announced) != 2 {
+		t.Fatal("the same files did not restore the overlap after recovery")
+	}
+	diff("r2", events.RunDiffPayload{})
+	if paths, ok, err := idx.Snapshot(ctx, "r2"); err != nil || !ok || len(paths) != 0 || len(idx.announced) != 0 {
+		t.Fatalf("reverted snapshot = %v, %v, %v; want current and empty with no overlap", paths, ok, err)
 	}
 }

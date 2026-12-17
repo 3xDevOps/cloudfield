@@ -156,7 +156,7 @@ func spareTargetOf(run *domain.Run, ws *domain.Workspace, opts domain.LaunchOpti
 	}
 	return target, run.Mode == domain.LaunchACP && run.ACP && !profile.ACPEffortArgs && len(profile.ModelLaunchEnv(run.Model)) == 0 &&
 		run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
-		len(run.Extras) == 0 && run.LinearIssueURL == "" && !opts.Intent && (opts.FromCommit == "") == !subsession &&
+		len(run.Extras) == 0 && run.LinearIssueURL == "" && opts.Base == nil && !opts.Intent && (opts.FromCommit == "") == !subsession &&
 		(!subsession || ws.Environment.SetupPolicy.Script == "")
 }
 

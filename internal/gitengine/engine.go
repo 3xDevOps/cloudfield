@@ -58,6 +58,7 @@ type Config struct {
 	Bus               events.Bus      // run.diff + git.branch; may be nil in tests
 	EventLog          events.EventLog // durable run.diff roots for legacy checkout detachment
 	OnBranchPublished func(run domain.RunID, commit string, at time.Time)
+	OnCheckoutBranch  func(context.Context, domain.RunID, domain.WorkspaceID, string) error
 	// Refusals, when set, keeps each checkout's refusal of its objects
 	// that stops its diff (refused.go).
 	Refusals    Refusals

@@ -5,7 +5,7 @@ import type { Tone } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { Run, RunGitExpected, RunPRCheck, RunPRFeedbackResult, RunPRTarget, RunPullRequest } from '@/lib/types'
-import { completeTarget, defaultPRTarget, defaultPushTarget } from '@/routes/diff/publish-target'
+import { checkoutPR, completeTarget, defaultPRTarget, defaultPushTarget, publishSource } from '@/routes/diff/publish-target'
 import { useStore } from '@/store'
 import { coalesce } from '@/store/coalesce'
 
@@ -15,6 +15,7 @@ const prKey = (run: ScopedRun) => (run.repo ? `${run.id}:${run.repo}` : run.id)
 
 /** Every answer here is read from GitHub through the run's own `gh`, not from the pull requests the server records for the run. */
 export interface TrackedPR {
+  checkout?: string
   /** The target a member published to in the Publish dialog, when the checkout's own default would not find it. */
   chosen?: RunPRTarget
   /** What the last answer was asked for; asked again until the checkout moves. */
@@ -35,7 +36,8 @@ useStore.subscribe((state, previous) => {
 })
 
 async function read(run: ScopedRun, client: Api): Promise<Partial<TrackedPR>> {
-  const { chosen, asked } = usePullRequests.getState()[prKey(run)] ?? none
+  const previous = usePullRequests.getState()[prKey(run)] ?? none
+  const { asked } = previous
   const ask = async (next: NonNullable<TrackedPR['asked']>) => client.runPRFeedback({ run_id: run.id, ...repoParam(run), ...next, limit: feedbackLimit })
   // A failed read that found no pull request says nothing about the one on screen; a partial one carries its own error.
   const answer = (next: TrackedPR['asked'], feedback: RunPRFeedbackResult): Partial<TrackedPR> =>
@@ -48,14 +50,22 @@ async function read(run: ScopedRun, client: Api): Promise<Partial<TrackedPR>> {
   const workspace = useStore.getState().workspaces[repoWorkspaceID(run)]
   const [status, source] = await Promise.all([
     client.runGitStatus({ run_id: run.id, ...repoParam(run) }),
-    // Without the source, the pull request defaults to the repository pushed to.
-    client.workspaceMirrorStatus(repoWorkspaceID(run)).then((mirror) => mirror.source_url, () => undefined),
+    publishSource(client, repoWorkspaceID(run)),
   ])
   if (status.error) throw new Error(status.error)
-  const target = chosen ?? defaultPRTarget(defaultPushTarget(status, workspace?.origin), run.base_branch || workspace?.base_branch || '', source)
-  if (!status.branch || !status.head || !completeTarget(target)) return { asked: undefined, feedback: undefined, error: undefined }
+  const checkout = status.detached ? 'HEAD' : status.branch
+  const moved = previous.checkout && previous.checkout !== checkout
+  const chosen = moved ? undefined : previous.chosen
+  const start = checkoutPR(run, status)
+  const target = chosen ?? defaultPRTarget(defaultPushTarget(status, workspace?.origin, start), run.base_branch || workspace?.base_branch || '', source, start)
+  const current = { checkout, chosen, asked: undefined, feedback: undefined, error: source.error }
+  if (!status.branch || !status.head || !completeTarget(target)) return current
   const next = { expected: { branch: status.branch, head: status.head }, target }
-  return answer(next, await ask(next))
+  try {
+    return { ...current, ...answer(next, await ask(next)) }
+  } catch (cause) {
+    return { ...current, error: message(cause) }
+  }
 }
 
 export async function refreshPullRequest(run: ScopedRun, client: Api = api): Promise<void> {
@@ -68,9 +78,9 @@ export async function refreshPullRequest(run: ScopedRun, client: Api = api): Pro
   usePullRequests.setState((all) => ({ [key]: { ...all[key], ...patch } }))
 }
 
-export function trackPullRequest(run: ScopedRun, target: RunPRTarget, client: Api = api): Promise<void> {
+export function trackPullRequest(run: ScopedRun, target: RunPRTarget, client: Api = api, checkout?: string): Promise<void> {
   const key = prKey(run)
-  usePullRequests.setState((all) => ({ [key]: { ...all[key], chosen: target, asked: undefined } }))
+  usePullRequests.setState({ [key]: { chosen: target, checkout } })
   return refreshPullRequest(run, client)
 }
 

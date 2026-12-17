@@ -703,6 +703,11 @@ export async function applyEvent(
     case 'run.diff': {
       // Also signals that the run's cumulative patch text is behind.
       const p = ev.payload as RunDiffPayload
+      if (p.working_branch) {
+        // Re-read rather than apply a replayed checkout name over a newer snapshot.
+        if (!(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
+        store.getState().bumpWorkflowSignal('gitSeq', ev.run_id)
+      }
       if (p.repo) store.getState().noteRepoDiff(ev.run_id)
       else store.getState().noteDiffSnapshot(ev.run_id, diffSnapshot(ev.time, p))
       // The record says whether a refusal stopped any of the session's diffs.

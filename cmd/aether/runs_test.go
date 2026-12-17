@@ -144,7 +144,7 @@ func reportEvent(t *testing.T, runID, outcome, summary string) protocol.Event {
 func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	oldest := "2026-11-26T10:00:00Z"
 	r := protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "needs-attention", Activity: "needs-you", Reason: "needs input: which build dir?",
-		Branch: "aether/run-x", PendingInputs: []domain.RunInputRequest{{ID: "req-1", Kind: "permission"}},
+		Branch: "aether/run-x", WorkingBranch: "release", PendingInputs: []domain.RunInputRequest{{ID: "req-1", Kind: "permission"}},
 		Harness: "claude", Mode: "acp", Model: "opus", ParentRunID: "r0", RootRunID: "r0", ChildPurpose: "fix the build", Detached: true, Children: "off",
 		UnackedMessages: 2, OldestUnackedAt: &oldest, ControllerMemberID: "m1", Stalled: "owed-wake", NeedsYouSince: &oldest,
 		WaitConditions: []protocol.WaitCondition{{ID: "wat-1", Spec: "pr:acme/app#7:checks", Kind: protocol.WaitKindPRChecks, State: "resolved", Outcome: "failed"}}}
@@ -167,7 +167,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	}
 	want := map[string]any{
 		"id": "r1", "workspace_id": "ws1", "workspace": "demo", "status": "Needs you", "state": "needs-attention",
-		"reason": "needs input: which build dir?", "stalled": "owed-wake", "needs_you_since": oldest, "branch": "aether/run-x",
+		"reason": "needs input: which build dir?", "stalled": "owed-wake", "needs_you_since": oldest, "branch": "aether/run-x", "working_branch": "release",
 		"pending_inputs": []any{map[string]any{"kind": "permission", "request_id": "req-1", "options": []any{
 			map[string]any{"id": "allow-1", "label": "Allow once", "kind": "allow_once"},
 			map[string]any{"id": "reject-1", "label": "Reject", "kind": "reject_once"},
@@ -192,6 +192,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 		t.Errorf("runs <id> = %q, want it to lead with the state and reason", text)
 	}
 	for _, line := range []string{"agent       claude\n", "mode        enhanced\n", "parent      r0 (detached)\n",
+		"branch      release\n", "backup      aether/run-x\n",
 		"mail        2 not acknowledged, oldest sent 2026-11-26T10:00:00Z\n", "controller  Ada\n", "until       wat-1 pr:acme/app#7:checks failed\n",
 		"report      blocked: no build dir\n", "pending     permission req-1\n",
 		"r1 permission req-1: Run rm -rf build\n", named("  cloudfield answer r1 req-1 allow-1    # Allow once\n"), named("  cloudfield answer r1 req-1 reject-1    # Reject\n")} {
