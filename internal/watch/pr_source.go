@@ -223,6 +223,7 @@ func (p *PRs) snapshot(ctx context.Context, member domain.MemberID, repo string,
 	default:
 		var s github.Snapshot
 		if json.Unmarshal(saved.Snapshot, &s) == nil {
+			s.LinkForms(repo, number)
 			if recent = !fresh && p.now().Sub(saved.CheckedAt) < prReuse; recent && (!ci || s.RequiredRead) {
 				s.Reused, s.ReadAt = true, saved.CheckedAt
 				return s, false, nil

@@ -122,7 +122,7 @@ func (s *Service) MemberCheckLog(ctx context.Context, member domain.MemberID, fu
 	if !validSHA(pull.Head.SHA) || run.ID != checkRunID || run.HeadSHA != pull.Head.SHA {
 		return Account{}, CheckLog{}, notOnHead
 	}
-	l := CheckLog{ID: run.ID, Name: run.Name, Status: run.Status, Conclusion: run.Conclusion, App: run.App.Name, DetailsURL: run.DetailsURL,
+	l := CheckLog{ID: run.ID, Name: run.Name, Status: run.Status, Conclusion: run.Conclusion, App: run.App.Name, DetailsURL: HTTPSLink(run.DetailsURL),
 		Title: run.Output.Title, Summary: truncate(run.Output.Summary, summaryMax), Annotations: []Annotation{}, OnActions: run.App.Slug == "github-actions"}
 	if run.Output.Annotations > 0 {
 		var annotations []struct {

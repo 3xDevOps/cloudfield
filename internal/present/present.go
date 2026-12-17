@@ -45,8 +45,10 @@ type Store interface {
 type Service struct {
 	Store Store
 	Rules RuleSaver
-	// Memory is -assistant-memory.
-	Memory bool
+	// Memory is -assistant-memory; Screens is -assistant-screens, which
+	// adds the kinds recommend, order and open to rule.
+	Memory  bool
+	Screens bool
 	// Record appends a screen item to the member's conversation and returns
 	// its sequence number.
 	Record func(ctx context.Context, member domain.MemberID, s protocol.Screen) (int64, error)
@@ -87,7 +89,7 @@ func (s *Service) Present(ctx context.Context, c Call, raw json.RawMessage) (pro
 	if perr != nil {
 		return protocol.PresentResult{}, perr
 	}
-	if p.Kind != protocol.PresentRule {
+	if p.Kind != protocol.PresentRule && (!s.Screens || p.Kind == protocol.PresentDecide) {
 		return protocol.PresentResult{}, refuse(protocol.CodeUnavailable, "`%s`: kind %s is not switched on on this server", method, p.Kind)
 	}
 	hash, err := payloadHash(p)
@@ -129,6 +131,18 @@ func (s *Service) Present(ctx context.Context, c Call, raw json.RawMessage) (pro
 			protocol.PresentMaxPerHour, sent, now.Add(-time.Hour).Format("15:04"))
 		res, _, perr := s.add(ctx, &r)
 		return res, perr
+	}
+	if p.Kind != protocol.PresentRule {
+		if name, refusal := limit(p.Kind, p.Body); name != "" {
+			r.State, r.RefusalLimit, r.Refusal = protocol.PresentRefused, name, refusal
+			res, _, perr := s.add(ctx, &r)
+			return res, perr
+		}
+		ck, perr := check(ctx, c.Caller, p)
+		if perr != nil {
+			return protocol.PresentResult{}, perr
+		}
+		return s.shown(ctx, c, r, p.Reason, p.Body, ck)
 	}
 	// The key is held before the rule is decided, so a repeat sent meanwhile
 	// gets this request rather than deciding it twice.

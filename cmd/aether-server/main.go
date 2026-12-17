@@ -432,7 +432,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
-		"announce the Assistant's memory screens to clients; takes effect only while -assistant-memory is on (default off)")
+		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
 	o.assistantTeam = fs.Bool("assistant-team", false,
 		"let Assistants ask about work the asker can see and notes teammates shared in the workspace (off by default, requires -assistant-memory and active Assistant context checks)")
 	o.assistantTeamResponder = fs.Bool("assistant-team-responder", false,
