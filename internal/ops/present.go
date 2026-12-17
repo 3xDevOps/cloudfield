@@ -31,16 +31,19 @@ var presentOps = []Op{
 			"predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?: {at} or {event}, "+
 			"reason?: {quote} or {summary}}. With a predicate the server enforces it; without, you apply it. New key per request. "+
 			"Refusals name the field.", present).
-		offer(TierReversible).calling(protocol.MethodAssistantPresent).enum("kind", protocol.PresentRule).memorySwitched().offUnder(SwitchScreens).closedObjects(),
-	opOf(protocol.PresentTool, "Show a screen", "", false, "",
-		"Show the member a screen. v=1. body by kind: recommend {question, version, option|\"none\"}; "+
-			"order {items: [{question, version, line}]} max 8; open {target: {kind: session|pr|page|question, run, view, page, question}, label}; "+
-			"rule {words: the member's exact words, predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?, reason?}: "+
-			"with a predicate the server enforces it. New key per request. Refusals name the limit.", present).
-		offer(TierReversible).calling(protocol.MethodAssistantPresent).
-		enum("kind", protocol.PresentRecommend, protocol.PresentOrder, protocol.PresentRule, protocol.PresentOpen).
-		switched(SwitchScreens).closedObjects(),
+		offer(TierReversible).calling(protocol.MethodAssistantPresent).enum("kind", protocol.PresentRule).memorySwitched().closedObjects().
+		replacedBy(presentScreens),
 }
+
+// presentScreens is aether_present while -assistant-screens is on as well.
+var presentScreens = opOf(protocol.PresentTool, "Show a screen", "", false, "",
+	"Show the member a screen. v=1. body by kind: recommend {question, version, option|\"none\"}; "+
+		"order {items: [{question, version, line}]} max 8; open {target: {kind: session|pr|page|question, run, view, page, question}, label}; "+
+		"rule {words: the member's exact words, predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?, reason?}: "+
+		"with a predicate the server enforces it. New key per request. Refusals name the limit.", present).
+	offer(TierReversible).calling(protocol.MethodAssistantPresent).
+	enum("kind", protocol.PresentRecommend, protocol.PresentOrder, protocol.PresentRule, protocol.PresentOpen).
+	switched(SwitchScreens).closedObjects()
 
 func present(ctx context.Context, c calls, in presentInput) (string, any, error) {
 	body, err := json.Marshal(in.Body)
