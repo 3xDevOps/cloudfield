@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/codexapp/codexmock"
@@ -19,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // codexRuntime serves every pipe exec, the app-server bridge, from its
@@ -157,6 +159,40 @@ func TestStandardCodexRunsThroughItsAppServer(t *testing.T) {
 		t.Fatalf("Kill: %v", err)
 	}
 	waitFor(t, "the bridge to stop", bridge.exited)
+}
+
+// A person's message reaches a Standard Codex agent through its app-server
+// only once taken, and reads delivered once sent; one the store does not let
+// go, as one taken already, is not sent.
+func TestStandardCodexSendsAMessageOnlyOnceTaken(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	taken := e.sending(t, run.ID, "taken elsewhere")
+	if ok, err := e.db.TakeRoomMessage(t.Context(), taken); err != nil || !ok {
+		t.Fatalf("take = (%v, %v)", ok, err)
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "taken elsewhere", MessageID: taken}, false, nil); !errors.Is(err, acphost.ErrNotTaken) {
+		t.Fatalf("Inject of a message taken already = %v, want acphost.ErrNotTaken", err)
+	}
+	sent := e.sending(t, run.ID, "also add a test")
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "also add a test", MessageID: sent}, false, nil); err != nil {
+		t.Fatalf("Inject: %v", err)
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"also add a test"}) {
+		t.Fatalf("turn/start inputs = %q, want the taken message alone", got)
+	}
+	if m, err := e.db.GetRoomMessage(t.Context(), sent); err != nil || m.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("the sent message is %+v, %v; want it delivered", m, err)
+	}
 }
 
 // A restarted server reattaches to the app-server its terminal kept, and

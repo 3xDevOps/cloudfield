@@ -1517,8 +1517,9 @@ rather than after the room's moderation delay; its result's `outcome` is
 whose agent is not running (`conversation_error` on the run) answers
 `queued` too: the message wakes nothing and is delivered once the agent runs
 ([When the agent exits](terminal.md#when-the-agent-exits)). A `queued` message
-carries `agent_delivery: "queued"` until the agent takes it
-(`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused`,
+carries `agent_delivery: "queued"` until the agent takes it (`"taken"`, then
+`"delivered"` once the agent accepts it), or turns `not_sent` with
+`failure.code` `agent_refused`,
 `agent_disconnected` (the agent's connection closed while it still waited, or
 a restarted server could not reattach to the agent), or, when it was held while the agent started and the server then
 could not hand it over, `session_unavailable`, `prompt_not_sent` or
@@ -1541,8 +1542,9 @@ repeat that sends nothing because its text or attachments differ from the
 stored message, the session is protected, the member does not control it, the
 session is paused, still waking or starting, or the agent does not support
 steering returns the message as stored, still queued, with the reason in
-`not_delivered`. A server from before this returns the message
-unchanged, without `not_delivered`.
+`not_delivered`. A message that protecting the session cancelled comes back as
+stored, cancelled, with no `not_delivered`. A server from before this returns
+the message unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
 this way, and `behind_turn_since`, the turn's start, once it has waited there
@@ -1561,7 +1563,16 @@ agent reported still in `pending_inputs`, or a caller that left or whose
 deadline passed before the write began), `unsupported_image`,
 `session_protected`, `steer_denied` or `access_revoked` (the sender lost
 **Steer** or membership before delivery), or `control_changed` (the session's
-control lease changed before delivery).
+control lease changed before delivery). Protecting a session cancels every
+message of another member that the agent has not taken yet, wherever it
+waits: each reads `cancelled`, with `failure.code` `session_protected`, as
+soon as protection is on; a message the agent already took reads `sent`.
+Messages already waiting from someone who may steer the protected session, an
+admin or its owner with the collaborator role, stay waiting; one whose sender
+can no longer steer it when the agent takes it is `not_sent` with
+`session_protected`. A message whose write to the agent a server exit
+interrupted reads `uncertain` after the restart, with `failure.code`
+`write_uncertain`: the agent may not have it.
 A message is `uncertain` when the write to the agent began and the server
 cannot say that the agent has it: an Enhanced agent that did not answer a
 message added to its running turn within the server's limit (15 seconds from
@@ -1575,7 +1586,12 @@ at once, with the error and no stored message; a message delivered after
 its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
-agent's word. A message the agent held behind its turn, or that waited for
+agent's word. The server records the handover as `agent_delivery:
+"taken"` right before its write to the agent, and `"delivered"` once the
+Enhanced agent accepts the prompt, starting a turn with it or adding it to the
+running one, or once the message is typed into a Standard session's terminal;
+an agent that then refuses the message turns it `not_sent`. A message the
+agent held behind its turn, or that waited for
 the agent to start, and whose agent then disconnected is `uncertain` with
 `agent_disconnected` if its prompt had started a turn, and `not_sent` if not. A caller that leaves once the write
 to an Enhanced agent has begun does not cut it short; the write ends on the

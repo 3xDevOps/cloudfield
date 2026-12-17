@@ -136,7 +136,8 @@ func TestAFailedBuildKeepsItsHeldMessages(t *testing.T) {
 	failedStart(t, e, run.ID)
 	waitBuilt(t, e.sched, run.ID)
 	var d delivery
-	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "carry on", MessageID: "m1"}, false, d.of("carry on")); err != nil {
+	m1 := e.sending(t, run.ID, "carry on")
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "carry on", MessageID: m1}, false, d.of("carry on")); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}
 	git.fail.Store(true)
@@ -146,7 +147,7 @@ func TestAFailedBuildKeepsItsHeldMessages(t *testing.T) {
 	if sent, settled := d.got("carry on"); settled {
 		t.Fatalf("the held message was settled by the failed start: %v", sent)
 	}
-	if got := e.sched.Awaiting(run.ID, "m1"); got != store.CauseSandbox {
+	if got := e.sched.Awaiting(run.ID, m1); got != store.CauseSandbox {
 		t.Fatalf("the message is held for %q after the failed start, want the sandbox", got)
 	}
 	git.fail.Store(false)

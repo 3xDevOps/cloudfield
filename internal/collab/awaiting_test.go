@@ -105,13 +105,21 @@ func newHeldFixture(t *testing.T) *heldFixture {
 // settling of what an earlier one left queued.
 func (f *heldFixture) service(t *testing.T) *Service {
 	t.Helper()
+	return f.serviceWith(t, func(*Config) {})
+}
+
+// serviceWith is service with what change sets in its configuration.
+func (f *heldFixture) serviceWith(t *testing.T, change func(*Config)) *Service {
+	t.Helper()
 	ready := make(chan struct{})
 	close(ready)
-	svc, err := New(Config{
+	cfg := Config{
 		Store: f.db, Runs: f.db, Workspaces: f.db, Bus: f.bus, Ready: ready, WorkerInterval: time.Hour,
 		Inject: f.session.inject, Awaiting: f.session.awaiting, TakeBackHeld: f.session.takeBack,
 		Reattached: func(domain.RunID) ([]string, Reattach) { return nil, Restored },
-	})
+	}
+	change(&cfg)
+	svc, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

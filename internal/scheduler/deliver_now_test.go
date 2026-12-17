@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
@@ -120,11 +119,6 @@ func TestDeliverNowThatSendsNothingAnswersWithTheQueuedRow(t *testing.T) {
 		change  func(t *testing.T, e *testEnv, run *domain.Run)
 		reason  string
 	}{
-		{name: "protected", reason: "protected sessions do not accept steering requests", change: func(t *testing.T, e *testEnv, run *domain.Run) {
-			if _, err := e.db.SetRunProtectedAndCancelQueuedSteerRequests(t.Context(), run.ID, true, e.member.ID, time.Now()); err != nil {
-				t.Fatal(err)
-			}
-		}},
 		{name: "not in control", reason: "only the member in control", opts: []func(*collab.Config){func(cfg *collab.Config) { cfg.Control = ctl }},
 			change: func(t *testing.T, _ *testEnv, run *domain.Run) {
 				if _, _, err := ctl.Acquire(string(run.ID), "someone-else", "their-session", false); err != nil {
