@@ -573,7 +573,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
 	rode(riding && started == nil)
-	if riding && started != nil {
+	if exited := (exitedAtStartError{}); riding && errors.As(started, &exited) {
 		// Off disk only once the give-back saved why the message waits, so a
 		// restart finds it named here or waiting, never neither.
 		s.mu.Lock()
