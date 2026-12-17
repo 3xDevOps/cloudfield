@@ -126,7 +126,9 @@ it.
   list, then **Keep** it into its folder or **Drop** it (`Drop for good`).
 
 The Assistant's own memory write, retire and rule request never ask with
-a card at any level; what they may do at a level is the list above.
+a card at any level; what they may do is the list above for the
+conversation's level, or for `outside` in a conversation that read text
+through [assistant access](assistant.md#what-it-reads).
 
 **Undo** on a chip works for 24 hours and only while the entry has not
 changed since.
