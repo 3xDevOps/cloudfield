@@ -7657,10 +7657,12 @@ reduced motion requested, neither animates.
 [side questions](../docs/enhanced-sessions.md#side-questions); `store/side-questions.ts`
 holds them. The session's `agentEntry` gives the capability even while it
 sleeps: `side_questions` in Enhanced, `standard_side_questions` in Standard,
-or `assistant_side_questions` for a built-in agent that needs the asker's
-Claude Code Assistant. In that case **Ask** opens a confirmation for this
-question only. The request carries `use_assistant: true` only after **Ask my
-Assistant**. Both composers recognize `/btw`; the Enhanced `/` menu lists it
+or `assistant_side_questions` for an agent that needs the asker's Claude
+Code Assistant. A CLI absent from the loaded catalogue also needs the
+Assistant. **Ask** opens a confirmation for this question only. Only after
+**Ask my Assistant** does the request carry `use_assistant: true`, with
+`include_activity: true` in Enhanced to share recent work, including tool
+output and diffs. Both composers recognize `/btw`; the Enhanced `/` menu lists it
 first, dropping an agent command of that name. The header gains the **Side
 questions** toggle.
 
@@ -7697,7 +7699,7 @@ row, the answer as Markdown with **Copy the answer**, or a failed `Callout`
 with the server's error. A polite status region names the question, shortened
 by `clipLabel`, and says it was answered, or why not. An empty list shows "No
 side questions yet"; a list has a fixed footer under its scroller: "Answers
-use the conversation so far, without tools."
+use the conversation and recorded activity. They can’t run tools."
 
 The inline panel slides in from the right with the sheet easing,
 `--ease-sheet` over 220 ms, two frames after it mounts, only when the viewer

@@ -46,6 +46,7 @@ type SideQuestionRequest struct {
 	Mode                            domain.LaunchMode
 	Harness, Conversation, Question string
 	History                         []SideExchange
+	IncludeActivity                 bool
 	Assistant                       func(context.Context, []byte) (string, error)
 }
 
@@ -67,9 +68,6 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 	if run.Mode != req.Mode || run.Harness != req.Harness || run.HarnessSessionID != req.Conversation {
 		return "", errors.New("the agent's conversation changed before the side question could be asked")
 	}
-	if s.AgentOverridden(run.Harness) {
-		return "", errors.New("side questions are not available for a server-defined agent")
-	}
 	if run.Mode == domain.LaunchTUI {
 		since, current := s.standardSideConversation(id, run.HarnessSessionID)
 		// Some Standard agents never report an ID. Their fresh start time
@@ -85,7 +83,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 		}
 	}
 	if req.Assistant != nil {
-		prompt, promptErr := s.sidePrompt(ctx, run, req.Question, req.History)
+		prompt, promptErr := s.sidePrompt(ctx, run, req)
 		if promptErr != nil {
 			return "", promptErr
 		}
@@ -119,7 +117,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 	}
 	model, effort := run.Model, run.Effort
 	var prompt []byte
-	if profile.Name == "omp" || profile.Name == "pi" {
+	if profile.Name != "claude" {
 		if session := s.acp.session(id); session != nil {
 			if session.SessionID() != run.HarnessSessionID {
 				return "", errors.New("the agent's conversation changed before the side question could be asked")
@@ -127,7 +125,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 			model = cmp.Or(session.Model(), model)
 			effort = cmp.Or(session.Effort(), effort)
 		}
-		prompt, err = s.sidePrompt(ctx, run, req.Question, req.History)
+		prompt, err = s.sidePrompt(ctx, run, req)
 		if err != nil {
 			return "", err
 		}
