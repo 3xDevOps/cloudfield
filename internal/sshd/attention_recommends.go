@@ -1,0 +1,42 @@
+package sshd
+
+import (
+	"context"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// markRecommends sets, on each open question in items, the option the
+// member's own Assistant last recommended at the question's version. A
+// recommendation is its writer's: only that member's own apps and
+// Assistant read it, never a connector, and it shows only while the
+// question stays at the version it named.
+func (s *Server) markRecommends(ctx context.Context, member domain.MemberID, items []protocol.AttentionItem) error {
+	if id, _ := ctx.Value(connIdentityKey{}).(connIdentity); id.connector != "" {
+		return nil
+	}
+	var ids []string
+	for _, it := range items {
+		if it.Question != nil && it.Question.State == protocol.QuestionOpen {
+			ids = append(ids, it.Question.ID)
+		}
+	}
+	got, err := s.cfg.Store.Recommendations(ctx, member, ids)
+	if err != nil || len(got) == 0 {
+		return err
+	}
+	for _, it := range items {
+		q := it.Question
+		if q == nil || q.State != protocol.QuestionOpen {
+			continue
+		}
+		for _, r := range got {
+			if r.QuestionID == q.ID && r.Version == q.Version {
+				q.Recommends = r.Option
+				break
+			}
+		}
+	}
+	return nil
+}

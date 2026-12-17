@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/shadow"
 )
 
 // PresentRequest is one screen the Assistant asked to show its member, kept
@@ -31,23 +32,26 @@ type PresentRequest struct {
 	RefusalLimit string
 	Origin       string
 	ContextLevel string
-	ItemSeq      int64
-	CreatedAt    time.Time
-	ClosedAt     time.Time
+	// QuestionID is the question a recommend names.
+	QuestionID string
+	ItemSeq    int64
+	CreatedAt  time.Time
+	ClosedAt   time.Time
 }
 
 const presentRequestColumns = `id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject, reason, body, state,
-	refusal, refusal_limit, origin, context_level, item_seq, created_at, closed_at`
+	refusal, refusal_limit, origin, context_level, item_seq, created_at, closed_at, question_id`
 
 func scanPresentRequest(row interface{ Scan(...any) error }) (PresentRequest, error) {
 	var r PresentRequest
 	var created int64
 	var seq, closed sql.NullInt64
+	var question sql.NullString
 	if err := row.Scan(&r.ID, &r.MemberID, &r.WorkspaceID, &r.Kind, &r.Key, &r.PayloadHash, &r.Subject, &r.Reason, &r.Body, &r.State,
-		&r.Refusal, &r.RefusalLimit, &r.Origin, &r.ContextLevel, &seq, &created, &closed); err != nil {
+		&r.Refusal, &r.RefusalLimit, &r.Origin, &r.ContextLevel, &seq, &created, &closed, &question); err != nil {
 		return PresentRequest{}, err
 	}
-	r.ItemSeq = seq.Int64
+	r.ItemSeq, r.QuestionID = seq.Int64, question.String
 	r.CreatedAt = time.Unix(created, 0).UTC()
 	if closed.Valid {
 		r.ClosedAt = time.Unix(closed.Int64, 0).UTC()
@@ -91,21 +95,88 @@ func (d *DB) PresentRequestsSince(ctx context.Context, member domain.MemberID, s
 }
 
 // AddPresentRequest stores r under a new id. A key the member already used
-// is ErrConflict.
+// is ErrConflict. A shown recommend marks, in the same transaction, the
+// member's unrevealed pick of its question seen, hidden or not: the person
+// read a recommendation before answering, so the answer takes no part in
+// the agreement record.
 func (d *DB) AddPresentRequest(ctx context.Context, r *PresentRequest) error {
 	id, err := newID("prs")
 	if err != nil {
 		return err
 	}
-	_, err = d.db.ExecContext(ctx, `INSERT INTO present_requests (id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject,
-		reason, body, state, refusal, refusal_limit, origin, context_level, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, r.MemberID, r.WorkspaceID, r.Kind, r.Key, r.PayloadHash, r.Subject, r.Reason, r.Body, r.State, r.Refusal, r.RefusalLimit,
-		r.Origin, r.ContextLevel, r.CreatedAt.Unix())
+	var question any
+	if r.QuestionID != "" {
+		question = r.QuestionID
+	}
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO present_requests (id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject,
+			reason, body, state, refusal, refusal_limit, origin, context_level, created_at, question_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, r.MemberID, r.WorkspaceID, r.Kind, r.Key, r.PayloadHash, r.Subject, r.Reason, r.Body, r.State, r.Refusal, r.RefusalLimit,
+			r.Origin, r.ContextLevel, r.CreatedAt.Unix(), question); err != nil {
+			return err
+		}
+		if r.Kind != "recommend" || r.State != "shown" || r.QuestionID == "" {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE assistant_picks SET seen = 1 WHERE member_id = ? AND item_key = ? AND revealed_at IS NULL`,
+			r.MemberID, shadow.QuestionItem(r.QuestionID))
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("store: add present request: %w", mapConstraint(err, ErrNotFound))
 	}
 	r.ID = id
 	return nil
+}
+
+// Recommendation is one shown recommend: the option the member's Assistant
+// recommended on a question at a version.
+type Recommendation struct {
+	QuestionID string
+	Version    int
+	Option     string
+}
+
+// Recommendations are the member's shown recommends on questions, newest
+// first.
+func (d *DB) Recommendations(ctx context.Context, member domain.MemberID, questions []string) ([]Recommendation, error) {
+	if len(questions) == 0 {
+		return nil, nil
+	}
+	args := []any{member}
+	for _, q := range questions {
+		args = append(args, q)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT question_id, body FROM present_requests
+		WHERE member_id = ? AND kind = 'recommend' AND state = 'shown' AND question_id IN (`+placeholders(len(questions))+`)
+		ORDER BY created_at DESC, rowid DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: recommendations: %w", err)
+	}
+	out, err := collect(rows, func(row interface{ Scan(...any) error }) (*Recommendation, error) {
+		var rec Recommendation
+		var body string
+		if err := row.Scan(&rec.QuestionID, &body); err != nil {
+			return nil, err
+		}
+		var b struct {
+			Version int    `json:"version"`
+			Option  string `json:"option"`
+		}
+		if err := json.Unmarshal([]byte(body), &b); err != nil {
+			return nil, fmt.Errorf("recommend body: %w", err)
+		}
+		rec.Version, rec.Option = b.Version, b.Option
+		return &rec, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: recommendations: %w", err)
+	}
+	recs := make([]Recommendation, len(out))
+	for i, rec := range out {
+		recs[i] = *rec
+	}
+	return recs, nil
 }
 
 // SettlePresentRequest stores what was decided for the member's request

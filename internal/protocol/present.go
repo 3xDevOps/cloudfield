@@ -41,10 +41,22 @@ const (
 	PresentMaxPerHour     = 20
 )
 
+// PresentMaxOrderItems is how many questions one order lists;
+// PresentMaxLabelBytes bounds an open button's label.
+const (
+	PresentMaxOrderItems = 8
+	PresentMaxLabelBytes = 64
+)
+
 // Limit names a refusal can carry.
 const (
-	PresentLimitPerHour = "per_hour"
+	PresentLimitPerHour    = "per_hour"
+	PresentLimitOrderItems = "order_items"
+	PresentLimitLabelBytes = "label_bytes"
 )
+
+// PresentNone is the option a recommend names to recommend none of them.
+const PresentNone = "none"
 
 // PresentParams is the one request the Assistant sends to show the person a
 // screen. Audience, priority and allowed actions are derived by the server;
@@ -104,6 +116,58 @@ type PresentRuleResult struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
+// PresentRecommendBody recommends Option, an option id or PresentNone, on
+// a session's question at Version.
+type PresentRecommendBody struct {
+	Question string `json:"question"`
+	Version  int    `json:"version"`
+	Option   string `json:"option"`
+}
+
+// PresentOrderBody lists open questions in the order to answer them.
+type PresentOrderBody struct {
+	Items []PresentOrderItem `json:"items"`
+}
+
+type PresentOrderItem struct {
+	Question string `json:"question"`
+	Version  int    `json:"version"`
+	Line     string `json:"line"`
+}
+
+// PresentOpenBody is a button that opens Target. An empty Label leaves the
+// app its own label for the target.
+type PresentOpenBody struct {
+	Target PresentTarget `json:"target"`
+	Label  string        `json:"label,omitempty"`
+}
+
+// PresentTarget is the closed list of places a button opens: a session in
+// one of its views, its pull request, a page of the app, or a question.
+type PresentTarget struct {
+	Kind      string `json:"kind"`
+	Run       string `json:"run,omitempty"`
+	View      string `json:"view,omitempty"`
+	Page      string `json:"page,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Question  string `json:"question,omitempty"`
+}
+
+// Kinds of PresentTarget.
+const (
+	TargetSession  = "session"
+	TargetPR       = "pr"
+	TargetPage     = "page"
+	TargetQuestion = "question"
+)
+
+// PresentViews are the session views a target opens; PresentPages the
+// pages.
+var (
+	PresentViews = []string{"session", "trace", "terminal", "changes", "files", "browser"}
+	PresentPages = []string{"needs-you", "memory", "settings", "insights", "templates", "workspace"}
+)
+
 // ScreenKind values of a screen item drawn in M1.
 const (
 	ScreenRuleKind   = "rule"
@@ -123,6 +187,16 @@ type Screen struct {
 	RuleID      string        `json:"rule_id,omitempty"`
 	Rule        *ScreenRule   `json:"rule,omitempty"`
 	Memory      *ScreenMemory `json:"memory,omitempty"`
+	// QuestionIDs are the questions of a recommend (one) or an order, Lines
+	// the order's line for each, and Option the option recommended.
+	QuestionIDs []string `json:"question_ids,omitempty"`
+	Lines       []string `json:"lines,omitempty"`
+	Option      string   `json:"option,omitempty"`
+	// Target is what an open button opens, Label its label, and URL the
+	// pull request link the server read for a pr target.
+	Target *PresentTarget `json:"target,omitempty"`
+	Label  string         `json:"label,omitempty"`
+	URL    string         `json:"url,omitempty"`
 	// Replaces marks an item that replaces the state an earlier item with
 	// the same RequestID showed.
 	Replaces bool `json:"replaces,omitempty"`

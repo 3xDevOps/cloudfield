@@ -743,6 +743,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:             s.bus,
 		Preferences:     preferences,
 		Memory:          cfg.AssistantMemory,
+		Screens:         cfg.AssistantMemory && cfg.AssistantScreens,
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
 		Events:          memberEvents,

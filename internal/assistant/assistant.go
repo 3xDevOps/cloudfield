@@ -75,6 +75,9 @@ type Config struct {
 	Preferences *preference.Service
 	// Memory is -assistant-memory: the Assistant keeps memory and rules.
 	Memory bool
+	// Screens is -assistant-screens while Memory is on: the Assistant also
+	// recommends, orders questions and offers buttons that open a place.
+	Screens bool
 	// MemoryIndex is what MEMORY.md is rendered from; nil writes no MEMORY.md.
 	MemoryIndex MemoryIndex
 	// MemoryStore keeps the members' memory entries; the memory tools need
@@ -773,6 +776,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	mcpArgs := []string{"mcp", "--assistant"}
 	if s.cfg.Memory {
 		mcpArgs = append(mcpArgs, "--memory")
+	}
+	if s.cfg.Memory && s.cfg.Screens {
+		mcpArgs = append(mcpArgs, "--screens")
 	}
 	env := []acp.EnvVariable{}
 	if s.cfg.Access {

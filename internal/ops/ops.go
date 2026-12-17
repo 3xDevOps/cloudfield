@@ -196,8 +196,9 @@ type Op struct {
 	Scope Scope
 	Tier  Tier
 	// Switch is the server switch the Assistant offers the op under; empty
-	// means it is always offered.
-	Switch string
+	// means it is always offered. OffUnder is a switch under which another
+	// op of the same name takes its place.
+	Switch, OffUnder string
 	// Methods are every RPC method the op may call; a call to another fails.
 	Methods []string
 	// Access marks an op the assistant offers only while the server's
@@ -343,8 +344,17 @@ func (o Op) closedObjects() Op {
 }
 
 // memorySwitched offers o only while -assistant-memory is on.
-func (o Op) memorySwitched() Op {
-	o.Switch = SwitchMemory
+func (o Op) memorySwitched() Op { return o.switched(SwitchMemory) }
+
+// switched offers o only while switch name is on.
+func (o Op) switched(name string) Op {
+	o.Switch = name
+	return o
+}
+
+// offUnder stops offering o while switch name is on.
+func (o Op) offUnder(name string) Op {
+	o.OffUnder = name
 	return o
 }
 
@@ -503,15 +513,20 @@ func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, lon
 	register(srv, Connector, call, long, false, false, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
-// SwitchMemory is -assistant-memory.
-const SwitchMemory = "memory"
+// SwitchMemory is -assistant-memory; SwitchScreens is -assistant-screens
+// while it is on.
+const (
+	SwitchMemory  = "memory"
+	SwitchScreens = "screens"
+)
 
 // RegisterAssistant adds to srv every op the assistant offers whose switch
 // is on; those behind the assistant-access option only with access, and
 // those behind assistant-actions only with actions as well.
 func RegisterAssistant(srv *mcp.Server, call Call, access, actions bool, on func(name string) bool) {
 	register(srv, Assistant, call, nil, access, access && actions, false, func(o Op) bool {
-		return o.Tier != TierNone && (access || !o.Access) && (access && actions || !o.Daily) && (o.Switch == "" || on(o.Switch))
+		return o.Tier != TierNone && (access || !o.Access) && (access && actions || !o.Daily) && (o.Switch == "" || on(o.Switch)) &&
+			(o.OffUnder == "" || !on(o.OffUnder))
 	})
 }
 
