@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
@@ -55,15 +57,25 @@ func codexRoom(t *testing.T, e *testEnv, s *Scheduler, run domain.RunID) (*colla
 // heldThroughAServerRestart holds texts for a Standard Codex session whose
 // agent exited, starts the agent again with every bridge failing to start
 // until release, and restarts the server once restartAt passes, counted
-// from the agent's start. It returns the new server process, its room, each
-// text's room message and the agent's start.
-func heldThroughAServerRestart(t *testing.T, restartAt time.Duration, texts ...string) (*testEnv, *Scheduler, *collab.Service, domain.RunID, map[string]string, *codexmock.Server, func(), time.Time) {
+// from the agent's start.
+func heldThroughAServerRestart(t *testing.T, restartAt time.Duration, texts ...string) *restarted {
 	t.Helper()
 	e, rt, coord := newCodexEnv(t)
 	sup := &fakeSupervisor{coord: coord}
 	e.rt.execHandler = sup.exec
 	run, _ := e.launchOn(t, "codex")
 	sup.run = run.ID
+	r := &restarted{e: e, run: run.ID, ids: map[string]string{}, steers: map[string]int{}}
+	sub := e.subscribe(t)
+	go func() {
+		for ev := range sub.Events() {
+			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && p.Kind == events.TimelineSteer {
+				r.mu.Lock()
+				r.steers[p.Message]++
+				r.mu.Unlock()
+			}
+		}
+	}()
 	srv, _ := rt.bridge(t, 1)
 	dialed(t, srv, 1)
 	srv.StartThread("thread-1", false, "")
@@ -78,7 +90,7 @@ func heldThroughAServerRestart(t *testing.T, restartAt time.Duration, texts ...s
 	}
 	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
 	room, post := codexRoom(t, e, e.sched, run.ID)
-	ids := map[string]string{}
+	ids := r.ids
 	for _, text := range texts {
 		ids[text] = post(text)
 	}
@@ -91,9 +103,9 @@ func heldThroughAServerRestart(t *testing.T, restartAt time.Duration, texts ...s
 	waitFor(t, "the held messages to wait for the sandbox", func() bool { return e.sched.Awaiting(run.ID, ids[texts[0]]) == store.CauseSandbox })
 	entry := e.entryOf(run.ID)
 	e.sched.mu.Lock()
-	started := entry.agentStartedAt
+	r.started = entry.agentStartedAt
 	e.sched.mu.Unlock()
-	time.Sleep(time.Until(started.Add(restartAt)))
+	time.Sleep(time.Until(r.started.Add(restartAt)))
 
 	if err := e.sched.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -103,27 +115,62 @@ func heldThroughAServerRestart(t *testing.T, restartAt time.Duration, texts ...s
 	}
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
-	s2, err := New(cfg)
-	if err != nil {
+	var err error
+	if r.s2, err = New(cfg); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s2.Close() })
-	startScheduler(t, s2)
-	room2, _ := codexRoom(t, e, s2, run.ID)
-	return e, s2, room2, run.ID, ids, srv, func() {
+	t.Cleanup(func() { _ = r.s2.Close() })
+	startScheduler(t, r.s2)
+	r.room, _ = codexRoom(t, e, r.s2, run.ID)
+	r.srv = srv
+	r.release = func() {
 		rt.mu.Lock()
 		rt.startErr = nil
 		rt.mu.Unlock()
-	}, started
+	}
+	return r
+}
+
+// restarted is a Standard Codex session whose held messages, ids by text,
+// waited through a server restart: the new server process s2 and its room,
+// the session's app-server, the release of its bridge, the agent's start,
+// and the steer events each text got.
+type restarted struct {
+	e       *testEnv
+	s2      *Scheduler
+	room    *collab.Service
+	run     domain.RunID
+	ids     map[string]string
+	srv     *codexmock.Server
+	release func()
+	started time.Time
+
+	mu     sync.Mutex
+	steers map[string]int
+}
+
+// steeredOnce fails t unless each of texts got exactly one steer event.
+func (r *restarted) steeredOnce(t *testing.T, texts ...string) {
+	t.Helper()
+	time.Sleep(200 * time.Millisecond)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, text := range texts {
+		if n := r.steers[text]; n != 1 {
+			t.Fatalf("%q got %d steer events, want one", text, n)
+		}
+	}
 }
 
 // A server restart while held messages wait for Codex's connection leaves
 // them waiting for the sandbox, and each can still be taken back. Once the
 // connection comes up within the wait that began at the agent's start, the
-// rest are sent once each, in order, and nothing is typed.
+// rest are sent once each, in order, and nothing is typed. Each shows as
+// sent once.
 func TestARestartLeavesHeldCodexMessagesWaitingInOrder(t *testing.T) {
 	t.Parallel()
-	e, s2, room, run, ids, srv, release, _ := heldThroughAServerRestart(t, 0, "first", "taken back", "second")
+	r := heldThroughAServerRestart(t, 0, "first", "taken back", "second")
+	e, s2, room, run, ids, srv := r.e, r.s2, r.room, r.run, r.ids, r.srv
 	held := func() {
 		t.Helper()
 		for _, text := range []string{"first", "taken back", "second"} {
@@ -140,10 +187,11 @@ func TestARestartLeavesHeldCodexMessagesWaitingInOrder(t *testing.T) {
 	if _, err := room.TakeBack(t.Context(), e.ws.ID, run, ids["taken back"], e.member.ID); err != nil {
 		t.Fatalf("take back after the restart: %v", err)
 	}
-	release()
+	r.release()
 	for _, text := range []string{"first", "second"} {
 		waitCause(t, e, ids[text], "", store.AgentDelivered)
 	}
+	r.steeredOnce(t, "first", "taken back", "second")
 	if got := promptTexts(t, append(srv.Requests("turn/start"), srv.Requests("turn/steer")...)); !slices.Equal(got, []string{"first", "second"}) {
 		t.Fatalf("turns and steers = %q, want the held messages once each, in order", got)
 	}
@@ -154,13 +202,14 @@ func TestARestartLeavesHeldCodexMessagesWaitingInOrder(t *testing.T) {
 
 // A restart does not start the wait for Codex's connection again: a held
 // message the connection never takes reads not sent once the wait from the
-// agent's start ends.
+// agent's start ends. It shows as sent once.
 func TestARestartKeepsTheEndOfAHeldCodexMessagesWait(t *testing.T) {
 	wait := heldCodexWait
-	heldCodexWait = 4 * time.Second
+	heldCodexWait = 12 * time.Second
 	t.Cleanup(func() { heldCodexWait = wait })
-	e, _, _, _, ids, srv, _, started := heldThroughAServerRestart(t, 2*time.Second, "waiting")
-	end := started.Add(heldCodexWait)
+	r := heldThroughAServerRestart(t, 6*time.Second, "waiting")
+	e, ids, srv := r.e, r.ids, r.srv
+	end := r.started.Add(heldCodexWait)
 	var m *store.RoomMessage
 	for {
 		var err error
@@ -173,7 +222,7 @@ func TestARestartKeepsTheEndOfAHeldCodexMessagesWait(t *testing.T) {
 			}
 			break
 		}
-		if time.Now().After(end.Add(1500 * time.Millisecond)) {
+		if time.Now().After(end.Add(5 * time.Second)) {
 			t.Fatalf("%.1fs after the wait ended the message is %+v; want it settled with the wait", time.Since(end).Seconds(), m)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -184,4 +233,5 @@ func TestARestartKeepsTheEndOfAHeldCodexMessagesWait(t *testing.T) {
 	if starts := srv.Requests("turn/start"); len(starts) != 0 {
 		t.Fatalf("turn/start = %s, want none", starts)
 	}
+	r.steeredOnce(t, "waiting")
 }

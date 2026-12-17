@@ -1121,7 +1121,10 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	if err != nil {
 		return "", err
 	}
-	s.creditSteer(ctx, workspace, run, actor, prompt)
+	// One sent again after a restart and held again was credited when held.
+	if outcome != acphost.OutcomeQueued || !collab.Redelivered(ctx) {
+		s.creditSteer(ctx, workspace, run, actor, prompt)
+	}
 	return outcome, nil
 }
 
