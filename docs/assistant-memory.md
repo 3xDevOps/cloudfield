@@ -111,9 +111,8 @@ CI or a tool's error). A new Claude Code conversation with the server
 option `assistant-sandbox` on starts at `server`; any other conversation
 starts at `outside`. A level only goes down until **New conversation**.
 Reading or searching the Assistant's memory lowers it to the least trusted
-entry returned. While `assistant-memory` is on, every conversation counts
-as outside; the levels above apply once `assistant-sandbox` can be on with
-it.
+entry returned. With `assistant-sandbox` off, every conversation counts as
+`outside`.
 
 - At `person` or `server`, a write lands in its folder and the Assistant
   can change or retire an entry you kept.
@@ -192,7 +191,8 @@ level, `this is a temporary conversation`, `memory is off`), or at
 **Save rule** and **Dismiss**. **Save rule** saves exactly what the chip shows; the chip
 then reads `Rule saved · Enforced` or `Rule saved · I apply this myself and
 can miss it`, with **Undo** for 24 hours. A judged chip may offer
-**Enforce this** with the closest enforced rule.
+**Enforce this** with the closest enforced rule. A rule request can lower
+the conversation to `outside` until **New conversation**.
 
 Only your own message in the Cloudfield app makes a rule: a request from a
 connector's turn is refused with `Rules come only from your own message in
