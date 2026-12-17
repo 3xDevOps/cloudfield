@@ -746,8 +746,17 @@ func TestARecoveredCodexTerminalStartedWithoutItsAppServerIsNotManaged(t *testin
 // the start's answer is lost, and takes messages through it.
 func TestAStandardCodexStartWithALostAnswerConnects(t *testing.T) {
 	t.Parallel()
+	for _, fault := range []string{"lost", "lost unread"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			startWithALostAnswer(t, fault)
+		})
+	}
+}
+
+func startWithALostAnswer(t *testing.T, fault string) {
 	e, rt, coord := newCodexEnv(t)
-	sup := &fakeSupervisor{coord: coord, faults: []string{"lost"}}
+	sup := &fakeSupervisor{coord: coord, faults: []string{fault}}
 	e.rt.execHandler = sup.exec
 	run, _ := e.launchOn(t, "codex")
 	sup.run = run.ID
@@ -769,12 +778,20 @@ func TestAStandardCodexStartWithALostAnswerConnects(t *testing.T) {
 	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err == nil {
 		t.Fatal("Resume whose start lost its answer succeeded")
 	}
+	sup.mu.Lock()
+	sup.unread = false
+	sup.mu.Unlock()
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
 		t.Fatalf("Inject after the start lost its answer: %v", err)
 	}
-	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"hello"}) {
-		t.Fatalf("turn/start inputs = %q, want the message", got)
+	if fault == "lost unread" {
+		// The record still says the agent is not running, so the message
+		// waits until a person starts the agent again.
+		_ = e.sched.Resume(t.Context(), run.ID, e.member.ID)
 	}
+	waitFor(t, "the message through the app-server", func() bool {
+		return slices.Equal(promptTexts(t, srv.Requests("turn/start")), []string{"hello"})
+	})
 }
 
 // Messages held while a Standard Codex agent was not running stay held,
