@@ -53,6 +53,8 @@ type fakeAPI struct {
 	made string
 	fail map[string]int
 	echo string
+	// link is the html_url a created pull request carries; empty gives its own.
+	link string
 	url  string
 	rt   http.RoundTripper
 }
@@ -95,7 +97,11 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(f.open)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/pulls":
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(pullJSON(body["head"].(string), "open", f.made))
+		created := pullJSON(body["head"].(string), "open", f.made)
+		if f.link != "" {
+			created["html_url"] = f.link
+		}
+		_ = json.NewEncoder(w).Encode(created)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/pulls/12":
 		_ = json.NewEncoder(w).Encode(f.pull)
 	case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/app/pulls/12/merge":
