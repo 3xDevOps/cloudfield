@@ -687,7 +687,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		slog.Info("sshd: identity revoked during handshake; dropping connection", "member", id.member, "error", err)
 		return
 	}
-	marks := &ownClose{}
+	marks := &ownClose{abort: abortConn, after: s.cfg.ownCloseLimit}
 	connCtx = context.WithValue(context.WithValue(context.WithValue(connCtx, connIdentityKey{}, id), ownConnKey{}, c), ownCloseKey{}, marks)
 	if id.device != "" {
 		s.spawn(func() { s.watchDevice(connCtx, id, marks, abortConn) })

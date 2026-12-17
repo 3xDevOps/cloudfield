@@ -194,13 +194,13 @@ func TestMemberRemoveRechecksTheLastSuperAdminWhenDeleting(t *testing.T) {
 }
 
 // A member removal's clean-up finishes when the caller's connection closes:
-// Ada removes herself on a connection that closes as soon as her sign-in
-// ends, before the clean-up goes on, and her Always allow choices still end.
+// Ada removes herself, her connection closes at its limit before the
+// slow clean-up goes on, and that clean-up still runs.
 func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) {
 		c.revalidateInterval = time.Millisecond
-		c.ownCloseLimit = time.Nanosecond
+		c.ownCloseLimit = time.Second
 	})
 	asSuperAdmin(t, e)
 	ctx := context.Background()
@@ -231,7 +231,7 @@ func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T)
 
 // closeBeforeForgetting holds ForgetOMPAccount, which a merge and a member
 // removal call after their commit, until client's connection has closed,
-// and checks that the clean-up it runs in has a deadline.
+// and checks that the clean-up it runs in goes on, under a deadline.
 func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client) {
 	t.Helper()
 	closed := make(chan struct{})
@@ -244,6 +244,9 @@ func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client) {
 		case <-closed:
 		case <-time.After(5 * time.Second):
 			t.Error("the caller's connection was still open 5s after the commit")
+		}
+		if err := ctx.Err(); err != nil {
+			t.Errorf("the clean-up's context ended with the caller's connection: %v", err)
 		}
 		if d, ok := ctx.Deadline(); !ok || time.Until(d) > cleanUpLimit {
 			t.Errorf("clean-up deadline = %v, %t; want one within %v", d, ok, cleanUpLimit)

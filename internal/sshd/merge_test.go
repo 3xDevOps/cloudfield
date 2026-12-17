@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -44,6 +47,11 @@ func mergeEnv(t *testing.T, mod func(*Config)) (*testEnv, *fakeWhoIs) {
 // holds.
 func tailnetDial(t *testing.T, e *testEnv, whois *fakeWhoIs, login string) *protocol.Client {
 	t.Helper()
+	return controlClientOn(t, tailnetConn(t, e, whois, login))
+}
+
+func tailnetConn(t *testing.T, e *testEnv, whois *fakeWhoIs, login string) *ssh.Client {
+	t.Helper()
 	whois.set(WhoIsIdentity{Login: login, NodeID: "node-" + login}, nil)
 	defer whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
 	client, err := e.dialAs("tailnet", nil)
@@ -51,7 +59,7 @@ func tailnetDial(t *testing.T, e *testEnv, whois *fakeWhoIs, login string) *prot
 		t.Fatalf("tailnet dial as %s: %v", login, err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	return controlClientOn(t, client)
+	return client
 }
 
 func addTailnetMember(t *testing.T, e *testEnv, login string, role domain.Role) *domain.Member {
@@ -436,14 +444,13 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 }
 
 // A merge's clean-up finishes when the caller's connection closes: the
-// absorbed member accepts on a connection that closes as soon as its
-// sign-in ends, before the clean-up goes on, and its Always allow choices
-// still end.
+// absorbed member accepts, its connection closes at its limit before the
+// slow clean-up goes on, and that clean-up still runs.
 func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 	t.Parallel()
 	e, whois := mergeEnv(t, func(c *Config) {
 		c.revalidateInterval = time.Millisecond
-		c.ownCloseLimit = time.Nanosecond
+		c.ownCloseLimit = time.Second
 	})
 	ctx := context.Background()
 	viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
@@ -475,31 +482,81 @@ func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 	}
 }
 
-// The absorbed member's connection, kept open for its accept's reply,
-// closes when the limit ends though the reply is never written.
+// The absorbed member's connection, whether it signed in with a device or
+// on the tailnet, stays open for its accept's reply until the limit, and
+// closes then though the reply is never written.
 func TestMergeAbsorbedCallersConnectionClosesAtTheLimit(t *testing.T) {
+	t.Parallel()
+	for _, viaDevice := range []bool{true, false} {
+		t.Run(fmt.Sprintf("device=%t", viaDevice), func(t *testing.T) {
+			t.Parallel()
+			e, whois := mergeEnv(t, func(c *Config) {
+				c.revalidateInterval = time.Millisecond
+				c.ownCloseLimit = 2 * time.Second
+			})
+			viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
+			tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+			absorbed, other, keep := e.dialWithTest(t, viKey), tailnetDial(t, e, whois, tina.TailnetLogin), tina.ID
+			if !viaDevice {
+				absorbed, other, keep = tailnetConn(t, e, whois, tina.TailnetLogin), controlAs(t, e, viKey), vi.ID
+			}
+			ac := controlClientOn(t, absorbed)
+			reached, stuck := make(chan struct{}), make(chan struct{})
+			t.Cleanup(func() { close(stuck) })
+			e.runs.whileForgettingOMPAccount = func(context.Context) {
+				close(reached)
+				<-stuck
+			}
+			proposal := mustPropose(t, other, mergeStart(t, ac), string(keep))
+			results := make(chan error, 1)
+			go func() {
+				_, err := mergeAccept(ac, proposal, false)
+				results <- err
+			}()
+			<-reached
+			closed := make(chan struct{})
+			go func() {
+				_ = absorbed.Wait()
+				close(closed)
+			}()
+			select {
+			case <-closed:
+				t.Fatal("the connection closed before the limit while its accept was still being answered")
+			case <-time.After(300 * time.Millisecond):
+			}
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the connection still open 5s after the limit")
+			}
+			if err := <-results; err == nil {
+				t.Fatal("accept answered though its handler never finished")
+			}
+		})
+	}
+}
+
+// After an accept refused at its commit, an accept on the same connection
+// that ends its own sign-in still gets its reply: the refused one's limit
+// ended with its reply.
+func TestMergeAcceptAfterARefusedOneStillReplies(t *testing.T) {
 	t.Parallel()
 	e, whois := mergeEnv(t, func(c *Config) {
 		c.revalidateInterval = time.Millisecond
-		c.ownCloseLimit = 200 * time.Millisecond
+		c.ownCloseLimit = time.Second
 	})
-	viKey, _ := addMember(t, e, "Vi", domain.RoleCollaborator, false)
-	client := e.dialWithTest(t, viKey)
-	vc := controlClientOn(t, client)
+	adaKey, _ := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
+	if _, err := e.db.SetMemberRole(context.Background(), e.member.ID, domain.RoleAdmin, ""); err != nil {
+		t.Fatal(err)
+	}
+	ada := controlAs(t, e, adaKey)
 	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
-	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
-	stuck := make(chan struct{})
-	t.Cleanup(func() { close(stuck) })
-	e.runs.whileForgettingOMPAccount = func(context.Context) { <-stuck }
-	proposal := mustPropose(t, tc, mergeStart(t, vc), string(tina.ID))
-	results := make(chan error, 1)
-	go func() {
-		_, err := mergeAccept(vc, proposal, false)
-		results <- err
-	}()
-	waitClosed(t, client)
-	if err := <-results; err == nil {
-		t.Fatal("accept answered though its handler never finished")
+	proposal := mustPropose(t, tailnetDial(t, e, whois, tina.TailnetLogin), mergeStart(t, ada), string(tina.ID))
+	_, err := mergeAccept(ada, proposal, false)
+	wantRefusal(t, err, "last super admin")
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := mergeAccept(ada, proposal, true); err != nil {
+		t.Fatalf("accept with keep_admin: %v", err)
 	}
 }
 
