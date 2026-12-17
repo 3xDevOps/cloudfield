@@ -125,7 +125,7 @@ type githubFixture struct {
 	mergeableState   string
 	movedHead        string
 	// Links the replies carry; empty gives GitHub's own.
-	pullLink, checkLink, commentLink string
+	pullLink, checkLink, commentLink, statusLink string
 }
 
 type fixturePR struct {
@@ -233,7 +233,7 @@ func (f *githubFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(path, "/check-runs"):
 		writeJSON(map[string]any{"check_runs": []map[string]string{{"name": "build", "status": "completed", "conclusion": "failure", "html_url": cmp.Or(f.checkLink, "https://github.com/"+f.target.Repository+"/actions/runs/5/job/6")}}})
 	case strings.HasSuffix(path, "/statuses"):
-		writeJSON([]map[string]string{{"context": "deploy", "state": "failure", "target_url": "https://example.test/deploy"}, {"context": "deploy", "state": "success", "target_url": "https://example.test/old"}})
+		writeJSON([]map[string]string{{"context": "deploy", "state": "failure", "target_url": cmp.Or(f.statusLink, "https://example.test/deploy")}, {"context": "deploy", "state": "success", "target_url": "https://example.test/old"}})
 	case strings.Contains(path, "/issues/") && strings.HasSuffix(path, "/comments"):
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))

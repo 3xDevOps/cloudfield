@@ -98,8 +98,28 @@ func TestFeedbackLinksHaveTheRepositorysForm(t *testing.T) {
 		if result.Checks[0].URL != check || result.Comments[0].URL != comment || result.ReviewComments[0].URL != inline {
 			t.Fatalf("%s: links = %q %q %q", tc.name, result.Checks[0].URL, result.Comments[0].URL, result.ReviewComments[0].URL)
 		}
-		if result.Checks[1].URL != "https://example.test/deploy" {
-			t.Fatalf("%s: status link = %q", tc.name, result.Checks[1].URL)
+	}
+	for link, pass := range map[string]bool{
+		"https://ci.example.test/deploy/1?attempt=2": true,
+		"http://ci.example.test/deploy/1":            false,
+		"https://someone@ci.example.test/deploy/1":   false,
+		"https:///deploy/1":                          false,
+		"javascript:void(0)":                         false,
+		"ci.example.test/deploy/1":                   false,
+	} {
+		f.mu.Lock()
+		f.statusLink = link
+		f.mu.Unlock()
+		result, err := s.PRFeedback(t.Context(), run, f.target, 0)
+		if err != nil || len(result.Checks) != 2 {
+			t.Fatalf("%s: feedback = %+v, %v", link, result, err)
+		}
+		want := link
+		if !pass {
+			want = ""
+		}
+		if result.Checks[1].URL != want {
+			t.Fatalf("status link %q passed on as %q", link, result.Checks[1].URL)
 		}
 	}
 }

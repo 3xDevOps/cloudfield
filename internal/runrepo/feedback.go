@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 
@@ -33,6 +34,17 @@ func sameForm(form *regexp.Regexp, link string) string {
 		return link
 	}
 	return ""
+}
+
+// httpsLink passes a commit status's link on only as an https address with
+// a host and no userinfo. The link names the status's own service, so its
+// host is not fixed.
+func httpsLink(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return link
 }
 
 // feedbackPages visits bounded REST pages without asking gh to aggregate an
@@ -152,6 +164,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 				return nil
 			}
 			seenStatus[item.Name] = true
+			item.URL = httpsLink(item.URL)
 			result.Checks = append(result.Checks, item)
 			return nil
 		}},
