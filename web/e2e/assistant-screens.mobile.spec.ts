@@ -1,0 +1,56 @@
+// The Assistant's order and open screens in the phone sheet at 360 and 430
+// pixels, scripted as described in assistant-screens.ts: Start steps through
+// the order one decision a screen, and an open button closes the sheet
+// before it goes.
+
+import type { Locator } from '@playwright/test'
+import { plantScreens, shoot } from './assistant-screens'
+import { expect, test } from './fixtures'
+
+// The conversation keeps its newest item in view, so its buttons are pressed by keyboard rather than a tap at a point.
+async function press(button: Locator) {
+  await button.focus()
+  await button.press('Enter')
+}
+
+for (const width of [360, 430]) {
+  test.describe(`at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 }, colorScheme: 'dark' })
+
+    test('Start steps through the order with Next and Back, and Open Memory closes the sheet', async ({ page, aether }) => {
+      const { url, planted } = await plantScreens(page, aether)
+      await page.goto(url)
+      await page.getByRole('button', { name: 'Assistant' }).first().click()
+      const sheet = page.getByRole('dialog', { name: 'Assistant' })
+      await planted.screens()
+      const order = sheet.locator('[data-kind="order"]')
+      await expect(order.getByText('3 to answer')).toBeVisible()
+      await order.scrollIntoViewIfNeeded()
+      await shoot(page, 'order')
+
+      await press(order.getByRole('button', { name: 'Start', exact: true }))
+      await expect(order.getByRole('status')).toHaveText('3 left')
+      await expect(order.getByText('Which migration runs first?')).toBeVisible()
+      // The member's own Assistant's pick sits beside the asker's.
+      await expect(order.getByText('Agent picks A')).toBeVisible()
+      await expect(order.getByText('Your Assistant recommends B')).toBeVisible()
+      await order.scrollIntoViewIfNeeded()
+      await shoot(page, 'step')
+      await press(order.getByRole('button', { name: 'Next', exact: true }))
+      await expect(order.getByText('Which colour is the checkout button?')).toBeVisible()
+      await press(order.getByRole('button', { name: 'Back', exact: true }))
+      await expect(order.getByText('Which migration runs first?')).toBeVisible()
+      for (const button of await order.getByRole('button', { name: /^(Back|Next)$/ }).all()) {
+        const box = (await button.boundingBox())!
+        expect(box.height).toBeGreaterThanOrEqual(44)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+      }
+      await press(order.getByRole('button', { name: 'Back', exact: true }))
+      await expect(order.getByText('3 to answer')).toBeVisible()
+
+      await sheet.getByRole('button', { name: 'Open Memory' }).click()
+      await expect(sheet).toBeHidden()
+      await expect(page).toHaveURL(/page=memory/)
+    })
+  })
+}
