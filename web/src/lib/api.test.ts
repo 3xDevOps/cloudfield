@@ -122,6 +122,29 @@ describe('a knowledge refusal', () => {
   })
 })
 
+describe('a refusal the server marks as written for a person', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const refuse = (message: string, data?: unknown) =>
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { code: -32603, message, data } }, { status: 500 })))
+
+  it('reads as the server sent it, with no method label, only for a reason on the list', async () => {
+    refuse('This conversation could not be read. Start a new conversation.', { reason: 'conversation_unreadable' })
+    await expect(api.assistantHistory()).rejects.toThrow(/^This conversation could not be read\. Start a new conversation\.$/)
+
+    refuse('The previous conversation could not be read, and New conversation did not finish. Try again.', { reason: 'new_conversation_unfinished' })
+    await expect(api.assistantReset()).rejects.toThrow(/^The previous conversation could not be read, and New conversation did not finish\. Try again\.$/)
+
+    refuse('This conversation could not be read. Start a new conversation.', { reason: 'some_other_reason' })
+    await expect(api.assistantHistory()).rejects.toThrow(/^assistant\.history: This conversation could not be read/)
+
+    refuse('This conversation could not be read. Start a new conversation.')
+    await expect(api.assistantHistory()).rejects.toThrow(/^assistant\.history: This conversation could not be read/)
+  })
+})
+
 describe('environment terminal methods', () => {
   beforeEach(() => {
     window.sessionStorage.setItem('aether.token', 'tok_terminal')

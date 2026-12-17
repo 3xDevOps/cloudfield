@@ -7,6 +7,7 @@ import type { AssistantRule } from '@/lib/assistant-types'
 import { errorSentence } from '@/lib/format'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
+import { refreshAssistant } from '@/store/assistant-stream'
 import { useAssistantMemory } from '@/store/hooks'
 
 /** The member's approval rules, each revoked with one click; the server reads them on every card. */
@@ -42,6 +43,7 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
         setRules((held) => held?.filter((r) => r.id !== id) ?? null)
         // A read started before the revoke may still list the rule.
         setAttempt((n) => n + 1)
+        void refreshAssistant(useStore, client)
       },
       (err: unknown) => useStore.getState().identityKey === identity && setError(errorSentence(err)),
     ).finally(() => setRevoking(''))

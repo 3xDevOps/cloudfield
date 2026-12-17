@@ -192,6 +192,14 @@ func (s *Service) openLog(id domain.MemberID) (*acphost.Log, error) {
 	return log, nil
 }
 
+func (s *Service) logReadable(id domain.MemberID) bool {
+	log, err := s.openLog(id)
+	if log != nil {
+		_ = log.Close()
+	}
+	return err == nil
+}
+
 func (s *Service) Item(id domain.MemberID, seq int64) (acphost.Item, error) {
 	m := s.member(id)
 	read := func(log *acphost.Log) (acphost.Item, error) {

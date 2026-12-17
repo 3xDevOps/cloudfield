@@ -1,4 +1,5 @@
 import { api } from '@/lib/api'
+import { conversationUnreadable } from '@/lib/assistant-types'
 import type { SessionFrame, SessionStreamAck, SessionStreamRequest } from '@/lib/session-types'
 import { backoff, onWake, type ConnectionState } from '@/lib/stream'
 import type { TakeoverAction, TakeoverState } from '@/routes/terminal/attach'
@@ -33,7 +34,8 @@ export interface SessionStreamHandlers {
   onFrames: (frames: SessionFrame[]) => void
   onControl: (frame: ControlFrame) => void
   onTakeover: (frame: TakeoverFrame) => void
-  onState: (state: StreamState, error?: string) => void
+  /** `reason` is the data.reason of a refusal that stopped the stream. */
+  onState: (state: StreamState, error?: string, reason?: string) => void
 }
 
 export interface SessionStream {
@@ -45,6 +47,8 @@ export interface SessionStream {
 
 const codeInvalidParams = -32602
 const codeConflict = -32003
+/** The reason of a refusal that stands until the member acts, so the stream stops rather than retries. */
+const finalReasons = new Set([conversationUnreadable])
 const resubscribe = 1012
 const policy = 1008
 // The server commits a release on the stream's context, so closing before the answer can cancel it.
@@ -151,19 +155,20 @@ export function connectSessionStream(runID: string, h: SessionStreamHandlers, en
 
   const refused = (ack: SessionStreamAck) => {
     const error = ack.error ?? 'The server refused the agent stream.'
+    const reason = ack.reason
     detach()
-    if (ack.code === codeInvalidParams) {
-      stop(error)
+    if (ack.code === codeInvalidParams || (reason !== undefined && finalReasons.has(reason))) {
+      stop(error, reason)
       return
     }
     if (ack.code === codeConflict && h.lease().write) dropLease = true
     retry()
   }
 
-  const stop = (error: string) => {
+  const stop = (error: string, reason?: string) => {
     closed = true
     stopWake()
-    h.onState('refused', error)
+    h.onState('refused', error, reason)
   }
 
   const retry = () => {
