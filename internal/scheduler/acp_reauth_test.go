@@ -2,12 +2,14 @@ package scheduler
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -42,6 +44,56 @@ func TestEnhancedAuthRefusalRestartsTheAgentAndResendsTheTurn(t *testing.T) {
 		row, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && !strings.HasPrefix(row.Reason, acpTurnFailedReason)
 	})
+}
+
+func TestClaudeProfileLostOnMailWake(t *testing.T) {
+	t.Parallel()
+	e, rt, sr := newSaveEnv(t, true, withServerBinary(fakeServerBinary(t, "test cli")))
+	coord, _ := withCoordination(t, e)
+	home := homeOf(t, e)
+	for rel, body := range consoleSignIns["profile"] {
+		writeHomeFile(t, home, rel, body)
+	}
+	run := e.launchClaudeACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "first answer", turnEnded("end_turn", 1))
+	conversation := e.sched.AgentConversation(run.ID)
+	e.sleepRun(t, run.ID)
+	for rel := range consoleSignIns["profile"] {
+		if err := os.Remove(home + "/" + rel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, body := range consoleSignIns["API key"] {
+		writeHomeFile(t, home, rel, body)
+	}
+	// Claude streams the error before refusing: the wake already returned
+	// success, so the replacement needs to be told it still owes the mail.
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, acpmock.PromptMissingProfile); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the actual profile error", noticed("Prompt failed", "credentials/default.json: Error: ENOENT"))
+	waitFor(t, "Claude to resume the conversation", func() bool {
+		return len(rt.all()) == 2 && e.sched.AgentConversation(run.ID) == conversation && e.sched.IdleEnhanced(run.ID)
+	})
+	if sr.restores != 1 || startedAnew(rt) != 1 || !rt.all()[0].exited() {
+		t.Fatal("want one VM wake and a fresh agent in the original conversation")
+	}
+	if problem, _ := loginProblem(t, e); problem != "" {
+		t.Fatalf("the stale process blamed the new sign-in: %s", problem)
+	}
+	coord.mu.Lock()
+	wakes := slices.Clone(coord.refusedWakes)
+	coord.mu.Unlock()
+	if !slices.Equal(wakes, []domain.RunID{run.ID}) {
+		t.Fatalf("refused mail wakes = %v, want only %s", wakes, run.ID)
+	}
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, "say pong"); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "answer after restart", turnEnded("end_turn", 2))
+	if got := sentPrompts(t, rt.all()[1]); !slices.Equal(got, []string{"say pong"}) {
+		t.Fatalf("prompts to replacement = %q, want only the new wake", got)
+	}
 }
 
 // When the restarted agent still finds no sign-in, the failure shows with

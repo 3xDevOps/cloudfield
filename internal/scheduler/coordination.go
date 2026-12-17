@@ -45,6 +45,7 @@ type Coordinator interface {
 	Release(run domain.RunID) error
 	WakeIdle(run domain.RunID)
 	EnhancedSessionOpened(run domain.RunID)
+	EnhancedWakeRefused(run domain.RunID)
 	// ConversationCleared says run's agent started a new conversation
 	// under the session ID it had.
 	ConversationCleared(run domain.RunID)

@@ -124,6 +124,11 @@ func (d *acpDriver) reauth(entry *supervised, lost *acpRun, st acphost.TurnState
 	defer d.needGuest(entry)()
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
+	if st.MailWake {
+		if c := d.s.coordinationSeam(); c != nil && c.enabled {
+			c.svc.EnhancedWakeRefused(entry.runID)
+		}
+	}
 	// The restored session's idle state must not hide the refusal: nothing
 	// sends a refused task again.
 	d.record(entry, func() {

@@ -20,6 +20,7 @@ type turnAck struct {
 	done      chan struct{}
 	err       error
 	delivered func(error)
+	mailWake  bool
 	// tag is the prompt's, confirmed once the agent accepts it: only then
 	// is it known to have reached the agent.
 	tag string
@@ -466,6 +467,14 @@ func awaitAccept(ctx context.Context, ack *turnAck) (Receipt, error) {
 	return Receipt{Outcome: OutcomeSent}, nil
 }
 
+type mailWakeKey struct{}
+
+// WithMailWake distinguishes an inbox prompt from other idle prompts such
+// as a report reminder. Only inbox prompts can be offered again on sign-in.
+func WithMailWake(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mailWakeKey{}, true)
+}
+
 // PromptIdle starts a turn only when no prompt or autonomous turn is running
 // or owed and no prompt is queued, and reports whether it did once the agent
 // accepted the prompt. delivered, if set, is called once for a prompt that
@@ -484,6 +493,7 @@ func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, del
 		return false, nil
 	}
 	ack := s.beginTurnLocked(blocks, nil, delivered, tagOf(ctx))
+	ack.mailWake, _ = ctx.Value(mailWakeKey{}).(bool)
 	s.mu.Unlock()
 	if _, err := awaitAccept(ctx, ack); err != nil {
 		return false, err
@@ -662,6 +672,9 @@ func forAgentOnly(b acp.ContentBlock) bool {
 func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) {
 	stop, spent, err := s.conn.prompt(s.ctx, blocks)
 	sent()
+	if err != nil && s.cfg.ClaudeCode && claudeProfileError(err) {
+		err = fmt.Errorf("%w: %w", errClaudeProfile, err)
+	}
 	lost := blocks == nil && errors.Is(err, errNothingToAdopt)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -734,7 +747,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		// Tasks still report back; the failure shows until the agent works
 		// again.
 		s.holdIdle, s.idleStop = true, ""
-		s.stateLocked(TurnState{Reason: reason, Failed: failed})
+		s.stateLocked(TurnState{Reason: reason, Failed: failed, MailWake: ack.mailWake})
 	case reason == "interrupted":
 		s.stateLocked(TurnState{Reason: reason})
 	default:

@@ -426,7 +426,10 @@ it types one line that points at the inbox, never a message:
    The outcome
    stays in the message. Typed lines and hook-driven sessions get only the
    inbox instruction. Each set of new
-   unread messages starts at most one such turn. Hooks stay silent in these sessions
+   unread messages starts at most one such turn. If the agent refuses the
+   wake for lack of a sign-in, Cloudfield offers the unread mail again
+   [after restarting the agent](enhanced-sessions.md), even if it showed
+   the error in Chat before refusing. Hooks stay silent in these sessions
    (`CLOUDFIELD_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
 6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These
    CLIs have no hook or API that starts a turn, so the server pastes the

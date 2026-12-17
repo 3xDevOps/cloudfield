@@ -74,6 +74,37 @@ func TestQueuedPromptReportsDeliveryOrRefusal(t *testing.T) {
 	rec.waitIdle(t)
 }
 
+func TestClaudeProfilePromptErrors(t *testing.T) {
+	const missing = "Internal error: API Error: Credentials file not found at /home/a/.config/anthropic/credentials/work.json: Error: ENOENT: no such file or directory"
+	for _, tc := range []struct {
+		name, message string
+		claude, auth  bool
+	}{
+		{"named profile", missing, true, true},
+		{"expired profile", "Internal error: Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile", true, true},
+		{"another agent", missing, false, false},
+		{"unrelated file", "Internal error: API Error: Credentials file not found at /workspace/settings.json: Error: ENOENT: no such file or directory", true, false},
+		{"other internal error", "Internal error: API Error: overloaded", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMockAgent(t, loadFixture(t, "claude"))
+			m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
+				return nil, &acp.RequestError{Code: -32603, Message: tc.message}
+			}
+			s, rec := startMock(t, m, Config{ClaudeCode: tc.claude})
+			_, err := s.Prompt(t.Context(), textPrompt("go"), false, nil)
+			rec.waitIdle(t)
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			for _, got := range []error{err, rec.failed} {
+				if !Refused(got) || !strings.Contains(got.Error(), tc.message) || AuthRequired(got) != tc.auth {
+					t.Fatalf("refusal = %v, want original error and auth required = %t", got, tc.auth)
+				}
+			}
+		})
+	}
+}
+
 func TestPromptsAreReportedInTheOrderTheAgentTookThem(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
 	release := make(chan struct{})

@@ -66,6 +66,8 @@ const (
 	PromptAskAsync = "ask an async question"
 	// PromptRefuse makes the agent refuse the prompt with authRequired.
 	PromptRefuse = "refuse"
+	// PromptMissingProfile reproduces Claude's streamed Console login error.
+	PromptMissingProfile = "missing Anthropic profile"
 	// PromptUsageLimit makes the agent fail the prompt as Claude's adapter
 	// does when the account's usage limit is reached
 	// (acphost/testdata/claude_usage_limit.jsonl).
@@ -690,6 +692,11 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptRefuse:
 		return nil, acp.NewAuthRequired(nil)
+	case PromptMissingProfile:
+		const file = "/root/.config/anthropic/credentials/default.json"
+		const message = "API Error: Credentials file not found at " + file + ": Error: ENOENT: no such file or directory, open '" + file + "'"
+		a.text(ctx, message)
+		return nil, &acp.RequestError{Code: -32603, Message: "Internal error: " + message, Data: map[string]any{"errorKind": "unknown"}}
 	case PromptUsageLimit:
 		return nil, &acp.RequestError{Code: -32603, Message: "Internal error: You've hit your weekly limit · resets Oct 14, 9am (UTC)",
 			Data: map[string]any{"errorKind": "rate_limit"}}
