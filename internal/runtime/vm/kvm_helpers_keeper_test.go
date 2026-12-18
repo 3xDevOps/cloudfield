@@ -161,8 +161,11 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	if out := h.sh(t, key, "stat -c %a:%u:%g "+keeperDir); out != "700:0:0" {
 		t.Fatalf("the VM's %s is %s", keeperDir, out)
 	}
-	if out := v.sh(t, "ha", "id -u; stat -c %a:%u:%g "+keeperDir+"; ls -A "+keeperDir+" | grep -c ."); out != "1000\n700:0:0\n0" {
-		t.Fatalf("helper a starts with %s as %s", keeperDir, out)
+	if out := v.sh(t, "ha", "id -u; stat -c %a:%u:%g "+keeperDir+"; ls -A "+keeperDir+" >/dev/null 2>&1 && echo listed || echo denied"); out != "1000\n700:0:0\ndenied" {
+		t.Fatalf("helper a's user finds %s as %s", keeperDir, out)
+	}
+	if code, out := v.run(t, "ha", "0:0", "echo $(ls -A "+keeperDir+" | wc -l)"); code != 0 || out != "0" {
+		t.Fatalf("helper a starts with %s entries in %s: %d", out, keeperDir, code)
 	}
 
 	// A process of user 0 in helper a listens; the caller reads and
@@ -179,7 +182,7 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	if _, connErr := keeperAnswer(t, v.client, &b, "keeper-b-0", keeperSocket); !errors.Is(connErr, guest.ErrNoSocket) {
 		t.Fatalf("Connect with helper b's ref before b listens: %v", connErr)
 	}
-	if code, out := v.run(t, "hb", "0:0", "ls -A "+keeperDir+" | grep -c ."); code != 0 || out != "0" {
+	if code, out := v.run(t, "hb", "0:0", "echo $(ls -A "+keeperDir+" | wc -l)"); code != 0 || out != "0" {
 		t.Fatalf("helper b's root sees %s entries of %s: %d", out, keeperDir, code)
 	}
 	// Nor does the VM's own directory, where Connect without a ref still
@@ -289,7 +292,7 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	if _, connErr := keeperAnswer(t, v.client, &a, "keeper-a-gone", keeperSocket); connErr == nil || errors.Is(connErr, guest.ErrNoSocket) {
 		t.Fatalf("Connect with a removed helper's ref: %v", connErr)
 	}
-	if _, left := v.run(t, "", "0:0", "ls -d /run/aether-guest/data/helpers/ha.root 2>/dev/null | grep -c ."); left != "0" {
+	if _, left := v.run(t, "", "0:0", "echo $(ls -d /run/aether-guest/data/helpers/ha.root 2>/dev/null | wc -l)"); left != "0" {
 		t.Fatalf("the removed helper left its root directory: %s", left)
 	}
 	for _, c := range []struct {
