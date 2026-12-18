@@ -172,7 +172,9 @@ func (t *Teams) Sessions(ctx context.Context, generations map[string]int64) ([]*
 	}
 	var vms []*hostpb.VMState
 	for _, run := range slices.Sorted(maps.Keys(generations)) {
-		if !sc.fits(run) {
+		// A VM of another generation is not read: reading may record what
+		// the machine finds of it.
+		if !sc.fits(run) || s.gens.get(run) != generations[run] {
 			continue
 		}
 		v, err := s.engine.State(ctx, run)

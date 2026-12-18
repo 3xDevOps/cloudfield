@@ -433,7 +433,10 @@ func TestAListReadsOnlyAControllersOwnVMs(t *testing.T) {
 	other, _ := h.on(teamB, onlyOfB)
 	h.engine.mu.Lock()
 	h.engine.listErr = fmt.Errorf("vm runtime: list VMs: %w", &os.PathError{Op: "open", Path: "/data/teams/" + teamB + "/vm", Err: os.ErrPermission})
+	// Team A's run-4 is here at another generation than the checks record:
+	// the list does not read it at all.
 	h.engine.unreadable = map[string]error{
+		teamA + "-run-4": os.ErrPermission,
 		teamA + "-Run/5": errors.New("the machine was asked for a VM it cannot name"),
 		teamB + "-run-3": fmt.Errorf("vm runtime: %w", &os.PathError{Op: "open", Path: "/data/teams/" + teamB + "/vm/run-3/vm.json", Err: os.ErrPermission}),
 	}
