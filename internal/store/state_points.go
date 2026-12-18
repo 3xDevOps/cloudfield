@@ -55,8 +55,8 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 			return ErrConflict
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO state_points (run_id, generation, captured_at, manifest, point)
-			SELECT id, vm_generation, ?, ?, ? FROM runs WHERE id = ? AND vm_generation = ?
-			AND NOT EXISTS (SELECT 1 FROM state_points WHERE run_id = runs.id AND generation = runs.vm_generation AND captured_at > ?)
+			SELECT id, vm_generation, ?, ?, ? FROM visible_runs r WHERE r.id = ? AND r.vm_generation = ?
+			AND NOT EXISTS (SELECT 1 FROM state_points WHERE run_id = r.id AND generation = r.vm_generation AND captured_at > ?)
 			ON CONFLICT(run_id, generation, captured_at) DO UPDATE SET point = excluded.point
 			WHERE state_points.manifest = excluded.manifest AND state_points.point = excluded.point`,
 			point.At.UnixNano(), point.Manifest[:], data, point.Run, point.Generation, point.At.UnixNano())

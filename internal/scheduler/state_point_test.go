@@ -184,6 +184,13 @@ func TestLiveStatePointSchedule(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, "disk.img"), []byte("conversation"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	entry.spare = &spare{}
+	s.queueLivePoints(now.Add(10 * time.Minute))
+	s.wg.Wait()
+	if vm.clones != 0 {
+		t.Fatal("cloned an unclaimed spare")
+	}
+	entry.spare = nil
 	entry.confined.Confined = true
 	s.queueLivePoints(now.Add(10 * time.Minute))
 	s.wg.Wait()

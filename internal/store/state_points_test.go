@@ -36,6 +36,14 @@ func TestStatePointRetention(t *testing.T) {
 	if _, err = db.db.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
 		t.Fatal(err)
 	}
+	spare := &domain.Run{WorkspaceID: ws.ID, MemberID: m.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true}
+	if err = db.CreateRun(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	c := artifact.Capture{Run: spare.ID, At: time.Unix(1, 0), Generation: spare.VMGeneration}
+	if _, err = db.CaptureState(ctx, objects, c, []string{"state"}, strings.NewReader("spare")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("capture for unclaimed spare: %v", err)
+	}
 	for i, data := range []string{"one", "two", "three", "three"} {
 		if _, err = capture(min(int64(i+1), 3), 0, data); err != nil {
 			t.Fatal(err)

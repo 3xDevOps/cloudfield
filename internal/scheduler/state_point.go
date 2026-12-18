@@ -32,7 +32,7 @@ func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, c
 	if err != nil {
 		return err
 	}
-	if elsewhere(r) {
+	if r.Spare || elsewhere(r) {
 		return nil
 	}
 	vm, ok := s.cfg.Runtime.(stoppedState)
@@ -58,6 +58,9 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 		r, err := s.cfg.Store.GetRun(ctx, run)
 		if err != nil {
 			return err
+		}
+		if r.Spare {
+			return nil
 		}
 		if elsewhere(r) {
 			return errors.New("scheduler: cannot capture local state for a session on another machine")
@@ -90,7 +93,7 @@ func (s *Scheduler) stateCapture(ctx context.Context, r *domain.Run) func(*os.Fi
 // Restore only into a missing session directory. The current disk can have
 // newer writes than the most recent recovery point.
 func (s *Scheduler) restoreMissingState(ctx context.Context, run *domain.Run) error {
-	if s.cfg.StateObjects == nil || elsewhere(run) {
+	if s.cfg.StateObjects == nil || run.Spare || elsewhere(run) {
 		return nil
 	}
 	root := s.vmDatabasesRoot()
@@ -162,7 +165,7 @@ func (s *Scheduler) queueLivePoints(now time.Time) {
 }
 
 func (e *supervised) canCloneState() bool {
-	return !e.confined.Confined && e.status.Live() && e.containerID != "" && !e.paused && !e.sleeping &&
+	return e.spare == nil && !e.confined.Confined && e.status.Live() && e.containerID != "" && !e.paused && !e.sleeping &&
 		e.waking == nil && e.asleepSince.IsZero() && !e.killRequested
 }
 
@@ -229,7 +232,7 @@ func (s *Scheduler) takeLivePoint(ctx context.Context, entry *supervised) (time.
 func (s *Scheduler) cloneState(ctx context.Context, run domain.RunID, cid runtime.ID) (*os.File, []string, artifact.Capture, error) {
 	c := artifact.Capture{Run: run, At: time.Now().UTC()}
 	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil || elsewhere(r) {
+	if err != nil || r.Spare || elsewhere(r) {
 		return nil, nil, c, err
 	}
 	c.Generation = r.VMGeneration
