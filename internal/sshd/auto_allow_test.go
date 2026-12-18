@@ -1060,6 +1060,9 @@ func TestEveryAccessChangeEndsLostAlwaysAllowChoicesAfterTheCallerDisconnects(t 
 	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.db.GrantWorkspace(ctx, e.lib.ID, cy.ID, ada); err != nil {
+		t.Fatal(err)
+	}
 	st, rooms := e.srv.cfg.Store, e.srv.cfg.Services.Rooms
 	for _, c := range []struct {
 		lost      string
@@ -1086,9 +1089,23 @@ func TestEveryAccessChangeEndsLostAlwaysAllowChoicesAfterTheCallerDisconnects(t 
 		{"the owner protects the session, which publishes after the commit", e.ws.ID, false, bob, protocol.MethodRunProtect, nil, true},
 	} {
 		t.Run(c.lost, func(t *testing.T) {
+			if _, err := e.db.SetMemberRole(ctx, bob, domain.RoleCollaborator, ada); err != nil {
+				t.Fatal(err)
+			}
+			for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+				if err := e.db.GrantWorkspace(ctx, ws, bob, ada); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.db.SetWorkspaceSteerOthers(ctx, e.ws.ID, ""); err != nil {
+				t.Fatal(err)
+			}
 			run := e.session(t, c.ws, "")
 			if err := e.db.SetRunProtected(ctx, run, c.protected); err != nil {
 				t.Fatal(err)
+			}
+			if err := scheduler.ChooserMaySteer(ctx, e.db, c.chooser, run); err != nil {
+				t.Fatalf("before the change, %s may not steer the session: %v", c.chooser, err)
 			}
 			e.choose(t, run, c.chooser)
 			params := c.params
