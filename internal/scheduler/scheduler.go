@@ -411,6 +411,15 @@ type Scheduler struct {
 	// sparesKept counts the spares members holds, for the memory brake,
 	// which reads it before it may take a lock.
 	sparesKept atomic.Int32
+	// maxSpares is the setting max_spares or its default, as last applied.
+	maxSpares atomic.Int32
+	// applyMu makes one ApplyAwakeSettings read the settings and put them
+	// into force before the next reads them.
+	applyMu sync.Mutex
+	// operatorApplied is the digest of the operator's policy whose
+	// settings ApplyOperator last put into force, under operatorMu.
+	operatorMu      sync.Mutex
+	operatorApplied string
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
@@ -441,6 +450,7 @@ type Scheduler struct {
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
 	vmCPU          vmCPURings
+	awake          awakeGate
 	vmFreezes      vmFreezes
 
 	mu   sync.Mutex
@@ -1030,9 +1040,13 @@ type supervised struct {
 	asleepHeld    bool
 	asleepHalted  bool
 	asleepCard    bool
-	saveFailedAt  time.Time
-	saveRefusedAt time.Time
-	memorySaving  int
+	// asleepUnstopped is set while a sleeping container's stop failed and
+	// it is not yet seen exited: its processes may run on, so it still
+	// holds its awake session.
+	asleepUnstopped bool
+	saveFailedAt    time.Time
+	saveRefusedAt   time.Time
+	memorySaving    int
 	// frozenNotedAt is when the timeline last said the memory brake froze
 	// the session's VM. frozenSave is set while the memory guard saves the
 	// VM frozen, and admitting while a wake holding the lifecycle lock
@@ -1084,7 +1098,10 @@ type supervised struct {
 	// person asks, nothing builds again. releasedAt is when the sandbox was
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
-	gone       bool
+	gone bool
+	// yielding marks the next sleep as one a start that waits asked for:
+	// it does not wait out the sleep delay.
+	yielding   bool
 	ending     int
 	starting   *startIntent
 	startStop  context.CancelCauseFunc
@@ -1093,7 +1110,12 @@ type supervised struct {
 	// heldReason is the carry reason of startErr when it holds the start
 	// for the run's owner.
 	heldReason reason.Reason
-	releasedAt time.Time
+	// returnWaits is set while the last build was refused for room: the
+	// scheduler builds again in the session's turn, with no person asking.
+	returnWaits *returnWait
+	// returnRefused is when the build that waits was last refused.
+	returnRefused time.Time
+	releasedAt    time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool
@@ -1277,6 +1299,7 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg:                  cfg,
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
+		awake:                awakeGate{admitted: map[*domain.AwakeSession]struct{}{}, waiting: map[domain.RunID]awakeWait{}},
 		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
 		captureBootGate:      newBootGate(),
 		operatorHolds:        map[domain.RunID]store.RunHold{},
@@ -1296,6 +1319,7 @@ func New(cfg Config) (*Scheduler, error) {
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
 	}
+	s.maxSpares.Store(domain.DefaultMaxSpares)
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {
 		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)
@@ -1371,6 +1395,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Before the spares are recovered, which the settings limit.
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		slog.Warn("scheduler: apply the awake settings", "error", err)
+	}
 	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
@@ -1380,6 +1408,8 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// The new sandboxes that wait take their places before the first start.
+	s.noteAwake("recovered")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
 	s.goMove(func() { s.sweepHolds(s.superCtx) })
@@ -1442,6 +1472,8 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.checkStalls(ctx)
 			s.queueLivePoints(time.Now())
 			s.sleepIdle(ctx)
+			s.settleUnstopped(ctx)
+			s.noteAwake("observed")
 			s.renewRepositoryTokens(ctx)
 			s.sweepSpares()
 			s.refreshActivities(ctx)

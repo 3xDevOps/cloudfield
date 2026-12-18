@@ -1630,7 +1630,9 @@ A launch the server has no memory or disk for is refused with the reason,
 such as `scheduler: insufficient host memory headroom: ...`. A client that
 sends `wait` with `run.launch` has it kept instead: the launch waits and the
 server starts it when there is room. A wake of a sleeping session never
-waits: it stays asleep with the refusal shown. Nor does a launch the
+waits: it stays asleep with the refusal shown, unless the server bounds
+its [awake sessions](environments.md#awake-sessions), where a wake from
+disk keeps its place. Nor does a launch the
 built-in assistant makes: what asked for it, a connector or a device behind
 the assistant's turn, could not be checked again when it started.
 
@@ -1662,7 +1664,10 @@ the assistant's turn, could not be checked again when it started.
   try that fails on something that may pass, such as a database read or a
   repository that cannot be reached, leaves it waiting; the fifth such try
   in a row ends it `refused` with that error.
-- **Order.** Oldest first. Every launch needs the same room, so the oldest
+- **Order.** Oldest first, unless the server bounds its
+  [awake sessions](environments.md#awake-sessions): then a free awake
+  session goes to the member with the fewest awake, in one order with
+  subsessions and wakes. Every launch needs the same room, so the oldest
   never holds up one that would fit. A launch that asks to wait while others
   wait goes behind them without a try of its own, and is tried within 5
   seconds, unless it claims its member's
@@ -1673,7 +1678,8 @@ the assistant's turn, could not be checked again when it started.
   wake, is counted against every waiting one (`passed`).
 - **How it ends.** It becomes its session, in one database transaction with
   the session's row; or its member cancels it; or it finds no room for 24
-  hours and ends `expired` with the last refusal; or a check refuses it; or
+  hours (`start_wait_seconds` in
+  [Awake sessions](environments.md#awake-sessions) changes that) and ends `expired` with the last refusal; or a check refuses it; or
   a super admin cancels it. An ending its member did not choose is pushed
   to their devices and stays in `launch.waiting.list` for a day. A launch
   that ended keeps its agent and the first 200 bytes of its task, not its
@@ -1685,7 +1691,8 @@ the assistant's turn, could not be checked again when it started.
   without a key, and one still waiting starts as any other. A started
   launch merged in by an earlier server, which left the key's record of
   its request behind, answers every request under the key with `-32003`.
-- **Limits.** One member may have 8 launches waiting, and 200 that waited
+- **Limits.** One member may have 8 launches waiting
+  (`max_waiting_starts` changes that), and 200 that waited
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
   stores a waiting request in at most 3 MiB, which covers any such body,
