@@ -41,10 +41,10 @@ func TestStateRecovery(t *testing.T) {
 	target := filepath.Join(root, "restore")
 	stale := p
 	stale.Wake++
-	if err := store.RestoreState(ctx, stale, target); err == nil {
+	if err = store.RestoreState(ctx, stale, target); err == nil {
 		t.Fatal("accepted stale point")
 	}
-	if err := store.RestoreState(ctx, p, target); err != nil {
+	if err = store.RestoreState(ctx, p, target); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(target, "disk.img"))
@@ -87,13 +87,13 @@ func TestFolderVerifiesBeforePublication(t *testing.T) {
 	}
 	data := []byte("a synthetic state disk block")
 	id := Digest(sha256.Sum256(data))
-	if err := a.Put(ctx, id, []byte("different")); err == nil {
+	if err = a.Put(ctx, id, []byte("different")); err == nil {
 		t.Fatal("accepted mismatched data")
 	}
-	if _, err := os.Stat(a.path(id)); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(a.path(id)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed put visible: %v", err)
 	}
-	if err := a.Put(ctx, id, data); err != nil {
+	if err = a.Put(ctx, id, data); err != nil {
 		t.Fatal(err)
 	}
 	if found, err := b.Has(ctx, []Digest{id}); err != nil || found[0] {
@@ -119,7 +119,7 @@ func TestLocalKeyFollowsTheController(t *testing.T) {
 	}
 	data := []byte("example")
 	id := sha256.Sum256(data)
-	if err := first.Put(t.Context(), id, data); err != nil {
+	if err = first.Put(t.Context(), id, data); err != nil {
 		t.Fatal(err)
 	}
 	next, err := OpenLocal(dir)

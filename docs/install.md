@@ -2242,6 +2242,9 @@ hold encrypted recovery points for local sessions’ agent databases.
 Restore both alongside the matching server database. On a new sandbox
 with no state directory, the server tries the newest point first, then
 the preceding one. If neither can be verified, the session stays stopped.
+If the server reports a missing `disk.img` in an existing directory,
+stop the server and move that directory aside intact. Restart and retry
+the session to restore from a recovery point.
 Keep the backup private. Anyone with the key and files can read the disks.
 
 Outside the data directory, also back up `/etc/aether/server.conf`, the

@@ -62,14 +62,31 @@ func (s *Scheduler) restoreMissingState(ctx context.Context, run *domain.Run) er
 	}
 	root := s.vmDatabasesRoot()
 	dir := filepath.Join(root, string(run.ID))
-	if _, err := os.Lstat(dir); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+	info, statErr := os.Lstat(dir)
+	if statErr == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("scheduler: expected a state directory at %s", dir)
+		}
+		disk, diskErr := os.Lstat(filepath.Join(dir, "disk.img"))
+		if diskErr == nil {
+			if !disk.Mode().IsRegular() || disk.Size() == 0 {
+				return fmt.Errorf("scheduler: invalid state disk in %s", dir)
+			}
+			_, listErr := readStateDirs(dir)
+			return listErr
+		}
+		if !errors.Is(diskErr, os.ErrNotExist) {
+			return diskErr
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
 	}
 	points, err := s.cfg.StatePoints.StatePoints(ctx, run.ID)
 	if err != nil || len(points) == 0 {
 		return err
+	}
+	if statErr == nil {
+		return fmt.Errorf("scheduler: missing disk.img in %s, preserve this directory and move it aside before restoring a recovery point", dir)
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err

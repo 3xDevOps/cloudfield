@@ -697,15 +697,15 @@ func (e *engine) unhalt(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.reserveWake(rec); err != nil {
+	if err = e.reserveWake(rec); err != nil {
 		return err
 	}
 	if e.frozen(key) {
-		if err := e.thaw(key); err != nil {
+		if err = e.thaw(key); err != nil {
 			return err
 		}
 	}
-	if err := newCHAPI(e.path(key, apiSocket)).resume(ctx); err != nil {
+	if err = newCHAPI(e.path(key, apiSocket)).resume(ctx); err != nil {
 		return fmt.Errorf("vm runtime: unhalt VM %s: %w", key, err)
 	}
 	h, err := e.helper(key)
@@ -775,7 +775,7 @@ func (e *engine) thawSession(ctx context.Context, rec *record) error {
 	if err != nil {
 		return err
 	}
-	if err := e.reserveWake(rec); err != nil {
+	if err = e.reserveWake(rec); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, helperCallTimeout)

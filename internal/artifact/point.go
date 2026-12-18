@@ -65,8 +65,8 @@ func (s *Folder) SaveState(ctx context.Context, c Capture, dirs []string, disk i
 		block := buf[:n]
 		id := Digest(sha256.Sum256(block))
 		if !saved[id] {
-			if err := s.Put(ctx, id, block); err != nil {
-				return Point{}, err
+			if putErr := s.Put(ctx, id, block); putErr != nil {
+				return Point{}, putErr
 			}
 			saved[id] = true
 		}
@@ -101,7 +101,7 @@ func (s *Folder) RestoreState(ctx context.Context, p Point, dir string) error {
 		return err
 	}
 	var m stateManifest
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err = json.Unmarshal(raw, &m); err != nil {
 		return fmt.Errorf("artifact: decode state manifest: %w", err)
 	}
 	if m.Kind != "state" || m.Capture != p.Capture || m.Disk != p.Disk ||
@@ -109,7 +109,7 @@ func (s *Folder) RestoreState(ctx context.Context, p Point, dir string) error {
 		int64(len(m.Blocks)) != (m.Size-1)/BlockSize+1 {
 		return errors.New("artifact: state manifest does not match recovery point")
 	}
-	if _, err := os.Lstat(dir); err == nil {
+	if _, err = os.Lstat(dir); err == nil {
 		return os.ErrExist
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

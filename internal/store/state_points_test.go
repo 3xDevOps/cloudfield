@@ -28,14 +28,14 @@ func TestStatePointRetention(t *testing.T) {
 		c := artifact.Capture{Run: run.ID, At: time.Unix(at, 0), Generation: generation}
 		return db.CaptureState(ctx, objects, c, []string{"state"}, strings.NewReader(data))
 	}
-	if p, err := capture(1, 0, "one"); err == nil || p != (artifact.Point{}) {
+	if p, captureErr := capture(1, 0, "one"); captureErr == nil || p != (artifact.Point{}) {
 		t.Fatal("receipt before a durable commit")
 	}
-	if _, err := db.db.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
+	if _, err = db.db.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
 		t.Fatal(err)
 	}
 	for i, data := range []string{"one", "two", "three", "three"} {
-		if _, err := capture(min(int64(i+1), 3), 0, data); err != nil {
+		if _, err = capture(min(int64(i+1), 3), 0, data); err != nil {
 			t.Fatal(err)
 		}
 	}

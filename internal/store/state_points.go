@@ -32,7 +32,7 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 	if err != nil {
 		return artifact.Point{}, err
 	}
-	err = d.inTx(ctx, func(tx *sql.Tx) error {
+	commitErr := d.inTx(ctx, func(tx *sql.Tx) error {
 		var synchronous int
 		if err := tx.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
 			return err
@@ -61,8 +61,8 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 		)`, point.Run, point.Run)
 		return err
 	})
-	if err != nil {
-		return artifact.Point{}, fmt.Errorf("store: record state point: %w", err)
+	if commitErr != nil {
+		return artifact.Point{}, fmt.Errorf("store: record state point: %w", commitErr)
 	}
 	return point, nil
 }

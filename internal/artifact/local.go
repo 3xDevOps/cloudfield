@@ -21,7 +21,7 @@ func OpenLocal(dataDir string) (*Folder, error) {
 		} else if !errors.Is(statErr, fs.ErrNotExist) {
 			return nil, statErr
 		}
-		if err := createKey(dataDir, path); err != nil {
+		if err = createKey(dataDir, path); err != nil {
 			return nil, fmt.Errorf("artifact: create controller key: %w", err)
 		}
 		raw, err = os.ReadFile(path)
