@@ -401,14 +401,7 @@ func WithLink(ctx context.Context, l *workercheck.Link) context.Context {
 // team's epoch rises or the session path is closed. Only a deny list the
 // checks were handed and could not take holds it meanwhile.
 func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
-	l, _ := ctx.Value(linkKey{}).(*workercheck.Link)
-	if l == nil {
-		return "", errors.New("fleet sessions: the call came on no link of a team's controller")
-	}
-	s.mu.Lock()
-	err := s.open(time.Now())
-	s.mu.Unlock()
-	s.shutCut(false)
+	l, err := s.link(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -416,6 +409,23 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 		return "", workercheck.ErrLinkClosed
 	}
 	return l.Team, nil
+}
+
+// link is the link ctx's call came on, while the session path takes
+// calls. The checks say whether it is open.
+func (s *Sessions) link(ctx context.Context) (*workercheck.Link, error) {
+	l, _ := ctx.Value(linkKey{}).(*workercheck.Link)
+	if l == nil {
+		return nil, errors.New("fleet sessions: the call came on no link of a team's controller")
+	}
+	s.mu.Lock()
+	err := s.open(time.Now())
+	s.mu.Unlock()
+	s.shutCut(false)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
 }
 
 // MayStart is nil once this machine holds team to limits: the last time
