@@ -214,7 +214,7 @@ func (s *Scheduler) checkNewLoginName(ctx context.Context, member domain.MemberI
 // the agent's Anthropic Console sign-in. replaced, when set, is called with
 // the login once that happened.
 func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
-	if replaces == domain.DefaultLogin {
+	if replaces == domain.DefaultLogin && s.cfg.ScopedSessions {
 		return s.beginDefaultSignIn(ctx, member, agent, console, replaced)
 	}
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {

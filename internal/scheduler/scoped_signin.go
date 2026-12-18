@@ -74,13 +74,11 @@ func (s *Scheduler) defaultSignInProfile(ctx context.Context, member domain.Memb
 	return profile, nil
 }
 
-// beginDefaultSignIn reserves a sign-in of member's default login of
-// agent, as BeginLoginSignIn does one of a new login. replaced, when set,
-// is called once the member's home holds the new login.
+// beginDefaultSignIn reserves, on a server with scoped sessions, a
+// sign-in of member's default login of agent, as BeginLoginSignIn does
+// one of a new login. replaced, when set, is called once the member's
+// home holds the new login.
 func (s *Scheduler) beginDefaultSignIn(ctx context.Context, member domain.MemberID, agent string, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
-	if !s.cfg.ScopedSessions {
-		return "", &loginError{store.ErrConflict, fmt.Sprintf("the default login is the one in your home; sign it in again with cloudfield agent login %s", agent)}
-	}
 	if console {
 		return "", &loginError{store.ErrConflict, fmt.Sprintf("this server runs scoped sessions, which keep no Anthropic Console sign-in as a default login; add it as a login of its own: cloudfield agent login %s --as <name> --console", agent)}
 	}

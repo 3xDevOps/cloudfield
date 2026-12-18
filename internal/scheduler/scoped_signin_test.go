@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // newScopedSignInEnv is newSignInEnv on a server with scoped sessions,
@@ -99,8 +100,8 @@ func TestAScopedDefaultSignInReplacesTheLoginFromItsOwnSandbox(t *testing.T) {
 		t.Fatalf("the sign-in's home after it ended: %v; want it gone", err)
 	}
 	logins, err := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude")
-	if err != nil || len(logins) != 1 || logins[0].ID != domain.DefaultLogin {
-		t.Fatalf("logins = %+v, %v; want only the default", logins, err)
+	if err != nil || len(logins) != 0 {
+		t.Fatalf("added logins = %+v, %v; want none", logins, err)
 	}
 }
 
@@ -188,8 +189,8 @@ func TestWithoutScopedSessionsTheDefaultLoginSignsInInTheTerminal(t *testing.T) 
 		t.Fatalf("the default login signs in in a sandbox: %v, refused with %q; want neither", sandbox, refusal)
 	}
 	_, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, false, nil)
-	if err == nil || !strings.Contains(err.Error(), "sign it in again with cloudfield agent login claude") {
-		t.Fatalf("a sandbox sign-in of the default login = %v; want it refused", err)
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a sandbox sign-in of the default login = %v; want not found", err)
 	}
 }
 
