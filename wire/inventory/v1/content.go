@@ -196,7 +196,7 @@ func (s Snapshot) validate(h Header) error {
 	}
 	held := make(map[key]Holding, len(s.Holdings))
 	for i, hold := range s.Holdings {
-		if err := hold.Identity.validate(); err != nil {
+		if err := hold.validate(); err != nil {
 			return err
 		}
 		switch {
