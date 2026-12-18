@@ -1082,7 +1082,7 @@ For each change increase `seq` and replace the whole file. The server
 checks it every 10 seconds. An unknown or duplicate key, a different team
 ID or an invalid value rejects the replacement. A missing or rejected file
 leaves the last accepted copy in force across restarts. Check
-`sudo journalctl -u cloudfield-server` for the reason.
+`sudo journalctl -u aether-server` for the reason.
 
 ```sh
 sudo install -o root -m 600 operator.json /etc/aether/operator.next
