@@ -1237,6 +1237,11 @@ func New(cfg Config) (*Scheduler, error) {
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
 	}
+	if cfg.WorkProof == nil && cfg.StateObjects != nil {
+		if verifier, ok := cfg.Git.(releaseVerifier); ok {
+			s.cfg.WorkProof = releaseWork{git: verifier, db: cfg.Store, budget: cfg.uncarriedCheck}
+		}
+	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {
 		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)

@@ -120,6 +120,7 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 	}
 	if releasing {
 		next := *recorded
+		next.Timed = nil
 		next.Kind, next.Outcome, next.Reason, next.Actor, next.Cause = endKindEnding, intent.Outcome, intent.Reason, intent.Actor, intent.Cause
 		next.Note, next.Accept, next.Prefix, next.StartAfter = intent.Note, intent.Accept, intent.Prefix, false
 		intent = next
@@ -201,6 +202,12 @@ func (s *Scheduler) endWaitsLocked(entry *supervised) error {
 // updateEnd changes entry's recorded end and publishes the sandbox state.
 func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 	s.mu.Lock()
+	s.updateEndLocked(entry, change)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+}
+
+func (s *Scheduler) updateEndLocked(entry *supervised, change func(*endIntent)) {
 	if s.runs[entry.runID] == entry && entry.end != nil {
 		next := *entry.end
 		change(&next)
@@ -209,8 +216,6 @@ func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 			slog.Warn("scheduler: record how far the end got", "run", entry.runID, "error", err)
 		}
 	}
-	s.mu.Unlock()
-	s.publishSleep(entry)
 }
 
 // endJob ends entry's session under its lifecycle lock, held for the whole
@@ -311,7 +316,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
 			return
 		}
-		s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+		if intent.Timed == nil {
+			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+		}
 	}
 	if intent.Timed != nil {
 		var proven bool
@@ -473,6 +480,9 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		res := s.finalCommitPublish(ctx, run, msg)
 		if errors.Is(res.commitErr, guest.ErrVMNotRunning) && canBoot && boot() {
 			res = s.finalCommitPublish(ctx, run, msg)
+		}
+		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
+			return freeVM, false, false
 		}
 		intent.Published = res.published
 		s.mu.Lock()

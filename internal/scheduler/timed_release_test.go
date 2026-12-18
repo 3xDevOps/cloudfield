@@ -115,11 +115,15 @@ type proofs struct {
 	err       error
 	returnErr error
 	proved    []runtime.ID
+	during    func()
 }
 
 func (p *proofs) Prove(_ context.Context, _ domain.RunID, sandbox runtime.ID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.during != nil {
+		p.during()
+	}
 	p.proved = append(p.proved, sandbox)
 	return p.err
 }
@@ -373,6 +377,28 @@ func TestAUseDuringATimedReleaseTakesItBack(t *testing.T) {
 	if ok || !startAfter || !taken || p.asked() != 0 || e.timedHold(run) != "F3: a person used the session" {
 		t.Fatalf("goes on %v, start after %v, taken back %v, proof asked %d times, held by %q; want the release taken back for the person's use with no proof asked",
 			ok, startAfter, taken, p.asked(), e.timedHold(run))
+	}
+}
+
+func TestAStartDuringATimedReleaseProofKeepsTheSandbox(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := timedEnv(t, p)
+	run := e.finishedAsleep(t, 2*time.Hour)
+	entry := e.entryOf(run)
+	e.sched.mu.Lock()
+	entry.end, entry.finalizing = &endIntent{Kind: endKindReleasing, Step: protocol.SandboxStepSave}, true
+	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: entry.asleepSince}
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	p.during = func() {
+		if err := e.sched.startDuringEnd(run, false); !errors.Is(err, errReleasing) {
+			t.Fatalf("start during proof: %v", err)
+		}
+	}
+	ok, startAfter := e.sched.proveTimed(t.Context(), entry, seen, cid, true)
+	if ok || !startAfter || e.timedHold(run) != "F3: a person used the session" {
+		t.Fatalf("release %v, start after %v, hold %q", ok, startAfter, e.timedHold(run))
 	}
 }
 

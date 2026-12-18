@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -436,36 +437,45 @@ func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration) {
 // whether the release goes on. One that does not is taken back, the sandbox
 // stays as it slept, and startAfter says a person waits for it.
 func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIntent, cid runtime.ID, saved bool) (ok, startAfter bool) {
+	// Proving every checkout may take minutes. Commit to removal under
+	// the same lock that records a return, after rechecking the sandbox.
+	check := func() string {
+		switch {
+		case entry.end.StartAfter:
+			return "F3: a person used the session"
+		case entry.containerID != cid || sandboxInstance(entry) != t.Sandbox || !entry.asleepSince.Equal(t.Asleep):
+			return "F3: the sandbox ran since the check"
+		case !saved:
+			return "F5: the session's work could not be committed and published"
+		case s.cfg.WorkProof == nil:
+			return "F5: this server cannot prove that the work is saved"
+		}
+		return ""
+	}
 	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.end == nil {
+	if s.runs[entry.runID] != entry || !entry.releasingLocked() {
 		s.mu.Unlock()
 		return false, false
 	}
-	var hold string
-	proof := s.cfg.WorkProof
-	switch {
-	case entry.end.StartAfter:
-		hold = "F3: a person used the session"
-	case entry.containerID != cid || sandboxInstance(entry) != t.Sandbox || !entry.asleepSince.Equal(t.Asleep):
-		hold = "F3: the sandbox ran since the check"
-	case !saved:
-		hold = "F5: the session's work could not be committed and published"
-	case proof == nil:
-		hold = "F5: this server cannot prove that the work is saved"
-	}
-	s.mu.Unlock()
+	hold := check()
 	if hold == "" {
-		if err := proof.Prove(ctx, entry.runID, cid); err != nil {
+		proof := s.cfg.WorkProof
+		s.mu.Unlock()
+		err := proof.Prove(ctx, entry.runID, cid)
+		s.mu.Lock()
+		if s.runs[entry.runID] != entry || !entry.releasingLocked() {
+			s.mu.Unlock()
+			return false, false
+		}
+		if hold = check(); hold == "" {
+			if err == nil {
+				s.updateEndLocked(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+				s.mu.Unlock()
+				s.publishSleep(entry)
+				return true, false
+			}
 			hold = "F5: " + err.Error()
 		}
-	}
-	if hold == "" {
-		return true, false
-	}
-	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.end == nil {
-		s.mu.Unlock()
-		return false, false
 	}
 	startAfter = entry.end.StartAfter
 	entry.end, entry.finalizing = nil, false
