@@ -106,6 +106,7 @@ type record struct {
 	UnitID    int            `json:"unit_id,omitempty"`
 	NoSwap    bool           `json:"no_swap,omitempty"`
 	Lifetime  time.Duration  `json:"lifetime,omitempty"`
+	EndsAt    time.Time      `json:"ends_at,omitzero"`
 	OwnedDirs []string       `json:"owned_dirs,omitempty"`
 	Serves    []guest.Socket `json:"serves,omitempty"`
 	// Browser is the development browser's disk, attached read-only; empty

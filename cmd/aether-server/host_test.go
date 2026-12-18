@@ -20,6 +20,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/hostbare/testprimary"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/server"
@@ -125,9 +126,37 @@ func TestHostJoinRefusals(t *testing.T) {
 		{"no code", t.TempDir(), "server.example:2222", "", true, "join code"},
 	} {
 		var out bytes.Buffer
-		err := hostJoin(ctx, &out, strings.NewReader(c.stdin), c.dir, c.addr, c.yes, true)
+		err := hostJoin(ctx, &out, strings.NewReader(c.stdin), c.dir, c.addr, c.yes, true, false)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v; want %q", c.name, err, c.want)
+		}
+	}
+}
+
+// A join says whether the machine runs bare VMs for the server from then
+// on, and never does unless it was asked to.
+func TestHostJoinBareVMs(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		bare bool
+		want string
+	}{
+		{"asked", true, "this machine also runs bare VMs for the server, for team tlocal"},
+		{"not asked", false, ""},
+	} {
+		p := testprimary.Start(t, "127.0.0.1:0")
+		dir := t.TempDir()
+		var out bytes.Buffer
+		if err := hostJoin(t.Context(), &out, strings.NewReader(p.Code), dir, p.Addr(), true, true, c.bare); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if says := strings.Contains(out.String(), "bare VMs"); says != c.bare || !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: the join printed %q", c.name, out.String())
+		}
+		link, err := hostlink.ReadLink(dir)
+		if err != nil || link.BareVMs != c.bare || !link.Pinned() {
+			t.Errorf("%s: link = %+v, %v", c.name, link, err)
 		}
 	}
 }

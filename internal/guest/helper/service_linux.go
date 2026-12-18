@@ -306,6 +306,8 @@ func rpcError(err error) error {
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, errExists):
 		return status.Error(codes.AlreadyExists, err.Error())
+	case errors.Is(err, errFull):
+		return status.Error(codes.ResourceExhausted, err.Error())
 	case errors.Is(err, errOffset):
 		return status.Error(codes.OutOfRange, err.Error())
 	case errors.Is(err, errInvalid):

@@ -249,6 +249,7 @@ func serve() error {
 		procsDir = cgroup.procs
 	}
 	procs := newProcesses(procsDir)
+	procs.bare = cfg.Bare
 	procs.mainExited = func() {
 		endSession(cgroup)
 		dropCaches()

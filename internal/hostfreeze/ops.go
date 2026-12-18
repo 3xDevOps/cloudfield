@@ -3,6 +3,7 @@ package hostfreeze
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -57,6 +58,31 @@ func (f *Freezer) Operation(kind string, bound time.Duration) (end func(), err e
 		_ = os.Remove(path)
 		_ = file.Close()
 		_ = lock.Close()
+	}, nil
+}
+
+// OperationOn is Operation for a call of the primary that came on link and
+// boots a VM. It is refused unless the primary thawed the group on that
+// link and the link is still up: until then no VM runs, and the first one
+// would make the group anew, not frozen. The thaw is read with the
+// operations' lock held, so a freeze that starts later waits for end. The
+// context it returns ends at bound, as the freeze's wait does.
+func (f *Freezer) OperationOn(ctx context.Context, link uint64, kind string, bound time.Duration) (context.Context, func(), error) {
+	end, err := f.Operation(kind, bound)
+	if err != nil {
+		return nil, nil, err
+	}
+	f.mu.Lock()
+	thawed := f.thawed && f.linked && f.link == link
+	f.mu.Unlock()
+	if !thawed {
+		end()
+		return nil, nil, errors.New("this machine's VMs are frozen: its primary has not thawed them on this link")
+	}
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	return ctx, func() {
+		cancel()
+		end()
 	}, nil
 }
 

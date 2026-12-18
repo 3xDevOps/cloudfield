@@ -1847,7 +1847,9 @@ other. It does not keep a hostile process of one out of another's, so only
 helpers of the VM's own session run this way.
 
 The switch is `vm.Config.Helpers`, which is off unless a caller sets it. A
-VM booted with it gets `aether.helpers=1` and reports the capability
+session's VM booted with it gets `aether.helpers=1`; a VM of another
+kind, such as a bare VM, has no session for a helper to run beside and
+never gets it. A VM that got it reports the capability
 `helpers` in `Info` (`guest.Info.Helpers`). Any other guest refuses every
 call below with `FAILED_PRECONDITION` and its git service refuses `Cut`
 and `Park`; `vm.Runtime.HelperClient` returns `vm.ErrNoHelpers` for it, and
