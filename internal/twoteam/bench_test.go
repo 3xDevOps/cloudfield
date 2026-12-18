@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
@@ -19,13 +21,15 @@ import (
 )
 
 const (
-	cell   = "cell-1"
-	worker = "w1"
-	gib    = int64(1) << 30
+	operatorName = "example"
+	cell         = "cell-a"
+	worker       = "w1"
+	gib          = int64(1) << 30
 )
 
 var (
-	start  = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	start = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	// limits is the largest shape a team's limits in newBench allow.
 	limits = workercheck.Shape{CPUMillis: 8000, MemoryBytes: 16 * gib}
 )
 
@@ -33,6 +37,8 @@ var (
 type memStore struct {
 	mu    sync.Mutex
 	state workercheck.State
+	// fail makes every Save an error.
+	fail bool
 }
 
 func (m *memStore) Load() (workercheck.State, error) {
@@ -44,6 +50,9 @@ func (m *memStore) Load() (workercheck.State, error) {
 func (m *memStore) Save(s workercheck.State) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail {
+		return errors.New("the disk is full")
+	}
 	m.state = s
 	return nil
 }
@@ -105,7 +114,57 @@ func (m *machine) isFrozen(key teamkey.Key) bool {
 	return m.frozen[key]
 }
 
-// controller is one team's fake controller.
+// enforcer records what the worker puts in force on the machine, in
+// order. fail, when set, is what every call returns.
+type enforcer struct {
+	mu       sync.Mutex
+	acts     []string
+	limits   map[teamkey.Key]operator.Limits
+	settings workercheck.Settings
+	fail     error
+}
+
+func (e *enforcer) act(what string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.fail != nil {
+		return e.fail
+	}
+	e.acts = append(e.acts, what)
+	return nil
+}
+
+func (e *enforcer) TeamLimits(_ context.Context, team teamkey.Key, l operator.Limits) error {
+	err := e.act("limits " + team.String())
+	if err == nil {
+		e.limits[team] = l
+	}
+	return err
+}
+
+func (e *enforcer) CellSettings(_ context.Context, s workercheck.Settings) error {
+	err := e.act("settings")
+	if err == nil {
+		e.settings = s
+	}
+	return err
+}
+
+func (e *enforcer) TeamRemoved(_ context.Context, team teamkey.Key) error {
+	return e.act("removed " + team.String())
+}
+
+// done is every act so far, and forgets them.
+func (e *enforcer) done() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	acts := e.acts
+	e.acts = nil
+	return acts
+}
+
+// controller is one team's fake controller. name is its public key as a
+// team certificate writes it.
 type controller struct {
 	team    teamkey.Key
 	name    string
@@ -114,14 +173,22 @@ type controller struct {
 	epoch   int64
 }
 
+func newController(t *testing.T, team teamkey.Key, epoch int64) controller {
+	key := newKey(t)
+	public := key.Public().(ed25519.PublicKey)
+	return controller{team: team, name: base64.RawURLEncoding.EncodeToString(public), key: key, hostKey: public, epoch: epoch}
+}
+
 // bench is one worker and what signs for it.
 type bench struct {
 	t         *testing.T
 	identity  ed25519.PrivateKey
 	placement ed25519.PrivateKey
+	limits    ed25519.PrivateKey
 	store     *memStore
 	w         *workercheck.Worker
 	m         *machine
+	e         *enforcer
 	fence     *workercheck.Fence
 	a, b      controller
 	grants    int
@@ -138,32 +205,43 @@ func newKey(t *testing.T) ed25519.PrivateKey {
 	return key
 }
 
-// newBench is a worker with serve orders for teams A and B at epoch 7.
+// newBench is a worker that teams A and B are assigned to at epoch 7,
+// each with limits of 8 vCPUs and 16 GiB.
 func newBench(t *testing.T) *bench {
 	t.Helper()
 	b := &bench{
-		t: t, identity: newKey(t), placement: newKey(t), store: &memStore{},
-		a: controller{team: "taaaaaaaaaaaa", name: "ctl-a", key: newKey(t), epoch: 7},
-		b: controller{team: "tbbbbbbbbbbbb", name: "ctl-b", key: newKey(t), epoch: 7},
+		t: t, identity: newKey(t), placement: newKey(t), limits: newKey(t), store: &memStore{},
+		a: newController(t, "taaaaaaaaaaaa", 7), b: newController(t, "tbbbbbbbbbbbb", 7),
 	}
-	b.a.hostKey, b.b.hostKey = b.a.key.Public().(ed25519.PublicKey), b.b.key.Public().(ed25519.PublicKey)
 	b.restart()
 	for _, c := range []controller{b.a, b.b} {
-		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.serve(c.team, c.epoch, 1)); err != nil {
+		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.serve(c.team, c.epoch, 1), start); err != nil {
 			t.Fatalf("serve order for %s: %v", c.team, err)
 		}
+		if err := b.policy(signed.Limits, b.limitsOf(c.team, 1, nil)); err != nil {
+			t.Fatalf("limits for %s: %v", c.team, err)
+		}
 	}
+	b.e.done()
 	return b
+}
+
+func public(keys ...ed25519.PrivateKey) func(time.Time) []ed25519.PublicKey {
+	var out []ed25519.PublicKey
+	for _, key := range keys {
+		out = append(out, key.Public().(ed25519.PublicKey))
+	}
+	return func(time.Time) []ed25519.PublicKey { return out }
 }
 
 // restart is the worker's agent starting again on what it stored.
 func (b *bench) restart() {
 	b.t.Helper()
+	b.e = &enforcer{limits: map[teamkey.Key]operator.Limits{}}
 	w, err := workercheck.New(workercheck.Config{
-		Cell: cell, Worker: worker,
-		Identity:  b.identity.Public().(ed25519.PublicKey),
-		Placement: b.placement.Public().(ed25519.PublicKey),
-		Store:     b.store, StatementCreates: b.statements,
+		Operator: operatorName, Cell: cell, Worker: worker,
+		Identity: public(b.identity), Placement: public(b.placement),
+		Store: b.store, Enforcer: b.e, StatementCreates: b.statements,
 	})
 	if err != nil {
 		b.t.Fatal(err)
@@ -175,17 +253,56 @@ func (b *bench) restart() {
 	}
 }
 
+// order is a serve order for team: action at epoch, numbered seq.
+func (b *bench) order(team teamkey.Key, action string, epoch, seq int64) string {
+	o := workercheck.ServeOrder{
+		Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, TeamID: team.String(), Epoch: epoch,
+		Action: action, Seq: seq, IssuedAt: signed.At(start),
+	}
+	if action == workercheck.ActionAssign {
+		o.Address = "ctl.test:22"
+	}
+	return checktest.Sign(b.identity, signed.ServeOrder, o)
+}
+
 func (b *bench) serve(team teamkey.Key, epoch, seq int64) string {
-	return checktest.Sign(b.identity, signed.ServeOrder, workercheck.ServeOrder{
-		Version: 1, Cell: cell, Worker: worker, Team: team.String(), Address: "ctl.test:22", Epoch: epoch, Seq: seq,
+	return b.order(team, workercheck.ActionAssign, epoch, seq)
+}
+
+// removal is the machine order id that removes team after its withdrawal
+// numbered seq at epoch.
+func (b *bench) removal(id string, team teamkey.Key, epoch, seq int64) string {
+	return checktest.Sign(b.placement, signed.MachineOrder, workercheck.RemoveTeamOrder{
+		Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, OrderID: id, Action: workercheck.ActionRemoveTeam,
+		TeamID: team.String(), Epoch: epoch, WithdrawalSeq: seq, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(10 * time.Minute)),
 	})
+}
+
+// limitsOf is team's limits document numbered seq, issued at start for 24
+// hours: 8 vCPUs and 16 GiB, after change.
+func (b *bench) limitsOf(team teamkey.Key, seq uint64, change func(*operator.LimitsDocument)) string {
+	d := operator.LimitsDocument{
+		Version: 1, MinReader: 1, Operator: operatorName, TeamID: team.String(), Seq: seq,
+		IssuedAt: start, NotAfter: start.Add(24 * time.Hour),
+		Limits: operator.Limits{AwakeSessions: 5, VCPUs: 8, MemoryBytes: 16 * gib, DiskBytes: 100 * gib},
+	}
+	if change != nil {
+		change(&d)
+	}
+	return checktest.Sign(b.limits, signed.Limits, d)
+}
+
+// policy hands the worker a document as its fleet link does, with the
+// limits key in force.
+func (b *bench) policy(kind signed.Kind, envelope string) error {
+	return b.w.ApplyPolicy(context.Background(), operatorName, cell, string(kind), envelope, public(b.limits)(start), start)
 }
 
 // cert is c's team certificate, issued at start for 24 hours, after
 // change.
 func (b *bench) cert(c controller, change func(*workercheck.TeamCertificate)) string {
 	cert := workercheck.TeamCertificate{
-		Version: 1, Cell: cell, Team: c.team.String(), Controller: c.name, HostKey: c.hostKey, Epoch: c.epoch,
+		Version: 1, Operator: operatorName, CellID: cell, TeamID: c.team.String(), Epoch: c.epoch, PublicKey: c.name,
 		IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(24 * time.Hour)),
 	}
 	if change != nil {
@@ -273,7 +390,7 @@ func (b *bench) lease(c controller, seq int64, change func(*workercheck.Placemen
 // create makes session for c on l and fails the test when it is refused.
 func (b *bench) create(l *workercheck.Link, c controller, session string) {
 	b.t.Helper()
-	made, err := b.w.Create(l, b.grant(c, session, nil), req(session), limits, start)
+	made, err := b.w.Create(l, b.grant(c, session, nil), req(session), start)
 	if err != nil || made.Repeat {
 		b.t.Fatalf("control: a valid create of %s for %s: repeat %v, %v", session, c.team, made.Repeat, err)
 	}
@@ -283,7 +400,7 @@ func (b *bench) create(l *workercheck.Link, c controller, session string) {
 // the test when it is refused.
 func (b *bench) leased(l *workercheck.Link, c controller, session, lease string, seq int64) {
 	b.t.Helper()
-	made, err := b.w.CreateUnderLease(l, lease, b.statement(c, session, workercheck.UnderLease, seq, nil), req(session), limits, start)
+	made, err := b.w.CreateUnderLease(l, lease, b.statement(c, session, workercheck.UnderLease, seq, nil), req(session), start)
 	if err != nil || made.Repeat {
 		b.t.Fatalf("control: a valid create of %s under lease %d: repeat %v, %v", session, seq, made.Repeat, err)
 	}

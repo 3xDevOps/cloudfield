@@ -16,8 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-// Shape is a CPU and a memory ceiling. In a team's limits, zero means no
-// limit.
+// Shape is a CPU and a memory ceiling.
 type Shape = placementv1.Shape
 
 // Request is what a controller asks a worker to create.
@@ -42,11 +41,11 @@ type Created struct {
 func over(v, limit int64) bool { return limit != 0 && v > limit }
 
 // Create checks the placement grant a controller sends with the create r
-// on link l, against limits, the limits of the link's team on this
-// machine, and writes it to the journal. The caller starts the VM only
-// after a nil error with Repeat false.
-func (w *Worker) Create(l *Link, grant string, r Request, limits Shape, now time.Time) (Created, error) {
-	g, err := placementv1.Open(grant, w.cfg.Placement)
+// on link l, against the operator's limits for the link's team, and writes
+// it to the journal. The caller starts the VM only after a nil error with
+// Repeat false.
+func (w *Worker) Create(l *Link, grant string, r Request, now time.Time) (Created, error) {
+	g, err := placementv1.Open(grant, w.cfg.Placement(now)...)
 	if err != nil {
 		return Created{}, fmt.Errorf("%w: %w", ErrDocument, err)
 	}
@@ -55,14 +54,14 @@ func (w *Worker) Create(l *Link, grant string, r Request, limits Shape, now time
 	if err := w.live(l); err != nil {
 		return Created{}, err
 	}
-	return w.admit(l, grant, g, r, limits, 0, now)
+	return w.admit(l, grant, g, r, 0, now)
 }
 
 // statement opens a create statement signed with the host key of l's team
 // certificate and returns it as the grant it stands for.
 func (w *Worker) statement(l *Link, doc, under string, seq int64) (placementv1.Grant, error) {
 	var c CreateStatement
-	if err := open(doc, signed.LeaseCreate, ed25519.PublicKey(l.hostKey), &c, func(c *CreateStatement) int { return c.Version }); err != nil {
+	if err := open(doc, signed.LeaseCreate, []ed25519.PublicKey{l.hostKey}, &c, func(c *CreateStatement) int { return c.Version }); err != nil {
 		return placementv1.Grant{}, err
 	}
 	switch {
@@ -83,7 +82,7 @@ func (w *Worker) statement(l *Link, doc, under string, seq int64) (placementv1.G
 // place of a grant the controller sends a create statement under the serve
 // order this worker holds for its team now. Each statement is used once,
 // as a grant is.
-func (w *Worker) CreateUnderOrder(l *Link, statement string, r Request, limits Shape, now time.Time) (Created, error) {
+func (w *Worker) CreateUnderOrder(l *Link, statement string, r Request, now time.Time) (Created, error) {
 	if !w.cfg.StatementCreates {
 		return Created{}, ErrNoStatements
 	}
@@ -96,7 +95,7 @@ func (w *Worker) CreateUnderOrder(l *Link, statement string, r Request, limits S
 	if err != nil {
 		return Created{}, err
 	}
-	return w.admit(l, statement, g, r, limits, 0, now)
+	return w.admit(l, statement, g, r, 0, now)
 }
 
 // CreateUnderLease is Create for a controller that cannot reach whoever
@@ -104,9 +103,9 @@ func (w *Worker) CreateUnderOrder(l *Link, statement string, r Request, limits S
 // statement under it. The worker counts the team's sandboxes of the
 // lease's class here, this one included, against the lease with the
 // highest seq it has seen.
-func (w *Worker) CreateUnderLease(l *Link, lease, statement string, r Request, limits Shape, now time.Time) (Created, error) {
+func (w *Worker) CreateUnderLease(l *Link, lease, statement string, r Request, now time.Time) (Created, error) {
 	var p PlacementLease
-	if err := open(lease, signed.PlacementLease, w.cfg.Placement, &p, func(p *PlacementLease) int { return p.Version }); err != nil {
+	if err := open(lease, signed.PlacementLease, w.cfg.Placement(now), &p, func(p *PlacementLease) int { return p.Version }); err != nil {
 		return Created{}, err
 	}
 	switch {
@@ -144,14 +143,15 @@ func (w *Worker) CreateUnderLease(l *Link, lease, statement string, r Request, l
 			return Created{}, err
 		}
 	}
-	return w.admit(l, lease+"."+statement, g, r, limits, p.Residents, now)
+	return w.admit(l, lease+"."+statement, g, r, p.Residents, now)
 }
 
 // admit checks the create r against the verified grant g, whose signed
 // bytes are doc, and journals it. residents, when not zero, is the most
 // sandboxes of r's class the team may then have here. The journal is per
-// team, so no team can use up another's ids.
-func (w *Worker) admit(l *Link, doc string, g placementv1.Grant, r Request, limits Shape, residents int64, now time.Time) (Created, error) {
+// team, so no team can use up another's ids. A repeat is answered also
+// once the team is withdrawn or held: it starts nothing.
+func (w *Worker) admit(l *Link, doc string, g placementv1.Grant, r Request, residents int64, now time.Time) (Created, error) {
 	team := l.Team.String()
 	at := slices.IndexFunc(w.state.VMs, func(v VMRecord) bool { return v.Team == team && v.Session == r.Session })
 	next := int64(1)
@@ -172,20 +172,28 @@ func (w *Worker) admit(l *Link, doc string, g placementv1.Grant, r Request, limi
 	if g.Epoch != l.Epoch {
 		return Created{}, fmt.Errorf("%w: grant at epoch %d, link at %d", ErrStaleEpoch, g.Epoch, l.Epoch)
 	}
-	if err := g.Check(placementv1.Create{
+	if err = g.Check(placementv1.Create{
 		Cell: w.cfg.Cell, Worker: w.cfg.Worker, Team: team, Controller: l.Controller, MinEpoch: l.Epoch,
 		Session: r.Session, Kind: r.Kind, Class: r.Class, MinGeneration: next, Shape: r.Shape, EndsAt: r.EndsAt,
 	}, now); err != nil {
 		return Created{}, fmt.Errorf("%w: %w", ErrGrant, err)
-	}
-	if over(g.Shape.CPUMillis, limits.CPUMillis) || over(g.Shape.MemoryBytes, limits.MemoryBytes) {
-		return Created{}, ErrOverLimits
 	}
 	if repeat {
 		if used.Digest != digest {
 			return Created{}, fmt.Errorf("%w: %s", ErrGrantUsed, g.GrantID)
 		}
 		return Created{ID: g.GrantID, Repeat: true}, nil
+	}
+	if held, _ := w.held(team); held.Action != ActionAssign {
+		return Created{}, fmt.Errorf("%w: %s", ErrWithdrawn, team)
+	}
+	limits, err := w.policyFor(team)
+	if err != nil {
+		return Created{}, err
+	}
+	// A limit of zero is none. The team's vCPU limit is in whole CPUs.
+	if over(g.Shape.CPUMillis, int64(limits.VCPUs)*1000) || over(g.Shape.MemoryBytes, limits.MemoryBytes) {
+		return Created{}, ErrOverLimits
 	}
 	if residents > 0 {
 		var here int64

@@ -1,6 +1,7 @@
 package twoteam
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -38,13 +39,15 @@ var g8 = []ruleCase{
 		}
 		write(t, filepath.Join(dirA, "stray"), "nobody has a record of it")
 
-		order := checktest.Sign(b.placement, signed.MachineOrder, workercheck.MachineOrder{
-			Version: 1, ID: "remove-a", Cell: cell, Worker: worker, Order: workercheck.OrderRemoveTeam, Team: b.a.team.String(),
-			IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
-		})
-		_, cut, err := b.w.Order(workercheck.SourceFleet, order, start)
+		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.order(b.a.team, workercheck.ActionWithdraw, 7, 2), start); err != nil {
+			t.Fatal(err)
+		}
+		cut, err := b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, b.removal("remove-a", b.a.team, 7, 2), start)
 		if err != nil || len(cut) != 1 || cut[0] != la {
 			t.Fatalf("the order: cut %v, %v; want team A's link", cut, err)
+		}
+		if acts := b.e.done(); !slices.Equal(acts, []string{"removed " + b.a.team.String()}) {
+			t.Errorf("the machine was asked for %v, want team A's units and slice removed", acts)
 		}
 		done, err := teamslice.RemoveTeam(data, b.a.team, func(entry string) bool { return entry == "carried" })
 		if err != nil {
@@ -94,7 +97,7 @@ var g14 = []ruleCase{
 		}
 		// One more, with a grant the worker would take.
 		l := b.link(b.b)
-		if _, err := b.w.Create(l, b.grant(b.b, "one-more", nil), req("one-more"), limits, start); err != nil {
+		if _, err := b.w.Create(l, b.grant(b.b, "one-more", nil), req("one-more"), start); err != nil {
 			t.Fatalf("control: the grant itself is valid: %v", err)
 		}
 		err := teamslice.Admit(m, teams(5), settings())
@@ -112,15 +115,41 @@ var g14 = []ruleCase{
 var g17 = []ruleCase{
 	{name: "create-over-the-limits", run: func(t *testing.T) {
 		b := newBench(t)
-		l := b.link(b.a)
-		// The limits are the worker's own reading of the operator's
-		// document. What the controller sends cannot raise them.
-		lower := workercheck.Shape{CPUMillis: 2000, MemoryBytes: 4 * gib}
-		_, err := b.w.Create(l, b.grant(b.a, "s1", nil), req("s1"), lower, start)
-		refused(t, "a granted shape over lowered limits", err, workercheck.ErrOverLimits)
-		if _, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Shape = lower }), req("s1"), lower, start); err != nil {
+		la, lb := b.link(b.a), b.link(b.b)
+		b.create(la, b.a, "before")
+		// The operator lowers team A's limits. The controller still holds a
+		// grant for the old shape: it cannot raise what the worker read.
+		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 4*gib }
+		if err := b.policy(signed.Limits, b.limitsOf(b.a.team, 2, lower)); err != nil {
+			t.Fatal(err)
+		}
+		if got := b.e.limits[b.a.team]; got.VCPUs != 2 || got.MemoryBytes != 4*gib || b.e.limits[b.b.team].VCPUs != 8 {
+			t.Errorf("the machine holds team A to %+v and team B to %+v; want A lowered and B as it was", got, b.e.limits[b.b.team])
+		}
+		if acts := b.e.done(); !slices.Equal(acts, []string{"limits " + b.a.team.String()}) {
+			t.Errorf("the machine was asked for %v, want team A's limits only", acts)
+		}
+		_, err := b.w.Create(la, b.grant(b.a, "s1", nil), req("s1"), start)
+		refused(t, "a granted shape over the lowered limits", err, workercheck.ErrOverLimits)
+		for what, change := range map[string]func(*workercheck.Shape){
+			"cpu":    func(s *workercheck.Shape) { s.CPUMillis = 2001 },
+			"memory": func(s *workercheck.Shape) { s.MemoryBytes = 4*gib + 1 },
+		} {
+			shape := workercheck.Shape{CPUMillis: 2000, MemoryBytes: 4 * gib}
+			change(&shape)
+			_, err = b.w.Create(la, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Shape = shape }), req("s1"), start)
+			refused(t, "a granted shape just over the lowered limits: "+what, err, workercheck.ErrOverLimits)
+		}
+		at := func(g *placementv1.Grant) { g.Shape = workercheck.Shape{CPUMillis: 2000, MemoryBytes: 4 * gib} }
+		if _, err = b.w.Create(la, b.grant(b.a, "s1", at), req("s1"), start); err != nil {
 			t.Errorf("control: a shape at the lowered limits: %v", err)
 		}
+		// What ran before the limits fell still answers, and team B is
+		// held to its own.
+		if _, err = b.w.VM(la, "before"); err != nil {
+			t.Errorf("the sandbox made before the limits fell: %v", err)
+		}
+		b.create(lb, b.b, "b1")
 		if teamslice.Weight(4000) > teamslice.Weight(4001) || teamslice.Weight(1<<40) > 10000 {
 			t.Error("a slice's weight is not bounded by its reservation")
 		}

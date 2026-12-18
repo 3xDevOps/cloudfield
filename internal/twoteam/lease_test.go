@@ -12,7 +12,7 @@ import (
 // underLease tries a create of session for c on l under lease, numbered
 // seq, with c's statement after change.
 func (b *bench) underLease(l *workercheck.Link, c controller, session, lease string, seq int64, change func(*workercheck.CreateStatement)) (workercheck.Created, error) {
-	return b.w.CreateUnderLease(l, lease, b.statement(c, session, workercheck.UnderLease, seq, change), req(session), limits, start)
+	return b.w.CreateUnderLease(l, lease, b.statement(c, session, workercheck.UnderLease, seq, change), req(session), start)
 }
 
 // The cases share one lease: 12 hours, numbered 9, one resident of class
@@ -23,10 +23,10 @@ var g2Lease = []ruleCase{
 		l := b.link(b.a)
 		lease := b.lease(b.a, 9, nil)
 		statement := b.statement(b.a, "s1", workercheck.UnderLease, 9, nil)
-		if made, err := b.w.CreateUnderLease(l, lease, statement, req("s1"), limits, start); err != nil || made.Repeat {
+		if made, err := b.w.CreateUnderLease(l, lease, statement, req("s1"), start); err != nil || made.Repeat {
 			t.Fatalf("control: a create under the lease: repeat %v, %v", made.Repeat, err)
 		}
-		if made, err := b.w.CreateUnderLease(l, lease, statement, req("s1"), limits, start); err != nil || !made.Repeat {
+		if made, err := b.w.CreateUnderLease(l, lease, statement, req("s1"), start); err != nil || !made.Repeat {
 			t.Errorf("the same lease and statement again: repeat %v, %v; want a repeat that starts nothing", made.Repeat, err)
 		}
 		if rec, err := b.w.VM(l, "s1"); err != nil || rec.Generation != 1 || rec.Class != "std" {
@@ -74,7 +74,7 @@ var g2Lease = []ruleCase{
 			ask.EndsAt = now.Add(time.Hour)
 			_, atErr := b.w.CreateUnderLease(l, lease, b.statement(b.a, "s1", workercheck.UnderLease, 9, func(s *workercheck.CreateStatement) {
 				s.IssuedAt, s.CreateBy, s.EndBy = signed.At(now), signed.At(now.Add(time.Minute)), signed.At(now.Add(2*time.Hour))
-			}), ask, limits, now)
+			}), ask, now)
 			return atErr
 		}
 		err := at(start.Add(12*time.Hour + 31*time.Second))
@@ -82,7 +82,7 @@ var g2Lease = []ruleCase{
 		refused(t, "a lease 31 s before its start", at(start.Add(-31*time.Second)), workercheck.ErrNotYetValid)
 		_, err = b.w.CreateUnderLease(l, lease, b.statement(b.b, "s1", workercheck.UnderLease, 9, func(s *workercheck.CreateStatement) {
 			s.Team, s.Controller = b.a.team.String(), b.a.name
-		}), req("s1"), limits, start)
+		}), req("s1"), start)
 		refused(t, "a statement for team A signed by team B's controller", err, workercheck.ErrDocument)
 		closed := b.link(b.a)
 		b.w.CloseLink(closed)

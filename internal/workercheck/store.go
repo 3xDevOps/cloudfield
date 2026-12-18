@@ -8,24 +8,35 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/operator"
 )
 
 // State is everything a worker must still know after a restart.
 type State struct {
 	// Epochs is the highest epoch seen for each team.
 	Epochs map[string]int64 `json:"epochs,omitempty"`
-	// Serve is the current serve order of each team.
+	// Serve is the last serve order taken for each team, an assignment
+	// or a withdrawal. It stays when the team is removed, so its number
+	// and epoch still refuse what is older.
 	Serve map[string]ServeOrder `json:"serve,omitempty"`
-	Deny  DenyList              `json:"deny"`
+	// Removed is each team whose removal is complete, with the id of
+	// the machine order that removed it, until it is assigned again.
+	Removed map[string]string `json:"removed,omitempty"`
+	Deny    DenyList          `json:"deny"`
 	// Grants is the journal of used grants and create statements, by
 	// team and id.
 	Grants map[string]UsedGrant `json:"grants,omitempty"`
-	// Orders is the journal of used machine orders: id to the end of its
-	// validity.
-	Orders map[string]time.Time `json:"orders,omitempty"`
-	VMs    []VMRecord           `json:"vms,omitempty"`
+	// Orders is every machine order carried out here: id to the digest
+	// of the signed order.
+	Orders map[string][32]byte `json:"orders,omitempty"`
+	VMs    []VMRecord          `json:"vms,omitempty"`
 	// Leases is the lease with the highest seq seen for each team.
 	Leases map[string]PlacementLease `json:"leases,omitempty"`
+	// Limits is the limits document with the highest seq taken for each
+	// team, and Settings the cell's.
+	Limits   map[string]operator.LimitsDocument `json:"limits,omitempty"`
+	Settings *SettingsDocument                  `json:"settings,omitempty"`
 }
 
 // UsedGrant is a journal entry. Digest is of the whole signed grant.

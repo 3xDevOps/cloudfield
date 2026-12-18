@@ -1,6 +1,7 @@
 package twoteam
 
 import (
+	"context"
 	"crypto/ed25519"
 	"reflect"
 	"slices"
@@ -16,7 +17,7 @@ import (
 )
 
 func (b *bench) deny(serial int64, change func(*workercheck.DenyList)) string {
-	d := workercheck.DenyList{Version: 1, Cell: cell, Serial: serial}
+	d := workercheck.DenyList{Version: 1, Operator: operatorName, CellID: cell, Seq: serial, IssuedAt: signed.At(start)}
 	change(&d)
 	return checktest.Sign(b.identity, signed.DenyList, d)
 }
@@ -37,7 +38,7 @@ var g1 = []ruleCase{
 		b := newBench(t)
 		b.link(b.a)
 		cert := workercheck.TeamCertificate{
-			Version: 1, Cell: cell, Team: b.a.team.String(), Controller: b.a.name, HostKey: b.a.hostKey, Epoch: 7,
+			Version: 1, Operator: operatorName, CellID: cell, TeamID: b.a.team.String(), Epoch: 7, PublicKey: b.a.name,
 			IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Hour)),
 		}
 		for who, key := range map[string]ed25519.PrivateKey{"the controller's own key": newKey(t), "the placement key": b.placement} {
@@ -48,21 +49,31 @@ var g1 = []ruleCase{
 		refused(t, "a certificate signed as another kind", err, workercheck.ErrDocument)
 		_, _, err = b.w.OpenLink(b.cert(b.a, nil), b.b.hostKey, start)
 		refused(t, "a certificate shown with another host key", err, workercheck.ErrHostKey)
-		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.Cell = "cell-2" }), b.a.hostKey, start)
+		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.CellID = "cell-2" }), b.a.hostKey, start)
 		refused(t, "a certificate of another cell", err, workercheck.ErrScope)
-		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.Team = "tcccccccccccc" }), b.a.hostKey, start)
+		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.TeamID = "tcccccccccccc" }), b.a.hostKey, start)
 		refused(t, "a certificate of a team this machine does not serve", err, workercheck.ErrNotServed)
-		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.Team = "" }), b.a.hostKey, start)
+		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.TeamID = "" }), b.a.hostKey, start)
 		refused(t, "a certificate with no team", err, workercheck.ErrDocument)
+		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.Operator = "another" }), b.a.hostKey, start)
+		refused(t, "a certificate of another operator", err, workercheck.ErrScope)
+		_, _, err = b.w.OpenLink(b.cert(b.a, func(c *workercheck.TeamCertificate) { c.PublicKey = "not a key" }), b.a.hostKey, start)
+		refused(t, "a certificate with no key", err, workercheck.ErrDocument)
 	}},
 	{name: "denied", run: func(t *testing.T) {
-		for what, change := range map[string]func(*workercheck.DenyList){
-			"controller": func(d *workercheck.DenyList) { d.Controllers = []string{"ctl-a"} },
-			"team":       func(d *workercheck.DenyList) { d.Teams = []string{"taaaaaaaaaaaa"} },
+		for what, change := range map[string]func(*bench, *workercheck.DenyList){
+			"controller": func(b *bench, d *workercheck.DenyList) { d.Controllers = []string{b.a.name} },
+			"team":       func(b *bench, d *workercheck.DenyList) { d.Teams = []string{b.a.team.String()} },
+			"machine":    func(_ *bench, d *workercheck.DenyList) { d.Workers = []string{worker} },
 		} {
 			b := newBench(t)
-			if _, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, change)); err != nil {
+			if _, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { change(b, d) }), start); err != nil {
 				t.Fatal(err)
+			}
+			if what == "machine" {
+				_, _, err := b.w.OpenLink(b.cert(b.b, nil), b.b.hostKey, start)
+				refused(t, "a link to a denied machine", err, workercheck.ErrDenied)
+				continue
 			}
 			_, _, err := b.w.OpenLink(b.cert(b.a, nil), b.a.hostKey, start)
 			refused(t, "a denied "+what, err, workercheck.ErrDenied)
@@ -90,19 +101,19 @@ var g1 = []ruleCase{
 	{name: "denial-cuts-a-live-link", run: func(t *testing.T) {
 		b := newBench(t)
 		la, lb := b.link(b.a), b.link(b.b)
-		cut, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { d.Controllers = []string{"ctl-a"} }))
+		cut, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { d.Controllers = []string{b.a.name} }), start)
 		if err != nil || len(cut) != 1 || cut[0] != la {
 			t.Fatalf("deny list: cut %v, %v; want team A's link only", cut, err)
 		}
 		_, err = b.w.List(la)
 		refused(t, "a call on the denied link", err, workercheck.ErrLinkClosed)
-		_, err = b.w.Create(la, b.grant(b.a, "s1", nil), req("s1"), limits, start)
+		_, err = b.w.Create(la, b.grant(b.a, "s1", nil), req("s1"), start)
 		refused(t, "a create on the denied link", err, workercheck.ErrLinkClosed)
 		refused(t, "a destroy on the denied link", b.w.Destroy(la, "s1"), workercheck.ErrLinkClosed)
 		if _, err = b.w.List(lb); err != nil {
 			t.Errorf("team B's link after team A's denial: %v", err)
 		}
-		_, err = b.w.DenyList(workercheck.SourceFleet, b.deny(0, func(*workercheck.DenyList) {}))
+		_, err = b.w.DenyList(workercheck.SourceFleet, b.deny(0, func(*workercheck.DenyList) {}), start)
 		refused(t, "an older deny list", err, workercheck.ErrStale)
 	}},
 	{name: "fleet-link-down-live-link-stays", run: func(t *testing.T) {
@@ -118,14 +129,14 @@ var g1 = []ruleCase{
 		})
 		ask := req("s2")
 		ask.EndsAt = later.Add(time.Hour)
-		if _, err := b.w.Create(l, grant, ask, limits, later); err != nil {
+		if _, err := b.w.Create(l, grant, ask, later); err != nil {
 			t.Errorf("a create on the live link two days on: %v", err)
 		}
 		if !b.w.Current(l) {
 			t.Error("the live link was closed with no deny list and no higher epoch")
 		}
 		// The fleet link is back: the list cuts it.
-		cut, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.a.team.String()} }))
+		cut, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.a.team.String()} }), start)
 		if err != nil || len(cut) != 1 {
 			t.Errorf("the deny list once the fleet link is back: cut %v, %v", cut, err)
 		}
@@ -143,13 +154,13 @@ var g2 = []ruleCase{
 		b := newBench(t)
 		l := b.link(b.a)
 		b.create(l, b.a, "s1")
-		_, err := b.w.Create(l, "", req("s2"), limits, start)
+		_, err := b.w.Create(l, "", req("s2"), start)
 		refused(t, "a create with no grant", err, workercheck.ErrDocument)
-		_, err = b.w.Create(l, b.grantBy(b.identity, b.a, "s2", nil), req("s2"), limits, start)
+		_, err = b.w.Create(l, b.grantBy(b.identity, b.a, "s2", nil), req("s2"), start)
 		refused(t, "a grant signed by the identity key", err, workercheck.ErrDocument)
-		_, err = b.w.Create(l, b.grantBy(b.a.key, b.a, "s2", nil), req("s2"), limits, start)
+		_, err = b.w.Create(l, b.grantBy(b.a.key, b.a, "s2", nil), req("s2"), start)
 		refused(t, "a grant signed by the controller", err, workercheck.ErrDocument)
-		_, err = b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.KeyID = "0000000000000000" }), req("s2"), limits, start)
+		_, err = b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.KeyID = "0000000000000000" }), req("s2"), start)
 		refused(t, "a grant that names another key", err, workercheck.ErrDocument)
 		if _, err := b.w.VM(l, "s2"); err == nil {
 			t.Error("a refused create left a record")
@@ -159,24 +170,24 @@ var g2 = []ruleCase{
 		b := newBench(t)
 		l := b.link(b.a)
 		b.create(l, b.a, "s1")
-		_, err := b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Worker = "w2" }), req("s2"), limits, start)
+		_, err := b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Worker = "w2" }), req("s2"), start)
 		refusedFor(t, "a grant for another machine", err, "another machine")
-		_, err = b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Cell = "cell-2" }), req("s2"), limits, start)
+		_, err = b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Cell = "cell-2" }), req("s2"), start)
 		refusedFor(t, "a grant for another cell", err, "another cell")
 	}},
 	{name: "other-team", run: func(t *testing.T) {
 		b := newBench(t)
 		la, lb := b.link(b.a), b.link(b.b)
 		forB := b.grant(b.b, "s1", nil)
-		_, err := b.w.Create(la, forB, req("s1"), limits, start)
+		_, err := b.w.Create(la, forB, req("s1"), start)
 		refusedFor(t, "team B's grant on team A's link", err, "another team")
-		if made, okErr := b.w.Create(lb, forB, req("s1"), limits, start); okErr != nil || made.Repeat {
+		if made, okErr := b.w.Create(lb, forB, req("s1"), start); okErr != nil || made.Repeat {
 			t.Errorf("control: the same grant on team B's link: %v", okErr)
 		}
-		_, err = b.w.Create(la, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Controller = "ctl-a2" }), req("s2"), limits, start)
+		_, err = b.w.Create(la, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Controller = "ctl-a2" }), req("s2"), start)
 		refusedFor(t, "a grant issued to another controller of the team", err, "another controller")
 		for _, epoch := range []int64{6, 8} {
-			_, err = b.w.Create(la, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Epoch = epoch }), req("s2"), limits, start)
+			_, err = b.w.Create(la, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.Epoch = epoch }), req("s2"), start)
 			refused(t, "a grant at another epoch than the link's", err, workercheck.ErrStaleEpoch)
 		}
 	}},
@@ -197,12 +208,12 @@ var g2 = []ruleCase{
 		} {
 			ask := req("s1")
 			c.change(&ask)
-			_, err := b.w.Create(l, b.grant(b.a, "s1", nil), ask, limits, start)
+			_, err := b.w.Create(l, b.grant(b.a, "s1", nil), ask, start)
 			refusedFor(t, "a create that asks for "+what, err, c.why)
 		}
 		ask := req("s1")
 		ask.Shape, ask.EndsAt = workercheck.Shape{CPUMillis: 4000, MemoryBytes: 8 * gib}, start.Add(2*time.Hour)
-		if _, err := b.w.Create(l, b.grant(b.a, "s1", nil), ask, limits, start); err != nil {
+		if _, err := b.w.Create(l, b.grant(b.a, "s1", nil), ask, start); err != nil {
 			t.Errorf("control: a create for exactly what was granted: %v", err)
 		}
 	}},
@@ -210,14 +221,14 @@ var g2 = []ruleCase{
 		b := newBench(t)
 		l := b.link(b.a)
 		grant := b.grant(b.a, "s1", nil)
-		_, err := b.w.Create(l, grant, req("s1"), limits, start.Add(91*time.Second))
+		_, err := b.w.Create(l, grant, req("s1"), start.Add(91*time.Second))
 		refusedFor(t, "a grant 91 s after it was issued", err, "expired")
-		_, err = b.w.Create(l, grant, req("s1"), limits, start.Add(-31*time.Second))
+		_, err = b.w.Create(l, grant, req("s1"), start.Add(-31*time.Second))
 		refusedFor(t, "a grant 31 s before it was issued", err, "not yet valid")
-		if _, err = b.w.Create(l, grant, req("s1"), limits, start.Add(90*time.Second)); err != nil {
+		if _, err = b.w.Create(l, grant, req("s1"), start.Add(90*time.Second)); err != nil {
 			t.Errorf("control: the same grant at 90 s: %v", err)
 		}
-		_, err = b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.CreateBy = signed.At(start.Add(time.Hour)) }), req("s2"), limits, start)
+		_, err = b.w.Create(l, b.grant(b.a, "s2", func(g *placementv1.Grant) { g.CreateBy = signed.At(start.Add(time.Hour)) }), req("s2"), start)
 		refused(t, "a grant that lives an hour", err, workercheck.ErrDocument)
 	}},
 	{name: "replayed", run: func(t *testing.T) {
@@ -225,29 +236,29 @@ var g2 = []ruleCase{
 		l := b.link(b.a)
 		id := func(g *placementv1.Grant) { g.GrantID = "firstgrant000001" }
 		grant := b.grant(b.a, "s1", id)
-		if made, err := b.w.Create(l, grant, req("s1"), limits, start); err != nil || made.Repeat {
+		if made, err := b.w.Create(l, grant, req("s1"), start); err != nil || made.Repeat {
 			t.Fatalf("control: first use: %v", err)
 		}
-		made, err := b.w.Create(l, grant, req("s1"), limits, start)
+		made, err := b.w.Create(l, grant, req("s1"), start)
 		if err != nil || !made.Repeat {
 			t.Errorf("the same grant again: repeat %v, %v; want a repeat that starts nothing", made.Repeat, err)
 		}
 		smaller := req("s1")
 		smaller.Shape.CPUMillis = 1000
-		if _, err = b.w.Create(l, grant, smaller, limits, start); err == nil {
+		if _, err = b.w.Create(l, grant, smaller, start); err == nil {
 			t.Error("the same grant again with another request was taken")
 		}
-		_, err = b.w.Create(l, b.grant(b.a, "s9", id), req("s9"), limits, start)
+		_, err = b.w.Create(l, b.grant(b.a, "s9", id), req("s9"), start)
 		refused(t, "the grant id again with another body", err, workercheck.ErrGrantUsed)
-		_, err = b.w.Create(l, b.grant(b.a, "s1", nil), req("s1"), limits, start)
+		_, err = b.w.Create(l, b.grant(b.a, "s1", nil), req("s1"), start)
 		refusedFor(t, "a second grant for a generation that exists", err, "generation 1 is below 2")
 		b.restart()
 		l = b.link(b.a)
-		_, err = b.w.Create(l, b.grant(b.a, "s9", id), req("s9"), limits, start)
+		_, err = b.w.Create(l, b.grant(b.a, "s9", id), req("s9"), start)
 		refused(t, "the used grant id after the agent restarts", err, workercheck.ErrGrantUsed)
-		_, err = b.w.Create(l, b.grant(b.a, "s1", nil), req("s1"), limits, start)
+		_, err = b.w.Create(l, b.grant(b.a, "s1", nil), req("s1"), start)
 		refusedFor(t, "the generation that exists, after the agent restarts", err, "generation 1 is below 2")
-		if _, err = b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Generation = 2 }), req("s1"), limits, start); err != nil {
+		if _, err = b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Generation = 2 }), req("s1"), start); err != nil {
 			t.Errorf("control: a grant for the next generation: %v", err)
 		}
 		if list, _ := b.w.List(l); len(list) != 1 || list[0].Generation != 2 {
@@ -261,12 +272,12 @@ var g2 = []ruleCase{
 			"cpu":    func(s *workercheck.Shape) { s.CPUMillis = limits.CPUMillis + 1 },
 			"memory": func(s *workercheck.Shape) { s.MemoryBytes = limits.MemoryBytes + 1 },
 		} {
-			_, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { change(&g.Shape) }), req("s1"), limits, start)
+			_, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { change(&g.Shape) }), req("s1"), start)
 			refused(t, "a granted shape over the limits: "+what, err, workercheck.ErrOverLimits)
 		}
-		_, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Shape.CPUMillis = 0 }), req("s1"), limits, start)
+		_, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Shape.CPUMillis = 0 }), req("s1"), start)
 		refused(t, "a grant with no CPU ceiling", err, workercheck.ErrDocument)
-		if _, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Shape = limits }), req("s1"), limits, start); err != nil {
+		if _, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Shape = limits }), req("s1"), start); err != nil {
 			t.Errorf("control: a shape exactly at the limits: %v", err)
 		}
 	}},
@@ -274,13 +285,13 @@ var g2 = []ruleCase{
 		b := newBench(t)
 		la, lb := b.link(b.a), b.link(b.b)
 		same := func(g *placementv1.Grant) { g.GrantID = "sameidsameid0001" }
-		if _, err := b.w.Create(lb, b.grant(b.b, "s1", same), req("s1"), limits, start); err != nil {
+		if _, err := b.w.Create(lb, b.grant(b.b, "s1", same), req("s1"), start); err != nil {
 			t.Fatalf("control: team B's grant: %v", err)
 		}
-		if made, err := b.w.Create(la, b.grant(b.a, "s1", same), req("s1"), limits, start); err != nil || made.Repeat {
+		if made, err := b.w.Create(la, b.grant(b.a, "s1", same), req("s1"), start); err != nil || made.Repeat {
 			t.Errorf("team A's grant under an id team B used: repeat %v, %v", made.Repeat, err)
 		}
-		_, err := b.w.Create(la, b.grant(b.a, "s2", same), req("s2"), limits, start)
+		_, err := b.w.Create(la, b.grant(b.a, "s2", same), req("s2"), start)
 		refused(t, "control: team A's own second use of the id", err, workercheck.ErrGrantUsed)
 	}},
 	{name: "statement-under-a-serve-order", run: func(t *testing.T) {
@@ -289,7 +300,7 @@ var g2 = []ruleCase{
 		under := func(c controller, session string, seq int64, change func(*workercheck.CreateStatement)) string {
 			return b.statement(c, session, workercheck.UnderOrder, seq, change)
 		}
-		_, err := b.w.CreateUnderOrder(l, under(b.a, "s1", 1, nil), req("s1"), limits, start)
+		_, err := b.w.CreateUnderOrder(l, under(b.a, "s1", 1, nil), req("s1"), start)
 		refused(t, "a statement on a worker that takes only grants", err, workercheck.ErrNoStatements)
 
 		b.statements = true
@@ -298,15 +309,15 @@ var g2 = []ruleCase{
 		id := func(s *workercheck.CreateStatement) { s.CreateID = "firstcreate00001" }
 		first := under(b.a, "s1", 1, id)
 		for _, c := range []struct{ session, token string }{{"s1", first}, {"s2", under(b.a, "s2", 1, nil)}} {
-			if made, mErr := b.w.CreateUnderOrder(la, c.token, req(c.session), limits, start); mErr != nil || made.Repeat {
+			if made, mErr := b.w.CreateUnderOrder(la, c.token, req(c.session), start); mErr != nil || made.Repeat {
 				t.Fatalf("control: create of %s under one serve order: repeat %v, %v", c.session, made.Repeat, mErr)
 			}
 		}
-		if made, mErr := b.w.CreateUnderOrder(la, first, req("s1"), limits, start); mErr != nil || !made.Repeat {
+		if made, mErr := b.w.CreateUnderOrder(la, first, req("s1"), start); mErr != nil || !made.Repeat {
 			t.Errorf("the same statement again: repeat %v, %v; want a repeat that starts nothing", made.Repeat, mErr)
 		}
 		edit := func(change func(*workercheck.CreateStatement)) error {
-			_, editErr := b.w.CreateUnderOrder(la, under(b.a, "s3", 1, change), req("s3"), limits, start)
+			_, editErr := b.w.CreateUnderOrder(la, under(b.a, "s3", 1, change), req("s3"), start)
 			return editErr
 		}
 		refusedFor(t, "a statement for another machine", edit(func(s *workercheck.CreateStatement) { s.Worker = "w2" }), "another machine")
@@ -319,37 +330,37 @@ var g2 = []ruleCase{
 		refused(t, "a statement that gives an hour to start", edit(func(s *workercheck.CreateStatement) { s.CreateBy = signed.At(start.Add(time.Hour)) }), workercheck.ErrDocument)
 		refused(t, "a statement with no id", edit(func(s *workercheck.CreateStatement) { s.CreateID = "" }), workercheck.ErrDocument)
 		refused(t, "a statement of another version", edit(func(s *workercheck.CreateStatement) { s.Version = 2 }), workercheck.ErrDocument)
-		_, err = b.w.CreateUnderOrder(la, under(b.a, "s3", 1, nil), req("s3"), limits, start.Add(91*time.Second))
+		_, err = b.w.CreateUnderOrder(la, under(b.a, "s3", 1, nil), req("s3"), start.Add(91*time.Second))
 		refusedFor(t, "a statement 91 s after it was issued", err, "expired")
-		_, err = b.w.CreateUnderOrder(la, under(b.b, "s3", 1, func(s *workercheck.CreateStatement) { s.Team, s.Controller = b.a.team.String(), b.a.name }), req("s3"), limits, start)
+		_, err = b.w.CreateUnderOrder(la, under(b.b, "s3", 1, func(s *workercheck.CreateStatement) { s.Team, s.Controller = b.a.team.String(), b.a.name }), req("s3"), start)
 		refused(t, "a statement for team A signed by team B's controller", err, workercheck.ErrDocument)
-		_, err = b.w.CreateUnderOrder(lb, under(b.a, "s3", 1, nil), req("s3"), limits, start)
+		_, err = b.w.CreateUnderOrder(lb, under(b.a, "s3", 1, nil), req("s3"), start)
 		refused(t, "team A's statement on team B's link", err, workercheck.ErrDocument)
-		_, err = b.w.Create(la, under(b.a, "s3", 1, nil), req("s3"), limits, start)
+		_, err = b.w.Create(la, under(b.a, "s3", 1, nil), req("s3"), start)
 		refused(t, "a statement sent as a placement grant", err, workercheck.ErrDocument)
 
 		closed := b.link(b.a)
 		b.w.CloseLink(closed)
-		_, err = b.w.CreateUnderOrder(closed, under(b.a, "s3", 1, nil), req("s3"), limits, start)
+		_, err = b.w.CreateUnderOrder(closed, under(b.a, "s3", 1, nil), req("s3"), start)
 		refused(t, "a statement on a closed link", err, workercheck.ErrLinkClosed)
 
 		// The agent restarts: the used statement is still used.
 		b.restart()
 		la = b.link(b.a)
-		_, err = b.w.CreateUnderOrder(la, under(b.a, "s9", 1, id), req("s9"), limits, start)
+		_, err = b.w.CreateUnderOrder(la, under(b.a, "s9", 1, id), req("s9"), start)
 		refused(t, "a used id after the agent restarts", err, workercheck.ErrGrantUsed)
-		if made, mErr := b.w.CreateUnderOrder(la, first, req("s1"), limits, start); mErr != nil || !made.Repeat {
+		if made, mErr := b.w.CreateUnderOrder(la, first, req("s1"), start); mErr != nil || !made.Repeat {
 			t.Errorf("the first statement after the restart: repeat %v, %v", made.Repeat, mErr)
 		}
 
 		// The next order replaces this one: statements under the old one
 		// end, and what exists stays.
-		if _, err = b.w.ServeOrder(workercheck.SourceFleet, b.serve(b.a.team, b.a.epoch, 2)); err != nil {
+		if _, err = b.w.ServeOrder(workercheck.SourceFleet, b.serve(b.a.team, b.a.epoch, 2), start); err != nil {
 			t.Fatal(err)
 		}
-		_, err = b.w.CreateUnderOrder(la, under(b.a, "s4", 1, nil), req("s4"), limits, start)
+		_, err = b.w.CreateUnderOrder(la, under(b.a, "s4", 1, nil), req("s4"), start)
 		refused(t, "a statement under the replaced order", err, workercheck.ErrStale)
-		if _, err = b.w.CreateUnderOrder(la, under(b.a, "s4", 2, nil), req("s4"), limits, start); err != nil {
+		if _, err = b.w.CreateUnderOrder(la, under(b.a, "s4", 2, nil), req("s4"), start); err != nil {
 			t.Errorf("control: a statement under the new order: %v", err)
 		}
 		if list, _ := b.w.List(la); len(list) != 3 {
@@ -376,15 +387,14 @@ var g3 = []ruleCase{
 		}
 		// A second controller that holds a certificate for team A does not
 		// reach the first one's VM.
-		twin := b.a
-		twin.name = "ctl-a2"
+		twin := newController(t, b.a.team, b.a.epoch)
 		if _, err := b.w.VM(b.link(twin), "s1"); err != workercheck.ErrNoSuchSession {
 			t.Errorf("another controller of the team: %v", err)
 		}
 		// Nor does team B's controller when it carries the name of team
 		// A's.
-		named := b.b
-		named.name = b.a.name
+		named := b.a
+		named.team = b.b.team
 		if _, err := b.w.VM(b.link(named), "s1"); err != workercheck.ErrNoSuchSession {
 			t.Errorf("team B's controller under team A's controller name: %v", err)
 		}
@@ -429,13 +439,13 @@ var g4 = []ruleCase{
 		la, lb := b.link(b.a), b.link(b.b)
 		valid := b.grant(b.a, "s1", nil)
 		for _, token := range []string{"", ".", "a.b", "!!!!.????", valid[:len(valid)/2], valid + "x", strings.Repeat("A", 1<<20), valid + "." + valid, "\x00\xff." + valid} {
-			if _, err := b.w.Create(la, token, req("s1"), limits, start); err == nil {
+			if _, err := b.w.Create(la, token, req("s1"), start); err == nil {
 				t.Errorf("a malformed grant of %d bytes was taken", len(token))
 			}
 			if _, _, err := b.w.OpenLink(token, b.a.hostKey, start); err == nil {
 				t.Errorf("a malformed certificate of %d bytes was taken", len(token))
 			}
-			if _, _, err := b.w.Order(workercheck.SourceFleet, token, start); err == nil {
+			if _, err := b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, token, start); err == nil {
 				t.Errorf("a malformed order of %d bytes was taken", len(token))
 			}
 		}
@@ -451,39 +461,50 @@ var g5 = []ruleCase{
 	{name: "refused-on-a-controller-link", run: func(t *testing.T) {
 		b := newBench(t)
 		la, lb := b.link(b.a), b.link(b.b)
-		order := checktest.Sign(b.placement, signed.MachineOrder, workercheck.MachineOrder{
-			Version: 1, ID: "o1", Cell: cell, Worker: worker, Order: workercheck.OrderRemoveTeam, Team: b.b.team.String(),
-			IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
-		})
+		withdraw := b.order(b.b.team, workercheck.ActionWithdraw, 7, 2)
+		order := b.removal("remove-b", b.b.team, 7, 2)
 		deny := b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.b.team.String()} })
-		serve := b.serve(b.a.team, 9, 2)
 
-		_, _, err := b.w.Order(workercheck.SourceController, order, start)
-		refused(t, "a machine order on a controller link", err, workercheck.ErrNotFleetLink)
-		_, err = b.w.DenyList(workercheck.SourceController, deny)
-		refused(t, "a deny list on a controller link", err, workercheck.ErrNotFleetLink)
-		_, err = b.w.ServeOrder(workercheck.SourceController, serve)
+		_, err := b.w.ServeOrder(workercheck.SourceController, withdraw, start)
 		refused(t, "a serve order on a controller link", err, workercheck.ErrNotFleetLink)
+		_, err = b.w.RemoveTeam(context.Background(), workercheck.SourceController, order, start)
+		refused(t, "a machine order on a controller link", err, workercheck.ErrNotFleetLink)
+		_, err = b.w.DenyList(workercheck.SourceController, deny, start)
+		refused(t, "a deny list on a controller link", err, workercheck.ErrNotFleetLink)
 		if !b.w.Current(la) || !b.w.Current(lb) {
 			t.Fatal("a refused order changed a link")
 		}
-
-		got, cut, err := b.w.Order(workercheck.SourceFleet, order, start)
-		if err != nil || got.Order != workercheck.OrderRemoveTeam || len(cut) != 1 || cut[0] != lb {
-			t.Fatalf("control: the same order on the fleet link: %+v, cut %v, %v", got, cut, err)
+		b.create(lb, b.b, "still-assigned")
+		if err = b.w.Destroy(lb, "still-assigned"); err != nil {
+			t.Fatal(err)
 		}
-		_, _, err = b.w.Order(workercheck.SourceFleet, order, start)
-		refused(t, "the order a second time", err, workercheck.ErrGrantUsed)
+
+		if _, err = b.w.ServeOrder(workercheck.SourceFleet, withdraw, start); err != nil {
+			t.Fatalf("control: the same serve order on the fleet link: %v", err)
+		}
+		cut, err := b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, order, start)
+		if err != nil || len(cut) != 1 || cut[0] != lb {
+			t.Fatalf("control: the same machine order on the fleet link: cut %v, %v", cut, err)
+		}
 		_, _, err = b.w.OpenLink(b.cert(b.b, nil), b.b.hostKey, start)
 		refused(t, "the removed team's next link", err, workercheck.ErrNotServed)
 		if !b.w.Current(la) {
 			t.Error("removing team B closed team A's link")
 		}
-		other := checktest.Sign(b.identity, signed.MachineOrder, workercheck.MachineOrder{
-			Version: 1, ID: "o2", Cell: cell, Worker: worker, Order: workercheck.OrderDrain, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
+		byIdentity := checktest.Sign(b.identity, signed.MachineOrder, workercheck.RemoveTeamOrder{
+			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, OrderID: "remove-a", Action: workercheck.ActionRemoveTeam,
+			TeamID: b.a.team.String(), Epoch: 7, WithdrawalSeq: 1, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
 		})
-		_, _, err = b.w.Order(workercheck.SourceFleet, other, start)
+		_, err = b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, byIdentity, start)
 		refused(t, "a machine order signed by the identity key", err, workercheck.ErrDocument)
+		_, err = b.w.ServeOrder(workercheck.SourceFleet, checktest.Sign(b.placement, signed.ServeOrder, workercheck.ServeOrder{
+			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, TeamID: "tcccccccccccc", Epoch: 1, Action: workercheck.ActionAssign,
+			Address: "ctl.test:22", Seq: 1, IssuedAt: signed.At(start),
+		}), start)
+		refused(t, "a serve order signed by the placement key", err, workercheck.ErrDocument)
+		if _, err = b.w.DenyList(workercheck.SourceFleet, deny, start); err != nil {
+			t.Errorf("control: the deny list on the fleet link: %v", err)
+		}
 	}},
 }
 

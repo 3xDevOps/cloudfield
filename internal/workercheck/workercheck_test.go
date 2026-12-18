@@ -1,8 +1,10 @@
 package workercheck
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -18,18 +22,39 @@ import (
 
 var t0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 
+// controller is the test controller's public key, all zero bytes, as a
+// team certificate writes it.
+var controller = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+
+// The fleet link hands a limits or a settings document to a function of
+// this shape.
+var _ func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error = (*Worker)(nil).ApplyPolicy
+
 type signers struct{ identity, placement ed25519.PrivateKey }
 
 func reopen(t *testing.T, store Store, s signers) *Worker {
 	t.Helper()
-	w, err := New(Config{
-		Cell: "c", Worker: "w", Store: store,
-		Identity: s.identity.Public().(ed25519.PublicKey), Placement: s.placement.Public().(ed25519.PublicKey),
-	})
+	w, err := New(s.config(store))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return w
+}
+
+type noMachine struct{}
+
+func (noMachine) TeamLimits(context.Context, teamkey.Key, operator.Limits) error { return nil }
+func (noMachine) CellSettings(context.Context, Settings) error                   { return nil }
+func (noMachine) TeamRemoved(context.Context, teamkey.Key) error                 { return nil }
+
+func (s signers) config(store Store) Config {
+	only := func(key ed25519.PrivateKey) func(time.Time) []ed25519.PublicKey {
+		return func(time.Time) []ed25519.PublicKey { return []ed25519.PublicKey{key.Public().(ed25519.PublicKey)} }
+	}
+	return Config{
+		Operator: "o", Cell: "c", Worker: "w", Store: store, Enforcer: noMachine{},
+		Identity: only(s.identity), Placement: only(s.placement),
+	}
 }
 
 func keys(t *testing.T) signers {
@@ -48,10 +73,10 @@ func keys(t *testing.T) signers {
 func (s signers) link(t *testing.T, w *Worker) *Link {
 	t.Helper()
 	cert := checktest.Sign(s.identity, signed.TeamCertificate, TeamCertificate{
-		Version: 1, Cell: "c", Team: "taaaaaaaaaaaa", Controller: "ctl", HostKey: []byte("k"), Epoch: 1,
+		Version: 1, Operator: "o", CellID: "c", TeamID: "taaaaaaaaaaaa", Epoch: 1, PublicKey: controller,
 		IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
 	})
-	l, _, err := w.OpenLink(cert, []byte("k"), t0)
+	l, _, err := w.OpenLink(cert, make([]byte, ed25519.PublicKeySize), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +86,7 @@ func (s signers) link(t *testing.T, w *Worker) *Link {
 func (s signers) grant(t *testing.T, n int, session string) string {
 	t.Helper()
 	doc, err := placementv1.Sign(s.placement, placementv1.Grant{
-		Version: 1, Cell: "c", Worker: "w", Team: "taaaaaaaaaaaa", Controller: "ctl", Epoch: 1, Session: session, Kind: "session", Generation: 1,
+		Version: 1, Cell: "c", Worker: "w", Team: "taaaaaaaaaaaa", Controller: controller, Epoch: 1, Session: session, Kind: "session", Generation: 1,
 		Shape: Shape{CPUMillis: 1, MemoryBytes: 1}, EndBy: signed.At(t0.Add(time.Hour)),
 		GrantID: fmt.Sprintf("grant%011d", n), IssuedAt: signed.At(t0), CreateBy: signed.At(t0.Add(time.Minute)),
 	})
@@ -77,8 +102,10 @@ func ask(session string) Request {
 
 func (s signers) serve(t *testing.T, w *Worker) {
 	t.Helper()
-	order := checktest.Sign(s.identity, signed.ServeOrder, ServeOrder{Version: 1, Cell: "c", Worker: "w", Team: "taaaaaaaaaaaa", Epoch: 1, Seq: 1})
-	if _, err := w.ServeOrder(SourceFleet, order); err != nil {
+	order := checktest.Sign(s.identity, signed.ServeOrder, ServeOrder{
+		Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: "taaaaaaaaaaaa", Epoch: 1, Action: ActionAssign, Address: "a:1", Seq: 1, IssuedAt: signed.At(t0),
+	})
+	if _, err := w.ServeOrder(SourceFleet, order, t0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -89,16 +116,53 @@ func TestFileStoreSurvivesRestart(t *testing.T) {
 	w := reopen(t, store, s)
 	s.serve(t, w)
 	grant := s.grant(t, 1, "s1")
-	if _, err := w.Create(s.link(t, w), grant, ask("s1"), Shape{}, t0); err != nil {
+	if _, err := w.Create(s.link(t, w), grant, ask("s1"), t0); err != nil {
+		t.Fatal(err)
+	}
+	_, limitsKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := func(w *Worker, kind signed.Kind, doc any) error {
+		return w.ApplyPolicy(context.Background(), "o", "c", string(kind), checktest.Sign(limitsKey, kind, doc),
+			[]ed25519.PublicKey{limitsKey.Public().(ed25519.PublicKey)}, t0)
+	}
+	limits := operator.LimitsDocument{
+		Version: 1, MinReader: 1, Operator: "o", TeamID: "taaaaaaaaaaaa", Seq: 4, IssuedAt: t0, NotAfter: t0.Add(time.Hour),
+		Limits: operator.Limits{VCPUs: 2}, Hold: &operator.LimitsHold{ReasonCode: "review"},
+	}
+	unload := int64(0)
+	settings := SettingsDocument{
+		Version: 1, MinReader: 1, Operator: "o", CellID: "c", Seq: 4, IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
+		Settings: Settings{VMUnloadSeconds: &unload},
+	}
+	if err := errors.Join(policy(w, signed.Limits, limits), policy(w, signed.Settings, settings)); err != nil {
 		t.Fatal(err)
 	}
 
 	w = reopen(t, store, s)
 	l := s.link(t, w)
+	// What was read back from the file is the document that was stored:
+	// each one again is no conflict, and the serve order again no change.
+	s.serve(t, w)
+	if err := errors.Join(policy(w, signed.Limits, limits), policy(w, signed.Settings, settings)); err != nil {
+		t.Errorf("the stored documents again after a restart: %v", err)
+	}
+	limits.Limits.VCPUs = 3
+	settings.Settings.VMUnloadSeconds = nil
+	if err := policy(w, signed.Limits, limits); !errors.Is(err, ErrConflict) {
+		t.Errorf("other limits under the stored number: %v", err)
+	}
+	if err := policy(w, signed.Settings, settings); !errors.Is(err, ErrConflict) {
+		t.Errorf("settings without the stored zero under the stored number: %v", err)
+	}
+	if _, err := w.Create(l, s.grant(t, 2, "s2"), ask("s2"), t0); !errors.Is(err, ErrHeld) {
+		t.Errorf("a create under the stored hold: %v", err)
+	}
 	if rec, err := w.VM(l, "s1"); err != nil || rec.Grant != "grant00000000001" {
 		t.Fatalf("the record after a restart: %+v, %v", rec, err)
 	}
-	if made, err := w.Create(l, grant, ask("s1"), Shape{}, t0); err != nil || !made.Repeat {
+	if made, err := w.Create(l, grant, ask("s1"), t0); err != nil || !made.Repeat {
 		t.Fatalf("the journaled grant after a restart: %+v, %v", made, err)
 	}
 	if left, _ := filepath.Glob(store.Path + ".*"); len(left) != 0 {
@@ -108,8 +172,7 @@ func TestFileStoreSurvivesRestart(t *testing.T) {
 	if err := os.WriteFile(store.Path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(Config{Cell: "c", Worker: "w", Store: store,
-		Identity: s.identity.Public().(ed25519.PublicKey), Placement: s.placement.Public().(ed25519.PublicKey)}); err == nil {
+	if _, err := New(s.config(store)); err == nil {
 		t.Error("a worker started on a state file it cannot read")
 	}
 }
@@ -138,14 +201,14 @@ func TestCreateNeedsTheJournal(t *testing.T) {
 	s.serve(t, w)
 	l := s.link(t, w)
 	store.fail = true
-	if _, err := w.Create(l, s.grant(t, 1, "s1"), ask("s1"), Shape{}, t0); err == nil {
+	if _, err := w.Create(l, s.grant(t, 1, "s1"), ask("s1"), t0); err == nil {
 		t.Fatal("a create went on without its journal entry")
 	}
 	if _, err := w.VM(l, "s1"); !errors.Is(err, ErrNoSuchSession) {
 		t.Errorf("the refused create left a record: %v", err)
 	}
 	store.fail = false
-	if made, err := w.Create(l, s.grant(t, 1, "s1"), ask("s1"), Shape{}, t0); err != nil || made.Repeat {
+	if made, err := w.Create(l, s.grant(t, 1, "s1"), ask("s1"), t0); err != nil || made.Repeat {
 		t.Errorf("the same grant once the journal works: %+v, %v", made, err)
 	}
 }
@@ -171,8 +234,8 @@ func TestCreateOnceUnderRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			made, err := w.Create(l, grant, ask("s1"), Shape{}, t0)
-			_, _ = w.Create(l, others[i], ask(fmt.Sprintf("s-%d", i)), Shape{}, t0)
+			made, err := w.Create(l, grant, ask("s1"), t0)
+			_, _ = w.Create(l, others[i], ask(fmt.Sprintf("s-%d", i)), t0)
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil && !made.Repeat {
