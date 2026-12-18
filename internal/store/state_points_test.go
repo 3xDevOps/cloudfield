@@ -114,3 +114,74 @@ func TestStatePointRetention(t *testing.T) {
 		t.Fatalf("points after deletion: %v, %v", pts, err)
 	}
 }
+
+func TestStatePointSweep(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDurable(filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	dir := t.TempDir()
+	objects, err := artifact.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func() artifact.Point {
+		t.Helper()
+		r := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning)
+		p, err := db.CaptureState(ctx, objects, artifact.Capture{Run: r.ID, At: time.Now()}, []string{"state"}, strings.NewReader("shared"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first, other := save(), save()
+	if err := db.DeleteRun(ctx, first.Run); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func(at time.Time) {
+		t.Helper()
+		if err := objects.Sweep(ctx, at, db.RecoveryManifests); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id artifact.Digest, want bool) {
+		t.Helper()
+		_, err := objects.Get(ctx, id)
+		if (want && err != nil) || (!want && !errors.Is(err, os.ErrNotExist)) {
+			t.Fatalf("block %x, want present %v: %v", id, want, err)
+		}
+	}
+	const day = 24 * time.Hour
+	now := time.Now()
+	sweep(now)
+	sweep(now.Add(2 * day))
+	check(first.Manifest, true)
+	sweep(now.Add(31 * day))
+	sweep(now.Add(32*day - time.Second))
+	check(first.Manifest, true)
+	// The second pass must remember the first across a controller restart.
+	objects, err = artifact.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := objects.Hold()
+	sweep(now.Add(32 * day))
+	release()
+	check(first.Manifest, true)
+	sweep(now.Add(32 * day))
+	check(first.Manifest, false)
+	check(other.Manifest, true)
+	check(first.Disk, true)
+	if err := db.DeleteRun(ctx, other.Run); err != nil {
+		t.Fatal(err)
+	}
+	sweep(now.Add(33 * day))
+	check(other.Disk, true)
+	sweep(now.Add(34 * day))
+	check(other.Disk, false)
+	check(other.Manifest, false)
+}

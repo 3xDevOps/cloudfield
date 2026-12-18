@@ -18,6 +18,7 @@ import (
 // This is the local durability boundary. A controller with replication
 // must also wait for the remote copy before issuing the receipt.
 func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artifact.Capture, dirs []string, disk io.Reader) (artifact.Point, error) {
+	defer objects.Hold()()
 	point, err := objects.SaveState(ctx, c, dirs, disk)
 	if err != nil {
 		return artifact.Point{}, err
@@ -137,4 +138,24 @@ func requireDurableWriter(ctx context.Context, tx *sql.Tx) error {
 		return errors.New("recovery records require synchronous commits")
 	}
 	return nil
+}
+
+func (d *DB) RecoveryManifests(ctx context.Context) ([]artifact.Digest, error) {
+	rows, err := d.db.QueryContext(ctx, "SELECT manifest FROM state_points")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []artifact.Digest
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if len(raw) != len(artifact.Digest{}) {
+			return nil, errors.New("store: invalid recovery manifest digest")
+		}
+		ids = append(ids, artifact.Digest(raw))
+	}
+	return ids, rows.Err()
 }

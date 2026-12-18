@@ -1363,6 +1363,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
@@ -1398,6 +1399,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.sweepScratch(ctx)

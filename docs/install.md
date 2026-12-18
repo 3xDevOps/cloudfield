@@ -2332,6 +2332,11 @@ With `carry-git-work` and `durable-commits` enabled together on a VM server,
 back up `artifacts/` and `artifact.key` with the server database. Restore
 all three together. Anyone with the key and files can read the disks.
 
+Deleting a session drops its recovery records. The server removes an
+encrypted block only after it is over 30 days old and two scans at least
+24 hours apart find it unused. Blocks shared by other sessions stay.
+Existing backup archives keep their own copies.
+
 For a local session with no state directory, the server tries the newest
 recovery point for its agent databases, then the preceding one. If neither
 can be verified, the session stays stopped. If the server reports a

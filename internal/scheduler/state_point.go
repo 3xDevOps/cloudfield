@@ -16,6 +16,7 @@ import (
 )
 
 type StatePointStore interface {
+	RecoveryManifests(context.Context) ([]artifact.Digest, error)
 	CaptureState(context.Context, *artifact.Folder, artifact.Capture, []string, io.Reader) (artifact.Point, error)
 	StatePoints(context.Context, domain.RunID) ([]artifact.Point, error)
 }
@@ -117,6 +118,7 @@ func (s *Scheduler) restoreMissingState(ctx context.Context, run *domain.Run) er
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return statErr
 	}
+	defer s.cfg.StateObjects.Hold()()
 	points, err := s.cfg.StatePoints.StatePoints(ctx, run.ID)
 	if err != nil || len(points) == 0 {
 		return err
@@ -260,4 +262,15 @@ func (s *Scheduler) cloneState(ctx context.Context, run domain.RunID, cid runtim
 		return nil, nil, c, err
 	}
 	return disk, dirs, c, nil
+}
+
+func (s *Scheduler) sweepRecovery() {
+	if s.cfg.StateObjects == nil {
+		return
+	}
+	s.goMove(func() {
+		if err := s.cfg.StateObjects.Sweep(s.superCtx, time.Now(), s.cfg.StatePoints.RecoveryManifests); err != nil && s.superCtx.Err() == nil {
+			slog.Warn("scheduler: sweep recovery blocks", "err", err)
+		}
+	})
 }

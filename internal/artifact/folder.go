@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 const BlockSize = 4 << 20
@@ -34,9 +35,10 @@ func (d *Digest) UnmarshalText(b []byte) error {
 // A Folder belongs to one team. The caller supplies the team's encryption
 // key and a directory on the controller's persistent volume.
 type Folder struct {
-	dir  string
-	aead cipher.AEAD
-	team string
+	transfers sync.RWMutex
+	dir       string
+	aead      cipher.AEAD
+	team      string
 }
 
 func Open(dir string, team string, key [32]byte) (*Folder, error) {
