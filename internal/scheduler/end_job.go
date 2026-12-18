@@ -59,6 +59,7 @@ type endIntent struct {
 	Disk        bool             `json:"disk,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
+	Park  *parkRequest `json:"park,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -320,7 +321,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
 		}
 	}
-	if intent.Timed != nil {
+	if intent.Timed != nil && intent.Park == nil {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
 			return

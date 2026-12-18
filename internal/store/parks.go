@@ -135,7 +135,7 @@ func (d *DB) SelectedParks(ctx context.Context, run domain.RunID) (map[domain.Ru
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	parks := make(map[domain.RunID]artifact.Park)
 	for rows.Next() {
 		var key domain.RunID

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -468,8 +469,19 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 			return false, false
 		}
 		if hold = check(); hold == "" {
-			if err == nil {
+			var need *needsPark
+			if errors.As(err, &need) && s.images != nil && s.parks != nil && ctx.Err() == nil {
+				next := *entry.end
+				next.Park = &parkRequest{Generation: need.generation, At: s.cfg.Now().UTC()}
+				next.Step = protocol.SandboxStepRemove
+				entry.end = &next
+				if err = s.writeSidecar(entry.sidecar()); err == nil {
+					err = fsyncDir(s.cfg.StateDir)
+				}
+			} else if err == nil {
 				s.updateEndLocked(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+			}
+			if err == nil {
 				s.mu.Unlock()
 				s.publishSleep(entry)
 				return true, false

@@ -91,8 +91,49 @@ func (e *Engine) RestoreVMCheckoutDisk(ctx context.Context, key domain.RunID, ra
 	if err != nil {
 		return err
 	}
+	// A restored disk already has its branch, index and local refs. A boot
+	// must not install the branch tip or an earlier carry over them, even
+	// if the server stops just after the overlay becomes visible.
+	if meta.Head != "" {
+		meta.Head = ""
+		if err = e.writeRunMeta(key, meta); err != nil {
+			return err
+		}
+	}
 	if meta.DiskBase, err = flat.RestoreCheckoutDisk(ctx, raw, digest, disk); err != nil {
 		return fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
 	}
 	return e.writeRunMeta(key, meta)
+}
+
+// RemoveParkedCheckouts removes only the disks named by the controller's
+// verified receipts. A directory scan never adds a disk to this list.
+func (e *Engine) RemoveParkedCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID) error {
+	for _, key := range keys {
+		if vmOf(key) != run {
+			return errors.New("gitengine: parked disk belongs to another session")
+		}
+		if _, err := e.existingCheckoutPath(key); errors.Is(err, ErrCheckoutNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if _, _, _, err := e.stoppedVMCheckout(ctx, key); err != nil {
+			return err
+		}
+	}
+	for _, key := range keys {
+		if _, err := e.existingCheckoutPath(key); errors.Is(err, ErrCheckoutNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := e.removeRunCheckout(ctx, key, false); err != nil {
+			return err
+		}
+		if err := e.forgetKeptMarks(key); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -2241,7 +2241,8 @@ are left out: a recovered server keeps those sessions' branches and history,
 and resumes them only in new sandboxes.
 With `carry-git-work` and `durable-commits` enabled together on a VM server,
 include `artifacts/` and `artifact.key` in the stopped server backup. They
-hold encrypted recovery points for local sessions’ agent databases.
+hold encrypted recovery points for local sessions’ agent databases and
+whole checkout images for parked sessions.
 Restore both alongside the matching server database. On a new sandbox
 with no state directory, the server tries the newest point first, then
 the preceding one. If neither can be verified, the session stays stopped.

@@ -2716,11 +2716,16 @@ A sandbox is released only when all of these hold at one check:
 | F5 | The server proved, after the commit and publish, that the work in the sandbox is saved. |
 | F6 | A new sandbox can start: the last wake did not fail, the sandbox is not at its disk limit, and a start refused for room waits and is retried. |
 
-Anything the server cannot read holds the sandbox. This release has no
-proof for F5 or F6, so it holds every sandbox at F5.
+The server keeps the sandbox when a check is unavailable. This version
+still holds every timed release because it cannot confirm F6.
 
-A release whose work is not proven is taken back: the sandbox stays asleep
-with its disks, and the server tries again an hour later.
+On a local VM server with `carry-git-work` and `durable-commits` enabled,
+the server checks each checkout against the published branch and its
+saved Git work. If verification fails after publication, the server
+parks the checkout by saving its whole disk. A failed save keeps the
+source disks and retries. Resume uses the saved image for a missing disk
+and leaves a checkout still on disk in place. Keep the
+[recovery files](install.md#what-lives-in-the-data-directory) with the server database.
 
 The server log is the record. `scheduler: timed release due` names the
 session, the rule and the time. `scheduler: timed release held` adds the

@@ -135,3 +135,35 @@ func TestACheckoutDiskIsNotFlattenedOrRestoredOnDoubt(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckoutParkRemovesOnlyRecordedDisks(t *testing.T) {
+	disks, running := &flatDisks{}, false
+	e, run, disk := vmCheckoutOn(t, disks, &running)
+	ctx := t.Context()
+	extra := filepath.Dir(disk) + "-r2"
+	if err := os.Mkdir(extra, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RemoveParkedCheckouts(ctx, run, []domain.RunID{run, "run-other"}); err == nil {
+		t.Fatal("removed a mixed set")
+	}
+	if _, err := os.Stat(disk); err != nil {
+		t.Fatal(err)
+	}
+	running = true
+	if err := e.RemoveParkedCheckouts(ctx, run, []domain.RunID{run}); !errors.Is(err, ErrVMRunning) {
+		t.Fatalf("active checkout: %v", err)
+	}
+	running = false
+	for range 2 {
+		if err := e.RemoveParkedCheckouts(ctx, run, []domain.RunID{run}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(disk); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recorded disk: %v", err)
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatalf("unlisted checkout: %v", err)
+	}
+}

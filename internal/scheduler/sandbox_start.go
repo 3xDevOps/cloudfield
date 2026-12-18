@@ -483,6 +483,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return fmt.Errorf("record the checkout: %w", err)
 	}
+	if err = s.restoreCheckoutParks(ctx, run, reopened); err != nil {
+		return fmt.Errorf("restore the session's parked checkouts: %w", err)
+	}
 	// The checkout sweep forgets the path of a checkout it removed.
 	if run.Worktree == "" {
 		if err = s.cfg.Store.SetRunCheckout(ctx, run.ID, reopened[0].Path, run.Branch); err != nil {
