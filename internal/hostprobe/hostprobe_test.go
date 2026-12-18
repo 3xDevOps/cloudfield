@@ -37,20 +37,26 @@ func goodHost(t *testing.T) (Host, Policy) {
 		"proc/swaps":                             "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n",
 		"proc/cmdline":                           "BOOT_IMAGE=/vmlinuz root=/dev/mapper/data ro quiet\n",
 		"proc/cpuinfo":                           cpuinfo,
-		"proc/self/mountinfo": "22 1 8:2 / / rw,relatime - ext4 /dev/sda2 rw\n" +
-			"40 22 253:0 / /var/lib/aether rw,relatime - xfs /dev/mapper/data rw\n",
-		"sys/dev/block/8:2/dev":              "8:2\n",
-		"sys/dev/block/253:0/dm/uuid":        "CRYPT-LUKS2-0123456789abcdef-data\n",
-		"sys/dev/block/253:0/slaves/md0":     "",
-		"sys/class/block/md0/dev":            "9:0\n",
-		"sys/dev/block/9:0/slaves/nvme0n1p1": "",
-		"sys/dev/block/9:0/slaves/nvme1n1p1": "",
-		"sys/class/block/nvme0n1p1/dev":      "259:1\n",
-		"sys/class/block/nvme1n1p1/dev":      "259:3\n",
-		"sys/dev/block/259:1/dev":            "259:1\n",
-		"sys/dev/block/259:3/dev":            "259:3\n",
+		"sys/dev/block/8:2/dev":                  "8:2\n",
+		"sys/dev/block/253:0/dm/uuid":            "CRYPT-LUKS2-0123456789abcdef-data\n",
+		"sys/dev/block/253:0/slaves/md0":         "",
+		"sys/class/block/md0/dev":                "9:0\n",
+		"sys/dev/block/9:0/slaves/nvme0n1p1":     "",
+		"sys/dev/block/9:0/slaves/nvme1n1p1":     "",
+		"sys/class/block/nvme0n1p1/dev":          "259:1\n",
+		"sys/class/block/nvme1n1p1/dev":          "259:3\n",
+		"sys/dev/block/259:1/dev":                "259:1\n",
+		"sys/dev/block/259:3/dev":                "259:3\n",
 	}
-	h := Host{Root: root}
+	h := Host{Root: root, Device: func(dir string) (string, error) {
+		switch dir {
+		case "/var/lib/aether":
+			return "253:0", nil
+		case "/mnt/anonymous":
+			return "0:51", nil
+		}
+		return "8:2", nil
+	}}
 	for name, body := range files {
 		write(t, h, name, body)
 	}
@@ -139,8 +145,11 @@ func TestEachFlipRefusesAndNamesIt(t *testing.T) {
 		{"a dm device that is not dm-crypt", DiskEncryption, func(t *testing.T, h Host, _ *Policy) {
 			write(t, h, "sys/dev/block/253:0/dm/uuid", "LVM-abcdef\n")
 		}, "block device 259:1"},
-		{"no block device for the mount", DiskEncryption, func(t *testing.T, h Host, _ *Policy) {
-			write(t, h, "proc/self/mountinfo", "40 22 0:51 / /var/lib/aether rw - btrfs /dev/sdb rw\n")
+		{"a processor with no revision", Microcode, func(t *testing.T, h Host, _ *Policy) {
+			write(t, h, "proc/cpuinfo", cpuinfo+"\nprocessor\t: 2\nvendor_id\t: GenuineIntel\n")
+		}, "processor 2"},
+		{"no block device for the filesystem", DiskEncryption, func(_ *testing.T, _ Host, p *Policy) {
+			p.DataDir = "/mnt/anonymous"
 		}, "block device 0:51"},
 	}
 	for _, tc := range flips {
@@ -244,21 +253,45 @@ func TestAcceptedOffStates(t *testing.T) {
 	}
 }
 
-func TestMountDevicePicksTheDeepestAndLatestMount(t *testing.T) {
+// TestTheDataDirectoryIsResolvedThroughLinks: a data directory that is a
+// link from an encrypted filesystem to a plain one is on the plain one.
+func TestTheDataDirectoryIsResolvedThroughLinks(t *testing.T) {
+	encrypted, plain := t.TempDir(), "/dev/shm"
+	encryptedDev, err := Device(encrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainDev, err := Device(plain)
+	if err != nil || plainDev == encryptedDev {
+		t.Skipf("needs %s on another filesystem than %s: %v", plain, encrypted, err)
+	}
+	target, err := os.MkdirTemp(plain, "hostprobe-test-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(target) })
+	link := filepath.Join(encrypted, "data")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
 	h := Host{Root: t.TempDir()}
-	write(t, h, "proc/self/mountinfo", "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n"+
-		"2 1 8:2 / /var/lib rw - ext4 /dev/sda2 rw\n"+
-		"3 2 8:3 / /var/lib/aether\\040data rw - xfs /dev/sda3 rw\n"+
-		"4 2 8:4 / /var/lib/aether\\040data rw - xfs /dev/sda4 rw\n")
-	for dir, want := range map[string]string{
-		"/var/lib/aether data/vm": "8:4",
-		"/var/lib/aether":         "8:2",
-		"/var/library":            "8:1",
-		"/":                       "8:1",
-	} {
-		dev, _, err := h.mountDevice(dir)
-		if err != nil || dev != want {
-			t.Errorf("mountDevice(%q) = %q, %v; want %q", dir, dev, err, want)
+	write(t, h, "sys/dev/block/"+encryptedDev+"/dm/uuid", "CRYPT-LUKS2-0123456789abcdef-data\n")
+	write(t, h, "sys/dev/block/"+plainDev+"/dev", plainDev+"\n")
+	if pass, detail := h.diskEncryption(encrypted); !pass {
+		t.Fatalf("the directory on the encrypted filesystem: %s", detail)
+	}
+	if pass, detail := h.diskEncryption(link); pass || !strings.Contains(detail, "block device "+plainDev) {
+		t.Fatalf("the link into the plain filesystem: pass = %v, %s", pass, detail)
+	}
+}
+
+func TestAnUnknownProfileEnforcesEveryCheck(t *testing.T) {
+	h, p := badHost(t)
+	for _, profile := range []Profile{"", "cell", "lenient"} {
+		p.Profile = profile
+		var refused *Refused
+		if !errors.As(Refusal(h.Probe(p)), &refused) || len(refused.Failed) != 7 {
+			t.Errorf("profile %q: refused = %+v, want all seven checks", profile, refused)
 		}
 	}
 }

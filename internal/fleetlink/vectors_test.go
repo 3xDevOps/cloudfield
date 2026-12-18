@@ -2,6 +2,7 @@ package fleetlink
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -34,7 +35,7 @@ func buildVectors(t *testing.T) vectors {
 	for name, key := range keys {
 		v.Seeds[name], v.PublicKeys[name] = hex.EncodeToString(key.Seed()), pub(key)
 	}
-	for _, kind := range []string{KindKeyCertificate, KindFloor, KindMachineCertificate, KindMachineOrder, KindWorkerReport} {
+	for _, kind := range []string{KindKeyCertificate, KindFloor, KindMachineCertificate, KindMachineOrder, KindWorkerJoin, KindWorkerReport} {
 		v.Contexts[kind] = hex.EncodeToString(signContext(kind))
 	}
 	doc := func(name string, key ed25519.PrivateKey, kind string, payload any) string {
@@ -61,19 +62,29 @@ func buildVectors(t *testing.T) vectors {
 	settings := Settings{Profile: "shared", Targets: []string{"10.0.0.5:2222"}, MaxRTTMicros: 3000, BuildSHA256: testBuild,
 		MinMicrocode: map[string]uint32{"GenuineIntel-6-143-8": 0x2b000603}}
 	enc := base64.RawURLEncoding.EncodeToString
-	message("join_request_token", JoinRequest{PublicKey: pub(keys["worker"]), Token: "token-for-tests"})
-	message("join_request_identity", JoinRequest{PublicKey: pub(keys["worker"]), IdentityDocument: enc([]byte(`{"instanceId":"i-0123456789abcdef0"}`)), IdentitySignature: enc([]byte("signature-for-tests"))})
+	proof := func(name string, credential []byte) string {
+		sum := sha256.Sum256(credential)
+		return doc(name, keys["worker"], KindWorkerJoin, WorkerJoin{Version: Version, PublicKey: pub(keys["worker"]), CredentialSHA256: hex.EncodeToString(sum[:]), IssuedAt: At(at)})
+	}
+	document := []byte(`{"instanceId":"i-0123456789abcdef0"}`)
+	message("join_request_token", JoinRequest{Version: Version, PublicKey: pub(keys["worker"]), Token: "token-for-tests", Proof: proof("worker_join_token", []byte("token-for-tests"))})
+	message("join_request_identity", JoinRequest{Version: Version, PublicKey: pub(keys["worker"]), IdentityDocument: enc(document),
+		IdentitySignature: enc([]byte("signature-for-tests")), Proof: proof("worker_join_identity", document)})
 	message("join_reply", JoinReply{WorkerID: testWorker, OperatorAnchor: pub(keys["root"]), KeyCertificates: []string{identity, placement}, MachineCertificate: certificate, Settings: settings})
 	for name, report := range map[string]Report{
-		"worker_report_ready": {WorkerID: testWorker, MachineCertificate: certificate, Seq: 2, IssuedAt: At(at), State: StateReady, Cores: 96,
+		"worker_report_testing": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 1, IssuedAt: At(at), State: StateTesting, Cores: 96,
+			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, BuildSHA256: testBuild},
+		"worker_report_ready": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 2, IssuedAt: At(at), State: StateReady, Cores: 96,
 			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 2900, BuildSHA256: testBuild, AckSeq: 1},
-		"worker_report_refused": {WorkerID: testWorker, MachineCertificate: certificate, Seq: 2, IssuedAt: At(at), State: StateRefused, Reason: ReasonControllerRTT, Cores: 96,
+		"worker_report_refused": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 2, IssuedAt: At(at), State: StateRefused, Reason: ReasonControllerRTT, Cores: 96,
 			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 11000, BuildSHA256: testBuild, AckSeq: 1},
+		"worker_report_draining": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 3, IssuedAt: At(at), State: StateDraining, Reason: ReasonSessionsActive, Cores: 96,
+			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 2900, BuildSHA256: testBuild, VMs: 2, OrderID: "order-test-1", AckSeq: 2},
 	} {
 		doc(name, keys["worker"], KindWorkerReport, report)
 	}
 	message("report_request", ReportRequest{WorkerID: testWorker, Report: v.Documents["worker_report_ready"]})
-	message("report_reply", ReportReply{Orders: []string{order}, Documents: []Document{{Kind: KindKeyCertificate, Token: placement}}, MachineCertificate: certificate})
+	message("report_reply", ReportReply{Orders: []string{order}, Documents: []Document{{Kind: KindKeyCertificate, Envelope: placement}}, MachineCertificate: certificate})
 	message("error_denied", ErrorBody{Error: "denied", Reason: "this worker's certificate was denied"})
 	return v
 }

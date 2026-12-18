@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // Profile says which checks refuse a machine.
@@ -53,7 +55,9 @@ const (
 	DiskEncryption       Check = "disk-encryption"
 )
 
-func (p Profile) enforces() bool { return p == ProfileShared || p == ProfileControl }
+// enforces is true for every profile but ProfileOwn, so that a profile
+// this build does not know holds a machine to every check.
+func (p Profile) enforces() bool { return p != ProfileOwn }
 
 // Policy is what a machine is held to.
 type Policy struct {
@@ -80,6 +84,8 @@ type Finding struct {
 // found, and empty for the machine this process runs on.
 type Host struct {
 	Root string
+	// Device replaces the package's Device in tests.
+	Device func(dir string) (string, error)
 }
 
 func (h Host) path(name string) string { return filepath.Join(h.Root, name) }
@@ -284,8 +290,11 @@ func (h Host) microcode(minimum map[string]uint32) (bool, string) {
 				field[strings.TrimSpace(name)] = strings.TrimSpace(value)
 			}
 		}
-		if field["microcode"] == "" {
+		if _, processor := field["processor"]; !processor {
 			continue
+		}
+		if field["microcode"] == "" {
+			return false, fmt.Sprintf("cannot read the microcode revision of processor %s: /proc/cpuinfo names none", field["processor"])
 		}
 		rev, err := strconv.ParseUint(field["microcode"], 0, 32)
 		if err != nil {
@@ -315,68 +324,36 @@ func (h Host) microcode(minimum map[string]uint32) (bool, string) {
 	return true, fmt.Sprintf("CPU %s has microcode %#x, minimum %#x", key, lowest, want)
 }
 
+// Device is the major:minor of the block device that holds dir, as the
+// kernel resolves it: through every symbolic link on the way.
+func Device(dir string) (string, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(dir, &st); err != nil {
+		return "", fmt.Errorf("stat %s: %w", dir, err)
+	}
+	return fmt.Sprintf("%d:%d", unix.Major(st.Dev), unix.Minor(st.Dev)), nil
+}
+
 func (h Host) diskEncryption(dataDir string) (bool, string) {
 	if dataDir == "" {
 		return false, "no data directory to check"
 	}
-	dir, err := filepath.Abs(dataDir)
+	device := h.Device
+	if device == nil {
+		device = Device
+	}
+	dev, err := device(dataDir)
 	if err != nil {
 		return false, fmt.Sprintf("cannot tell whether %s is encrypted: %v", dataDir, err)
-	}
-	dev, mount, err := h.mountDevice(dir)
-	if err != nil {
-		return false, fmt.Sprintf("cannot tell whether %s is encrypted: %v", dir, err)
 	}
 	plain, err := h.unencrypted(dev, 0)
 	switch {
 	case err != nil:
-		return false, fmt.Sprintf("cannot tell whether %s is encrypted: %v", dir, err)
+		return false, fmt.Sprintf("cannot tell whether %s is encrypted: %v", dataDir, err)
 	case plain != "":
-		return false, fmt.Sprintf("%s is not encrypted: the filesystem at %s reaches block device %s with no dm-crypt device above it", dir, mount, plain)
+		return false, fmt.Sprintf("%s is not encrypted: its filesystem, on block device %s, reaches block device %s with no dm-crypt device above it", dataDir, dev, plain)
 	}
-	return true, fmt.Sprintf("the filesystem at %s sits on dm-crypt devices only", mount)
-}
-
-// mountDevice returns the major:minor of the filesystem that holds dir and
-// where it is mounted.
-func (h Host) mountDevice(dir string) (dev, mount string, err error) {
-	v, err := h.read("/proc/self/mountinfo")
-	if err != nil {
-		return "", "", err
-	}
-	for _, line := range strings.Split(v, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
-			continue
-		}
-		point := unescapeMount(fields[4])
-		inside := dir == point || point == "/" || strings.HasPrefix(dir, point+"/")
-		// A later mount at the same point covers the earlier one.
-		if inside && len(point) >= len(mount) {
-			dev, mount = fields[2], point
-		}
-	}
-	if mount == "" {
-		return "", "", fmt.Errorf("no mount holds %s", dir)
-	}
-	return dev, mount, nil
-}
-
-// unescapeMount undoes the octal escapes mountinfo writes for space, tab,
-// newline and backslash.
-func unescapeMount(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+3 < len(s) {
-			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
-				b.WriteByte(byte(n))
-				i += 3
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
+	return true, fmt.Sprintf("%s is on block device %s, which sits on dm-crypt devices only", dataDir, dev)
 }
 
 // maxDeviceDepth bounds the walk down a stack of block devices.

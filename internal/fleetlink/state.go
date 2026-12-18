@@ -75,6 +75,8 @@ type Status struct {
 	Failures     []Failure `json:"failures,omitempty"`
 	MaxRTTMicros int64     `json:"max_rtt_us,omitempty"`
 	VMs          int       `json:"vms"`
+	// OrderID is the drain order being served.
+	OrderID string `json:"order_id,omitempty"`
 	// Accepted says the fleet service took the report of this state.
 	Accepted bool `json:"accepted"`
 	// Error is the fleet service's refusal or the network's error for the

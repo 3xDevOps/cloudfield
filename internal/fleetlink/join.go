@@ -3,7 +3,9 @@ package fleetlink
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -81,10 +83,15 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		return nil, err
 	}
 	public := key.Public().(ed25519.PublicKey)
-	req := JoinRequest{PublicKey: encodeKey(public), Token: cred.Token}
+	req := JoinRequest{Version: Version, PublicKey: encodeKey(public), Token: cred.Token}
+	credential := sha256.Sum256([]byte(cred.Token))
 	if hasIdentity {
 		req.IdentityDocument = base64.RawURLEncoding.EncodeToString(cred.IdentityDocument)
 		req.IdentitySignature = base64.RawURLEncoding.EncodeToString(cred.IdentitySignature)
+		credential = sha256.Sum256(cred.IdentityDocument)
+	}
+	if req.Proof, err = sign(key, KindWorkerJoin, WorkerJoin{Version: Version, PublicKey: req.PublicKey, CredentialSHA256: hex.EncodeToString(credential[:]), IssuedAt: At(now)}); err != nil {
+		return nil, err
 	}
 	var reply JoinReply
 	if err := e.post(ctx, client, JoinPath, req, &reply); err != nil {
@@ -135,7 +142,7 @@ func AWSIdentity(ctx context.Context, base string) (Credential, error) {
 			return nil, fmt.Errorf("read the instance metadata at %s: %w", path, err)
 		}
 		defer resp.Body.Close() //nolint:errcheck // read below
-		b, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody))
+		b, err := io.ReadAll(io.LimitReader(resp.Body, MaxRequest))
 		if err != nil || resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("read the instance metadata at %s: HTTP %d: %w", path, resp.StatusCode, err)
 		}

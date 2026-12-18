@@ -83,7 +83,7 @@ func TestAWorkerReportsTestingThenReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ready.Seq != 2 || ready.AckSeq != 1 || ready.Reason != "" || ready.MaxRTTMicros != 2900 || ready.Cores != 96 ||
+	if ready.Version != 1 || ready.Seq != 2 || ready.AckSeq != 1 || ready.Reason != "" || ready.OrderID != "" || ready.VMs != 0 || ready.MaxRTTMicros != 2900 || ready.Cores != 96 ||
 		ready.MemoryBytes != 768<<30 || ready.DiskBytes != 2<<40 || ready.BuildSHA256 != testBuild ||
 		ready.WorkerID != testWorker || ready.MachineCertificate != joined.MachineCertificate {
 		t.Errorf("ready report = %+v", ready)
@@ -267,6 +267,43 @@ func TestALostReplyIsNotAcknowledged(t *testing.T) {
 	}
 }
 
+// TestAcknowledgementAcrossALostReplyAndARestart is the sequence the fleet
+// service is tested with: (seq, ack_seq) = (1, 0) with its reply lost,
+// (2, 0) with its reply applied, a restart, then (3, 2).
+func TestAcknowledgementAcrossALostReplyAndARestart(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = func(r Report) (int, any) {
+		if r.Seq == 1 {
+			return http.StatusServiceUnavailable, ErrorBody{Error: "retry", Reason: "try again"}
+		}
+		return http.StatusOK, ReportReply{}
+	}
+	dir := joinTest(t, f)
+	shortIntervals(t)
+	run := func(reports int) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- Serve(ctx, dir, Options{Machine: testMachine(t, dir, time.Millisecond), VMs: func(context.Context) (int, error) { return 0, nil }, Capacity: func() (int, uint64, uint64) { return 1, 1, 1 }})
+		}()
+		waitFor(t, "the reports", func() bool {
+			j, err := ReadJoined(dir)
+			return err == nil && len(f.seen()) >= reports && j.AckSeq >= uint64(reports)
+		})
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(2)
+	run(3)
+	for i, want := range []uint64{0, 0, 2} {
+		if got := f.seen()[i]; got.Seq != uint64(i+1) || got.AckSeq != want {
+			t.Errorf("report %d = (seq %d, ack_seq %d), want (%d, %d)", i+1, got.Seq, got.AckSeq, i+1, want)
+		}
+	}
+}
+
 func TestADenialIsKeptForStatus(t *testing.T) {
 	f := newFakeFleet(t)
 	f.answer = func(Report) (int, any) {
@@ -287,8 +324,8 @@ func TestADrainOrder(t *testing.T) {
 	dir := joinTest(t, f)
 	vms := serveTest(t, dir, testMachine(t, dir, time.Millisecond), 2)
 	draining := waitReport(t, f, "a draining report", func(r Report) bool { return r.State == StateDraining })
-	if draining.Reason != ReasonSessionsActive {
-		t.Errorf("draining with reason %q, want %s", draining.Reason, ReasonSessionsActive)
+	if draining.Reason != ReasonSessionsActive || draining.VMs != 2 || draining.OrderID != "order-1" {
+		t.Errorf("draining report = %+v, want reason %s, 2 VMs and the order's id", draining, ReasonSessionsActive)
 	}
 	mark, err := ReadDrain(dir)
 	if err != nil || mark == nil || mark.OrderID != "order-1" || mark.Deadline.IsZero() {
@@ -307,7 +344,10 @@ func TestADrainOrder(t *testing.T) {
 		}
 	}
 	vms.Store(0)
-	waitReport(t, f, "a drained report", func(r Report) bool { return r.State == StateDrained })
+	drained := waitReport(t, f, "a drained report", func(r Report) bool { return r.State == StateDrained })
+	if drained.VMs != 0 || drained.OrderID != "order-1" || drained.Reason != "" {
+		t.Errorf("drained report = %+v", drained)
+	}
 	if again, _ := ReadDrain(dir); again == nil || !again.Since.Equal(mark.Since) {
 		t.Errorf("the order sent again replaced the drain mark: %+v, was %+v", again, mark)
 	}
@@ -373,9 +413,9 @@ func TestAFloorRevokesAnOlderKey(t *testing.T) {
 	f.answer = func(r Report) (int, any) {
 		if r.Seq == 1 {
 			return http.StatusOK, ReportReply{Documents: []Document{
-				{Kind: KindFloor, Token: floor},
-				{Kind: KindKeyCertificate, Token: f.keyCertificate(PurposePlacement, 2, newer)},
-				{Kind: "limits", Token: "not-for-this-reader"},
+				{Kind: KindFloor, Envelope: floor},
+				{Kind: KindKeyCertificate, Envelope: f.keyCertificate(PurposePlacement, 2, newer)},
+				{Kind: "limits", Envelope: "not-for-this-reader"},
 			}}
 		}
 		return http.StatusOK, ReportReply{Orders: []string{oldOrder}}

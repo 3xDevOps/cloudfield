@@ -63,7 +63,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 			return err
 		}
 		next := w.assess(ctx)
-		if drainStarted || next.State != state.State || next.Reason != state.Reason {
+		if drainStarted || next.State != state.State || next.Reason != state.Reason || next.OrderID != state.OrderID {
 			state = next
 			continue
 		}
@@ -83,22 +83,27 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 // assess is the state this machine is in now: draining once it is marked,
 // and otherwise ready or refused by its self-test.
 func (w *worker) assess(ctx context.Context) Status {
+	vms, countErr := w.opts.VMs(ctx)
 	drain, err := ReadDrain(w.dataDir)
 	if err != nil {
 		// A mark that cannot be read may be a drain: take no new work.
-		return Status{State: StateDraining, Reason: ReasonSessionsActive, Failures: []Failure{{Code: ReasonSessionsActive, Detail: fmt.Sprintf("cannot tell whether this machine is draining: %v", err)}}}
+		return Status{State: StateDraining, Reason: ReasonSessionsActive, VMs: vms,
+			Failures: []Failure{{Code: ReasonSessionsActive, Detail: fmt.Sprintf("cannot tell whether this machine is draining: %v", err)}}}
 	}
 	if drain != nil {
-		vms, err := w.opts.VMs(ctx)
+		s := Status{State: StateDraining, Reason: ReasonSessionsActive, VMs: vms, OrderID: drain.OrderID}
 		switch {
-		case err != nil:
-			return Status{State: StateDraining, Reason: ReasonSessionsActive, Failures: []Failure{{Code: ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", err)}}}
-		case vms > 0:
-			return Status{State: StateDraining, Reason: ReasonSessionsActive, VMs: vms}
+		case countErr != nil:
+			s.Failures = []Failure{{Code: ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)}}
+		case vms == 0:
+			s.State, s.Reason = StateDrained, ""
 		}
-		return Status{State: StateDrained}
+		return s
 	}
 	_, failures := w.opts.Machine.Local(w.joined.Settings)
+	if countErr != nil {
+		failures = append(failures, Failure{Code: ReasonKVM, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)})
+	}
 	if len(failures) == 0 && time.Since(w.rttPassed) >= rttInterval {
 		rtt, failure := w.opts.Machine.RoundTrip(ctx, w.joined.Settings)
 		w.rtt = rtt
@@ -108,7 +113,7 @@ func (w *worker) assess(ctx context.Context) Status {
 			w.rttPassed = time.Now()
 		}
 	}
-	s := Status{State: StateReady, Failures: failures, MaxRTTMicros: w.rtt.Microseconds()}
+	s := Status{State: StateReady, Failures: failures, MaxRTTMicros: w.rtt.Microseconds(), VMs: vms}
 	if len(failures) > 0 {
 		s.State, s.Reason = StateRefused, failures[0].Code
 	}
@@ -130,9 +135,9 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	build, _ := w.opts.Machine.Build()
 	cores, memory, disk := w.opts.Capacity()
 	token, err := sign(w.key, KindWorkerReport, Report{
-		WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate, Seq: j.Seq, IssuedAt: At(time.Now()),
+		Version: Version, WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate, Seq: j.Seq, IssuedAt: At(time.Now()),
 		State: s.State, Reason: s.Reason, Cores: cores, MemoryBytes: memory, DiskBytes: disk,
-		MaxRTTMicros: s.MaxRTTMicros, BuildSHA256: build, AckSeq: j.AckSeq,
+		MaxRTTMicros: s.MaxRTTMicros, BuildSHA256: build, VMs: s.VMs, OrderID: s.OrderID, AckSeq: j.AckSeq,
 	})
 	if err != nil {
 		return false, err
@@ -175,9 +180,9 @@ func (w *worker) apply(reply ReportReply, now time.Time) (drainStarted bool, fir
 	for _, d := range reply.Documents {
 		switch d.Kind {
 		case KindKeyCertificate:
-			keep(j.addKeyCertificate(d.Token))
+			keep(j.addKeyCertificate(d.Envelope))
 		case KindFloor:
-			keep(j.addFloor(d.Token))
+			keep(j.addFloor(d.Envelope))
 		}
 	}
 	if reply.MachineCertificate != "" {

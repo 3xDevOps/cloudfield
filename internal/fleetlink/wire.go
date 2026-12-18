@@ -23,8 +23,15 @@ const (
 	ReportPath = "/v1/worker/report"
 )
 
-// MaxBody bounds a request and a reply.
-const MaxBody = 64 << 10
+// MaxRequest bounds what a worker posts and MaxReply what it reads back:
+// a reply may carry several signed documents of up to 64 KiB each.
+const (
+	MaxRequest = 64 << 10
+	MaxReply   = 1 << 20
+)
+
+// Version is the version of every message and worker-signed payload here.
+const Version = 1
 
 // The kinds of signed document on the fleet link.
 const (
@@ -32,6 +39,7 @@ const (
 	KindFloor              = "floor"
 	KindMachineCertificate = "machine-certificate"
 	KindMachineOrder       = "machine-order"
+	KindWorkerJoin         = "worker-join"
 	KindWorkerReport       = "worker-report"
 )
 
@@ -69,10 +77,24 @@ const (
 // expected: a join token, or the supplier's signed identity document for
 // the instance, both as the worker received them.
 type JoinRequest struct {
+	Version           int    `json:"version"`
 	PublicKey         string `json:"public_key"`
 	Token             string `json:"token,omitempty"`
 	IdentityDocument  string `json:"identity_document,omitempty"`
 	IdentitySignature string `json:"identity_signature,omitempty"`
+	// Proof is a worker-join signed with the key, which shows that whoever
+	// presents the proof holds the key.
+	Proof string `json:"proof"`
+}
+
+// WorkerJoin is the payload of a join's proof. CredentialSHA256 is the
+// SHA-256, in lowercase hex, of the token's bytes or of the identity
+// document's.
+type WorkerJoin struct {
+	Version          int    `json:"version"`
+	PublicKey        string `json:"public_key"`
+	CredentialSHA256 string `json:"credential_sha256"`
+	IssuedAt         Time   `json:"issued_at"`
 }
 
 // JoinReply is what a joined worker keeps: its id, the operator's root
@@ -108,6 +130,7 @@ type ReportRequest struct {
 
 // Report is the payload of a worker-report, signed with the worker's key.
 type Report struct {
+	Version            int    `json:"version"`
 	WorkerID           string `json:"worker_id"`
 	MachineCertificate string `json:"machine_certificate"`
 	Seq                uint64 `json:"seq"`
@@ -119,9 +142,13 @@ type Report struct {
 	DiskBytes          uint64 `json:"disk_bytes"`
 	MaxRTTMicros       int64  `json:"max_rtt_us"`
 	BuildSHA256        string `json:"build_sha256"`
-	// AckSeq is the sequence of the last report whose reply the worker
-	// applied and wrote down.
-	AckSeq uint64 `json:"ack_seq,omitempty"`
+	// VMs counts the session VMs on the machine.
+	VMs int `json:"vms"`
+	// OrderID is the drain order being served, and empty outside one.
+	OrderID string `json:"order_id"`
+	// AckSeq is the sequence of the last report whose whole reply the
+	// worker checked, applied and wrote down, and 0 before the first.
+	AckSeq uint64 `json:"ack_seq"`
 }
 
 // ReportReply answers a report with what the service holds for the worker.
@@ -136,8 +163,8 @@ type ReportReply struct {
 // Document is a signed document with its kind beside it, so that a reader
 // picks the key to check it with before it parses the payload.
 type Document struct {
-	Kind  string `json:"kind"`
-	Token string `json:"token"`
+	Kind     string `json:"kind"`
+	Envelope string `json:"envelope"`
 }
 
 // ErrorBody is the body of every reply that is not 200.

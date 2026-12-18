@@ -28,7 +28,7 @@ func TestJoinWithATokenAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"public_key":"` + pub(key) + `","token":"token-for-tests"}`
+	want := `{"version":1,"public_key":"` + pub(key) + `","token":"token-for-tests","proof":"` + f.joins[0].Proof + `"}`
 	if got := string(f.rawJoins[0]); got != want {
 		t.Errorf("join body = %s, want %s", got, want)
 	}
@@ -116,6 +116,20 @@ func TestNothingIsSentToAnotherKey(t *testing.T) {
 	}
 	if _, err := ReadJoined(dir); !errors.Is(err, ErrNotJoined) {
 		t.Errorf("after a refused join ReadJoined = %v, want ErrNotJoined", err)
+	}
+}
+
+// TestOnlyThePeersOwnCertificateIsPinned: a peer may send any certificate
+// after its own, the pinned service's included, without holding its key.
+func TestOnlyThePeersOwnCertificateIsPinned(t *testing.T) {
+	f := newFakeFleet(t)
+	var reached atomic.Int32
+	other := ownKeyServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }), f.srv.Certificate().Raw)
+	e := f.endpoint()
+	e.URL = other.URL
+	_, err := Join(context.Background(), t.TempDir(), e, Credential{Token: "token-for-tests"}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "does not match the pin") || reached.Load() != 0 {
+		t.Fatalf("Join = %v with %d requests received, want the pin refusal and none", err, reached.Load())
 	}
 }
 

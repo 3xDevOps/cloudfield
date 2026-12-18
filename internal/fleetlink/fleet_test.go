@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"math/big"
@@ -109,9 +110,7 @@ func (f *fakeFleet) drainOrder(key ed25519.PrivateKey, id string, edit func(*Mac
 	return mustSign(f.t, key, KindMachineOrder, o)
 }
 
-// ownKeyServer is a TLS server with a key of its own: every server of
-// httptest.NewTLSServer presents the same certificate.
-func ownKeyServer(t *testing.T, h http.Handler) *httptest.Server {
+func selfSigned(t *testing.T) (der []byte, key *ecdsa.PrivateKey) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -119,12 +118,21 @@ func ownKeyServer(t *testing.T, h http.Handler) *httptest.Server {
 	}
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err = x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return der, key
+}
+
+// ownKeyServer is a TLS server with a key of its own, which presents
+// also after its own certificate: every server of httptest.NewTLSServer
+// presents the same one.
+func ownKeyServer(t *testing.T, h http.Handler, also ...[]byte) *httptest.Server {
+	t.Helper()
+	der, key := selfSigned(t)
 	srv := httptest.NewUnstartedServer(h)
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: append([][]byte{der}, also...), PrivateKey: key}}}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return srv
@@ -152,6 +160,18 @@ func (f *fakeFleet) join(w http.ResponseWriter, r *http.Request) {
 	key, err := decodeKey(req.PublicKey)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "malformed", "no public key")
+		return
+	}
+	credential := sha256.Sum256([]byte(req.Token))
+	if req.Token == "" {
+		document, _ := base64.RawURLEncoding.DecodeString(req.IdentityDocument)
+		credential = sha256.Sum256(document)
+	}
+	var proof WorkerJoin
+	if err := open(key, KindWorkerJoin, req.Proof, &proof); err != nil || req.Version != Version || proof.Version != Version || proof.PublicKey != req.PublicKey ||
+		proof.CredentialSHA256 != hex.EncodeToString(credential[:]) || time.Since(proof.IssuedAt.Time).Abs() > clockSkew {
+		f.t.Errorf("a join's proof did not verify: %+v, %v", proof, err)
+		fail(w, http.StatusForbidden, "denied", "bad proof")
 		return
 	}
 	f.worker = key

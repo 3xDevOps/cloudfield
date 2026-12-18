@@ -22,7 +22,8 @@ type Endpoint struct {
 	// URL is the service's origin, https://host[:port].
 	URL string `json:"url"`
 	// Pin is "sha256:" and the unpadded base64url SHA-256 of the DER
-	// SubjectPublicKeyInfo of a certificate the service presents.
+	// SubjectPublicKeyInfo of the service's own certificate, the first it
+	// presents.
 	Pin string `json:"pin"`
 }
 
@@ -59,9 +60,9 @@ func (r *Refusal) Error() string {
 const requestTimeout = 30 * time.Second
 
 // client reaches the service at e and nothing else: it trusts no
-// certificate authority, accepts a connection only when one certificate
-// the peer presents has the pinned key, checked before any request is
-// written, uses no proxy and follows no redirect.
+// certificate authority, accepts a connection only when the peer's own
+// certificate has the pinned key, checked before any request is written,
+// uses no proxy and follows no redirect.
 func (e Endpoint) client() (*http.Client, error) {
 	pin, err := e.check()
 	if err != nil {
@@ -76,8 +77,10 @@ func (e Endpoint) client() (*http.Client, error) {
 				// refuses every peer without the pinned key.
 				InsecureSkipVerify: true, //nolint:gosec // see above
 				VerifyConnection: func(cs tls.ConnectionState) error {
-					for _, cert := range cs.PeerCertificates {
-						sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+					// Only the leaf: the handshake proves the peer holds its
+					// key, and nothing proves the rest of the list.
+					if len(cs.PeerCertificates) > 0 {
+						sum := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
 						if subtle.ConstantTimeCompare(sum[:], pin) == 1 {
 							return nil
 						}
@@ -98,8 +101,8 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 	if err != nil {
 		return err
 	}
-	if len(body) > MaxBody {
-		return fmt.Errorf("the request to %s is %d bytes, limit %d", path, len(body), MaxBody)
+	if len(body) > MaxRequest {
+		return fmt.Errorf("the request to %s is %d bytes, limit %d", path, len(body), MaxRequest)
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+path, bytes.NewReader(body))
 	if err != nil {
@@ -111,12 +114,12 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 		return err
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxReply+1))
 	if err != nil {
 		return fmt.Errorf("read the fleet service's reply: %w", err)
 	}
-	if len(raw) > MaxBody {
-		return fmt.Errorf("the fleet service's reply is over %d bytes", MaxBody)
+	if len(raw) > MaxReply {
+		return fmt.Errorf("the fleet service's reply is over %d bytes", MaxReply)
 	}
 	if resp.StatusCode != http.StatusOK {
 		refusal := &Refusal{Status: resp.StatusCode}
