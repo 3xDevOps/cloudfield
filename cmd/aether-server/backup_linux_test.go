@@ -53,7 +53,7 @@ func TestBackupRestoreConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = log.Close() }()
-	if err := log.Append(&acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "check build"}}); err != nil {
+	if err = log.Append(&acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "check build"}}); err != nil {
 		t.Fatal(err)
 	}
 	kept := []string{"scheduler/vm-databases/" + r + "/disk.img",
@@ -64,15 +64,15 @@ func TestBackupRestoreConversation(t *testing.T) {
 		"vm/images/bases/other/base", "vm/" + r + "/memory", "operator.last.json"}
 	for _, name := range append(kept, skipped...) {
 		path := filepath.Join(src, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte("8\n"), 0600); err != nil {
+		if err = os.WriteFile(path, []byte("8\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	archive := filepath.Join(t.TempDir(), "backup.tar")
-	if err := recoveryCommand("backup", []string{"--snapshot", src, "--output", archive}, io.Discard); err == nil || !strings.Contains(err.Error(), "writable") {
+	if err = recoveryCommand("backup", []string{"--snapshot", src, "--output", archive}, io.Discard); err == nil || !strings.Contains(err.Error(), "writable") {
 		t.Fatalf("writable input: %v", err)
 	}
 	// No writes during this cut, but the latest conversation is still in the WAL.
@@ -80,47 +80,47 @@ func TestBackupRestoreConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetRunAgentSession(ctx, run.ID, "later"); err != nil {
+	if err = db.SetRunAgentSession(ctx, run.ID, "later"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := archiveSnapshot(src, archive); !errors.Is(err, os.ErrExist) {
+	if _, err = archiveSnapshot(src, archive); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("second backup: %v", err)
 	}
 	dst := filepath.Join(t.TempDir(), "restored")
-	if _, err := restoreSnapshot(archive, strings.Repeat("0", 64), dst, 0); err == nil || !strings.Contains(err.Error(), "mismatch") {
+	if _, err = restoreSnapshot(archive, strings.Repeat("0", 64), dst, 0); err == nil || !strings.Contains(err.Error(), "mismatch") {
 		t.Fatalf("wrong digest: %v", err)
 	}
-	if _, err := restoreSnapshot(archive, sum, dst, ^uint64(0)); err == nil || !strings.Contains(err.Error(), "exhausted") {
+	if _, err = restoreSnapshot(archive, sum, dst, ^uint64(0)); err == nil || !strings.Contains(err.Error(), "exhausted") {
 		t.Fatalf("epoch overflow: %v", err)
 	}
-	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial restore visible: %v", err)
 	}
 	var result bytes.Buffer
 	args := []string{"--input", archive, "--data-dir", dst, "--sha256", sum, "--epoch-floor", "11"}
-	if err := recoveryCommand("restore", args, &result); err == nil {
+	if err = recoveryCommand("restore", args, &result); err == nil {
 		t.Fatal("accepted restore with no fencing decision")
 	}
-	if err := recoveryCommand("restore", append(args, "--drill"), &result); err != nil || result.String() != "12\n" {
+	if err = recoveryCommand("restore", append(args, "--drill"), &result); err != nil || result.String() != "12\n" {
 		t.Fatalf("restore: %q, %v", result.String(), err)
 	}
-	if epoch, err := store.ControllerEpoch(dst); err != nil || epoch != 12 {
-		t.Fatalf("restored epoch %d, %v", epoch, err)
+	if epoch, epochErr := store.ControllerEpoch(dst); epochErr != nil || epoch != 12 {
+		t.Fatalf("restored epoch %d, %v", epoch, epochErr)
 	}
-	if got, err := serverID(dst); err != nil || got != id {
-		t.Fatalf("server identity changed: %v", err)
+	if got, idErr := serverID(dst); idErr != nil || got != id {
+		t.Fatalf("server identity changed: %v", idErr)
 	}
 	for _, name := range kept {
-		if _, err := os.Stat(filepath.Join(dst, name)); err != nil {
+		if _, err = os.Stat(filepath.Join(dst, name)); err != nil {
 			t.Error(err)
 		}
 	}
 	for _, name := range skipped {
-		if _, err := os.Stat(filepath.Join(dst, name)); !errors.Is(err, os.ErrNotExist) {
+		if _, err = os.Stat(filepath.Join(dst, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("unexpected %s: %v", name, err)
 		}
 	}
-	if _, err := restoreSnapshot(archive, sum, dst, 0); !errors.Is(err, os.ErrExist) {
+	if _, err = restoreSnapshot(archive, sum, dst, 0); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("existing destination: %v", err)
 	}
 	history, err := acphost.OpenLogReadOnly(filepath.Join(dst, transcript))
@@ -141,7 +141,7 @@ func TestBackupRestoreConversation(t *testing.T) {
 	if err != nil || got.HarnessSessionID != "conversation-1" || got.SandboxReleasedAt == nil || got.Status != domain.RunNeedsAttention {
 		t.Fatalf("restored session = %+v, %v", got, err)
 	}
-	if err := copyDB.ClaimRunSandbox(ctx, got); err != nil {
+	if err = copyDB.ClaimRunSandbox(ctx, got); err != nil {
 		t.Fatal(err)
 	}
 }
