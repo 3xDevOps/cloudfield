@@ -82,7 +82,7 @@ func TestAttentionListsARefusedCheckout(t *testing.T) {
 	if it.Kind != protocol.AttentionKindCheckoutRefused || it.Reason != "Diff not current: "+ceiling+" Reported by the session: git fsck: missing blob" || it.Since != want {
 		t.Fatalf("refused checkout item = %+v, want its owner's checkout-refused row since %s", it, want)
 	}
-	if got := e.srv.runSnapshot(e.run).CheckoutRefused; got == nil || got.Error != ceiling || got.Reported != "git fsck: missing blob" || got.Since != want {
+	if got := e.srv.runSnapshot(ctx, e.member.ID, e.run).CheckoutRefused; got == nil || got.Error != ceiling || got.Reported != "git fsck: missing blob" || got.Since != want {
 		t.Fatalf("session record's checkout_refused = %+v, want the refusal since %s", got, want)
 	}
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
@@ -95,7 +95,7 @@ func TestAttentionListsARefusedCheckout(t *testing.T) {
 	if it, ok := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID]; ok {
 		t.Fatalf("a session whose diff is current again is listed: %+v", it)
 	}
-	if got := e.srv.runSnapshot(e.run).CheckoutRefused; got != nil {
+	if got := e.srv.runSnapshot(ctx, e.member.ID, e.run).CheckoutRefused; got != nil {
 		t.Fatalf("session record's checkout_refused once current = %+v", got)
 	}
 }

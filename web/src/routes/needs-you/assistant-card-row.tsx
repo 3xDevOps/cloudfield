@@ -20,7 +20,12 @@ export function AssistantCardRow({ item, card }: { item: AttentionItem; card: No
         title={item.title}
         source="The Assistant asks for your approval"
         meta={<>expires <RelativeTime at={card.expires_at} /></>}
-        description={<span className="text-text">{item.reason}</span>}
+        description={(
+          <>
+            <span className="text-text">{item.reason}</span>
+            {card.not_alone && <p className="mt-1.5 text-text">{card.not_alone}</p>}
+          </>
+        )}
         footer={(
           <RequestFooter className="static">
             <RequestActions>

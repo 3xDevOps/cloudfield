@@ -460,3 +460,22 @@ func TestSQLiteLogReadsAndAppendsDoNotWaitForEachOther(t *testing.T) {
 		t.Errorf("append beside busy readers: %v", err)
 	}
 }
+
+func TestDurableCommitsOnReopenedEventWriter(t *testing.T) {
+	for _, durable := range []bool{false, true} {
+		l, err := OpenSQLiteLogWithDurability(filepath.Join(t.TempDir(), "events.db"), durable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		l.db.SetMaxIdleConns(0)
+		var mode int
+		want := 1
+		if durable {
+			want = 2
+		}
+		if err := l.db.QueryRow("PRAGMA synchronous").Scan(&mode); err != nil || mode != want {
+			t.Fatalf("durable = %t, synchronous = %d, want %d, err = %v", durable, mode, want, err)
+		}
+	}
+}

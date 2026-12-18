@@ -195,6 +195,37 @@ func TestNeedKeyFollowsTheStandingState(t *testing.T) {
 	}
 }
 
+// TestAHeldStartIsAsOldAsItsFirstHold: each start of a session held for
+// its owner is a need of its own, waiting since the first hold, as the
+// session's status time on the wire reads; once the session started, its
+// status time is its age again.
+func TestAHeldStartIsAsOldAsItsFirstHold(t *testing.T) {
+	t.Parallel()
+	held := time.Date(2026, 10, 16, 6, 0, 0, 0, time.UTC)
+	later := held.Add(10 * time.Minute)
+	first := &domain.Run{Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou,
+		Reason: domain.SandboxNotStartedReasonPrefix + carriedOnlyLFS, StatusChangedAt: &held, HeldForOwnerAt: &held}
+	again := *first
+	again.StatusChangedAt = &later
+	a, b := needOf(first, nil, false), needOf(&again, nil, false)
+	if a.key == b.key {
+		t.Errorf("both holds have key %q, want one need each", a.key)
+	}
+	if !a.since.Equal(held) || !b.since.Equal(held) {
+		t.Errorf("the holds wait since %s and %s, want the first hold, %s", a.since, b.since, held)
+	}
+	if got := protocol.RunFromDomain(&again).StatusChangedAt; got == nil || *got != held.Format(time.RFC3339) {
+		t.Errorf("status_changed_at = %v, want the first hold, %s", got, held.Format(time.RFC3339))
+	}
+	started := again
+	startedAt := later.Add(time.Minute)
+	stopped := startedAt.Add(time.Minute)
+	started.StartedAt, started.StatusChangedAt = &startedAt, &stopped
+	if since := needOf(&started, nil, false).since; !since.Equal(stopped) {
+		t.Errorf("a session started after its hold waits since %s, want its status time, %s", since, stopped)
+	}
+}
+
 func TestRunTitle(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("word ", 40)

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -670,7 +671,7 @@ func TestBriefDropsPinsOnlyPastBudgets(t *testing.T) {
 		!strings.Contains(text, " more pinned notes did not fit\n") || strings.Contains(text, "Recent sessions") {
 		t.Fatalf("brief over the pin budgets is %d bytes:\n%s", len(text), text)
 	}
-	result, err := svc.DescribeBrief(ctx, f.ws.ID, f.dana.ID, f.dana.ID)
+	result, err := svc.DescribeBrief(ctx, f.ws.ID, f.dana.ID, carry.Person(f.dana.ID))
 	if err != nil || result.Context == nil || len(result.Context.Recent) != 0 || len(result.Context.Pins) != strings.Count(text, "- note-") {
 		t.Fatalf("brief parts include dropped lines: %+v, %v", result.Context, err)
 	}
@@ -885,7 +886,7 @@ func TestMemoryLeavesOutSessionsWithAnUnreachableWorkspace(t *testing.T) {
 		if pageErr != nil || (len(page.Items) == 1) != tc.sees {
 			t.Errorf("%s page = %+v, %v; want the report note %v", tc.who.DisplayName, page.Items, pageErr, tc.sees)
 		}
-		result, describeErr := scoped.DescribeBrief(ctx, f.ws.ID, tc.who.ID, tc.who.ID)
+		result, describeErr := scoped.DescribeBrief(ctx, f.ws.ID, tc.who.ID, carry.Person(tc.who.ID))
 		if describeErr != nil || result.Context == nil || (len(result.Context.Recent) == 1) != tc.sees {
 			t.Errorf("%s brief parts = %+v, %v; want the session %v", tc.who.DisplayName, result.Context, describeErr, tc.sees)
 		}

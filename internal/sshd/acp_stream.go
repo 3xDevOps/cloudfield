@@ -89,6 +89,10 @@ func (s *Server) serveACP(ctx context.Context, member domain.MemberID, ch subsys
 		refuse(protocol.CodeInvalidParams, "session "+req.RunID+" does not run its agent over ACP")
 		return
 	}
+	if perr := s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		refuse(perr.Code, perr.Message)
+		return
+	}
 	if (req.Write || req.ReleaseControl) && req.ControlSessionID == "" {
 		refuse(protocol.CodeInvalidParams, "control_session_id is required")
 		return
@@ -217,7 +221,14 @@ func (a *acpStream) pump(stream scheduler.ACPStream) int {
 	}
 }
 
+// item sends it, or, when the member no longer reads the session's
+// transcript, the refusal's message as a control frame in its place, and
+// ends the stream.
 func (a *acpStream) item(it acphost.Item) error {
+	if perr := a.s.transcriptRefusal(a.ctx, a.member, a.run.ID); perr != nil {
+		_ = a.write(protocol.DashAttachControl{Type: protocol.DashAttachControlFrame, Code: perr.Code, Error: perr.Message})
+		return perr
+	}
 	b, truncated, err := it.Wire(protocol.ACPWireItemBytes)
 	if err != nil {
 		return err

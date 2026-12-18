@@ -35,7 +35,7 @@ func TestReopenOfAKeptCheckoutMovesItsOriginToAndFromTheEndpoint(t *testing.T) {
 	}
 	t.Run("reopen", func(t *testing.T) {
 		for _, step := range steps {
-			got, err := e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, false, true)
+			got, err := e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, false, true, "")
 			if err != nil || len(got) != 1 || got[0].How != ReopenReused {
 				t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
 			}
@@ -46,7 +46,7 @@ func TestReopenOfAKeptCheckoutMovesItsOriginToAndFromTheEndpoint(t *testing.T) {
 	})
 	t.Run("account move", func(t *testing.T) {
 		for _, step := range steps {
-			if err := e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, true); err != nil {
+			if err := e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, true, ""); err != nil {
 				t.Fatal(err)
 			}
 			if origin := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); origin != step.want {
@@ -78,11 +78,11 @@ func TestReopenOfANeverCarriedSessionRunsNoGitOnAKeptCheckout(t *testing.T) {
 	}
 	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
 	origins := map[domain.WorkspaceID]string{"ws1": "http://git.cloudfield.internal/ws1.git"}
-	got, err := e.ReopenRunCheckout(ctx, &run, origins, false, false)
+	got, err := e.ReopenRunCheckout(ctx, &run, origins, false, false, "")
 	if err != nil || len(got) != 1 || got[0].How != ReopenReused {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
 	}
-	if err = e.ReoriginRunCheckout(ctx, &run, origins, false); err != nil {
+	if err = e.ReoriginRunCheckout(ctx, &run, origins, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(calls); !os.IsNotExist(err) {
@@ -105,11 +105,11 @@ func TestUncarriedReopenRestoresAnEndpointOrigin(t *testing.T) {
 	const workspace, endpoint = "https://git.example.test/acme/app.git", "http://git.cloudfield.internal/ws1.git"
 	for name, reopen := range map[string]func(*domain.Run, map[domain.WorkspaceID]string) error{
 		"reopen": func(run *domain.Run, origins map[domain.WorkspaceID]string) error {
-			_, err := e.ReopenRunCheckout(ctx, run, origins, false, false)
+			_, err := e.ReopenRunCheckout(ctx, run, origins, false, false, "")
 			return err
 		},
 		"account move": func(run *domain.Run, origins map[domain.WorkspaceID]string) error {
-			return e.ReoriginRunCheckout(ctx, run, origins, false)
+			return e.ReoriginRunCheckout(ctx, run, origins, false, "")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -138,7 +138,7 @@ func TestUncarriedReopenRestoresAnEndpointOrigin(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := domain.Run{ID: "run-vm", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
-		if _, err = e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": workspace}, false, false); err != nil {
+		if _, err = e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": workspace}, false, false, ""); err != nil {
 			t.Fatal(err)
 		}
 		if kept, err := e.KeptCheckoutOf(run.ID); err != nil || kept.Confined {
@@ -179,7 +179,7 @@ func TestVMEmptyOriginAcrossConfinementChanges(t *testing.T) {
 	}
 	reopen := func(t *testing.T, e *Engine, run *domain.Run, origin string) {
 		t.Helper()
-		got, err := e.ReopenRunCheckout(t.Context(), run, map[domain.WorkspaceID]string{"ws1": origin}, false, true)
+		got, err := e.ReopenRunCheckout(t.Context(), run, map[domain.WorkspaceID]string{"ws1": origin}, false, true, "")
 		if err != nil || len(got) != 1 || got[0].How != ReopenReused {
 			t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
 		}
@@ -238,11 +238,138 @@ func TestKeptHostCheckoutRestoresEndpointAfterNoOrigin(t *testing.T) {
 	}
 	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
 	for _, origin := range []string{"", endpoint} {
-		if _, err = e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": origin}, false, true); err != nil {
+		if _, err = e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": origin}, false, true, ""); err != nil {
 			t.Fatalf("reopen given %q: %v", origin, err)
 		}
 	}
 	if got := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); got != endpoint {
 		t.Errorf("origin = %q, want the endpoint", got)
+	}
+}
+
+// A carried reopen of a kept checkout drops the push URLs and URL rewrites
+// in its own git configuration; a reopen given the workspace's own origin
+// keeps them, of a session carried before or not.
+func TestKeptCheckoutRedirectsResetAfterConfinedSandbox(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", endpoint, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	redirect := func() {
+		runCheckoutGit(t, checkout, "config", "--replace-all", "remote.origin.pushurl", "https://git.example.test/acme/elsewhere.git")
+		runCheckoutGit(t, checkout, "config", "--add", "remote.origin.pushurl", "https://git.example.test/acme/other.git")
+		runCheckoutGit(t, checkout, "config", "url.https://git.example.test/.insteadOf", "http://git.cloudfield.internal/")
+		runCheckoutGit(t, checkout, "config", "url.https://git.example.test/.pushInsteadOf", "http://git.cloudfield.internal/")
+	}
+	redirects := func() string {
+		data, readErr := os.ReadFile(filepath.Join(checkout, ".git", "config"))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var found []string
+		for _, key := range []string{"pushurl", "insteadof"} {
+			if strings.Contains(strings.ToLower(string(data)), key) {
+				found = append(found, key)
+			}
+		}
+		return strings.Join(found, ",")
+	}
+	redirect()
+	const own = "https://git.example.test/acme/ws1.git"
+	for _, carried := range []bool{false, true} {
+		if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": own}, carried, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := redirects(); got != "pushurl,insteadof" {
+			t.Fatalf("a reopen given the workspace's own origin, of a session carried before %v, left %q, want both kept", carried, got)
+		}
+	}
+	for name, reopen := range map[string]func() error{
+		"reopen": func() error {
+			_, reopenErr := e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, false, true, "")
+			return reopenErr
+		},
+		"account move": func() error {
+			return e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, true, "")
+		},
+	} {
+		redirect()
+		if err = reopen(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := redirects(); got != "" {
+			t.Errorf("%s: the checkout still redirects: %s", name, got)
+		}
+		if origin := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); origin != endpoint {
+			t.Errorf("%s: origin = %s, want the endpoint", name, origin)
+		}
+	}
+}
+
+// A carried reopen drops the redirects in every git configuration file of
+// a kept checkout: a file .git/config includes, with or without a
+// condition, .git/config.worktree, and a submodule's config. A locked
+// configuration fails the reopen with git's own error.
+func TestCarriedReopenDropsRedirectsInEveryConfigFile(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", endpoint, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	const push = "[remote \"origin\"]\n\tpushurl = https://git.example.test/acme/elsewhere.git\n[url \"https://git.example.test/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n"
+	files := []string{"more", "conditional", "config.worktree", "modules/lib/a/config"}
+	write := func(rel, content string) {
+		file := filepath.Join(checkout, ".git", rel)
+		if mkErr := os.MkdirAll(filepath.Dir(file), 0o755); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if writeErr := os.WriteFile(file, []byte(content), 0o644); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	runCheckoutGit(t, checkout, "config", "include.path", "more")
+	runCheckoutGit(t, checkout, "config", "includeIf.onbranch:"+branch+".path", "conditional")
+	runCheckoutGit(t, checkout, "config", "extensions.worktreeConfig", "true")
+	write("modules/lib/a/HEAD", "ref: refs/heads/main\n")
+	for _, rel := range files {
+		write(rel, push)
+	}
+	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range files {
+		data, readErr := os.ReadFile(filepath.Join(checkout, ".git", rel))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if lower := strings.ToLower(string(data)); strings.Contains(lower, "pushurl") || strings.Contains(lower, "insteadof") {
+			t.Errorf(".git/%s still redirects: %q", rel, data)
+		}
+	}
+
+	runCheckoutGit(t, checkout, "config", "remote.origin.pushurl", "https://git.example.test/acme/elsewhere.git")
+	write("config.lock", "")
+	err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, true, "")
+	if err == nil || !strings.Contains(err.Error(), "could not lock config file") || !strings.Contains(err.Error(), "remote.origin.pushurl in .git/config") {
+		t.Errorf("reopen with a locked configuration = %v, want git's lock error naming the key and file", err)
 	}
 }

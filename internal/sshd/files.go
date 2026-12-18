@@ -76,7 +76,7 @@ func (s *Server) filesTree(ctx context.Context, member domain.MemberID, params j
 	if reader == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "files.tree: file browsing is not enabled"}
 	}
-	run, workspace, perr := s.resolveRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
+	run, workspace, perr := s.readRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
 	if perr != nil {
 		return nil, perr
 	}
@@ -198,7 +198,7 @@ func (s *Server) filesScope(ctx context.Context, member domain.MemberID, method,
 	if files == nil {
 		return fileChange{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file browsing is not enabled"}
 	}
-	checkout, workspace, perr := s.resolveRepo(ctx, member, runID, workspaceID, repo)
+	checkout, workspace, perr := s.readRepo(ctx, member, runID, workspaceID, repo)
 	if perr != nil {
 		return fileChange{}, perr
 	}
@@ -227,7 +227,7 @@ func (s *Server) readRepoFile(ctx context.Context, member domain.MemberID, metho
 	if reader == nil {
 		return gitengine.FileRead{}, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file browsing is not enabled"}
 	}
-	run, workspace, perr := s.resolveRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
+	run, workspace, perr := s.readRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
 	if perr != nil {
 		return gitengine.FileRead{}, "", perr
 	}
@@ -470,7 +470,7 @@ func (s *Server) filesDiff(ctx context.Context, member domain.MemberID, params j
 	if reader == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "files.diff: file browsing is not enabled"}
 	}
-	checkout, _, perr := s.resolveRepo(ctx, member, p.RunID, "", p.Repo)
+	checkout, _, perr := s.readRepo(ctx, member, p.RunID, "", p.Repo)
 	if perr != nil {
 		return nil, perr
 	}

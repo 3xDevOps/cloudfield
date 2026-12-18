@@ -11,8 +11,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type extraCapture struct {
@@ -64,7 +64,7 @@ func (s *Scheduler) captureExtras(ctx context.Context, bases BaseCapture, repos 
 func checkoutOrigin(run *domain.Run, ws *domain.Workspace, confined bool) string {
 	if pr := run.StartPR; pr != nil && !confined {
 		repo, ok := carry.GitHubRepository(ws.Origin)
-		if !ok || !github.SameRepository(repo, pr.HeadRepository) {
+		if !ok || !protocol.SameRepository(repo, pr.HeadRepository) {
 			return gitengine.NoCheckoutOrigin
 		}
 	}
