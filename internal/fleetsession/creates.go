@@ -119,22 +119,26 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	}
 
 	controller := l.Controller
+	admitID := callID("admit", controller, run, generation, s.CreateID)
 	id := callID("create", controller, run, generation, s.CreateID)
 	if again {
-		// Asked with no operation, the machine reads its answer to the
-		// create and begins nothing.
-		create, lookErr := r.teams.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: run, Generation: generation})
-		switch {
-		case lookErr != nil:
-			return nil, status.Error(codes.Unavailable, "this machine cannot take the create")
-		case !create.GetRepeat():
-			reply.Error = "this machine did not finish the create, and does not begin it again: state another"
-			return reply, nil
+		// Asked with no operation, the machine reads its answer to a call
+		// and begins nothing: to the create, or to its admission where
+		// that was not given and the create so never began.
+		for _, recorded := range []string{id, admitID} {
+			answer, lookErr := r.teams.Call(ctx, &hostpb.CallRequest{OpId: recorded, RunId: run, Generation: generation})
+			if lookErr != nil {
+				return nil, status.Error(codes.Unavailable, "this machine cannot take the create")
+			}
+			if answer.GetRepeat() && (recorded == id || answer.GetStatus() != hostcall.StatusDone) {
+				return relayed(reply, answer, recorded), nil
+			}
 		}
-		return relayed(reply, create, id), nil
+		reply.Error = "this machine did not finish the create, and does not begin it again: state another"
+		return reply, nil
 	}
 	admit, err := r.teams.Call(ctx, &hostpb.CallRequest{
-		OpId: callID("admit", controller, run, generation, s.CreateID), RunId: run, Generation: generation, Seq: req.GetSeq() - 1, Op: "admit",
+		OpId: admitID, RunId: run, Generation: generation, Seq: req.GetSeq() - 1, Op: "admit",
 	})
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "this machine cannot take the create")

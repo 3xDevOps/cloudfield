@@ -358,8 +358,13 @@ func TestACreateTheMachineRefusesMakesNothing(t *testing.T) {
 				t.Fatalf("the create: %v", reply)
 			}
 			c.shut(h, false)
-			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused {
+			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || !reply.GetRepeat() {
 				t.Errorf("the refused create asked again: %v", reply)
+			}
+			h.reopen()
+			first, l = h.on(teamA, firstOfA)
+			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || !reply.GetRepeat() {
+				t.Errorf("the refused create asked again after a restart: %v", reply)
 			}
 			if got := h.did(); len(got) != 0 {
 				t.Fatalf("a refused create reached the machine's VMs: %v", got)
