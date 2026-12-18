@@ -2359,7 +2359,9 @@ and any saved Docker images separately as described above.
 The archive includes the database and its write-ahead log from the same
 snapshot as the repositories, homes, conversations, VM session state
 disks, artifacts and saved VM environments. It omits running sandboxes,
-live checkouts and work that has yet to reach the server. If a kept
+live checkouts and work that has yet to reach the server. It skips sockets
+and omits named pipes and device nodes in homes, Assistant data,
+transcripts and login directories. If a kept
 checkout blocks the backup, [resume the session and save its work](failure-handling.md)
 before taking another snapshot.
 

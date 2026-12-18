@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/server"
@@ -71,6 +73,12 @@ func TestBackupRestoreConversation(t *testing.T) {
 		if err = os.WriteFile(path, []byte("8\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, pipe := range []string{"homes/member/pipe", "logins/member/agent/pipe", "transcripts/pipe"} {
+		if err = unix.Mkfifo(filepath.Join(src, pipe), 0600); err != nil {
+			t.Fatal(err)
+		}
+		skipped = append(skipped, pipe)
 	}
 	sidecar := filepath.Join("scheduler", r+".json")
 	if err = os.WriteFile(filepath.Join(src, sidecar), []byte(`{"person_paused":true,"container_id":"old","run_id":"`+r+`"}`), 0600); err != nil {
@@ -234,5 +242,15 @@ func TestVMLiveAlternate(t *testing.T) {
 		if err != nil || string(p) != relative {
 			t.Fatalf("expected portable workspace alternate, got %q, %v", p, err)
 		}
+	}
+}
+
+func TestBackupServerFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := unix.Mkfifo(filepath.Join(dir, "controller-epoch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshotFiles(dir, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), "unsupported file") {
+		t.Fatalf("unexpected epoch file: %v", err)
 	}
 }

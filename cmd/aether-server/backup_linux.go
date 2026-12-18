@@ -208,6 +208,12 @@ func snapshotFiles(dir, overlay string, out io.Writer) error {
 		if entry.Type()&fs.ModeSocket != 0 {
 			return nil
 		}
+		if rest != "" && entry.Type()&(fs.ModeNamedPipe|fs.ModeDevice) != 0 {
+			switch first {
+			case "homes", "assistant", "transcripts", "logins":
+				return nil
+			}
+		}
 		if !entry.IsDir() && !entry.Type().IsRegular() && entry.Type()&fs.ModeSymlink == 0 {
 			return fmt.Errorf("unsupported file in snapshot: %s", name)
 		}
