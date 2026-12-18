@@ -2197,6 +2197,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `push/` | The Web Push key, `vapid_key.pem`. Each device's subscription is tied to it. |
 | `slack/` | The Slack bot's `app-token` and `bot-token` ([slack.md](slack.md)). |
 | `preference-tombstones` | A file of deleted preferences, kept beside the database so that restoring an older database does not bring them back. |
+| `artifacts/`, `artifact.key` | Encrypted session recovery points and their key. The key must stay with the controller. Back up both with the database. |
 | `repos/` | One bare git repository per workspace. Inside each, `saved/<run-id>.git` is a session's private archive: its saved branches and, with `carry-git-work`, its carried git work. Back it up with its repository. |
 | `checkouts/` | One git worktree per session, and each session's recorded diff history in `<run-id>.diffsnap/`. With `session-runtime vm`, `<run-id>/` holds the session's checkout disk instead of a worktree. |
 | `transcripts/` | Terminal recordings and Enhanced conversation logs, kept until you delete the session. The recording of an Environment terminal tab named `login-…`, where a default login's sign-in runs, is deleted when the tab ends ([privacy.md](privacy.md#agent-logins)). |
@@ -2235,6 +2236,14 @@ members saved; they are sparse disks, so copy them with `tar --sparse` or
 `cp --sparse=always`. Like containers, each VM's own disks and saved memory
 are left out: a recovered server keeps those sessions' branches and history,
 and resumes them only in new sandboxes.
+With `carry-git-work` and `durable-commits` enabled together on a VM server,
+include `artifacts/` and `artifact.key` in the stopped server backup. They
+hold encrypted recovery points for local sessions’ agent databases.
+Restore both alongside the matching server database. On a new sandbox
+with no state directory, the server tries the newest point first, then
+the preceding one. If neither can be verified, the session stays stopped.
+Keep the backup private. Anyone with the key and files can read the disks.
+
 Outside the data directory, also back up `/etc/aether/server.conf`, the
 server's options (and `/etc/cloudfield/server.conf` where it exists, or the
 file a `--config` in the unit names), and `/etc/aether/aether-server.env`, the API keys of

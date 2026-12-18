@@ -23,6 +23,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -91,9 +92,11 @@ type Confiner interface {
 }
 
 type Config struct {
-	Store   store.Store
-	Runtime runtime.Runtime
-	Bus     events.Bus
+	Store        store.Store
+	StatePoints  StatePointStore
+	StateObjects *artifact.Folder
+	Runtime      runtime.Runtime
+	Bus          events.Bus
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions
@@ -1114,6 +1117,8 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg.RemoveAll = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	}
 	switch {
+	case (cfg.StateObjects == nil) != (cfg.StatePoints == nil):
+		return nil, errors.New("scheduler: state recovery requires both object storage and a point index")
 	case cfg.Store == nil:
 		return nil, errors.New("scheduler: config requires a Store")
 	case cfg.Runtime == nil:

@@ -440,3 +440,29 @@ func TestAStopPowersOffWithinItsContext(t *testing.T) {
 		t.Fatal("the stop still powers the VM off after its context ended")
 	}
 }
+
+func TestStateCaptureRequiresStoppedGuest(t *testing.T) {
+	h := newHarness(t)
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
+	h.createStarted("run-a", spec)
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	visited := false
+	visit := func(disk *os.File, wake uint64, clean bool) error {
+		visited = true
+		if disk.Name() != filepath.Join(spec.Mounts[0].HostPath, stateDiskFile) || wake != 1 {
+			t.Fatalf("unexpected captured disk %s at wake %d", disk.Name(), wake)
+		}
+		return nil
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err == nil || visited {
+		t.Fatal("read a running guest's disk")
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || !visited {
+		t.Fatalf("saved state: visited %v, err %v", visited, err)
+	}
+}

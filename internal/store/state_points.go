@@ -12,6 +12,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
+func (d *DB) SupportsStatePoints(ctx context.Context) (bool, error) {
+	var mode int
+	if err := d.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&mode); err != nil {
+		return false, fmt.Errorf("store: check state recovery durability: %w", err)
+	}
+	return mode >= 2, nil
+}
+
 // CaptureState commits a verified point before its receipt can be used.
 // This is the local durability boundary. A controller with replication
 // must also wait for the remote copy before issuing the receipt.

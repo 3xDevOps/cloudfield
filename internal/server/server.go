@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -597,7 +598,24 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	var statePoints scheduler.StatePointStore
+	var stateObjects *artifact.Folder
+	if cfg.CarryGitWork && cfg.SessionRuntime == SessionRuntimeVM {
+		durable, checkErr := s.db.SupportsStatePoints(ctx)
+		if checkErr != nil {
+			return nil, checkErr
+		}
+		if durable {
+			stateObjects, err = artifact.OpenLocal(cfg.DataDir)
+			if err != nil {
+				return nil, fmt.Errorf("server: open session recovery storage: %w", err)
+			}
+			statePoints = s.db
+		}
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		StatePoints:    statePoints,
+		StateObjects:   stateObjects,
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,

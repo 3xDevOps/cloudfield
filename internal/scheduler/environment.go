@@ -326,6 +326,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		}
 		plan.Mounts = append(plan.Mounts, pins...)
 		if purpose == EnvironmentPurposeRun && run != nil && s.sessionVMs() {
+			if err := s.restoreMissingState(ctx, run); err != nil {
+				return nil, err
+			}
 			state, stateErr := s.vmStateMounts(run.ID, member.ID, profile, home, env)
 			if stateErr != nil {
 				return nil, stateErr

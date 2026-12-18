@@ -110,3 +110,29 @@ func TestFolderVerifiesBeforePublication(t *testing.T) {
 		t.Fatal("accepted block under another key")
 	}
 }
+
+func TestLocalKeyFollowsTheController(t *testing.T) {
+	dir := t.TempDir()
+	first, err := OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("example")
+	id := sha256.Sum256(data)
+	if err := first.Put(t.Context(), id, data); err != nil {
+		t.Fatal(err)
+	}
+	next, err := OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Durable(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "artifact.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenLocal(dir); err == nil {
+		t.Fatal("created a replacement key over existing objects")
+	}
+}

@@ -610,13 +610,20 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 // recordSaved records whether entry's sleeping VM holds its saved memory.
 func (s *Scheduler) recordSaved(entry *supervised, saved bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = saved, false, false
 	entry.loadErr = ""
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
+	cid := entry.containerID
+	err := s.writeSidecar(entry.sidecar())
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Errorf("record whether the sleeping session is saved: %w", err)
 	}
-	return nil
+	if s.cfg.StateObjects == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.superCtx), wakeTimeout)
+	defer cancel()
+	return s.captureStoppedState(ctx, entry.runID, cid)
 }
 
 // resaveAsleep saves an open session's VM again after a failed wake
