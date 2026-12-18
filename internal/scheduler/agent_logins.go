@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -575,7 +577,22 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 // once the result has waited long enough to be collected.
 func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, err error) {
 	if sign.signsInDefault() {
-		sign.homeGone.Do(func() { s.removeScratch(signInScratchTag + string(sign.member)) })
+		sign.homeGone.Do(func() {
+			name := signInScratchTag + string(sign.member)
+			s.removeScratch(name)
+			s.mu.Lock()
+			left := sign.left
+			s.mu.Unlock()
+			if left == nil {
+				return
+			}
+			// Its sandbox or transcript is still there, and no login
+			// directory names them: the emptied home stays for the
+			// scratch sweep to find them by.
+			if mkErr := os.Mkdir(filepath.Join(s.scratchRoot(), name), 0o700); mkErr != nil {
+				slog.Warn("scheduler: keep the home of a sign-in that left its transcript", "member", sign.member, "error", mkErr)
+			}
+		})
 	}
 	s.mu.Lock()
 	ended, created := sign.ended, sign.created
