@@ -110,7 +110,8 @@ list above again, so nothing begins between the check and the stop.
 - `503`: not ready yet.
 
 The checks of one request take at most 4 seconds; past that the answer is a
-`409` with a `state unknown` line.
+`409` with a `state unknown` line. So is a request whose `durable_mark` the
+server cannot read from the database's files.
 
 A client that connects while the request is being answered is refused and
 retries; a call in that window fails with `the server is stopping because

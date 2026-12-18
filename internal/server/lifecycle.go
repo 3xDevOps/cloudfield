@@ -299,10 +299,11 @@ func (l *lifecycle) serveReady(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (l *lifecycle) serveIdle(w http.ResponseWriter, r *http.Request) {
+	mark, markErr := durableMark(l.dataDir)
 	out := LifecycleStatus{
 		ServerID:          edgeproto.ServerID(l.s.ssh.HostKey().PublicKey()),
 		SleepAfterSeconds: int64(l.sleepAfter / time.Second),
-		DurableMark:       durableMark(l.dataDir),
+		DurableMark:       mark,
 	}
 	if out.Ready = l.ready(); !out.Ready {
 		out.Busy = []string{"sessions from before this start are not recovered yet"}
@@ -310,6 +311,9 @@ func (l *lifecycle) serveIdle(w http.ResponseWriter, r *http.Request) {
 		ctx, done := context.WithTimeout(r.Context(), lifecycleBound)
 		holds, quiet := l.look(ctx)
 		done()
+		if markErr != nil {
+			holds = append(holds, "state unknown: "+markErr.Error())
+		}
 		out.Busy, out.Idle = holds, len(holds) == 0
 		out.QuietSeconds = int64(quiet / time.Second)
 		out.Sleepable = out.Idle && quiet >= l.sleepAfter
@@ -345,8 +349,10 @@ func (l *lifecycle) serveSleep(w http.ResponseWriter, r *http.Request) {
 		holds = []string{fmt.Sprintf("quiet for %s of %s", quiet.Truncate(time.Second), l.sleepAfter)}
 		reopen()
 	}
+	var mark string
 	if len(holds) == 0 {
-		if err := l.settle(ctx); err != nil {
+		var err error
+		if mark, err = l.settle(ctx); err != nil {
 			holds = []string{"state unknown: " + err.Error()}
 			reopen()
 		}
@@ -359,35 +365,47 @@ func (l *lifecycle) serveSleep(w http.ResponseWriter, r *http.Request) {
 	l.sleeping = true
 	l.mu.Unlock()
 	slog.Info("server: stopping because nothing used it", "quiet", quiet.Truncate(time.Second))
-	writeLifecycle(w, http.StatusOK, LifecycleSleep{Sleeping: true, DurableMark: durableMark(l.dataDir)})
+	writeLifecycle(w, http.StatusOK, LifecycleSleep{Sleeping: true, DurableMark: mark})
 	l.stop()
 }
 
-// settle writes the database's write-ahead log into the database and
-// stores the quiet clock for the next start.
-func (l *lifecycle) settle(ctx context.Context) error {
+// settle writes the database's write-ahead log into the database, reads
+// the durable mark, and only then stores the quiet clock for the next
+// start: a sleep that is refused leaves no clock.
+func (l *lifecycle) settle(ctx context.Context) (string, error) {
 	if err := l.s.db.CheckpointWAL(ctx); err != nil {
-		return err
+		return "", err
+	}
+	mark, err := durableMark(l.dataDir)
+	if err != nil {
+		return "", err
 	}
 	l.mu.Lock()
 	since := l.quietSince
 	l.mu.Unlock()
-	return os.WriteFile(filepath.Join(l.dataDir, sleepClockFile), []byte(since.UTC().Format(time.RFC3339Nano)+"\n"), 0600)
+	clock := filepath.Join(l.dataDir, sleepClockFile)
+	if err = os.WriteFile(clock, []byte(since.UTC().Format(time.RFC3339Nano)+"\n"), 0600); err != nil {
+		return "", errors.Join(err, os.Remove(clock))
+	}
+	return mark, nil
 }
 
 // durableMark names the state of the database's files: a write changes the
 // write-ahead log's size, and a checkpoint the database's time.
-func durableMark(dataDir string) string {
+func durableMark(dataDir string) (string, error) {
 	path := StorePath(dataDir)
 	db, err := os.Stat(path)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var wal int64
-	if st, err := os.Stat(path + "-wal"); err == nil {
+	switch st, werr := os.Stat(path + "-wal"); {
+	case werr == nil:
 		wal = st.Size()
+	case !errors.Is(werr, os.ErrNotExist):
+		return "", werr
 	}
-	return fmt.Sprintf("%x-%x-%x", db.ModTime().UnixNano(), db.Size(), wal)
+	return fmt.Sprintf("%x-%x-%x", db.ModTime().UnixNano(), db.Size(), wal), nil
 }
 
 func writeLifecycle(w http.ResponseWriter, status int, body any) {

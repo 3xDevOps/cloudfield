@@ -324,3 +324,63 @@ func TestLifecycleRefusedCloseHoldsTheSleep(t *testing.T) {
 	}
 	l.s.ssh.OpenToClients()
 }
+
+// A sleep whose durable mark cannot be read is refused: the server serves
+// on, admits again and leaves no quiet clock behind.
+func TestLifecycleSleepNeedsADurableMark(t *testing.T) {
+	root := lifecycleRoot(t)
+	l := serveLifecycle(t, root, 100*time.Millisecond)
+	l.quiet(t)
+	db := StorePath(root)
+	if err := os.Rename(db, db+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.idle(t); got.Idle || got.Sleepable || got.DurableMark != "" || len(got.Busy) != 1 || !strings.HasPrefix(got.Busy[0], "state unknown: ") {
+		t.Fatalf("idle without a durable mark: %+v", got)
+	}
+	status, out := l.sleep(t)
+	if status != http.StatusConflict || out.Sleeping || out.DurableMark != "" || len(out.Busy) != 1 || !strings.HasPrefix(out.Busy[0], "state unknown: ") {
+		t.Fatalf("a sleep without a durable mark: %d %+v", status, out)
+	}
+	select {
+	case <-l.stopped:
+		t.Fatal("the server was told to stop")
+	default:
+	}
+	if _, err := os.Stat(filepath.Join(root, sleepClockFile)); !os.IsNotExist(err) {
+		t.Fatalf("the quiet clock after a refused sleep: %v", err)
+	}
+	if err := os.Rename(db+".away", db); err != nil {
+		t.Fatal(err)
+	}
+	if status, out = l.sleep(t); status != http.StatusOK || out.DurableMark == "" {
+		t.Fatalf("a sleep once the mark can be read: %d %+v", status, out)
+	}
+	l.stops(t)
+}
+
+// A write-ahead log that cannot be read leaves no mark; one that is absent
+// counts as empty.
+func TestDurableMark(t *testing.T) {
+	root := t.TempDir()
+	db := StorePath(root)
+	if err := os.MkdirAll(filepath.Dir(db), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if mark, err := durableMark(root); err == nil {
+		t.Fatalf("without a database: %q", mark)
+	}
+	if err := os.WriteFile(db, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mark, err := durableMark(root)
+	if err != nil || !strings.HasSuffix(mark, "-1-0") {
+		t.Fatalf("without a write-ahead log: %q, %v", mark, err)
+	}
+	if err = os.Symlink(db+"-wal", db+"-wal"); err != nil {
+		t.Fatal(err)
+	}
+	if mark, err = durableMark(root); err == nil {
+		t.Fatalf("with a write-ahead log that cannot be read: %q", mark)
+	}
+}
