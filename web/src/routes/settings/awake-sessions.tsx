@@ -19,8 +19,8 @@ const hour = 3600
 /** Each number the row edits: `whole` refuses a fraction, `unit` is what one typed unit is in the setting's own. */
 const fields: { key: NumberKey; label: string; help: string; off: string; whole?: boolean; unit?: number; max?: number }[] = [
   { key: 'max_awake_sessions', label: 'Sessions awake at once', help: 'With this many awake, a new start is queued until one of them sleeps or ends.', off: 'No limit', whole: true },
-  { key: 'cpu_floor', label: 'CPUs kept per awake session', help: 'A new start is queued when admitting it would leave each awake session fewer CPUs than this.', off: 'Off' },
-  { key: 'host_cpu_reserve', label: 'CPUs kept for the host', help: 'Subtracted from the server’s CPUs first. With 16 CPUs, 2 kept for the host and 0.5 per session, at most 28 are awake.', off: '0' },
+  { key: 'cpu_floor', label: 'Cores kept per awake session', help: 'Physical CPU cores. A new start is queued when admitting it would leave each awake session fewer than this.', off: 'Off' },
+  { key: 'host_cpu_reserve', label: 'Cores kept for the host', help: 'Subtracted from the server’s cores first. With 16 cores, 2 kept for the host and 0.5 per session, at most 28 are awake.', off: '0' },
   { key: 'session_slice_weight', label: 'CPU weight of all sessions', help: '1 to 10000. systemd gives a slice 100 unless told otherwise.', off: 'Unchanged', whole: true, max: 10000 },
   { key: 'max_waiting_starts', label: 'Waiting launches per member', help: 'Never fewer than the sessions awake at once.', off: '', whole: true },
   { key: 'start_wait_seconds', label: 'Hours a start waits', help: 'After that it gives up and says why. At most 720.', off: '', unit: hour, max: 720 },
@@ -101,7 +101,7 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
       label="Awake sessions"
       help={[
         'A session is awake while its sandbox runs. Set limits here and a start past one is queued until there is room; a person’s start goes before an unattended one. An empty field keeps what the server does today.',
-        `Now: ${read.awake} awake${limit ? ` of ${limit}` : ', no limit'}; the server has ${read.cpus} CPUs.`,
+        `Now: ${read.awake} awake${limit ? ` of ${limit}` : ', no limit'}; the server has ${read.cores} ${read.cores_are_threads ? 'CPU threads (its cores could not be counted)' : 'cores'}.`,
       ].join(' ')}
       control={(
         <Button size="sm" disabled={draft === null || saving || !parsed.settings} onClick={save}>

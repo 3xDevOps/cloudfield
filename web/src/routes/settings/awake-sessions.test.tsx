@@ -20,7 +20,7 @@ async function open(settings: AwakeSettings) {
   })
   const serverAwakeSettings = vi.fn(async (next?: AwakeSettings): Promise<ServerAwakeSettings> => {
     const now = next ?? settings
-    return { settings: now, effective: effective(now), awake: 3, cpus: 16 }
+    return { settings: now, effective: effective(now), awake: 3, cores: 16 }
   })
   render(<AwakeSessionsRow client={{ serverAwakeSettings } as unknown as Api} />)
   await act(async () => {})
@@ -39,18 +39,18 @@ describe('Awake sessions row', () => {
     expect((screen.getByLabelText('Waiting launches per member') as HTMLInputElement).placeholder).toBe('8')
     expect((screen.getByLabelText('Hours a start waits') as HTMLInputElement).placeholder).toBe('24')
     expect((screen.getByLabelText('Spare sessions') as HTMLInputElement).placeholder).toBe('16')
-    expect(screen.getByText(/Now: 3 awake, no limit; the server has 16 CPUs\./)).toBeTruthy()
+    expect(screen.getByText(/Now: 3 awake, no limit; the server has 16 cores\./)).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
 
     fireEvent.change(limit, { target: { value: '2' } })
-    fireEvent.change(screen.getByLabelText('CPUs kept per awake session'), { target: { value: '0.5' } })
+    fireEvent.change(screen.getByLabelText('Cores kept per awake session'), { target: { value: '0.5' } })
     fireEvent.change(screen.getByLabelText('Hours a start waits'), { target: { value: '1.5' } })
     fireEvent.click(screen.getByRole('switch', { name: 'Limit how fast sessions start' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await act(async () => {})
 
     expect(call).toHaveBeenLastCalledWith({ ...off, max_awake_sessions: 2, cpu_floor: 0.5, start_wait_seconds: 5400, start_brakes: true })
-    expect(screen.getByText(/Now: 3 awake of 2; the server has 16 CPUs\./)).toBeTruthy()
+    expect(screen.getByText(/Now: 3 awake of 2; the server has 16 cores\./)).toBeTruthy()
   })
 
   test('refuses a fraction where a whole number is needed and a weight past 10000', async () => {

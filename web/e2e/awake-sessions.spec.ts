@@ -20,7 +20,7 @@ test('a super admin sets how many sessions are awake at once, and the server kee
   await page.goto(`${alice.url}&page=settings&id=server`)
   const row = page.locator('#awake-sessions')
   await row.scrollIntoViewIfNeeded()
-  await expect(row.getByText(/Now: 0 awake, no limit; the server has \d+ CPUs\./)).toBeVisible()
+  await expect(row.getByText(/Now: 0 awake, no limit; the server has \d+ (cores|CPU threads \(its cores could not be counted\))\./)).toBeVisible()
   await expect(row.getByLabel('Sessions awake at once')).toHaveAttribute('placeholder', 'No limit')
   await expect(row.getByLabel('Hours a start waits')).toHaveAttribute('placeholder', '24')
   await expect(row.getByRole('button', { name: 'Save' })).toBeDisabled()
@@ -31,7 +31,7 @@ test('a super admin sets how many sessions are awake at once, and the server kee
   await row.getByLabel('Hours a start waits').fill('1.5')
   await row.getByRole('switch', { name: 'Limit how fast sessions start' }).click()
   await row.getByRole('button', { name: 'Save' }).click()
-  await expect(row.getByText(/Now: 0 awake of 2; the server has \d+ CPUs\./)).toBeVisible()
+  await expect(row.getByText(/Now: 0 awake of 2; the server has \d+ (cores|CPU threads \(its cores could not be counted\))\./)).toBeVisible()
 
   expect(await alice.api.rpc('server.awake_settings', {})).toMatchObject({
     settings: { max_awake_sessions: 2, start_wait_seconds: 5400, start_brakes: true, cpu_floor: 0 },

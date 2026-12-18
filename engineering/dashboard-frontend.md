@@ -10693,7 +10693,7 @@ Categories:
   sessions start** switch. An empty field is `0`; its placeholder says what
   that means (**No limit**, **Off**, **Unchanged**) or the default in force.
   **Hours a start waits** is sent as seconds. The help line says how many
-  sessions are awake, the limit and the server's CPUs. A field that is no
+  sessions are awake, the limit and the server's physical cores. A field that is no
   number the setting takes names itself under the row and disables **Save**,
   which sends all eight settings at once. A failed read shows the error and
   **Try again**; a failed save shows the server's error under the row.
