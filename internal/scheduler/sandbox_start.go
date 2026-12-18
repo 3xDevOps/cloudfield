@@ -296,9 +296,9 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, entry.startErr)
 	case domain.CarriedRefusal(entry.startErr) && ctx.Value(unattendedWake{}) != nil:
 		refused = errors.New("The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again.") //nolint:staticcheck // ST1005: a person reads it as written
-	case entry.startErr != "" && ctx.Value(unattendedWake{}) != nil:
+	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(unattendedWake{}) != nil:
 		refused = fmt.Errorf("the session's sandbox did not start, and Cloudfield does not start it on its own again; resume the session to try again: %s", entry.startErr)
-	case entry.startErr != "" && ctx.Value(resuming{}) == nil:
+	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, entry.startErr)
 	}
 	if refused != nil {
@@ -703,8 +703,11 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		s.sandboxGone(entry, nil)
 		return errStartStopped
 	}
+	waits := s.markReturn(ctx, entry, err)
 	s.sandboxGone(entry, err)
-	s.showNotStarted(ctx, entry)
+	if !waits {
+		s.showNotStarted(ctx, entry)
+	}
 	return err
 }
 

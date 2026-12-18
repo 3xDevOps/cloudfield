@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"strings"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func (e *testEnv) setAwake(t *testing.T, settings domain.AwakeSettings) {
@@ -306,5 +309,77 @@ func TestTheSpareLimitIsSharedByAllMembers(t *testing.T) {
 	e.sched.goSpares(grace.ID)
 	if kept := e.sched.sparesKept.Load(); kept != 2 {
 		t.Fatalf("spares kept once the limit is 2 = %d; want one more, for Grace", kept)
+	}
+}
+
+// On a server with a limit on awake sessions, a released session's new
+// sandbox that memory refuses waits: the session shows no failed start, a
+// server that restarts takes the wait up, and the scheduler builds the
+// sandbox once memory is free.
+func TestAReturnRefusedForMemoryWaitsAndIsRetried(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	ctx := t.Context()
+	run := e.launchACP(t, "say pong")
+	e.opened(t, run.ID)
+	waitFor(t, "the release of the idle session", func() bool {
+		return e.sched.Release(ctx, run.ID, e.member.ID) == nil
+	})
+	e.waitReleased(t, run.ID)
+	if err := e.sched.ReturnWaits(ctx, run.ID); err == nil {
+		t.Fatal("ReturnWaits with no awake setting = nil; want it to say a refused sandbox does not wait")
+	}
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
+
+	mr.setAvailable(100 << 20)
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err == nil {
+		t.Fatal("Resume with 100 MiB available started a sandbox; want the memory refusal")
+	}
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || !e.sched.returnWaits(run.ID) || strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) {
+		t.Fatalf("after the refusal: row %+v, %v, waits %t; want the session to wait for room and show no failed start", row, err, e.sched.returnWaits(run.ID))
+	}
+	if err = e.sched.ReturnWaits(ctx, run.ID); err != nil {
+		t.Fatalf("ReturnWaits = %v; want nil for an open session", err)
+	}
+	if err = e.sched.ReturnWaits(ctx, "run-none"); !errors.Is(err, ErrNoLiveEnvironment) {
+		t.Fatalf("ReturnWaits of no session = %v; want ErrNoLiveEnvironment", err)
+	}
+	e.sched.noteAwake("observed")
+	if state := e.sched.Sandbox(run.ID).State; state != protocol.SandboxNone && state != protocol.SandboxStarting {
+		t.Fatalf("sandbox with memory still short = %q; want none", state)
+	}
+
+	next := e.restartACP(t)
+	if !next.returnWaits(run.ID) {
+		t.Fatal("the next server does not know the session waits for a sandbox")
+	}
+	mr.setAvailable(24 << 30)
+	waitFor(t, "the scheduler to build the sandbox that waited", func() bool {
+		next.noteAwake("observed")
+		return next.Sandbox(run.ID).State == protocol.SandboxAwake && !next.returnWaits(run.ID)
+	})
+}
+
+// With no awake setting a new sandbox that memory refuses fails as it
+// always has: the session shows that its sandbox did not start and waits
+// for a person's Resume.
+func TestWithNoAwakeSettingARefusedReturnDoesNotWait(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	ctx := t.Context()
+	run := e.launchACP(t, "say pong")
+	e.opened(t, run.ID)
+	waitFor(t, "the release of the idle session", func() bool {
+		return e.sched.Release(ctx, run.ID, e.member.ID) == nil
+	})
+	e.waitReleased(t, run.ID)
+	mr.setAvailable(100 << 20)
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err == nil {
+		t.Fatal("Resume with 100 MiB available started a sandbox; want the memory refusal")
+	}
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || e.sched.returnWaits(run.ID) || !strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) {
+		t.Fatalf("after the refusal: row %+v, %v, waits %t; want the failed start shown and no wait", row, err, e.sched.returnWaits(run.ID))
 	}
 }
