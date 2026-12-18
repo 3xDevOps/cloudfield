@@ -127,9 +127,10 @@ type ProcessSpec struct {
 	// its descendants: no set-user-ID program or file capability raises
 	// them.
 	NoNewPrivileges bool
-	// Helper, when set, is the run of a helper StartHelper made: the
-	// process runs in that helper's cgroup, namespaces and mounts.
-	Helper string
+	// Helper, when its Run is set, is the life of a helper StartHelper
+	// made: the process runs in that helper's cgroup, namespaces and
+	// mounts.
+	Helper HelperRef
 }
 
 // BootSpec starts a session: dockerd when NestedDocker is set and the image
@@ -694,7 +695,10 @@ func retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
 }
 
 func (s ProcessSpec) proto() *guestpb.Process {
-	p := &guestpb.Process{Id: s.ID, Argv: s.Argv, Env: s.Env, User: s.User, Dir: s.Dir, Lossless: s.Lossless, NoNewPrivileges: s.NoNewPrivileges, Helper: s.Helper}
+	p := &guestpb.Process{Id: s.ID, Argv: s.Argv, Env: s.Env, User: s.User, Dir: s.Dir, Lossless: s.Lossless, NoNewPrivileges: s.NoNewPrivileges}
+	if s.Helper.Run != "" {
+		p.Helper = s.Helper.proto()
+	}
 	if s.TTY != nil {
 		p.Terminal = s.TTY.proto()
 	}

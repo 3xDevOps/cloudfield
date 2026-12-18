@@ -120,9 +120,10 @@ message Process {
   // no_new_privileges keeps the process and its descendants from gaining
   // privileges through set-user-ID programs or file capabilities.
   bool no_new_privileges = 8;
-  // helper, when set, is the run of a helper started with StartHelper: the
-  // process runs in that helper's cgroup, namespaces and mounts.
-  string helper = 9;
+  // helper, when set, is the life of a helper started with StartHelper:
+  // the process runs in that helper's cgroup, namespaces and mounts, and
+  // is refused once the guest holds another life of the run.
+  HelperRef helper = 9;
 }
 
 message BootRequest {

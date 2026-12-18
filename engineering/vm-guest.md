@@ -1935,10 +1935,13 @@ it.
 `Park` works on a quiesced helper. It refuses a tree with uncommitted
 files or with commits its branch does not hold, unless `discard` is set,
 and a checkout whose copy of the branch is not where the git service left
-it. Then it fetches the branch from the tree's repository into the
-checkout, as the checkout's owner, and leaves the marker
+it. Then, as the checkout's owner, it fetches the branch's objects from
+the tree's repository and moves the checkout's branch with
+`git update-ref <ref> <new> <old>`, which git refuses once the checkout
+put the branch elsewhere, and leaves the marker
 `helpers/<run>.parked.<key>` with the commit. A park that fails changes
-nothing of the tree.
+nothing of the tree. A repeat after one that stopped between the move and
+the marker finds the branch at the tree's commit and ends there.
 
 ### Fencing and removal
 
@@ -1946,7 +1949,9 @@ The guest holds one incarnation of a run. A repeated `StartHelper` for it
 goes on from what stands. One for another incarnation of a run it holds,
 or for an incarnation it removed, is refused, and so is every call whose
 generation or incarnation is not the recorded one: a late call for a
-helper that was replaced cannot touch its replacement.
+helper that was replaced cannot touch its replacement. `Spawn`, `Cut` and
+`Park` name the helper by the same `HelperRef` and are refused the same
+way; a call that waited for a removal to end is refused once it ended.
 
 `FreezeHelper` freezes or thaws the helper's cgroup alone. `QuiesceHelper`
 records that the helper takes no more processes and freezes it, so its

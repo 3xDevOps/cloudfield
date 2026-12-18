@@ -32,8 +32,10 @@ type slotPaths struct {
 // checkout leaves whole, and the git service alone moves the checkout's
 // copy of the helper's branch, when it cuts the tree and when it parks it.
 
-// recordedTree finds key's tree in the records.
-func (s *gitService) recordedTree(key string) (slotRecord, slotTree, error) {
+// recordedTree finds key's tree in the records, for the life of its helper
+// that ref names. Its caller holds s.cutting, so the record it reads is the
+// one its cut or park works on.
+func (s *gitService) recordedTree(key string, ref *guestpb.HelperRef) (slotRecord, slotTree, error) {
 	if s.slots.records == "" {
 		return slotRecord{}, slotTree{}, status.Error(codes.FailedPrecondition, "this guest was booted without helpers")
 	}
@@ -43,6 +45,9 @@ func (s *gitService) recordedTree(key string) (slotRecord, slotTree, error) {
 	}
 	for _, rec := range recs {
 		if i := slices.IndexFunc(rec.Trees, func(t slotTree) bool { return t.Key == key }); i >= 0 {
+			if rec.Run != ref.GetRunId() || rec.Generation != ref.GetGeneration() || rec.Incarnation != ref.GetIncarnation() {
+				return slotRecord{}, slotTree{}, status.Errorf(codes.FailedPrecondition, "tree %q belongs to helper %s, generation %d, incarnation %s", key, rec.Run, rec.Generation, rec.Incarnation)
+			}
 			return rec, rec.Trees[i], nil
 		}
 	}
@@ -50,15 +55,15 @@ func (s *gitService) recordedTree(key string) (slotRecord, slotTree, error) {
 }
 
 func (s *gitService) Cut(ctx context.Context, req *guestpb.CutRequest) (*guestpb.CutReply, error) {
-	rec, tree, err := s.recordedTree(req.GetKey())
+	s.cutting.Lock()
+	defer s.cutting.Unlock()
+	rec, tree, err := s.recordedTree(req.GetKey(), req.GetHelper())
 	if err != nil {
 		return nil, err
 	}
 	if rec.State != slotActive {
 		return nil, status.Errorf(codes.FailedPrecondition, "helper %s is %s", rec.Run, rec.State)
 	}
-	s.cutting.Lock()
-	defer s.cutting.Unlock()
 	marker := cutPath(s.slots.records, rec.Run, tree.Key)
 	if _, statErr := os.Stat(marker); statErr == nil {
 		return &guestpb.CutReply{}, nil
@@ -203,15 +208,15 @@ func copyObjects(disks string, tree slotTree) error {
 }
 
 func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guestpb.ParkReply, error) {
-	rec, tree, err := s.recordedTree(req.GetKey())
+	s.cutting.Lock()
+	defer s.cutting.Unlock()
+	rec, tree, err := s.recordedTree(req.GetKey(), req.GetHelper())
 	if err != nil {
 		return nil, err
 	}
 	if rec.State != slotQuiesced {
 		return nil, status.Errorf(codes.FailedPrecondition, "helper %s is %s: quiesce it first", rec.Run, rec.State)
 	}
-	s.cutting.Lock()
-	defer s.cutting.Unlock()
 	marker := parkedPath(s.slots.records, rec.Run, tree.Key)
 	if head, readErr := os.ReadFile(marker); readErr == nil {
 		return &guestpb.ParkReply{Head: string(head)}, nil
@@ -254,27 +259,34 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 			return "", fmt.Errorf("the tree holds %s commits its branch %s does not", strings.TrimSpace(apart), tree.Branch)
 		}
 	}
+	head, err := ownerGitOutput(ctx, git, nil, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+	head = strings.TrimSpace(head)
 	given := branchPath(s.slots.records, rec.Run, tree.Key)
 	expected, err := os.ReadFile(given)
 	if err != nil {
 		return "", err
 	}
-	current, err := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", ref+"^{commit}")
-	if err != nil {
-		return "", fmt.Errorf("checkout %s lost its branch %s: %w", tree.ParentKey, tree.Branch, err)
+	if err = landBranch(ctx, parent, git, ref, head, string(expected)); err != nil {
+		current, _ := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if strings.TrimSpace(current) != head {
+			return "", fmt.Errorf("checkout %s has its branch %s at %q, not where the tree was cut or last parked: %w", tree.ParentKey, tree.Branch, strings.TrimSpace(current), err)
+		}
+		// A park that stopped before it recorded so put the branch there.
 	}
-	if strings.TrimSpace(current) != string(expected) {
-		return "", fmt.Errorf("checkout %s moved its branch %s to %s", tree.ParentKey, tree.Branch, strings.TrimSpace(current))
-	}
-	if err = ownerGit(ctx, parent, nil,
-		"-c", "safe.directory="+git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc",
-		git, "+"+ref+":"+ref); err != nil {
-		return "", err
-	}
-	head, err := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", ref+"^{commit}")
-	if err != nil {
-		return "", err
-	}
-	head = strings.TrimSpace(head)
 	return head, replaceAtomically(given, []byte(head))
+}
+
+// landBranch gives parent the objects of head from the repository git and
+// moves parent's ref to head, only from expected: git refuses the move once
+// the checkout put the branch elsewhere, so nothing it committed is lost.
+func landBranch(ctx context.Context, parent, git, ref, head, expected string) error {
+	if err := ownerGit(ctx, parent, nil,
+		"-c", "safe.directory="+git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc",
+		git, ref); err != nil {
+		return err
+	}
+	return ownerGit(ctx, parent, nil, "update-ref", ref, head, expected)
 }

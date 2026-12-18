@@ -175,11 +175,18 @@ func readSlotRecords(dir string) ([]slotRecord, error) {
 
 const retiredFile = "retired.json"
 
-// slot is one helper the guest holds. op serializes the calls that change
-// it; a spawn holds it shared.
+// slot is one helper the guest holds. rec never changes once the slot is in
+// the table, so it is read without a lock; its State is only what the slot
+// started with, and state the one that stands. op serializes the calls
+// that change the slot, and a spawn holds it shared. A call takes op before
+// the table's mu, never after.
 type slot struct {
-	op  sync.RWMutex
-	rec slotRecord
+	op    sync.RWMutex
+	rec   slotRecord
+	state slotState
+	// gone is set once the slot left the table: a call that waited for op
+	// meanwhile holds a slot that is no longer the run's.
+	gone bool
 	// ready is set once everything the slot needs is in place.
 	ready    bool
 	frozen   bool
@@ -191,6 +198,13 @@ type slot struct {
 	// treeBytes and treeAt are the last measurement of the trees.
 	treeBytes atomic.Uint64
 	treeAt    atomic.Int64
+}
+
+// recorded is the slot's record in state.
+func (s *slot) recorded(state slotState) slotRecord {
+	rec := s.rec
+	rec.State = state
+	return rec
 }
 
 func (s *slot) dir() string  { return filepath.Join(slotRunDir, s.rec.Run) }
@@ -244,7 +258,7 @@ func newSlots(records string, procs *processes, cfg guest.Config, system slotSys
 		return nil, err
 	}
 	for _, rec := range recs {
-		t.byRun[rec.Run] = &slot{rec: rec}
+		t.byRun[rec.Run] = &slot{rec: rec, state: rec.State}
 	}
 	return t, nil
 }
@@ -262,9 +276,9 @@ func (t *slots) recover(ctx context.Context) {
 	for _, s := range held {
 		s.op.Lock()
 		var err error
-		if s.rec.State == slotRemoving {
+		if s.state == slotRemoving {
 			err = t.finishRemoval(ctx, s)
-		} else if err = t.place(ctx, s); err == nil && s.rec.State == slotQuiesced {
+		} else if err = t.place(ctx, s); err == nil && s.state == slotQuiesced {
 			err = t.system.freeze(ctx, s, true)
 			s.frozen = err == nil
 		}
@@ -298,6 +312,22 @@ func (t *slots) held(ref *guestpb.HelperRef) (*slot, error) {
 	}
 	if s.rec.Generation != ref.GetGeneration() || s.rec.Incarnation != ref.GetIncarnation() {
 		return nil, fmt.Errorf("%w: %s runs as generation %d, incarnation %s", errStale, s.rec.Run, s.rec.Generation, s.rec.Incarnation)
+	}
+	return s, nil
+}
+
+// lock returns the slot a call names with its op held, for a change. A slot
+// that left the table while the call waited is refused: the run may be
+// another life's by now.
+func (t *slots) lock(ref *guestpb.HelperRef) (*slot, error) {
+	s, err := t.held(ref)
+	if err != nil {
+		return nil, err
+	}
+	s.op.Lock()
+	if s.gone {
+		s.op.Unlock()
+		return nil, fmt.Errorf("%w: helper %s was removed", errStale, s.rec.Run)
 	}
 	return s, nil
 }
@@ -374,50 +404,75 @@ func (t *slots) start(ctx context.Context, req *guestpb.StartHelperRequest) erro
 	if err != nil {
 		return err
 	}
-	t.mu.Lock()
-	if slices.Contains(t.retired, retiredName(rec.Run, rec.Incarnation)) {
-		t.mu.Unlock()
-		return fmt.Errorf("%w: incarnation %s of %s was removed", errStale, rec.Incarnation, rec.Run)
-	}
-	s, repeat := t.byRun[rec.Run]
-	if repeat && (s.rec.Generation != rec.Generation || s.rec.Incarnation != rec.Incarnation) {
-		t.mu.Unlock()
-		return fmt.Errorf("%w: %s runs as generation %d, incarnation %s; remove it first", errStale, s.rec.Run, s.rec.Generation, s.rec.Incarnation)
-	}
-	if !repeat {
-		if rec.Index = t.freeIndex(); rec.Index < 0 {
-			t.mu.Unlock()
-			return fmt.Errorf("%w: the VM already holds %d helpers", errExists, maxSlots)
+	for {
+		s, repeat, claimErr := t.claim(rec)
+		if claimErr != nil {
+			return claimErr
 		}
-		for _, tree := range rec.Trees {
-			for _, other := range t.byRun {
-				if slices.ContainsFunc(other.rec.Trees, func(o slotTree) bool { return o.Key == tree.Key }) {
-					t.mu.Unlock()
-					return fmt.Errorf("%w: tree key %q belongs to helper %s", errInvalid, tree.Key, other.rec.Run)
-				}
+		if repeat {
+			s.op.Lock()
+			if s.gone {
+				// It went while this call waited: the table says what the
+				// run is now.
+				s.op.Unlock()
+				continue
 			}
 		}
-		s = &slot{rec: rec}
-		t.byRun[rec.Run] = s
+		err = t.startHeld(ctx, s, repeat)
+		s.op.Unlock()
+		return err
 	}
+}
+
+// claim returns the slot a start names. A new one comes with its op held,
+// so no other call has it before the start placed it; the caller takes a
+// repeat's op itself, once claim let go of the table.
+func (t *slots) claim(rec slotRecord) (s *slot, repeat bool, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if slices.Contains(t.retired, retiredName(rec.Run, rec.Incarnation)) {
+		return nil, false, fmt.Errorf("%w: incarnation %s of %s was removed", errStale, rec.Incarnation, rec.Run)
+	}
+	if s, repeat = t.byRun[rec.Run]; repeat {
+		if s.rec.Generation != rec.Generation || s.rec.Incarnation != rec.Incarnation {
+			return nil, false, fmt.Errorf("%w: %s runs as generation %d, incarnation %s; remove it first", errStale, s.rec.Run, s.rec.Generation, s.rec.Incarnation)
+		}
+		return s, true, nil
+	}
+	if rec.Index = t.freeIndex(); rec.Index < 0 {
+		return nil, false, fmt.Errorf("%w: the VM already holds %d helpers", errExists, maxSlots)
+	}
+	for _, tree := range rec.Trees {
+		for _, other := range t.byRun {
+			if slices.ContainsFunc(other.rec.Trees, func(o slotTree) bool { return o.Key == tree.Key }) {
+				return nil, false, fmt.Errorf("%w: tree key %q belongs to helper %s", errInvalid, tree.Key, other.rec.Run)
+			}
+		}
+	}
+	s = &slot{rec: rec, state: slotActive}
 	s.op.Lock()
-	defer s.op.Unlock()
-	t.mu.Unlock()
+	t.byRun[rec.Run] = s
+	return s, false, nil
+}
+
+// startHeld records a new slot and places it. The caller holds s.op.
+func (t *slots) startHeld(ctx context.Context, s *slot, repeat bool) error {
 	if repeat {
-		if s.rec.State != slotActive {
-			return fmt.Errorf("%w: helper %s is %s", errPaused, s.rec.Run, s.rec.State)
+		if s.state != slotActive {
+			return fmt.Errorf("%w: helper %s is %s", errPaused, s.rec.Run, s.state)
 		}
 		if s.ready {
 			return nil
 		}
-	} else if err = writeSlotRecord(t.records, rec); err != nil {
+	} else if err := writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
+		s.gone = true
 		t.mu.Lock()
-		delete(t.byRun, rec.Run)
+		delete(t.byRun, s.rec.Run)
 		t.mu.Unlock()
-		return fmt.Errorf("record helper %s: %w", rec.Run, err)
+		return fmt.Errorf("record helper %s: %w", s.rec.Run, err)
 	}
-	if err = t.place(ctx, s); err != nil {
-		return fmt.Errorf("place helper %s: %w", rec.Run, err)
+	if err := t.place(ctx, s); err != nil {
+		return fmt.Errorf("place helper %s: %w", s.rec.Run, err)
 	}
 	return nil
 }
@@ -437,24 +492,28 @@ func (t *slots) freeIndex() int {
 	return -1
 }
 
-// admit returns how a process of run starts, and the release its caller
-// runs once the process started or failed to: until then the slot is
-// neither quiesced nor removed. A slot takes processes once every tree is
-// cut, so nothing of it writes a tree the git service still makes.
-func (t *slots) admit(run string) (spawnSpec, func(), error) {
-	t.mu.Lock()
-	s, ok := t.byRun[run]
-	t.mu.Unlock()
-	if !ok {
-		return spawnSpec{}, nil, fmt.Errorf("%w: helper %s", errUnknown, run)
+// admit returns how a process of the helper ref names starts, and the
+// release its caller runs once the process started or failed to: until
+// then the slot is neither quiesced nor removed. A slot takes processes
+// once every tree is cut, so nothing of it writes a tree the git service
+// still makes.
+func (t *slots) admit(ref *guestpb.HelperRef) (spawnSpec, func(), error) {
+	s, err := t.held(ref)
+	if err != nil {
+		return spawnSpec{}, nil, err
 	}
+	run := s.rec.Run
 	s.op.RLock()
-	if !s.ready || s.frozen || s.rec.State != slotActive {
+	if s.gone {
+		s.op.RUnlock()
+		return spawnSpec{}, nil, fmt.Errorf("%w: helper %s was removed", errStale, run)
+	}
+	if !s.ready || s.frozen || s.state != slotActive {
 		s.op.RUnlock()
 		return spawnSpec{}, nil, fmt.Errorf("%w: helper %s takes no processes now", errPaused, run)
 	}
 	for _, tree := range s.rec.Trees {
-		if _, err := os.Stat(cutPath(t.records, run, tree.Key)); err != nil {
+		if _, err = os.Stat(cutPath(t.records, run, tree.Key)); err != nil {
 			s.op.RUnlock()
 			return spawnSpec{}, nil, fmt.Errorf("%w: tree %s of helper %s is not cut: %v", errPaused, tree.Key, run, err)
 		}
@@ -463,16 +522,15 @@ func (t *slots) admit(run string) (spawnSpec, func(), error) {
 }
 
 func (t *slots) setFrozen(ctx context.Context, ref *guestpb.HelperRef, frozen bool) error {
-	s, err := t.held(ref)
+	s, err := t.lock(ref)
 	if err != nil {
 		return err
 	}
-	s.op.Lock()
 	defer s.op.Unlock()
-	if !s.ready || s.rec.State == slotRemoving {
+	if !s.ready || s.state == slotRemoving {
 		return fmt.Errorf("%w: helper %s is not running", errPaused, s.rec.Run)
 	}
-	if !frozen && s.rec.State == slotQuiesced {
+	if !frozen && s.state == slotQuiesced {
 		// The trees may change again, so what was parked no longer
 		// stands for them.
 		for _, tree := range s.rec.Trees {
@@ -480,12 +538,10 @@ func (t *slots) setFrozen(ctx context.Context, ref *guestpb.HelperRef, frozen bo
 				return err
 			}
 		}
-		rec := s.rec
-		rec.State = slotActive
-		if err = writeSlotRecord(t.records, rec); err != nil {
+		if err = writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
 			return err
 		}
-		s.rec = rec
+		s.state = slotActive
 	}
 	if err = t.system.freeze(ctx, s, frozen); err != nil {
 		return err
@@ -497,22 +553,19 @@ func (t *slots) setFrozen(ctx context.Context, ref *guestpb.HelperRef, frozen bo
 // quiesce records that the slot takes no more processes, then freezes it,
 // so the git service finds trees that hold still.
 func (t *slots) quiesce(ctx context.Context, ref *guestpb.HelperRef) error {
-	s, err := t.held(ref)
+	s, err := t.lock(ref)
 	if err != nil {
 		return err
 	}
-	s.op.Lock()
 	defer s.op.Unlock()
-	if s.rec.State == slotRemoving {
+	if s.state == slotRemoving {
 		return fmt.Errorf("%w: helper %s is being removed", errPaused, s.rec.Run)
 	}
-	if s.rec.State == slotActive {
-		rec := s.rec
-		rec.State = slotQuiesced
-		if err = writeSlotRecord(t.records, rec); err != nil {
+	if s.state == slotActive {
+		if err = writeSlotRecord(t.records, s.recorded(slotQuiesced)); err != nil {
 			return err
 		}
-		s.rec = rec
+		s.state = slotQuiesced
 	}
 	if !s.ready {
 		return nil
@@ -534,7 +587,11 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 	}
 	s.op.Lock()
 	defer s.op.Unlock()
-	switch s.rec.State {
+	if s.gone {
+		// Another removal ended it while this one waited.
+		return nil
+	}
+	switch s.state {
 	case slotActive:
 		return fmt.Errorf("%w: quiesce helper %s first", errPaused, s.rec.Run)
 	case slotQuiesced:
@@ -543,12 +600,10 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 				return fmt.Errorf("%w: tree %s of helper %s is not parked: %v", errPaused, tree.Key, s.rec.Run, statErr)
 			}
 		}
-		rec := s.rec
-		rec.State = slotRemoving
-		if err = writeSlotRecord(t.records, rec); err != nil {
+		if err = writeSlotRecord(t.records, s.recorded(slotRemoving)); err != nil {
 			return err
 		}
-		s.rec = rec
+		s.state = slotRemoving
 	}
 	return t.finishRemoval(ctx, s)
 }
@@ -582,6 +637,7 @@ func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 		return err
 	}
 	delete(t.byRun, s.rec.Run)
+	s.gone = true
 	return nil
 }
 
@@ -635,20 +691,7 @@ func readCgroupValue(name string) (uint64, error) {
 // every slotSampled, until ctx ends.
 func (s *slot) measureTrees(ctx context.Context) {
 	for {
-		var total uint64
-		for _, tree := range s.rec.Trees {
-			_ = filepath.WalkDir(tree.disk(disksDir), func(_ string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return nil
-				}
-				if info, infoErr := d.Info(); infoErr == nil {
-					if st, ok := info.Sys().(*syscall.Stat_t); ok {
-						total += uint64(st.Blocks) * 512
-					}
-				}
-				return ctx.Err()
-			})
-		}
+		total := slotTreeBytes(ctx, disksDir, s.rec.Trees)
 		if ctx.Err() != nil {
 			return
 		}
@@ -660,6 +703,29 @@ func (s *slot) measureTrees(ctx context.Context) {
 		case <-time.After(slotSampled):
 		}
 	}
+}
+
+// slotTreeBytes is the disk trees take: each worktree and its repository. The
+// objects a tree borrows are its checkout's files under another name, and
+// counted there.
+func slotTreeBytes(ctx context.Context, disks string, trees []slotTree) uint64 {
+	var total uint64
+	for _, tree := range trees {
+		for _, sub := range []string{treeFiles, treeGit} {
+			_ = filepath.WalkDir(filepath.Join(tree.disk(disks), sub), func(_ string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return nil
+				}
+				if info, infoErr := d.Info(); infoErr == nil {
+					if st, ok := info.Sys().(*syscall.Stat_t); ok {
+						total += uint64(st.Blocks) * 512
+					}
+				}
+				return ctx.Err()
+			})
+		}
+	}
+	return total
 }
 
 // socketDirs are the directories a slot gets one of its own over: those

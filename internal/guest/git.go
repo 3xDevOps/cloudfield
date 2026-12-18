@@ -277,21 +277,21 @@ func (g *Git) Head(ctx context.Context, key string) (string, error) {
 	return truncate(reply.GetCommit()), nil
 }
 
-// Cut makes the tree of a helper StartHelper recorded, under key: a linked
+// Cut makes the tree StartHelper recorded for helper under key: a linked
 // worktree at the recorded commit on the recorded branch, which the
 // checkout it is cut from gets at that commit.
-func (g *Git) Cut(ctx context.Context, key string) error {
-	if _, err := g.api.Cut(ctx, &guestpb.CutRequest{Key: key}); err != nil {
+func (g *Git) Cut(ctx context.Context, helper HelperRef, key string) error {
+	if _, err := g.api.Cut(ctx, &guestpb.CutRequest{Key: key, Helper: helper.proto()}); err != nil {
 		return gitErr("cut", key, err)
 	}
 	return nil
 }
 
-// Park publishes the branch of a quiesced helper's tree into the checkout
+// Park publishes the branch of quiesced helper's tree key into the checkout
 // it was cut from and returns the commit the branch names there. It
 // refuses a tree with uncommitted files unless discard is set.
-func (g *Git) Park(ctx context.Context, key string, discard bool) (string, error) {
-	reply, err := g.api.Park(ctx, &guestpb.ParkRequest{Key: key, Discard: discard})
+func (g *Git) Park(ctx context.Context, helper HelperRef, key string, discard bool) (string, error) {
+	reply, err := g.api.Park(ctx, &guestpb.ParkRequest{Key: key, Discard: discard, Helper: helper.proto()})
 	if err != nil {
 		return "", gitErr("park", key, err)
 	}

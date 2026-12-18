@@ -2,13 +2,17 @@ package helper
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -90,11 +94,11 @@ func TestHelperCallsAreFencedByIncarnation(t *testing.T) {
 	if err = table.quiesce(ctx, stale); !errors.Is(err, errStale) {
 		t.Fatalf("a call of another generation: %v", err)
 	}
-	if _, _, err = table.admit("a"); !errors.Is(err, errPaused) {
+	if _, _, err = table.admit(first.GetHelper()); !errors.Is(err, errPaused) {
 		t.Fatalf("a process before the tree is cut: %v", err)
 	}
 	mark(t, cutPath(records, "a", "a-tree"))
-	_, release, err := table.admit("a")
+	_, release, err := table.admit(first.GetHelper())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +111,7 @@ func TestHelperCallsAreFencedByIncarnation(t *testing.T) {
 	if err = table.quiesce(ctx, ref); err != nil || !vm.frozen["a"] {
 		t.Fatalf("quiesce: %v, frozen %v", err, vm.frozen["a"])
 	}
-	if _, _, err = table.admit("a"); !errors.Is(err, errPaused) {
+	if _, _, err = table.admit(first.GetHelper()); !errors.Is(err, errPaused) {
 		t.Fatalf("a process of a quiesced helper: %v", err)
 	}
 	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) || len(vm.cleared) != 0 {
@@ -311,7 +315,7 @@ func newTreeHost(t *testing.T) *treeHost {
 		if err := os.Symlink(disk, tree.shown(h.svc.slots.trees)); err != nil {
 			t.Fatal(err)
 		}
-		h.recs[run] = slotRecord{Run: run, Incarnation: "one", State: slotActive, UID: os.Getuid(), GID: os.Getgid(), Trees: []slotTree{tree}}
+		h.recs[run] = slotRecord{Run: run, Generation: 3, Incarnation: "one", State: slotActive, UID: os.Getuid(), GID: os.Getgid(), Trees: []slotTree{tree}}
 		h.state(t, run, slotActive)
 	}
 	return h
@@ -326,14 +330,61 @@ func (h *treeHost) state(t *testing.T, run string, state slotState) {
 	}
 }
 
+func (h *treeHost) ref(run string) *guestpb.HelperRef {
+	rec := h.recs[run]
+	return &guestpb.HelperRef{RunId: rec.Run, Generation: rec.Generation, Incarnation: rec.Incarnation}
+}
+
+func (h *treeHost) cut(run string) *guestpb.CutRequest {
+	return &guestpb.CutRequest{Key: run + "-tree", Helper: h.ref(run)}
+}
+
+func (h *treeHost) park(run string, discard bool) *guestpb.ParkRequest {
+	return &guestpb.ParkRequest{Key: run + "-tree", Helper: h.ref(run), Discard: discard}
+}
+
+// apartFromTheReaper reports whether the calling test may run git here. In
+// the test binary it may not: once another test started the reaper, that
+// takes the exits git's callers wait for. So it runs the test again in a
+// child of the helper, which has no reaper, fails the test as the child
+// did and returns false.
+func apartFromTheReaper(t *testing.T) bool {
+	t.Helper()
+	const apart = "AETHER_HELPER_TEST_APART"
+	if os.Getenv(apart) != "" {
+		return true
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, client := startHelper(t)
+	p := spawn(t, client, guest.ProcessSpec{
+		ID:   rand.Text(),
+		Argv: []string{exe, "-test.run", "^" + t.Name() + "$", "-test.v"},
+		Env:  []string{apart + "=1", "HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir()},
+	})
+	a := p.Attach(true)
+	defer func() { _ = a.Close() }()
+	out, _ := io.ReadAll(a.Stdout())
+	stderr, _ := io.ReadAll(a.Stderr())
+	if code, waitErr := p.Wait(testContext(t)); waitErr != nil || code != 0 || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+		t.Fatalf("the test apart: exit %d, %v\n%s%s", code, waitErr, out, stderr)
+	}
+	return false
+}
+
 func (h *treeHost) files(run string) string {
 	return filepath.Join(h.recs[run].Trees[0].shown(h.svc.slots.trees), treeFiles)
 }
 
 func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
 	ctx, h := t.Context(), newTreeHost(t)
 	for _, run := range []string{"a", "b", "a"} {
-		if _, err := h.svc.Cut(ctx, &guestpb.CutRequest{Key: run + "-tree"}); err != nil {
+		if _, err := h.svc.Cut(ctx, h.cut(run)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -409,14 +460,14 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	_, err = h.svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree"})
+	_, err = h.svc.Park(ctx, h.park("a", false))
 	refused("parking a helper that runs", err)
 	h.state(t, "a", slotQuiesced)
 	h.state(t, "b", slotQuiesced)
 	if err = os.WriteFile(filepath.Join(h.files("a"), "left.txt"), []byte("not committed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree"})
+	_, err = h.svc.Park(ctx, h.park("a", false))
 	refused("parking uncommitted files", err)
 	if _, statErr := os.Stat(parkedPath(h.svc.slots.records, "a", "a-tree")); statErr == nil {
 		t.Fatal("a refused park left its evidence")
@@ -428,13 +479,13 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "tip")
 	runGit(t, h.files("a"), "branch", "--force", "aside", "HEAD")
 	runGit(t, h.files("a"), "reset", "--quiet", "--hard", "HEAD^")
-	_, err = h.svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree"})
+	_, err = h.svc.Park(ctx, h.park("a", false))
 	refused("parking with a commit only another branch holds", err)
 	runGit(t, h.files("a"), "branch", "-D", "aside")
 
 	want := runGit(t, h.files("a"), "rev-parse", "HEAD")
 	for range 2 {
-		reply, parkErr := h.svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree"})
+		reply, parkErr := h.svc.Park(ctx, h.park("a", false))
 		if parkErr != nil || reply.GetHead() != want {
 			t.Fatalf("park: %v, head %s, want %s", parkErr, reply.GetHead(), want)
 		}
@@ -448,13 +499,13 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 
 	// The session moved the other helper's branch: nothing is overwritten.
 	runGit(t, h.parent, "branch", "--force", "task/b", "main")
-	_, err = h.svc.Park(ctx, &guestpb.ParkRequest{Key: "b-tree"})
+	_, err = h.svc.Park(ctx, h.park("b", false))
 	refused("parking onto a branch the session moved", err)
 	runGit(t, h.parent, "branch", "--force", "task/b", h.base)
 	if err = os.WriteFile(filepath.Join(h.files("b"), "left.txt"), []byte("dropped by name\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.svc.Park(ctx, &guestpb.ParkRequest{Key: "b-tree", Discard: true}); err != nil {
+	if _, err = h.svc.Park(ctx, h.park("b", true)); err != nil {
 		t.Fatal(err)
 	}
 	if got := runGit(t, h.parent, "show", "task/b:same.txt"); got != "b!!!!" {
@@ -466,16 +517,337 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 }
 
 func TestCutRefusesABranchTheCheckoutHas(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
 	ctx, h := t.Context(), newTreeHost(t)
 	runGit(t, h.parent, "commit", "--quiet", "--allow-empty", "-m", "later")
 	runGit(t, h.parent, "branch", "task/a")
-	if _, err := h.svc.Cut(ctx, &guestpb.CutRequest{Key: "a-tree"}); status.Code(err) != codes.FailedPrecondition {
+	if _, err := h.svc.Cut(ctx, h.cut("a")); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("cut onto a branch of the session: %v", err)
 	}
 	if at := runGit(t, h.parent, "rev-parse", "task/a"); at == h.base {
 		t.Fatal("the session's branch moved")
 	}
-	if _, err := h.svc.Park(ctx, &guestpb.ParkRequest{Key: "missing"}); status.Code(err) != codes.NotFound {
+	if _, err := h.svc.Park(ctx, &guestpb.ParkRequest{Key: "missing", Helper: h.ref("a")}); status.Code(err) != codes.NotFound {
 		t.Fatalf("park of a tree nobody recorded: %v", err)
+	}
+}
+
+// pausedClear makes a table whose removals stop in clear until resume
+// closes, and say so on entered.
+func pausedClear(t *testing.T, records string) (table *slots, entered chan string, resume chan struct{}) {
+	t.Helper()
+	entered, resume = make(chan string, 8), make(chan struct{})
+	nothing := func(context.Context, *slots, *slot) error { return nil }
+	table, err := newSlots(records, nil, slotCheckouts, slotSystem{
+		place:  nothing,
+		freeze: func(context.Context, *slot, bool) error { return nil },
+		clear: func(_ context.Context, _ *slots, s *slot) error {
+			entered <- s.rec.Run + "/" + s.rec.Incarnation
+			<-resume
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table, entered, resume
+}
+
+func soon[T any](t *testing.T, what string, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not happen", what)
+		panic("unreachable")
+	}
+}
+
+// parkedHelper starts run in table and leaves it quiesced with its tree
+// parked, as a removal needs it.
+func parkedHelper(t *testing.T, table *slots, run, incarnation string) *guestpb.HelperRef {
+	t.Helper()
+	req := helperStart(run, incarnation)
+	if err := table.start(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.quiesce(t.Context(), req.GetHelper()); err != nil {
+		t.Fatal(err)
+	}
+	mark(t, parkedPath(table.records, run, run+"-tree"))
+	return req.GetHelper()
+}
+
+func TestAStartDuringARemovalHoldsUpNoOtherHelper(t *testing.T) {
+	ctx := t.Context()
+	table, entered, resume := pausedClear(t, t.TempDir())
+	if err := table.start(ctx, helperStart("b", "one")); err != nil {
+		t.Fatal(err)
+	}
+	ref := parkedHelper(t, table, "a", "one")
+	removed, repeated, sibling := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+	go func() { removed <- table.remove(ctx, ref) }()
+	soon(t, "the removal's clear", entered)
+	go func() { repeated <- table.start(ctx, helperStart("a", "one")) }()
+	// The repeat now waits for the removal.
+	time.Sleep(100 * time.Millisecond)
+	go func() { sibling <- table.quiesce(ctx, helperStart("b", "one").GetHelper()) }()
+	if err := soon(t, "a call for the sibling while the removal and the repeat wait", sibling); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	if err := soon(t, "the removal's return", removed); err != nil {
+		t.Fatal(err)
+	}
+	if err := soon(t, "the repeated start's return", repeated); !errors.Is(err, errStale) {
+		t.Fatalf("a start repeated across the removal: %v", err)
+	}
+	sampled := make(chan int, 1)
+	go func() { sampled <- len(table.samples()) }()
+	if n := soon(t, "the sibling's stats", sampled); n != 1 {
+		t.Fatalf("stats hold %d helpers, want the sibling", n)
+	}
+}
+
+func TestOverlappingRemovalsClearOnceAndSpareTheReplacement(t *testing.T) {
+	ctx, records := t.Context(), t.TempDir()
+	table, entered, resume := pausedClear(t, records)
+	ref := parkedHelper(t, table, "a", "one")
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- table.remove(ctx, ref) }()
+	soon(t, "the removal's clear", entered)
+	go func() { second <- table.remove(ctx, ref) }()
+	// The second now holds the helper the first is removing.
+	time.Sleep(100 * time.Millisecond)
+	resume <- struct{}{}
+	if err := soon(t, "the first removal's return", first); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case again := <-entered:
+		t.Errorf("the second removal cleared %s again", again)
+	case err := <-second:
+		if err != nil {
+			t.Fatalf("the second removal: %v", err)
+		}
+		second <- nil
+	case <-time.After(10 * time.Second):
+		t.Fatal("the second removal neither returned nor cleared")
+	}
+	// The run's next life starts while a stale removal may still stand
+	// in clear.
+	if err := table.start(ctx, helperStart("a", "two")); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	if err := soon(t, "the second removal's return", second); err != nil {
+		t.Fatal(err)
+	}
+	table.mu.Lock()
+	held := table.byRun["a"]
+	table.mu.Unlock()
+	rec, err := readSlotRecord(slotRecordPath(records, "a"))
+	if held == nil || err != nil || rec.Incarnation != "two" {
+		t.Fatalf("the replacement after the overlapping removals: held %v, record %+v, %v", held != nil, rec, err)
+	}
+}
+
+// Under the race detector: a helper's identity is read while its state
+// changes.
+func TestAHelpersIdentityHoldsStillWhileItsStateChanges(t *testing.T) {
+	ctx := t.Context()
+	table, _, _ := pausedClear(t, t.TempDir())
+	req := helperStart("a", "one")
+	if err := table.start(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	mark(t, cutPath(table.records, "a", "a-tree"))
+	measuring, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	held := table.byRun["a"]
+	wg.Go(func() { held.measureTrees(measuring) })
+	done := make(chan struct{})
+	for _, read := range []func(){
+		func() { _ = table.quiesce(ctx, &guestpb.HelperRef{RunId: "a", Generation: 9, Incarnation: "one"}) },
+		func() { _ = table.start(ctx, req) },
+		func() { _ = table.start(ctx, helperStart("b", "one")) },
+		func() { _ = table.samples() },
+		func() {
+			if _, release, err := table.admit(req.GetHelper()); err == nil {
+				release()
+			}
+		},
+	} {
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					read()
+				}
+			}
+		})
+	}
+	for range 200 {
+		if err := table.quiesce(ctx, req.GetHelper()); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.setFrozen(ctx, req.GetHelper(), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(done)
+	stop()
+	wg.Wait()
+}
+
+func TestAProcessForARemovedLifeStaysOutOfItsReplacement(t *testing.T) {
+	ctx := t.Context()
+	table, _, resume := pausedClear(t, t.TempDir())
+	close(resume)
+	old := parkedHelper(t, table, "a", "one")
+	if err := table.remove(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	next := helperStart("a", "two")
+	if err := table.start(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	mark(t, cutPath(table.records, "a", "a-tree"))
+	if _, _, err := table.admit(old); !errors.Is(err, errStale) {
+		t.Fatalf("a process for the removed life: %v", err)
+	}
+	_, release, err := table.admit(next.GetHelper())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+func TestCutAndParkForAnotherLifeLeaveATreeAlone(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	ctx, h := t.Context(), newTreeHost(t)
+	old := h.ref("a")
+	// The run's next life has a tree of the same key.
+	rec := h.recs["a"]
+	rec.Incarnation = "two"
+	h.recs["a"] = rec
+	h.state(t, "a", slotActive)
+	if _, err := h.svc.Cut(ctx, &guestpb.CutRequest{Key: "a-tree", Helper: old}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a cut for the removed life: %v", err)
+	}
+	if _, err := os.Stat(cutPath(h.svc.slots.records, "a", "a-tree")); err == nil {
+		t.Fatal("a cut for the removed life cut its replacement's tree")
+	}
+	if _, err := h.svc.Cut(ctx, h.cut("a")); err != nil {
+		t.Fatal(err)
+	}
+	h.state(t, "a", slotQuiesced)
+	if _, err := h.svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree", Helper: old, Discard: true}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a park for the removed life: %v", err)
+	}
+	if _, err := os.Stat(parkedPath(h.svc.slots.records, "a", "a-tree")); err == nil {
+		t.Fatal("a park for the removed life parked its replacement's tree")
+	}
+}
+
+func TestParkEndsWhatAnEarlierParkLeftHalfDone(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	ctx, h := t.Context(), newTreeHost(t)
+	if _, err := h.svc.Cut(ctx, h.cut("a")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "work")
+	want := runGit(t, h.files("a"), "rev-parse", "HEAD")
+	h.state(t, "a", slotQuiesced)
+	if _, err := h.svc.Park(ctx, h.park("a", false)); err != nil {
+		t.Fatal(err)
+	}
+	// As after a park that moved the checkout's branch and stopped before
+	// it recorded anything.
+	records := h.svc.slots.records
+	if err := os.Remove(parkedPath(records, "a", "a-tree")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(branchPath(records, "a", "a-tree"), []byte(h.base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := h.svc.Park(ctx, h.park("a", false))
+	if err != nil || reply.GetHead() != want {
+		t.Fatalf("the repeated park: %v, head %s, want %s", err, reply.GetHead(), want)
+	}
+}
+
+func TestParkKeepsACommitTheCheckoutMadeMeanwhile(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	ctx, h := t.Context(), newTreeHost(t)
+	if _, err := h.svc.Cut(ctx, h.cut("a")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "work")
+	head := runGit(t, h.files("a"), "rev-parse", "HEAD")
+	// The park found the branch where the tree was cut; then the session
+	// committed to it.
+	runGit(t, h.parent, "commit", "--quiet", "--allow-empty", "-m", "the session's own")
+	theirs := runGit(t, h.parent, "rev-parse", "HEAD")
+	runGit(t, h.parent, "branch", "--force", "task/a", theirs)
+	git := filepath.Join(h.recs["a"].Trees[0].shown(h.svc.slots.trees), treeGit)
+	if err := landBranch(ctx, h.parent, git, "refs/heads/task/a", head, h.base); err == nil {
+		t.Fatal("the branch moved though the checkout had moved it")
+	}
+	if at := runGit(t, h.parent, "rev-parse", "task/a"); at != theirs {
+		t.Fatalf("the checkout's branch is at %s, want its own commit %s", at, theirs)
+	}
+}
+
+func TestAHelpersTreeBytesLeaveOutWhatItBorrows(t *testing.T) {
+	disks := t.TempDir()
+	pack := filepath.Join(disks, "co", "pack")
+	if err := os.MkdirAll(filepath.Dir(pack), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pack, make([]byte, 4<<20), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	var trees []slotTree
+	var own uint64
+	for _, run := range []string{"a", "b"} {
+		tree := slotTree{Key: run + "-tree", ParentKey: "co"}
+		for sub, size := range map[string]int{treeFiles: 64 << 10, treeGit: 16 << 10, treeObjects: 0} {
+			dir := filepath.Join(tree.disk(disks), sub)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if sub == treeObjects {
+				if err := os.Link(pack, filepath.Join(dir, "pack")); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, "file"), make([]byte, size), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{dir, filepath.Join(dir, "file")} {
+				var st syscall.Stat_t
+				if err := syscall.Stat(name, &st); err != nil {
+					t.Fatal(err)
+				}
+				own += uint64(st.Blocks) * 512
+			}
+		}
+		trees = append(trees, tree)
+	}
+	if got := slotTreeBytes(t.Context(), disks, trees); got != own {
+		t.Fatalf("two helpers' trees take %d bytes, want the %d of their own files", got, own)
 	}
 }

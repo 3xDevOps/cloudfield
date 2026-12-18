@@ -26,6 +26,8 @@ type helperVM struct {
 	client *guest.Client
 	git    *guest.Git
 	n      int
+	// refs is the life each helper run has now.
+	refs map[string]guest.HelperRef
 }
 
 // run runs script in the helper run, or in the session for an empty run,
@@ -36,7 +38,7 @@ func (v *helperVM) run(t *testing.T, run, user, script string) (int, string) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	p, att, err := v.h.e.spawn(ctx, v.key, guest.ProcessSpec{
-		ID: fmt.Sprintf("helpers-test-%d", v.n), Argv: []string{"/bin/sh", "-c", script}, Dir: "/workspace", User: user, Helper: run, Lossless: true,
+		ID: fmt.Sprintf("helpers-test-%d", v.n), Argv: []string{"/bin/sh", "-c", script}, Dir: "/workspace", User: user, Helper: v.refs[run], Lossless: true,
 	})
 	if err != nil {
 		t.Fatalf("%s in %q: %v", script, run, err)
@@ -139,7 +141,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	h.e.cfg.Helpers = true
 	key := prefix + "-on"
 	h.session(t, ws, key, base)
-	v := &helperVM{h: h, rt: rt, key: key}
+	v := &helperVM{h: h, rt: rt, key: key, refs: map[string]guest.HelperRef{}}
 	if v.client, err = rt.HelperClient(t.Context(), domain.RunID(key)); err != nil {
 		t.Fatal(err)
 	}
@@ -171,10 +173,11 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 			if startErr := v.client.StartHelper(t.Context(), s); startErr != nil {
 				t.Fatal(startErr)
 			}
-			if cutErr := v.git.Cut(t.Context(), s.Trees[0].Key); cutErr != nil {
+			if cutErr := v.git.Cut(t.Context(), s.Ref, s.Trees[0].Key); cutErr != nil {
 				t.Fatal(cutErr)
 			}
 		}
+		v.refs[s.Ref.Run] = s.Ref
 		return s
 	}
 	a := start("a", "one", guest.HelperPortBase)
@@ -236,22 +239,22 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if err = v.client.QuiesceHelper(t.Context(), a.Ref); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = h.e.spawn(t.Context(), key, guest.ProcessSpec{ID: "helpers-test-quiesced", Argv: []string{"/bin/true"}, Helper: "ha"}); err == nil {
+	if _, _, err = h.e.spawn(t.Context(), key, guest.ProcessSpec{ID: "helpers-test-quiesced", Argv: []string{"/bin/true"}, Helper: a.Ref}); err == nil {
 		t.Fatal("a quiesced helper ran a process")
 	}
-	park := func(tree string, discard bool) (string, error) {
+	park := func(ref guest.HelperRef, tree string, discard bool) (string, error) {
 		var head string
 		var parkErr error
 		// The git service may still be starting again.
 		for range 50 {
-			if head, parkErr = v.git.Park(t.Context(), tree, discard); parkErr == nil || strings.Contains(parkErr.Error(), "park tree") {
+			if head, parkErr = v.git.Park(t.Context(), ref, tree, discard); parkErr == nil || strings.Contains(parkErr.Error(), "park tree") {
 				break
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
 		return head, parkErr
 	}
-	if _, err = park("taone", false); err == nil {
+	if _, err = park(a.Ref, "taone", false); err == nil {
 		t.Fatal("a tree with a staged file was parked without a word")
 	}
 	if err = v.client.RemoveHelper(t.Context(), a.Ref); err == nil {
@@ -267,7 +270,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if err = v.client.QuiesceHelper(t.Context(), a.Ref); err != nil {
 		t.Fatal(err)
 	}
-	head, err := park("taone", false)
+	head, err := park(a.Ref, "taone", false)
 	if err != nil || head != want {
 		t.Fatalf("park: %s, %v, want %s", head, err, want)
 	}
@@ -299,6 +302,9 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if err = v.client.QuiesceHelper(t.Context(), a.Ref); err == nil {
 		t.Fatal("a call for the removed incarnation reached its replacement")
 	}
+	if _, _, err = h.e.spawn(t.Context(), key, guest.ProcessSpec{ID: "helpers-test-stale", Argv: []string{"/bin/true"}, Helper: a.Ref}); err == nil {
+		t.Fatal("a process for the removed incarnation ran in its replacement")
+	}
 	if got := v.sh(t, "ha", "git symbolic-ref --short HEAD; cat /tmp/same.txt 2>/dev/null; "+askSocket); got != "task/a-two\na answers hello" {
 		t.Fatalf("the replacement reads %q", got)
 	}
@@ -307,7 +313,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		if err = v.client.QuiesceHelper(t.Context(), s.Ref); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = park(s.Trees[0].Key, true); err != nil {
+		if _, err = park(s.Ref, s.Trees[0].Key, true); err != nil {
 			t.Fatal(err)
 		}
 		if err = v.client.RemoveHelper(t.Context(), s.Ref); err != nil {

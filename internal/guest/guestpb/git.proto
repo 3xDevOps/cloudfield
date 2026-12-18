@@ -421,6 +421,9 @@ message UncarriedReply {
 
 message CutRequest {
   string key = 1;
+  // helper is the life of the helper the tree belongs to: a call that
+  // names another is refused.
+  HelperRef helper = 2;
 }
 
 message CutReply {}
@@ -428,6 +431,7 @@ message CutReply {}
 message ParkRequest {
   string key = 1;
   bool discard = 2;
+  HelperRef helper = 3;
 }
 
 message ParkReply {

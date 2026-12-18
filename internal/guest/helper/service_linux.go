@@ -108,12 +108,12 @@ func (s *service) Spawn(_ context.Context, req *guestpb.SpawnRequest) (*guestpb.
 		return nil, status.Errorf(codes.InvalidArgument, "process ID %q is reserved", spec.ID)
 	}
 	spawn := spawnSpec{ProcessSpec: spec}
-	if spec.Helper != "" {
+	if spec.Helper.Run != "" {
 		t, err := s.helperCall()
 		if err != nil {
 			return nil, rpcError(err)
 		}
-		admitted, release, err := t.admit(spec.Helper)
+		admitted, release, err := t.admit(req.GetProcess().GetHelper())
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -280,7 +280,7 @@ func (s *service) PowerOff(context.Context, *guestpb.PowerOffRequest) (*guestpb.
 func processSpec(p *guestpb.Process) guest.ProcessSpec {
 	spec := guest.ProcessSpec{
 		ID: p.GetId(), Argv: p.GetArgv(), Env: p.GetEnv(), User: p.GetUser(), Dir: p.GetDir(),
-		Lossless: p.GetLossless(), NoNewPrivileges: p.GetNoNewPrivileges(), Helper: p.GetHelper(),
+		Lossless: p.GetLossless(), NoNewPrivileges: p.GetNoNewPrivileges(), Helper: guest.HelperRef{Run: p.GetHelper().GetRunId(), Generation: p.GetHelper().GetGeneration(), Incarnation: p.GetHelper().GetIncarnation()},
 	}
 	if t := p.GetTerminal(); t != nil {
 		spec.TTY = &guest.Size{Cols: uint16(min(t.GetCols(), 65535)), Rows: uint16(min(t.GetRows(), 65535))}
