@@ -11,7 +11,7 @@ team reaches them. Nothing calls it yet, so no server behaves differently.
 | -- | -- |
 | `Settings.Shape` | The `teamslice.Shape` for the slice: the reserved weight always, a CPU quota only with `CPUQuota`, a memory cap only with `MemoryCap`. |
 | `Settings.Guard` | With `MemoryCap`, at `GuardPercent` of the memory limit: the team's paused VMs to stop, the longest paused first, then its VMs that grew, to freeze. `Over` holds the team's starts and wakes. |
-| `CapGuard.BeforeCap` | Acts on `Guard` for one team through the runtime's `VMs` callbacks: one paused VM stopped a call, then the VMs that grew since the last call frozen. It returns nil only when a reading taken in that call is under the line, and an error that is `ErrPending` otherwise. |
+| `CapGuard` | Acts on `Guard` for one team through the runtime's `VMs` callbacks. `BeforeCap` prepares a cap, `AfterCap` records it, `Check` guards it on a timer. |
 | `Held.Observe` | From the slice's `cpu.stat`: whether the quota stopped the slice in half of the last periods or more, since when, and once a stretch that it lasted `HeldAfter`. |
 
 Both switches are off in the zero `Settings`. Keep `CPUQuota` off on any
@@ -22,17 +22,26 @@ The guard exists because the machine has no swap. A slice at its hard cap
 cannot reclaim, so the kernel ends a process in it. The guard frees memory
 below the cap instead, and takes it only from the team that is at its limit.
 
-Call `BeforeCap` before a cap is set or lowered, and on a timer with the cap
-a slice has:
+To set, change or lift a team's cap:
 
-1. nil: set the cap. `teamslice.Manager.Apply` still refuses with
-   `ErrOverCap` when the slice holds more than it at that moment.
-2. `ErrPending`: keep the cap the slice has and call again. A step it took,
-   a failed callback and a slice it could not read all end here.
-3. It thaws what it froze once a reading is under the line.
+1. Call `BeforeCap` with the new cap. It stops one paused VM a call, then
+   freezes the VMs that grew since the last reading, and returns an error
+   that is `ErrPending` until a reading of its own is under the new cap's
+   line. It never thaws: the slice still has its old cap.
+2. On nil, set the cap. `teamslice.Manager.Apply` still refuses with
+   `ErrOverCap` when the slice holds more than it at that moment. When the
+   apply fails, call nothing: the old cap stays the one guarded.
+3. Call `AfterCap` with the cap now on the slice, 0 for none. It thaws what
+   the guard froze when the cap is off or a reading is under its line. It
+   stops and freezes nothing.
 
-It holds no lock while a callback runs, and refuses a second call for a
-team while one acts.
+On a timer, call `Check`. It guards the cap `AfterCap` was last told of:
+a step as in `BeforeCap` at the line, a thaw under it. A failed callback or
+a slice it cannot read is `ErrPending`, and the next call tries again.
+
+No lock is held while a callback runs. A second call for a team while one
+acts is `ErrPending`, and a check that read under a cap that changed
+meanwhile takes no step.
 
 `Guard` stops no VM marked `KeepPaused` and reads no other team's VMs.
 
