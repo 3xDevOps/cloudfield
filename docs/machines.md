@@ -287,13 +287,90 @@ still ends the ones it has at their ends.
 
 ## Commands that are off by default
 
-`host selftest`, `host drain` and `host join --fleet` exist only when the
-command runs with `CLOUDFIELD_WORKER_PREVIEW=1` in its environment. Without
-it they are unknown commands, `host join` has no `--fleet` flag, and the
-usage text names none of them. `host serve` and `host status` need no
-switch: they follow what a join wrote.
+`host selftest`, `host drain`, `host join --fleet` and
+`host join --team-sessions` exist only when the command runs with
+`CLOUDFIELD_WORKER_PREVIEW=1` in its environment. Without it they are
+unknown commands, `host join` has no `--fleet` and no `--team-sessions`
+flag, and the usage text names none of them. `host serve` and
+`host status` need no switch: they follow what a join wrote.
 
-The three sections below describe them.
+The four sections below describe them.
+
+## Keep a team's session VMs in a folder and slice of their own
+
+A host keeps every session VM in `<data-dir>/vm` and in the systemd slice
+`aether.slice`. A host that joined with `--team-sessions` keeps the
+session VMs of the server's team under that team's key instead. The key
+is the team the server showed with its placement key at the join,
+`tlocal` in the examples; see [Bare VMs on a host](#bare-vms-on-a-host)
+for what a join pins.
+
+```sh
+sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join server.example:2222 --team-sessions
+```
+
+```
+this machine keeps the session VMs of team tlocal apart from any other team's: their files are in /var/lib/aether/teams/tlocal and their units in the slice aether-t-tlocal.slice
+```
+
+The join writes `"team_sessions": true` to `<data-dir>/host/link.json`.
+From then on `host serve`:
+
+- puts each of the team's VMs in `<data-dir>/teams/<team>/vm/<session>`,
+  its record beside it, and the record of the server's calls in
+  `<data-dir>/teams/<team>/host/journal.jsonl`;
+- runs each VM's unit, `aether-vm-<team>-<session>.service`, in
+  `aether-t-<team>.slice`, which is inside `aether.slice`: a freeze of the
+  machine's VMs still stops them;
+- answers the server's calls for the pinned team only, and takes the team
+  from the link a call came on, never from the call;
+- acts on a call only for the VM generation the call names, and lists the
+  names of a VM's secret variables without their values;
+- makes a VM only on the filesystem that holds the data directory. It
+  does not start when `<data-dir>/vm` or `<data-dir>/teams` is on another
+  one.
+
+No server release shows a placement key yet, so today a host of a real
+server that joins with the flag runs no session VMs: see the message
+below.
+
+Check the result:
+
+```sh
+grep team_sessions /var/lib/aether/host/link.json
+systemctl status aether-host.service
+```
+
+A host whose server showed no team and placement key keeps the choice and
+runs no session VMs:
+
+```
+--team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it; /var/lib/aether/host/link.json keeps the choice
+```
+
+A later join without the flag keeps the choice. To turn it off, end the
+team's sessions from the server, then join again with
+`--team-sessions=false`:
+
+```sh
+sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join server.example:2222 --team-sessions=false
+```
+
+```
+--team-sessions=false: this machine no longer keeps teams apart; what it kept of their calls stays in /var/lib/aether/teams
+```
+
+A join that would change the choice while the machine still holds session
+VMs kept the other way is refused before it uses the join code, and names
+them:
+
+```
+--team-sessions=false: this machine still holds session VMs of its teams (tlocal-run-a): end them from the server first
+--team-sessions: this machine still holds session VMs of no team (run-b): end them from the server first
+```
+
+`host serve` refuses to start in the same two cases, so no VM is left
+where no call reaches it.
 
 ## Check a machine
 
