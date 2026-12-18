@@ -1,6 +1,7 @@
 package fleetlink
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -59,5 +60,46 @@ func TestAReadyReportCarriesTheBuildThatPassed(t *testing.T) {
 				t.Fatalf("status = %+v; want the report taken, refused for its build, with %q", s, c.detail)
 			}
 		})
+	}
+}
+
+// A worker told to stop makes no further report, also while its state
+// changes with every one and it never waits between two.
+func TestAStopIsSeenWhileTheStateKeepsChanging(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	shortIntervals(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var reads atomic.Int32
+	m := testMachine(t, dir, time.Millisecond)
+	// Each report's own read fails and each self-test's passes, so the
+	// state alternates. The third read is the second report's. The bound
+	// lets a worker that does not stop come to rest.
+	m.Build = func() (string, error) {
+		n := reads.Add(1)
+		if n == 3 {
+			cancel()
+		}
+		if n%2 == 1 && n < 15 {
+			return "", errors.New("not read")
+		}
+		return testBuild, nil
+	}
+	err := Serve(ctx, dir, Options{
+		Machine:  m,
+		VMs:      func(context.Context) (int, error) { return 0, nil },
+		Released: func() error { return nil },
+		Capacity: func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 },
+	})
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	j, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Seq != 2 {
+		t.Fatalf("the worker signed %d reports; want 2, the one it was making when told to stop being the last", j.Seq)
 	}
 }

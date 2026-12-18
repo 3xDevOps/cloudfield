@@ -122,7 +122,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		slog.Warn("fleet deny list: not applied at start", "error", err)
 	}
 	state := Status{State: fleet.StateTesting}
-	for {
+	for ctx.Err() == nil {
 		drainStarted, err := w.report(ctx, &state)
 		if err != nil {
 			return err
@@ -144,6 +144,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		}
 		state = next
 	}
+	return nil
 }
 
 // draining is the state of a machine that is marked as draining, and nil
