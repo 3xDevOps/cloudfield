@@ -965,6 +965,8 @@ func (f *fakeRuns) NoteUse(run domain.RunID) {
 	f.used = append(f.used, run)
 }
 
+func (f *fakeRuns) NoteWork(run domain.RunID) { f.NoteUse(run) }
+
 func (f *fakeRuns) uses() []domain.RunID {
 	f.mu.Lock()
 	defer f.mu.Unlock()

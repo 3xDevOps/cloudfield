@@ -159,6 +159,16 @@ type Config struct {
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.
 	RunReleaseAfter time.Duration
+	// FinishedReleaseAfter and HelperReleaseAfter are how long the sandbox
+	// of a session whose agent reported finished, and of a subsession whose
+	// report its parent's agent read, waits before its timed release
+	// (timed_release.go); zero never releases one on that clock. WorkProof
+	// and ReturnProof are what such a release asks first, and with either
+	// unset none starts.
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	WorkProof            WorkProof
+	ReturnProof          ReturnProof
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -975,6 +985,16 @@ type supervised struct {
 	// holds.
 	lastUsed      time.Time
 	lastUsedSaved time.Time
+	// timed is the clock of the session's timed release, timedHold what
+	// last held its sandbox past its time and timedCheck when it is judged
+	// next.
+	// timedKept is the clock as last written, and timedBase the latest
+	// time it counted from when last judged.
+	timed      timedClock
+	timedHold  string
+	timedCheck time.Time
+	timedKept  timedClock
+	timedBase  time.Time
 	// releaseDue is why the host sweep marked the sandbox due for release,
 	// empty when it did not, and withdrawn the text of the request the last
 	// release withdrew, until a new sandbox's line says it.

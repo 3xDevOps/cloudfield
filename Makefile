@@ -326,6 +326,7 @@ test-scripts:
 	cd desktop && node --test
 	sh scripts/install-test.sh
 	sh scripts/go-test-apart-test.sh
+	sh scripts/release-proof-test.sh
 	sh scripts/kvm-shards-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh

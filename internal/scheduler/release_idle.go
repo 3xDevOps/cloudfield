@@ -184,7 +184,8 @@ func (s *Scheduler) markReleaseDue(entry *supervised, cause string) {
 // releaseIdle starts, off the supervisor loop, at most one release: of a
 // sandbox the host sweep marked due and that still sleeps, the largest
 // first, or else, while no end waits for drainOne, of the sandbox of the
-// open session nobody used for longest, once RunReleaseAfter has passed. None starts while an end or a
+// finished session whose timed release is due, or of the open session
+// nobody used for longest, once RunReleaseAfter has passed. None starts while an end or a
 // release runs, nor at a poll where a server update applies: a release's
 // boot is a start that would put it back, and the next server goes on with
 // them. Each is judged again under its lifecycle lock before its release is
@@ -197,6 +198,7 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 	}
 	now := time.Now().UTC()
 	var marked, idle []candidate
+	var timed []*supervised
 	s.mu.Lock()
 	for _, e := range s.runs {
 		if e.asleepSince.IsZero() {
@@ -209,13 +211,15 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 		case e.gone || e.end != nil:
 		case e.releaseDue != "":
 			marked = append(marked, candidate{e, e.containerID, e.lastUsed})
+		case s.timedDueLocked(e, now):
+			timed = append(timed, e)
 		case s.idleLocked(e, now):
 			idle = append(idle, candidate{e, e.containerID, e.lastUsed})
 		}
 	}
 	waits, updates := s.nextEndLocked(nil) != nil, s.updates
 	s.mu.Unlock()
-	if len(marked)+len(idle) == 0 || updates != nil && updates.Waiting(ctx) {
+	if len(marked)+len(timed)+len(idle) == 0 || updates != nil && updates.Waiting(ctx) {
 		return
 	}
 	if len(marked) > 1 {
@@ -228,11 +232,21 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 		}
 		slices.SortFunc(marked, func(a, b candidate) int { return cmp.Compare(size[b.cid].Total(), size[a.cid].Total()) })
 	}
-	if !waits {
-		slices.SortFunc(idle, func(a, b candidate) int { return a.used.Compare(b.used) })
-		marked = append(marked, idle...)
-	}
 	for _, c := range marked {
+		if s.tryRelease(c.e, now) {
+			return
+		}
+	}
+	if waits {
+		return
+	}
+	for _, e := range timed {
+		if s.tryTimedRelease(ctx, e, now) {
+			return
+		}
+	}
+	slices.SortFunc(idle, func(a, b candidate) int { return a.used.Compare(b.used) })
+	for _, c := range idle {
 		if s.tryRelease(c.e, now) {
 			return
 		}
@@ -245,7 +259,7 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 	if !e.lifecycleMu.TryLock() {
 		return false
 	}
-	done, err := s.startRelease(e, "", func() error {
+	done, err := s.startRelease(e, "", func(*endIntent) error {
 		if e.releaseDue != "" && !e.asleepSince.IsZero() || e.releaseDue == "" && s.idleLocked(e, now) {
 			return nil
 		}
@@ -266,7 +280,7 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 // records nothing, and the lock stays the caller's, for a session with no
 // sandbox, one releaseHold holds, and one still, asked under Scheduler.mu,
 // refuses: the first answers no done and no error.
-func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still func() error) (<-chan struct{}, error) {
+func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still func(*endIntent) error) (<-chan struct{}, error) {
 	if hold := s.releaseHold(entry); hold != "" {
 		return nil, fmt.Errorf("%w: a sandbox is not released during %s", ErrInvalidTransition, hold)
 	}
@@ -283,14 +297,15 @@ func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still
 	case s.superCtx.Err() != nil:
 		refused = fmt.Errorf("release the sandbox of session %s: the server is stopping: %w", entry.runID, s.superCtx.Err())
 	}
+	intent := endIntent{Reason: entry.releaseDue, Actor: actor, LastUsed: entry.lastUsed}
 	if refused == nil && still != nil {
-		refused = still()
+		refused = still(&intent)
 	}
 	if refused != nil {
 		s.mu.Unlock()
 		return nil, refused
 	}
-	return s.recordReleaseLocked(entry, endIntent{Reason: entry.releaseDue, Actor: actor, LastUsed: entry.lastUsed}, s.runJob)
+	return s.recordReleaseLocked(entry, intent, s.runJob)
 }
 
 // releaseForDisk records the release of entry's sandbox, which reached its

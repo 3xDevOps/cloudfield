@@ -57,6 +57,8 @@ type endIntent struct {
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
 	Disk        bool             `json:"disk,omitempty"`
+	// Timed marks a timed release (timed_release.go).
+	Timed *timedIntent `json:"timed,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -258,6 +260,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		return
 	}
 	intent := *entry.end
+	if intent.Timed == nil {
+		s.timedOffLocked(entry)
+	}
 	releasing := intent.Kind == endKindReleasing
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
@@ -308,6 +313,12 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		}
 		s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
 	}
+	if intent.Timed != nil {
+		var proven bool
+		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
+			return
+		}
+	}
 	if !s.writeEnd(ctx, entry) {
 		return
 	}
@@ -332,6 +343,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		}
 		if releasing {
 			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
+				if t := intent.Timed; t != nil {
+					s.logTimed("done", entry.runID, t.Rule, t.Due)
+				}
 				return
 			}
 			// The end written onto the release after its status step.
