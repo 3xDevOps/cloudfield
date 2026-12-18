@@ -323,11 +323,18 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 	}
 }
 
-// A record of an earlier join that cannot be read, or that holds a team or
-// a placement key without the other, may be a pin: the machine joins no
-// primary, and the record stays as it was.
+// A record of an earlier join that cannot be read, that names no server,
+// or that holds a team or a placement key no join writes, may be a pin:
+// the machine joins no primary, and the record stays as it was. A record
+// of a join that pinned nothing is replaced.
 func TestAJoinKeepsARecordItCannotRead(t *testing.T) {
+	primary := testprimary.Start(t, "127.0.0.1:0")
 	for name, record := range map[string]string{
+		"null":        `null`,
+		"empty":       `{}`,
+		"no server":   `{"primary": "192.0.2.1:22", "host_id": "host1"}`,
+		"a short key": `{"primary": "192.0.2.1:22", "server_id": "` + primary.ServerID + `", "team": "tlocal", "placement_key": "AQ=="}`,
+		"a bad team":  `{"primary": "192.0.2.1:22", "server_id": "` + primary.ServerID + `", "team": "T local", "placement_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`,
 		"malformed":  `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal", "placement`,
 		"key alone":  `{"primary": "192.0.2.1:22", "server_id": "srv0", "placement_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`,
 		"team alone": `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal"}`,
@@ -340,7 +347,6 @@ func TestAJoinKeepsARecordItCannotRead(t *testing.T) {
 			if err := os.WriteFile(hostlink.LinkPath(dir), []byte(record), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			primary := testprimary.Start(t, "127.0.0.1:0")
 			if joined, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, true); err == nil {
 				t.Fatalf("the join made %+v", joined)
 			}
@@ -350,7 +356,23 @@ func TestAJoinKeepsARecordItCannotRead(t *testing.T) {
 			if after, err := os.ReadFile(hostlink.LinkPath(dir)); err != nil || string(after) != record {
 				t.Errorf("the record is %s, %v; it was %s", after, err, record)
 			}
+			if _, err := os.Stat(hostlink.KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the refused join left a key: %v", err)
+			}
 		})
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(hostlink.LinkPath(dir)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostlink.LinkPath(dir), []byte(`{"primary": "192.0.2.1:22", "server_id": "srv0", "host_id": "host9"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, true); err != nil {
+		t.Fatalf("a join over a record that pinned nothing: %v", err)
+	}
+	if link, err := hostlink.ReadLink(dir); err != nil || !link.Pinned() || link.ServerID != primary.ServerID {
+		t.Fatalf("link after that join = %+v, %v", link, err)
 	}
 }
 

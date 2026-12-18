@@ -53,8 +53,14 @@ func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joine
 	case errors.Is(err, ErrNotJoined):
 	case err != nil:
 		return nil, fmt.Errorf("join %s: what an earlier join of this machine pinned cannot be read: %w", addr, err)
+	case pinned.Primary == "" || pinned.ServerID == "":
+		return nil, fmt.Errorf("join %s: %s names no Cloudfield server, so what this machine pinned is not known", addr, linkPath(dataDir))
 	case (pinned.Team != "") != (len(pinned.PlacementKey) != 0):
 		return nil, fmt.Errorf("join %s: %s holds a team or a placement key without the other, so what this machine pinned is not known", addr, linkPath(dataDir))
+	case pinned.Pinned() && workerv1.CheckTeam(pinned.Team) != nil:
+		return nil, fmt.Errorf("join %s: %s: %w", addr, linkPath(dataDir), workerv1.CheckTeam(pinned.Team))
+	case pinned.Pinned() && signed.CheckKey(pinned.PlacementKey) != nil:
+		return nil, fmt.Errorf("join %s: %s: placement key: %w", addr, linkPath(dataDir), signed.CheckKey(pinned.PlacementKey))
 	case pinned.Pinned() && pinned.ServerID != serverID:
 		return nil, fmt.Errorf("join %s: this machine is pinned to the Cloudfield server %s and its placement key, in %s; it joins no other", addr, pinned.ServerID, linkPath(dataDir))
 	}
