@@ -3,8 +3,10 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // A Resume of a paused session that finds no awake session free waits: it
@@ -326,10 +329,11 @@ func TestAResumeThatWaitsIsMarkedForClients(t *testing.T) {
 
 			_, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)})
 			var data struct {
-				ResumeWaits bool `json:"resume_waits"`
+				ResumeWaits bool   `json:"resume_waits"`
+				Waiting     string `json:"waiting"`
 			}
-			if perr == nil || json.Unmarshal(perr.Data, &data) != nil || !data.ResumeWaits {
-				t.Fatalf("resume at the limit = %+v; want its data to mark that it waits", perr)
+			if perr == nil || json.Unmarshal(perr.Data, &data) != nil || !data.ResumeWaits || !strings.HasSuffix(data.Waiting, "Waiting for a free session. 2 of 2 awake.") {
+				t.Fatalf("resume at the limit = %+v; want its data to mark that it waits and to carry the refusal alone", perr)
 			}
 			told(true)
 			if !shown() {
@@ -348,5 +352,117 @@ func TestAResumeThatWaitsIsMarkedForClients(t *testing.T) {
 				t.Fatal("pause with no resume waiting = nil; want the scheduler's refusal")
 			}
 		})
+	}
+}
+
+// hookedRuns is a store whose read of a session first asks get.
+type hookedRuns struct {
+	store.Store
+	get func(domain.RunID) error
+}
+
+func (h hookedRuns) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if err := h.get(id); err != nil {
+		return nil, err
+	}
+	return h.Store.GetRun(ctx, id)
+}
+
+// A session that cannot be read keeps its resume waiting, with its place
+// and with nothing resumed, and the resume is made once it reads again.
+func TestAResumeThatWaitsOutlastsAFailedReadOfItsSession(t *testing.T) {
+	for name, ended := range map[string]bool{"paused": false, "ended": true} {
+		t.Run(name, func(t *testing.T) {
+			e, bob, run := pausedForResume(t, ended)
+			if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil {
+				t.Fatal("resume at the limit = nil; want the refusal")
+			}
+			e.runs.setErr(nil)
+			e.runs.mu.Lock()
+			e.runs.calls = nil
+			e.runs.mu.Unlock()
+			var placed []domain.RunID
+			e.runs.startOrder = func(ids []domain.RunID) []domain.RunID {
+				placed = ids
+				return ids
+			}
+			var down atomic.Bool
+			down.Store(true)
+			was := e.srv.cfg.Store
+			e.srv.cfg.Store = hookedRuns{Store: was, get: func(domain.RunID) error {
+				if down.Load() {
+					return errors.New("database is locked")
+				}
+				return nil
+			}}
+			e.srv.resumeWaiting(t.Context(), time.Now().Add(domain.DefaultStartWait))
+			if calls := e.runs.Calls(); len(calls) != 0 || resumesWaiting(e) != 1 || !slices.Equal(placed, []domain.RunID{run.ID}) {
+				t.Fatalf("with its session unread: calls %v, %d waiting, places %v; want nothing resumed, the wait kept and its place held", calls, resumesWaiting(e), placed)
+			}
+			down.Store(false)
+			e.srv.resumeWaiting(t.Context(), time.Now())
+			if calls := e.runs.Calls(); len(calls) != 1 || resumesWaiting(e) != 0 {
+				t.Fatalf("once it reads again: calls %v, %d waiting; want the resume made and the wait over", calls, resumesWaiting(e))
+			}
+		})
+	}
+}
+
+// A session that changes between the check before a try and the try
+// itself is not resumed, and nobody is told: the wait just ends.
+func TestAResumeThatGoesStaleDuringItsTryEndsWithoutANotice(t *testing.T) {
+	e, bob, run := pausedForResume(t, false)
+	notices := resumeNotices{got: make(chan string, 1)}
+	e.srv.cfg.Services.Push = notices
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil {
+		t.Fatal("resume at the limit = nil; want the refusal")
+	}
+	e.runs.setErr(nil)
+	e.runs.mu.Lock()
+	e.runs.calls = nil
+	e.runs.mu.Unlock()
+	var reads atomic.Int32
+	e.srv.cfg.Store = hookedRuns{Store: e.srv.cfg.Store, get: func(domain.RunID) error {
+		if reads.Add(1) == 2 {
+			e.runs.setPaused(run.ID, false)
+		}
+		return nil
+	}}
+	e.srv.resumeWaiting(t.Context(), time.Now())
+	if calls := e.runs.Calls(); len(calls) != 0 || resumesWaiting(e) != 0 || reads.Load() < 2 {
+		t.Fatalf("calls %v, %d waiting after %d reads; want the try made, nothing resumed and the wait over", calls, resumesWaiting(e), reads.Load())
+	}
+	select {
+	case got := <-notices.got:
+		t.Fatalf("a stale resume told its member %q; want no notice", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// Stopping the wait alone never pauses: sent after the session resumed, or
+// with no resume waiting, it leaves the session as it is.
+func TestStoppingTheWaitOfAResumePausesNothing(t *testing.T) {
+	e, bob, run := pausedForResume(t, false)
+	stop := protocol.RunPauseParams{RunID: string(run.ID), StopWaiting: true}
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil || resumesWaiting(e) != 1 {
+		t.Fatalf("resume at the limit = %+v with %d waiting; want the refusal and the resume kept", perr, resumesWaiting(e))
+	}
+	e.runs.setErr(nil)
+	e.runs.mu.Lock()
+	e.runs.calls = nil
+	e.runs.mu.Unlock()
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunPause, stop); perr != nil || resumesWaiting(e) != 0 {
+		t.Fatalf("stop waiting = %+v with %d waiting; want the wait over", perr, resumesWaiting(e))
+	}
+	e.runs.setPaused(run.ID, false)
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunPause, stop); perr != nil {
+		t.Fatalf("stop waiting after the session resumed = %+v; want it to answer and do nothing", perr)
+	}
+	if calls := e.runs.Calls(); len(calls) != 0 {
+		t.Fatalf("stopping the wait called the scheduler: %v; want no pause", calls)
+	}
+	_, alice := addMember(t, e, "Alice", domain.RoleViewer, false)
+	if _, perr := callJSON(t, e, alice.ID, protocol.MethodRunPause, stop); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("stop waiting by a member who may not pause = %+v; want it denied", perr)
 	}
 }

@@ -326,7 +326,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
     if (p.children === 'off') return <><Who id={e.actor_id} /> turned subsessions off for this session</>
     return 'Subsessions follow the owner’s setting'
   },
-  'run.resume.waiting': (p) => (p.waiting ? 'Resume waits for a free session' : 'Resume no longer waits'),
+  'run.resume.waiting': (p) => (p.waiting ? 'Waiting to resume' : 'No longer waiting to resume'),
   'run.wait.changed': (p) => `A wait condition is now ${typeof p.state === 'string' ? p.state : 'changed'}`,
   'run.question': (p) => `A question to the owner is now ${typeof p.state === 'string' ? p.state.replaceAll('_', ' ') : 'changed'}`,
   'run.side_question': (p) => (p.state === 'answered' ? 'A side question was answered' : p.state === 'failed' ? 'A side question failed' : 'A side question was asked'),

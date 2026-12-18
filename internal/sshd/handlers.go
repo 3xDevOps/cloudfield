@@ -773,21 +773,35 @@ func (s *Server) runSeen(ctx context.Context, member domain.MemberID, params jso
 // of a session that is paused already and whose resume waited only does
 // that.
 func (s *Server) runPause(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	return s.runAct(ctx, member, params, func(ctx context.Context, run domain.RunID, member domain.MemberID) error {
-		waited, err := s.stopResume(ctx, run)
-		if err != nil {
-			return err
+	p, perr := decodeParams[protocol.RunPauseParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.RunID == "" {
+		return nil, invalidParams("run_id is required")
+	}
+	run := domain.RunID(p.RunID)
+	waited, err := s.stopResume(ctx, run)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	// A stop of the wait alone never pauses, so one sent after the
+	// session resumed leaves it at work.
+	if p.StopWaiting {
+		return struct{}{}, nil
+	}
+	err = s.cfg.Runs.Pause(ctx, run, member)
+	// The pause of a session that cannot be paused again, as it is paused
+	// or ended, was the stop of its resume that waited.
+	if waited && err != nil {
+		if row, rerr := s.cfg.Store.GetRun(ctx, run); s.cfg.Runs.Paused(run) || rerr == nil && row.Status.Terminal() {
+			return struct{}{}, nil
 		}
-		err = s.cfg.Runs.Pause(ctx, run, member)
-		// The pause of a session that cannot be paused again, as it is
-		// paused or ended, was the stop of its resume that waited.
-		if waited && err != nil {
-			if row, rerr := s.cfg.Store.GetRun(ctx, run); s.cfg.Runs.Paused(run) || rerr == nil && row.Status.Terminal() {
-				return nil
-			}
-		}
-		return err
-	})
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return struct{}{}, nil
 }
 
 const agentStartTheirs = "the shell in its agent's terminal is theirs to end"

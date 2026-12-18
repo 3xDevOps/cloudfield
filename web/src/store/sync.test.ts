@@ -1507,6 +1507,17 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.resume_waiting).toBe(false)
   })
 
+  it('drops a waiting Resume the server no longer reports, as after its restart, on the next read of the session', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, protectedEvent({ id: 'evt_waits', type: 'run.resume.waiting', payload: { waiting: true } }), fakeApi())
+    const held = store.getState().runs.run_1
+    expect(held.resume_waiting).toBe(true)
+    const { resume_waiting: _, ...fresh } = held
+    store.getState().upsertRun(fresh)
+    expect(store.getState().runs.run_1.resume_waiting).toBeUndefined()
+  })
+
   it('updates a run protection flag from run.protected events', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

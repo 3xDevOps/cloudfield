@@ -1408,7 +1408,10 @@ or an ended session that finds none free is `-32004` with
 the call again when one is free. While it waits the session's snapshot
 carries `resume_waiting: true`, and a `run.resume.waiting` event with
 `{"waiting": true}` or `{"waiting": false}` says when the wait begins and
-ends. `run.pause` of the session stops the wait and answers `{}`.
+ends. The error's `data` also carries the refusal alone as `waiting`.
+`run.pause` of the session stops the wait and answers `{}`. With
+`"stop_waiting": true` it only stops the wait: it pauses nothing, and
+answers `{}` when no resume waits. A server restart ends every wait.
 
 `run.wake` and `run.inject` never reopen an ended session: they answer
 `-32002` `<method>: session <id> has ended; resume it first with run.resume

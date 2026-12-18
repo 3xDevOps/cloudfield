@@ -40,7 +40,7 @@ import { errorSentence, message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
-import { canResumeOpen, resumeWaits } from '@/lib/resume'
+import { canResumeOpen, resumeWaitNotice } from '@/lib/resume'
 import { exporting, exportSession } from '@/lib/session-export'
 import { shellQuote } from '@/lib/shell'
 import { discardFeature, releaseFeature, resumeBackgroundFeature, sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
@@ -283,16 +283,16 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   const mayProtect = allowed('protect', self, target)
   const list: Command[] = []
 
-  // A Resume the server kept is stopped by a pause, of a paused and of an ended session alike.
+  // Only the wait ends: a press that lands after the session resumed pauses nothing.
   if (maySteer && run.resume_waiting) {
     list.push({
       id: 'stop-waiting',
-      label: 'Stop waiting to resume',
+      label: 'Stop waiting',
       Icon: Square,
       value: 'cancel resume queue free session',
       done: 'Stopped waiting',
       failed: 'Stop waiting',
-      perform: (d) => d.api.runPause(id),
+      perform: (d) => d.api.runStopWaiting(id),
     })
   }
   // A delete pending on the run may yet remove it.
@@ -1010,7 +1010,8 @@ async function settle(done: string, failed: string, runID: string, attempt: () =
     return
   }
   if (!outcome.unanswered) {
-    if (resumeWaits(outcome.cause)) toast.info(outcome.error)
+    const waits = resumeWaitNotice(outcome.cause)
+    if (waits) toast.info(waits)
     else toast.error(`${failed} failed: ${outcome.error}`)
     return
   }
@@ -1113,8 +1114,9 @@ export function useCommandRunner(
         const [text, options] = command.report?.(value) ?? [done]
         toast.success(text, options)
       } catch (err) {
-        if (resumeWaits(err)) {
-          toast.info(errorSentence(err))
+        const waits = resumeWaitNotice(err)
+        if (waits) {
+          toast.info(waits)
           return
         }
         const text = `${failed} failed: ${errorSentence(err)}`

@@ -148,8 +148,10 @@ describe('useResumeRun', () => {
   })
 
   it('shows a Resume the server kept to wait as a notice in its words, never as a failure', async () => {
-    const words = 'Waiting for a free session. 1 of 1 awake. The session resumes by itself when one is free; pausing it stops the wait.'
-    const kept = () => new ApiError(200, `run.resume: ${words}`, codeUnavailable, { resume_waits: true })
+    const reason = 'Waiting for a free session. 1 of 1 awake.'
+    const words = `${reason} This session will resume automatically.`
+    const refused = `run.resume: ${reason} The session resumes by itself when one is free; pausing it stops the wait.`
+    const kept = () => new ApiError(200, refused, codeUnavailable, { resume_waits: true, waiting: `run.resume: ${reason}` })
     const failed = vi.spyOn(toast, 'error')
     const noticed = vi.spyOn(toast, 'info')
     const onFailed = vi.fn()
@@ -167,23 +169,24 @@ describe('useResumeRun', () => {
     expect(onFailed).not.toHaveBeenCalled()
     expect(then).not.toHaveBeenCalled()
     // The same refusal without the mark is the failure it was.
-    vi.mocked(api.runResume).mockRejectedValueOnce(new ApiError(200, `run.resume: ${words}`, codeUnavailable))
+    vi.mocked(api.runResume).mockRejectedValueOnce(new ApiError(200, refused, codeUnavailable))
     const { result } = renderHook(() => useResumeRun())
     await act(() => result.current(ended))
-    expect(failed).toHaveBeenCalledWith(`Resume failed: ${words}`)
+    expect(failed).toHaveBeenCalledWith(`Resume failed: ${refused.slice('run.resume: '.length)}`)
   })
 
-  it('turns the session\'s Resume into Stop waiting, which pauses, while its Resume waits', async () => {
+  it('turns the session\'s Resume into Stop waiting, which pauses nothing, while its Resume waits', async () => {
     const stopped = vi.spyOn(toast, 'success')
     const paused = toRecord(run({ status: 'running', state: 'working', sandbox: { state: 'awake' } }))
     for (const session of [ended, paused]) {
       useStore.setState({ pausedRuns: { run_1: session === paused } })
-      vi.mocked(api.runPause).mockClear()
+      vi.mocked(api.runStopWaiting).mockClear()
       const { result } = renderHook(() => useResumeAction({ ...session, resume_waiting: true }))
       expect(result.current.action).toMatchObject({ label: 'Stop waiting', disabled: false })
       act(() => result.current.action!.act())
       await waitFor(() => expect(stopped).toHaveBeenCalledWith('Stopped waiting', undefined))
-      expect(api.runPause).toHaveBeenCalledWith('run_1')
+      expect(api.runStopWaiting).toHaveBeenCalledWith('run_1')
+      expect(api.runPause).not.toHaveBeenCalled()
       expect(api.runResume).not.toHaveBeenCalled()
     }
   })

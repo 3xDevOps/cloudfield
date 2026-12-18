@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // resumeQueue names the resumes that wait to the scheduler's start order.
@@ -21,7 +22,9 @@ const resumeQueue = "resumes"
 const resumeWaitsNote = " The session resumes by itself when one is free; pausing it stops the wait."
 
 // waitingRefusal is perr as the refusal of a Resume that was kept to wait:
-// it says so, and its data marks it for a client with resume_waits.
+// it says so, and its data marks it for a client with resume_waits and
+// carries the refusal alone as waiting, for a client with its own way to
+// stop the wait.
 func waitingRefusal(perr *protocol.Error) *protocol.Error {
 	data := map[string]json.RawMessage{}
 	if len(perr.Data) > 0 {
@@ -30,6 +33,9 @@ func waitingRefusal(perr *protocol.Error) *protocol.Error {
 		}
 	}
 	data["resume_waits"] = json.RawMessage("true")
+	if reason, err := json.Marshal(perr.Message); err == nil {
+		data["waiting"] = reason
+	}
 	out := &protocol.Error{Code: perr.Code, Message: perr.Message + resumeWaitsNote, Data: perr.Data}
 	if raw, err := json.Marshal(data); err == nil {
 		out.Data = raw
@@ -67,6 +73,7 @@ type resumeWait struct {
 type resumeTry struct {
 	wait    *resumeWait
 	refused error
+	stale   bool
 }
 
 type resumeTryKey struct{}
@@ -101,6 +108,7 @@ func (s *Server) staleResume(ctx context.Context, run *domain.Run) *protocol.Err
 	if try == nil || try.wait.asFound(run, s.cfg.Runs.Paused(run.ID)) {
 		return nil
 	}
+	try.stale = true
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is no longer as the resume that waited found it", try.wait.method, run.ID)}
 }
 
@@ -208,8 +216,9 @@ func (s *Server) resumeEnded(ctx context.Context, run domain.RunID, w *resumeWai
 // to them, until one is refused for room. Each is the call its member
 // made, so every check that call makes is made again now. One whose session
 // is no longer as it was found no longer waits; one whose wait is over, or
-// that anything but room refuses, ends and its member is told why. No lock
-// is held over a try: a pause of the session waits for it instead.
+// that anything but room refuses, ends and its member is told why; one that
+// went stale ends without a word. No lock is held over a try: a pause of
+// the session waits for it instead.
 func (s *Server) resumeWaiting(ctx context.Context, now time.Time) {
 	wait := s.awakeSettings(ctx).Wait()
 	s.resumeMu.Lock()
@@ -219,11 +228,18 @@ func (s *Server) resumeWaiting(ctx context.Context, now time.Time) {
 	}
 	s.resumeMu.Unlock()
 	var asks []domain.StartAsk
+	unread := map[domain.RunID]bool{}
 	for run, w := range waits {
 		row, err := s.cfg.Store.GetRun(ctx, run)
 		switch {
-		case err != nil || !w.asFound(row, s.cfg.Runs.Paused(run)):
+		case errors.Is(err, store.ErrNotFound) || err == nil && !w.asFound(row, s.cfg.Runs.Paused(run)):
 			s.endResume(ctx, run, w)
+		case err != nil:
+			// A session that cannot be read now keeps its wait and its
+			// place, and is not resumed until it can be.
+			slog.Warn("resume: read the session of a resume that waits", "run", run, "error", err)
+			unread[run] = true
+			asks = append(asks, domain.StartAsk{Run: run, Member: w.member, AskedAt: w.askedAt})
 		case now.Sub(w.askedAt) >= wait:
 			if ended, _ := s.endResume(ctx, run, w); ended {
 				s.resumeEnded(ctx, run, w, fmt.Sprintf("no awake session came free within %s, so session %s was not resumed; resume it again to wait again", domain.WaitText(wait), run))
@@ -238,6 +254,9 @@ func (s *Server) resumeWaiting(ctx context.Context, now time.Time) {
 		return
 	}
 	for _, run := range order {
+		if unread[run] {
+			continue
+		}
 		w := waits[run]
 		s.resumeMu.Lock()
 		if s.resumeWaits[run] != w {
@@ -287,6 +306,8 @@ func (s *Server) tryResume(ctx context.Context, run domain.RunID, w *resumeWait,
 		return false, false, ""
 	case try.refused != nil:
 		return true, true, ""
+	case try.stale:
+		return false, false, ""
 	}
 	return false, false, perr.Message
 }

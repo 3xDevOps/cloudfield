@@ -142,7 +142,7 @@ describe('Resume', () => {
     expect(find(commands({ ...kept, parent_run_id: 'run_0' }), 'resume')).toBeDefined()
   })
 
-  it('offers Stop waiting, which pauses, in place of Resume while the Resume of a paused or an ended session waits', async () => {
+  it('offers Stop waiting, which pauses nothing, in place of Resume while the Resume of a paused or an ended session waits', async () => {
     server(['sandbox'])
     for (const [over, ctx] of [
       [{ ...ended, sandbox: { state: 'none' } }, {}],
@@ -152,10 +152,12 @@ describe('Resume', () => {
       expect(find(commands(over, ctx), 'stop-waiting')).toBeUndefined()
       const waiting = commands({ ...over, resume_waiting: true }, ctx)
       expect(find(waiting, 'resume')).toBeUndefined()
-      expect(find(waiting, 'stop-waiting')?.label).toBe('Stop waiting to resume')
-      expect((await perform(find(waiting, 'stop-waiting'))).runPause).toHaveBeenCalledWith('run_1')
+      expect(find(waiting, 'stop-waiting')?.label).toBe('Stop waiting')
+      const called = await perform(find(waiting, 'stop-waiting'))
+      expect(called.runStopWaiting).toHaveBeenCalledWith('run_1')
+      expect(called.runPause).not.toHaveBeenCalled()
     }
-    // Stopping the wait is a pause, so it needs the right to steer.
+    // Stopping the wait needs what a pause needs: the right to steer.
     expect(find(commands({ ...ended, member_id: alice.id, protected: true, sandbox: { state: 'none' }, resume_waiting: true }), 'stop-waiting')).toBeUndefined()
   })
 

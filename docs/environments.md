@@ -624,10 +624,12 @@ the member who asked, by the device or connector that asked, so it is
 refused if they may no longer resume the session or use that login. A
 pause of the session with `run.pause`, or its resume by anyone, ends the
 wait, and so does a session that ended, or was reopened, since. The
-dashboard shows the refusal as a notice, not a failure, reads `Paused,
+dashboard shows the refusal as the notice `Waiting for a free session. 2
+of 2 awake. This session will resume automatically.`, reads `Paused,
 waiting for a free session` on a paused session, and offers **Stop
-waiting** where it offered **Resume**: that is the pause, for a paused
-and for an ended session. When the
+waiting** where it offered **Resume**, for a paused and for an ended
+session. **Stop waiting** ends the wait and pauses nothing, so pressed
+after the session resumed it leaves the session at work. When the
 wait runs out or a try is refused for anything but room, the member who
 asked gets the notification **A waiting resume did not start** with the
 reason, such as `no awake session came free within 24 hours, so session
