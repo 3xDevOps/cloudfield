@@ -54,7 +54,7 @@ func (d *DB) RecordAwake(ctx context.Context, c AwakeChange) error {
 		delta := 1
 		if c.To == "awake" {
 			err = tx.QueryRowContext(ctx, `INSERT INTO usage_awake(run,member)
-				VALUES (?1,coalesce((SELECT member_id FROM runs WHERE id=?1),?2))
+				VALUES (?1,coalesce((SELECT member_id FROM visible_runs WHERE id=?1),?2))
 				ON CONFLICT DO NOTHING RETURNING member`, c.Run, c.Member).Scan(&c.Member)
 		} else {
 			delta = -1
