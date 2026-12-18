@@ -29,6 +29,11 @@ type selectionParks struct {
 	superseded []domain.RunID
 }
 
+func (p *selectionParks) HasParkedCheckouts(ctx context.Context, id domain.RunID) (bool, error) {
+	selected, err := p.SelectedParks(ctx, id)
+	return len(selected) != 0, err
+}
+
 func (p *selectionParks) SelectedParks(context.Context, domain.RunID) (map[domain.RunID]artifact.Park, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

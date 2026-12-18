@@ -32,6 +32,7 @@ type parkIndex interface {
 var errRecoveryOff = errors.New("this session's checkout is in a saved image, which the server restores only with carry-git-work and durable-commits enabled")
 
 type checkoutParks interface {
+	HasParkedCheckouts(context.Context, domain.RunID) (bool, error)
 	ParkCheckout(context.Context, *artifact.Folder, artifact.Park, io.Reader) (artifact.Receipt, error)
 	SelectParks(context.Context, domain.RunID, int64, uint64, []domain.RunID, []artifact.Receipt) error
 	SelectedParks(context.Context, domain.RunID) (map[domain.RunID]artifact.Park, error)
