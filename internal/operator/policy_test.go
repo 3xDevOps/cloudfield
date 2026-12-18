@@ -28,7 +28,7 @@ func TestOperatorReplacements(t *testing.T) {
 	if audit["awake_sessions"] != "0 -> 2" || audit["usage_reads"] != "" {
 		t.Fatal(audit)
 	}
-	if got := p.Lookup(Limits{AwakeSessions: 10, MemoryBytes: 1 << 30}); got != (Limits{2, 2, 1 << 30, 64000000000}) {
+	if got := p.Lookup(Limits{AwakeSessions: 10, MemoryBytes: 1 << 30}); got != (Limits{AwakeSessions: 2, VCPUs: 2, MemoryBytes: 1 << 30, DiskBytes: 64000000000}) {
 		t.Fatal(got)
 	}
 	if cpu, mem := p.Boot(); cpu != 1 || mem != 4<<30 {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/wire/limits/v1"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
