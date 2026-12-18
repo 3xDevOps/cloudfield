@@ -1048,10 +1048,10 @@ func (c cancelAtProtect) Protect(ctx context.Context, run domain.RunID, by domai
 	return nil
 }
 
-// Every request that takes a right to steer away ends the Always allow
-// choices that right carried, even when the caller's connection closes
-// right after the change is committed.
-func TestEveryAccessChangeEndsLostAlwaysAllowChoicesAfterTheCallerDisconnects(t *testing.T) {
+// A request that takes a right to steer away runs its steps after the
+// commit to the end, even when the caller's connection closes right after
+// the change is committed.
+func TestAnAccessChangesPostCommitStepsRunAfterTheCallerDisconnects(t *testing.T) {
 	e := newSteerEnv(t)
 	ctx := t.Context()
 	ada, bob := e.member.ID, e.bob.ID
