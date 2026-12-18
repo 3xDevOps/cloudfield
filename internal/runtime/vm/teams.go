@@ -106,11 +106,34 @@ func (e *engine) vmRoots() ([]vmRoot, error) {
 		return nil, fmt.Errorf("vm runtime: list the teams' folders: %w", err)
 	}
 	for _, entry := range entries {
-		if entry.IsDir() && teamkey.Key(entry.Name()).Valid() {
-			roots = append(roots, vmRoot{dir: filepath.Join(e.cfg.Teams.Root, entry.Name(), "vm"), prefix: entry.Name() + "-"})
+		if !teamkey.Key(entry.Name()).Valid() {
+			continue
+		}
+		dir := filepath.Join(e.cfg.Teams.Root, entry.Name(), "vm")
+		if err = unlinked(filepath.Dir(dir), dir); err != nil {
+			return nil, fmt.Errorf("vm runtime: list the VMs of team %s: %w", entry.Name(), err)
+		}
+		if entry.IsDir() {
+			roots = append(roots, vmRoot{dir: dir, prefix: entry.Name() + "-"})
 		}
 	}
 	return roots, nil
+}
+
+// unlinked is an error when one of dirs is a symbolic link. A team's
+// folder and its folder of VMs are folders: a link may lead where the list
+// of VMs does not read.
+func unlinked(dirs ...string) error {
+	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symbolic link, and a team's VMs are kept in folders: put the folder in its place", dir)
+		}
+	}
+	return nil
 }
 
 // folders is the key of every VM folder on the machine, with a record or
@@ -152,15 +175,18 @@ const socketRoom = len(vsockSocket + "_4294967295")
 // sunPathMax is the longest path of a Unix socket, without its end.
 const sunPathMax = 107
 
-// fits refuses a team's VM whose sockets would have no usable path, or
-// whose folder would be on another filesystem than the data directory's,
-// before anything of it is made.
+// fits refuses a team's VM whose sockets would have no usable path, whose
+// team's folders are links, or whose folder would be on another filesystem
+// than the data directory's, before anything of it is made.
 func (e *engine) fits(key string) error {
 	if e.place(key).team == "" {
 		return nil
 	}
 	if n := len(e.dir(key)) + 1 + socketRoom; n > sunPathMax {
 		return fmt.Errorf("vm runtime: VM %s: the path of a socket in %s would be %d bytes, and a socket's path holds %d", key, e.dir(key), n, sunPathMax)
+	}
+	if err := unlinked(filepath.Dir(e.place(key).root), e.place(key).root); err != nil {
+		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
 	}
 	return e.cfg.Teams.oneFilesystem(e.cfg.DataDir, e.root, e.dir(key))
 }
