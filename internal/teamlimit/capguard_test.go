@@ -204,6 +204,34 @@ func TestARaisedCapThawsOnlyOnceItIsApplied(t *testing.T) {
 	}
 }
 
+func TestACheckDoesNotThawWhatALowerCapWaitsFor(t *testing.T) {
+	for name, first := range map[string]int64{"from a higher cap": 2000 * mib, "from no cap": 0} {
+		f := &fakeTeam{vms: []teamslice.VM{{Team: teamA, ID: "work", State: teamslice.AwakeWorking, MemoryBytes: 730 * mib}}}
+		g := newCapGuard(f)
+		ctx := t.Context()
+		if err := g.AfterCap(ctx, teamA, first); err != nil {
+			t.Fatal(err)
+		}
+		pending(t, g.BeforeCap(ctx, teamA, 800*mib), name+": the first reading for the lower cap")
+		f.grow("work", 50*mib)
+		pending(t, g.BeforeCap(ctx, teamA, 800*mib), name+": the lower cap")
+		if got := strings.Join(f.acts, ", "); got != "freeze taaaaaaaaaaaa work" {
+			t.Fatalf("%s: BeforeCap did %q; want the VM frozen", name, got)
+		}
+		// The timer runs before the lower cap is on the slice.
+		if err := g.Check(ctx, teamA); err != nil || len(f.acts) != 1 {
+			t.Fatalf("%s: a check before the apply: %v, did %q; want the VM left frozen", name, err, f.acts[1:])
+		}
+		// The lower cap is given up: the slice keeps the cap it had.
+		if err := g.AfterCap(ctx, teamA, first); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.acts[len(f.acts)-1]; got != "thaw taaaaaaaaaaaa work" {
+			t.Fatalf("%s: after the lower cap was given up the guard did %q last; want the thaw", name, got)
+		}
+	}
+}
+
 func TestAfterCapNeverStopsOrFreezes(t *testing.T) {
 	f, g := frozenTeam(t)
 	f.vms = append(f.vms,

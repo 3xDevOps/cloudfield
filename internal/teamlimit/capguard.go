@@ -51,14 +51,21 @@ type CapGuard struct {
 // guarded is what a CapGuard remembers of one team between readings.
 type guarded struct {
 	// busy is set while a call acts for the team, so two never stop,
-	// freeze or thaw its VMs at once. mu guards busy and applied; the
-	// rest belongs to the call that holds busy.
+	// freeze or thaw its VMs at once. mu guards busy, applied and
+	// prepared; the rest belongs to the call that holds busy.
 	busy bool
 	// applied is the cap the slice has, as AfterCap was last told.
 	applied int64
-	held    map[string]uint64
-	frozen  map[string]bool
+	// prepared is the cap BeforeCap was last asked about, until AfterCap
+	// reports a cap. What was frozen for it stays frozen till then.
+	prepared int64
+	held     map[string]uint64
+	frozen   map[string]bool
 }
+
+// caps is the cap a call steps against and the one it thaws under, 0 for
+// none.
+type caps struct{ act, release int64 }
 
 // BeforeCap returns nil when team key's slice may be given a memory cap of
 // capBytes: the cap is off, the slice is not there yet, or a reading taken
@@ -67,8 +74,15 @@ type guarded struct {
 // frozen, and returns an error that wraps ErrPending. A step never makes a
 // call return nil: only the next call's reading does. It thaws nothing: the
 // slice still has its old cap.
+//
+// Until AfterCap is called, Check thaws nothing that is over this cap's
+// line. A caller that gives the cap up calls AfterCap with the cap the
+// slice still has.
 func (g *CapGuard) BeforeCap(ctx context.Context, key teamkey.Key, capBytes int64) error {
-	return g.run(ctx, key, func(*guarded) int64 { return capBytes }, true, false)
+	return g.run(ctx, key, func(team *guarded) caps {
+		team.prepared = capBytes
+		return caps{act: capBytes}
+	}, true, false)
 }
 
 // AfterCap is told that team key's slice now has a memory cap of capBytes,
@@ -76,28 +90,38 @@ func (g *CapGuard) BeforeCap(ctx context.Context, key teamkey.Key, capBytes int6
 // reading is under its guard line, and stops and freezes nothing. On an
 // error the cap is still recorded, and Check finishes the thaw.
 func (g *CapGuard) AfterCap(ctx context.Context, key teamkey.Key, capBytes int64) error {
-	return g.run(ctx, key, func(team *guarded) int64 {
-		team.applied = capBytes
-		return capBytes
+	return g.run(ctx, key, func(team *guarded) caps {
+		team.applied, team.prepared = capBytes, 0
+		return caps{release: capBytes}
 	}, false, true)
 }
 
 // Check guards the cap AfterCap was last told of: a step as in BeforeCap
 // when the slice is at its guard line, and a thaw of what the guard froze
-// when it is under. It steps only while that cap is still the one applied.
+// when it is under that line and under the line of a lower cap BeforeCap
+// prepares. It steps only while that cap is still the one applied.
 func (g *CapGuard) Check(ctx context.Context, key teamkey.Key) error {
-	return g.run(ctx, key, func(team *guarded) int64 { return team.applied }, true, true)
+	return g.run(ctx, key, func(team *guarded) caps {
+		c := caps{act: team.applied, release: team.applied}
+		if team.prepared > 0 && (c.release == 0 || team.prepared < c.release) {
+			c.release = team.prepared
+		}
+		return c
+	}, true, true)
 }
 
-// run reads team key's slice against the cap that capOf gives, which it
+// run reads team key's slice against the caps that capsOf gives, which it
 // calls with g.mu held. It steps only with act and thaws only with release.
-func (g *CapGuard) run(ctx context.Context, key teamkey.Key, capOf func(*guarded) int64, act, release bool) error {
+func (g *CapGuard) run(ctx context.Context, key teamkey.Key, capsOf func(*guarded) caps, act, release bool) error {
 	if !key.Valid() {
 		return fmt.Errorf("team limit: team key %q is not valid", key)
 	}
-	team, capBytes, entered := g.enter(key, capOf)
-	limits := Limits{MemoryBytes: capBytes}
-	if err := g.Settings.validate(limits); err != nil {
+	team, c, entered := g.enter(key, capsOf)
+	if !g.Settings.MemoryCap {
+		c = caps{}
+	}
+	err := errors.Join(g.Settings.validate(Limits{MemoryBytes: c.act}), g.Settings.validate(Limits{MemoryBytes: c.release}))
+	if err != nil {
 		if entered {
 			g.leave(team)
 		}
@@ -108,7 +132,7 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, capOf func(*guarded
 	}
 	defer g.leave(team)
 
-	if !g.Settings.MemoryCap || capBytes == 0 {
+	if c.act == 0 && c.release == 0 {
 		if release {
 			return g.thaw(ctx, key, team)
 		}
@@ -143,34 +167,47 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, capOf func(*guarded
 			delete(team.frozen, id)
 		}
 	}
-	d, err := g.Settings.Guard(key, limits, usage.MemoryBytes, vms)
-	if err != nil {
-		return err
+	if act {
+		d, guardErr := g.Settings.Guard(key, Limits{MemoryBytes: c.act}, usage.MemoryBytes, vms)
+		if guardErr != nil {
+			return guardErr
+		}
+		if d.Over {
+			return g.step(ctx, key, team, c.act, capsOf, usage.MemoryBytes, d)
+		}
 	}
-	if !d.Over {
-		if release {
+	if release {
+		d, guardErr := g.Settings.Guard(key, Limits{MemoryBytes: c.release}, usage.MemoryBytes, nil)
+		if guardErr != nil {
+			return guardErr
+		}
+		if !d.Over {
 			return g.thaw(ctx, key, team)
 		}
-		return nil
 	}
-	if !act {
-		return nil
-	}
+	return nil
+}
+
+// step takes the one step d asks for and returns why the cap waits.
+func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, capBytes int64, capsOf func(*guarded) caps, used uint64, d Decision) error {
 	// The reading took time: a cap set meanwhile is another cap's line.
-	if now := g.capNow(team, capOf); now != capBytes {
+	g.mu.Lock()
+	now := capsOf(team).act
+	g.mu.Unlock()
+	if g.Settings.MemoryCap && now != capBytes {
 		return fmt.Errorf("%w: the cap of team %s changed from %d to %d bytes during the check", ErrPending, key, capBytes, now)
 	}
 	if len(d.Stop) > 0 {
-		if err = g.VMs.Stop(ctx, key, d.Stop[0]); err != nil {
+		if err := g.VMs.Stop(ctx, key, d.Stop[0]); err != nil {
 			return fmt.Errorf("%w: stop paused VM %s of team %s: %w", ErrPending, d.Stop[0].ID, key, err)
 		}
-		return fmt.Errorf("%w: team %s holds %d bytes, at its guard line of %d; stopped its longest paused VM %s", ErrPending, key, usage.MemoryBytes, d.LineBytes, d.Stop[0].ID)
+		return fmt.Errorf("%w: team %s holds %d bytes, at its guard line of %d; stopped its longest paused VM %s", ErrPending, key, used, d.LineBytes, d.Stop[0].ID)
 	}
 	for _, v := range d.Freeze {
 		if team.frozen[v.ID] {
 			continue
 		}
-		if err = g.VMs.Freeze(ctx, key, v); err != nil {
+		if err := g.VMs.Freeze(ctx, key, v); err != nil {
 			return fmt.Errorf("%w: freeze VM %s of team %s: %w", ErrPending, v.ID, key, err)
 		}
 		if team.frozen == nil {
@@ -178,7 +215,7 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, capOf func(*guarded
 		}
 		team.frozen[v.ID] = true
 	}
-	return fmt.Errorf("%w: team %s holds %d bytes, at its guard line of %d, with no paused VM to stop; %d of its VMs are frozen", ErrPending, key, usage.MemoryBytes, d.LineBytes, len(team.frozen))
+	return fmt.Errorf("%w: team %s holds %d bytes, at its guard line of %d, with no paused VM to stop; %d of its VMs are frozen", ErrPending, key, used, d.LineBytes, len(team.frozen))
 }
 
 func (g *CapGuard) thaw(ctx context.Context, key teamkey.Key, team *guarded) error {
@@ -191,9 +228,9 @@ func (g *CapGuard) thaw(ctx context.Context, key teamkey.Key, team *guarded) err
 	return nil
 }
 
-// enter gives the call team key, unless another call has it. capOf runs
+// enter gives the call team key, unless another call has it. capsOf runs
 // either way, so a cap AfterCap reports is recorded even then.
-func (g *CapGuard) enter(key teamkey.Key, capOf func(*guarded) int64) (*guarded, int64, bool) {
+func (g *CapGuard) enter(key teamkey.Key, capsOf func(*guarded) caps) (*guarded, caps, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.teams == nil {
@@ -204,18 +241,12 @@ func (g *CapGuard) enter(key teamkey.Key, capOf func(*guarded) int64) (*guarded,
 		team = &guarded{}
 		g.teams[key] = team
 	}
-	capBytes := capOf(team)
+	c := capsOf(team)
 	if team.busy {
-		return team, capBytes, false
+		return team, c, false
 	}
 	team.busy = true
-	return team, capBytes, true
-}
-
-func (g *CapGuard) capNow(team *guarded, capOf func(*guarded) int64) int64 {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return capOf(team)
+	return team, c, true
 }
 
 func (g *CapGuard) leave(team *guarded) {

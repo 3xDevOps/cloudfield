@@ -30,14 +30,18 @@ To set, change or lift a team's cap:
    line. It never thaws: the slice still has its old cap.
 2. On nil, set the cap. `teamslice.Manager.Apply` still refuses with
    `ErrOverCap` when the slice holds more than it at that moment. When the
-   apply fails, call nothing: the old cap stays the one guarded.
+   apply fails, the old cap stays the one guarded: try again from step 1,
+   or give the new cap up by calling `AfterCap` with the cap the slice
+   still has.
 3. Call `AfterCap` with the cap now on the slice, 0 for none. It thaws what
    the guard froze when the cap is off or a reading is under its line. It
    stops and freezes nothing.
 
 On a timer, call `Check`. It guards the cap `AfterCap` was last told of:
-a step as in `BeforeCap` at the line, a thaw under it. A failed callback or
-a slice it cannot read is `ErrPending`, and the next call tries again.
+a step as in `BeforeCap` at the line, a thaw under it. Between steps 1 and
+3 it thaws nothing that is over the line of the cap being prepared, so the
+three steps need no lock against the timer. A failed callback or a slice it
+cannot read is `ErrPending`, and the next call tries again.
 
 No lock is held while a callback runs. A second call for a team while one
 acts is `ErrPending`, and a check that read under a cap that changed
