@@ -90,8 +90,8 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(src) })
 	home, state := filepath.Join(src, "home"), filepath.Join(src, "state")
 	writeHome(t, home, map[string]string{
-		".agent/login/token.json": "token-1", ".agent/pinned.json": "pin-1",
-		".agent/talks/one.txt": "talk-1", ".agent/notes.txt": "notes-1",
+		".agent/login/token.json": "token-1\n", ".agent/pinned.json": "pin-1\n",
+		".agent/talks/one.txt": "talk-1\n", ".agent/notes.txt": "notes-1\n",
 	})
 	for _, dir := range []string{filepath.Join(home, ".agent/state"), filepath.Join(state, "0")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
