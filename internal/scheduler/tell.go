@@ -37,7 +37,9 @@ type cpuHold struct {
 // tellLimit records count hits of run at limit and, the first time for
 // that limit, writes its agent one notice that starts no turn. With
 // LimitNotices off it does nothing; with conflict coordination off the hits
-// are recorded and the agent is not told.
+// are recorded and the agent is not told. A vCPU limit's notice is held
+// back while the session waits on a terminal's exit: tellHeldBack writes it
+// when that wait ends.
 func (s *Scheduler) tellLimit(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, kind store.LimitKind, limit, count int64, notice func(cli string) string) {
 	if !s.cfg.LimitNotices {
 		return
@@ -49,9 +51,14 @@ func (s *Scheduler) tellLimit(ctx context.Context, workspace domain.WorkspaceID,
 		slog.Warn("scheduler: record a session's limit episode", "run", run, "kind", kind, "error", err)
 		return
 	}
-	if ep.NoticeID != "" {
+	if ep.NoticeID != "" || kind == store.LimitCPU && s.terminalWaitLive(ctx, run) {
 		return
 	}
+	s.sendLimitNotice(ctx, run, kind, limit, notice)
+}
+
+// sendLimitNotice writes run's agent the one notice of its episode at limit.
+func (s *Scheduler) sendLimitNotice(ctx context.Context, run domain.RunID, kind store.LimitKind, limit int64, notice func(cli string) string) {
 	c, err := s.RequireCoordination()
 	inbox, ok := c.(interface {
 		NotifyQuiet(ctx context.Context, run domain.RunID, body, key string) (string, error)

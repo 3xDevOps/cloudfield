@@ -145,6 +145,7 @@ func (r *waitRefresher) Start(ctx context.Context) error {
 				if err := r.runs.WaitChanged(loop, p.RunID); err != nil && loop.Err() == nil {
 					slog.Warn("watch-run: judge the run's wait again", "run", p.RunID, "error", err)
 				}
+				r.runs.TellHeldBack(loop, p.RunID)
 			}
 		}
 	}()
