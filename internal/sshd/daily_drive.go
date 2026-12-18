@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
@@ -492,7 +493,10 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 		}
 		return cmp.Or(m.DisplayName, string(m.ID)) + them
 	}
-	runsWith := whose(home, "your Cloudfield home and git identity", "'s Cloudfield home and git identity")
+	runsWith := protocol.DailyLine{Label: "Runs with", Value: whose(home, "your Cloudfield home and git identity", "'s Cloudfield home and git identity")}
+	if s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) && s.cfg.Carry.Reads(carry.Viewer{Member: c.run.MemberID}).WireStillCarried(ctx, c.run) != nil {
+		runsWith = protocol.DailyLine{Label: "Runs in", Value: "this session's restricted sandbox, without the owner's GitHub login"}
+	}
 	signIn := whose(account, "yours", "'s")
 	if account.ID != home.ID {
 		signIn += ", shared with " + whose(home, "you", "")
@@ -501,7 +505,7 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyCommand, Label: "Command", Text: strings.Join(accountShell, " ")}
 	c.card.Lines = append(c.card.Lines,
 		protocol.DailyLine{Label: "Runs in", Value: "The session's checkout"},
-		protocol.DailyLine{Label: "Runs with", Value: runsWith},
+		runsWith,
 		protocol.DailyLine{Label: "Agent sign-in", Value: signIn},
 		protocol.DailyLine{Label: "Size", Value: fmt.Sprintf("%d × %d", c.p.Cols, c.p.Rows)})
 	c.card.Warning = "This session's agent sign-in is in this sandbox."

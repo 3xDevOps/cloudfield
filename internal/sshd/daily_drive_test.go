@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
@@ -870,6 +871,44 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 	}
 	if _, perr := runDrive(t, e, bob.ID, "card-sign-in-moved", card, card.Params); perr == nil || perr.Code != protocol.CodeConflict {
 		t.Fatalf("start after the agent sign-in changed = %+v, want refused", perr)
+	}
+}
+
+// TestTerminalStartCardNamesARestrictedSandbox: with
+// assistant-carry-answers on, the start card of a carried session whose
+// newest sandbox started confined says it runs in that sandbox without the
+// owner's GitHub login; an ordinary session, and a carried one whose
+// sandbox holds the login, keep the home and git identity line.
+func TestTerminalStartCardNamesARestrictedSandbox(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	e.srv.cfg.CarryAnswersOn = carryOn
+	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
+	runsWith := protocol.DailyLine{Label: "Runs with", Value: "your Cloudfield home and git identity"}
+	restricted := protocol.DailyLine{Label: "Runs in", Value: "this session's restricted sandbox, without the owner's GitHub login"}
+	start := time.Now()
+	for i, step := range []struct {
+		name     string
+		confined *bool
+		want     protocol.DailyLine
+	}{
+		{"an ordinary session", nil, runsWith},
+		{"a carried session with its owner's GitHub login", new(false), runsWith},
+		{"a carried session in its restricted sandbox", new(true), restricted},
+	} {
+		if i == 1 {
+			carried(t, e, e.member.ID, e.run.ID)
+		}
+		if step.confined != nil {
+			start = start.Add(time.Second)
+			if err := e.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: e.run.ID, Sandbox: "sb", Confined: *step.confined, StartedAt: start}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+		if len(card.Card.Lines) < 3 || card.Card.Lines[2] != step.want {
+			t.Errorf("%s: start card lines = %+v, want %+v third", step.name, card.Card.Lines, step.want)
+		}
 	}
 }
 
