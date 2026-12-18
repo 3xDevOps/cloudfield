@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -221,6 +222,50 @@ func TestKVMABootedVMHoldsUnderAStartsMemory(t *testing.T) {
 		t.Errorf("the saved state holds %d bytes, want the %d the session filled and at most a start's %d more", saved, uint64(fill), uint64(start))
 	}
 	t.Logf("booted with %d bytes; held %d before the save, %d saved on disk", booted, before, saved)
+}
+
+func TestKVMIdleMemoryAtBootCeilings(t *testing.T) {
+	e := kvmEngine(t)
+	idle := func(gib int64) int64 {
+		t.Helper()
+		key := fmt.Sprintf("run-idle-%d", gib)
+		spec := runtime.Spec{
+			Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
+			Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 8, MemoryLimitBytes: gib << 30,
+		}
+		defer func() {
+			if err := e.destroy(context.Background(), key); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.start(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+		stat, err := e.sample(t.Context(), key)
+		if err != nil || stat == nil || stat.MemoryLimitBytes != uint64(spec.MemoryLimitBytes) {
+			t.Fatalf("expected %d GiB guest limit, got %+v, %v", gib, stat, err)
+		}
+		time.Sleep(30 * time.Second)
+		var samples [5]uint64
+		for i := range samples {
+			time.Sleep(time.Second)
+			samples[i], err = e.unitMemory(key)
+			if err != nil || samples[i] == 0 {
+				t.Fatalf("idle host memory at %d GiB: %d, %v", gib, samples[i], err)
+			}
+		}
+		t.Logf("%d GiB idle host bytes: %v", gib, samples)
+		slices.Sort(samples[:])
+		return int64(samples[len(samples)/2])
+	}
+	small, large := idle(8), idle(16)
+	t.Logf("median host bytes at 8 GiB: %d, at 16 GiB: %d, difference: %d", small, large, large-small)
+	if large-small > 150<<20 {
+		t.Errorf("idle host memory grew by %d bytes, want at most 150 MiB", large-small)
+	}
 }
 
 func guestFields(t *testing.T, e *engine, key, script string, n int) []string {

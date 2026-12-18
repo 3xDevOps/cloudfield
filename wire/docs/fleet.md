@@ -41,21 +41,27 @@ keys; those keys sign the rest.
 | `floor` | The root | `version`, `operator`, `purpose`, `cell_id`, `min_seq` |
 | `machine-certificate` | An identity key | `version`, `operator`, `cell_id`, `worker_id`, `public_key`, `classes`, `issued_at`, `not_after` |
 | `deny-list` | An identity key | `version`, `operator`, `cell_id`, `seq`, `issued_at`, `controllers`, `workers`, `teams` |
-| `machine-order` | A placement key | `version`, `operator`, `cell_id`, `worker_id`, `order_id`, `action`, `issued_at`, `not_after`, `deadline` |
+| `machine-order`, `action` `drain` | A placement key | `version`, `operator`, `cell_id`, `worker_id`, `order_id`, `action`, `issued_at`, `not_after`, `deadline` |
+| `machine-order`, `action` `remove-team` | A placement key | `version`, `operator`, `cell_id`, `worker_id`, `order_id`, `action`, `team_id`, `epoch`, `withdrawal_seq`, `issued_at`, `not_after` |
 | `worker-join` | The worker | `version`, `public_key`, `credential_sha256`, `issued_at` |
 | `worker-report` | The worker | The [report](#the-report) |
 
 `version` is 1. A cell is one pool of workers under one operator.
-`purpose` is `identity` or `placement`. A key certificate's `seq` numbers
-the keys of one purpose in one cell, from 1; a floor revokes every key of
-that purpose below `min_seq`, and never goes down. A deny list is the
+`purpose` is `identity`, `placement` or `limits`. A key certificate's `seq`
+numbers the keys of one purpose in one cell, from 1; a floor revokes every
+key of that purpose below `min_seq`, and never goes down. A `limits` key
+serves every cell of its operator: its certificate and its floor have an
+empty `cell_id`, and those of every other purpose name a cell. A deny list is the
 whole of what the cell no longer trusts, and a higher `seq` replaces a
-lower one.
+lower one. A worker refuses a list with a lower `seq` than the one it
+holds, and one with the same `seq` that is not the same signed list.
 
 A worker takes a document signed by a certified key only when the key's
 certificate is signed by the root it holds, is inside its dates, is at or
-above the floor for its purpose, and is for the worker's own operator and
-cell.
+above the floor for its purpose, and is for the worker's own operator
+and, unless it is a `limits` key, its cell. A worker refuses a join or a
+reply that carries a key certificate or floor of any other scope, and
+refuses to start from stored state that holds one.
 
 ## Join
 
@@ -134,6 +140,7 @@ report with before it reads it. The payload, in order:
 | `vms` | How many VMs the machine holds |
 | `order_id` | The drain order being served, or empty |
 | `ack_seq` | The `seq` of the last report whose whole reply the worker checked, applied and wrote to disk. 0 before the first |
+| `stale_limits` | The ids, sorted and each once, of the teams the worker serves under limits that are out of date. Left out when there are none; a report without it clears the one before. It changes nothing about the worker's state |
 
 A worker reports when it starts, when its state or reason changes, and
 every 15 seconds.
@@ -143,8 +150,8 @@ every 15 seconds.
 | `testing` | Started, checks not finished |
 | `ready` | Every check passed |
 | `refused` | A check failed; `reason` names the first |
-| `draining` | Takes no new VM and still holds some; `reason` is `sessions_active` |
-| `drained` | Draining and holds none |
+| `draining` | Takes no new VM. `reason` is `sessions_active` while it holds some, and `receipt_missing` when it holds none and cannot show that its controller released each one it held |
+| `drained` | Draining, holds none, and can show that |
 
 A report carries a code and numbers, never an address, a path or an
 error's text. The codes for `refused`: `hyperthreading`,
@@ -168,12 +175,20 @@ pass by ignoring its settings. Nothing is placed on a worker before a
 
 Every member is optional.
 
-- `documents` are `key-certificate`, `floor` and `deny-list`. The kind
-  beside each envelope lets the worker pick the key to check it with
-  before it parses anything.
+- `documents` are `key-certificate`, `floor`, `deny-list`, `settings`,
+  `serve-order` and `limits`. The kind beside each envelope lets the
+  worker pick the key to check it with before it parses anything. This
+  package does not define the payload of `settings`, `limits` or
+  `serve-order`: a worker checks `settings` and `limits` under the
+  `limits` keys in force, and a `serve-order`, which assigns a team to
+  the worker, under the identity keys.
 - `machine_certificate` renews the worker's certificate, which lasts 24
   hours and is renewed from 12.
 - `orders` are machine orders for this worker.
+
+Whatever order a reply lists them in, a worker applies key certificates
+and floors first, then the deny list, settings, serve orders and limits,
+then a renewed machine certificate, then orders.
 
 The service sends what is current with every reply, and the worker applies
 it again without effect. The worker raises `ack_seq` only when it has
@@ -197,9 +212,34 @@ before it acknowledges the reply, and reports `draining` at once. A drain
 survives a restart and is never undone by a later report. The order a
 worker already serves may be sent again at any time and changes nothing.
 
-The worker reports `drained` when it holds no VM. It removes nothing and
-never leaves the pool by itself: denying its certificate and removing it
+The worker reports `drained` when it holds no VM and can show that every
+VM it held was released by its controller; an empty machine alone is not
+that. It removes nothing and never leaves the pool by itself: denying its certificate and removing it
 are the service's, after `drained`.
+
+### Removing a team
+
+A `machine-order` with `action` `remove-team` tells one worker to drop a
+team for good, after the team's assignment to it was withdrawn at `epoch`
+and `withdrawal_seq`. It has no `deadline`. The worker reads `action`
+only once a placement key's signature on the order held, then reads the
+payload that action has, and refuses one that is not for its operator,
+cell and id, or that lacks `order_id`, `team_id`, a positive `epoch` or
+`withdrawal_seq`, or an `issued_at` before its `not_after`.
+
+A removal is carried out only in a reply whose every document was
+applied, and acknowledged with that reply. The same order sent again
+after it was carried out is answered as the first time and removes
+nothing more.
+
+### Order ids
+
+An `order_id` names one signed order for as long as the worker is in the
+fleet, whatever its `action`. Before an order does anything, the worker
+writes its id to disk with the SHA-256 of the signed order as it was sent.
+The same signed order may come again at any time, also after a restart. A
+different signed order under an id the worker has taken, a drain or a
+removal, is refused and its reply is not acknowledged.
 
 ## Vectors
 

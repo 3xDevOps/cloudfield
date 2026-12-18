@@ -28,6 +28,7 @@ pull request sessions are in
 | The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker Engine 27 or later with Compose 2.19 or later and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
 | `android/` | `make android` | Docker |
+| What keeps two teams apart on one machine (`internal/workercheck`, `internal/teamslice`, `internal/teamkey`) | [`make test-two-team`](#the-two-team-suite) | Go |
 | `internal/vmimage` | `go test ./internal/vmimage`, then [`make test-kvm`](#vm-tests) | e2fsprogs, qemu-utils; root for the owner test |
 | `images/kernel/` | [The guest kernel](#the-guest-kernel), then [`make test-kvm`](#vm-tests) | Docker; a KVM host to boot it |
 | `internal/guest` (the VM helper) | `go test ./internal/guest/...`, then [`make test-kvm`](#vm-tests) | Go; a KVM host for the VM test |
@@ -1929,6 +1930,33 @@ A test that is interrupted can leave a VM behind: `systemctl list-units
 'aether-vm-*'` lists the engine's, and `pgrep -a cloud-hypervisor` the
 others.
 
+## The two-team suite
+
+A team is the set of people one server serves. A worker is a machine
+that runs session VMs for a server on another machine, and one worker
+may serve several teams. `internal/twoteam` tests what keeps them apart:
+it puts two fake servers, each with its own team, on one worker's checks
+(`internal/workercheck`, and `internal/sharedhost` for the machine itself)
+and runs one row per rule.
+
+```sh
+make test-two-team
+go test -count=1 -v -run 'TestTwoTeams/G11' ./internal/twoteam/
+```
+
+`make release-binaries` runs it first, so no release is built on a
+failing suite. `make test` runs it too.
+
+`required` in `internal/twoteam/rules_test.go` lists every rule and the
+cases its row must hold. The test fails when a rule has no row or a row
+lacks a case. A case that needs a real worker, or code that is not built
+yet, is a skip that says what it waits for: read the `-v` output before
+calling a rule shown. A pass here shows the checks, not a machine: what
+needs two teams' VMs on one worker is shown on a test machine.
+
+Each refusal a case expects stands beside the same call accepted, so a
+check that refuses everything fails too.
+
 ## Windows
 
 CI's `windows` job builds, vets and tests the client packages on Windows.
@@ -2131,7 +2159,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
-| `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
+| `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, and the tests of the `wire/` module (`make test-wire`), which `make test` runs when it is given no `TEST_PKGS`; then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
 | `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd 1/2)`, `(sshd 2/2)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS` and `CLI_PKGS`, with `-race`; the first three lists in four processes, two on each runner | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, `make -j4 -O test-shards TEST_PKGS="./internal/sshd ./internal/children"`, `make -j4 -O test-shards TEST_PKGS=./internal/gitengine`, `make test TEST_PKGS="..."` |
 | `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |

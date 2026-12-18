@@ -167,7 +167,7 @@ func (h Host) hyperthreading() (bool, string) {
 	case v == "0":
 		return true, "hyperthreading is off"
 	}
-	return false, fmt.Sprintf("hyperthreading is on: %s reads %s; turn it off in the firmware or boot with nosmt", smtActive, v)
+	return false, fmt.Sprintf("hyperthreading is on (%s reads %s) and must be off", smtActive, v)
 }
 
 func (h Host) nested() (bool, string) {
@@ -183,7 +183,7 @@ func (h Host) nested() (bool, string) {
 		}
 		loaded = true
 		if v != "0" && v != "N" {
-			return false, fmt.Sprintf("nested virtualization is on: %s reads %s; load %s with nested=0", name, v, module)
+			return false, fmt.Sprintf("nested virtualization is on (%s reads %s) and must be off", name, v)
 		}
 	}
 	if !loaded {
@@ -204,7 +204,7 @@ func (h Host) pageMerging() (bool, string) {
 	case v == "0" || v == "2":
 		return true, "page merging is off"
 	}
-	return false, fmt.Sprintf("page merging is on: %s reads %s; write 2 to it", ksmRun, v)
+	return false, fmt.Sprintf("page merging is on (%s reads %s) and must be off", ksmRun, v)
 }
 
 func (h Host) swap() (bool, string) {
@@ -222,7 +222,7 @@ func (h Host) swap() (bool, string) {
 	if len(devices) == 0 {
 		return true, "swap is off"
 	}
-	return false, fmt.Sprintf("swap is on: %s; run swapoff -a and remove it from /etc/fstab", strings.Join(devices, ", "))
+	return false, fmt.Sprintf("swap is on (%s) and must be off", strings.Join(devices, ", "))
 }
 
 // mitigationSwitches are the kernel command-line options that turn a CPU
@@ -267,7 +267,7 @@ func (h Host) mitigations() (bool, string) {
 	if len(off) == 0 {
 		return true, "the kernel command line turns no mitigation off"
 	}
-	return false, fmt.Sprintf("the kernel command line turns mitigations off: %s; remove it and reboot", strings.Join(off, " "))
+	return false, fmt.Sprintf("the kernel command line turns mitigations off (%s) and must turn none off", strings.Join(off, " "))
 }
 
 // CPUKey is how Policy.MinMicrocode names a CPU model.
@@ -306,7 +306,7 @@ func (h Host) microcode(minimum map[string]uint32) (bool, string) {
 		if k := CPUKey(field["vendor_id"], family, model, stepping); !found {
 			key, lowest, found = k, uint32(rev), true
 		} else if k != key {
-			return false, fmt.Sprintf("this machine has two CPU models, %s and %s", key, k)
+			return false, fmt.Sprintf("this machine has two CPU models, %s and %s, and must have one", key, k)
 		} else if uint32(rev) < lowest {
 			lowest = uint32(rev)
 		}
@@ -317,9 +317,9 @@ func (h Host) microcode(minimum map[string]uint32) (bool, string) {
 	want, listed := minimum[key]
 	switch {
 	case !listed:
-		return false, fmt.Sprintf("CPU %s has microcode %#x and is not in the list of microcode minimums", key, lowest)
+		return false, fmt.Sprintf("CPU %s has microcode %#x and must be in the list of microcode minimums, which does not name it", key, lowest)
 	case lowest < want:
-		return false, fmt.Sprintf("CPU %s has microcode %#x and the minimum is %#x; update the microcode package and reboot", key, lowest, want)
+		return false, fmt.Sprintf("CPU %s has microcode %#x, below the minimum of %#x", key, lowest, want)
 	}
 	return true, fmt.Sprintf("CPU %s has microcode %#x, minimum %#x", key, lowest, want)
 }
@@ -351,7 +351,7 @@ func (h Host) diskEncryption(dataDir string) (bool, string) {
 	case err != nil:
 		return false, fmt.Sprintf("cannot tell whether %s is encrypted: %v", dataDir, err)
 	case plain != "":
-		return false, fmt.Sprintf("%s is not encrypted: its filesystem, on block device %s, reaches block device %s with no dm-crypt device above it", dataDir, dev, plain)
+		return false, fmt.Sprintf("%s is on block device %s, which reaches block device %s with no dm-crypt device above it, and must be encrypted", dataDir, dev, plain)
 	}
 	return true, fmt.Sprintf("%s is on block device %s, which sits on dm-crypt devices only", dataDir, dev)
 }

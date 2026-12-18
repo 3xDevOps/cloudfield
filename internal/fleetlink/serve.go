@@ -3,10 +3,16 @@ package fleetlink
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
+	"slices"
+	"syscall"
 	"time"
 
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
@@ -22,11 +28,40 @@ var (
 	rttInterval    = 5 * time.Minute
 )
 
+// Check takes one signed document of this worker's operator and cell with
+// the keys that may have signed it now. It checks the envelope under
+// those keys, applies it durably, and answers a document it has already
+// applied as it did the first time.
+type Check func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error
+
 // Options is what Serve reads of the machine it runs on.
 type Options struct {
 	Machine Machine
 	// VMs counts the session VMs on this machine.
 	VMs func(ctx context.Context) (int, error)
+	// Released is nil when this machine can show that every VM it was
+	// given left because its controller released it. Until then a drain
+	// with no VM left is not over.
+	Released func() error
+	// ApplyPolicy takes each limits and settings document, with the limits
+	// keys in force. ApplyAssignment takes each serve order, with the
+	// identity keys. RemoveTeam takes each machine order to remove a team,
+	// once a placement key's signature on it held and it names this
+	// worker, with the placement keys. A reply is acknowledged only when
+	// every one of them returned nil; a document with no Check is not
+	// applied.
+	ApplyPolicy     Check
+	ApplyAssignment Check
+	RemoveTeam      Check
+	// ApplyDenyList, when set, takes each deny list newer than the one
+	// this worker holds, once the worker checked it and wrote it to disk,
+	// with the identity keys. It takes the list held again at each start.
+	// No reply is acknowledged until it returned nil for the list held.
+	ApplyDenyList Check
+	// StaleLimits, when set, names the teams this worker serves under
+	// limits that are out of date. They go into each report and change
+	// nothing else.
+	StaleLimits func(now time.Time) []string
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
 }
@@ -41,11 +76,27 @@ type worker struct {
 	rtt       time.Duration
 	rttPassed time.Time
 	denied    bool
+	// denyListOwed is true while Options.ApplyDenyList has not taken the
+	// deny list this worker holds.
+	denyListOwed bool
 }
 
 // Serve tests this machine, reports it to the fleet service it joined and
 // takes the service's orders, until ctx ends.
 func Serve(ctx context.Context, dataDir string, opts Options) error {
+	// One process at a time takes orders: what an order id is tied to is
+	// read once and written from memory.
+	lock, err := os.OpenFile(lockPath(dataDir), os.O_CREATE|os.O_RDWR, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: no %s", ErrNotJoined, joinedPath(dataDir))
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close() //nolint:errcheck // held for the lock only
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("another process serves this machine to its fleet and holds %s: %w", lockPath(dataDir), err)
+	}
 	joined, err := ReadJoined(dataDir)
 	if err != nil {
 		return err
@@ -59,6 +110,10 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		return err
 	}
 	w := &worker{dataDir: dataDir, joined: joined, key: key, client: client, opts: opts}
+	w.denyListOwed = opts.ApplyDenyList != nil && joined.DenyListEnvelope != ""
+	if err = w.applyDenyList(ctx, time.Now()); err != nil {
+		slog.Warn("fleet deny list: not applied at start", "error", err)
+	}
 	state := Status{State: fleet.StateTesting}
 	for {
 		drainStarted, err := w.report(ctx, &state)
@@ -98,7 +153,13 @@ func (w *worker) assess(ctx context.Context) Status {
 		switch {
 		case countErr != nil:
 			s.Failures = []Failure{{Code: fleet.ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)}}
-		case vms == 0:
+		case vms > 0:
+		default:
+			if err = w.opts.Released(); err != nil {
+				s.Reason = fleet.ReasonReceiptMissing
+				s.Failures = []Failure{{Code: fleet.ReasonReceiptMissing, Detail: err.Error()}}
+				break
+			}
 			s.State, s.Reason = fleet.StateDrained, ""
 		}
 		return s
@@ -137,11 +198,23 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	build, _ := w.opts.Machine.Build()
 	cores, memory, disk := w.opts.Capacity()
-	token, err := seal(w.key, signed.WorkerReport, fleet.Report{
+	r := fleet.Report{
 		Version: fleet.Version, WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate, Seq: j.Seq, IssuedAt: signed.At(time.Now()),
 		State: s.State, Reason: s.Reason, Cores: cores, MemoryBytes: memory, DiskBytes: disk,
 		MaxRTTMicros: s.MaxRTTMicros, BuildSHA256: build, VMs: s.VMs, OrderID: s.OrderID, AckSeq: j.AckSeq,
-	})
+	}
+	if w.opts.StaleLimits != nil {
+		r.StaleLimits = slices.Compact(slices.Sorted(slices.Values(w.opts.StaleLimits(time.Now()))))
+	}
+	token, err := seal(w.key, signed.WorkerReport, r)
+	// A report has a longest size. The teams that do not fit are left
+	// out: the service still learns that this worker has some.
+	for named := len(r.StaleLimits); err != nil && len(r.StaleLimits) > 0; {
+		r.StaleLimits = r.StaleLimits[:len(r.StaleLimits)/2]
+		if token, err = seal(w.key, signed.WorkerReport, r); err == nil {
+			slog.Warn("fleet report: not every team with stale limits fits a report", "teams", named, "reported", len(r.StaleLimits))
+		}
+	}
 	if err != nil {
 		return false, err
 	}
@@ -156,7 +229,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 		slog.Warn("fleet report", "state", s.State, "error", postErr)
 		return false, writeJSON(statusPath(w.dataDir), s)
 	}
-	drainStarted, applyErr := w.apply(reply, time.Now())
+	drainStarted, applyErr := w.apply(ctx, reply, time.Now())
 	if applyErr != nil {
 		s.Error = applyErr.Error()
 		slog.Warn("fleet report: the reply was not applied", "error", applyErr)
@@ -169,12 +242,14 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	return drainStarted, writeJSON(statusPath(w.dataDir), s)
 }
 
-// apply takes what a reply carries: key certificates and floors first,
-// since an order may be signed by a key the same reply certifies, then the
-// deny list and a renewed machine certificate, then orders. It applies all
-// it can and returns the first thing it could not, a document of a kind
-// it does not read included: such a reply is never acknowledged.
-func (w *worker) apply(reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
+// apply takes what a reply carries, in an order that does not depend on
+// the reply's: key certificates and floors first, since anything else may
+// be signed by a key the same reply certifies; then the deny list,
+// settings, assignments and limits; then a renewed machine certificate;
+// then orders. It applies all it can and returns the first thing it could
+// not, a document of a kind it does not read included: such a reply is
+// never acknowledged.
+func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
 	keep := func(err error) {
 		if first == nil {
@@ -187,14 +262,37 @@ func (w *worker) apply(reply fleet.ReportReply, now time.Time) (drainStarted boo
 			keep(j.addKeyCertificate(d.Envelope))
 		case signed.Floor:
 			keep(j.addFloor(d.Envelope))
-		case signed.DenyList:
+		case signed.DenyList, signed.Settings, signed.ServeOrder, signed.Limits:
 		default:
 			keep(fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", d.Kind))
 		}
 	}
 	for _, d := range reply.Documents {
-		if d.Kind == signed.DenyList {
-			keep(j.addDenyList(d.Envelope, now))
+		if d.Kind != signed.DenyList {
+			continue
+		}
+		fresh, err := j.addDenyList(d.Envelope, now)
+		if err != nil {
+			keep(err)
+			continue
+		}
+		if fresh && w.opts.ApplyDenyList != nil {
+			// On disk before it is handed on, so a restart hands on this
+			// list and not the one before it.
+			w.denyListOwed = true
+			keep(j.save(w.dataDir))
+		}
+	}
+	keep(w.applyDenyList(ctx, now))
+	for _, kind := range []signed.Kind{signed.Settings, signed.ServeOrder, signed.Limits} {
+		for _, d := range reply.Documents {
+			switch {
+			case d.Kind != kind:
+			case kind == signed.ServeOrder:
+				keep(w.hand(ctx, w.opts.ApplyAssignment, fleet.PurposeIdentity, kind, d.Envelope, now))
+			default:
+				keep(w.hand(ctx, w.opts.ApplyPolicy, fleet.PurposeLimits, kind, d.Envelope, now))
+			}
 		}
 	}
 	if reply.MachineCertificate != "" {
@@ -205,8 +303,37 @@ func (w *worker) apply(reply fleet.ReportReply, now time.Time) (drainStarted boo
 		}
 	}
 	for _, token := range reply.Orders {
-		order, err := j.drainOrder(token, j.WorkerID, now)
+		payload, action, err := j.machineOrder(token, now)
 		if err != nil {
+			keep(err)
+			continue
+		}
+		if action == fleet.ActionRemoveTeam {
+			// A removal follows the assignments and limits of its reply,
+			// so it waits for a reply in which all of them were applied.
+			if first != nil {
+				continue
+			}
+			var orderID string
+			if orderID, err = j.removeTeamOrder(payload, j.WorkerID); err == nil {
+				err = w.bind(orderID, token)
+			}
+			if err == nil {
+				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+			}
+			keep(err)
+			continue
+		}
+		if action != fleet.ActionDrain {
+			keep(fmt.Errorf("the machine order asks for %q, which this machine does not do", action))
+			continue
+		}
+		order, err := j.drainOrder(payload, j.WorkerID)
+		if err != nil {
+			keep(err)
+			continue
+		}
+		if err = w.bind(order.OrderID, token); err != nil {
 			keep(err)
 			continue
 		}
@@ -234,4 +361,63 @@ func (w *worker) apply(reply fleet.ReportReply, now time.Time) (drainStarted boo
 		drainStarted = drainStarted || started
 	}
 	return drainStarted, first
+}
+
+// applyDenyList hands the deny list this worker holds to
+// Options.ApplyDenyList until that takes it: once after a start, and once
+// for each newer list. No reply is acknowledged while it is owed.
+func (w *worker) applyDenyList(ctx context.Context, now time.Time) error {
+	if !w.denyListOwed {
+		return nil
+	}
+	if err := w.hand(ctx, w.opts.ApplyDenyList, fleet.PurposeIdentity, signed.DenyList, w.joined.DenyListEnvelope, now); err != nil {
+		return err
+	}
+	w.denyListOwed = false
+	return nil
+}
+
+// bind ties orderID to the signed order that carries it, on disk, before
+// the order does anything: an id names one signed order for as long as
+// this machine is in the fleet, whatever the order asks for. The same
+// order again is not an error. Another one under the same id is.
+func (w *worker) bind(orderID, envelope string) error {
+	sum := sha256.Sum256([]byte(envelope))
+	digest := hex.EncodeToString(sum[:])
+	j := w.joined
+	if have, ok := j.Orders[orderID]; ok {
+		if have != digest {
+			return fmt.Errorf("machine order %q came before as another signed order: that one has SHA-256 %s and this one %s", orderID, have, digest)
+		}
+		return nil
+	}
+	if j.Orders == nil {
+		j.Orders = map[string]string{}
+	}
+	j.Orders[orderID] = digest
+	if err := j.save(w.dataDir); err != nil {
+		delete(j.Orders, orderID)
+		return fmt.Errorf("record machine order %q: %w", orderID, err)
+	}
+	return nil
+}
+
+// hand gives a signed document to the check that owns it, with the keys of
+// purpose that are in force now. No check, or no key, is an error.
+func (w *worker) hand(ctx context.Context, check Check, purpose string, kind signed.Kind, envelope string, now time.Time) error {
+	if check == nil {
+		return fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", kind)
+	}
+	var keys []ed25519.PublicKey
+	for _, c := range w.joined.keys(purpose, now) {
+		key, err := decodeKey(c.PublicKey)
+		if err != nil {
+			return fmt.Errorf("a %s key certificate: %w", purpose, err)
+		}
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return fmt.Errorf("this machine holds no usable %s key for the %s", purpose, kind)
+	}
+	return check(ctx, w.joined.Operator, w.joined.CellID, string(kind), envelope, keys, now)
 }

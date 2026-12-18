@@ -86,6 +86,8 @@ func buildVectors(t *testing.T) vectors {
 		OrderID: "order-test-1", Action: ActionDrain, IssuedAt: signed.At(at), NotAfter: signed.At(at.Add(time.Minute)), Deadline: signed.At(at.Add(4 * time.Hour))})
 	doc("deny_list", keys["identity"], signed.DenyList, DenyList{Version: 1, Operator: testOperator, CellID: testCell, Seq: 1, IssuedAt: signed.At(at),
 		Controllers: []string{}, Workers: []string{testWorker}, Teams: []string{}})
+	doc("machine_order_remove_team", keys["placement"], signed.MachineOrder, RemoveTeamOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker,
+		OrderID: "order-test-2", Action: ActionRemoveTeam, TeamID: "tabcdefghijkl", Epoch: 3, WithdrawalSeq: 17, IssuedAt: signed.At(at), NotAfter: signed.At(at.Add(10 * time.Minute))})
 	settings := Settings{Profile: "shared", Targets: []string{"10.0.0.5:2222"}, MaxRTTMicros: 3000, BuildSHA256: testBuild,
 		MinMicrocode: map[string]uint32{"GenuineIntel-6-143-8": 0x2b000603}}
 	enc := base64.RawURLEncoding.EncodeToString
@@ -107,6 +109,8 @@ func buildVectors(t *testing.T) vectors {
 			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 11000, BuildSHA256: testBuild, AckSeq: 1},
 		"worker_report_draining": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 3, IssuedAt: signed.At(at), State: StateDraining, Reason: ReasonSessionsActive, Cores: 96,
 			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 2900, BuildSHA256: testBuild, VMs: 2, OrderID: "order-test-1", AckSeq: 2},
+		"worker_report_stale_limits": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 4, IssuedAt: signed.At(at), State: StateReady, Cores: 96,
+			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 2900, BuildSHA256: testBuild, AckSeq: 3, StaleLimits: []string{"tabcdefghijkl", "tzyxwvutsrqpo"}},
 	} {
 		doc(name, keys["worker"], signed.WorkerReport, report)
 	}
@@ -149,18 +153,20 @@ func TestCommittedVectorsVerify(t *testing.T) {
 		kind signed.Kind
 		into any
 	}{
-		"key_certificate_identity":  {"root", signed.KeyCertificate, &KeyCertificate{}},
-		"key_certificate_placement": {"root", signed.KeyCertificate, &KeyCertificate{}},
-		"floor_placement":           {"root", signed.Floor, &Floor{}},
-		"machine_certificate":       {"identity", signed.MachineCertificate, &MachineCertificate{}},
-		"deny_list":                 {"identity", signed.DenyList, &DenyList{}},
-		"machine_order_drain":       {"placement", signed.MachineOrder, &MachineOrder{}},
-		"worker_join_token":         {"worker", signed.WorkerJoin, &WorkerJoin{}},
-		"worker_join_identity":      {"worker", signed.WorkerJoin, &WorkerJoin{}},
-		"worker_report_testing":     {"worker", signed.WorkerReport, &Report{}},
-		"worker_report_ready":       {"worker", signed.WorkerReport, &Report{}},
-		"worker_report_refused":     {"worker", signed.WorkerReport, &Report{}},
-		"worker_report_draining":    {"worker", signed.WorkerReport, &Report{}},
+		"key_certificate_identity":   {"root", signed.KeyCertificate, &KeyCertificate{}},
+		"key_certificate_placement":  {"root", signed.KeyCertificate, &KeyCertificate{}},
+		"floor_placement":            {"root", signed.Floor, &Floor{}},
+		"machine_certificate":        {"identity", signed.MachineCertificate, &MachineCertificate{}},
+		"deny_list":                  {"identity", signed.DenyList, &DenyList{}},
+		"machine_order_drain":        {"placement", signed.MachineOrder, &MachineOrder{}},
+		"machine_order_remove_team":  {"placement", signed.MachineOrder, &RemoveTeamOrder{}},
+		"worker_join_token":          {"worker", signed.WorkerJoin, &WorkerJoin{}},
+		"worker_join_identity":       {"worker", signed.WorkerJoin, &WorkerJoin{}},
+		"worker_report_testing":      {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_ready":        {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_refused":      {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_draining":     {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_stale_limits": {"worker", signed.WorkerReport, &Report{}},
 	} {
 		key, err := base64.RawURLEncoding.DecodeString(v.PublicKeys[c.key])
 		if err != nil {

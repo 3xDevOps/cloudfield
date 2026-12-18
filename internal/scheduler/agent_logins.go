@@ -407,7 +407,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	if err = s.applyRunOwnership(nil, &domain.Run{}, member.ID, plan.Mounts, plan.User); err != nil {
 		return nil, err
 	}
-	limits, err := s.runLimits(ctx, domain.RunLimits{})
+	limits, err := s.runLimits(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -694,6 +694,9 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	identity, err := s.cfg.Logins.Inspect(sign.member, sign.agent, sign.id)
 	if err != nil {
 		return domain.AgentLogin{}, err
+	}
+	if !identity.PerUse() && s.cfg.Operator.Current().Settings.KeysOnly(sign.agent, true, false) {
+		return domain.AgentLogin{}, errors.New("added logins set by your operator")
 	}
 	if sign.agent == "codex" {
 		return s.settleCodex(ctx, sign, identity)

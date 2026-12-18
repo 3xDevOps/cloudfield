@@ -42,6 +42,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -103,6 +104,7 @@ func releaseImageTag(buildVersion string) string {
 // Config configures a Server. The zero value serves from DefaultDataDir on
 // DefaultAddr with the Docker runtime and all port forwards denied.
 type Config struct {
+	Operator *operator.Policy
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
 	DataDir string
@@ -593,6 +595,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		Operator:       cfg.Operator,
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,
@@ -678,9 +681,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	workspaces := &workspaceDeletion{store: s.db, runs: s.sched, git: s.git, bus: s.bus, secrets: secrets}
 	sshCfg := sshd.Config{
+		Operator:        cfg.Operator,
 		Addr:            cfg.Addr,
 		HostKeyPath:     HostKeyPath(cfg.DataDir),
 		Store:           s.db,
+		SessionVMs:      cfg.SessionRuntime == SessionRuntimeVM,
 		RunLimits:       scheduler.ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit}),
 		Bus:             s.bus,
 		Git:             lazyGit{s.git},
@@ -810,7 +815,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
-		sshCfg.Services.Usage = quota.New(homes, logins)
+		usage := quota.New(homes, logins)
+		usage.Disabled = func() bool { return cfg.Operator.Current().Settings.UsageReads == "off" }
+		sshCfg.Services.Usage = usage
 	}
 	// The name the edge agent announces; an unreadable one leaves refusals
 	// unnamed.

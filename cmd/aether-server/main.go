@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -354,6 +355,7 @@ type serveOptions struct {
 	// config is the config file as loadOptions read it, before flags.
 	config               map[string]string
 	dataDir              *string
+	operatorFile         *string
 	addr                 *string
 	webPort              *int
 	standardImage        *string
@@ -395,6 +397,7 @@ type serveOptions struct {
 // --config itself, which selects the file rather than living in it.
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
+	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
 	o.webPort = fs.Int("web-port", 0,
@@ -560,7 +563,12 @@ func serve(args []string) error {
 		drainMu.Unlock()
 		stopServe(errors.New("restarting for a server update"))
 	}
+	policy, err := operator.Open(*o.operatorFile, *o.dataDir)
+	if err != nil {
+		return err
+	}
 	srv, err := server.New(ctx, server.Config{
+		Operator:        policy,
 		DataDir:         *o.dataDir,
 		Addr:            *o.addr,
 		WebPort:         *o.webPort,

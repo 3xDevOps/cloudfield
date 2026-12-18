@@ -29,10 +29,18 @@ const MaxRoundTripMicros = 3000
 const (
 	PurposeIdentity  = "identity"
 	PurposePlacement = "placement"
+	// PurposeLimits keys sign limits and settings. They serve every cell
+	// of their operator, so their certificates and floors have an empty
+	// cell_id, and those of every other purpose name a cell.
+	PurposeLimits = "limits"
 )
 
-// ActionDrain is the one action of a machine order a worker takes.
-const ActionDrain = "drain"
+// The actions of a machine order. The action decides the payload:
+// MachineOrder for ActionDrain, RemoveTeamOrder for ActionRemoveTeam.
+const (
+	ActionDrain      = "drain"
+	ActionRemoveTeam = "remove-team"
+)
 
 // The states a worker reports.
 const (
@@ -53,6 +61,9 @@ const (
 	ReasonControllerRTT         = "controller_rtt"
 	ReasonControllerUnreachable = "controller_unreachable"
 	ReasonSessionsActive        = "sessions_active"
+	// ReasonReceiptMissing is a drain with no VM left on a worker that
+	// cannot show every VM it held was released by its controller.
+	ReasonReceiptMissing = "receipt_missing"
 )
 
 // JoinRequest presents a worker's key with one proof that the machine was
@@ -133,6 +144,10 @@ type Report struct {
 	// AckSeq is the sequence of the last report whose whole reply the
 	// worker checked, applied and wrote down, and 0 before the first.
 	AckSeq uint64 `json:"ack_seq"`
+	// StaleLimits are the ids, sorted and each once, of the teams this
+	// worker serves under limits that are out of date. It is left out
+	// when there are none, and changes nothing about the worker's state.
+	StaleLimits []string `json:"stale_limits,omitempty"`
 }
 
 // ReportReply answers a report with what the service holds for the worker.
@@ -205,6 +220,23 @@ type MachineOrder struct {
 	NotAfter signed.Time `json:"not_after"`
 	// Deadline is when what a drain has not emptied is stopped.
 	Deadline signed.Time `json:"deadline"`
+}
+
+// RemoveTeamOrder is a placement key's order to one worker to drop a team
+// for good, after the team's assignment to the worker was withdrawn at
+// Epoch and WithdrawalSeq.
+type RemoveTeamOrder struct {
+	Version       int         `json:"version"`
+	Operator      string      `json:"operator"`
+	CellID        string      `json:"cell_id"`
+	WorkerID      string      `json:"worker_id"`
+	OrderID       string      `json:"order_id"`
+	Action        string      `json:"action"`
+	TeamID        string      `json:"team_id"`
+	Epoch         uint64      `json:"epoch"`
+	WithdrawalSeq uint64      `json:"withdrawal_seq"`
+	IssuedAt      signed.Time `json:"issued_at"`
+	NotAfter      signed.Time `json:"not_after"`
 }
 
 // DenyList is the whole of what a cell no longer trusts: each list

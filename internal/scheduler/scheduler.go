@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -91,9 +92,10 @@ type Confiner interface {
 }
 
 type Config struct {
-	Store   store.Store
-	Runtime runtime.Runtime
-	Bus     events.Bus
+	Operator *operator.Policy
+	Store    store.Store
+	Runtime  runtime.Runtime
+	Bus      events.Bus
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions
@@ -333,6 +335,7 @@ type Scheduler struct {
 	// startsClosed refuses every admission once a server update is
 	// committed (CloseStarts). Guarded by capacityGate.
 	startsClosed bool
+	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and
 	// sparesLeft the spares whose removal failed, both guarded by mu.

@@ -202,7 +202,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-wire test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-two-team test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -230,8 +230,14 @@ browser-smoke:
 
 GO_TEST = go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
 
-test:
+# wire/ is a module of its own, which ./... does not reach. A caller that
+# names its packages, as each shard of CI's unit tests does, leaves it to
+# the one that does not.
+test: $(if $(filter file,$(origin TEST_PKGS)),test-wire)
 	$(GO_TEST) $(TEST_PKGS)
+
+test-wire:
+	cd wire && $(GO_TEST) ./...
 
 # `make test` in four processes, for packages where one is slow: a test
 # that does not call t.Parallel runs alone in its process, on one CPU however
@@ -318,6 +324,11 @@ test-e2e: build
 test-edge-upgrade:
 	go test -count=1 -timeout=25m -tags edgeupgrade -run '^TestEdgeUpgrade$$' -v ./internal/edge/edgetest/
 
+# The two-team suite (engineering/testing.md, "The two-team suite") runs
+# before every release build, never from the test cache.
+test-two-team:
+	go test -count=1 ./internal/workercheck/ ./internal/twoteam/
+
 # The shell scripts in scripts/ have hermetic tests of their own: every
 # external command they call is stubbed, so nothing here touches the network,
 # a real host, or a real release. edge-nginx-test.sh runs a real nginx on
@@ -348,12 +359,14 @@ test-scripts:
 	sh scripts/ci-queue-verdict-test.sh
 	sh scripts/ci-reap-queue-runs-test.sh
 	sh scripts/go-test-shards-test.sh
+	sh scripts/wire-make-test.sh
 	sh scripts/edge-go-version-test.sh
 	sh scripts/bump-agent-pins-test.sh
 	sh scripts/edge-nginx-test.sh
 	sh scripts/edge-update-test.sh
 	sh scripts/chatgpt-plugin-test.sh
 	sh scripts/claude-connector-test.sh
+	sh scripts/team-limit-measure-test.sh
 
 # Native adapter lifecycle regressions use Node 22.13+ built-ins only.
 test-native-hooks:
@@ -363,6 +376,7 @@ vet:
 	go vet ./...
 	go vet -tags edgeupgrade ./internal/edge/edgetest/
 	go vet -tags kvm $(KVM_PKGS)
+	cd wire && go vet ./...
 
 # golangci-lint cannot decode export data produced by a Go newer than the one
 # that built it, so on a host whose default Go is ahead of go.mod's toolchain
@@ -382,6 +396,7 @@ lint:
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	cd wire && $(GOLANGCI_LINT) run
 	$(MAKE) vet-client
 
 # The client ships for Windows and macOS too. Before the push to main, whose
@@ -410,8 +425,9 @@ lint-workflows:
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
-# The generated API code of the VM helper (internal/guest/guestpb) and of
-# the link between a host and its primary (internal/hostproto/hostpb). buf
+# The generated API code of the VM helper (internal/guest/guestpb), of the
+# link between a host and its primary (internal/hostproto/hostpb) and of
+# the worker protocol (wire/link/v1, wire/worker/v1). buf
 # compiles the .proto in Go, so this needs no protoc; every tool is pinned
 # here.
 buf_template = {"version":"v2","plugins":[ \
@@ -420,6 +436,8 @@ buf_template = {"version":"v2","plugins":[ \
 proto:
 	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/guest/guestpb)' internal/guest/guestpb
 	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/hostproto/hostpb)' internal/hostproto/hostpb
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,wire/link/v1)' wire/link/v1
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,wire/worker/v1)' wire/worker/v1
 
 fmt-check:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
@@ -540,7 +558,7 @@ release: release-binaries
 
 # The Windows .syso files come first because the Windows CLI builds read
 # them. Each build's output is captured so a failure prints whole.
-release-binaries: dashboard
+release-binaries: test-two-team dashboard
 	@mkdir -p $(DIST)
 	@job_dir=$$(mktemp -d); \
 	trap 'rm -rf "$$job_dir" cmd/aether/resource_windows_*.syso' EXIT; \

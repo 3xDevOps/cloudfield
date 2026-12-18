@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostprobe"
 
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
@@ -157,13 +159,138 @@ func TestOneMachineJoinsOneThing(t *testing.T) {
 	}
 }
 
+// The lines selftest prints: one a check, the name the fleet service gets
+// as the reason, then what was read and what it must be.
+func TestSelfTestLines(t *testing.T) {
+	t.Parallel()
+	machine := func(dir string, kvm error, rtt time.Duration) (fleetlink.Machine, func(string) string) {
+		root := t.TempDir()
+		return fleetlink.Machine{
+				DataDir: dir, Host: hostprobe.Host{Root: root, Device: func(string) (string, error) { return "8:2", nil }},
+				KVM:   func() error { return kvm },
+				Clock: func() error { return nil },
+				Build: func() (string, error) { return "0a1b", nil },
+				Dial:  func(context.Context, string) (time.Duration, error) { return rtt, nil },
+			}, func(want string) string {
+				return strings.NewReplacer("ROOT", root, "DATA", dir).Replace(want)
+			}
+	}
+	probes := func(mark string) string {
+		return mark + `  hyperthreading         cannot tell whether hyperthreading is on: open ROOT/sys/devices/system/cpu/smt/active: no such file or directory
+ok    nested-virtualization  neither kvm_intel nor kvm_amd is loaded
+ok    page-merging           this kernel has no page merging
+` + mark + `  swap                   cannot tell whether swap is on: open ROOT/proc/swaps: no such file or directory
+` + mark + `  mitigations            cannot tell whether the kernel's mitigations are at their defaults: open ROOT/proc/cmdline: no such file or directory
+` + mark + `  microcode              cannot read the CPU's microcode revision: open ROOT/proc/cpuinfo: no such file or directory
+` + mark + `  disk-encryption        cannot tell whether DATA is encrypted: block device 8:2: stat ROOT/sys/dev/block/8:2: no such file or directory
+`
+	}
+	worker := func(build string) string {
+		dir := filepath.Join(t.TempDir(), "data")
+		writeHostFile(t, dir, "fleet.json", map[string]any{
+			"url": "https://fleet.example:8443", "pin": "sha256:test", "worker_id": "worker-1", "cell_id": "cell-1",
+			"settings": map[string]any{"profile": "shared", "targets": []string{"192.0.2.1:443"}, "build_sha256": build},
+		})
+		return dir
+	}
+	missing := filepath.Join(t.TempDir(), "data")
+	for name, c := range map[string]struct {
+		dir     string
+		profile string
+		kvm     error
+		rtt     time.Duration
+		want    string
+		ready   bool
+	}{
+		"its own machine: unread settings warn": {
+			dir: missing, kvm: nil, ready: true,
+			want: probes("warn") + "ok    kvm\nok    clock\n",
+		},
+		"its own machine, no KVM": {
+			dir: missing, kvm: errors.New("open /dev/kvm: no such file or directory"),
+			want: probes("warn") + "FAIL  kvm                    open /dev/kvm: no such file or directory\nok    clock\n",
+		},
+		"asked to hold to the shared profile": {
+			dir: missing, profile: "shared",
+			want: probes("FAIL") + "ok    kvm\nok    clock\n",
+		},
+		"a fleet worker too far away, on another build": {
+			dir: worker("ffff"), rtt: 11 * time.Millisecond,
+			want: probes("FAIL") + `ok    kvm
+ok    clock
+FAIL  build                  this machine runs the binary with SHA-256 0a1b and must run ffff
+FAIL  controller_rtt         the round trip to 192.0.2.1:443 is 11 ms, over the limit of 3 ms
+`,
+		},
+		"a fleet worker near enough, on the build": {
+			dir: worker("0a1b"), rtt: 1500 * time.Microsecond,
+			want: probes("FAIL") + `ok    kvm
+ok    clock
+ok    build
+ok    controller_rtt         the furthest machine it serves is 1.500 ms away
+`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, fill := machine(c.dir, c.kvm, c.rtt)
+			var out bytes.Buffer
+			err := hostSelfTest(t.Context(), &out, m, c.profile)
+			if c.ready != (err == nil) || (err != nil && !errors.Is(err, errNotReady)) {
+				t.Errorf("selftest = %v", err)
+			}
+			if got, want := out.String(), fill(c.want); got != want {
+				t.Errorf("selftest printed:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestSelfTestProfile(t *testing.T) {
 	t.Parallel()
-	if err := hostSelfTest(t.Context(), &bytes.Buffer{}, t.TempDir(), "cell"); err == nil {
+	if err := hostSelfTest(t.Context(), &bytes.Buffer{}, fleetMachine(t.TempDir()), "cell"); err == nil {
 		t.Fatal("an unknown profile passed")
 	}
-	err := hostSelfTest(t.Context(), &bytes.Buffer{}, fleetWorker(t), "own")
+	err := hostSelfTest(t.Context(), &bytes.Buffer{}, fleetMachine(fleetWorker(t)), "own")
 	if err == nil || !strings.Contains(err.Error(), "leave --profile out") {
 		t.Fatalf("a profile on a fleet worker = %v", err)
+	}
+}
+
+func TestTheWorkerCommandsAreOffUnlessTurnedOn(t *testing.T) {
+	t.Setenv(workerPreviewEnv, "")
+	for _, sub := range []string{"selftest", "drain"} {
+		err := hostCmd([]string{sub})
+		if err == nil || err.Error() != `unknown host command "`+sub+`" (want join-code, join, serve, status or freeze-group)` {
+			t.Errorf("host %s with the switch off = %v", sub, err)
+		}
+	}
+	for _, word := range []string{"--fleet", "selftest", "drain"} {
+		if strings.Contains(hostUsageText(), word) {
+			t.Errorf("the usage names %s with the switch off:\n%s", word, hostUsageText())
+		}
+	}
+	t.Setenv(workerPreviewEnv, "1")
+	for _, word := range []string{"host join --fleet <file>", "host selftest", "host drain"} {
+		if !strings.Contains(hostUsageText(), word) {
+			t.Errorf("the usage does not name %q with the switch on:\n%s", word, hostUsageText())
+		}
+	}
+	if err := hostCmd([]string{"drain", "--data-dir", t.TempDir()}); err == nil || !strings.Contains(err.Error(), "nothing to drain") {
+		t.Errorf("host drain with the switch on = %v", err)
+	}
+}
+
+func TestAMachineThatTookVMCallsIsNotShownReleased(t *testing.T) {
+	t.Parallel()
+	dir := fleetWorker(t)
+	if err := neverHeldVMs(dir); err != nil {
+		t.Fatalf("a machine that took no VM call = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "host", "journal.jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := neverHeldVMs(dir); err == nil || !strings.Contains(err.Error(), "has taken VM calls") {
+		t.Fatalf("a machine with a journal of VM calls = %v", err)
 	}
 }

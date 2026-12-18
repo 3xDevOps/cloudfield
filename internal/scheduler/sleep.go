@@ -307,6 +307,9 @@ func (s *Scheduler) holdSandbox(ctx context.Context, run domain.RunID, conn bool
 // wake starts entry's stopped container, once however many callers ask at
 // the same time: the first runs the wake and the others wait for its result.
 func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
+	if err := s.checkCompute(); err != nil {
+		return err
+	}
 	timed := runtime.WithParts(runtime.WithSteps(s.superCtx))
 	// Callers that ask while this wake runs share it and its counter.
 	if ctx.Value(autoWake{}) != nil {
@@ -658,6 +661,9 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 // use, and hands the session to the revoke path, which stops it. Caller
 // holds entry.lifecycleMu.
 func (s *Scheduler) checkWakeLogin(ctx context.Context, entry *supervised, run *domain.Run) error {
+	if err := s.operatorLogin(run.MemberID, run.Account(), run.Harness); err != nil {
+		return err
+	}
 	if run.Harness == "codex" && run.AccountLogin.Added() {
 		return s.checkCodexReuse(ctx, run)
 	}
