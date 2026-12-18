@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 )
 
@@ -26,11 +25,6 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 			Overlay: at("."), Through: at(".claude/.credentials.json"),
 			Conversations: at(".claude/projects", ".claude/file-history"),
 		},
-		"omp": {
-			Overlay: at("."), Private: at(".local/share/omp", ".local/state/omp", ".cache/omp"),
-			Conversations: at(".omp/agent/sessions", ".omp/agent/blobs"),
-			Loopbacks:     []guest.Loopback{{Port: 47630, Path: "/run/aether-omp/broker.sock"}},
-		},
 		"copilot": {
 			Overlay: at("."), Private: at(".copilot"),
 			Seed: at(".copilot/config.json", ".copilot/settings.json", ".copilot/mcp-config.json"),
@@ -42,8 +36,10 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 		"custom": {Overlay: at(".")},
 	}
 	// The agents that get a VM of their own, each with the login file the
-	// profile does not say the agent rewrites in place.
+	// profile does not say the agent rewrites in place, or the place its
+	// conversations are written that no copy reaches.
 	ownVM := map[string]string{
+		"omp":   ".local/share/omp/sessions",
 		"codex": ".codex/auth.json", "pi": ".pi/agent/auth.json", "opencode": ".local/share/opencode/auth.json",
 		"gemini": ".gemini/.env", "cursor": ".config/cursor/auth.json",
 	}

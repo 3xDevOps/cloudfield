@@ -57,6 +57,15 @@ func helperStateOf(profile harness.Profile, home string) (helperState, error) {
 		}
 	}
 	if profile.LoginBroker {
+		// In a session VM the agent writes these under its own data
+		// directory, which a helper has one of its own of: no copy of the
+		// helper's conversations reaches them there.
+		for _, shared := range ompShared {
+			written := path.Join(home, shared.xdg)
+			if slices.Contains(profile.Conversations, shared.home) && slices.ContainsFunc(state.Private, func(own string) bool { return strings.HasPrefix(written, own+"/") }) {
+				return helperState{}, fmt.Errorf("%w: %s writes its conversations to %s, in a directory a helper gets its own of, so they do not reach the home", errHelperOwnVM, profile.Name, shared.xdg)
+			}
+		}
 		state.Loopbacks = []guest.Loopback{{Port: ompBrokerPort, Path: path.Join(ompBrokerDir, ompbroker.SocketName)}}
 		return state, nil
 	}
