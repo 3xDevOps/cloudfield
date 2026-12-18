@@ -388,6 +388,7 @@ type serveOptions struct {
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
+	sleepWaiting         *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -487,6 +488,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.tokenBrokerKey = fs.String("repository-token-key", "", "PEM file of the private key of -repository-token-cert")
 	o.tokenTeamCert = fs.String("repository-token-team-certificate", "", "file of the signed team certificate sent to the token broker with each request")
 	o.tokenKeyCert = fs.String("repository-token-key-certificate", "", "file of the signed key certificate sent to the token broker with each request")
+	o.sleepWaiting = fs.Bool("sleep-waiting-sessions", false,
+		"let a session VM that only waits fall asleep after -run-sleep-after: one whose Enhanced agent is disconnected, and an Enhanced one whose agent waits for an answer to a request, "+
+			"which stays paused in memory with the request until the answer wakes it (default off)")
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
@@ -657,6 +661,7 @@ func serve(args []string) error {
 		VMUnloadAfter:    *o.vmUnloadAfter,
 		ScopedSessions:   *o.scopedSessions,
 		RepositoryTokens: tokens,
+		SleepWaiting:     *o.sleepWaiting,
 		RunReleaseAfter:  *o.runReleaseAfter,
 		MinFreeDiskBytes: *o.minFreeDisk,
 		RunCPULimit:      float64(*o.runCPUs),

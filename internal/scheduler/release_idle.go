@@ -355,10 +355,8 @@ func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent, job
 // a person, and its next sandbox's line tells the agent.
 func (s *Scheduler) withdrawRequests(ctx context.Context, entry *supervised) string {
 	var cards []string
-	if sess := s.acp.session(entry.runID); sess != nil {
-		for _, r := range sess.State().Pending {
-			cards = append(cards, r.Title)
-		}
+	for _, r := range s.ACPPending(entry.runID) {
+		cards = append(cards, r.Title)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

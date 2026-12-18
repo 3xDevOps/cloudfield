@@ -238,6 +238,7 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	SleepWaiting  bool
 	// ScopedSessions and RepositoryTokens are the scheduler's.
 	ScopedSessions   bool
 	RepositoryTokens scheduler.RepositoryTokens
@@ -685,6 +686,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		VMUnloadAfter:        cfg.VMUnloadAfter,
 		ScopedSessions:       cfg.ScopedSessions,
 		RepositoryTokens:     cfg.RepositoryTokens,
+		SleepWaiting:         cfg.SleepWaiting,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,

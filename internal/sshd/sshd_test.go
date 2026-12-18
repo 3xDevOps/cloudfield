@@ -376,6 +376,12 @@ type fakeRuns struct {
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
 	onHold func(domain.RunID) (func(), bool)
+	// acpReplayed, when set, is what ACPPendingReplayed answers: the
+	// requests of a session whose agent has not sent them again yet, which
+	// ACPPending does not list.
+	acpReplayed map[domain.RunID][]acphost.Request
+	// onSettle, when set, runs in SettleSleep.
+	onSettle func()
 	// onRevoke, when set, answers RevokeHandedOffPack.
 	onRevoke func(domain.RunID) error
 	// cleared lists the workspaces ClearWithdrawnPacks swept.
@@ -385,6 +391,8 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
+	// asleep are the runs Sleep reports asleep, and since when.
+	asleep map[domain.RunID]time.Time
 	// woken are the runs WakeRun was asked to wake.
 	woken  []domain.RunID
 	opened map[domain.RunID]map[domain.RunInputRequest]time.Time
@@ -929,7 +937,11 @@ func (f *fakeRuns) Paused(run domain.RunID) bool {
 func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	state := scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	if since, ok := f.asleep[run]; ok {
+		state.AsleepSince = &since
+	}
+	return state
 }
 
 func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
@@ -943,7 +955,12 @@ func (f *fakeRuns) WakeRun(_ context.Context, run domain.RunID, _ domain.MemberI
 	f.build()
 	return f.releasing(run)
 }
-func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error { return nil }
+func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error {
+	if f.onSettle != nil {
+		f.onSettle()
+	}
+	return nil
+}
 
 func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), error) {
 	f.mu.Lock()
