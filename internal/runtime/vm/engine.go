@@ -506,7 +506,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	rec.Booted, rec.Exited, rec.Frozen = true, false, false
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
-	if err = e.store(rec); err != nil {
+	if err = e.reserveWake(rec); err != nil {
 		return err
 	}
 	if err = e.launch(ctx, rec, l); err != nil {

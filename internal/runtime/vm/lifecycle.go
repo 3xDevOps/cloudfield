@@ -693,6 +693,13 @@ func (e *engine) halt(ctx context.Context, key string) error {
 func (e *engine) unhalt(ctx context.Context, key string) error {
 	unlock := e.lock(key)
 	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	if err := e.reserveWake(rec); err != nil {
+		return err
+	}
 	if e.frozen(key) {
 		if err := e.thaw(key); err != nil {
 			return err
@@ -766,6 +773,9 @@ func (e *engine) freezeSession(ctx context.Context, rec *record) error {
 func (e *engine) thawSession(ctx context.Context, rec *record) error {
 	h, err := e.helper(rec.Key)
 	if err != nil {
+		return err
+	}
+	if err := e.reserveWake(rec); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, helperCallTimeout)
