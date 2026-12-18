@@ -51,11 +51,19 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 		s.mu.Unlock()
 		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), entry), s.unmarkAsleep(entry))
 	}
+	card := len(s.ACPPending(entry.runID)) > 0
 	s.mu.Lock()
 	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, true
+	entry.asleepCard = card || len(entry.pendingInputs) > 0
+	var recordErr error
+	if entry.asleepCard {
+		if recordErr = s.writeSidecar(entry.sidecar()); recordErr != nil {
+			recordErr = fmt.Errorf("record the request the session sleeps with: %w", recordErr)
+		}
+	}
 	s.mu.Unlock()
 	s.endSleep(entry, true)
-	return detachErr
+	return errors.Join(detachErr, recordErr)
 }
 
 // runHalted reports whether run's VM is halted in memory, so its guest
@@ -155,6 +163,7 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 // without room on disk is not started, and the VM stays halted, as does one
 // the memory brake froze, which the memory guard saves as it stands. One
 // whose save would take its sandbox past its disk limit is stopped instead.
+// One whose agent waits on a request stays halted with it.
 // One that died holds no memory any more: its next wake starts it from its
 // disk.
 func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
@@ -190,8 +199,14 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	}
 	s.mu.Lock()
 	held := entry.asleepHeld
-	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
+	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.asleepCard || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
 		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
+		s.mu.Unlock()
+		return errStayAwake
+	}
+	// The save runs the guest again first, as does the stop, which a hold
+	// set since this VM was chosen does not allow.
+	if s.heldLocked(entry.runID) != nil {
 		s.mu.Unlock()
 		return errStayAwake
 	}
@@ -199,12 +214,6 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		s.mu.Unlock()
 		defer s.publishSleep(entry)
 		return s.stopOverLimit(ctx, entry)
-	}
-	// The save runs the guest again first, which a hold set since this
-	// VM was chosen does not allow.
-	if s.heldLocked(entry.runID) != nil {
-		s.mu.Unlock()
-		return errStayAwake
 	}
 	if held {
 		entry.sleeping = true

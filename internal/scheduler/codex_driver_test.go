@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/codexapp/codexmock"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -601,6 +602,10 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 	run, _ := e.launchOn(t, "codex")
 	srv, bridge := rt.bridge(t, 1)
 	dialed(t, srv, 1)
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.agentStartedAt = time.Now().Add(-heldCodexWait)
+	e.sched.mu.Unlock()
 	inject := func(text string) error {
 		_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text}, false, nil)
 		return err
@@ -637,6 +642,115 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 	defer e.pty.mu.Unlock()
 	if len(e.pty.injects) != 0 {
 		t.Fatalf("terminal injects = %+v, want nothing typed", e.pty.injects)
+	}
+}
+
+// Within the wait from its start, a connected Codex with two main
+// conversations, or whose conversations cannot be read, refuses a message at
+// once and holds nothing, even when a later read would find one.
+func TestAStartingCodexRefusesAtOnceWithTwoConversationsOrAFailedRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		loaded func(*codexmock.Server)
+		reason string
+	}{
+		"two conversations": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.LoadThread("thread-2", false, "", 9)
+		}, "could not identify one main Codex conversation"},
+		"a failed read": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.FailReads(map[string]any{"code": -32001, "message": "failed to read thread"})
+		}, "Codex answered error -32001"},
+		"two conversations, then one": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.LoadThread("thread-2", false, "", 9)
+			srv.UnloadAfterNextList("thread-2")
+		}, "could not identify one main Codex conversation"},
+		"a failed read, then one": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.FailNextRead(map[string]any{"code": -32001, "message": "failed to read thread"})
+		}, "Codex answered error -32001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, _ := newCodexEnv(t)
+			run, _ := e.launchOn(t, "codex")
+			srv, _ := rt.bridge(t, 1)
+			dialed(t, srv, 1)
+			_, send := roomSender(t, e, run, func(cfg *collab.Config) { cfg.Awaiting, cfg.TakeBackHeld = e.sched.Awaiting, e.sched.TakeBackHeld })
+			c.loaded(srv)
+			result, err := send("hello", false)
+			if err != nil {
+				t.Fatalf("post: %v", err)
+			}
+			if !e.sched.codexWaits(run.ID) {
+				t.Fatal("the message was sent after the wait from the agent's start")
+			}
+			m, err := e.db.GetRoomMessage(t.Context(), result.Message.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Outcome == acphost.OutcomeQueued || m.State != store.RoomMessageNotSent || m.Failure == nil || !strings.Contains(m.Failure.Message, c.reason) {
+				t.Fatalf("post = outcome %q, stored %s %+v; want not sent at once: %s", result.Outcome, m.State, m.Failure, c.reason)
+			}
+			if got := e.sched.Awaiting(run.ID, m.ID); got != "" {
+				t.Fatalf("the message is held for %q, want nothing held", got)
+			}
+			if starts := srv.Requests("turn/start"); len(starts) != 0 {
+				t.Fatalf("turn/start = %s, want none", starts)
+			}
+		})
+	}
+}
+
+// Within the wait from its start, a message to a Codex with one main
+// conversation is sent on the one read that found it.
+func TestAStartingCodexSendsOnOneReadOfItsConversations(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	_, send := roomSender(t, e, run, func(cfg *collab.Config) { cfg.Awaiting, cfg.TakeBackHeld = e.sched.Awaiting, e.sched.TakeBackHeld })
+	srv.StartThread("thread-1", false, "")
+	lists := len(srv.Requests("thread/loaded/list"))
+	if _, err := send("hello", false); err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	if !e.sched.codexWaits(run.ID) {
+		t.Fatal("the message was sent after the wait from the agent's start")
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"hello"}) {
+		t.Fatalf("turn/start inputs = %q, want the message", got)
+	}
+	if n := len(srv.Requests("thread/loaded/list")) - lists; n != 1 {
+		t.Fatalf("thread/loaded/list = %d reads for the message, want 1", n)
+	}
+}
+
+// Messages sent while a started Codex is still loading its conversation
+// wait for it, in order, and are then sent through its app-server.
+func TestMessagesToACodexLoadingItsConversationWaitForIt(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	_, post := heldRoom(t, e, run.ID)
+	ids := []string{post("first"), post("second")}
+	for _, id := range ids {
+		waitCause(t, e, id, store.CauseSandbox, store.AgentQueued)
+	}
+	srv.StartThread("thread-1", false, "")
+	for _, id := range ids {
+		waitCause(t, e, id, "", store.AgentDelivered)
+	}
+	if got := promptTexts(t, append(srv.Requests("turn/start"), srv.Requests("turn/steer")...)); !slices.Equal(got, []string{"first", "second"}) {
+		t.Fatalf("turns and steers = %q, want both messages in order", got)
+	}
+	if typed := e.pty.injected(); len(typed) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", typed)
 	}
 }
 

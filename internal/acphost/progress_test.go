@@ -64,3 +64,42 @@ func TestProgressCountsOnlyAgentWork(t *testing.T) {
 		t.Fatalf("after the turn: %+v", st)
 	}
 }
+
+// A turn waits only on a person while each tool call still open is the one
+// a request asks about: another call that runs beside it is work.
+func TestATurnWaitsOnRequestsOnlyWhileNoOtherToolRuns(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	steps := make(chan any)
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "build", "kind": "execute", "title": "make", "status": "in_progress"})
+		m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "rm -rf build", "status": "pending"})
+		go func() {
+			for u := range steps {
+				m.update(u)
+			}
+		}()
+		_, _ = m.request(call.ctx, acp.ClientMethodSessionRequestPermission, m.permissionRequest())
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("clean"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending := rec.waitInputs(t, 1)
+	if s.WaitsOnRequests() {
+		t.Fatal("a turn with a tool call running beside its request waits only on the request")
+	}
+	steps <- map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "build", "status": "completed"}
+	waitFor(t, "the turn to wait only on its request", s.WaitsOnRequests)
+	if !s.State().ToolsOpen {
+		t.Fatal("the tool call the request asks about is not open")
+	}
+	close(steps)
+	if err := s.Answer(pending[0].ID, "allow", nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	if s.WaitsOnRequests() {
+		t.Fatal("a turn with no request waits on one")
+	}
+}

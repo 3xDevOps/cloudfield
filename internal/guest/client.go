@@ -96,7 +96,7 @@ type Info struct {
 	// BootError is the first PID 1 duty that failed, empty when none did.
 	BootError string
 	// Helpers reports a guest that answers the Helper calls, and
-	// HelperLacks what a helper does not get from it (HelperLacksHome and
+	// HelperLacks what a helper does not get from it (HelperLacksDocker and
 	// the constants beside it).
 	Helpers     bool
 	HelperLacks []string

@@ -1602,7 +1602,8 @@ describe('new run', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Launch failedscheduler: harness "claude" has no command for mode "acp"')
-    expect(alert.scrollIntoView).toHaveBeenCalled()
+    // The scroll is a passive effect: React may run it a task after the commit that shows the alert.
+    await waitFor(() => expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(alert))
     expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' })
     expect(useStore.getState().paletteDialog).toBe('launch')
     expect(launchButton().disabled).toBe(false)
