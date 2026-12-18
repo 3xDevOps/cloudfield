@@ -32,19 +32,9 @@ var ErrVMRunning = errors.New("the VM may be running")
 // and the store that flattens it, only while that VM is known not to run.
 // The caller holds key's snapshot lock.
 func (e *Engine) stoppedVMCheckout(ctx context.Context, key domain.RunID) (string, runMeta, vmFlatDisks, error) {
-	meta, err := e.readRunMeta(key)
+	meta, flat, err := e.flatVMCheckout(key)
 	if err != nil {
 		return "", runMeta{}, nil, err
-	}
-	if !meta.VM {
-		return "", runMeta{}, nil, fmt.Errorf("gitengine: the checkout of session %s is not on a VM's disk", key)
-	}
-	if e.cfg.VM == nil {
-		return "", runMeta{}, nil, fmt.Errorf("gitengine: session %s has its checkout in a VM, and this server runs no VMs", key)
-	}
-	flat, ok := e.cfg.VM.Disks.(vmFlatDisks)
-	if !ok {
-		return "", runMeta{}, nil, fmt.Errorf("gitengine: session %s: this server's disk store does not flatten checkout disks", key)
 	}
 	if _, err = e.vmGit(ctx, key); !errors.Is(err, guest.ErrVMNotRunning) {
 		return "", runMeta{}, nil, fmt.Errorf("gitengine: the VM of session %s is not known to be stopped: %w", key, errors.Join(ErrVMRunning, err))
@@ -54,6 +44,45 @@ func (e *Engine) stoppedVMCheckout(ctx context.Context, key domain.RunID) (strin
 		return "", runMeta{}, nil, err
 	}
 	return filepath.Join(checkout, vmCheckoutDisk), meta, flat, nil
+}
+
+// flatVMCheckout returns the record of key's checkout and the store that
+// flattens its disk, whether or not its VM runs.
+func (e *Engine) flatVMCheckout(key domain.RunID) (runMeta, vmFlatDisks, error) {
+	meta, err := e.readRunMeta(key)
+	if err != nil {
+		return runMeta{}, nil, err
+	}
+	if !meta.VM {
+		return runMeta{}, nil, fmt.Errorf("gitengine: the checkout of session %s is not on a VM's disk", key)
+	}
+	if e.cfg.VM == nil {
+		return runMeta{}, nil, fmt.Errorf("gitengine: session %s has its checkout in a VM, and this server runs no VMs", key)
+	}
+	flat, ok := e.cfg.VM.Disks.(vmFlatDisks)
+	if !ok {
+		return runMeta{}, nil, fmt.Errorf("gitengine: session %s: this server's disk store does not flatten checkout disks", key)
+	}
+	return meta, flat, nil
+}
+
+// CanFlattenVMCheckout reports what would make FlattenVMCheckout refuse
+// key's checkout once its VM stops. A caller checks it before stopping
+// the VM for a park.
+func (e *Engine) CanFlattenVMCheckout(key domain.RunID) error {
+	meta, _, err := e.flatVMCheckout(key)
+	if err != nil {
+		return err
+	}
+	if meta.DiskBase == "" {
+		return errNoDiskBase(key)
+	}
+	_, err = e.existingCheckoutPath(key)
+	return err
+}
+
+func errNoDiskBase(key domain.RunID) error {
+	return fmt.Errorf("gitengine: the base of session %s's checkout disk was not recorded when the disk was made", key)
 }
 
 // FlattenVMCheckout writes the disk of key's checkout in a VM to dst as
@@ -70,7 +99,7 @@ func (e *Engine) FlattenVMCheckout(ctx context.Context, key domain.RunID, dst st
 		return FlatDisk{}, err
 	}
 	if meta.DiskBase == "" {
-		return FlatDisk{}, fmt.Errorf("gitengine: the base of session %s's checkout disk was not recorded when the disk was made", key)
+		return FlatDisk{}, errNoDiskBase(key)
 	}
 	digest, size, err := flat.FlattenCheckoutDisk(ctx, disk, meta.DiskBase, dst)
 	if err != nil {

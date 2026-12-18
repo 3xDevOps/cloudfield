@@ -23,10 +23,11 @@ type checkoutImages interface {
 }
 
 type checkoutParks interface {
-	ForgetPark(context.Context, domain.RunID, domain.RunID, artifact.Digest) error
 	ParkCheckout(context.Context, *artifact.Folder, artifact.Park, io.Reader) (artifact.Receipt, error)
 	SelectParks(context.Context, domain.RunID, int64, uint64, []domain.RunID, []artifact.Receipt) error
 	SelectedParks(context.Context, domain.RunID) (map[domain.RunID]artifact.Park, error)
+	SupersedeParks(context.Context, domain.RunID, []domain.RunID) error
+	UnselectParks(context.Context, domain.RunID, []domain.RunID) error
 }
 
 type parkRequest struct {

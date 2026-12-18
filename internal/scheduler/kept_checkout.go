@@ -145,6 +145,24 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
 		return err
 	}
+	if park == nil && s.parks != nil {
+		// A checkout still here holds all its image held and what came
+		// after, which the check just passed: a reopen at the tip must not
+		// restore the image over it. One a failed start dropped keeps it.
+		var here []domain.RunID
+		for _, key := range checkoutKeys(r) {
+			kept, keptErr := s.cfg.Git.KeptCheckoutOf(key)
+			if keptErr != nil {
+				return fmt.Errorf("scheduler: read session %s's checkout %s: %w", r.ID, key, keptErr)
+			}
+			if kept.Kept {
+				here = append(here, key)
+			}
+		}
+		if err = s.parks.UnselectParks(ctx, r.ID, here); err != nil {
+			return fmt.Errorf("scheduler: stop restoring session %s's parked checkouts: %w", r.ID, err)
+		}
+	}
 	remove := func(cleanupCtx context.Context) error {
 		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
 		defer cancel()

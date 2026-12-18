@@ -2790,8 +2790,13 @@ has to wait for capacity stays in the queue across a restart.
 
 If the server cannot verify a checkout after publication, it tries to
 save a full image of each checkout disk before release. If any save
-fails, it keeps the source disks and retries. On resume, it restores
-missing disks from these images and leaves existing disks in place.
+fails, it keeps the source disks and retries. A checkout disk made
+before the server recorded its base, as on a server upgraded with
+sessions open, cannot be saved: the server keeps that sandbox and tries
+again an hour later. On resume, it restores missing disks from these
+images and leaves existing disks in place. A later release that removes
+a checkout after its check passes stops its image from being restored,
+and a later verified release drops the images it replaced.
 Keep the [recovery files](install.md#what-lives-in-the-data-directory)
 with the server database.
 

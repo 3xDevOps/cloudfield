@@ -344,6 +344,26 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			return
 		}
 	}
+	if intent.Park != nil && intent.Step == protocol.SandboxStepRemove {
+		gone := removedBeforeRestart || intent.Timed == nil && cid == ""
+		if intent.Timed == nil && cid != "" {
+			_, err := s.cfg.Runtime.Inspect(ctx, cid)
+			switch {
+			case errors.Is(err, runtime.ErrNotFound):
+				gone = true
+			case err != nil:
+				s.retryEnd(entry, fmt.Errorf("check the sandbox before parking: %w", err))
+				return
+			}
+		}
+		// The VM, and the wake its images need, went before every checkout
+		// was kept as one, as when it never booted: the checkouts stay on
+		// disk, as a release without a park keeps them.
+		if gone && (s.parks == nil || s.checkParkSelection(ctx, entry.runID, *intent.Park) != nil) {
+			s.updateEnd(entry, func(i *endIntent) { i.Park = nil })
+			intent.Park = nil
+		}
+	}
 	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
