@@ -82,6 +82,8 @@ type Link struct {
 	Epoch      int64
 
 	hostKey ed25519.PublicKey
+	// withdrawn is set on a link dialed under a withdrawal.
+	withdrawn bool
 }
 
 // New loads the stored state. A worker that cannot read its state checks
@@ -335,10 +337,11 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link
 	}); err != nil {
 		return nil, err
 	}
-	if o.Epoch > highest {
-		cut = w.cut(func(l *Link) bool { return l.Team == team })
-	}
-	return cut, nil
+	// A link dialed under a withdrawal is to what the team had here then,
+	// so an assignment ends it at any epoch.
+	return w.cut(func(l *Link) bool {
+		return l.Team == team && (o.Epoch > highest || l.withdrawn && o.Action == ActionAssign)
+	}), nil
 }
 
 // route is what a withdrawal o, verified as ref, keeps of where its team's

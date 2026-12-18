@@ -96,7 +96,8 @@ func (w *Worker) DialTargets() []DialTarget {
 // opens the link only while target is still, in every member, what
 // DialTargets would return for its team, and the certificate is for that
 // team at that epoch. A refusal changes nothing: no epoch is raised and no
-// link is closed, so cut is always empty.
+// link is closed, so cut is always empty. A link opened under a withdrawal
+// is closed when its team is assigned again.
 func (w *Worker) OpenLinkFor(target DialTarget, certificate string, hostKey []byte, now time.Time) (link *Link, cut []*Link, err error) {
 	l, err := w.certified(certificate, hostKey, now)
 	if err != nil {
@@ -116,6 +117,7 @@ func (w *Worker) OpenLinkFor(target DialTarget, certificate string, hostKey []by
 	case w.denied(l):
 		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
 	}
+	l.withdrawn = target.Withdrawn
 	w.links[l] = struct{}{}
 	return l, nil, nil
 }

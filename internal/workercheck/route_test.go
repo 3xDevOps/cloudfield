@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -226,6 +227,61 @@ func TestWithdrawnRouteEnds(t *testing.T) {
 		wantTargets(t, d.w, "controller denied", wa)
 		d.refused("controller denied", ErrDenied, nil, func() (*Link, []*Link, error) { return d.dial(wa, dialA, 1) })
 	})
+}
+
+// A link dialed under a withdrawal reaches the team's sandbox and starts
+// nothing, and does not become a link of the assignment that follows.
+func TestLinkDialedUnderAWithdrawalEndsWithTheAssignment(t *testing.T) {
+	for what, address := range map[string]string{"the same address": "a.example.test:443", "another address": "elsewhere.example.test:443"} {
+		t.Run(what, func(t *testing.T) {
+			store := &failingStore{}
+			d := newDialer(t, store)
+			var closed []*Link
+			d.w.cfg.Closed = func(l *Link) { closed = append(closed, l) }
+			a := d.assign(dialA, "a.example.test:443", 1, 1)
+			first, normal := d.open(a), d.open(a)
+			d.resident(first)
+			other := d.open(d.assign(dialB, "b.example.test:443", 1, 1))
+			d.w.CloseLink(first)
+			dialed := d.open(d.withdrawn(a, 1, 2))
+			if _, err := d.w.VM(dialed, "s"); err != nil {
+				t.Fatalf("the sandbox before the assignment: %v", err)
+			}
+			if err := d.create(dialed, "before"); !errors.Is(err, ErrWithdrawn) {
+				t.Fatalf("a create before the assignment: %v", err)
+			}
+
+			store.fail = true
+			if err := d.take(d.order(dialA, ActionAssign, address, 1, 3)); err == nil {
+				t.Fatal("an assignment was taken without being stored")
+			}
+			if _, err := d.w.VM(dialed, "s"); err != nil || len(closed) != 0 {
+				t.Fatalf("after an assignment that was not stored: %v, closed %v", err, closed)
+			}
+			store.fail = false
+			next := d.assign(dialA, address, 1, 3)
+
+			if !slices.Equal(closed, []*Link{dialed}) || d.w.Current(dialed) {
+				t.Errorf("closed %v, want the link dialed under the withdrawal alone", closed)
+			}
+			if !d.w.Current(normal) || !d.w.Current(other) {
+				t.Error("an assignment at the same epoch closed a link opened under an assignment")
+			}
+			if err := d.create(dialed, "after"); !errors.Is(err, ErrLinkClosed) {
+				t.Errorf("a create on the link dialed under the withdrawal: %v", err)
+			}
+			if _, err := d.w.VM(dialed, "s"); !errors.Is(err, ErrLinkClosed) {
+				t.Errorf("the sandbox on the link dialed under the withdrawal: %v", err)
+			}
+			fresh := d.open(next)
+			if _, err := d.w.VM(fresh, "s"); err != nil {
+				t.Errorf("the sandbox on a link of the assignment: %v", err)
+			}
+			if err := d.create(fresh, "after"); err != nil {
+				t.Errorf("a create on a link of the assignment: %v", err)
+			}
+		})
+	}
 }
 
 // A route is stored with its withdrawal and dropped with what ends it, or
