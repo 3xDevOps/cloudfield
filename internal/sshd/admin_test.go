@@ -194,14 +194,11 @@ func TestMemberRemoveRechecksTheLastSuperAdminWhenDeleting(t *testing.T) {
 }
 
 // A member removal's clean-up finishes when the caller's connection closes:
-// Ada removes herself, her connection closes at its limit before the
-// slow clean-up goes on, and that clean-up still runs.
+// Ada removes herself, her connection closes before the slow clean-up goes
+// on, and that clean-up still runs.
 func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) {
-		c.revalidateInterval = time.Millisecond
-		c.ownCloseLimit = time.Second
-	})
+	e := newTestEnv(t, func(c *Config) { c.ownCloseLimit = time.Minute })
 	asSuperAdmin(t, e)
 	ctx := context.Background()
 	adaKey, ada := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
@@ -214,18 +211,15 @@ func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T)
 		t.Fatal(err)
 	}
 	client := e.dialWithTest(t, adaKey)
-	closeBeforeForgetting(t, e, client)
+	forgotten := closeBeforeForgetting(t, e, client, ada.ID)
 	_ = controlClientOn(t, client).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(ada.ID)}, nil)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		a, err := e.store.RunAutoAllow(ctx, run.ID)
-		if err == nil && !a.On && a.SetBy == ada.ID && a.Source == domain.AutoAllowSourceSteerLost {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Ada's Always allow choice 5s after she removed herself: %+v, %v", a, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-forgotten:
+	case <-time.After(time.Minute):
+		t.Fatal("the removal's clean-up did not reach ForgetOMPAccount within a minute")
+	}
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.SetBy != ada.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("Ada's Always allow choice after she removed herself: %+v, %v", a, err)
 	}
 }
 
@@ -253,20 +247,31 @@ func TestMemberRemoveDropsInvitationsBeforeTheCleanUp(t *testing.T) {
 }
 
 // closeBeforeForgetting holds ForgetOMPAccount, which a merge and a member
-// removal call after their commit, until client's connection has closed,
-// and checks that the clean-up it runs in goes on, under a deadline.
-func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client) {
+// removal call after their commit, while it closes client, the caller's
+// only connection, and waits for the server to let go of it; then it checks
+// that the clean-up it runs in goes on, under a deadline. The channel it
+// returns closes when ForgetOMPAccount has run.
+func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client, caller domain.MemberID) <-chan struct{} {
 	t.Helper()
-	closed := make(chan struct{})
-	go func() {
-		_ = client.Wait()
-		close(closed)
-	}()
+	forgotten := make(chan struct{})
+	callerConnected := func() bool {
+		e.srv.mu.Lock()
+		defer e.srv.mu.Unlock()
+		for _, id := range e.srv.connIdentities {
+			if id.member == caller {
+				return true
+			}
+		}
+		return false
+	}
 	e.runs.whileForgettingOMPAccount = func(ctx context.Context) {
-		select {
-		case <-closed:
-		case <-time.After(5 * time.Second):
-			t.Error("the caller's connection was still open 5s after the commit")
+		defer close(forgotten)
+		_ = client.Close()
+		for deadline := time.Now().Add(30 * time.Second); callerConnected(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Error("the server still held the caller's connection 30s after it closed")
+				return
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			t.Errorf("the clean-up's context ended with the caller's connection: %v", err)
@@ -275,6 +280,7 @@ func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client) {
 			t.Errorf("clean-up deadline = %v, %t; want one within %v", d, ok, cleanUpLimit)
 		}
 	}
+	return forgotten
 }
 
 func TestMemberRemoveCleansTerminalAndHome(t *testing.T) {

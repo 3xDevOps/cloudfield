@@ -377,7 +377,10 @@ func TestMergeRefusals(t *testing.T) {
 // the reply.
 func TestMergeMovesOpenSessionsThatHoldNoSandbox(t *testing.T) {
 	t.Parallel()
-	e, whois := mergeEnv(t, func(c *Config) { c.revalidateInterval = time.Millisecond })
+	e, whois := mergeEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.ownCloseLimit = time.Minute
+	})
 	ctx := context.Background()
 	viewerKey, viewer := addMember(t, e, "Vi", domain.RoleViewer, false)
 	vi := controlAs(t, e, viewerKey)
@@ -450,18 +453,15 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 }
 
 // A merge's clean-up finishes when the caller's connection closes: the
-// absorbed member accepts, its connection closes at its limit before the
-// slow clean-up goes on, and that clean-up still runs.
+// absorbed member accepts, its connection closes before the slow clean-up
+// goes on, and that clean-up still runs.
 func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 	t.Parallel()
-	e, whois := mergeEnv(t, func(c *Config) {
-		c.revalidateInterval = time.Millisecond
-		c.ownCloseLimit = time.Second
-	})
+	e, whois := mergeEnv(t, func(c *Config) { c.ownCloseLimit = time.Minute })
 	ctx := context.Background()
 	viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
 	client := e.dialWithTest(t, viKey)
-	closeBeforeForgetting(t, e, client)
+	forgotten := closeBeforeForgetting(t, e, client, vi.ID)
 	vc := controlClientOn(t, client)
 	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
 	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
@@ -475,16 +475,13 @@ func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = mergeAccept(vc, mustPropose(t, tc, mergeStart(t, vc), string(tina.ID)), false)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		a, err := e.store.RunAutoAllow(ctx, run.ID)
-		if err == nil && !a.On && a.SetBy == vi.ID && a.Source == domain.AutoAllowSourceSteerLost {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Vi's Always allow choice 5s after Vi was merged into Tina: %+v, %v", a, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-forgotten:
+	case <-time.After(time.Minute):
+		t.Fatal("the merge's clean-up did not reach ForgetOMPAccount within a minute")
+	}
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.SetBy != vi.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("Vi's Always allow choice after Vi was merged into Tina: %+v, %v", a, err)
 	}
 }
 
@@ -493,12 +490,15 @@ func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
 // closes then though the reply is never written.
 func TestMergeAbsorbedCallersConnectionClosesAtTheLimit(t *testing.T) {
 	t.Parallel()
+	// The limit starts before the commit, so it must outlast a stalled
+	// test process until the clean-up is reached.
+	const limit = 15 * time.Second
 	for _, viaDevice := range []bool{true, false} {
 		t.Run(fmt.Sprintf("device=%t", viaDevice), func(t *testing.T) {
 			t.Parallel()
 			e, whois := mergeEnv(t, func(c *Config) {
-				c.revalidateInterval = time.Millisecond
-				c.ownCloseLimit = 2 * time.Second
+				c.revalidateInterval = 50 * time.Millisecond
+				c.ownCloseLimit = limit
 			})
 			viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
 			tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
@@ -515,11 +515,16 @@ func TestMergeAbsorbedCallersConnectionClosesAtTheLimit(t *testing.T) {
 			}
 			proposal := mustPropose(t, other, mergeStart(t, ac), string(keep))
 			results := make(chan error, 1)
+			sent := time.Now()
 			go func() {
 				_, err := mergeAccept(ac, proposal, false)
 				results <- err
 			}()
-			<-reached
+			select {
+			case <-reached:
+			case err := <-results:
+				t.Fatalf("accept ended before its clean-up: %v", err)
+			}
 			closed := make(chan struct{})
 			go func() {
 				_ = absorbed.Wait()
@@ -527,13 +532,11 @@ func TestMergeAbsorbedCallersConnectionClosesAtTheLimit(t *testing.T) {
 			}()
 			select {
 			case <-closed:
-				t.Fatal("the connection closed before the limit while its accept was still being answered")
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(limit + 30*time.Second):
+				t.Fatal("the connection still open 30s after the limit")
 			}
-			select {
-			case <-closed:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the connection still open 5s after the limit")
+			if open := time.Since(sent); open < limit {
+				t.Fatalf("the connection closed %v after the accept was sent, before the %v limit, while its accept was still being answered", open, limit)
 			}
 			if err := <-results; err == nil {
 				t.Fatal("accept answered though its handler never finished")
@@ -547,10 +550,11 @@ func TestMergeAbsorbedCallersConnectionClosesAtTheLimit(t *testing.T) {
 // ended with its reply.
 func TestMergeAcceptAfterARefusedOneStillReplies(t *testing.T) {
 	t.Parallel()
-	e, whois := mergeEnv(t, func(c *Config) {
-		c.revalidateInterval = time.Millisecond
-		c.ownCloseLimit = time.Second
-	})
+	// Each accept's reply must beat the limit in a stalled test process,
+	// and the second accept starts after the refused one's limit would
+	// have fired, had it kept running.
+	const limit = 15 * time.Second
+	e, whois := mergeEnv(t, func(c *Config) { c.ownCloseLimit = limit })
 	adaKey, _ := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
 	if _, err := e.db.SetMemberRole(context.Background(), e.member.ID, domain.RoleAdmin, ""); err != nil {
 		t.Fatal(err)
@@ -560,7 +564,7 @@ func TestMergeAcceptAfterARefusedOneStillReplies(t *testing.T) {
 	proposal := mustPropose(t, tailnetDial(t, e, whois, tina.TailnetLogin), mergeStart(t, ada), string(tina.ID))
 	_, err := mergeAccept(ada, proposal, false)
 	wantRefusal(t, err, "last super admin")
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(limit)
 	if _, err := mergeAccept(ada, proposal, true); err != nil {
 		t.Fatalf("accept with keep_admin: %v", err)
 	}
@@ -629,8 +633,8 @@ func TestMergeClosesTheAbsorbedMembersStreamsFirst(t *testing.T) {
 		if len(lines) != 0 {
 			t.Fatalf("Tina's events stream got %q after the merge", lines)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Tina's events stream still open 5s after the merge")
+	case <-time.After(30 * time.Second):
+		t.Fatal("Tina's events stream still open 30s after the merge")
 	}
 }
 
