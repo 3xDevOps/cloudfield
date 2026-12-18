@@ -75,6 +75,36 @@ func (s *Scheduler) pauseRecoveredAsleep(ctx context.Context, entry *supervised,
 	s.publishSleep(entry)
 }
 
+// haltAsleep is stopAsleep for a scoped session that sleeps with a request
+// its agent waits on: a stop would lose the request, and no memory of a
+// scoped session is saved. Its VM, which the failed wake left running, is
+// let go of and halted in memory again, as a server restart leaves one,
+// and the next wake takes it up with the request. Caller holds
+// entry.lifecycleMu.
+func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runtime.ID) error {
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	if !ok {
+		return errors.New("runtime cannot pause a session VM in memory")
+	}
+	s.mu.Lock()
+	entry.paused, entry.asleepHeld = true, false
+	s.mu.Unlock()
+	detachErr := s.detachForSave(ctx, entry)
+	halted := vms.Halted(ctx, cid)
+	var haltErr error
+	if !halted {
+		haltErr = vms.Halt(ctx, cid)
+		halted = haltErr == nil
+	}
+	s.mu.Lock()
+	entry.asleepRunning, entry.asleepHalted = true, halted
+	s.mu.Unlock()
+	if haltErr != nil {
+		haltErr = fmt.Errorf("pause the VM of a session that sleeps with a request, whose wake failed: %w", haltErr)
+	}
+	return errors.Join(detachErr, haltErr)
+}
+
 // stopForOperator is saveForOperator for a scoped session, no memory of
 // which is written to disk: its VM is stopped with its disks kept, as at
 // its stop mark. One whose agent works, or that staysPausedLocked, would

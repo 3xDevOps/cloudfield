@@ -144,6 +144,56 @@ func TestAHeldScopedVMStaysPausedAtItsStopMark(t *testing.T) {
 	}
 }
 
+// A stop would lose the request a scoped session sleeps with, and none of
+// its memory is saved: a wake that fails leaves its VM halted in memory
+// with the request, and the same answer, sent again, reaches the agent
+// once.
+func TestAFailedWakeLeavesAScopedVMHaltedWithItsRequest(t *testing.T) {
+	t.Parallel()
+	e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.SleepWaiting = true })
+	ctx := t.Context()
+	run := e.runOf(t, cid)
+	e.prompt(t, e.sched, run, acpmock.PromptAskPermission)
+	waitFor(t, "the agent's request", func() bool { return len(e.sched.PendingInputs(run)) == 1 })
+	request := e.sched.PendingInputs(run)[0]
+	e.sleepRun(t, run)
+	if state := e.sched.Sleep(run); !state.InMemory || !hr.Halted(ctx, cid) || !e.sched.holdsCard(run) {
+		t.Fatalf("the waiting session is %+v, halted %v, with its request %v; want it halted in memory with it", state, hr.Halted(ctx, cid), e.sched.holdsCard(run))
+	}
+
+	failAttach := func(fail bool) {
+		hr.fakeRuntime.mu.Lock()
+		defer hr.fakeRuntime.mu.Unlock()
+		hr.attachHook = nil
+		if fail {
+			hr.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
+				return nil, errors.New("attach: made to fail")
+			}
+		}
+	}
+	failAttach(true)
+	if err := e.answer(t, run, request.ID, "allow"); err == nil {
+		t.Fatal("an answer was taken while the session could not wake")
+	}
+	if state := e.sched.Sleep(run); !state.InMemory || !hr.Halted(ctx, cid) || hr.saveCount() != 0 || hr.isSaved(cid) ||
+		containerState(e.container(t, run)) == "stopped" || !e.sched.holdsCard(run) || len(e.sched.PendingInputs(run)) != 1 {
+		t.Fatalf("the failed wake left the session %+v, halted %v after %d saves, its VM %s, with its request %v and %d pending; want it halted in memory with the request",
+			state, hr.Halted(ctx, cid), hr.saveCount(), containerState(e.container(t, run)), e.sched.holdsCard(run), len(e.sched.PendingInputs(run)))
+	}
+
+	failAttach(false)
+	if err := e.answer(t, run, request.ID, "allow"); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	items := waitItems(t, e.sched, run, "the turn that asked", turnEnded("end_turn", 2))
+	if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 {
+		t.Fatalf("the agent got the answer %d times, want once", n)
+	}
+	if hr.saveCount() != 0 {
+		t.Fatalf("%d saves of a scoped session's memory, want none", hr.saveCount())
+	}
+}
+
 // stopAtMark waits for run's paused VM to be stopped with its disks kept.
 func stopAtMark(t *testing.T, e *testEnv, s *Scheduler, run domain.RunID) {
 	t.Helper()
