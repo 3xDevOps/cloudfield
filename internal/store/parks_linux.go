@@ -151,6 +151,13 @@ func (d *DB) UnselectParks(ctx context.Context, run domain.RunID, keys []domain.
 	})
 }
 
+// HasParkedCheckouts reports whether run keeps any checkout image.
+func (d *DB) HasParkedCheckouts(ctx context.Context, run domain.RunID) (bool, error) {
+	var kept bool
+	err := d.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM parked_checkouts WHERE run_id = ?)", run).Scan(&kept)
+	return kept, err
+}
+
 // SupersedeParks forgets every readable image of keys, selected or not,
 // once a verified carry holds their work. An image no guest could read
 // stays for export.

@@ -582,8 +582,26 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 	}
 	if err != nil {
 		slog.Warn("scheduler: check what a commit cannot carry", "run", run, "error", err)
+	} else if intent.Timed == nil && saved && cid != "" && s.parks != nil && s.cfg.WorkProof != nil {
+		// A nil from the carry check proves nothing of a checkout it did
+		// not list. Only the work proof a timed release takes lets this
+		// carry drop the images it replaced.
+		kept := true
+		if index, ok := s.parks.(parkedCheckouts); ok {
+			kept, err = index.HasParkedCheckouts(ctx, run)
+		}
+		if err == nil && kept {
+			err = s.cfg.WorkProof.Prove(ctx, run, cid)
+		}
+		if err != nil {
+			slog.Info("scheduler: keep the parked checkout images", "run", run, "error", err)
+		}
 	}
 	return freeVM, saved, stopped
+}
+
+type parkedCheckouts interface {
+	HasParkedCheckouts(context.Context, domain.RunID) (bool, error)
 }
 
 var errBootHeld = errors.New("scheduler: capture boot on hold")
