@@ -107,6 +107,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const focusHeading = useRef(false)
   const pendingFocus = useRef<string | null>(null)
+  // The pushed entry Review opens once the Quarantined list has loaded.
+  const pendingOpen = useRef<string | null>(null)
   const skeleton = useDelayed(overview.kind === 'loading')
   const helpID = useId()
 
@@ -211,6 +213,14 @@ export function MemoryBrowser({ client }: { client: Api }) {
     focusHeading.current = true
     go(e.path)
   }
+
+  useEffect(() => {
+    const want = pendingOpen.current
+    if (!want || listKey !== quarantinedKey || listed?.key !== quarantinedKey || !listed.entries) return
+    pendingOpen.current = null
+    const pushed = listed.entries.find((e) => e.path === want)
+    if (pushed) open(pushed, quarantinedKey)
+  }, [listed, listKey])
 
   const replace = (next: MemoryEntry) => {
     setDoc({ kind: 'ready', value: next })
@@ -431,9 +441,10 @@ export function MemoryBrowser({ client }: { client: Api }) {
     </>
   )
   const search = <MemorySearchBox onQuery={setQuery} />
-  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={reload} onReview={() => {
+  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={reload} onReview={(pushed) => {
     go(quarantinedKey)
     if (phone) return
+    pendingOpen.current = pushed ?? null
     window.document.getElementById('memory-browser')?.scrollIntoView({ block: 'start' })
     focusSoon(`#memory-browser section[aria-label="${listTitles[quarantinedKey]}"]`)
   }} />

@@ -111,11 +111,16 @@ can read them.
 
 **Push a folder…** takes a folder, or on a phone the `.zip`, and shows a
 preview: `<n> unchanged · <n> edits · <n> new · <n> refused`, then a row
-for each file that changes, an edit with its diff. **Push** saves every
-change or none, and is off while any file is refused. Afterwards the page
-reads `Pushed: <n> edits saved, <n> new entries kept apart for your
-review.` with **Review**, which opens **Quarantined**. A count of one reads
-`1 edit` and `1 new entry`.
+for each file that changes, refused files first, then edits, then new
+files. An edit shows its body's diff under one line that names the header
+lines that change; **Show header lines** shows those lines. **Push** saves
+every change or none. While any file is refused, Push is off and the
+preview says `Push is off: <n> files are refused. Undo those changes and
+push again.` Afterwards the page reads `Pushed: <n> edits saved, <n> new
+entries kept apart in Quarantined for your review.` with **Review**, which
+opens the first new entry in **Quarantined**, marked `from a pushed
+folder`. With no new file the line ends after the edits. A count of one
+reads `1 edit` and `1 new entry`.
 
 The same from the CLI:
 
@@ -433,4 +438,5 @@ a backup restore and removing a member do are in
 | `assistant.memory.push: your memory or the folder changed since the preview; preview again` | Push the folder again to see a new preview |
 | `assistant.memory.push: <path>: until <value> has already passed; a push does not retire an entry` | Set a later `until`, or put the line back as exported |
 | `assistant.memory.push: <path>: until <value> does not name a session id` | Write the session's run id after `session_ended:` or `session_merged:` |
+| `signed in as a different member. Reload the page to push as the member you are signed in as.` | The dashboard signed in as another member after you picked the folder: reload the page and push again |
 | `<dir> is a link; pull into a new folder` | Pass a path that does not exist yet |

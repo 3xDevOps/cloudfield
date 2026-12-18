@@ -3,10 +3,10 @@ import { strFromU8, strToU8, unzipSync, Zip, ZipPassThrough, zipSync } from 'ffl
 import { saveFile } from '@/lib/download'
 import type { MemoryPushItem, MemoryPushParams } from '@/lib/memory-types'
 import { MemorySection } from '@/routes/settings/memory'
-import { pushCounts, pushedWords, zipFiles } from '@/routes/settings/memory-folder'
+import { pushCounts, pushedWords, refusedWords, zipFiles } from '@/routes/settings/memory-folder'
 import { useStore } from '@/store'
 import { fakeApi, serverInfo } from '@/test/fixtures'
-import { memoryServer } from '@/test/memory-fake'
+import { memoryEntry, memoryServer, sampleEntries } from '@/test/memory-fake'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
@@ -25,10 +25,16 @@ function seed(features: string[], entry?: string) {
 }
 
 const edit: MemoryPushItem = { path: 'lessons/flaky-ci.md', outcome: 'edit', id: 'mem-1', from_version: 1, patch: 'diff --git a/lessons/flaky-ci.md b/lessons/flaky-ci.md\n--- a/lessons/flaky-ci.md\n+++ b/lessons/flaky-ci.md\n@@ -5 +5 @@\n-retry once\n+retry twice\n' }
+const header = (old: string[], next: string[]) => ['diff --git a/lessons/flaky-ci.md b/lessons/flaky-ci.md', '--- a/lessons/flaky-ci.md', '+++ b/lessons/flaky-ci.md', '@@ -5,11 +5,10 @@', ' scope: all', ' share: mine', ' state: active', ...old.map((l) => `-${l}`), ...next.map((l) => `+${l}`), ' ---']
+const assistantWrote = ['written_by: assistant', 'source: session:run-1', 'trust: own', 'confirmed: false', "reason: CI failed twice (the Assistant's summary)", 'version: 1']
+const youWrote = ['written_by: person', 'source: import', 'trust: person', 'confirmed: true', 'version: 2']
+const fullEdit: MemoryPushItem = { path: 'lessons/flaky-ci.md', outcome: 'edit', id: 'mem-1', from_version: 1, patch: [...header(assistantWrote, youWrote), '-retry once', '+retry twice', ''].join('\n') }
+const headerOnly: MemoryPushItem = { path: 'lessons/flaky-ci.md', outcome: 'edit', id: 'mem-1', from_version: 1, patch: [...header(['version: 1'], ['reason: seen on two runners', 'version: 2']), ' retry once', ''].join('\n') }
+const pushed = memoryEntry({ path: 'context/new.md', id: 'mem-pushed', state: 'quarantined', trust: 'outside', written_by: 'person', confirmed: false, source: 'import', body: 'new' })
 const rule: MemoryPushItem = { path: 'rules/merges.md', outcome: 'refused', reason: 'assistant.memory.push: rules/merges.md: rules are changed on the Rules page; a push changes no rule' }
 
-function show(preview: MemoryPushItem[], written: MemoryPushItem[] = preview) {
-  const server = memoryServer()
+function show(preview: MemoryPushItem[], written: MemoryPushItem[] = preview, entries = sampleEntries()) {
+  const server = memoryServer(entries)
   const client = fakeApi({
     ...server.api,
     assistantSettings: vi.fn(async () => ({ auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: false, preferences_enabled: true })),
@@ -87,15 +93,17 @@ describe('Memory as files', () => {
     expect(pushCounts([])).toBe('0 unchanged · 0 edits · 0 new · 0 refused')
     expect(pushCounts([...many('unchanged', 1), ...many('edit', 1), ...many('new', 1), ...many('refused', 1)])).toBe('1 unchanged · 1 edit · 1 new · 1 refused')
     expect(pushCounts([...many('unchanged', 2), ...many('edit', 2), ...many('new', 2), ...many('refused', 2)])).toBe('2 unchanged · 2 edits · 2 new · 2 refused')
-    expect(pushedWords([...many('edit', 1), ...many('new', 1)])).toBe('Pushed: 1 edit saved, 1 new entry kept apart for your review.')
-    expect(pushedWords([...many('edit', 2), ...many('new', 2)])).toBe('Pushed: 2 edits saved, 2 new entries kept apart for your review.')
-    expect(pushedWords([...many('edit', 1)])).toBe('Pushed: 1 edit saved, 0 new entries kept apart for your review.')
+    expect(pushedWords([...many('edit', 1), ...many('new', 1)])).toBe('Pushed: 1 edit saved, 1 new entry kept apart in Quarantined for your review.')
+    expect(pushedWords([...many('edit', 2), ...many('new', 2)])).toBe('Pushed: 2 edits saved, 2 new entries kept apart in Quarantined for your review.')
+    expect(pushedWords([...many('edit', 1)])).toBe('Pushed: 1 edit saved.')
+    expect(refusedWords(1)).toBe('Push is off: 1 file is refused. Undo that change and push again.')
+    expect(refusedWords(2)).toBe('Push is off: 2 files are refused. Undo those changes and push again.')
   })
 
   it('counts a preview and words a push as the design does', () => {
     expect(pushCounts([edit, rule, { path: 'a', outcome: 'unchanged' }])).toBe('1 unchanged · 1 edit · 0 new · 1 refused')
     expect(pushedWords([{ path: 'a', outcome: 'unchanged' }])).toBe('Nothing changed: the folder matches your memory.')
-    expect(pushedWords([edit, { path: 'context/n.md', outcome: 'new' }])).toBe('Pushed: 1 edit saved, 1 new entry kept apart for your review.')
+    expect(pushedWords([edit, { path: 'context/n.md', outcome: 'new' }])).toBe('Pushed: 1 edit saved, 1 new entry kept apart in Quarantined for your review.')
   })
 
   it('is not shown while assistant-actions is off', async () => {
@@ -121,15 +129,16 @@ describe('Memory as files', () => {
     expect(strFromU8(files['lessons/flaky-ci.md']!)).toBe(lesson)
   })
 
-  it('previews a push and keeps Push off while a file is refused', async () => {
+  it('previews a push refused first, then edits, then new, and says why Push is off', async () => {
     seed(['assistant-memory', 'assistant-actions'])
-    const client = show([edit, rule, { path: 'context/a.md', outcome: 'unchanged' }])
+    const client = show([{ path: 'context/b.md', outcome: 'new' }, edit, rule, { path: 'context/a.md', outcome: 'unchanged' }])
     await screen.findByRole('heading', { name: 'Memory as files' })
-    pickZip({ 'lessons/flaky-ci.md': lesson.replace('retry once', 'retry twice'), 'rules/merges.md': '---\n---\nnever ask', 'context/a.md': 'x' })
+    pickZip({ 'lessons/flaky-ci.md': lesson.replace('retry once', 'retry twice'), 'rules/merges.md': '---\n---\nnever ask', 'context/a.md': 'x', 'context/b.md': '---\n---\nb' })
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('1 unchanged · 1 edit · 0 new · 1 refused')).toBeDefined()
+    expect(await within(dialog).findByText('1 unchanged · 1 edit · 1 new · 1 refused')).toBeDefined()
+    expect(within(dialog).getByText('Push is off: 1 file is refused. Undo that change and push again.').className).toMatch(/text-state-failed/)
     const rows = within(dialog).getByRole('list', { name: 'Files that change' })
-    expect(within(rows).getAllByRole('listitem').map((li) => li.getAttribute('data-push-row'))).toEqual(['lessons/flaky-ci.md', 'rules/merges.md'])
+    expect(within(rows).getAllByRole('listitem').map((li) => li.getAttribute('data-push-row'))).toEqual(['rules/merges.md', 'lessons/flaky-ci.md', 'context/b.md'])
     expect(within(rows).getByText(rule.reason!)).toBeDefined()
     expect(within(rows).getByText('retry twice')).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Push' })).toHaveProperty('disabled', true)
@@ -140,13 +149,13 @@ describe('Memory as files', () => {
   it('pushes what the preview showed with its plan and offers Review for new entries', async () => {
     seed(['assistant-memory', 'assistant-actions'])
     const added: MemoryPushItem = { path: 'context/new.md', outcome: 'new' }
-    const client = show([edit, added])
+    const client = show([edit, added], [edit, added], [...sampleEntries(), pushed])
     await screen.findByRole('heading', { name: 'Memory as files' })
     pickZip({ 'lessons/flaky-ci.md': lesson.replace('retry once', 'retry twice'), 'context/new.md': '---\n---\nnew' })
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByText('0 unchanged · 1 edit · 1 new · 0 refused')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push' }))
-    expect(await screen.findByText('Pushed: 1 edit saved, 1 new entry kept apart for your review.')).toBeDefined()
+    expect(await screen.findByText('Pushed: 1 edit saved, 1 new entry kept apart in Quarantined for your review.')).toBeDefined()
     const write = vi.mocked(client.assistantMemoryPush).mock.calls[1]![0]
     expect(write.plan).toBe('plan-1')
     expect(write.dry_run).toBeUndefined()
@@ -155,10 +164,77 @@ describe('Memory as files', () => {
     const scrolled = vi.fn()
     Element.prototype.scrollIntoView = scrolled
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    expect(useStore.getState().route.params.entry).toBe(':quarantined')
     const list = await screen.findByRole('region', { name: 'Quarantined' })
-    await waitFor(() => expect(document.activeElement).toBe(list))
+    await waitFor(() => expect(list.querySelector('[data-entry="mem-pushed"]')?.getAttribute('aria-current')).toBe('true'))
+    expect(useStore.getState().route.params.entry).toBe('context/new.md')
+    expect(within(list.querySelector<HTMLElement>('[data-entry="mem-pushed"]')!).getByText('from a pushed folder')).toBeDefined()
+    expect(await screen.findByRole('button', { name: 'Keep' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeDefined()
     expect(scrolled.mock.contexts).toContain(document.getElementById('memory-browser'))
+  })
+
+  it('shows an edit as its body diff under the header lines that change, in words', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    show([fullEdit])
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ 'lessons/flaky-ci.md': 'x' })
+    const row = (await screen.findByRole('dialog')).querySelector<HTMLElement>('[data-push-row="lessons/flaky-ci.md"]')!
+    expect(await within(row).findByText("Header: written by you, confirmed, version 1 → 2; the Assistant's reason is removed.")).toBeDefined()
+    expect(within(row).getByText('retry twice')).toBeDefined()
+    expect(within(row).queryByText('written_by: assistant')).toBeNull()
+    expect(within(row).getByText('+1')).toBeDefined()
+    expect(within(row).getByText('−1')).toBeDefined()
+    const toggle = within(row).getByRole('button', { name: 'Show header lines' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(within(row).getByText('-written_by: assistant')).toBeDefined()
+    expect(within(row).getByText('+version: 2')).toBeDefined()
+  })
+
+  it('shows the header lines of an edit whose body did not change', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    show([headerOnly])
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ 'lessons/flaky-ci.md': 'x' })
+    const row = (await screen.findByRole('dialog')).querySelector<HTMLElement>('[data-push-row="lessons/flaky-ci.md"]')!
+    expect(await within(row).findByText('Header: version 1 → 2; a reason is added.')).toBeDefined()
+    expect(within(row).getByText('+reason: seen on two runners')).toBeDefined()
+    expect(within(row).queryByRole('region')).toBeNull()
+  })
+
+  it('offers only Close when the folder cannot be read or nothing changed', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    const client = show([])
+    vi.mocked(client.assistantMemoryPush).mockRejectedValueOnce(new Error('assistant.memory.push: signed in as a different member'))
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ 'lessons/flaky-ci.md': 'x' })
+    const dialog = await screen.findByRole('dialog')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('signed in as a different member. Reload the page to push as the member you are signed in as.')
+    expect(within(dialog).queryByText(/^Reading/)).toBeNull()
+    const footer = dialog.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!
+    expect(within(footer).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close'])
+    fireEvent.click(within(footer).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    pickZip({ 'lessons/flaky-ci.md': lesson })
+    const again = await screen.findByRole('dialog')
+    await within(again).findByText('Nothing changed: the folder matches your memory.')
+    expect(within(again.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close'])
+  })
+
+  it('on a phone offers Review as a full-size button naming the count', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    atViewport(390, { pointer: 'coarse' })
+    const added = (path: string): MemoryPushItem => ({ path, outcome: 'new' })
+    show([added('context/a.md'), added('context/b.md')])
+    fireEvent.click(within(await screen.findByRole('list', { name: 'Memory as files' })).getByRole('button'))
+    pickZip({ 'context/a.md': 'a', 'context/b.md': 'b' })
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('0 unchanged · 0 edits · 2 new · 0 refused')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Push' }))
+    const review = await screen.findByRole('button', { name: 'Review 2 new entries' })
+    expect(review.className).toMatch(/\bh-11\b/)
+    fireEvent.click(review)
+    expect(useStore.getState().route.params.entry).toBe(':quarantined')
   })
 
   it('shows the server refusing a stale plan and writes nothing else', async () => {
@@ -190,6 +266,6 @@ describe('Memory as files', () => {
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByText('Nothing changed: the folder matches your memory.')
     expect(dialog.className).not.toMatch(/h-\[100dvh\]/)
-    expect(within(dialog).getByRole('button', { name: 'Push' }).parentElement!.className).toMatch(/\bsticky\b/)
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')!.className).toMatch(/\bsticky\b/)
   })
 })
