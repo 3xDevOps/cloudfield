@@ -58,9 +58,10 @@ type postedSample struct {
 
 func newFakeViewer(t *testing.T) (*fakeViewer, string) {
 	t.Helper()
-	v := &fakeViewer{contentType: demandMediaType, fakeFleet: &fakeFleet{t: t, root: testKey(1), identity: testKey(2), placement: testKey(3)}}
+	v := &fakeViewer{contentType: demandMediaType, fakeFleet: testFleet(t)}
 	mux := http.NewServeMux()
 	mux.HandleFunc(fleet.JoinPath, v.join)
+	mux.HandleFunc(fleet.ReportPath, v.report)
 	mux.HandleFunc(resources.DemandPath, v.subscribe)
 	mux.HandleFunc(resources.SamplePath, v.sample)
 	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
@@ -825,6 +826,77 @@ func TestADeniedSampleEndsTheSubscription(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if subs, samples, _, _ := v.count(); subs != 1 || samples != 2 || o.observed() != 2 {
 		t.Fatalf("%d subscriptions, %d samples and %d observations: a conflict keeps the subscription, and a denial ends it for %s", subs, samples, o.observed(), resourceDenied)
+	}
+}
+
+func TestServeDoesNotSubscribeWithoutAnObserver(t *testing.T) {
+	v, dir := newFakeViewer(t)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitReport(t, v.fakeFleet, "a ready report", func(r fleet.Report) bool { return r.State == fleet.StateReady })
+	if subs, _, _, _ := v.count(); subs != 0 {
+		t.Fatalf("got %d resource subscriptions without an observer", subs)
+	}
+}
+
+func TestServeKeepsReportingAndHoldsTheLockUntilTheObserverStops(t *testing.T) {
+	shortIntervals(t)
+	v, dir := newFakeViewer(t)
+	o := &fakeObserver{}
+	stopping, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	o.reads(func(ctx context.Context) (resources.Sample, error) {
+		<-ctx.Done()
+		close(stopping)
+		<-release
+		return resources.Sample{}, ctx.Err()
+	})
+	opts := Options{
+		Machine:  testMachine(t, dir, time.Millisecond),
+		VMs:      func(context.Context) (int, error) { return 1, nil },
+		Released: func() error { return nil },
+		Capacity: func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 },
+		Observer: o,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := Serve(ctx, dir, opts); err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		unblock()
+		<-done
+	})
+	v.subscription(0).demand(t, 'a', 1, nil)
+	waitFor(t, "an observation", func() bool { return o.observed() == 1 })
+	order := v.drainOrder(v.placement, "order-1", nil)
+	v.answerWith(func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Orders: []string{order}}
+	})
+	waitReport(t, v.fakeFleet, "drain during observation", func(r fleet.Report) bool {
+		return r.State == fleet.StateDraining && r.OrderID == "order-1"
+	})
+	cancel()
+	select {
+	case <-stopping:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not cancel the observation")
+	}
+	second, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if err := Serve(second, dir, opts); err == nil || !strings.Contains(err.Error(), "another process serves this machine") {
+		t.Fatalf("second Serve while the reader stops = %v", err)
+	}
+	unblock()
+	<-done
+	if got := o.seen(); !slices.Equal(got, []string{"reset", "observe", "reset"}) {
+		t.Errorf("observer events at shutdown = %v", got)
+	}
+	if subs, samples, _, _ := v.count(); subs != 1 || samples != 0 {
+		t.Errorf("got %d subscriptions and %d samples, want 1 and 0", subs, samples)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -64,6 +65,9 @@ type Options struct {
 	StaleLimits func(now time.Time) []string
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
+	// Observer enables a separate subscription for resource readings.
+	// A nil Observer leaves the subscription off.
+	Observer Observer
 }
 
 type worker struct {
@@ -113,6 +117,20 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	w.denyListOwed = opts.ApplyDenyList != nil && joined.DenyListEnvelope != ""
 	if err = w.applyDenyList(ctx, time.Now()); err != nil {
 		slog.Warn("fleet deny list: not applied at start", "error", err)
+	}
+	if opts.Observer != nil {
+		// Stop the reader before another process can take the fleet lock.
+		streamCtx, cancel := context.WithCancel(ctx)
+		var reader sync.WaitGroup
+		reader.Go(func() {
+			if err := ServeResources(streamCtx, dataDir, opts.Observer); err != nil {
+				slog.Warn("fleet resources: could not subscribe", "error", err)
+			}
+		})
+		defer func() {
+			cancel()
+			reader.Wait()
+		}()
 	}
 	state := Status{State: fleet.StateTesting}
 	for {

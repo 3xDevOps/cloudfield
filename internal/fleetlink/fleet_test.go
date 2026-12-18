@@ -62,10 +62,15 @@ type fakeFleet struct {
 	answer    func(fleet.Report) (int, any)
 }
 
+func testFleet(t *testing.T) *fakeFleet {
+	t.Helper()
+	return &fakeFleet{t: t, root: testKey(1), identity: testKey(2), placement: testKey(3),
+		settings: fleet.Settings{Profile: "own", Targets: []string{"controller.test:2222"}, MaxRTTMicros: 3000, BuildSHA256: testBuild}}
+}
+
 func newFakeFleet(t *testing.T) *fakeFleet {
 	t.Helper()
-	f := &fakeFleet{t: t, root: testKey(1), identity: testKey(2), placement: testKey(3),
-		settings: fleet.Settings{Profile: "own", Targets: []string{"controller.test:2222"}, MaxRTTMicros: 3000, BuildSHA256: testBuild}}
+	f := testFleet(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc(fleet.JoinPath, f.join)
 	mux.HandleFunc(fleet.ReportPath, f.report)
