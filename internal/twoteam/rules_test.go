@@ -58,12 +58,15 @@ var required = map[string][]string{
 	"G21": {"limits-are-per-vm", "scan-raises-an-event-for-its-vm-only", "clamped-scan-on-a-worker"},
 	"G22": {"records-wait-for-the-sink", "power-cut-on-a-worker"},
 	"G23": {"unit-confinement", "escape-attempts-on-a-worker"},
-	"G24": nil,
-	"G25": nil,
+	"G24": {
+		"one-agent-login-in-a-session", "helper-on-another-agent-has-its-own-home", "dotfile-write-stays-in-the-session",
+		"terminal-has-no-credential-path", "another-agents-login-read-in-a-vm-on-a-worker",
+	},
+	"G25": {"no-stop-mark-no-session"},
 	"G26": nil,
 	"G27": {"data-directory-inventory", "worker-image-inventory"},
 	"G31": {"no-key-at-rest", "rescue-boot-and-denied-reboot-on-a-worker"},
-	"G32": nil,
+	"G32": {"token-is-for-one-repository-and-an-hour", "each-team-asks-as-itself", "token-for-one-repository-fails-on-another-on-a-worker"},
 }
 
 const (
@@ -95,12 +98,12 @@ var rules = []rule{
 	{id: "G21", cases: g21},
 	{id: "G22", cases: g22},
 	{id: "G23", cases: g23},
-	{id: "G24", elsewhere: "the scoped home is not on this branch"},
-	{id: "G25", elsewhere: "the stop mark is not on this branch"},
+	{id: "G24", cases: g24},
+	{id: "G25", cases: g25},
 	{id: "G26", elsewhere: "operator-managed mode is not on this branch"},
 	{id: "G27", cases: g27},
 	{id: "G31", cases: g31},
-	{id: "G32", elsewhere: "the repository token client is not on this branch"},
+	{id: "G32", cases: g32},
 }
 
 // TestTwoTeams runs every rule's row. It fails when a rule has no row, a
