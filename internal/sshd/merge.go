@@ -43,6 +43,11 @@ const mergeCodeTTL = 10 * time.Minute
 // mergeCodeBytes is 80 bits, 16 base32 characters.
 const mergeCodeBytes = 10
 
+// cleanUpLimit bounds the clean-up after a merge or a member removal has
+// committed, which does not stop when the caller's connection closes, so
+// a stalled call cannot hold its locks or a server shutdown.
+const cleanUpLimit = 30 * time.Second
+
 func (s *Server) mergeStore() (store.MergeStore, *protocol.Error) {
 	ms, ok := s.cfg.Store.(store.MergeStore)
 	if !ok {
@@ -308,6 +313,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 				return fmt.Errorf("%s: copy the absorbed member's agent conversations into the surviving home: %w", method, err)
 			}
 		}
+		markOwnClose(ctx, func(id connIdentity) bool { return id.member == absorbed })
 		if merge, err = ms.AcceptMerge(ctx, accept); err != nil {
 			if uerr := uncarry(); uerr != nil {
 				err = errors.Join(err, fmt.Errorf("%s: take the copied agent conversations back out of the surviving home: %w", method, uerr))
@@ -331,6 +337,10 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	if err := apply(); err != nil {
 		return nil, mergeError(err)
 	}
+	// What follows the commit finishes even if the caller's connection
+	// closes.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+	defer cancel()
 	// Taking a lease does not hold authorizationMu, so a lease either
 	// member took after the check above is fenced now. A lease taken from
 	// here on is the survivor's, under its merged role.
@@ -342,7 +352,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 			slog.Warn("sshd: fence a lease taken during a merge", "merge", merge.ID, "run", run.ID, "error", err)
 		}
 	}
-	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept), slackErr); err != nil {
+	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), slackErr); err != nil {
 		return nil, rpcError(fmt.Errorf("member.merge.accept: the members are merged, but %w", err))
 	}
 	return s.mergeResult(ctx, merge)
@@ -372,12 +382,16 @@ func acceptable(pending []*store.PendingMerge, p protocol.MemberMergeAcceptParam
 }
 
 // afterMerge closes the absorbed member's connections, the caller's once
-// it has the result, and publishes the merge and the devices that moved.
+// it has the result, ends the Always allow choices the merge took away,
+// and publishes the merge and the devices that moved.
 func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *store.MemberMerge, devs []*domain.Device) error {
 	closeAbsorbed := func() { s.closeMemberConns(merge.AbsorbedID) }
 	if caller != merge.AbsorbedID || !deferUntilResponded(ctx, closeAbsorbed) {
 		closeAbsorbed()
 	}
+	s.accessChanged()
+	// What takes access away goes before the slow clean-up.
+	lostErr := s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept)
 	if err := s.removeAssistant(ctx, merge.AbsorbedID); err != nil {
 		slog.Warn("sshd: absorbed member's assistant cleanup failed", "merge", merge.ID, "error", err)
 	}
@@ -399,7 +413,6 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 		agentErr = s.cfg.Signing.StopAgent(merge.AbsorbedID)
 	}
 	s.notifyDirectory()
-	s.accessChanged()
 	ev := events.Event{WorkspaceID: events.ServerScope, ActorID: merge.SurvivorID,
 		Payload: events.MemberMergedPayload{MergeID: merge.ID, SurvivorID: merge.SurvivorID, AbsorbedID: merge.AbsorbedID}}
 	// The merge is committed, so a failed publish is logged, not returned,
@@ -422,7 +435,7 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 	if linearErr != nil {
 		errs = append(errs, fmt.Errorf("the absorbed member's Linear key was not deleted: %w", linearErr))
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, lostErr)...)
 }
 
 func (s *Server) memberMergeCancel(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
