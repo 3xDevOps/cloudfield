@@ -19,8 +19,8 @@ Each number identifies one decision. Braces mark values supplied by the server.
 | Copy 07 | How should we explain authority? | This answer grants no permission. | Promise |
 | Copy 08 | How should we describe request limits? | Up to 3 requests per turn, 30 in 24 hours and 10 to the same teammate. Up to 5 of those can go to the person. Wait 30 minutes before asking about the same topic again. | Limit, promise |
 | Copy 09 | What should the sender see while waiting? | Unavailable · Expires {time} · You can keep working. | Limit, promise |
-| Copy 10 | What should the owner see in a preview? | A teammate’s Assistant can receive this note in {workspace}. / This note isn’t available to teammates’ Assistants. | Data |
-| Copy 11 | How should a quote be attributed? | From {member}’s shared notes · {date} · {source}. Only {member} can give permission. | Data |
+| Copy 10 | What should the owner see in a preview? | Quote for {workspace} / This note isn’t available to teammates’ Assistants. | Data |
+| Copy 11 | How should a quote be attributed? | From {member}’s shared notes · {date} · {source}. This note grants no permission. | Data, promise |
 | Copy 12 | How should we describe the size and sharing rules? | A whole note must fit in a 4 KiB answer. Changing its text or workspace makes it yours alone until you share it again. | Limit, data, promise |
 | Copy 13 | How should we describe withdrawal? | Unsharing or forgetting removes saved answers that used this note. It can’t take back words already delivered. | Data, promise |
 | Copy 14 | How should we offer a future share? | A teammate’s Assistant asked about {topic}. Share this note with teammates’ Assistants in {workspace} for future requests? **Share it** · **Not this one** | Data |
@@ -42,7 +42,7 @@ Each number identifies one decision. Braces mark values supplied by the server.
 | Copy 30 | What should startup say about prerequisites? | `server: -assistant-team requires -assistant-memory` · `server: -assistant-team requires active Assistant context checks` · `server: -assistant-team-responder requires -assistant-team` · `server: -assistant-team-responder requires the Assistant sandbox` | Limit |
 | Copy 31 | What should the Memory page say when Team is on? | **Assistant memory** · Teammates’ Assistants can receive notes you share. Server operators can read the server database. | Data |
 | Copy 32 | What should the owner see while checking a preview? | Checking for up to 5 seconds… · Unavailable | Limit |
-| Copy 33 | Which source details belong below the quote in Copy 11? | {written_by} · {id}@{version} | Data |
+| Copy 33 | Which source details belong below the quote in Copy 11? | Written by {member, the Assistant or the server} · Cited as {id}@{version} | Data |
 | Copy 34 | How should the server describe a rule’s scope? | rules stay personal | Data, promise |
 | Copy 35 | What should the server request for a preview? | expected workspace_id, id and a positive expected_version | Error |
 | Copy 36 | How should an owner open the list for Copy 14? | **Review share suggestions** · No share suggestions. | Name, data |
