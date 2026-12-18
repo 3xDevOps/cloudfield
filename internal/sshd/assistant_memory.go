@@ -264,25 +264,11 @@ func memoryHistory(ctx context.Context, c memoryCall, p protocol.AssistantMemory
 var pageAddKinds = map[memstore.Kind]bool{memstore.KindLesson: true, memstore.KindProcedure: true,
 	memstore.KindContext: true, memstore.KindPromise: true, memstore.KindPrivate: true}
 
-func parseUntil(s string) (time.Time, *memstore.UntilEvent, error) {
-	if s == "" {
-		return time.Time{}, nil, nil
-	}
-	if t, err := time.Parse(time.DateOnly, s); err == nil {
-		return t, nil, nil
-	}
-	ev, err := memstore.ParseUntilEvent(s)
-	if err != nil {
-		return time.Time{}, nil, err
-	}
-	return time.Time{}, &ev, nil
-}
-
 func memoryEdit(ctx context.Context, c memoryCall, p protocol.AssistantMemoryEditParams) (any, error) {
 	if err := sameMember(c.member, p.ExpectedMemberID); err != nil {
 		return nil, err
 	}
-	untilAt, untilEvent, err := parseUntil(p.Until)
+	untilAt, untilEvent, err := memstore.ParseUntil(p.Until)
 	if err != nil {
 		return nil, err
 	}

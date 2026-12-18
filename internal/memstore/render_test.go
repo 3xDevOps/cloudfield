@@ -39,3 +39,11 @@ func TestMemoryParseRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryParseEmptyHeader(t *testing.T) {
+	t.Parallel()
+	h, body, err := Parse([]byte("---\n---\nroll back first\n"))
+	if err != nil || h != (Header{}) || body != "roll back first\n" {
+		t.Fatalf("Parse = %+v, %q, %v", h, body, err)
+	}
+}

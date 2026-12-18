@@ -1,0 +1,169 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
+)
+
+// MemoryExportEntries are the member's active entries, with private/ only
+// when private is set.
+func (d *DB) MemoryExportEntries(ctx context.Context, member domain.MemberID, private bool) ([]memstore.Entry, error) {
+	filter, err := audienceFilter(memstore.AudienceExport(private))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+memoryColumns+` FROM assistant_memory m
+		WHERE m.member_id = ? AND m.state = 'active' AND `+filter+` ORDER BY m.kind, m.slug`, member)
+	if err != nil {
+		return nil, fmt.Errorf("store: export memory: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []memstore.Entry
+	for rows.Next() {
+		e, serr := scanMemoryEntry(rows)
+		if serr != nil {
+			return nil, fmt.Errorf("store: export memory: %w", serr)
+		}
+		if e.State == memstore.StateActive {
+			out = append(out, e)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: export memory: %w", err)
+	}
+	return out, nil
+}
+
+// PushMemoryFolder plans the member's pushed files in one transaction and,
+// unless p.DryRun, writes them when p.Plan is that plan and no file is
+// refused: every edit as a new version by the person, every new file
+// quarantined. It writes all or nothing.
+func (d *DB) PushMemoryFolder(ctx context.Context, member domain.MemberID, files []memstore.File, p memstore.Push) (memstore.PushPlan, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return memstore.PushPlan{}, fmt.Errorf("store: push memory: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	st, err := pushStateTx(ctx, tx, member, files)
+	if err != nil {
+		return memstore.PushPlan{}, err
+	}
+	steps, hash := memstore.PlanPush(files, st)
+	out := memstore.PushPlan{Hash: hash, Items: make([]memstore.PushItem, 0, len(steps))}
+	refused := false
+	for _, s := range steps {
+		out.Items = append(out.Items, s.PushItem)
+		refused = refused || s.Outcome == memstore.PushRefused
+	}
+	if p.DryRun {
+		return out, nil
+	}
+	if p.Plan != hash {
+		return memstore.PushPlan{}, memstore.ErrStalePlan
+	}
+	if refused {
+		return out, nil
+	}
+	for _, s := range steps {
+		switch s.Outcome {
+		case memstore.PushEdit:
+			_, err = writeMemoryVersionTx(ctx, tx, s.Base, s.Next, memstore.ChangeEdit, memstore.ByPerson, p.Device)
+		case memstore.PushNew:
+			w := s.New
+			w.Device = p.Device
+			_, err = putMemoryEntryTx(ctx, tx, member, "", w)
+		}
+		if err != nil {
+			return memstore.PushPlan{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return memstore.PushPlan{}, fmt.Errorf("store: push memory: %w", err)
+	}
+	out.Written = true
+	return out, nil
+}
+
+// pushStateTx reads what a plan needs, keyed by the member first: the
+// entries, versions and purges the files' ids name, the quarantined
+// paths and the counts against the limits.
+func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files []memstore.File) (memstore.PushState, error) {
+	st := memstore.PushState{Entries: map[string]memstore.Entry{}, Versions: map[string][]memstore.Version{},
+		Purged: map[string]time.Time{}, Apart: map[string]bool{}}
+	ids := memstore.PushIDs(files)
+	if len(ids) > 0 {
+		args := []any{member}
+		for _, id := range ids {
+			args = append(args, id)
+		}
+		in := placeholders(len(ids))
+		rows, err := tx.QueryContext(ctx, `SELECT `+memoryColumns+` FROM assistant_memory m WHERE m.member_id = ? AND m.id IN (`+in+`)`, args...)
+		if err != nil {
+			return st, fmt.Errorf("store: push memory: %w", err)
+		}
+		for rows.Next() {
+			e, serr := scanMemoryEntry(rows)
+			if serr != nil {
+				rows.Close() //nolint:errcheck,gosec // the scan error is returned
+				return st, fmt.Errorf("store: push memory: %w", serr)
+			}
+			st.Entries[e.ID] = e
+		}
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return st, fmt.Errorf("store: push memory: %w", err)
+		}
+		versions, err := memoryVersions(ctx, tx, member, ids...)
+		if err != nil {
+			return st, err
+		}
+		for _, v := range versions {
+			st.Versions[v.EntryID] = append(st.Versions[v.EntryID], v)
+		}
+		purges, err := tx.QueryContext(ctx, `SELECT entry_id, purged_at FROM assistant_memory_purges
+			WHERE member_id = ? AND entry_id IN (`+in+`)`, args...)
+		if err != nil {
+			return st, fmt.Errorf("store: push memory: %w", err)
+		}
+		for purges.Next() {
+			var (
+				id string
+				at int64
+			)
+			if err = purges.Scan(&id, &at); err != nil {
+				purges.Close() //nolint:errcheck,gosec // the scan error is returned
+				return st, fmt.Errorf("store: push memory: %w", err)
+			}
+			st.Purged[id] = msTime(at)
+		}
+		if err = errors.Join(purges.Err(), purges.Close()); err != nil {
+			return st, fmt.Errorf("store: push memory: %w", err)
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT kind, slug FROM assistant_memory WHERE member_id = ? AND state = 'quarantined'`, member)
+	if err != nil {
+		return st, fmt.Errorf("store: push memory: %w", err)
+	}
+	for rows.Next() {
+		var kind, slug string
+		if err = rows.Scan(&kind, &slug); err != nil {
+			rows.Close() //nolint:errcheck,gosec // the scan error is returned
+			return st, fmt.Errorf("store: push memory: %w", err)
+		}
+		st.Apart[memstore.Path(memstore.Kind(kind), slug)] = true
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return st, fmt.Errorf("store: push memory: %w", err)
+	}
+	if err = tx.QueryRowContext(ctx, `SELECT count(*), COALESCE(sum(state = 'quarantined'), 0),
+		COALESCE(sum(CASE WHEN state = 'active' THEN length(CAST(body AS BLOB)) END), 0)
+		FROM assistant_memory WHERE member_id = ?`, member).Scan(&st.Counts.All, &st.Counts.Quarantined, &st.Counts.ActiveBytes); err != nil {
+		return st, fmt.Errorf("store: push memory: %w", err)
+	}
+	return st, nil
+}
