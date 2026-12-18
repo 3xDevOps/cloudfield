@@ -90,3 +90,51 @@ func TestLastCoordReportAt(t *testing.T) {
 		t.Fatalf("LastCoordReportAt after a released receipt = %v, %v; want %v", last, err, waiting.CreatedAt)
 	}
 }
+
+// A report is handed on when its parent's inbox returns the message that
+// carries it, and a later report starts unread.
+func TestReportHandedAt(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	parent := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	child := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	handed := func() time.Time {
+		t.Helper()
+		at, err := db.ReportHandedAt(ctx, child.ID, parent.ID)
+		if err != nil {
+			t.Fatalf("ReportHandedAt: %v", err)
+		}
+		return at
+	}
+	report := func(key string, at time.Time) {
+		t.Helper()
+		r := &CoordReport{WorkspaceID: w.ID, RunID: child.ID, Outcome: CoordOutcomeSuccess, Summary: "done", IdempotencyKey: key, CreatedAt: at}
+		if err := db.AppendCoordReport(ctx, r); err != nil {
+			t.Fatalf("AppendCoordReport: %v", err)
+		}
+		mail := &RunMessage{WorkspaceID: w.ID, FromRun: child.ID, ToRun: parent.ID, Body: "done", CorrelationID: r.ID, IdempotencyKey: "mail-" + key}
+		if err := db.AppendRunMessage(ctx, mail, 16); err != nil {
+			t.Fatalf("AppendRunMessage: %v", err)
+		}
+	}
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	if at := handed(); !at.IsZero() {
+		t.Fatalf("before any report it was handed on at %v, want never", at)
+	}
+	report("first", base)
+	if at := handed(); !at.IsZero() {
+		t.Fatalf("an unread report was handed on at %v, want never", at)
+	}
+	if _, _, _, err := db.DeliverRunMessages(ctx, parent.ID, "", 10); err != nil {
+		t.Fatalf("DeliverRunMessages: %v", err)
+	}
+	if at := handed(); at.Before(base) {
+		t.Fatalf("a read report was handed on at %v, want a time since %v", at, base)
+	}
+	report("second", base.Add(time.Minute))
+	if at := handed(); !at.IsZero() {
+		t.Fatalf("a later, unread report was handed on at %v, want never", at)
+	}
+}
