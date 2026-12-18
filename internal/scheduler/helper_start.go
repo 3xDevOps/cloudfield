@@ -294,7 +294,9 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 				return helperEnded{}, up, fmt.Errorf("commit the subsession's work in its tree: %w", err)
 			}
 		}
-		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save)
+		// What no commit can save does not hold the end: it is left behind.
+		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save || !kept)
+		ended.Uncommitted = save && !kept && len(ended.Dropped) > 0
 		if errors.Is(err, errQuiesce) && status.Code(err) == codes.NotFound {
 			// NOT_FOUND is the guest's answer for a helper it holds no
 			// record of, as when its start wrote none or its removal ended

@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -590,5 +591,66 @@ func TestAServerRestartEndsAHelperWhoseLaunchDidNotFinish(t *testing.T) {
 				t.Fatalf("slot after the restart = %s, want removed", got.State)
 			}
 		})
+	}
+}
+
+// The end of a subsession whose helper has no environment in the VM's
+// record, as one placed by a server from before the record held it,
+// leaves behind the files it had not committed and says so on the
+// subsession: no commit is started in its helper, and no end waits on
+// them.
+func TestAnEndLeavesBehindWhatAHelperWithNoEnvironmentDidNotCommit(t *testing.T) {
+	t.Parallel()
+	e, rt, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := e.sched.readSidecar(child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vms.mu.Lock()
+	delete(vms.mains, runtime.ID(sc.ContainerID))
+	vms.mu.Unlock()
+	rt.mu.Lock()
+	execs := len(rt.execRunCalls)
+	rt.mu.Unlock()
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Dropped: true}
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "park "+tree {
+			return errors.New("guest: the tree has uncommitted files")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	sub := e.subscribe(t)
+
+	e.startNextACP(t)
+	waitFor(t, "the subsession to end as interrupted", func() bool {
+		got, getErr := e.db.GetRun(t.Context(), child.ID)
+		return getErr == nil && got.Status == domain.RunInterrupted && e.slot(t, child.ID).State == store.HelperRemoved
+	})
+	if got, want := vms.guest.made(), []string{"quiesce", "park " + tree, "park-discard " + tree, "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
+		t.Fatalf("guest calls = %v, want the end to leave behind what the checkout cannot take", got)
+	}
+	rt.mu.Lock()
+	ran := slices.ContainsFunc(rt.execRunCalls[execs:], func(c fakeExecCall) bool { return slices.Contains(c.argv, helperCommitScript) })
+	rt.mu.Unlock()
+	if ran {
+		t.Fatal("a commit was started in a helper whose environment the VM's record does not hold")
+	}
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "had not committed when the server restarted were not kept") {
+		t.Fatalf("note on the subsession = %q, want it to say its uncommitted files were not kept", note)
+	}
+	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want it open", got, getErr)
 	}
 }

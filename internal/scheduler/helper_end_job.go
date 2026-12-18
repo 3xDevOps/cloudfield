@@ -101,6 +101,8 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 		lines = append(lines, fmt.Sprintf("Session %s, which this subsession ran beside, had no sandbox any more when it ended: what it had not committed and parked went with that sandbox.", host))
 	case ended.NoRecord:
 		lines = append(lines, fmt.Sprintf("The VM of session %s held no record of this subsession's helper, so nothing of it was committed or parked. Files its tree held stay on that session's checkout disk.", host))
+	case ended.Uncommitted:
+		lines = append(lines, "The files this subsession had not committed when the server restarted were not kept: no commit can be started in a subsession an earlier server left.")
 	case len(ended.Dropped) > 0:
 		lines = append(lines, fmt.Sprintf("The checkout of session %s could not take this subsession's work, which was left behind.", host))
 	case ended.KeptRef != "":

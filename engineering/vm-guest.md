@@ -2377,8 +2377,8 @@ before these were stored has no `helper_env` and no `helper_links`: the
 starting server writes `helper_host` into the run's record from the row,
 moves the row to `ending` and ends the run as interrupted. That end
 starts nothing in the helper, so it commits nothing and parks what the
-helper had committed; files it had not committed keep the end waiting:
-nothing commits them, and every end of the host saves.
+helper had committed; files it had not committed are not kept, so that
+they do not hold the end, and a note on the subsession says so.
 
 A launch the last server did not finish left a row and no record of a
 sandbox. The starting server ends that helper at once
