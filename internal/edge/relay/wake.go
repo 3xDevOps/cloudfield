@@ -126,14 +126,18 @@ func (r *Relay) wokenLocked(serverID string) {
 }
 
 // SocketWaker returns a Waker that posts a WakeRequest to PathWake over
-// the unix socket at path. Any 2xx answer accepts the start.
+// the unix socket at path, once. Any 2xx answer accepts the start; a
+// redirect is not followed and refuses it like every other answer.
 func SocketWaker(path string) Waker {
-	return socketWaker{&http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", path)
+	return socketWaker{&http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", path)
+			},
 		},
-	}}}
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 type socketWaker struct{ client *http.Client }

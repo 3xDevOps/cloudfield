@@ -2655,7 +2655,8 @@ Content-Type: application/json
 
 Any `2xx` answer means the start was accepted. The edge then holds the
 connection until the server enrolls, for at most 10 seconds from when the
-request was sent, and opens it once. Any other answer, a socket that
+request was sent, and opens it once. The request is sent once: a redirect
+is not followed. Any other answer, a socket that
 cannot be dialed, or no answer within 10 seconds ends the hold with the same
 `503`, and the edge logs `relay: server not started for a connection` with
 the error.

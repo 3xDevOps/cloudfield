@@ -386,6 +386,10 @@ func TestSocketWaker(t *testing.T) {
 	}
 	got := make(chan WakeRequest, 2)
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
+		got <- WakeRequest{ServerID: "posted again"}
+		w.WriteHeader(http.StatusAccepted)
+	})
 	mux.HandleFunc("POST "+PathWake, func(w http.ResponseWriter, req *http.Request) {
 		var body WakeRequest
 		if derr := json.NewDecoder(req.Body).Decode(&body); derr != nil {
@@ -393,6 +397,10 @@ func TestSocketWaker(t *testing.T) {
 			return
 		}
 		got <- body
+		if strings.HasPrefix(body.ServerID, "moved") {
+			http.Redirect(w, req, "/v1/elsewhere", http.StatusTemporaryRedirect)
+			return
+		}
 		if strings.HasPrefix(body.ServerID, "full") {
 			http.Error(w, "no room", http.StatusServiceUnavailable)
 			return
@@ -413,6 +421,19 @@ func TestSocketWaker(t *testing.T) {
 	err = waker.Wake(t.Context(), "full-1")
 	if err == nil || err.Error() != "wake socket: 503 Service Unavailable: no room" {
 		t.Fatalf("a refused start: %v", err)
+	}
+	<-got
+	err = waker.Wake(t.Context(), "moved-1")
+	if err == nil || !strings.HasPrefix(err.Error(), "wake socket: 307 Temporary Redirect") {
+		t.Fatalf("a redirected start: %v", err)
+	}
+	if body := <-got; body.ServerID != "moved-1" {
+		t.Fatalf("posted %+v", body)
+	}
+	select {
+	case body := <-got:
+		t.Fatalf("a redirect was followed: %+v", body)
+	case <-time.After(100 * time.Millisecond):
 	}
 	if err = SocketWaker(filepath.Join(t.TempDir(), "none.sock")).Wake(t.Context(), "srv-1"); err == nil {
 		t.Fatal("a missing socket: no error")
