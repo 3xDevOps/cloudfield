@@ -59,6 +59,9 @@ type helperRelay struct {
 	ln     net.Listener
 	conns  sync.WaitGroup
 	stop   context.CancelFunc
+	// served closes when the accept loop has returned, after which conns
+	// gains no connection.
+	served chan struct{}
 }
 
 // LinkHelperSockets makes each vsock port of run's VM reach the host
@@ -121,7 +124,7 @@ func (e *engine) relayHelper(rec *record, port uint32, target string) error {
 		return fmt.Errorf("vm runtime: give the socket of port %d to VM %s: %w", port, rec.Key, err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	relay := &helperRelay{target: target, ln: ln, stop: stop}
+	relay := &helperRelay{target: target, ln: ln, stop: stop, served: make(chan struct{})}
 	if e.helperRelays[rec.Key] == nil {
 		e.helperRelays[rec.Key] = map[uint32]*helperRelay{}
 	}
@@ -131,6 +134,7 @@ func (e *engine) relayHelper(rec *record, port uint32, target string) error {
 }
 
 func (h *helperRelay) serve(ctx context.Context) {
+	defer close(h.served)
 	for {
 		conn, err := h.ln.Accept()
 		if err != nil {
@@ -153,11 +157,17 @@ func (h *helperRelay) serve(ctx context.Context) {
 	}
 }
 
-// close stops the relay and the connections it carries, and removes its
-// socket.
-func (h *helperRelay) close() {
+// shut stops the relay taking connections and removes its socket. Its
+// caller holds the engine's lock, so that a relay made for the same port
+// afterwards binds a path this one no longer removes.
+func (h *helperRelay) shut() {
 	h.stop()
 	_ = h.ln.Close()
+}
+
+// drain waits for the connections a shut relay carried to end.
+func (h *helperRelay) drain() {
+	<-h.served
 	h.conns.Wait()
 }
 
@@ -165,9 +175,12 @@ func (e *engine) stopHelperRelay(key string, port uint32) {
 	e.mu.Lock()
 	relay := e.helperRelays[key][port]
 	delete(e.helperRelays[key], port)
+	if relay != nil {
+		relay.shut()
+	}
 	e.mu.Unlock()
 	if relay != nil {
-		relay.close()
+		relay.drain()
 	}
 }
 
@@ -177,8 +190,11 @@ func (e *engine) stopHelperRelays(key string) {
 	e.mu.Lock()
 	relays := e.helperRelays[key]
 	delete(e.helperRelays, key)
+	for _, relay := range relays {
+		relay.shut()
+	}
 	e.mu.Unlock()
 	for _, relay := range relays {
-		relay.close()
+		relay.drain()
 	}
 }

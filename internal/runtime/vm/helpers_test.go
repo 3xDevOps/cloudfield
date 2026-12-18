@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -97,4 +98,58 @@ func TestHelperRelayReachesAHostSocketFromTheVMsDirectory(t *testing.T) {
 	if len(left) != 0 {
 		t.Fatalf("the VM's relays left %v", left)
 	}
+}
+
+func TestAHelperRelayMadeDuringAStopKeepsItsSocket(t *testing.T) {
+	e := &engine{root: t.TempDir(), helperRelays: map[string]map[uint32]*helperRelay{}}
+	rec := &record{Key: "run-relay", UnitID: os.Getuid()}
+	if err := os.Mkdir(e.dir(rec.Key), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "host.sock")
+	host, err := net.Listen("unix", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	go func() {
+		for {
+			conn, acceptErr := host.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	port := uint32(guest.HelperPortBase)
+	path := fmt.Sprintf("%s_%d", e.path(rec.Key, vsockSocket), port)
+	if err = e.relayHelper(rec, port, target); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		var wg sync.WaitGroup
+		wg.Go(func() { e.stopHelperRelay(rec.Key, port) })
+		wg.Go(func() {
+			if conn, dialErr := net.Dial("unix", path); dialErr == nil {
+				_ = conn.Close()
+			}
+		})
+		wg.Go(func() {
+			// Until the stop has taken the old relay this keeps it; the
+			// link after the loop then makes the new one.
+			if linkErr := e.relayHelper(rec, port, target); linkErr != nil {
+				t.Error(linkErr)
+			}
+		})
+		wg.Wait()
+		if err = e.relayHelper(rec, port, target); err != nil {
+			t.Fatal(err)
+		}
+		conn, dialErr := net.Dial("unix", path)
+		if dialErr != nil {
+			t.Fatalf("a relay that stands lost its socket: %v", dialErr)
+		}
+		_ = conn.Close()
+	}
+	e.stopHelperRelays(rec.Key)
 }
