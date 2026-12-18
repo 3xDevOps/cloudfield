@@ -70,9 +70,9 @@ type Settlement struct {
 	Staged  Staged  `json:"staged"`
 }
 
-// ErrDiverged is a service that has applied neither the snapshot the
-// worker sent nor the one before it.
-var ErrDiverged = errors.New("inventory: the service has applied something else")
+// ErrDiverged is a service that holds neither what the worker sent nor
+// what that followed.
+var ErrDiverged = errors.New("inventory: the service holds something else")
 
 // Outcome is the worker's reading of what the service has applied, from
 // a Settlement or from the answer to a cursor read, after it sent the
