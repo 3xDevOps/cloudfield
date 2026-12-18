@@ -158,7 +158,7 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	if pr := r.StartPR; pr != nil {
 		repo := strings.ToLower(pr.Repository)
 		url := fmt.Sprintf("https://github.com/%s/pull/%d", repo, pr.Number)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO run_pull_requests
+		if _, err = tx.ExecContext(ctx, `INSERT INTO run_pull_requests
 			(run_id, workspace_id, repo, number, url, state, title, head_branch, base_branch, created_at, checked_at)
 			VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`, id, r.WorkspaceID, repo, pr.Number, url, pr.Title, pr.HeadBranch, pr.BaseBranch, createdAt, baseCheckedAt); err != nil {
 			return fmt.Errorf("store: link starting pull request: %w", err)
