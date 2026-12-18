@@ -57,6 +57,14 @@ func (p Parts) check() error {
 type Sessions struct {
 	worker *workercheck.Worker
 	limits *applied
+	// keys is set by StartLinked: the keys the fleet link's Serve trusts.
+	keys *fleetlink.LiveKeys
+
+	mu sync.Mutex
+	// denyOwed is set while the checks have not taken the deny list the
+	// fleet link holds: the link writes a list before it hands it on, so
+	// what the checks hold may be older.
+	denyOwed bool
 }
 
 // applied is the Enforcer the checks act through, and which teams it now
@@ -122,15 +130,55 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if err = w.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("fleet sessions: put back in force what this machine holds: %w", err)
 	}
-	return &Sessions{worker: w, limits: limits}, nil
+	return &Sessions{worker: w, limits: limits, denyOwed: joined.DenyListEnvelope != ""}, nil
+}
+
+// StartLinked is Start with the keys the fleet link's Serve trusts, for
+// the one Serve at a time that runs with the Options of what it returns.
+// While none runs, or the one that does could not keep its keys, no call
+// names a team and no VM starts.
+func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer) (*Sessions, error) {
+	keys := &fleetlink.LiveKeys{}
+	s, err := Start(ctx, dataDir, joined, Parts{Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer})
+	if err != nil {
+		return nil, err
+	}
+	s.keys = keys
+	return s, nil
 }
 
 // Options is opts with every document of the fleet link handed to the
-// worker's checks.
+// worker's checks, and with the keys of StartLinked held by the Serve
+// that runs with it.
 func (s *Sessions) Options(opts fleetlink.Options) fleetlink.Options {
 	opts.ApplyPolicy, opts.ApplyAssignment, opts.RemoveTeam = s.worker.ApplyPolicy, s.worker.ApplyAssignment, s.worker.RemoveTeam
-	opts.ApplyDenyList, opts.StaleLimits = s.worker.ApplyDenyList, s.worker.StaleLimits
+	opts.ApplyDenyList, opts.StaleLimits = s.applyDenyList, s.worker.StaleLimits
+	if s.keys != nil {
+		opts.Keys = s.keys
+	}
 	return opts
+}
+
+func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
+	err := s.worker.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.denyOwed = err != nil
+	return err
+}
+
+// linked is nil while the fleet link serves this machine with an identity
+// key in force, and the checks hold the deny list the link holds.
+func (s *Sessions) linked() error {
+	if s.keys != nil && len(s.keys.Identity(time.Now())) == 0 {
+		return errors.New("fleet sessions: this machine's fleet link is not serving it, or holds no identity key in force")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.denyOwed {
+		return errors.New("fleet sessions: the deny list this machine's fleet link holds is not in force")
+	}
+	return nil
 }
 
 // Worker is the checks a controller's connection opens its link with.
@@ -145,12 +193,15 @@ func WithLink(ctx context.Context, l *workercheck.Link) context.Context {
 }
 
 // Team is the team a call acts for: that of the link it came on, while
-// the worker's checks hold that link open. Nothing a call carries names
+// the worker's checks hold that link open and the fleet link serves. Nothing a call carries names
 // the team.
 func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 	l, _ := ctx.Value(linkKey{}).(*workercheck.Link)
 	if l == nil {
 		return "", errors.New("fleet sessions: the call came on no link of a team's controller")
+	}
+	if err := s.linked(); err != nil {
+		return "", err
 	}
 	if !s.worker.Current(l) {
 		return "", workercheck.ErrLinkClosed
@@ -163,6 +214,9 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 // cell's settings whole the last time the checks set those. Whatever
 // makes a team's VM asks first, for an assigned team as for any other.
 func (s *Sessions) MayStart(team teamkey.Key) error {
+	if err := s.linked(); err != nil {
+		return err
+	}
 	s.limits.mu.Lock()
 	defer s.limits.mu.Unlock()
 	if s.limits.unsettled {

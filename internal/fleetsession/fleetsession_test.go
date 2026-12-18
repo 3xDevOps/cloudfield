@@ -136,6 +136,11 @@ func (b *bench) assign(s *Sessions, team string, epoch, seq int64) error {
 }
 
 func (b *bench) order(s *Sessions, team, action string, epoch, seq int64) error {
+	order := b.serveOrder(team, action, epoch, seq)
+	return s.Options(fleetlink.Options{}).ApplyAssignment(b.t.Context(), testOperator, testCell, string(signed.ServeOrder), order, keys(b.identity)(b.now), b.now)
+}
+
+func (b *bench) serveOrder(team, action string, epoch, seq int64) string {
 	o := workercheck.ServeOrder{
 		Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, TeamID: team, Epoch: epoch,
 		Action: action, Seq: seq, IssuedAt: signed.At(b.now),
@@ -143,8 +148,7 @@ func (b *bench) order(s *Sessions, team, action string, epoch, seq int64) error 
 	if action == workercheck.ActionAssign {
 		o.Address = "controller.test:2222"
 	}
-	order := checktest.Sign(b.identity, signed.ServeOrder, o)
-	return s.Options(fleetlink.Options{}).ApplyAssignment(b.t.Context(), testOperator, testCell, string(signed.ServeOrder), order, keys(b.identity)(b.now), b.now)
+	return checktest.Sign(b.identity, signed.ServeOrder, o)
 }
 
 // remove hands the fleet link's hook the machine order that removes team,
@@ -159,7 +163,7 @@ func (b *bench) remove(s *Sessions, team string, epoch, withdrawal int64) error 
 
 // settings hands the fleet link's hook a settings document for the cell.
 func (b *bench) settings(s *Sessions, seq uint64) error {
-	limitsKey, floor := testKey(3), int64(500)
+	floor := int64(500)
 	doc := checktest.Sign(limitsKey, signed.Settings, workercheck.SettingsDocument{
 		Version: 1, MinReader: 1, Operator: testOperator, CellID: testCell, Seq: seq,
 		IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)), Settings: workercheck.Settings{CPUFloorMillicores: &floor},
@@ -169,24 +173,35 @@ func (b *bench) settings(s *Sessions, seq uint64) error {
 
 // limit hands the fleet link's hook a limits document for team.
 func (b *bench) limit(s *Sessions, team string, seq uint64) error {
-	limitsKey := testKey(3)
-	doc := checktest.Sign(limitsKey, signed.Limits, limitsv1.Document{
+	return s.Options(fleetlink.Options{}).ApplyPolicy(b.t.Context(), testOperator, testCell, string(signed.Limits), b.limits(team, seq), keys(limitsKey)(b.now), b.now)
+}
+
+var limitsKey = testKey(3)
+
+func (b *bench) limits(team string, seq uint64) string {
+	return checktest.Sign(limitsKey, signed.Limits, limitsv1.Document{
 		Version: 1, MinReader: 1, Operator: testOperator, TeamID: team, Seq: seq,
 		IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)), Limits: operator.Limits{VCPUs: 8, MemoryBytes: 16 << 30},
 	})
-	return s.Options(fleetlink.Options{}).ApplyPolicy(b.t.Context(), testOperator, testCell, string(signed.Limits), doc, keys(limitsKey)(b.now), b.now)
 }
 
 // open opens a link for the controller of team that holds host, at epoch.
 func (b *bench) open(s *Sessions, team string, host ed25519.PrivateKey) (*workercheck.Link, error) {
+	return b.openUnder(b.identity, s, team, host)
+}
+
+// openUnder is open with a team certificate that identity signed.
+func (b *bench) openUnder(identity ed25519.PrivateKey, s *Sessions, team string, host ed25519.PrivateKey) (*workercheck.Link, error) {
 	public := host.Public().(ed25519.PublicKey)
-	certificate := checktest.Sign(b.identity, signed.TeamCertificate, workercheck.TeamCertificate{
+	certificate := checktest.Sign(identity, signed.TeamCertificate, workercheck.TeamCertificate{
 		Version: 1, Operator: testOperator, CellID: testCell, TeamID: team, Epoch: 3,
-		PublicKey: base64.RawURLEncoding.EncodeToString(public), IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)),
+		PublicKey: encodeKey(public), IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)),
 	})
 	l, _, err := s.Worker().OpenLink(certificate, public, b.now)
 	return l, err
 }
+
+func encodeKey(key ed25519.PublicKey) string { return base64.RawURLEncoding.EncodeToString(key) }
 
 func TestAMachineThatLacksAPartHasNoSessionPath(t *testing.T) {
 	b := newBench(t)
