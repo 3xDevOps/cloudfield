@@ -697,3 +697,76 @@ func TestTheStoreIndexRecordsTheIndexItWasSeededFrom(t *testing.T) {
 		t.Fatalf("snapshot holds %q, want file.txt as the checkout's index now has it", got)
 	}
 }
+
+func TestRemovingAllCopiesLeavesOtherLockFiles(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-sweep", "run-sweep")
+	if _, _, err := e.diffStats(t.Context(), "run-sweep", checkout, base); err != nil {
+		t.Fatal(err)
+	}
+	if copies := indexCopies(t, store); len(copies) != 1 {
+		t.Fatalf("index copies = %v, want one", copies)
+	}
+	work := t.TempDir()
+	t.Chdir(work)
+	lock := filepath.Join(work, "other.lock")
+	writeGitFile(t, lock, "")
+	old := time.Now().Add(-2 * snapshotTimeout)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.removeIndexCopies(t.Context(), "run-sweep", store); err != nil {
+		t.Fatal(err)
+	}
+	if copies := indexCopies(t, store); len(copies) != 0 {
+		t.Fatalf("index copies after removing them = %v, want none", copies)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("a lock file in the working directory after removing the copies: %v", err)
+	}
+}
+
+func TestABracketedDataDirectoryLeavesASiblingAlone(t *testing.T) {
+	for _, keepOne := range []bool{true, false} {
+		t.Run(fmt.Sprint("keep one ", keepOne), func(t *testing.T) {
+			root := t.TempDir()
+			old := time.Now().Add(-2 * snapshotTimeout)
+			layout := func(data string) (store, kept, other string) {
+				store = filepath.Join(root, data, "snapshots", "run")
+				kept = filepath.Join(store, checkoutIndexPrefix+"checked-a")
+				other = filepath.Join(store, checkoutIndexPrefix+"checked-b")
+				for _, dir := range []string{kept, other} {
+					writeGitFile(t, filepath.Join(dir, "index"), "")
+				}
+				lock := filepath.Join(kept, "index.lock")
+				writeGitFile(t, lock, "")
+				if err := os.Chtimes(lock, old, old); err != nil {
+					t.Fatal(err)
+				}
+				return store, kept, other
+			}
+			store, kept, other := layout("data[1]")
+			_, siblingKept, siblingOther := layout("data1")
+			keep := ""
+			if keepOne {
+				keep = kept
+			}
+			if err := removeOlderIndexCopies(store, keep); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(other); !os.IsNotExist(err) {
+				t.Fatalf("an older copy of the bracketed store after removing it: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(kept, "index")); keepOne != (err == nil) {
+				t.Fatalf("the copy to keep after removing the others: %v, want it there only when kept", err)
+			}
+			if _, err := os.Stat(filepath.Join(kept, "index.lock")); !os.IsNotExist(err) {
+				t.Fatalf("the stale lock of the bracketed store after removing the copies: %v", err)
+			}
+			for _, path := range []string{siblingOther, filepath.Join(siblingKept, "index.lock")} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("the sibling store's %s: %v", path, err)
+				}
+			}
+		})
+	}
+}
