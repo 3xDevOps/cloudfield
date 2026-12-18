@@ -345,17 +345,6 @@ func (g *Git) Stage(ctx context.Context, key string, evidence bool) (tree, head 
 	return truncate(reply.GetTree()), truncate(reply.GetHead()), nil
 }
 
-// StageCommit is Stage for the server's final commit, and also returns the
-// tree of the checkout's index as it stood before: empty from a guest older
-// than the field, and when git cannot write one.
-func (g *Git) StageCommit(ctx context.Context, key string) (tree, head, staged string, err error) {
-	reply, err := g.api.Stage(ctx, &guestpb.StageRequest{Key: key, Purpose: guestpb.StageRequest_PURPOSE_COMMIT})
-	if err != nil {
-		return "", "", "", gitErr("stage", key, err)
-	}
-	return truncate(reply.GetTree()), truncate(reply.GetHead()), truncate(reply.GetStaged()), nil
-}
-
 // StageEvidence writes a tree of the whole checkout within the evidence
 // bound, which counts only the blobs held says the workspace repository
 // lacks, and returns it with the commit HEAD names.
@@ -406,14 +395,7 @@ type RefUpdate struct {
 // updates with reflogMessage. A non-empty index makes the index Stage wrote
 // for a commit the checkout's, when its tree is index.
 func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, reflogMessage, index string, pack io.Reader) error {
-	return g.InstallStaged(ctx, key, updates, reflogMessage, index, "", pack)
-}
-
-// InstallStaged is Install of a commit's index that also brings the
-// checkout the objects of staged, the tree StageCommit returned as the
-// index before the commit, for one of updates to name.
-func (g *Git) InstallStaged(ctx context.Context, key string, updates []RefUpdate, reflogMessage, index, staged string, pack io.Reader) error {
-	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index, Staged: staged}
+	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
 	for _, u := range updates {
 		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
 	}

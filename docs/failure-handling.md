@@ -3449,11 +3449,7 @@ saved branches:
 - the commits named by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and
   the `rebase-merge/` and `rebase-apply/` files, in the checkout and in
   each linked worktree;
-- the checkout's HEAD;
-- what was staged when Cloudfield committed the session's files, when that
-  was neither the commit's files nor its parent's. Each such commit leaves
-  the staged tree at `refs/carried/staged/<commit-id>` in the checkout, and
-  `git read-tree refs/carried/staged/<commit-id>` stages it again.
+- the checkout's HEAD.
 
 The list is written to `saved/<run-id>.git/carry/<run-id>/<sha256>.json`.
 Before the checkout may go, a new reader that borrows only the archive must

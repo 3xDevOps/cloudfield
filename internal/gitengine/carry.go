@@ -49,11 +49,6 @@ const (
 	// under its own name, below the start of the carry's digest: what an
 	// earlier restore left there is carried again under its own name.
 	carriedRoot = "refs/carried/"
-	// stagedBefore, in a checkout, holds under the id of each commit the
-	// server made of the checkout's files the tree of the index as it
-	// stood before, when it was neither the commit's nor its parent's: a
-	// carry takes it as any other ref.
-	stagedBefore = carriedRoot + "staged/"
 	// carryLatest names the digest of the checkout's newest verified carry.
 	carryLatest          = "latest"
 	maxCarryManifest     = 4 << 20

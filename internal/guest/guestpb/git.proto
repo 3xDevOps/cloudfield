@@ -256,10 +256,6 @@ message StageRequest {
 message StageReply {
   string tree = 1;
   string head = 2;
-  // staged, for a commit, is the tree of the checkout's index as it stood
-  // before the stage. It is empty when git cannot write one, as for an
-  // index with conflicts.
-  string staged = 3;
 }
 
 message RefUpdate {
@@ -284,9 +280,6 @@ message InstallChunk {
   // stashes are stored, in this order, as git stash store does, after the
   // updates: the last is the checkout's newest stash.
   repeated Stash stashes = 7;
-  // staged is the tree a Stage for a commit returned as staged. The
-  // checkout takes its objects with the index's, for an update to name it.
-  string staged = 8;
 }
 
 // Stash is one stash for Install to store: its commit and its message.

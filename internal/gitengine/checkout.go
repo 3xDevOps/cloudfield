@@ -537,15 +537,10 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 			}
 		}
 	}
-	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
-	// Empty when git cannot write the index as a tree, as with conflicts.
-	var before string
-	if e.cfg.CarryGitWork {
-		before, _ = e.gitIn(ctx, work, env, "write-tree")
-	}
 	if _, _, err = e.gitWorktree(ctx, checkout, work, index, 0, "add", "-A"); err != nil {
 		return "", err
 	}
+	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
 	// Only the index decides whether there is work: a worktree comparison
 	// here would run without the fork point's attributes.
 	var unchanged *exec.ExitError
@@ -602,13 +597,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 			return "", err
 		}
 	}
-	wants := []string{commit}
-	if validObjectID(before) && before != tree {
-		if headTree, treeErr := e.gitIn(ctx, work, env, "rev-parse", "--verify", "--quiet", commits[0]+"^{tree}"); treeErr == nil && headTree != before {
-			wants = append(wants, before)
-		}
-	}
-	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, wants, parents)
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
 	if err != nil {
 		return "", err
 	}
@@ -617,11 +606,6 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		return "", err
 	}
 	same := func() error { return e.sameCheckoutDirs(checkout, gitDir, objects) }
-	if len(wants) > 1 {
-		if err = writeCheckoutRef(gitDir, stagedBefore+commit, before, "", same); err != nil {
-			return "", err
-		}
-	}
 	if err = writeCheckoutRef(gitDir, ref, commit, head, same); err != nil {
 		return "", err
 	}

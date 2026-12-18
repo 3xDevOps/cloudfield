@@ -68,11 +68,11 @@ func (s *gitService) Stage(ctx context.Context, req *guestpb.StageRequest) (*gue
 		return nil, err
 	}
 	evidence := req.GetPurpose() == guestpb.StageRequest_PURPOSE_EVIDENCE
-	tree, head, staged, err := s.engine.StageCommit(fromOldServer(ctx), domain.RunID(req.GetKey()), evidence)
+	tree, head, err := s.engine.StageCheckout(fromOldServer(ctx), domain.RunID(req.GetKey()), evidence)
 	if err != nil {
 		return nil, gitStatus(err)
 	}
-	return &guestpb.StageReply{Tree: tree, Head: head, Staged: staged}, nil
+	return &guestpb.StageReply{Tree: tree, Head: head}, nil
 }
 
 // unpackLimit is git's own transfer.unpackLimit.
@@ -106,11 +106,7 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 		}
 		staged, stagedWriter := io.Pipe()
 		go func() {
-			wants := []string{tree}
-			if before := first.GetStaged(); before != "" {
-				wants = append(wants, before)
-			}
-			_ = stagedWriter.CloseWithError(s.engine.PackObjects(ctx, domain.RunID(key), wants, haves, stagedWriter))
+			_ = stagedWriter.CloseWithError(s.engine.PackObjects(ctx, domain.RunID(key), []string{tree}, haves, stagedWriter))
 		}()
 		err = ownerGit(ctx, dir, staged, "index-pack", "--stdin", "--strict")
 		_ = staged.CloseWithError(io.ErrClosedPipe)
