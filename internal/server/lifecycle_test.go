@@ -105,6 +105,20 @@ func (l *lifecycleServer) sleep(t *testing.T) (int, LifecycleSleep) {
 	return resp.StatusCode, out
 }
 
+// quiet waits for the server to be quiet for its whole period.
+func (l *lifecycleServer) quiet(t *testing.T) LifecycleStatus {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got := l.idle(t)
+		if got.Sleepable {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server was never quiet for its period: %+v", got)
+		}
+	}
+}
+
 // stops waits for the server to stop by itself and return no error.
 func (l *lifecycleServer) stops(t *testing.T) {
 	t.Helper()
@@ -183,8 +197,7 @@ func TestLifecycleSleepsOnlyAQuietServer(t *testing.T) {
 	if status, out := l.sleep(t); status != http.StatusConflict || len(out.Busy) != 1 || !strings.HasPrefix(out.Busy[0], "quiet for ") {
 		t.Fatalf("a sleep right after the session ended: %d %+v", status, out)
 	}
-	time.Sleep(sleepAfter + 200*time.Millisecond)
-	if got := l.idle(t); !got.Sleepable || got.QuietSeconds < 1 {
+	if got := l.quiet(t); got.QuietSeconds < 1 {
 		t.Fatalf("after the quiet period: %+v", got)
 	}
 	status, out := l.sleep(t)
@@ -206,7 +219,7 @@ func TestLifecycleKeepsTheQuietClockAcrossASleep(t *testing.T) {
 	root := lifecycleRoot(t)
 	const sleepAfter = 2 * time.Second
 	l := serveLifecycle(t, root, sleepAfter)
-	time.Sleep(sleepAfter + 200*time.Millisecond)
+	l.quiet(t)
 	if status, out := l.sleep(t); status != http.StatusOK {
 		t.Fatalf("the first sleep: %d %+v", status, out)
 	}
@@ -236,7 +249,7 @@ func TestLifecycleSleepsAgainAfterAnUnusedStart(t *testing.T) {
 	if err := l.s.db.CreateMember(t.Context(), ada); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(sleepAfter + 200*time.Millisecond)
+	l.quiet(t)
 	if status, out := l.sleep(t); status != http.StatusOK {
 		t.Fatalf("the first sleep: %d %+v", status, out)
 	}
@@ -259,4 +272,55 @@ func TestLifecycleSleepsAgainAfterAnUnusedStart(t *testing.T) {
 	if got := l.idle(t); !got.ActiveSinceStart {
 		t.Fatalf("after a member's call: %+v", got)
 	}
+}
+
+// leavingClients refuses to close to clients for one that has left by the
+// time it is counted.
+type leavingClients struct {
+	lifecycleClients
+	refused int
+}
+
+func (c *leavingClients) Use() (int, time.Time) {
+	_, last := c.lifecycleClients.Use()
+	return 0, last
+}
+
+func (c *leavingClients) CloseToClients() bool {
+	c.refused++
+	return false
+}
+
+// A close to clients that was refused holds the sleep even when no client
+// is counted any more, and leaves the server open and admitting.
+func TestLifecycleRefusedCloseHoldsTheSleep(t *testing.T) {
+	root := lifecycleRoot(t)
+	l := serveLifecycle(t, root, 100*time.Millisecond)
+	l.quiet(t)
+	real := l.s.lifecycle.clients
+	leaving := &leavingClients{lifecycleClients: real}
+	l.s.lifecycle.turn.Lock()
+	l.s.lifecycle.clients = leaving
+	l.s.lifecycle.turn.Unlock()
+	status, out := l.sleep(t)
+	if status != http.StatusConflict || out.Sleeping || strings.Join(out.Busy, "; ") != "a client connection or call was open" {
+		t.Fatalf("a sleep whose close to clients was refused: %d %+v", status, out)
+	}
+	if leaving.refused != 1 {
+		t.Fatalf("closes asked: %d, want 1", leaving.refused)
+	}
+	select {
+	case <-l.stopped:
+		t.Fatal("the server was told to stop")
+	default:
+	}
+	if holds, reopen := l.s.sched.SleepHolds(t.Context(), true); len(holds) != 0 || reopen == nil {
+		t.Fatalf("admission after the refusal: holds %q, closed %v; want it open", holds, reopen != nil)
+	} else {
+		reopen()
+	}
+	if !l.s.ssh.CloseToClients() {
+		t.Fatal("the SSH server after the refusal: not open")
+	}
+	l.s.ssh.OpenToClients()
 }

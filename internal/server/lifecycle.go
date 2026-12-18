@@ -68,7 +68,9 @@ type LifecycleSleep struct {
 // lifecycle serves the lifecycle socket: whether the server is ready,
 // whether anything uses it, and a stop once nothing has for sleepAfter.
 type lifecycle struct {
-	s          *Server
+	s *Server
+	// clients is the SSH server, which tests replace.
+	clients    lifecycleClients
 	dataDir    string
 	path       string
 	sleepAfter time.Duration
@@ -92,6 +94,13 @@ type lifecycle struct {
 	sleeping   bool
 }
 
+// lifecycleClients is what the lifecycle asks of the SSH server.
+type lifecycleClients interface {
+	Use() (open int, last time.Time)
+	CloseToClients() bool
+	OpenToClients()
+}
+
 func newLifecycle(s *Server, cfg Config) (*lifecycle, error) {
 	if cfg.LifecycleSocket == "" {
 		return nil, nil
@@ -99,7 +108,7 @@ func newLifecycle(s *Server, cfg Config) (*lifecycle, error) {
 	if cfg.Sleep == nil {
 		return nil, errors.New("server: a lifecycle socket needs a way to stop the server")
 	}
-	l := &lifecycle{s: s, dataDir: cfg.DataDir, path: cfg.LifecycleSocket, sleepAfter: cfg.SleepAfter, stop: cfg.Sleep, sample: lifecycleSample}
+	l := &lifecycle{s: s, clients: s.ssh, dataDir: cfg.DataDir, path: cfg.LifecycleSocket, sleepAfter: cfg.SleepAfter, stop: cfg.Sleep, sample: lifecycleSample}
 	if l.sleepAfter <= 0 {
 		l.sleepAfter = DefaultSleepAfter
 	}
@@ -208,14 +217,20 @@ func (l *lifecycle) holds(ctx context.Context, closing bool) (holds []string, re
 	if starts != nil {
 		reopen = starts
 	}
-	closed := closing && len(holds) == 0 && l.s.ssh.CloseToClients()
-	if closed {
+	switch open, _ := l.clients.Use(); {
+	case !closing || len(holds) > 0:
+		if open > 0 {
+			holds = append(holds, fmt.Sprintf("%d client connections or calls are open", open))
+		}
+	case l.clients.CloseToClients():
 		reopen = func() {
-			l.s.ssh.OpenToClients()
+			l.clients.OpenToClients()
 			starts()
 		}
-	} else if open, _ := l.s.ssh.Use(); open > 0 {
-		holds = append(holds, fmt.Sprintf("%d client connections or calls are open", open))
+	default:
+		// A refused close holds this attempt even when the client has
+		// left since: the server stayed open to the next one.
+		holds = append(holds, "a client connection or call was open")
 	}
 	stored, err := l.s.db.SleepHolds(ctx)
 	if err != nil {
@@ -258,7 +273,7 @@ func (l *lifecycle) granted() bool {
 // than a member's last connection or call.
 func (l *lifecycle) observe(holds []string) time.Duration {
 	now := time.Now()
-	_, last := l.s.ssh.Use()
+	_, last := l.clients.Use()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
