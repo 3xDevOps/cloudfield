@@ -335,6 +335,16 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		s.auditCall(ctx, member, method, params, nil, perr, false)
 		return nil, perr
 	}
+	if s.cfg.Operator.Current().Managed {
+		switch method {
+		case protocol.MethodServerUpdate, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
+			protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodServerSysboxInstall:
+			perr := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": set by your operator"}
+			s.auditCall(ctx, member, method, params, nil, perr, false)
+			return nil, perr
+		}
+	}
+
 	note := new(auditNote)
 	ctx = context.WithValue(ctx, auditNoteKey{}, note)
 	if strings.HasPrefix(method, "connection.") {

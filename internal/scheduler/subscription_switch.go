@@ -115,6 +115,9 @@ func (s *Scheduler) checkSubscriptionRun(ctx context.Context, run *domain.Run) e
 }
 
 func (s *Scheduler) checkSubscriptionLogin(ctx context.Context, run *domain.Run, account domain.Account) error {
+	if err := s.operatorLogin(run.MemberID, account, run.Harness); err != nil {
+		return err
+	}
 	if run.Harness == "codex" && (run.AccountLogin.Added() || account.Login.Added()) {
 		return errors.New("select a named Codex login only on a new session")
 	}

@@ -30,7 +30,7 @@ func (s *Server) grantedLimits(ctx context.Context, member domain.MemberID, atte
 	if asked == nil {
 		return domain.RunLimits{}, nil
 	}
-	if s.superAdmin(ctx, member) {
+	if s.superAdmin(ctx, member) && !s.cfg.Operator.Current().Managed {
 		return domain.RunLimits{CPUs: asked.CPUs, MemoryBytes: asked.MemoryBytes, Pids: asked.Pids}, nil
 	}
 	saved, err := s.cfg.Store.ServerRunLimits(ctx)
@@ -96,6 +96,9 @@ func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, ra
 		err    error
 	)
 	if p.CPUs != nil || p.MemoryBytes != nil || p.Pids != nil {
+		if s.cfg.Operator.Current().Managed {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "session limits set by your operator"}
+		}
 		if perr := s.requireSuperAdmin(ctx, member, protocol.MethodServerRunLimits); perr != nil {
 			return nil, perr
 		}
@@ -141,6 +144,9 @@ func (s *Server) serverLiveSessionLimit(ctx context.Context, member domain.Membe
 		return nil, perr
 	}
 	if p.MaxLiveSessionsPerMember != nil {
+		if s.cfg.Operator.Current().Managed {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "session limits set by your operator"}
+		}
 		if *p.MaxLiveSessionsPerMember < 0 {
 			return nil, invalidParams(fmt.Sprintf("max_live_sessions_per_member must be 0 (no limit) or more, not %d", *p.MaxLiveSessionsPerMember))
 		}
