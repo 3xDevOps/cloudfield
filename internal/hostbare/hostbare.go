@@ -461,6 +461,11 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 	if err == nil {
 		booted, err = s.cfg.Engine.State(ctx, key)
 	}
+	// Making and booting the VM took time: it is answered for as of now.
+	now = s.cfg.Now()
+	if err == nil && !now.Before(booted.EndsAt) {
+		err = fmt.Errorf("it ended at %s, before it was up", booted.EndsAt.UTC().Format(time.RFC3339))
+	}
 	if err != nil {
 		// The caller may be gone; the VM must go all the same.
 		if removeErr := s.remove(context.WithoutCancel(ctx), id); removeErr != nil {

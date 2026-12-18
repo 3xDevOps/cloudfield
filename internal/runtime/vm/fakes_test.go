@@ -333,6 +333,8 @@ type fakeUnits struct {
 	// the stop would.
 	lingers bool
 	pids    int
+	// versionTakes is how long ManagerVersion takes.
+	versionTakes time.Duration
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -471,7 +473,10 @@ func (u *fakeUnits) Stop(ctx context.Context, name string) error {
 	return os.RemoveAll(u.cgroup(name))
 }
 
-func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) {
+	time.Sleep(u.versionTakes)
+	return 255, nil
+}
 
 // SetProperty writes a MemoryMax to the unit's memory.max and a CPUWeight
 // to its cpu.weight, as systemd does.
