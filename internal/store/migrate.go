@@ -4611,6 +4611,29 @@ CREATE TABLE awake_settings (
 	start_brakes         INTEGER NOT NULL DEFAULT 0 CHECK (start_brakes IN (0, 1))
 );
 `,
+	// v195: one controller records one team's usage. Session deletion
+	// must not rewrite the record or the totals it contributed to.
+	`
+CREATE TABLE usage_v1 (
+	id INTEGER PRIMARY KEY,
+	record BLOB NOT NULL,
+	digest BLOB NOT NULL
+);
+CREATE TABLE usage_awake (
+	run TEXT PRIMARY KEY,
+	member TEXT NOT NULL
+);
+CREATE TABLE usage_daily (
+	day INTEGER PRIMARY KEY,
+	through INTEGER NOT NULL,
+	awake INTEGER NOT NULL,
+	peak INTEGER NOT NULL,
+	session_ns INTEGER NOT NULL,
+	builders INTEGER NOT NULL,
+	controller_bytes INTEGER,
+	session_bytes INTEGER
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
