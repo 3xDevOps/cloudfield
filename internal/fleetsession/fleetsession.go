@@ -67,6 +67,21 @@ type applied struct {
 
 	mu    sync.Mutex
 	teams map[teamkey.Key]bool
+	// unsettled is set while the cell's settings are being put in force
+	// and after that failed: they set every team's slice again, so one
+	// that stopped part way leaves every slice as nobody knows.
+	unsettled bool
+}
+
+func (a *applied) CellSettings(ctx context.Context, s workercheck.Settings) error {
+	a.mu.Lock()
+	a.unsettled = true
+	a.mu.Unlock()
+	err := a.Enforcer.CellSettings(ctx, s)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.unsettled = err != nil
+	return err
 }
 
 func (a *applied) TeamLimits(ctx context.Context, team teamkey.Key, l operator.Limits) error {
@@ -144,11 +159,15 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 }
 
 // MayStart is nil once this machine holds team to limits: the last time
-// the checks set them, since this start, it took them. Whatever makes a
-// team's VM asks first, for an assigned team as for any other.
+// the checks set them, since this start, it took them, and it took the
+// cell's settings whole the last time the checks set those. Whatever
+// makes a team's VM asks first, for an assigned team as for any other.
 func (s *Sessions) MayStart(team teamkey.Key) error {
 	s.limits.mu.Lock()
 	defer s.limits.mu.Unlock()
+	if s.limits.unsettled {
+		return errors.New("fleet sessions: the cell's settings are not in force on this machine, and it starts no VM until they are")
+	}
 	if !s.limits.teams[team] {
 		return fmt.Errorf("fleet sessions: this machine holds team %s to no limits, and starts no VM for it", team)
 	}

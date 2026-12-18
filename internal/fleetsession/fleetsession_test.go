@@ -39,11 +39,21 @@ func keys(key ed25519.PrivateKey) func(time.Time) []ed25519.PublicKey {
 }
 
 // machine records what the checks put in force. fail, when set, is what
-// every call returns.
+// every call returns, and failSettings what a call for the cell's
+// settings does. settling, when set, gets each such call as it begins
+// and holds it until it is given back.
 type machine struct {
-	mu   sync.Mutex
-	acts []string
-	fail error
+	mu           sync.Mutex
+	acts         []string
+	fail         error
+	failSettings error
+	settling     chan struct{}
+}
+
+func (m *machine) refuseSettings(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failSettings = err
 }
 
 func (m *machine) act(what string) error {
@@ -59,7 +69,19 @@ func (m *machine) act(what string) error {
 func (m *machine) TeamLimits(_ context.Context, team teamkey.Key, _ operator.Limits) error {
 	return m.act("limits " + team.String())
 }
-func (m *machine) CellSettings(context.Context, workercheck.Settings) error { return m.act("settings") }
+func (m *machine) CellSettings(context.Context, workercheck.Settings) error {
+	m.mu.Lock()
+	settling, err := m.settling, m.failSettings
+	m.mu.Unlock()
+	if settling != nil {
+		settling <- struct{}{}
+		<-settling
+	}
+	if err != nil {
+		return err
+	}
+	return m.act("settings")
+}
 func (m *machine) TeamRemoved(_ context.Context, team teamkey.Key) error {
 	return m.act("removed " + team.String())
 }
@@ -106,11 +128,39 @@ func (b *bench) start() *Sessions {
 
 // assign hands the fleet link's hook a serve order for team at epoch.
 func (b *bench) assign(s *Sessions, team string, epoch, seq int64) error {
-	order := checktest.Sign(b.identity, signed.ServeOrder, workercheck.ServeOrder{
+	return b.order(s, team, workercheck.ActionAssign, epoch, seq)
+}
+
+func (b *bench) order(s *Sessions, team, action string, epoch, seq int64) error {
+	o := workercheck.ServeOrder{
 		Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, TeamID: team, Epoch: epoch,
-		Action: workercheck.ActionAssign, Address: "controller.test:2222", Seq: seq, IssuedAt: signed.At(b.now),
-	})
+		Action: action, Seq: seq, IssuedAt: signed.At(b.now),
+	}
+	if action == workercheck.ActionAssign {
+		o.Address = "controller.test:2222"
+	}
+	order := checktest.Sign(b.identity, signed.ServeOrder, o)
 	return s.Options(fleetlink.Options{}).ApplyAssignment(b.t.Context(), testOperator, testCell, string(signed.ServeOrder), order, keys(b.identity)(b.now), b.now)
+}
+
+// remove hands the fleet link's hook the machine order that removes team,
+// withdrawn by the serve order numbered withdrawal at epoch.
+func (b *bench) remove(s *Sessions, team string, epoch, withdrawal int64) error {
+	order := checktest.Sign(b.placement, signed.MachineOrder, workercheck.RemoveTeamOrder{
+		Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, OrderID: "remove-" + team, Action: workercheck.ActionRemoveTeam,
+		TeamID: team, Epoch: epoch, WithdrawalSeq: withdrawal, IssuedAt: signed.At(b.now), NotAfter: signed.At(b.now.Add(time.Hour)),
+	})
+	return s.Options(fleetlink.Options{}).RemoveTeam(b.t.Context(), testOperator, testCell, string(signed.MachineOrder), order, keys(b.placement)(b.now), b.now)
+}
+
+// settings hands the fleet link's hook a settings document for the cell.
+func (b *bench) settings(s *Sessions, seq uint64) error {
+	limitsKey, floor := testKey(3), int64(500)
+	doc := checktest.Sign(limitsKey, signed.Settings, workercheck.SettingsDocument{
+		Version: 1, MinReader: 1, Operator: testOperator, CellID: testCell, Seq: seq,
+		IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)), Settings: workercheck.Settings{CPUFloorMillicores: &floor},
+	})
+	return s.Options(fleetlink.Options{}).ApplyPolicy(b.t.Context(), testOperator, testCell, string(signed.Settings), doc, keys(limitsKey)(b.now), b.now)
 }
 
 // limit hands the fleet link's hook a limits document for team.
@@ -296,4 +346,100 @@ func TestNoVMStartsForATeamHeldToNoLimits(t *testing.T) {
 	if err := again.MayStart(teamB); err == nil {
 		t.Error("after a restart a VM may start for a team held to no limits")
 	}
+}
+
+// A team this machine was told to remove is held to nothing, then and
+// after a restart, until an assignment puts its limits in force anew.
+func TestNoVMStartsForARemovedTeam(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	for _, team := range []string{teamA, teamB} {
+		if err := b.assign(s, team, 3, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.limit(s, team, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.order(s, teamB, workercheck.ActionWithdraw, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.remove(s, teamB, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.machine.done(); !slices.Contains(got, "removed "+teamB) {
+		t.Fatalf("the removal put in force %v", got)
+	}
+	check := func(s *Sessions, when string) {
+		t.Helper()
+		if err := s.MayStart(teamB); err == nil {
+			t.Errorf("%s: a VM may start for the removed team", when)
+		}
+		if err := s.MayStart(teamA); err != nil {
+			t.Errorf("%s: the team that stayed: %v", when, err)
+		}
+	}
+	check(s, "after the removal")
+	b.machine = &machine{}
+	again := b.start()
+	check(again, "after a restart")
+	if err := b.assign(again, teamB, 3, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.MayStart(teamB); (err == nil) != slices.Contains(b.machine.done(), "limits "+teamB) {
+		t.Errorf("the team assigned anew, with %v in force: %v", b.machine.done(), err)
+	}
+}
+
+// The cell's settings set every team's slice again, and may fail part
+// way: no VM starts while they are being put in force, nor after they
+// failed, until they were put in force whole.
+func TestNoVMStartsWhileTheCellsSettingsAreNotInForce(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	if err := b.assign(s, teamA, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.limit(s, teamA, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.assign(s, teamB, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	starts := func(when string, a bool) {
+		t.Helper()
+		if err := s.MayStart(teamA); (err == nil) != a {
+			t.Errorf("%s: a VM for the limited team: %v", when, err)
+		}
+		if err := s.MayStart(teamB); err == nil {
+			t.Errorf("%s: a VM may start for the team held to no limits", when)
+		}
+	}
+	starts("before any settings", true)
+
+	b.machine.refuseSettings(errors.New("one slice was not set"))
+	if err := b.settings(s, 1); err == nil {
+		t.Fatal("settings the machine refused were taken")
+	}
+	starts("after settings that failed", false)
+	// Limits taken meanwhile do not stand in for the settings.
+	if err := b.limit(s, teamA, 2); err != nil {
+		t.Fatal(err)
+	}
+	starts("after limits taken under failed settings", false)
+
+	b.machine.refuseSettings(nil)
+	settling := make(chan struct{})
+	b.machine.mu.Lock()
+	b.machine.settling = settling
+	b.machine.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- b.settings(s, 1) }()
+	<-settling
+	starts("while the settings are put in force", false)
+	settling <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatalf("the settings again: %v", err)
+	}
+	starts("after the settings were put in force whole", true)
 }
