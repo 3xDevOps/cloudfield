@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // PullRequestLink is pull request number's address in repository.
@@ -47,35 +48,15 @@ func (s *Snapshot) LinkForms(repo string, number int) {
 	}
 }
 
-// SameRepository compares owner/name the way GitHub does: A-Z and a-z are
-// the same letter, and every other character is itself.
-func SameRepository(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range len(a) {
-		if asciiLower(a[i]) != asciiLower(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func asciiLower(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
-		return c + 'a' - 'A'
-	}
-	return c
-}
-
 // sameForm passes link on only as a github.com link inside repository whose
-// path after it matches rest. Owner and name match as SameRepository does;
-// regexp's (?i) would also fold letters outside A-Z.
+// path after it matches rest. Owner and name match as
+// protocol.SameRepository does; regexp's (?i) would also fold letters
+// outside A-Z.
 func sameForm(repository, rest, link string) string {
 	var name strings.Builder
 	for i := range len(repository) {
 		c := repository[i]
-		if lower := asciiLower(c); lower >= 'a' && lower <= 'z' {
+		if lower := unicode.ToLower(rune(c)); lower >= 'a' && lower <= 'z' {
 			name.WriteString("[" + string(lower) + string(lower-'a'+'A') + "]")
 		} else {
 			name.WriteString(regexp.QuoteMeta(string(c)))
