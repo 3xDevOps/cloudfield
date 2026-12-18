@@ -351,9 +351,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			// the account owner's later sessions load settings and extensions
 			// from it.
 			if isolated && !run.AccountLogin.Added() {
-				shared, err := s.accountLogins(ctx, run.AccountMemberID, profile)
-				if err != nil {
-					return nil, err
+				shared, sharedErr := s.accountLogins(ctx, run.AccountMemberID, profile)
+				if sharedErr != nil {
+					return nil, sharedErr
 				}
 				for _, login := range shared {
 					if login.dir {
@@ -362,7 +362,6 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				}
 			}
 			var logins []runtime.Mount
-			var err error
 			if run.AccountLogin.Added() {
 				logins, err = s.addedLoginMounts(run, member.ID, profile, home, env, purpose, isolated)
 				plan.LoginMember, plan.LoginID = run.AccountMemberID, run.AccountLogin
@@ -413,9 +412,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			plan.Mounts = append(plan.Mounts, logins...)
 		}
 		if !s.cfg.ScopedSessions {
-			pins, err := s.pinnedLogins(ctx, member.ID, homePath, home, plan.Mounts, isolated || view.Overlay)
-			if err != nil {
-				return nil, err
+			pins, pinErr := s.pinnedLogins(ctx, member.ID, homePath, home, plan.Mounts, isolated || view.Overlay)
+			if pinErr != nil {
+				return nil, pinErr
 			}
 			if view.Overlay {
 				// A confined home writes through only the agent's own logins.
