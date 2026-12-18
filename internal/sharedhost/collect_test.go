@@ -378,6 +378,36 @@ func TestTrackerReconcilesAReading(t *testing.T) {
 	}
 }
 
+// A connection ends once. The notice of its end, coming after a reading
+// that lacked it or after its VM was ended, adds no second end, and takes
+// nothing from the records of another connection.
+func TestALateNoticeAddsNoSecondEnd(t *testing.T) {
+	tr, _, flush := testTracker(t)
+	byReading, byEnded, other := conn(1, addrA, 1), conn(2, addrA, 2), conn(4, addrB, 4)
+	for _, c := range []Conn{byReading, byEnded, other} {
+		tr.Opened(c, trackStart)
+	}
+	flush()
+	byReading.Start, byEnded.Start, other.Start = trackStart, trackStart, trackStart
+
+	tr.Reconcile([]Conn{byEnded, other}, trackStart.Add(10*time.Second))
+	tr.Ended(VMRef{teamA, "s1"}, trackStart.Add(11*time.Second))
+	ends := flush()
+	if len(ends) != 2 || !ends[0].End.Equal(trackStart.Add(10*time.Second)) || !ends[1].End.Equal(trackStart.Add(11*time.Second)) {
+		t.Fatalf("ends = %+v", ends)
+	}
+
+	byReading.Bytes, byEnded.Bytes, other.Bytes = 10, 20, 30
+	tr.Closed(byReading, trackStart.Add(12*time.Second))
+	tr.Closed(byEnded, trackStart.Add(12*time.Second))
+	tr.Closed(other, trackStart.Add(12*time.Second))
+	tr.Closed(other, trackStart.Add(13*time.Second))
+	got := flush()
+	if len(got) != 1 || got[0].SourcePort != 40004 || got[0].Bytes != 30 || !got[0].End.Equal(trackStart.Add(12*time.Second)) {
+		t.Fatalf("after the late notices = %+v", got)
+	}
+}
+
 func TestCheckConnStamps(t *testing.T) {
 	proc := t.TempDir()
 	dir := filepath.Join(proc, "sys/net/netfilter")

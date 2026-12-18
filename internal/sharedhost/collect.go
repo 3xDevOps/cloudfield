@@ -95,9 +95,12 @@ func (o openConn) is(c Conn) bool {
 }
 
 type closedConn struct {
-	key connKey
-	id  uint32
+	key   connKey
+	id    uint32
+	start int64
 }
+
+func (c Conn) closed() closedConn { return closedConn{c.key(), c.ID, c.Start.UnixNano()} }
 
 // Tracker turns the connection table's notices and readings into flow
 // records: one when a connection opens, so it is off the machine while
@@ -117,8 +120,10 @@ type Tracker struct {
 
 	mu   sync.Mutex
 	open map[connKey]openConn
-	// closed is when each connection a notice ended was ended, kept
-	// until a reading that began later has been reconciled.
+	// closed is when each connection was ended, by a notice or without
+	// one, kept until a reading that began later has been reconciled: a
+	// connection ends once, and a reading that still lists it is older
+	// than its end.
 	closed    map[closedConn]time.Time
 	unstamped uint64
 }
@@ -179,6 +184,7 @@ func (t *Tracker) start(c Conn, now time.Time) {
 // end records the end of a known connection. The caller holds mu.
 func (t *Tracker) end(key connKey, o openConn, bytes uint64, at time.Time) {
 	delete(t.open, key)
+	t.closed[closedConn{key, o.id, o.stamp.UnixNano()}] = at
 	o.record.Bytes = max(bytes, o.record.Bytes)
 	o.record.End = at
 	t.out.Record(o.record)
@@ -187,12 +193,17 @@ func (t *Tracker) end(key connKey, o openConn, bytes uint64, at time.Time) {
 // Closed takes the notice of a connection that is gone, which came at
 // now. One the Tracker does not hold open, because its first notice was
 // lost or another Tracker took it, is recorded whole, when the table
-// stamped its start: its start record may then leave twice.
+// stamped its start: its start record may then leave twice. The notice
+// of a connection that was already ended, by a reading that lacked it or
+// by Ended, records nothing.
 func (t *Tracker) Closed(c Conn, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	key := c.key()
-	t.closed[closedConn{key, c.ID}] = now
+	if _, done := t.closed[c.closed()]; done {
+		return
+	}
+	t.closed[c.closed()] = now
 	if o, ok := t.open[key]; ok && o.is(c) {
 		t.end(key, o, c.Bytes, now)
 		return
@@ -232,7 +243,7 @@ func (t *Tracker) Reconcile(conns []Conn, taken time.Time) {
 			t.open[key] = o
 			continue
 		}
-		if at, ended := t.closed[closedConn{key, c.ID}]; ended && !at.Before(taken) {
+		if at, ended := t.closed[c.closed()]; ended && !at.Before(taken) {
 			continue
 		}
 		if o, ok := t.open[key]; ok && !o.seen.Before(taken) {
