@@ -34,9 +34,13 @@ func TestASessionEndsTheSubsessionBesideItBeforeItself(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
 	var atPark string
+	agentAtQuiesce := true
 	vms.guest.mu.Lock()
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3", Kept: "refs/aether/kept/" + string(child.ID)}
 	vms.guest.fail = func(call string, _ int) error {
+		if call == "quiesce" {
+			agentAtQuiesce = e.sched.acp.session(child.ID) != nil
+		}
 		if strings.HasPrefix(call, "park ") {
 			atPark = "removed"
 			rt.mu.Lock()
@@ -58,6 +62,9 @@ func TestASessionEndsTheSubsessionBesideItBeforeItself(t *testing.T) {
 	tree := string(child.ID)
 	if got, want := vms.guest.made()[2:], []string{"quiesce", "park " + tree, "copy", "remove"}; !slices.Equal(got, want) {
 		t.Fatalf("guest calls of the end = %v, want %v", got, want)
+	}
+	if agentAtQuiesce {
+		t.Error("the subsession's agent was not stopped before its helper was held still and removed")
 	}
 	if atPark != "running" {
 		t.Fatalf("the session's sandbox was %s when the subsession's work was parked, want running", atPark)

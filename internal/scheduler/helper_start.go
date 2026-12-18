@@ -285,6 +285,11 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 			if commit != "" {
 				commit = intent.Prefix + taskLine(helper.task)
 			}
+			// Stopped while the helper is there to ask: its own end, which
+			// follows, finds its agent stopped and the helper gone.
+			if stopErr := s.entryDriver(helper).Stop(ctx, slot.Run); stopErr != nil {
+				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
+			}
 		}
 		ended, up, err := s.endHelper(ctx, slot.Run, commit)
 		if helper != nil {
