@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -152,4 +153,23 @@ func TestAHelperRelayMadeDuringAStopKeepsItsSocket(t *testing.T) {
 		_ = conn.Close()
 	}
 	e.stopHelperRelays(rec.Key)
+}
+
+func TestOnlyASessionsVMIsToldToRunHelpers(t *testing.T) {
+	h := newHarness(t)
+	h.engine.cfg.Helpers = true
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "aether.helpers=1") {
+		t.Errorf("a session's VM is not told to run helpers: %s", args)
+	}
+	host := &Host{e: h.engine}
+	if err := host.CreateBare(t.Context(), "bare-tlocal-a", BareSpec{Image: bareImage, CPUMillis: 1000, MemoryBytes: 1 << 30, EndsAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Start(t.Context(), "bare-tlocal-a"); err != nil {
+		t.Fatal(err)
+	}
+	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, "aether.helpers") {
+		t.Errorf("a bare VM, which has no session, is told to run helpers: %s", args)
+	}
 }
