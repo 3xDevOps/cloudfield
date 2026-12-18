@@ -33,9 +33,10 @@ for it. It never takes either from the document.
 | Limits | `limits`, `settings` |
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
+| A certified worker | [`usage-record`](#the-usage-record) |
 
-This module defines the payload of `placement-grant`. The other kinds are
-named so that no two share a context.
+This module defines the payloads of `placement-grant` and `usage-record`.
+Each kind has its own signature context.
 
 ## Reading one
 
@@ -104,3 +105,30 @@ The worker writes the grant id to disk before it creates anything. A create
 that repeats an earlier one exactly, with the same grant, gets the earlier
 answer and creates nothing. The same grant with any other request is
 refused.
+
+## The usage record
+
+A worker signs one interval at a time with its certified key. Use
+[`usage/v1`](../usage/v1/record.go) and the ordinary 8192-byte envelope.
+The payload has these fields in order.
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Format version, 1 |
+| `worker`, `team`, `session` | The worker that ran the session and the team and session it ran |
+| `attempt`, `class` | The session attempt from 1 and its worker class |
+| `grant_id` or `lease_id` | Exactly one, from the placement that covered the work |
+| `limits_seq` | The limits in force, 0 where the team has none |
+| `state` | `awake`, `paused` or `stopped` |
+| `start`, `end` | First second included and first second excluded. End must be later |
+| `disk_bytes` | Session disk footprint at the end. Omit a missing reading and keep a measured zero |
+| `previous` | Lowercase hex SHA-256 of the preceding envelope, empty for the first record |
+
+Keep one chain per worker, team, session and attempt. Call `usagev1.Verify`
+with the worker key from its verified certificate, the scope from the
+placement and limits that applied to the interval, and the last accepted
+head. Start with `usagev1.Head{}` only for a new chain. The reader checks
+the signature, encoding, scope and previous digest, and refuses overlapping
+intervals. A gap carries no observation. Store the signed envelope and
+advance the head together only if the stored head still matches the one
+used to verify it.
