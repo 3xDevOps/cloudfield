@@ -26,6 +26,10 @@ var sendTimeout = 15 * time.Second
 // exactly one main conversation loaded to take it.
 var ErrNoConversation = fmt.Errorf("%w: Cloudfield could not identify one main Codex conversation in this session, because Codex has none or more than one loaded; keep one conversation open in the terminal, wait a minute after leaving another, then send the message again", domain.ErrPromptNotSent)
 
+// ErrNoneLoaded is ErrNoConversation, with the same text, when the
+// app-server answered that it has no main conversation loaded.
+var ErrNoneLoaded = fmt.Errorf("%w", ErrNoConversation)
+
 // Status is what the app-server reports of the terminal's thread.
 type Status int
 
@@ -361,7 +365,9 @@ func (c *Client) Conversation(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, ctx.Err())
 	case err != nil:
 		return "", fmt.Errorf("%w: %s", ErrNoConversation, c.logged(ctx, "find the main conversation", err))
-	case len(found) != 1:
+	case len(found) == 0:
+		return "", ErrNoneLoaded
+	case len(found) > 1:
 		return "", ErrNoConversation
 	}
 	return found[0], nil

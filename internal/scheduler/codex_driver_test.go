@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/codexapp/codexmock"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -644,6 +645,56 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 	}
 }
 
+// Within the wait from its start, a connected Codex with two main
+// conversations, or whose conversations cannot be read, refuses a message at
+// once and holds nothing.
+func TestAStartingCodexRefusesAtOnceWithTwoConversationsOrAFailedRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		loaded func(*codexmock.Server)
+		reason string
+	}{
+		"two conversations": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.LoadThread("thread-2", false, "", 9)
+		}, "could not identify one main Codex conversation"},
+		"a failed read": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.FailReads(map[string]any{"code": -32001, "message": "failed to read thread"})
+		}, "Codex answered error -32001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, _ := newCodexEnv(t)
+			run, _ := e.launchOn(t, "codex")
+			srv, _ := rt.bridge(t, 1)
+			dialed(t, srv, 1)
+			_, send := roomSender(t, e, run, func(cfg *collab.Config) { cfg.Awaiting, cfg.TakeBackHeld = e.sched.Awaiting, e.sched.TakeBackHeld })
+			c.loaded(srv)
+			result, err := send("hello", false)
+			if err != nil {
+				t.Fatalf("post: %v", err)
+			}
+			if !e.sched.codexWaits(run.ID) {
+				t.Fatal("the message was sent after the wait from the agent's start")
+			}
+			m, err := e.db.GetRoomMessage(t.Context(), result.Message.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Outcome == acphost.OutcomeQueued || m.State != store.RoomMessageNotSent || m.Failure == nil || !strings.Contains(m.Failure.Message, c.reason) {
+				t.Fatalf("post = outcome %q, stored %s %+v; want not sent at once: %s", result.Outcome, m.State, m.Failure, c.reason)
+			}
+			if got := e.sched.Awaiting(run.ID, m.ID); got != "" {
+				t.Fatalf("the message is held for %q, want nothing held", got)
+			}
+			if starts := srv.Requests("turn/start"); len(starts) != 0 {
+				t.Fatalf("turn/start = %s, want none", starts)
+			}
+		})
+	}
+}
+
 // Messages sent while a started Codex is still loading its conversation
 // wait for it, in order, and are then sent through its app-server.
 func TestMessagesToACodexLoadingItsConversationWaitForIt(t *testing.T) {
@@ -652,27 +703,14 @@ func TestMessagesToACodexLoadingItsConversationWaitForIt(t *testing.T) {
 	run, _ := e.launchOn(t, "codex")
 	srv, _ := rt.bridge(t, 1)
 	dialed(t, srv, 1)
-	var d delivery
-	for _, text := range []string{"first", "second"} {
-		id := e.sending(t, run.ID, text)
-		outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: id}, false, d.of(text))
-		if err != nil || outcome != acphost.OutcomeQueued {
-			t.Fatalf("Inject(%q) before Codex loaded its conversation = %q, %v; want it queued", text, outcome, err)
-		}
-		if got := e.sched.Awaiting(run.ID, id); got != store.CauseSandbox {
-			t.Fatalf("the message %q waits for %q, want the sandbox", text, got)
-		}
+	_, post := heldRoom(t, e, run.ID)
+	ids := []string{post("first"), post("second")}
+	for _, id := range ids {
+		waitCause(t, e, id, store.CauseSandbox, store.AgentQueued)
 	}
 	srv.StartThread("thread-1", false, "")
-	waitFor(t, "the held messages settled", func() bool {
-		_, one := d.got("first")
-		_, two := d.got("second")
-		return one && two
-	})
-	for _, text := range []string{"first", "second"} {
-		if err, _ := d.got(text); err != nil {
-			t.Fatalf("the message %q: %v", text, err)
-		}
+	for _, id := range ids {
+		waitCause(t, e, id, "", store.AgentDelivered)
 	}
 	if got := promptTexts(t, append(srv.Requests("turn/start"), srv.Requests("turn/steer")...)); !slices.Equal(got, []string{"first", "second"}) {
 		t.Fatalf("turns and steers = %q, want both messages in order", got)

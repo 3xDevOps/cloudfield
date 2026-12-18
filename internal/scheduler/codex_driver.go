@@ -125,7 +125,7 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 	// Codex loads the conversation it resumes after its start.
 	if client != nil && d.s.codexWaits(run.ID) {
 		_, err := client.Conversation(wait)
-		loading = errors.Is(err, codexapp.ErrNoConversation)
+		loading = errors.Is(err, codexapp.ErrNoneLoaded)
 	}
 	cancel()
 	if loading {
