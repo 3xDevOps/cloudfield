@@ -39,11 +39,12 @@ func newResumeID() (string, error) {
 type WriteGate func(ctx context.Context, member domain.MemberID, key SessionKey) error
 
 type Config struct {
-	TranscriptDir string // <data>/transcripts
-	ReplayBytes   int    // scrollback replayed to new attachments; default 1 MiB
-	DefaultCols   uint
-	DefaultRows   uint
-	Gate          WriteGate
+	DurableHistory bool
+	TranscriptDir  string // <data>/transcripts
+	ReplayBytes    int    // scrollback replayed to new attachments; default 1 MiB
+	DefaultCols    uint
+	DefaultRows    uint
+	Gate           WriteGate
 	// OnTitle is declared for the title scanner and never called yet.
 	OnTitle func(key SessionKey, title string)
 	// OnInput reports that member typed into the session, at most once per
@@ -227,6 +228,11 @@ func New(cfg Config) (*Host, error) {
 	}
 	if err := os.MkdirAll(cfg.TranscriptDir, 0o755); err != nil {
 		return nil, fmt.Errorf("ptyhost: create transcript dir: %w", err)
+	}
+	if cfg.DurableHistory {
+		if err := syncHistoryCursorKeyDirectory(filepath.Dir(cfg.TranscriptDir)); err != nil {
+			return nil, fmt.Errorf("ptyhost: sync transcript parent: %w", err)
+		}
 	}
 	h := &Host{
 		cfg:       cfg,
@@ -455,6 +461,12 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	}
 	tr.mu.Lock()
 	err = tr.loadPrefixLocked()
+	tr.durable = h.cfg.DurableHistory
+	if err == nil && tr.durable {
+		if err = tr.f.Sync(); err == nil {
+			err = syncHistoryCursorKeyDirectory(filepath.Dir(path))
+		}
+	}
 	tr.mu.Unlock()
 	if err != nil {
 		_ = tr.close()
@@ -520,8 +532,14 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	}
 	if fresh && recoveredTranscript {
 		s.mu.Lock()
-		s.commitOutputLocked([]byte(freshTerminalReset))
+		err = s.commitOutputLocked([]byte(freshTerminalReset), "")
 		s.mu.Unlock()
+		if err != nil {
+			_ = tr.close()
+			screen.dispose()
+			h.unreserve(key)
+			return err
+		}
 	}
 	if h.cfg.OnTitle != nil {
 		s.onTitle = func(title string) {

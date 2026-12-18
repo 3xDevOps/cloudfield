@@ -60,6 +60,7 @@ var (
 )
 
 type Config struct {
+	DurableHistory bool
 	// Dir is the host directory holding <member>/items.jsonl and the
 	// assistant container's <member>/home, <member>/instructions and
 	// <member>/sock.
@@ -820,8 +821,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantActionsEnv, Value: "1"})
 	}
 	cfg := acphost.Config{
-		LogPath: s.logPath(m.id),
-		Cwd:     scheduler.AssistantCwd,
+		DurableHistory: s.cfg.DurableHistory,
+		LogPath:        s.logPath(m.id),
+		Cwd:            scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
 			Name: "aether", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: env,
 		}}},

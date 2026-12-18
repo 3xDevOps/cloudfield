@@ -132,7 +132,7 @@ func (s *Service) appendLocked(ctx context.Context, m *member, it acphost.Item, 
 	if err := s.ensureLog(ctx, m.id); err != nil {
 		return 0, err
 	}
-	log, err := acphost.OpenLog(s.logPath(m.id))
+	log, err := acphost.OpenLogWithDurability(s.logPath(m.id), s.cfg.DurableHistory)
 	if err != nil {
 		return 0, err
 	}

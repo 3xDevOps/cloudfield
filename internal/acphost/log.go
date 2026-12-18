@@ -88,12 +88,28 @@ type logRecord struct {
 // other unreadable line is an error. Existing history is never compacted.
 // As with appends, the caller must own the run's sole writer.
 func OpenLog(path string) (*Log, error) {
+	return OpenLogWithDurability(path, false)
+}
+
+// OpenLogWithDurability optionally makes each append synchronous so that
+// fanout and the sequence index only advance after the record is on disk.
+func OpenLogWithDurability(path string, durable bool) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("acphost: create item log directory: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	flags := os.O_RDWR | os.O_CREATE | os.O_APPEND
+	if durable {
+		flags |= os.O_SYNC
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("acphost: open item log: %w", err)
+	}
+	if durable {
+		if err := syncDir(filepath.Dir(path)); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("acphost: sync item log directory: %w", err)
+		}
 	}
 	l := &Log{path: path, f: f}
 	if err := l.index(); err != nil {

@@ -1409,11 +1409,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	published := make(chan struct{})
 	logPath := d.s.cfg.PTY.ItemLogPath(runID)
 	cfg := acphost.Config{
-		LogPath:    logPath,
-		SaveImage:  func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data) },
-		Cwd:        d.s.cfg.WorktreeMount,
-		MCPServers: mcp,
-		SessionID:  sessionID,
+		DurableHistory: d.s.cfg.DurableHistory,
+		LogPath:        logPath,
+		SaveImage:      func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data) },
+		Cwd:            d.s.cfg.WorktreeMount,
+		MCPServers:     mcp,
+		SessionID:      sessionID,
 		// Decided before the agent starts: a prompt cannot arrive between.
 		ReplaceLost: unprompted,
 		Logger:      slog.Default().With("run", runID),
@@ -1950,7 +1951,7 @@ func (d *acpDriver) switchNotice(run domain.RunID, severity, title, description 
 // notice appends to the item log of a run with no live session. The caller
 // holds the run's op lock, so no session opens the log meanwhile.
 func (d *acpDriver) notice(run domain.RunID, severity, title, description string) {
-	log, err := acphost.OpenLog(d.s.cfg.PTY.ItemLogPath(run))
+	log, err := acphost.OpenLogWithDurability(d.s.cfg.PTY.ItemLogPath(run), d.s.cfg.DurableHistory)
 	if err != nil {
 		slog.Warn("scheduler: open item log", "run", run, "error", err)
 		return

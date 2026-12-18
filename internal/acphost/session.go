@@ -70,7 +70,8 @@ const titleLookupPages = 10
 
 // Config describes the session to host.
 type Config struct {
-	LogPath string
+	DurableHistory bool
+	LogPath        string
 	// SaveImage stores a base64 image from an agent reply outside the log.
 	SaveImage func(string) (Content, error)
 	// Cwd is the agent's working directory inside its container.
@@ -392,6 +393,9 @@ type Session struct {
 	warnings, shown int
 	// unrecorded is TurnState.Unrecorded for the turn running.
 	unrecorded error
+	// Keeper acknowledgements are cumulative across turns. Once an append
+	// fails, no later marker may discard the missing frame.
+	historyErr error
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.
@@ -405,7 +409,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	log, err := OpenLog(cfg.LogPath)
+	log, err := OpenLogWithDurability(cfg.LogPath, cfg.DurableHistory)
 	if err != nil {
 		_ = w.Close()
 		return nil, err
@@ -794,7 +798,7 @@ func (s *Session) RecordScreen(sc protocol.Screen) (int64, error) {
 		return 0, ErrClosed
 	}
 	it := Item{Kind: KindScreen, Screen: &sc, Turn: s.turn}
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		return 0, fmt.Errorf("acphost: record screen: %w", err)
 	}
 	s.fanoutLocked(it)
@@ -806,7 +810,7 @@ func (s *Session) recordLocked(n Notice) error {
 		return ErrClosed
 	}
 	it := Item{Kind: KindNotice, Notice: &n, Turn: s.turn}
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		return fmt.Errorf("acphost: record notice: %w", err)
 	}
 	s.fanoutLocked(it)
@@ -936,8 +940,16 @@ func (s *Session) emitLocked(it Item) {
 	s.appendLocked(it)
 }
 
+func (s *Session) appendHistoryLocked(it *Item) error {
+	err := s.log.Append(it)
+	if err != nil && s.cfg.DurableHistory && s.historyErr == nil {
+		s.historyErr = err
+	}
+	return err
+}
+
 func (s *Session) appendLocked(it Item) {
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		s.logger.Error("acphost: item not recorded", "kind", it.Kind, "err", err)
 		if s.unrecorded == nil {
 			s.unrecorded = err
@@ -965,12 +977,13 @@ func (s *Session) fanoutLocked(it Item) {
 	}
 }
 
-func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, s.flushText) }
+func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, func() { s.flushText() }) }
 
-func (s *Session) flushText() {
+func (s *Session) flushText() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.proj.flushText()
+	return s.historyErr == nil
 }
 
 func (s *Session) activityLocked(kind, target string) {

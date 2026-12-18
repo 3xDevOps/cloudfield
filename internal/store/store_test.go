@@ -1650,3 +1650,22 @@ func TestRunFinishUnopened(t *testing.T) {
 		})
 	}
 }
+
+func TestDurableCommitsOnEveryWriter(t *testing.T) {
+	db, err := OpenDurable(filepath.Join(t.TempDir(), "durable.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for range 2 {
+		c, err := db.db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		var mode int
+		if err := c.QueryRowContext(t.Context(), "PRAGMA synchronous").Scan(&mode); err != nil || mode != 2 {
+			t.Fatalf("synchronous = %d, want FULL (2), err = %v", mode, err)
+		}
+	}
+}

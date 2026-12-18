@@ -91,9 +91,10 @@ type Confiner interface {
 }
 
 type Config struct {
-	Store   store.Store
-	Runtime runtime.Runtime
-	Bus     events.Bus
+	DurableHistory bool
+	Store          store.Store
+	Runtime        runtime.Runtime
+	Bus            events.Bus
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions

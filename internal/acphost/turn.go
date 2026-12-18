@@ -179,6 +179,9 @@ func (s *Session) Requeue(prompts []Queued) bool {
 // takeLocked has Config.Take record that the prompt tagged tag is handed to
 // the agent now. An untagged prompt is the server's and needs no record.
 func (s *Session) takeLocked(tag string) error {
+	if s.historyErr != nil {
+		return s.historyErr
+	}
 	if tag == "" || s.cfg.Take == nil {
 		return nil
 	}
@@ -541,6 +544,13 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 	s.emitLocked(Item{Kind: KindTurnStart, Origin: origin})
 	s.relogTasksLocked()
 	s.userMessageLocked(blocks)
+	if s.historyErr != nil {
+		sent()
+		s.starting = nil
+		s.turnActive = false
+		s.resolveLocked(ack, errors.Join(s.historyErr, s.giveBackLocked(tag)))
+		return ack
+	}
 	if s.resets(blocks) {
 		s.clearedLocked()
 	}

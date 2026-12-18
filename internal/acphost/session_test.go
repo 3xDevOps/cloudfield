@@ -2066,3 +2066,42 @@ func TestDelegationInputLabelsALaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestDurableHistoryHoldsCumulativeKeeperAck(t *testing.T) {
+	log, err := OpenLogWithDurability(filepath.Join(t.TempDir(), "items.jsonl"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{log: log, cfg: Config{DurableHistory: true}, proj: newProjector(nil, nil, nil)}
+	if err := s.Record(Notice{Title: "recorded"}); err != nil || !s.flushText() {
+		t.Fatalf("recorded item held: %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Record(Notice{Title: "missing"}); !errors.Is(err, ErrLogClosed) {
+		t.Fatalf("append: %v", err)
+	}
+	if s.flushText() {
+		t.Fatal("acknowledged missing item")
+	}
+	s.unrecorded = nil
+	if s.flushText() {
+		t.Fatal("next turn acknowledged across a gap")
+	}
+}
+
+func TestDurableHistoryRefusesPromptBeforeSendingOnLogFailure(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
+		t.Error("agent received an unrecorded prompt")
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, _ := startMock(t, m, Config{DurableHistory: true})
+	if err := s.log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prompt(t.Context(), textPrompt("work"), false, nil); !errors.Is(err, ErrLogClosed) {
+		t.Fatalf("prompt error = %v", err)
+	}
+}
