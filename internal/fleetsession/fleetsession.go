@@ -158,11 +158,13 @@ func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, 
 }
 
 // Options is opts with every document of the fleet link handed to the
-// worker's checks, and with the keys of StartLinked held by the Serve
-// that runs with it.
+// worker's checks, with the keys of StartLinked held by the Serve that
+// runs with it, and with that Serve saying when the machine may take a
+// new VM and when a link may be opened.
 func (s *Sessions) Options(opts fleetlink.Options) fleetlink.Options {
 	opts.ApplyPolicy, opts.ApplyAssignment, opts.RemoveTeam = s.worker.ApplyPolicy, s.worker.ApplyAssignment, s.worker.RemoveTeam
 	opts.ApplyDenyList, opts.StaleLimits = s.applyDenyList, s.worker.StaleLimits
+	opts.LocalReady, opts.DenyListPending = s.LocalReady, s.DenyListPending
 	if s.keys != nil {
 		opts.Keys = s.keys
 	}
@@ -231,9 +233,10 @@ func (s *Sessions) Close() {
 
 // OpenLink opens a link for the controller that presents certificate with
 // the host key hostKey, as the worker's checks do, and cut holds the links
-// that closed. It asks them only while no deny list is owed or pending
-// and an identity key is in force: a certificate refused here raises no
-// team's epoch and closes no link.
+// that closed. It asks them only while no deny list is owed or pending,
+// which one is until the fleet link's Serve holds its keys and after it
+// returned: a certificate refused here raises no team's epoch and closes
+// no link.
 func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time) (link *workercheck.Link, cut []*workercheck.Link, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -242,8 +245,6 @@ func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time) (
 		return nil, nil, err
 	case s.denyPending:
 		return nil, nil, errors.New("fleet sessions: this machine's fleet link has not said that its deny list is in force")
-	case s.keys != nil && len(s.keys.Identity(now)) == 0:
-		return nil, nil, errors.New("fleet sessions: this machine's fleet link is not serving it, or holds no identity key in force")
 	}
 	return s.worker.OpenLink(certificate, hostKey, now)
 }

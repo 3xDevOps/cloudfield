@@ -39,9 +39,20 @@ type service struct {
 	reports  []fleet.Report
 	replies  []func() fleet.ReportReply
 	answered []uint64
-	// lost says the service's answers to the reports it has no reply
-	// queued for do not reach the worker.
-	lost bool
+	// after is how the service answers a report it has no reply queued
+	// for: answered, lost, or an HTTP status that refuses it.
+	after int
+}
+
+const (
+	answered = 0
+	lost     = -1
+)
+
+func (f *service) afterwards(after int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.after = after
 }
 
 // newService starts a service and joins the bench's machine to it.
@@ -113,13 +124,19 @@ func (f *service) report(w http.ResponseWriter, r *http.Request) {
 		f.t.Error(err)
 	}
 	f.reports = append(f.reports, rep)
-	if len(f.replies) == 0 && f.lost {
+	switch {
+	case len(f.replies) != 0 || f.after == answered:
+	case f.after == lost:
 		conn, _, hijackErr := w.(http.Hijacker).Hijack()
 		if hijackErr != nil {
 			f.t.Error(hijackErr)
 			return
 		}
 		_ = conn.Close()
+		return
+	default:
+		w.WriteHeader(f.after)
+		_ = json.NewEncoder(w).Encode(fleet.ErrorBody{Error: "denied", Reason: "refused for the test"})
 		return
 	}
 	var reply fleet.ReportReply
@@ -200,16 +217,8 @@ func (f *service) serve(opts fleetlink.Options, kvm error) (stop, ended func() e
 	return stop, ended
 }
 
-// linked is a session path as the fleet link's callbacks leave it on a
-// machine that passed its self-test and holds no deny list to hand on.
-func (f *service) linked() *Sessions {
-	f.t.Helper()
-	s := f.started()
-	s.LocalReady(true)
-	s.DenyListPending(false)
-	return s
-}
-
+// started is a session path that only the fleet link's Serve tells whether
+// the machine is ready and its deny list in force.
 func (f *service) started() *Sessions {
 	f.t.Helper()
 	joined, err := fleetlink.ReadJoined(f.dir)
@@ -235,27 +244,37 @@ func (f *service) status(what string, ok func(fleetlink.Status) bool) {
 	f.t.Fatalf("the fleet link's status never said %s", what)
 }
 
-// A controller's link opens only while the fleet link's Serve holds an
-// identity key. A fleet service whose answers do not arrive changes
-// nothing here. An open link outlasts the Serve itself, and ends when the
-// session path is closed.
+// unreported says the machine is ready and its last report was not taken.
+func unreported(status fleetlink.Status) bool {
+	return status.State == fleet.StateReady && !status.Accepted && status.Error != ""
+}
+
+// A session path starts with no link allowed and no VM, until the fleet
+// link's Serve says otherwise, and goes back to that when the Serve stops.
+// A fleet service whose answers do not arrive changes nothing. An open
+// link outlasts the Serve, and ends when the session path is closed.
 func TestALinkOutlastsTheFleetLinkAndNotTheSessionPath(t *testing.T) {
 	f := newService(t)
-	s := f.linked()
-	if _, err := f.open(s, teamA, testKey(11)); err == nil || !strings.Contains(err.Error(), "identity key") {
-		t.Errorf("a link before the fleet link serves: %v", err)
+	s := f.started()
+	stopped := func(when string) {
+		t.Helper()
+		if _, err := f.open(s, teamA, testKey(14)); err == nil || !strings.Contains(err.Error(), "deny list") {
+			t.Errorf("%s: a link: %v", when, err)
+		}
+		if err := s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
+			t.Errorf("%s: a VM: %v", when, err)
+		}
 	}
+	stopped("before the fleet link serves")
 
-	f.lost = true
+	f.afterwards(lost)
 	applied := f.queue(f.assigned(teamA))
 	stop, _ := f.serve(s.Options(fleetlink.Options{}), nil)
 	applied()
-	f.status("that a report failed", func(status fleetlink.Status) bool {
-		return status.State == fleet.StateReady && !status.Accepted && status.Error != ""
-	})
+	f.status("that a report failed", unreported)
 	l, err := f.open(s, teamA, testKey(11))
 	if err != nil {
-		t.Fatalf("a link under the fleet link's identity key, its last report failed: %v", err)
+		t.Fatalf("a link while the fleet link serves, its last report lost: %v", err)
 	}
 	acts := func(when string) {
 		t.Helper()
@@ -263,30 +282,33 @@ func TestALinkOutlastsTheFleetLinkAndNotTheSessionPath(t *testing.T) {
 			t.Errorf("%s: a call on the link acts for %q, %v", when, team, teamErr)
 		}
 	}
-	acts("while the fleet link serves and its report failed")
+	acts("while the fleet link serves and its report was lost")
 	if err = s.MayStart(teamA); err != nil {
-		t.Errorf("a VM for the team the fleet link assigned and limited, its last report failed: %v", err)
+		t.Errorf("a VM for the team the fleet link assigned and limited, its last report lost: %v", err)
 	}
 	if err = s.MayStart(teamB); err == nil {
 		t.Error("a VM may start for a team the fleet link did not assign")
 	}
 
-	s.LocalReady(false)
-	if err = s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
-		t.Errorf("a VM on a machine whose self-test refuses it: %v", err)
-	}
-	acts("on a machine whose self-test refuses it")
-	if _, err = f.open(s, teamA, testKey(15)); err != nil {
-		t.Errorf("a link on a machine whose self-test refuses it: %v", err)
-	}
-	s.LocalReady(true)
-
 	if err = stop(); err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
 	acts("after the fleet link stopped")
-	if _, err = f.open(s, teamA, testKey(14)); err == nil || !strings.Contains(err.Error(), "identity key") {
-		t.Errorf("a link after the fleet link stopped: %v", err)
+	stopped("after the fleet link stopped")
+
+	f.afterwards(answered)
+	applied = f.queue(documents())
+	stop, _ = f.serve(s.Options(fleetlink.Options{}), nil)
+	applied()
+	acts("once the fleet link serves again")
+	if _, err = f.open(s, teamA, testKey(14)); err != nil {
+		t.Errorf("a link once the fleet link serves again: %v", err)
+	}
+	if err = s.MayStart(teamA); err != nil {
+		t.Errorf("a VM once the fleet link serves again: %v", err)
+	}
+	if err = stop(); err != nil {
+		t.Fatalf("Serve: %v", err)
 	}
 
 	s.Close()
@@ -296,18 +318,46 @@ func TestALinkOutlastsTheFleetLinkAndNotTheSessionPath(t *testing.T) {
 	if err = s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "shut down") {
 		t.Errorf("after the session path closed a VM may start: %v", err)
 	}
+	if _, err = f.open(s, teamA, testKey(14)); err == nil || !strings.Contains(err.Error(), "shut down") {
+		t.Errorf("after the session path closed a link: %v", err)
+	}
+}
+
+// A machine the fleet service denies, unlike one whose reports are lost,
+// takes no new VM. Its documents, links and the calls on them go on.
+func TestAMachineTheFleetServiceDeniesTakesNoNewVM(t *testing.T) {
+	f := newService(t)
+	s := f.started()
+	f.afterwards(http.StatusForbidden)
+	applied := f.queue(f.assigned(teamA))
+	f.serve(s.Options(fleetlink.Options{}), nil)
+	applied()
+	f.status("that the service denied the machine", unreported)
+	if err := s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
+		t.Errorf("a VM on a machine the fleet service denies: %v", err)
+	}
+	l, err := f.open(s, teamA, testKey(11))
+	if err != nil {
+		t.Fatalf("a link on a machine the fleet service denies: %v", err)
+	}
+	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
+		t.Errorf("a call on the link acts for %q, %v", team, teamErr)
+	}
 }
 
 // What the machine's self-test finds is the fleet link's to report. A
-// machine it refuses still takes its documents, and the calls of a team
-// that has a VM here still reach it.
+// machine it refuses takes no new VM. It still takes its documents, and
+// the calls of a team that has a VM here still reach it.
 func TestAMachineItsSelfTestRefusesStillTakesItsDocuments(t *testing.T) {
 	f := newService(t)
-	s := f.linked()
+	s := f.started()
 	applied := f.queue(f.assigned(teamA))
 	f.serve(s.Options(fleetlink.Options{}), errors.New("no /dev/kvm"))
 	if r := applied(); r.State != fleet.StateRefused || r.Reason != fleet.ReasonKVM {
 		t.Errorf("the machine reported %s, %q", r.State, r.Reason)
+	}
+	if err := s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
+		t.Errorf("a VM on a machine its self-test refuses: %v", err)
 	}
 	l, err := f.open(s, teamA, testKey(11))
 	if err != nil {
@@ -336,7 +386,7 @@ func (f *service) denying(host ed25519.PrivateKey) (reply func() fleet.ReportRep
 // controller it denies raises no epoch, then or as a restart finds it.
 func TestNoLinkOpensBeforeTheStoredDenyListIsInForce(t *testing.T) {
 	f := newService(t)
-	first := f.linked()
+	first := f.started()
 	applied := f.queue(f.assigned(teamA, teamB))
 	stop, _ := f.serve(first.Options(fleetlink.Options{}), nil)
 	applied()
@@ -353,18 +403,13 @@ func TestNoLinkOpensBeforeTheStoredDenyListIsInForce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The fleet link says its list is in force once the checks took it,
-	// and not before: here the test says it for the link.
 	s := f.started()
-	s.LocalReady(true)
 	opts := s.Options(fleetlink.Options{})
 	take, handing, release := opts.ApplyDenyList, make(chan struct{}), make(chan struct{})
 	opts.ApplyDenyList = func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
 		handing <- struct{}{}
 		<-release
-		err := take(ctx, operator, cellID, kind, envelope, keys, now)
-		s.DenyListPending(err != nil)
-		return err
+		return take(ctx, operator, cellID, kind, envelope, keys, now)
 	}
 	applied = f.queue(documents())
 	stop, _ = f.serve(opts, nil)
@@ -392,7 +437,7 @@ func TestNoLinkOpensBeforeTheStoredDenyListIsInForce(t *testing.T) {
 	if err = stop(); err != nil {
 		t.Fatal(err)
 	}
-	again := f.linked()
+	again := f.started()
 	applied = f.queue(documents())
 	f.serve(again.Options(fleetlink.Options{}), nil)
 	applied()
@@ -402,17 +447,22 @@ func TestNoLinkOpensBeforeTheStoredDenyListIsInForce(t *testing.T) {
 }
 
 // A deny list the checks could not take is owed from the moment it was
-// handed to them: no link opens, no call goes on and no VM starts until
-// they took it. The next call hands it to them again, so a link it does
-// not name goes on as it is, and a controller it denies has closed
-// nobody's link meanwhile.
-func TestADenyListTheChecksCouldNotTakeClosesTheSessionPath(t *testing.T) {
+// handed to them, whatever becomes of the fleet service: no call goes on,
+// no VM starts, and no controller, new or denied, opens a link or raises
+// an epoch. Once the checks can store it, the next call hands it to them
+// again: the link it names is cut and the one it does not goes on as it
+// is. A new link waits until the fleet link too has handed it on.
+func TestADenyListTheChecksCouldNotTakeHoldsTheSessionPath(t *testing.T) {
 	f := newService(t)
-	s := f.linked()
-	applied := f.queue(f.assigned(teamA))
+	s := f.started()
+	applied := f.queue(f.assigned(teamA, teamB))
 	stop, _ := f.serve(s.Options(fleetlink.Options{}), nil)
 	applied()
 	l, err := f.open(s, teamA, testKey(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := f.open(s, teamB, testKey(11))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,21 +483,25 @@ func TestADenyListTheChecksCouldNotTakeClosesTheSessionPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply, certificate, denied := f.denying(testKey(11))
+	f.afterwards(lost)
 	f.queue(reply)
-	f.serve(s.Options(fleetlink.Options{}), nil)
-	// The second report of a Serve is the last for a while: once its reply
-	// is dealt with, the fleet link is not handing the list on.
-	f.status("that the checks refused the deny list", func(status fleetlink.Status) bool {
-		return status.State == fleet.StateReady && strings.Contains(status.Unapplied, "worker state")
-	})
-	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr == nil || !strings.Contains(teamErr.Error(), "deny list") {
-		t.Fatalf("under a deny list the checks could not take a call acts for %q, %v", team, teamErr)
+	stop, _ = f.serve(s.Options(fleetlink.Options{}), nil)
+	// The reply with the list was dealt with before the next report, which
+	// is the last for a while: the fleet link is not handing the list on.
+	f.status("that the report after the list was lost", unreported)
+	for what, link := range map[string]*workercheck.Link{"the link the list does not name": l, "the link the list names": named} {
+		if team, teamErr := s.Team(WithLink(t.Context(), link)); teamErr == nil || !strings.Contains(teamErr.Error(), "deny list") {
+			t.Errorf("under a deny list the checks could not take a call on %s acts for %q, %v", what, team, teamErr)
+		}
+	}
+	if err = s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "deny list") {
+		t.Errorf("a VM under a deny list the checks could not take: %v", err)
 	}
 	if _, _, err = s.OpenLink(certificate, denied, f.now); err == nil || !strings.Contains(err.Error(), "deny list") {
 		t.Errorf("the denied controller's link under a deny list the checks could not take: %v", err)
 	}
-	if err = s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "deny list") {
-		t.Errorf("a VM under a deny list the checks could not take: %v", err)
+	if _, err = f.open(s, teamA, testKey(13)); err == nil || !strings.Contains(err.Error(), "deny list") {
+		t.Errorf("a new controller's link under a deny list the checks could not take: %v", err)
 	}
 
 	if err = os.RemoveAll(file); err != nil {
@@ -456,8 +510,31 @@ func TestADenyListTheChecksCouldNotTakeClosesTheSessionPath(t *testing.T) {
 	if err = os.WriteFile(file, kept, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
-		t.Errorf("once the checks took the list, a call on the link the denied controller did not close acts for %q, %v", team, teamErr)
+	acts := func(when string) {
+		t.Helper()
+		if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
+			t.Errorf("%s: a call on the link the list does not name acts for %q, %v", when, team, teamErr)
+		}
+		if team, teamErr := s.Team(WithLink(t.Context(), named)); !errors.Is(teamErr, workercheck.ErrLinkClosed) {
+			t.Errorf("%s: a call on the link the list names acts for %q, %v", when, team, teamErr)
+		}
+	}
+	acts("once the checks can store the list")
+	// The fleet link has not handed the list on with success yet.
+	if _, err = f.open(s, teamA, testKey(13)); err == nil || !strings.Contains(err.Error(), "has not said") {
+		t.Errorf("a new link before the fleet link handed the list on again: %v", err)
+	}
+
+	if err = stop(); err != nil {
+		t.Fatal(err)
+	}
+	f.afterwards(answered)
+	applied = f.queue(documents())
+	f.serve(s.Options(fleetlink.Options{}), nil)
+	applied()
+	acts("once the fleet link handed the list on again")
+	if _, err = f.open(s, teamA, testKey(13)); err != nil {
+		t.Errorf("a new link at the team's own epoch, which the denied controller did not raise: %v", err)
 	}
 	if _, _, err = s.OpenLink(certificate, denied, f.now); !errors.Is(err, workercheck.ErrDenied) {
 		t.Errorf("the denied controller's link once the list is in force: %v", err)
@@ -470,7 +547,7 @@ func TestADenyListTheChecksCouldNotTakeClosesTheSessionPath(t *testing.T) {
 // on throughout.
 func TestAKeyThatCannotBeWrittenOpensNoLinkUntilItCan(t *testing.T) {
 	f := newService(t)
-	s := f.linked()
+	s := f.started()
 	applied := f.queue(f.assigned(teamA))
 	stop, _ := f.serve(s.Options(fleetlink.Options{}), nil)
 	applied()
@@ -513,8 +590,8 @@ func TestAKeyThatCannotBeWrittenOpensNoLinkUntilItCan(t *testing.T) {
 	if _, err = f.openUnder(next, s, teamA, testKey(13)); err == nil {
 		t.Error("a link opened under a key that was not written")
 	}
-	if _, err = f.open(s, teamA, testKey(13)); err == nil || !strings.Contains(err.Error(), "identity key") {
-		t.Errorf("a link under the earlier key after a key could not be written: %v", err)
+	if _, err = f.open(s, teamA, testKey(13)); err == nil {
+		t.Error("a link opened under the earlier key after a key could not be written")
 	}
 	acts("after a key could not be written")
 
