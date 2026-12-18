@@ -138,6 +138,24 @@ func latest(times ...time.Time) time.Time {
 	return last
 }
 
+// logTimed writes one line of the record scripts/release-proof.sh reads:
+// what is due when run's sandbox is to go, held when something keeps it
+// past that time, done when it went and off when the session is no longer
+// finished.
+func (s *Scheduler) logTimed(what string, run domain.RunID, rule string, due time.Time, more ...any) {
+	slog.Info("scheduler: timed release "+what, append([]any{"run", run, "rule", rule, "due", due, "due_unix", due.Unix(), "at_unix", s.cfg.Now().Unix()}, more...)...)
+}
+
+// timedOffLocked drops the time e's sandbox was due, and says so in the
+// record: its session is no longer finished, the rule no longer covers it,
+// or something else ends or releases it. The caller holds s.mu.
+func (s *Scheduler) timedOffLocked(e *supervised) {
+	if !e.timed.Due.IsZero() {
+		s.logTimed("off", e.runID, e.timed.Rule, e.timed.Due)
+		e.timed.Due, e.timedHold = time.Time{}, ""
+	}
+}
+
 // timedOn reports whether a timed release is set.
 func (s *Scheduler) timedOn() bool {
 	return s.cfg.FinishedReleaseAfter > 0 || s.cfg.HelperReleaseAfter > 0
@@ -198,6 +216,7 @@ func (s *Scheduler) timedActivityLocked(e *supervised, to domain.RunActivity, no
 	switch {
 	case !s.timedOn():
 	case to != domain.ActivityFinished:
+		s.timedOffLocked(e)
 		e.timed, e.timedHold, e.timedCheck = timedClock{Work: e.timed.Work}, "", time.Time{}
 	case e.activity != domain.ActivityFinished || e.timed.Finished.IsZero():
 		e.timed, e.timedHold, e.timedCheck = timedClock{Finished: now, Work: e.timed.Work}, "", time.Time{}
@@ -329,10 +348,13 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 	e.timedBase = latest(e.timed.Finished, e.lastUsed, e.timed.Work)
 	due, hold := judgeTimed(s.timedFactsLocked(e, read), now)
 	if !due.Equal(e.timed.Due) || read.rule != e.timed.Rule {
+		if due.IsZero() {
+			s.timedOffLocked(e)
+		}
 		e.timed.Due, e.timed.Rule, e.timedHold = due, read.rule, ""
 		s.flushTimedLocked(e)
 		if !due.IsZero() {
-			slog.Info("scheduler: timed release due", "run", e.runID, "rule", read.rule, "due", due)
+			s.logTimed("due", e.runID, read.rule, due)
 		}
 	}
 	if due.IsZero() {
@@ -390,7 +412,7 @@ func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration) {
 	rule, due := e.timed.Rule, e.timed.Due
 	s.mu.Unlock()
 	if news {
-		slog.Info("scheduler: timed release held", "run", e.runID, "rule", rule, "due", due, "reason", hold)
+		s.logTimed("held", e.runID, rule, due, "reason", hold)
 	}
 }
 

@@ -260,6 +260,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		return
 	}
 	intent := *entry.end
+	if intent.Timed == nil {
+		s.timedOffLocked(entry)
+	}
 	releasing := intent.Kind == endKindReleasing
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
@@ -341,7 +344,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if releasing {
 			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
 				if t := intent.Timed; t != nil {
-					slog.Info("scheduler: timed release done", "run", entry.runID, "rule", t.Rule, "due", t.Due, "kept_checkout", !removed || !saved)
+					s.logTimed("done", entry.runID, t.Rule, t.Due)
 				}
 				return
 			}

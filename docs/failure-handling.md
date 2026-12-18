@@ -2725,7 +2725,19 @@ with its disks, and the server tries again an hour later.
 The server log is the record. `scheduler: timed release due` names the
 session, the rule and the time. `scheduler: timed release held` adds the
 condition that failed, once each time it changes.
-`scheduler: timed release done` marks a release.
+`scheduler: timed release done` marks a release, and
+`scheduler: timed release off` a time that no longer applies: the session
+is no longer finished, or something else ended or released it.
+
+`scripts/release-proof.sh` checks that record:
+
+```sh
+journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
+```
+
+It exits 1 and names each sandbox that was released more than 5 minutes
+after its time (`--grace` seconds), released before it, or due with no
+release and no hold logged.
 
 ## Disk limit per session
 

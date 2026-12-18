@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // passingFacts are the facts of a finished session that sleeps an hour past
@@ -255,5 +256,204 @@ func TestBytesOnAForwardedPortHoldATimedReleaseAndAreNoUse(t *testing.T) {
 	}
 	if due := e.entryOf(run).timed.Due; time.Until(due) < 59*time.Minute {
 		t.Fatalf("the release is due at %s; want an hour after the bytes", due)
+	}
+}
+
+// A timed release a restart cut short is checked again by the next server
+// before it removes anything: it goes on only for the sandbox the check saw
+// and with its work proven, and is taken back otherwise.
+func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		proof    error
+		unwired  bool
+		sandbox  string
+		step     string
+		released bool
+		asked    int
+		hold     string
+	}{
+		"proven while saving":      {step: protocol.SandboxStepSave, released: true, asked: 1},
+		"proven after the publish": {step: protocol.SandboxStepRemove, released: true, asked: 1},
+		"not proven":               {step: protocol.SandboxStepSave, proof: errors.New("one tree has no copy"), asked: 1, hold: "F5: one tree has no copy"},
+		"no proof on this server":  {step: protocol.SandboxStepSave, unwired: true, hold: "F5: this server cannot prove that the work is saved"},
+		"another sandbox":          {step: protocol.SandboxStepRemove, sandbox: "another", hold: "F3: the sandbox ran since the check"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &proofs{err: tc.proof}
+			e := newTestEnv(t, func(cfg *Config) {
+				cfg.FinishedReleaseAfter = time.Hour
+				if !tc.unwired {
+					cfg.WorkProof, cfg.ReturnProof = p, p
+				}
+			})
+			ctx := t.Context()
+			run, _ := e.launchFake(t, "timed release across a restart")
+			e.sched.mu.Lock()
+			entry := e.sched.runs[run.ID]
+			sc, seen := entry.sidecar(), sandboxInstance(entry)
+			e.sched.mu.Unlock()
+			if err := e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.sandbox != "" {
+				seen = tc.sandbox
+			}
+			sc.Ending = &endIntent{
+				Kind: endKindReleasing, Prefix: "wip: ", Step: tc.step, Reason: timedFinishedReason,
+				Timed: &timedIntent{Rule: timedFinished, Due: time.Now().UTC().Add(-time.Minute), Sandbox: seen},
+			}
+			if err := e.sched.writeSidecar(sc); err != nil {
+				t.Fatal(err)
+			}
+			s2 := e.newScheduler(t, e.rt, newFakePTY())
+			if err := s2.recoverRuns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := s2.Sandbox(run.ID); got.State != protocol.SandboxReleasing {
+				t.Fatalf("sandbox after the restart = %+v; want the release waiting to go on", got)
+			}
+			s2.drainOne(ctx)
+			if tc.released {
+				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run.ID).State == protocol.SandboxNone })
+				if p.asked() != tc.asked || e.rt.byName(string(run.ID)) != nil {
+					t.Fatalf("asked for proof %d times, sandbox kept %v; want %d and the sandbox gone", p.asked(), e.rt.byName(string(run.ID)) != nil, tc.asked)
+				}
+				return
+			}
+			waitFor(t, "the release to be taken back", func() bool {
+				s2.mu.Lock()
+				defer s2.mu.Unlock()
+				entry := s2.runs[run.ID]
+				return entry != nil && entry.end == nil && entry.endDone == nil && entry.timedHold == tc.hold
+			})
+			row, err := e.db.GetRun(ctx, run.ID)
+			if err != nil || !row.Status.Live() || row.SandboxReleasedAt != nil || e.rt.byName(string(run.ID)) == nil || p.asked() != tc.asked {
+				t.Fatalf("row %+v, %v, sandbox kept %v, proof asked %d times; want the session open with its sandbox and %d",
+					row, err, e.rt.byName(string(run.ID)) != nil, p.asked(), tc.asked)
+			}
+			if left, err := s2.readSidecar(run.ID); err != nil || left.Ending != nil || time.Until(left.Timed.Retry) < 50*time.Minute {
+				t.Fatalf("record: release %+v, next try %s, %v; want no release and a try in an hour", left.Ending, left.Timed.Retry, err)
+			}
+		})
+	}
+}
+
+// A release taken back because a person used the session while it ran
+// starts the sandbox that person asked for.
+func TestAUseDuringATimedReleaseTakesItBack(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := timedEnv(t, p)
+	run := e.finishedAsleep(t, 2*time.Hour)
+	entry := e.entryOf(run)
+	e.sched.mu.Lock()
+	entry.end = &endIntent{Kind: endKindReleasing, StartAfter: true}
+	entry.finalizing = true
+	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: entry.asleepSince}
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	ok, startAfter := e.sched.proveTimed(t.Context(), entry, seen, cid, true)
+	e.sched.mu.Lock()
+	taken := entry.end == nil && !entry.finalizing
+	e.sched.mu.Unlock()
+	if ok || !startAfter || !taken || p.asked() != 0 || e.timedHold(run) != "F3: a person used the session" {
+		t.Fatalf("goes on %v, start after %v, taken back %v, proof asked %d times, held by %q; want the release taken back for the person's use with no proof asked",
+			ok, startAfter, taken, p.asked(), e.timedHold(run))
+	}
+}
+
+// A sandbox that slept again since the check is not the one the check saw.
+func TestATimedReleaseIsTakenBackWhenTheSandboxRanSinceTheCheck(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := timedEnv(t, p)
+	run := e.finishedAsleep(t, 2*time.Hour)
+	entry := e.entryOf(run)
+	e.sched.mu.Lock()
+	entry.end = &endIntent{Kind: endKindReleasing}
+	entry.finalizing = true
+	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: entry.asleepSince.Add(-time.Minute)}
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	if ok, _ := e.sched.proveTimed(t.Context(), entry, seen, cid, true); ok || p.asked() != 0 || e.timedHold(run) != "F3: the sandbox ran since the check" {
+		t.Fatalf("goes on %v, proof asked %d times, held by %q; want it taken back unproven", ok, p.asked(), e.timedHold(run))
+	}
+	e.sched.mu.Lock()
+	entry.end, entry.finalizing, seen.Asleep = &endIntent{Kind: endKindReleasing}, true, entry.asleepSince
+	e.sched.mu.Unlock()
+	if ok, _ := e.sched.proveTimed(t.Context(), entry, seen, cid, false); ok || p.asked() != 0 || e.timedHold(run) != "F5: the session's work could not be committed and published" {
+		t.Fatalf("with its work not saved: goes on %v, proof asked %d times, held by %q", ok, p.asked(), e.timedHold(run))
+	}
+}
+
+// A subsession waits the helper time from when its parent's agent read its
+// latest report, and the finished time while that report is unread.
+func TestAHelperCountsFromWhenItsParentReadItsReport(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.FinishedReleaseAfter, cfg.HelperReleaseAfter = time.Hour, 15*time.Minute
+	})
+	ctx := t.Context()
+	parent := e.launchACP(t, "parent")
+	reserved, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{
+		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchACP,
+		Purpose: "help", Task: "help", IdempotencyKey: "k", RequestHash: "h",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &domain.Run{ID: reserved.RunID, WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "help", Harness: "fake",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err = e.db.CreateRunWithID(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	helper := &supervised{runID: child.ID}
+	read := func() timedRead {
+		t.Helper()
+		r, err := e.sched.readTimed(ctx, helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := read(); r.rule != timedHelper || r.after != time.Hour || !r.handed.IsZero() {
+		t.Fatalf("before its report was read: %+v; want the helper rule on the finished time", r)
+	}
+	report := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "r1"}
+	if err = e.db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	mail := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: child.ID, ToRun: parent.ID, Body: "done", CorrelationID: report.ID, IdempotencyKey: "m1"}
+	if err = e.db.AppendRunMessage(ctx, mail, 16); err != nil {
+		t.Fatal(err)
+	}
+	if r := read(); r.after != time.Hour || !r.handed.IsZero() {
+		t.Fatalf("with its report unread: %+v; want the finished time", r)
+	}
+	if _, _, _, err = e.db.DeliverRunMessages(ctx, parent.ID, "", 16); err != nil {
+		t.Fatal(err)
+	}
+	r := read()
+	if r.after != 15*time.Minute || r.handed.IsZero() {
+		t.Fatalf("with its report read: %+v; want the helper time from the reading", r)
+	}
+	// The report itself is older than its reading: the time counts from the
+	// reading, and from a later use or work when there is one.
+	helper.timed.Finished, helper.status, helper.activity = r.handed.Add(-time.Hour), domain.RunNeedsAttention, domain.ActivityFinished
+	e.sched.mu.Lock()
+	due, _ := judgeTimed(e.sched.timedFactsLocked(helper, r), r.handed)
+	helper.timed.Work = r.handed.Add(time.Minute)
+	later, _ := judgeTimed(e.sched.timedFactsLocked(helper, r), r.handed)
+	e.sched.mu.Unlock()
+	if want := r.handed.Add(15 * time.Minute); !due.Equal(want) || !later.Equal(want.Add(time.Minute)) {
+		t.Fatalf("due %s, and %s after later work; want %s and a minute more", due, later, want)
+	}
+
+	e.sched.cfg.HelperReleaseAfter = 0
+	if off := read(); off.after != 0 {
+		t.Fatalf("with no helper time set: %+v; want the rule off for a subsession", off)
 	}
 }
