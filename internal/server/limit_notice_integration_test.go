@@ -58,11 +58,11 @@ func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
 	}
 	hook := func(harness, event string) string {
 		t.Helper()
-		code, stdout := exec("echo '{}' | " + coordtransport.CloudfieldCLIPath + " hook " + harness + " " + event)
+		code, out := exec("echo '{}' | " + coordtransport.CloudfieldCLIPath + " hook " + harness + " " + event + " 2>&1")
 		if code != 0 {
-			t.Fatalf("hook %s %s: exit %d: %s", harness, event, code, stdout)
+			t.Fatalf("hook %s %s: exit %d: %s", harness, event, code, out)
 		}
-		return stdout
+		return out
 	}
 	for _, h := range [][2]string{{"claude", "PostToolBatch"}, {"codex", "PostToolUse"}} {
 		if out := hook(h[0], h[1]); out != "" {
@@ -73,18 +73,23 @@ func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
 	if code, out := exec("tail /dev/zero"); code == 0 {
 		t.Fatalf("a command that fills memory ended with exit 0: %s", out)
 	}
+	// A session's hooks may ask the server once a second on end, so the two
+	// take turns, one a second.
 	announced := map[string]time.Duration{}
-	waitFor(t, 45*time.Second, "the Claude Code and Codex hooks to announce the notice", func() bool {
-		for _, h := range [][2]string{{"claude", "PostToolBatch"}, {"codex", "PostToolUse"}} {
-			if _, done := announced[h[0]]; done {
-				continue
-			}
-			if out := hook(h[0], h[1]); strings.Contains(out, "inbox") {
-				announced[h[0]] = time.Since(killed)
-			}
+	hooks := [][2]string{{"claude", "PostToolBatch"}, {"codex", "PostToolUse"}}
+	for i := 0; len(announced) < len(hooks); i++ {
+		if time.Since(killed) > 45*time.Second {
+			t.Fatalf("45s after the kill the hooks that announced the notice are %v, want both", announced)
 		}
-		return len(announced) == 2
-	})
+		time.Sleep(time.Second)
+		h := hooks[i%len(hooks)]
+		if _, done := announced[h[0]]; done {
+			continue
+		}
+		if out := hook(h[0], h[1]); strings.Contains(out, "inbox") {
+			announced[h[0]] = time.Since(killed)
+		}
+	}
 	for harness, took := range announced {
 		t.Logf("the %s hook announced the notice %s after the kill", harness, took.Round(time.Millisecond))
 		if took > 35*time.Second {

@@ -20,7 +20,8 @@ import (
 // status or inbox for it.
 func TestIntegrationALimitNoticeReachesRunningAgents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
+	// The agents' cases run in parallel, after this function returns.
+	t.Cleanup(cancel)
 	r := startRealAgents(ctx, t, func(cfg *Config) {
 		cfg.LimitNotices = true
 		cfg.RunMemoryBytes = 2 << 30
