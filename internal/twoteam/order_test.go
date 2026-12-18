@@ -345,10 +345,23 @@ var afterCapCases = []ruleCase{
 			t.Errorf("control: a create once the report was taken: %v", err)
 		}
 
+		// What is reported is the cap the slice has, not the limit: with
+		// the cap switched off that is none.
+		on.Limit.MemoryCap = false
+		from = u.n()
+		if err = b.policy(signed.Limits, limits(5, 4*gib)); err != nil {
+			t.Fatal(err)
+		}
+		inOrder("a memory limit on a machine with the cap off", from, 0)
+		if at := u.first(from, fmt.Sprintf("after %s %d", b.a.team, 4*gib)); at >= 0 {
+			t.Errorf("a cap the slice does not have was reported: %s", u.calls[at])
+		}
+		on.Limit.MemoryCap = true
+
 		// No cap any more is reported as 0, and so is the slice's removal,
 		// after the slice stopped.
 		from = u.n()
-		if err = b.policy(signed.Limits, limits(5, 0)); err != nil {
+		if err = b.policy(signed.Limits, limits(6, 0)); err != nil {
 			t.Fatal(err)
 		}
 		inOrder("limits with no memory limit", from, 0)
