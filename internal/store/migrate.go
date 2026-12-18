@@ -4611,8 +4611,10 @@ CREATE TABLE parked_checkouts (
 	checkout TEXT NOT NULL,
 	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
 	park BLOB NOT NULL,
+	selected INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (run_id, checkout, manifest)
 );
+CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
 `,
 }
 

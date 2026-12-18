@@ -50,6 +50,10 @@ func TestParkReceiptWaitsForTheRecordedSession(t *testing.T) {
 	if err = artifact.VerifyDelete(run.ID, 0, 1, artifact.Digest{}, []domain.RunID{park.Checkout}, []artifact.Receipt{receipt}); err != nil {
 		t.Fatal(err)
 	}
+	keys := []domain.RunID{park.Checkout}
+	if err = db.SelectParks(ctx, run.ID, 0, 1, keys, []artifact.Receipt{receipt}); err != nil {
+		t.Fatal(err)
+	}
 	again, err := save()
 	if err != nil || receipt != again {
 		t.Fatalf("retry: %+v, %v", again, err)
@@ -61,6 +65,20 @@ func TestParkReceiptWaitsForTheRecordedSession(t *testing.T) {
 	park.At = park.At.Add(time.Hour)
 	newer, err := save()
 	if err != nil {
+		t.Fatal(err)
+	}
+	extra := newer
+	extra.Checkout = "extra"
+	extra.Manifest[0]++
+	both := []artifact.Receipt{newer, extra}
+	if err = db.SelectParks(ctx, run.ID, 0, 2, append(keys, extra.Checkout), both); !errors.Is(err, ErrConflict) {
+		t.Fatalf("selected incomplete set: %v", err)
+	}
+	selected, err := db.SelectedParks(ctx, run.ID)
+	if err != nil || len(selected) != 1 || selected[park.Checkout].Manifest != receipt.Manifest {
+		t.Fatalf("lost previous selection: %v %v", selected, err)
+	}
+	if err = db.SelectParks(ctx, run.ID, 0, 2, keys, both[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.ForgetPark(ctx, run.ID, park.Checkout, receipt.Manifest); err != nil {

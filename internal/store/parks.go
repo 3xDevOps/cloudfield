@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -85,4 +86,71 @@ func (d *DB) ForgetPark(ctx context.Context, run, key domain.RunID, manifest art
 			WHERE run_id = ? AND checkout = ? AND manifest = ?`, run, key, manifest[:])
 		return err
 	})
+}
+
+// SelectParks makes a complete set available to a re-created sandbox.
+// The caller holds the stopped VM through selection. A partial retry must
+// never mix two snapshots of the same session.
+func (d *DB) SelectParks(ctx context.Context, run domain.RunID, generation int64, wake uint64, keys []domain.RunID, receipts []artifact.Receipt) error {
+	if len(keys) != len(receipts) {
+		return ErrConflict
+	}
+	if err := artifact.VerifyDelete(run, generation, wake, artifact.Digest{}, keys, receipts); err != nil {
+		return err
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDurableWriter(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE parked_checkouts SET selected = 0 WHERE run_id = ? AND selected = 1", run); err != nil {
+			return err
+		}
+		for _, r := range receipts {
+			var raw []byte
+			err := tx.QueryRowContext(ctx, `UPDATE parked_checkouts SET selected = 1
+				WHERE run_id = ? AND checkout = ? AND manifest = ?
+				AND EXISTS (SELECT 1 FROM runs WHERE id = ? AND vm_generation = ?)
+				RETURNING park`, run, r.Checkout, r.Manifest[:], run, generation).Scan(&raw)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+			var p artifact.Park
+			if err = json.Unmarshal(raw, &p); err != nil {
+				return err
+			}
+			if p.Run != run || p.Checkout != r.Checkout || p.Generation != generation || p.Wake != wake ||
+				r.Kind != "park" || p.Manifest != r.Manifest || p.Size != r.Size || !p.At.Equal(r.At) || p.Clean != r.Clean {
+				return ErrConflict
+			}
+		}
+		return nil
+	})
+}
+
+func (d *DB) SelectedParks(ctx context.Context, run domain.RunID) (map[domain.RunID]artifact.Park, error) {
+	rows, err := d.db.QueryContext(ctx, "SELECT checkout, manifest, park FROM parked_checkouts WHERE run_id = ? AND selected = 1", run)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	parks := make(map[domain.RunID]artifact.Park)
+	for rows.Next() {
+		var key domain.RunID
+		var raw, manifest []byte
+		if err = rows.Scan(&key, &manifest, &raw); err != nil {
+			return nil, err
+		}
+		var p artifact.Park
+		if err = json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.Run != run || p.Checkout != key || !bytes.Equal(p.Manifest[:], manifest) {
+			return nil, errors.New("store: parked checkout does not match selection")
+		}
+		parks[key] = p
+	}
+	return parks, rows.Err()
 }
