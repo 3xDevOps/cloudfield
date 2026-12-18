@@ -20,7 +20,7 @@ func TestOperatorStatusAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	data := []byte(`{"seq":7,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{"vcpus":4}}`)
 	if err = os.WriteFile(filepath.Join(dir, "operator.last.json"), data, 0600); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestOperatorStatusAfterRestart(t *testing.T) {
 	if err = svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	defer svc.Close()
+	defer func() { _ = svc.Close() }()
 	socket := filepath.Join(dir, "operator.sock")
 	st, err := os.Stat(socket)
 	if err != nil || st.Mode().Perm() != 0600 {
@@ -48,14 +48,14 @@ func TestOperatorStatusAfterRestart(t *testing.T) {
 	}}}
 	defer client.CloseIdleConnections()
 	status := func() operator.Status {
-		resp, err := client.Get("http://localhost/v1/operator")
-		if err != nil {
-			t.Fatal(err)
+		resp, getErr := client.Get("http://localhost/v1/operator")
+		if getErr != nil {
+			t.Fatal(getErr)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var out operator.Status
-		if err = json.NewDecoder(resp.Body).Decode(&out); err != nil {
-			t.Fatal(err)
+		if getErr = json.NewDecoder(resp.Body).Decode(&out); getErr != nil {
+			t.Fatal(getErr)
 		}
 		return out
 	}
