@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/peer"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -36,10 +37,10 @@ func teamSignIn(found func(domain.MemberID, string) (bool, error)) func(context.
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
-		if err != nil || agent == "" {
+		if err != nil {
 			return false, err
 		}
-		return found(member, agent)
+		return assistant.HasLogin(agent, func(name string) (bool, error) { return found(member, name) })
 	}
 }
 

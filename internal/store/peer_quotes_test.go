@@ -183,3 +183,34 @@ func TestPeerPreviewChecksParticipationBeforeSignIn(t *testing.T) {
 		t.Fatalf("preview = %+v, %v", q, err)
 	}
 }
+
+func TestSharedLookupAuthorizesTurnBeforeKeyResult(t *testing.T) {
+	f := newPeerMemory(t)
+	enableTeamForTest(t, f.DB)
+	ctx := t.Context()
+	first, err := f.policy.AskShared(ctx, f.b, f.r, allowQuote)
+	if err != nil || first.State != "unavailable" || first.ID == "" {
+		t.Fatalf("empty lookup: %+v, %v", first, err)
+	}
+	deny := func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+		return peer.ErrUnavailable
+	}
+	other := f.b
+	other.Turn = "other"
+	for _, b := range []peer.Binding{f.b, other} {
+		for _, use := range []string{"same", "changed", "new"} {
+			req := f.r
+			switch use {
+			case "changed":
+				req.Topic = "next"
+			case "new":
+				req.Key = "another"
+			}
+			got, askErr := f.policy.AskShared(ctx, b, req, deny)
+			if askErr != nil || got != (PeerReceipt{State: "unavailable"}) {
+				t.Errorf("turn %s, key %s: %+v, %v", b.Turn, use, got, askErr)
+			}
+		}
+	}
+	f.count(t, "peer_request", 1)
+}

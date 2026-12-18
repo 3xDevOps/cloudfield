@@ -246,3 +246,79 @@ func TestTeamRestartClosesPendingLookups(t *testing.T) {
 		t.Fatalf("restart %+v, %v", receipt, err)
 	}
 }
+
+func TestTeamSignInAfterNewConversation(t *testing.T) {
+	s, _, owner, ws := newWorkspaceDeletionServer(t)
+	db, ctx := s.db, t.Context()
+	db.SetAssistantMemory(true)
+	if err := db.EnableAssistantTeam(ctx); err != nil {
+		t.Fatal(err)
+	}
+	device := teamDevice(t, db, owner.ID)
+	if err := db.PutAssistantSession(ctx, &store.AssistantSession{MemberID: owner.ID, Agent: "codex", HarnessSessionID: "synthetic"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MarkAssistantFirstPrompt(ctx, owner.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ResetAssistantSession(ctx, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	ready := false
+	policy := store.PeerPolicyStore{DB: db, Now: time.Now, SignedIn: teamSignIn(func(id domain.MemberID, agent string) (bool, error) {
+		return ready && id == owner.ID && agent == "codex", nil
+	})}
+	if err := policy.Enroll(ctx, device, ws.ID); !errors.Is(err, peer.ErrUnavailable) {
+		t.Fatalf("no ready agent: %v", err)
+	}
+	ready = true
+	if err := policy.Enroll(ctx, device, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTeamSweepRetiresStoredRequests(t *testing.T) {
+	s, _, owner, ws := newWorkspaceDeletionServer(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	to := memoryMember(t, s, "Blair")
+	if err := s.db.GrantWorkspace(ctx, ws.ID, to, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC()
+	db := store.PeerStore{DB: s.db, Now: func() time.Time { return start }, Check: func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+		return nil
+	}}
+	b := peer.Binding{Member: owner.ID, Turn: "turn-a"}
+	r := peer.Request{Workspace: ws.ID, To: to, Kind: "preference", Topic: "queue", Key: "ask-1"}
+	first, fresh, err := db.Reserve(ctx, b, r)
+	if err != nil || !fresh || first.State != "pending" {
+		t.Fatalf("reserve: %+v %v", first, err)
+	}
+	for _, age := range []time.Duration{time.Minute, 31 * 24 * time.Hour} {
+		at := start.Add(age)
+		tick := make(chan time.Time)
+		done := make(chan struct{})
+		run, stop := context.WithCancel(ctx)
+		go func() { defer close(done); sweep(run, s.db, s.assistant, tick, func() time.Time { return at }) }()
+		select {
+		case tick <- at:
+		case <-time.After(5 * time.Second):
+			stop()
+			t.Fatal("sweep deadline")
+		}
+		stop()
+		<-done
+		if age == time.Minute {
+			got, resultErr := db.Result(ctx, b, first.ID)
+			if resultErr != nil || got.State != "unavailable" || got.ExpiresAt != nil {
+				t.Errorf("after expiry: %+v %v", got, resultErr)
+			}
+		}
+	}
+	db.Now = func() time.Time { return start.Add(31 * 24 * time.Hour) }
+	again, fresh, err := db.Reserve(ctx, b, r)
+	if err != nil || !fresh || again.ID == first.ID {
+		t.Fatalf("after retention: %+v %v", again, err)
+	}
+}

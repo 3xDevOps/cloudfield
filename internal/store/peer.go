@@ -191,16 +191,19 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 		prior, err := scanPeer(tx.QueryRowContext(ctx, "SELECT "+peerColumns+" FROM peer_request WHERE from_member=? AND idempotency_key=?", b.Member, r.Key))
 		if err == nil {
 			match := bytes.Equal(prior.hash, h[:])
-			if r.Kind == "fyi" {
+			if authorizeMiss != nil {
 				a, owner, actorErr := PeerActors(ctx, tx, b, r)
 				if actorErr != nil && (a.ID == "" || !errors.Is(actorErr, peer.ErrUnavailable)) {
 					return actorErr
 				}
 				p := peer.Record{Binding: b, Request: r, EffectiveKind: r.Kind}
-				if match && actorErr == nil {
+				if r.Kind == "fyi" && match && actorErr == nil {
 					return s.Check(ctx, tx, b, p, a, owner, nil)
 				}
-				if authErr := authorizeMiss(ctx, tx, b, p, a, owner, nil); authErr != nil || match {
+				if r.Kind != "fyi" && match {
+					p = prior.Record
+				}
+				if authErr := authorizeMiss(ctx, tx, b, p, a, owner, nil); authErr != nil || r.Kind == "fyi" && match {
 					return authErr
 				}
 			}
