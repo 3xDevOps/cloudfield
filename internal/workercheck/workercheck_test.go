@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
@@ -26,10 +27,12 @@ var t0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 // team certificate writes it.
 var controller = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
 
-// check is the shape of the fleet link's three hooks for a document.
-type check = func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error
+// A worker's three readers are the fleet link's hooks for a document.
+var _ = func(w *Worker) fleetlink.Options {
+	return fleetlink.Options{ApplyPolicy: w.ApplyPolicy, ApplyAssignment: w.ApplyAssignment, RemoveTeam: w.RemoveTeam}
+}
 
-var _ = []check{(*Worker)(nil).ApplyPolicy, (*Worker)(nil).ApplyAssignment, (*Worker)(nil).RemoveTeam}
+var _ Enforcer = (*SliceEnforcer)(nil)
 
 type signers struct{ identity, placement ed25519.PrivateKey }
 

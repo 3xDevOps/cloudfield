@@ -2,7 +2,6 @@ package workercheck
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -31,7 +30,7 @@ func same(a, b any) bool {
 // and in force on the machine, so the caller acknowledges nothing before.
 // A document already held is put in force again and changes nothing.
 func (w *Worker) ApplyPolicy(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
-	if err := w.here(kind, operator, cellID, ""); err != nil {
+	if err := w.here(kind, operator, cellID); err != nil {
 		return err
 	}
 	w.policy.Lock()
@@ -95,10 +94,28 @@ func (w *Worker) applyLimits(ctx context.Context, envelope string, keys []ed2551
 		err = w.update(func(s *State) { put(&s.Limits, doc.TeamID, doc) })
 	}
 	w.mu.Unlock()
-	if err != nil || removed || doc.MinReader > Version {
+	if err != nil || removed {
 		return err
 	}
-	return w.cfg.Enforcer.TeamLimits(ctx, teamkey.Key(doc.TeamID), doc.Limits)
+	return w.enforce(ctx, doc.TeamID)
+}
+
+// enforce puts team's stored limits in force on the machine, with
+// w.policy held. Until it has, the team creates nothing: see policyFor.
+func (w *Worker) enforce(ctx context.Context, team string) error {
+	w.mu.Lock()
+	doc, ok := w.state.Limits[team]
+	w.mu.Unlock()
+	if !ok || doc.MinReader > Version {
+		return nil
+	}
+	if err := w.cfg.Enforcer.TeamLimits(ctx, teamkey.Key(team), doc.Limits); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	w.inForce[team] = doc.Seq
+	w.mu.Unlock()
+	return nil
 }
 
 func (w *Worker) applySettings(ctx context.Context, envelope string, keys []ed25519.PublicKey, now time.Time) error {
@@ -118,7 +135,7 @@ func (w *Worker) applySettings(ctx context.Context, envelope string, keys []ed25
 	case now.Before(doc.IssuedAt.Add(-signed.ClockTolerance)):
 		return fmt.Errorf("%w: settings issued at %s", ErrNotYetValid, doc.IssuedAt.Format(time.RFC3339))
 	}
-	if err := w.here("settings", doc.Operator, doc.CellID, ""); err != nil {
+	if err := w.here("settings", doc.Operator, doc.CellID); err != nil {
 		return err
 	}
 
@@ -152,41 +169,66 @@ func (w *Worker) Reconcile(ctx context.Context) error {
 	defer w.policy.Unlock()
 	w.mu.Lock()
 	settings := w.state.Settings
-	var limits []operator.LimitsDocument
-	for team, doc := range w.state.Limits {
-		if _, removed := w.state.Removed[team]; !removed && doc.MinReader <= Version {
-			limits = append(limits, doc)
+	var teams []string
+	for team := range w.state.Limits {
+		if _, removed := w.state.Removed[team]; !removed {
+			teams = append(teams, team)
 		}
 	}
 	w.mu.Unlock()
-	slices.SortFunc(limits, func(a, b operator.LimitsDocument) int { return cmp.Compare(a.TeamID, b.TeamID) })
+	slices.Sort(teams)
 	if settings != nil && settings.MinReader <= Version {
 		if err := w.cfg.Enforcer.CellSettings(ctx, settings.Settings); err != nil {
 			return err
 		}
 	}
-	for _, doc := range limits {
-		if err := w.cfg.Enforcer.TeamLimits(ctx, teamkey.Key(doc.TeamID), doc.Limits); err != nil {
+	for _, team := range teams {
+		if err := w.enforce(ctx, team); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// StaleLimits is the teams whose limits document is past its end at now.
+// Its numbers stay in force; the machine reports it.
+func (w *Worker) StaleLimits(now time.Time) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var teams []string
+	for team, doc := range w.state.Limits {
+		if _, removed := w.state.Removed[team]; !removed && doc.Stale(now) {
+			teams = append(teams, team)
+		}
+	}
+	slices.Sort(teams)
+	return teams
+}
+
 // policyFor is the one answer to what holds for team's next create: its
-// limits, or the refusal the operator's documents mean.
-func (w *Worker) policyFor(team string) (operator.Limits, error) {
+// limits, or the refusal the operator's documents mean. checked is the
+// number of the limits document the create's grant was checked against, 0
+// for none: a machine that holds no document, or an older one, does not
+// know those limits and admits nothing under them. Where the operator has
+// issued the team no document, the limits are the local ones.
+func (w *Worker) policyFor(team teamkey.Key, checked int64) (operator.Limits, error) {
 	if s := w.state.Settings; s != nil && s.MinReader > Version {
 		return operator.Limits{}, fmt.Errorf("%w: settings %d", ErrReader, s.Seq)
 	}
-	doc, ok := w.state.Limits[team]
+	doc, ok := w.state.Limits[team.String()]
 	switch {
+	case uint64(checked) > doc.Seq:
+		return operator.Limits{}, fmt.Errorf("%w: the grant was checked against limits %d, this machine holds %d", ErrLimitsPending, checked, doc.Seq)
+	case !ok && w.cfg.LocalLimits != nil:
+		return w.cfg.LocalLimits(team), nil
 	case !ok:
 		return operator.Limits{}, nil
 	case doc.MinReader > Version:
 		return operator.Limits{}, fmt.Errorf("%w: limits %d", ErrReader, doc.Seq)
 	case doc.Hold != nil:
 		return operator.Limits{}, fmt.Errorf("%w: %s", ErrHeld, doc.Hold.ReasonCode)
+	case w.inForce[team.String()] != doc.Seq:
+		return operator.Limits{}, fmt.Errorf("%w: limits %d", ErrLimitsPending, doc.Seq)
 	}
 	return doc.Limits, nil
 }
@@ -201,7 +243,7 @@ func (w *Worker) policyFor(team string) (operator.Limits, error) {
 // after the team was assigned anew. The team's serve order number, epoch
 // and limits number are kept, so nothing older is taken later.
 func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
-	if err := w.here(kind, operator, cellID, ""); err != nil {
+	if err := w.here(kind, operator, cellID); err != nil {
 		return err
 	}
 	if signed.Kind(kind) != signed.MachineOrder {
@@ -219,27 +261,19 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 		o.IssuedAt.IsZero() || !o.NotAfter.After(o.IssuedAt.Time):
 		return fmt.Errorf("%w: an order to remove a team has an id, an epoch, a withdrawal number and an end", ErrDocument)
 	}
-	if err = w.here("machine order", o.Operator, o.CellID, o.WorkerID); err != nil {
+	if err = w.mine("machine order", o.Operator, o.CellID, o.WorkerID); err != nil {
 		return err
 	}
 	digest := sha256.Sum256([]byte(envelope))
 
+	// No assignment and no create of the team lands while its units are
+	// removed: an assignment waits for w.policy, and a withdrawn team
+	// creates nothing.
 	w.policy.Lock()
 	defer w.policy.Unlock()
-	// ready is checked before the machine is cleaned and again before the
-	// removal is recorded: an assignment may arrive in between.
-	ready := func() error {
-		held, ok := w.held(o.TeamID)
-		switch {
-		case !ok || held.Action != ActionWithdraw || held.Epoch != o.Epoch || held.Seq != o.WithdrawalSeq:
-			return fmt.Errorf("%w: the order ends withdrawal %d at epoch %d of %s, which this machine does not hold now", ErrStale, o.WithdrawalSeq, o.Epoch, team)
-		case slices.ContainsFunc(w.state.VMs, func(v VMRecord) bool { return v.Team == o.TeamID }):
-			return fmt.Errorf("%w: %s", ErrResident, team)
-		}
-		return nil
-	}
 	w.mu.Lock()
 	done, seen := w.state.Orders[o.OrderID]
+	held, ok := w.held(o.TeamID)
 	switch {
 	case seen && done != digest:
 		err = fmt.Errorf("%w: machine order %s", ErrConflict, o.OrderID)
@@ -248,8 +282,10 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 		err = fmt.Errorf("%w: machine order", ErrNotYetValid)
 	case now.After(o.NotAfter.Add(signed.ClockTolerance)):
 		err = fmt.Errorf("%w: machine order", ErrExpired)
-	default:
-		err = ready()
+	case !ok || held.Action != ActionWithdraw || held.Epoch != o.Epoch || held.Seq != o.WithdrawalSeq:
+		err = fmt.Errorf("%w: the order ends withdrawal %d at epoch %d of %s, which this machine does not hold now", ErrStale, o.WithdrawalSeq, o.Epoch, team)
+	case slices.ContainsFunc(w.state.VMs, func(v VMRecord) bool { return v.Team == o.TeamID }):
+		err = fmt.Errorf("%w: %s", ErrResident, team)
 	}
 	w.mu.Unlock()
 	if err != nil || seen {
@@ -259,17 +295,19 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 		return err
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if err = ready(); err != nil {
-		return err
-	}
-	if err = w.update(func(s *State) {
+	err = w.update(func(s *State) {
 		put(&s.Orders, o.OrderID, digest)
 		put(&s.Removed, o.TeamID, o.OrderID)
 		delete(s.Leases, o.TeamID)
-	}); err != nil {
-		return err
+	})
+	var cut []*Link
+	if err == nil {
+		delete(w.inForce, o.TeamID)
+		cut = w.cut(func(l *Link) bool { return l.Team == team })
 	}
-	w.cut(func(l *Link) bool { return l.Team == team })
-	return nil
+	w.mu.Unlock()
+	for _, l := range cut {
+		w.closed(l)
+	}
+	return err
 }

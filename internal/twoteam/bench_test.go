@@ -122,6 +122,8 @@ type enforcer struct {
 	limits   map[teamkey.Key]operator.Limits
 	settings workercheck.Settings
 	fail     error
+	// during, when set, runs while a team's units are being removed.
+	during func()
 }
 
 func (e *enforcer) act(what string) error {
@@ -151,6 +153,9 @@ func (e *enforcer) CellSettings(_ context.Context, s workercheck.Settings) error
 }
 
 func (e *enforcer) TeamRemoved(_ context.Context, team teamkey.Key) error {
+	if e.during != nil {
+		e.during()
+	}
 	return e.act("removed " + team.String())
 }
 
@@ -194,6 +199,13 @@ type bench struct {
 	grants    int
 	// statements sets the worker to take creates under a serve order.
 	statements bool
+	// slices, when set, is the machine the worker puts documents in force
+	// on, in place of e.
+	slices workercheck.Enforcer
+	// local is the limits of a team with no limits document.
+	local func(teamkey.Key) operator.Limits
+	// closed is every link a fleet document closed.
+	closed []*workercheck.Link
 }
 
 func newKey(t *testing.T) ed25519.PrivateKey {
@@ -234,14 +246,30 @@ func public(keys ...ed25519.PrivateKey) func(time.Time) []ed25519.PublicKey {
 	return func(time.Time) []ed25519.PublicKey { return out }
 }
 
-// restart is the worker's agent starting again on what it stored.
+// restart is the worker's agent starting again on what it stored, as far
+// as putting it in force again.
 func (b *bench) restart() {
 	b.t.Helper()
+	b.boot()
+	if err := b.w.Reconcile(context.Background()); err != nil {
+		b.t.Fatal(err)
+	}
+	b.e.done()
+}
+
+// boot is restart before the agent has put anything in force.
+func (b *bench) boot() {
+	b.t.Helper()
 	b.e = &enforcer{limits: map[teamkey.Key]operator.Limits{}}
+	on := workercheck.Enforcer(b.e)
+	if b.slices != nil {
+		on = b.slices
+	}
 	w, err := workercheck.New(workercheck.Config{
 		Operator: operatorName, Cell: cell, Worker: worker,
 		Identity: public(b.identity), Placement: public(b.placement),
-		Store: b.store, Enforcer: b.e, StatementCreates: b.statements,
+		Store: b.store, Enforcer: on, StatementCreates: b.statements, LocalLimits: b.local,
+		Closed: func(l *workercheck.Link) { b.closed = append(b.closed, l) },
 	})
 	if err != nil {
 		b.t.Fatal(err)

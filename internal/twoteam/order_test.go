@@ -1,0 +1,460 @@
+package twoteam
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+const teamC teamkey.Key = "tcccccccccccc"
+
+// checked is a create of session for c with cpuMillis, at now, under a
+// grant that says it was checked against the limits numbered seq.
+func (b *bench) checked(c controller, session string, seq, cpuMillis int64, now time.Time) error {
+	b.t.Helper()
+	shape := workercheck.Shape{CPUMillis: cpuMillis, MemoryBytes: gib}
+	ask := req(session)
+	ask.Shape, ask.EndsAt = shape, now.Add(time.Hour)
+	grant := b.grant(c, session, func(g *placementv1.Grant) {
+		g.Shape, g.LimitsSeq = shape, seq
+		g.IssuedAt, g.CreateBy, g.EndBy = signed.At(now), signed.At(now.Add(time.Minute)), signed.At(now.Add(2*time.Hour))
+	})
+	_, err := b.w.Create(b.link(c), grant, ask, now)
+	return err
+}
+
+var spellingCases = []ruleCase{
+	{name: "another-spelling-of-the-key", run: func(t *testing.T) {
+		b := newBench(t)
+		name := b.a.name
+		for what, spelled := range map[string]string{
+			"a line feed inside":       name[:10] + "\n" + name[10:],
+			"a carriage return inside": name[:10] + "\r\n" + name[10:],
+			"a line feed at the end":   name + "\n",
+		} {
+			// The decoder reads each as the same key, so only the check
+			// on the spelling stands between it and a link.
+			key, err := base64.RawURLEncoding.Strict().DecodeString(spelled)
+			if err != nil || !slices.Equal(key, b.a.hostKey) {
+				t.Fatalf("control: %s does not decode to the key: %v", what, err)
+			}
+			cert := b.cert(b.a, func(c *workercheck.TeamCertificate) { c.PublicKey = spelled })
+			l, _, err := b.w.OpenLink(cert, b.a.hostKey, start)
+			refused(t, "a certificate whose key has "+what, err, workercheck.ErrDocument)
+			if l != nil {
+				t.Errorf("a certificate whose key has %s opened a link as controller %q", what, l.Controller)
+			}
+		}
+		if l := b.link(b.a); l.Controller != name {
+			t.Errorf("control: the link's controller is %q, want the key as the encoder writes it", l.Controller)
+		}
+	}},
+}
+
+var orderCases = []ruleCase{
+	{name: "orders-name-this-machine", run: func(t *testing.T) {
+		b := newBench(t)
+		c := newController(t, teamC, 1)
+		sealed := func(key []byte, kind signed.Kind, payload string) string {
+			t.Helper()
+			doc, err := signed.Seal(key, kind, []byte(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return doc
+		}
+		untouched := func(what string, before workercheck.State) {
+			t.Helper()
+			if acts := b.e.done(); len(acts) != 0 || !reflect.DeepEqual(before, b.store.state) {
+				t.Errorf("%s changed what the machine holds or does: %v", what, acts)
+			}
+		}
+
+		before := b.store.state
+		serve := func(machine string) string {
+			return checktest.Sign(b.identity, signed.ServeOrder, workercheck.ServeOrder{
+				Version: 1, Operator: operatorName, CellID: cell, WorkerID: machine, TeamID: teamC.String(), Epoch: 1,
+				Action: workercheck.ActionAssign, Address: "ctl.test:22", Seq: 1, IssuedAt: signed.At(start),
+			})
+		}
+		refused(t, "a serve order that names no machine", b.assign(serve("")), workercheck.ErrScope)
+		refused(t, "a serve order for another machine", b.assign(serve("w2")), workercheck.ErrScope)
+		refused(t, "a serve order with no machine member", b.assign(sealed(b.identity, signed.ServeOrder,
+			`{"version":1,"operator":"example","cell_id":"cell-a","team_id":"tcccccccccccc","epoch":1,"action":"assign","address":"ctl.test:22","seq":1,"issued_at":"2026-12-18T12:00:00Z"}`)),
+			workercheck.ErrDocument)
+		_, _, err := b.w.OpenLink(b.cert(c, nil), c.hostKey, start)
+		refused(t, "a link for the team none of them assigned", err, workercheck.ErrNotServed)
+		untouched("a serve order that does not name this machine", before)
+		if err = b.assign(serve(worker)); err != nil {
+			t.Fatalf("control: the same order naming this machine: %v", err)
+		}
+		b.link(c)
+
+		la := b.link(b.a)
+		b.withdraw(b.a.team, 2)
+		b.e.done()
+		before = b.store.state
+		removal := func(machine string) string {
+			return checktest.Sign(b.placement, signed.MachineOrder, workercheck.RemoveTeamOrder{
+				Version: 1, Operator: operatorName, CellID: cell, WorkerID: machine, OrderID: "rm-1", Action: workercheck.ActionRemoveTeam,
+				TeamID: b.a.team.String(), Epoch: 7, WithdrawalSeq: 2, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(10 * time.Minute)),
+			})
+		}
+		refused(t, "a removal that names no machine", b.remove(removal(""), start), workercheck.ErrScope)
+		refused(t, "a removal for another machine", b.remove(removal("w2"), start), workercheck.ErrScope)
+		refused(t, "a removal with no machine member", b.remove(sealed(b.placement, signed.MachineOrder,
+			`{"version":1,"operator":"example","cell_id":"cell-a","order_id":"rm-1","action":"remove-team","team_id":"taaaaaaaaaaaa","epoch":7,"withdrawal_seq":2,"issued_at":"2026-12-18T12:00:00Z","not_after":"2026-12-18T12:10:00Z"}`), start),
+			workercheck.ErrDocument)
+		untouched("a removal that does not name this machine", before)
+		if !b.w.Current(la) {
+			t.Error("a removal that does not name this machine closed the team's link")
+		}
+		if err = b.remove(removal(worker), start); err != nil || !slices.Equal(b.removed(), []string{b.a.team.String()}) {
+			t.Errorf("control: the same removal naming this machine: %v", err)
+		}
+	}},
+	{name: "assignment-waits-for-the-removal", run: func(t *testing.T) {
+		b := newBench(t)
+		la := b.link(b.a)
+		b.withdraw(b.a.team, 2)
+		b.e.done()
+
+		// While the team's units are being removed, an assignment for it
+		// arrives and its controller asks for a create.
+		landed := make(chan error, 1)
+		b.e.during = func() {
+			go func() { landed <- b.assign(b.serve(b.a.team, 7, 3)) }()
+			select {
+			case err := <-landed:
+				t.Errorf("the assignment was taken while the team's units were being removed: %v", err)
+				landed <- err
+			case <-time.After(200 * time.Millisecond):
+			}
+			_, err := b.w.Create(la, b.grant(b.a, "s1", nil), req("s1"), start)
+			refused(t, "a create while the team's units are being removed", err, workercheck.ErrWithdrawn)
+		}
+		order := b.removal("rm-1", b.a.team, 7, 2)
+		if err := b.remove(order, start); err != nil {
+			t.Fatalf("the removal: %v", err)
+		}
+		if err := <-landed; err != nil {
+			t.Fatalf("control: the assignment, once the removal was done: %v", err)
+		}
+		b.e.during = nil
+		// The removal ran whole and first; the team then got its slice
+		// back before anything could start in it.
+		want := []string{"removed " + b.a.team.String(), "limits " + b.a.team.String()}
+		if acts := b.e.done(); !slices.Equal(acts, want) {
+			t.Errorf("the machine was given %v, want %v", acts, want)
+		}
+		if b.w.Current(la) || !slices.Contains(b.closed, la) {
+			t.Error("the removed team's link stayed open, or nothing was told to end its connection")
+		}
+		la = b.link(b.a)
+		b.create(la, b.a, "s1")
+		if err := b.remove(order, start); err != nil || len(b.e.done()) != 0 || !b.w.Current(la) {
+			t.Errorf("the removal sent again reached the team's new sandboxes: %v", err)
+		}
+		if _, err := b.w.VM(la, "s1"); err != nil {
+			t.Errorf("the new sandbox after the removal sent again: %v", err)
+		}
+	}},
+}
+
+var limitsOrderCases = []ruleCase{
+	{name: "limits-a-grant-was-checked-against", run: func(t *testing.T) {
+		b := newBench(t)
+		b.local = func(teamkey.Key) operator.Limits { return operator.Limits{VCPUs: 2} }
+		b.restart()
+		c := newController(t, teamC, 1)
+		if err := b.assign(b.serve(teamC, 1, 1)); err != nil {
+			t.Fatal(err)
+		}
+		limits := func(seq uint64, vcpus int) string {
+			return b.limitsOf(teamC, seq, func(d *operator.LimitsDocument) { d.Limits.VCPUs = vcpus })
+		}
+
+		// No document was issued: the local limits hold.
+		refused(t, "a create over the local limits", b.checked(c, "s1", 0, 3000, start), workercheck.ErrOverLimits)
+		if err := b.checked(c, "s1", 0, 2000, start); err != nil {
+			t.Errorf("control: a create at the local limits: %v", err)
+		}
+
+		// The grant arrives before the limits it was checked against.
+		refused(t, "a grant checked against limits this machine has not got", b.checked(c, "s2", 1, 2000, start), workercheck.ErrLimitsPending)
+		if err := b.policy(signed.Limits, limits(1, 8)); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.checked(c, "s2", 1, 3000, start); err != nil {
+			t.Errorf("control: the same create once the limits arrived: %v", err)
+		}
+		refused(t, "a grant checked against newer limits than this machine holds", b.checked(c, "s3", 3, 2000, start), workercheck.ErrLimitsPending)
+
+		// The machine holds newer limits than the grant was checked
+		// against: its own are the ones that hold.
+		if err := b.policy(signed.Limits, limits(5, 4)); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, "a create over the machine's newer limits", b.checked(c, "s3", 3, 5000, start), workercheck.ErrOverLimits)
+		if err := b.checked(c, "s3", 3, 4000, start); err != nil {
+			t.Errorf("control: a create at the machine's newer limits: %v", err)
+		}
+
+		// The machine does not take the next limits: the team starts
+		// nothing until the same document, sent again, is in force.
+		b.e.fail = errors.New("the slice did not take the limit")
+		if err := b.policy(signed.Limits, limits(6, 6)); err == nil {
+			t.Fatal("limits the machine did not take were reported as in force")
+		}
+		refused(t, "a create under limits the machine did not take", b.checked(c, "s4", 6, 1000, start), workercheck.ErrLimitsPending)
+		refused(t, "the same under a grant that names no limits", b.checked(c, "s4", 0, 1000, start), workercheck.ErrLimitsPending)
+		if err := b.checked(b.a, "a1", 0, 1000, start); err != nil {
+			t.Errorf("control: team A's create meanwhile: %v", err)
+		}
+		b.e.fail = nil
+		if err := b.policy(signed.Limits, limits(6, 6)); err != nil {
+			t.Fatalf("the same limits sent again: %v", err)
+		}
+		if err := b.checked(c, "s4", 6, 6000, start); err != nil {
+			t.Errorf("control: a create once the limits are in force: %v", err)
+		}
+
+		// Past their end the limits are reported and their numbers hold.
+		if stale := b.w.StaleLimits(start); len(stale) != 0 {
+			t.Errorf("limits inside their time are reported stale: %v", stale)
+		}
+		late := start.Add(25 * time.Hour)
+		if stale, want := b.w.StaleLimits(late), []string{b.a.team.String(), b.b.team.String(), teamC.String()}; !slices.Equal(stale, want) {
+			t.Errorf("limits past their end: reported %v, want %v", stale, want)
+		}
+		l, _, err := b.w.OpenLink(b.cert(c, func(tc *workercheck.TeamCertificate) {
+			tc.IssuedAt, tc.NotAfter = signed.At(late), signed.At(late.Add(time.Hour))
+		}), c.hostKey, late)
+		if err != nil {
+			t.Fatal(err)
+		}
+		over := b.grant(c, "s5", func(g *placementv1.Grant) {
+			g.Shape = workercheck.Shape{CPUMillis: 7000, MemoryBytes: gib}
+			g.IssuedAt, g.CreateBy, g.EndBy = signed.At(late), signed.At(late.Add(time.Minute)), signed.At(late.Add(2*time.Hour))
+		})
+		ask := req("s5")
+		ask.Shape, ask.EndsAt = workercheck.Shape{CPUMillis: 7000, MemoryBytes: gib}, late.Add(time.Hour)
+		_, err = b.w.Create(l, over, ask, late)
+		refused(t, "a create over limits that are past their end", err, workercheck.ErrOverLimits)
+	}},
+	{name: "limits-on-the-teams-slice", run: func(t *testing.T) {
+		b := newBench(t)
+		u := &units{root: t.TempDir()}
+		data := t.TempDir()
+		var lifecycle []workercheck.Settings
+		var lifecycleFails error
+		b.slices = &workercheck.SliceEnforcer{
+			Manager: teamslice.NewAt(u, u.root),
+			DataDir: data,
+			Base:    teamslice.Settings{SlotFloorMilliCores: 250, WakeAllowance: 500},
+			// Two sessions awake and two asleep of a part of four.
+			Team: func(key teamkey.Key) teamslice.Team {
+				return teamslice.Team{Key: key, PartMilli: 4000, Awake: 2, Paused: 2}
+			},
+			Receipt: func(_ teamkey.Key, entry string) bool { return entry == "kept-elsewhere" },
+			Lifecycle: func(_ context.Context, s workercheck.Settings) error {
+				if lifecycleFails == nil {
+					lifecycle = append(lifecycle, s)
+				}
+				return lifecycleFails
+			},
+		}
+		b.restart()
+		unitA, unitB := u.unit(t, b.a.team), u.unit(t, b.b.team)
+		has := func(what, unit string, want ...string) {
+			t.Helper()
+			for _, p := range want {
+				if !slices.Contains(u.last(unit), p) {
+					t.Errorf("%s: %s is set to %v, want %s", what, unit, u.last(unit), p)
+				}
+			}
+		}
+		// 250 a session for 2 awake and half of 2 asleep is 750: weight 75.
+		for _, unit := range []string{unitA, unitB} {
+			has("after a start", unit, "CPUWeight=75", "CPUQuota=800%", "MemoryMax=17179869184", "MemorySwapMax=0")
+		}
+
+		setsB := u.sets(unitB)
+		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 4*gib }
+		if err := b.policy(signed.Limits, b.limitsOf(b.a.team, 2, lower)); err != nil {
+			t.Fatal(err)
+		}
+		has("team A's lower limits", unitA, "CPUQuota=200%", "MemoryMax=4294967296")
+		if u.sets(unitB) != setsB {
+			t.Error("team A's limits set team B's slice")
+		}
+		has("team B after team A's limits", unitB, "CPUQuota=800%", "MemoryMax=17179869184")
+
+		// A floor of 500 with the allowance left as it was: weight 150 for
+		// both. The explicit zero and false reach the lifecycle as given.
+		if err := b.policy(signed.Settings, seal(t, b, signed.Settings, signedSettings)); err != nil {
+			t.Fatal(err)
+		}
+		has("a session floor of 500", unitA, "CPUWeight=150", "CPUQuota=200%")
+		has("a session floor of 500", unitB, "CPUWeight=150", "CPUQuota=800%")
+		if n := len(lifecycle); n != 1 || lifecycle[0].VMUnloadSeconds == nil || *lifecycle[0].VMUnloadSeconds != 0 ||
+			lifecycle[0].ControllerSleep == nil || *lifecycle[0].ControllerSleep || lifecycle[0].WakeAllowanceMilli != nil {
+			t.Errorf("the settings that reached the lifecycle: %+v, want an unload of 0, no controller sleep and no allowance", lifecycle)
+		}
+		// An allowance of 0 and no floor: 250 a session for 2 awake.
+		if err := b.policy(signed.Settings, settingsOf(t, b, "2", "1", `"wake_allowance_milli":0`)); err != nil {
+			t.Fatal(err)
+		}
+		has("a wake allowance of 0", unitA, "CPUWeight=50")
+		has("a wake allowance of 0", unitB, "CPUWeight=50")
+		lifecycleFails = errors.New("the timer was not set")
+		setsA := u.sets(unitA)
+		if err := b.policy(signed.Settings, settingsOf(t, b, "3", "1", `"cpu_floor_millicores":900`)); err == nil || u.sets(unitA) != setsA {
+			t.Errorf("settings the machine did not take were reported as in force (%v) or reached a slice", err)
+		}
+		lifecycleFails = nil
+
+		// A cap under what the slice holds is not set: the team starts
+		// nothing until it is.
+		dirA, err := teamslice.Path(u.root, b.a.team)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := filepath.Join(dirA, "memory.current")
+		write(t, held, "3221225472\n")
+		tighter := b.limitsOf(b.a.team, 3, func(d *operator.LimitsDocument) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 2*gib })
+		refused(t, "a memory cap under what the slice holds", b.policy(signed.Limits, tighter), teamslice.ErrOverCap)
+		has("after the cap that was not set", unitA, "MemoryMax=4294967296")
+		refused(t, "a create while the cap is not set", b.checked(b.a, "a1", 0, 1000, start), workercheck.ErrLimitsPending)
+		if err = b.checked(b.b, "b1", 0, 1000, start); err != nil {
+			t.Errorf("control: team B's create meanwhile: %v", err)
+		}
+		write(t, held, "1073741824\n")
+		if err = b.policy(signed.Limits, tighter); err != nil {
+			t.Fatalf("the same limits once the slice holds less: %v", err)
+		}
+		has("the cap once the slice holds less", unitA, "MemoryMax=2147483648")
+		if err = b.checked(b.a, "a1", 0, 1000, start); err != nil {
+			t.Errorf("control: team A's create once the cap is set: %v", err)
+		}
+
+		// Removal: refused while a unit is in the slice, then the slice
+		// stops and the folder is cleared, and nothing of team B moves.
+		la := b.link(b.a)
+		if err = b.w.Destroy(la, "a1"); err != nil {
+			t.Fatal(err)
+		}
+		b.withdraw(b.a.team, 2)
+		folderA, _ := teamslice.Dir(data, b.a.team)
+		folderB, _ := teamslice.Dir(data, b.b.team)
+		for _, file := range []string{filepath.Join(folderA, "kept-elsewhere"), filepath.Join(folderA, "only-here"), filepath.Join(folderB, "only-here")} {
+			write(t, file, "bytes")
+		}
+		running := filepath.Join(dirA, "vm-1.service")
+		if err = os.Mkdir(running, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		order := b.removal("rm-1", b.a.team, 7, 2)
+		if err = b.remove(order, start); err == nil || slices.Contains(u.calls, "stop "+unitA) || !b.w.Current(la) {
+			t.Fatalf("a removal with a unit still in the slice: %v; want it refused with the slice and the link left", err)
+		}
+		if _, err = os.Stat(filepath.Join(folderA, "kept-elsewhere")); err != nil {
+			t.Errorf("the refused removal touched the team's folder: %v", err)
+		}
+		if err = os.Remove(running); err != nil {
+			t.Fatal(err)
+		}
+		if err = b.remove(order, start); err != nil || !slices.Contains(u.calls, "stop "+unitA) || b.w.Current(la) {
+			t.Fatalf("the removal with the slice empty: %v", err)
+		}
+		if _, err = os.Stat(filepath.Join(folderA, "kept-elsewhere")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("what the team's server holds elsewhere was not deleted: %v", err)
+		}
+		if kept, kErr := teamslice.Quarantined(data, b.a.team); kErr != nil || !slices.Equal(kept, []string{"only-here"}) {
+			t.Errorf("what is held only here: quarantined %v, %v", kept, kErr)
+		}
+		if _, err = os.Stat(filepath.Join(folderB, "only-here")); err != nil || slices.Contains(u.calls, "stop "+unitB) {
+			t.Errorf("team A's removal reached team B's folder or slice: %v", err)
+		}
+		has("team B after team A's removal", unitB, "CPUQuota=800%")
+	}},
+}
+
+// units stands in for systemd on a control group tree of the test's own:
+// a started slice is a directory, and each call is recorded.
+type units struct {
+	root  string
+	mu    sync.Mutex
+	calls []string
+}
+
+func (u *units) record(call string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.calls = append(u.calls, call)
+}
+
+func (u *units) Start(_ context.Context, unit string) error {
+	u.record("start " + unit)
+	return os.MkdirAll(filepath.Join(u.root, "aether.slice", teamslice.Parent, unit), 0o755)
+}
+
+func (u *units) Stop(_ context.Context, unit string) error {
+	u.record("stop " + unit)
+	return nil
+}
+
+func (u *units) SetProperties(_ context.Context, unit string, properties ...string) error {
+	u.record("set " + unit + " " + strings.Join(properties, " "))
+	return nil
+}
+
+func (u *units) unit(t *testing.T, key teamkey.Key) string {
+	t.Helper()
+	name, err := teamslice.Name(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+// last is the properties unit was last set to.
+func (u *units) last(unit string) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, call := range slices.Backward(u.calls) {
+		if rest, ok := strings.CutPrefix(call, "set "+unit+" "); ok {
+			return strings.Fields(rest)
+		}
+	}
+	return nil
+}
+
+// sets counts how often unit was set.
+func (u *units) sets(unit string) int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	n := 0
+	for _, call := range u.calls {
+		if strings.HasPrefix(call, "set "+unit+" ") {
+			n++
+		}
+	}
+	return n
+}

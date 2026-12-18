@@ -25,7 +25,7 @@ type ruleCase struct {
 // required is every rule the suite answers for, with the cases its row
 // must hold. A rule with no case here must say where it is shown.
 var required = map[string][]string{
-	"G1": {"expired", "self-signed", "denied", "stale-epoch", "denial-cuts-a-live-link", "fleet-link-down-live-link-stays", "fleet-link-down-expired-new-link-refused"},
+	"G1": {"expired", "self-signed", "denied", "stale-epoch", "denial-cuts-a-live-link", "fleet-link-down-live-link-stays", "fleet-link-down-expired-new-link-refused", "another-spelling-of-the-key"},
 	"G2": {
 		"no-grant", "other-machine", "other-team", "request-beyond-the-grant", "expired", "replayed", "over-the-limits", "one-grant-id-two-teams",
 		"statement-under-a-serve-order", "lease-create", "another-workers-lease", "lease-resident-cap", "lease-sequence", "lease-epoch-change",
@@ -37,7 +37,7 @@ var required = map[string][]string{
 	"G7": {"staged-content-is-per-team", "create-names-bytes-by-digest", "other-teams-staged-content-on-a-worker"},
 	"G8": {
 		"one-order-removes-a-team", "withdrawal-keeps-what-runs", "removal-waits-for-the-last-sandbox", "removal-again-after-a-lost-reply",
-		"reassignment-outlives-a-late-removal",
+		"reassignment-outlives-a-late-removal", "orders-name-this-machine", "assignment-waits-for-the-removal",
 	},
 	"G9":  {"planted-secret-is-found-outside-disks", "search-of-a-worker-after-a-session"},
 	"G10": {"misattributed-report", "hostile-packs-and-layers", "fuzzed-replies"},
@@ -49,7 +49,7 @@ var required = map[string][]string{
 	"G16": nil,
 	"G17": {
 		"create-over-the-limits", "wake-every-slot", "limits-document-as-signed", "limits-reach-only-their-team", "lost-reply-across-restart",
-		"hold-and-newer-reader", "settings-document-as-signed",
+		"hold-and-newer-reader", "settings-document-as-signed", "limits-a-grant-was-checked-against", "limits-on-the-teams-slice",
 	},
 	"G18": {"calls", "streams", "staged-bytes", "disk-and-network-per-vm"},
 	"G19": {"each-host-check-flipped", "devices-and-disks", "probes-on-a-worker"},
@@ -71,14 +71,14 @@ const (
 )
 
 var rules = []rule{
-	{id: "G1", cases: g1},
+	{id: "G1", cases: slices.Concat(g1, spellingCases)},
 	{id: "G2", cases: slices.Concat(g2, g2Lease)},
 	{id: "G3", cases: g3},
 	{id: "G4", cases: g4},
 	{id: "G5", cases: g5},
 	{id: "G6", cases: g6},
 	{id: "G7", cases: g7},
-	{id: "G8", cases: slices.Concat(g8, removalCases)},
+	{id: "G8", cases: slices.Concat(g8, removalCases, orderCases)},
 	{id: "G9", cases: g9},
 	{id: "G10", cases: g10},
 	{id: "G11", cases: g11},
@@ -87,7 +87,7 @@ var rules = []rule{
 	{id: "G14", cases: g14},
 	{id: "G15", elsewhere: needsWorker},
 	{id: "G16", elsewhere: needsWorker},
-	{id: "G17", cases: slices.Concat(g17, policyCases)},
+	{id: "G17", cases: slices.Concat(g17, policyCases, limitsOrderCases)},
 	{id: "G18", cases: g18},
 	{id: "G19", cases: g19},
 	{id: "G20", cases: g20},

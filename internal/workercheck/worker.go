@@ -55,6 +55,12 @@ type Config struct {
 	// order with a statement it signs itself, where no placer issues
 	// grants.
 	StatementCreates bool
+	// LocalLimits answers a team's limits where the operator has issued
+	// it no limits document. Nil is no limit.
+	LocalLimits func(team teamkey.Key) operator.Limits
+	// Closed is told each link a document from the fleet link closed, so
+	// its connection ends. Nil leaves them to be refused call by call.
+	Closed func(*Link)
 }
 
 // Worker answers the checks of one machine. Its methods are safe for
@@ -63,12 +69,17 @@ type Worker struct {
 	cfg Config
 
 	// policy is held while a document is put in force on the machine, so
-	// two of them never reach the Enforcer out of order.
+	// two of them never reach the Enforcer out of order, and no team is
+	// assigned while what it had here is being removed.
 	policy sync.Mutex
 
 	mu    sync.Mutex
 	state State
 	links map[*Link]struct{}
+	// inForce is the number of the limits document the Enforcer last took
+	// for each team. It is not stored: after a restart nothing is in
+	// force until Reconcile.
+	inForce map[string]uint64
 }
 
 // Link is one live, checked connection to a team's controller.
@@ -93,7 +104,7 @@ func New(cfg Config) (*Worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Worker{cfg: cfg, state: state, links: map[*Link]struct{}{}}, nil
+	return &Worker{cfg: cfg, state: state, links: map[*Link]struct{}{}, inForce: map[string]uint64{}}, nil
 }
 
 // update applies change to a copy of the state and keeps it only once it
@@ -146,13 +157,20 @@ func (w *Worker) denied(l *Link) bool {
 		slices.Contains(d.Teams, l.Team.String())
 }
 
-// here refuses a document of another operator, cell or machine. worker is
-// empty for a document that names none.
-func (w *Worker) here(what, operator, cell, worker string) error {
-	if operator != w.cfg.Operator || cell != w.cfg.Cell || worker != "" && worker != w.cfg.Worker {
-		return fmt.Errorf("%w: %s of operator %q for cell %q %s", ErrScope, what, operator, cell, worker)
+// here refuses a document of another operator or cell.
+func (w *Worker) here(what, operator, cell string) error {
+	if operator != w.cfg.Operator || cell != w.cfg.Cell {
+		return fmt.Errorf("%w: %s of operator %q for cell %q", ErrScope, what, operator, cell)
 	}
 	return nil
+}
+
+// mine refuses a document that does not name this machine.
+func (w *Worker) mine(what, operator, cell, worker string) error {
+	if worker != w.cfg.Worker {
+		return fmt.Errorf("%w: %s for machine %q", ErrScope, what, worker)
+	}
+	return w.here(what, operator, cell)
 }
 
 // held is the serve order this machine holds for team, unless the team
@@ -178,7 +196,9 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	}
 	key, err := base64.RawURLEncoding.Strict().DecodeString(c.PublicKey)
 	switch {
-	case err != nil || len(key) != ed25519.PublicKeySize || c.Epoch < 1 || c.IssuedAt.IsZero() ||
+	// The decoder skips line ends, so one key has many spellings: only the
+	// one the encoder writes names a controller.
+	case err != nil || len(key) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != c.PublicKey || c.Epoch < 1 || c.IssuedAt.IsZero() ||
 		!c.NotAfter.After(c.IssuedAt.Time) || c.NotAfter.Sub(c.IssuedAt.Time) > CertificateLife:
 		return nil, nil, fmt.Errorf("%w: a team certificate carries an Ed25519 key and an epoch and lives at most %s", ErrDocument, CertificateLife)
 	case subtle.ConstantTimeCompare(key, hostKey) != 1:
@@ -188,7 +208,7 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	case now.After(c.NotAfter.Add(signed.ClockTolerance)):
 		return nil, nil, fmt.Errorf("%w: team certificate at %s", ErrExpired, c.NotAfter.Format(time.RFC3339))
 	}
-	if err = w.here("team certificate", c.Operator, c.CellID, ""); err != nil {
+	if err = w.here("team certificate", c.Operator, c.CellID); err != nil {
 		return nil, nil, err
 	}
 	l := &Link{Team: team, Controller: c.PublicKey, Epoch: c.Epoch, hostKey: key}
@@ -244,9 +264,12 @@ func (w *Worker) live(l *Link) error {
 // a team, its number and its epoch outlast a restart and the team's
 // removal, so no older order is taken after either. An order that raises
 // a team's epoch closes that team's links at a lower one: every later call
-// on them is refused. The same order again changes nothing.
-func (w *Worker) ApplyAssignment(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
-	if err := w.here(kind, operator, cellID, ""); err != nil {
+// on them is refused. An assignment puts the team's stored limits in force
+// before it returns nil, so a team that comes back after its removal gets
+// its slice before its first create. The same order again changes nothing
+// that is stored.
+func (w *Worker) ApplyAssignment(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
+	if err := w.here(kind, operator, cellID); err != nil {
 		return err
 	}
 	if signed.Kind(kind) != signed.ServeOrder {
@@ -266,24 +289,37 @@ func (w *Worker) ApplyAssignment(_ context.Context, operator, cellID, kind, enve
 	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
 		return fmt.Errorf("%w: serve order issued at %s", ErrNotYetValid, o.IssuedAt.Format(time.RFC3339))
 	}
-	if err = w.here("serve order", o.Operator, o.CellID, o.WorkerID); err != nil {
+	if err = w.mine("serve order", o.Operator, o.CellID, o.WorkerID); err != nil {
 		return err
 	}
+	w.policy.Lock()
+	defer w.policy.Unlock()
+	cut, err := w.assign(o, team)
+	for _, l := range cut {
+		w.closed(l)
+	}
+	if err != nil || o.Action != ActionAssign {
+		return err
+	}
+	return w.enforce(ctx, o.TeamID)
+}
+
+func (w *Worker) assign(o ServeOrder, team teamkey.Key) (cut []*Link, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	highest := w.state.Epochs[o.TeamID]
 	if held, ok := w.state.Serve[o.TeamID]; ok {
 		switch {
 		case same(o, held):
-			return nil
+			return nil, nil
 		case o.Seq == held.Seq:
-			return fmt.Errorf("%w: serve order %d for %s", ErrConflict, o.Seq, team)
+			return nil, fmt.Errorf("%w: serve order %d for %s", ErrConflict, o.Seq, team)
 		case o.Seq < held.Seq:
-			return fmt.Errorf("%w: serve order %d for %s, holding %d", ErrStale, o.Seq, team, held.Seq)
+			return nil, fmt.Errorf("%w: serve order %d for %s, holding %d", ErrStale, o.Seq, team, held.Seq)
 		}
 	}
 	if o.Epoch < highest {
-		return fmt.Errorf("%w: serve order at epoch %d, team %s is at %d", ErrStaleEpoch, o.Epoch, team, highest)
+		return nil, fmt.Errorf("%w: serve order at epoch %d, team %s is at %d", ErrStaleEpoch, o.Epoch, team, highest)
 	}
 	if err := w.update(func(s *State) {
 		put(&s.Serve, o.TeamID, o)
@@ -292,12 +328,18 @@ func (w *Worker) ApplyAssignment(_ context.Context, operator, cellID, kind, enve
 			delete(s.Removed, o.TeamID)
 		}
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	if o.Epoch > highest {
-		w.cut(func(l *Link) bool { return l.Team == team })
+		cut = w.cut(func(l *Link) bool { return l.Team == team })
 	}
-	return nil
+	return cut, nil
+}
+
+func (w *Worker) closed(l *Link) {
+	if w.cfg.Closed != nil {
+		w.cfg.Closed(l)
+	}
 }
 
 // DenyList takes a deny list, on the fleet link only, and closes the live
@@ -310,7 +352,7 @@ func (w *Worker) DenyList(src Source, token string, now time.Time) (cut []*Link,
 	if err := open(token, signed.DenyList, w.cfg.Identity(now), &d, func(d *DenyList) int { return d.Version }); err != nil {
 		return nil, err
 	}
-	if err := w.here("deny list", d.Operator, d.CellID, ""); err != nil {
+	if err := w.here("deny list", d.Operator, d.CellID); err != nil {
 		return nil, err
 	}
 	w.mu.Lock()

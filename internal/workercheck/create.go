@@ -189,7 +189,7 @@ func (w *Worker) admit(l *Link, doc string, g placementv1.Grant, r Request, resi
 	if held, _ := w.held(team); held.Action != ActionAssign {
 		return Created{}, fmt.Errorf("%w: %s", ErrWithdrawn, team)
 	}
-	limits, err := w.policyFor(team)
+	limits, err := w.policyFor(l.Team, g.LimitsSeq)
 	if err != nil {
 		return Created{}, err
 	}

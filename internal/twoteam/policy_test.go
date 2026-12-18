@@ -173,13 +173,20 @@ var policyCases = []ruleCase{
 		if err := b.policy(signed.Settings, settings); err == nil {
 			t.Fatal("settings the machine did not take were reported as in force")
 		}
-		refused(t, "a create over limits the machine has not taken yet", b.withShape(b.a, "s2", 4000, gib), workercheck.ErrOverLimits)
+		// Until the machine has them, the team starts nothing: not under
+		// the old limits and not under the new.
+		refused(t, "a create over limits the machine has not taken yet", b.withShape(b.a, "s2", 4000, gib), workercheck.ErrLimitsPending)
+		refused(t, "a create inside limits the machine has not taken yet", b.withShape(b.a, "s2", 1000, gib), workercheck.ErrLimitsPending)
+		if err := b.withShape(b.b, "b1", 4000, gib); err != nil {
+			t.Errorf("control: team B's create meanwhile: %v", err)
+		}
 		b.e.fail = nil
 
 		// The reply was lost and the agent restarts: what it stored is put
 		// in force before anything else, and the same documents again are
 		// taken with no change.
-		b.restart()
+		b.boot()
+		refused(t, "a create before the restarted agent has put its limits in force", b.withShape(b.a, "s2", 1000, gib), workercheck.ErrLimitsPending)
 		if err := b.w.Reconcile(context.Background()); err != nil {
 			t.Fatal(err)
 		}

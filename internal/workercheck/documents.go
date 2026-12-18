@@ -209,6 +209,7 @@ var (
 	ErrOverLimits    = errors.New("the shape is over the team's limits")
 	ErrHeld          = errors.New("the operator holds the team: nothing new starts")
 	ErrReader        = errors.New("the operator's document needs a newer reader: nothing new starts")
+	ErrLimitsPending = errors.New("the team's limits are not in force on this machine yet: nothing new starts")
 	ErrGrantUsed     = errors.New("the grant was already used")
 	ErrLeaseFull     = errors.New("the lease's residents are all in use")
 	ErrResident      = errors.New("the team still has a sandbox on this machine")
