@@ -1,0 +1,354 @@
+package workersample
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"math/bits"
+	"regexp"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+)
+
+// maxGap is the longest time between two observations that keeps a CPU
+// window. Past it the machine was not watched, and CPU starts over.
+const maxGap = 2 * Interval
+
+var workerIDPattern = regexp.MustCompile(`^w[a-z2-7]{12}$`)
+
+// Sources is where a Sampler reads. Each is called only inside Observe.
+type Sources struct {
+	Inventory SessionInventory
+	// Slice reads one team's slice, everything in it counted once.
+	Slice func(teamkey.Key) (SliceReading, error)
+	// Disk is what one team holds on the machine's disk. It fails when it
+	// could not count all of it.
+	Disk func(teamkey.Key) (uint64, error)
+	// Machine reads the machine. A reading with nil fields comes with the
+	// error that explains them.
+	Machine func() (MachineReading, error)
+}
+
+// SliceReading is a team slice's CPU time since it was made and the
+// memory it holds less its inactive file cache.
+type SliceReading struct {
+	CPUUsec     uint64
+	MemoryBytes uint64
+}
+
+// MachineReading is the machine's capacity and what it reads as unused. A
+// nil field was not measured.
+type MachineReading struct {
+	CPUMillicores   *uint64
+	CPUTime         *CPUTime
+	MemoryBytes     *uint64
+	MemoryFreeBytes *uint64
+	DiskBytes       *uint64
+	DiskFreeBytes   *uint64
+}
+
+// CPUTime is the time all CPUs of the machine spent idle, and their time
+// in all, since boot and in one unit.
+type CPUTime struct{ Idle, Total uint64 }
+
+// Source names one thing a Sampler reads.
+type Source string
+
+const (
+	// SourceReserve is always a gap: the machine has no reading of what
+	// its own work uses outside every team, and a sample never fills it
+	// in from what the other amounts leave.
+	SourceReserve       Source = "reserve"
+	SourceMachineCPU    Source = "machine cpu"
+	SourceMachineMemory Source = "machine memory"
+	SourceMachineDisk   Source = "machine disk"
+	SourceSlice         Source = "team slice"
+	SourceSliceDisk     Source = "team disk"
+	SourceVM            Source = "session vm"
+)
+
+// Gap is one source an observation could not read. It is for the machine's
+// own log: Err may hold a path, so a gap never goes into a sample or to
+// whoever receives one.
+type Gap struct {
+	Source Source
+	// Team and VM are set for a gap in one team or one VM.
+	Team teamkey.Key
+	VM   string
+	Err  error
+}
+
+type seriesKind uint8
+
+const (
+	machineSeries seriesKind = iota
+	sliceSeries
+	vmSeries
+)
+
+type seriesKey struct {
+	kind       seriesKind
+	team       teamkey.Key
+	vm         string
+	generation int64
+}
+
+// point is one reading of a counter. total is set for the machine only.
+type point struct {
+	at           time.Time
+	value, total uint64
+}
+
+type series struct {
+	points []point
+	round  uint64
+}
+
+// Sampler turns readings into samples. It keeps the CPU counters of the
+// last Window between observations and nothing else.
+type Sampler struct {
+	workerID string
+	src      Sources
+	now      func() time.Time
+
+	mu     sync.Mutex
+	last   time.Time
+	round  uint64
+	series map[seriesKey]*series
+}
+
+// New returns a Sampler for the worker workerID.
+func New(workerID string, src Sources) (*Sampler, error) {
+	if !workerIDPattern.MatchString(workerID) {
+		return nil, fmt.Errorf("workersample: worker id %q is not w followed by 12 of a-z and 2-7", workerID)
+	}
+	if src.Inventory == nil || src.Slice == nil || src.Disk == nil || src.Machine == nil {
+		return nil, errors.New("workersample: a source is missing")
+	}
+	return &Sampler{workerID: workerID, src: src, now: time.Now, series: map[seriesKey]*series{}}, nil
+}
+
+// Reset forgets every CPU counter, as when nobody watches the machine any
+// longer. The next CPU amount comes a full Window after the next Observe.
+func (s *Sampler) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.series)
+	s.last = time.Time{}
+}
+
+// Observe reads every source once and returns the sample with the gaps it
+// has. It fails, with no sample, when the inventory fails or names a team,
+// a VM or a state that the sample's rules refuse.
+//
+// A CPU amount is present once Observe has read its counter for a whole
+// Window with no more than two Intervals between calls, and starts over
+// when a counter goes back, a VM is replaced or a read fails.
+func (s *Sampler) Observe(ctx context.Context) (Sample, []Gap, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	start := s.now()
+	if start.Before(s.last) || start.Sub(s.last) > maxGap {
+		clear(s.series)
+	}
+	s.last = start
+	s.round++
+
+	sessions, err := s.src.Inventory.Sessions(ctx)
+	if err != nil {
+		return Sample{}, nil, fmt.Errorf("workersample: session inventory: %w", err)
+	}
+	if err = checkSessions(sessions); err != nil {
+		return Sample{}, nil, err
+	}
+
+	sample := Sample{
+		Version:     Version,
+		WorkerID:    s.workerID,
+		SampledAt:   signed.At(start),
+		CPUWindowMS: int(Window / time.Millisecond),
+		Teams:       []Team{},
+	}
+	gaps := []Gap{{Source: SourceReserve}}
+	gaps = append(gaps, s.machine(&sample)...)
+
+	for _, group := range byTeam(sessions) {
+		key := group[0].Team
+		team := Team{TeamID: key.String(), VMs: []VM{}}
+		if slice, sliceErr := s.src.Slice(key); sliceErr != nil {
+			gaps = append(gaps, Gap{Source: SourceSlice, Team: key, Err: sliceErr})
+		} else {
+			team.Slice.MemoryBytes = &slice.MemoryBytes
+			team.Slice.CPUMillicores = s.usecRate(seriesKey{kind: sliceSeries, team: key}, slice.CPUUsec)
+		}
+		if bytes, diskErr := s.src.Disk(key); diskErr != nil {
+			gaps = append(gaps, Gap{Source: SourceSliceDisk, Team: key, Err: diskErr})
+		} else {
+			team.Slice.DiskBytes = &bytes
+		}
+		for _, session := range group {
+			use, readErr := session.ReadUsage(ctx)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return Sample{}, nil, fmt.Errorf("workersample: %w", ctxErr)
+			}
+			if readErr != nil {
+				gaps = append(gaps, Gap{Source: SourceVM, Team: key, VM: session.ID, Err: readErr})
+			}
+			if errors.Is(readErr, ErrStale) {
+				continue
+			}
+			vm := VM{VMID: session.ID, State: session.State}
+			if readErr == nil {
+				vm.Helpers = use.Helpers
+				vm.Use.MemoryBytes, vm.Use.DiskBytes = use.MemoryBytes, use.DiskBytes
+				if use.CPUUsec != nil {
+					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation}, *use.CPUUsec)
+				}
+			}
+			team.VMs = append(team.VMs, vm)
+		}
+		sample.Teams = append(sample.Teams, team)
+	}
+
+	for key, sr := range s.series {
+		if sr.round != s.round {
+			delete(s.series, key)
+		}
+	}
+	return sample, gaps, nil
+}
+
+func (s *Sampler) machine(sample *Sample) []Gap {
+	m, err := s.src.Machine()
+	var gaps []Gap
+	sample.Machine = Amount{CPUMillicores: m.CPUMillicores, MemoryBytes: m.MemoryBytes, DiskBytes: m.DiskBytes}
+	sample.Free.MemoryBytes, sample.Free.DiskBytes = m.MemoryFreeBytes, m.DiskFreeBytes
+	if m.CPUMillicores == nil || m.CPUTime == nil {
+		gaps = append(gaps, Gap{Source: SourceMachineCPU, Err: err})
+	} else {
+		p := point{at: s.now(), value: m.CPUTime.Idle, total: m.CPUTime.Total}
+		if base, ok := s.window(seriesKey{kind: machineSeries}, p); ok {
+			sample.Free.CPUMillicores = mulDiv(p.value-base.value, *m.CPUMillicores, p.total-base.total)
+		}
+	}
+	if m.MemoryBytes == nil || m.MemoryFreeBytes == nil {
+		gaps = append(gaps, Gap{Source: SourceMachineMemory, Err: err})
+	}
+	if m.DiskBytes == nil || m.DiskFreeBytes == nil {
+		gaps = append(gaps, Gap{Source: SourceMachineDisk, Err: err})
+	}
+	return gaps
+}
+
+// usecRate is the thousandths of a CPU that the counter of key, in
+// microseconds of CPU time, has used over the last Window, or nil.
+func (s *Sampler) usecRate(key seriesKey, usec uint64) *uint64 {
+	p := point{at: s.now(), value: usec}
+	base, ok := s.window(key, p)
+	if !ok {
+		return nil
+	}
+	return mulDiv(p.value-base.value, 1000, uint64(p.at.Sub(base.at).Microseconds()))
+}
+
+// window adds p to the readings of key and returns the latest reading
+// that is Window or more before p. A counter that went back, or a clock
+// that did, starts the readings over at p.
+func (s *Sampler) window(key seriesKey, p point) (point, bool) {
+	sr := s.series[key]
+	if sr == nil {
+		sr = &series{}
+		s.series[key] = sr
+	}
+	sr.round = s.round
+	if n := len(sr.points); n > 0 {
+		if last := sr.points[n-1]; p.value < last.value || p.total < last.total || !p.at.After(last.at) {
+			sr.points = sr.points[:0]
+		}
+	}
+	sr.points = append(sr.points, p)
+	base := -1
+	for i, q := range sr.points {
+		if p.at.Sub(q.at) < Window {
+			break
+		}
+		base = i
+	}
+	if base < 0 {
+		return point{}, false
+	}
+	sr.points = slices.Delete(sr.points, 0, base)
+	return sr.points[0], true
+}
+
+// mulDiv is a*b/c to the nearest whole, or nil when c is 0 or the result
+// does not fit.
+func mulDiv(a, b, c uint64) *uint64 {
+	if c == 0 {
+		return nil
+	}
+	hi, lo := bits.Mul64(a, b)
+	lo, carry := bits.Add64(lo, c/2, 0)
+	hi += carry
+	if hi >= c {
+		return nil
+	}
+	q, _ := bits.Div64(hi, lo, c)
+	return &q
+}
+
+// checkSessions holds an inventory to what a sample may carry. A sample is
+// for a machine that teams share, so the one team of a self-hosted server
+// is refused with any other key that was not assigned.
+func checkSessions(sessions []Session) error {
+	type id struct {
+		team teamkey.Key
+		vm   string
+	}
+	seen := map[id]bool{}
+	for _, session := range sessions {
+		if !session.Team.Valid() || session.Team == teamkey.Local {
+			return fmt.Errorf("workersample: session inventory: team key %q is not an assigned key", session.Team)
+		}
+		if err := workerv1.CheckID(session.ID); err != nil {
+			return fmt.Errorf("workersample: session inventory: %w", err)
+		}
+		switch session.State {
+		case Awake, Paused, Stopped:
+		default:
+			return fmt.Errorf("workersample: session inventory: VM %s has state %q", session.ID, session.State)
+		}
+		if session.ReadUsage == nil {
+			return fmt.Errorf("workersample: session inventory: VM %s has no usage reader", session.ID)
+		}
+		if seen[id{session.Team, session.ID}] {
+			return fmt.Errorf("workersample: session inventory: VM %s is listed twice in team %s", session.ID, session.Team)
+		}
+		seen[id{session.Team, session.ID}] = true
+	}
+	return nil
+}
+
+// byTeam groups sessions by team, teams and each team's VMs in id order.
+func byTeam(sessions []Session) [][]Session {
+	sorted := slices.Clone(sessions)
+	slices.SortFunc(sorted, func(a, b Session) int {
+		return cmp.Or(cmp.Compare(a.Team, b.Team), cmp.Compare(a.ID, b.ID))
+	})
+	var groups [][]Session
+	for _, session := range sorted {
+		if n := len(groups); n > 0 && groups[n-1][0].Team == session.Team {
+			groups[n-1] = append(groups[n-1], session)
+			continue
+		}
+		groups = append(groups, []Session{session})
+	}
+	return groups
+}
