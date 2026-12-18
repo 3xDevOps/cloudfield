@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -33,15 +35,48 @@ type DailyCard struct {
 	Warning string `json:"warning,omitempty"`
 }
 
+// DailyCardFailure is a daily call's failure whose card shows the person
+// more than the Assistant is told: message is the Assistant's, card the
+// card's.
+func DailyCardFailure(code int, message, card string) *Error {
+	data, _ := json.Marshal(struct {
+		Card string `json:"card"`
+	}{card})
+	return &Error{Code: code, Message: message, Data: data}
+}
+
+// DailyCardMessage is what err's card shows: its card words when it has
+// them, its message otherwise.
+func DailyCardMessage(err *Error) string {
+	var data struct {
+		Card string `json:"card"`
+	}
+	if json.Unmarshal(err.Data, &data) == nil && data.Card != "" {
+		return data.Card
+	}
+	return err.Message
+}
+
 // SameDailyCard reports whether a and b are one card but for their
-// targets' labels.
+// targets' labels and the values of their unpinned lines.
 func SameDailyCard(a, b *DailyCard) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	x, y := *a, *b
-	x.Target.Label, y.Target.Label = "", ""
-	return reflect.DeepEqual(x, y)
+	return reflect.DeepEqual(PinnedDailyCard(*a), PinnedDailyCard(*b))
+}
+
+// PinnedDailyCard is c as the check before its run compares it: without
+// its target's label and the values of its unpinned lines.
+func PinnedDailyCard(c DailyCard) DailyCard {
+	c.Target.Label = ""
+	c.Lines = slices.Clone(c.Lines)
+	for i := range c.Lines {
+		if c.Lines[i].Unpinned {
+			c.Lines[i].Value = ""
+		}
+	}
+	return c
 }
 
 // DailyDigest is the SHA-256, in hex, of c as the server encodes it into
@@ -77,17 +112,23 @@ const (
 type DailyLine struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
+	// Unpinned marks a line shown for reading only, such as a page's title,
+	// which the page may change at any time: the check before the run
+	// leaves its value out.
+	Unpinned bool `json:"unpinned,omitempty"`
 }
 
 // DailyBody is the one long input a card shows: Text for a text, diff or
 // command body, Rows for a table, whose first row is its header. A card
 // with a second input, such as a commit's message beside its files, shows
-// it as a line, which keeps its line breaks.
+// it as a line, which keeps its line breaks. Times names the table columns
+// whose cells are RFC 3339 times, which the dashboard shows in its clock.
 type DailyBody struct {
 	Kind  string     `json:"kind"`
 	Label string     `json:"label"`
 	Text  string     `json:"text,omitempty"`
 	Rows  [][]string `json:"rows,omitempty"`
+	Times []int      `json:"times,omitempty"`
 }
 
 // Kinds of DailyBody.
@@ -126,7 +167,7 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 		return &Error{Code: CodeInvalidParams, Message: method + ": " + fmt.Sprintf(format, args...)}
 	}
 	short := func(field, text string, maxRunes int) *Error {
-		if at, bad := unshown(text); bad {
+		if at, bad := DailyUnshown(text); bad {
 			return refuse("%s holds a control character at byte %d; a card shows text as it is sent.", field, at)
 		}
 		if n := utf8.RuneCountInString(text); n > maxRunes {
@@ -181,10 +222,10 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 	size := len(b.Text)
 	switch b.Kind {
 	case DailyBodyText, DailyBodyDiff, DailyBodyCommand:
-		if len(b.Rows) > 0 {
+		if len(b.Rows) > 0 || len(b.Times) > 0 {
 			return refuse("a %s body has no rows.", b.Kind)
 		}
-		if at, bad := unshown(b.Text); bad {
+		if at, bad := DailyUnshown(b.Text); bad {
 			return refuse("body holds a control character at byte %d; a card shows text as it is sent.", at)
 		}
 		if n := strings.Count(strings.TrimSuffix(b.Text, "\n"), "\n") + 1; n > DailyBodyMaxLines {
@@ -202,10 +243,20 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 				return refuse("body row %d has %d cells; a card shows at most %d cells a row, whole.", i+1, len(row), DailyTableMaxCells)
 			}
 			for _, cell := range row {
-				if at, bad := unshown(cell); bad {
+				if at, bad := DailyUnshown(cell); bad {
 					return refuse("body row %d holds a control character at byte %d; a card shows text as it is sent.", i+1, at)
 				}
 				size += len(cell)
+			}
+		}
+		for _, column := range b.Times {
+			for i, row := range b.Rows {
+				if column < 0 || column >= len(row) {
+					return refuse("body row %d has no column %d to show as a time.", i+1, column+1)
+				}
+				if _, err := time.Parse(time.RFC3339, row[column]); i > 0 && err != nil {
+					return refuse("body row %d column %d is not an RFC 3339 time.", i+1, column+1)
+				}
 			}
 		}
 	default:
@@ -217,10 +268,10 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 	return nil
 }
 
-// unshown is the byte offset of the first rune of text a card cannot show
+// DailyUnshown is the byte offset of the first rune of text a card cannot show
 // as it is sent: a byte that is not UTF-8, a control character other than
 // a tab or a newline, or a bidirectional control.
-func unshown(text string) (int, bool) {
+func DailyUnshown(text string) (int, bool) {
 	for i, r := range text {
 		if r == utf8.RuneError || r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return i, true

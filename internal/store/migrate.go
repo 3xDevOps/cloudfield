@@ -4589,6 +4589,13 @@ ALTER TABLE run_repos ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
 ALTER TABLE launch_intents ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
 ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
 `,
+	// v193: when the member asked again for an ended daily card, 0 before;
+	// set with the prompt that asks, so a card is asked again once, and
+	// the card that prompt asks again for.
+	`
+ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

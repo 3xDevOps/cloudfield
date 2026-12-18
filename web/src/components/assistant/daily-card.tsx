@@ -1,4 +1,4 @@
-import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useOpenTarget } from '@/components/assistant/action-card'
 import { sendPrompt } from '@/components/assistant/composer'
 import { TriangleAlert } from '@/components/icons'
@@ -11,9 +11,10 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
+import { ApiError, api, codeConflict, codeNotFound } from '@/lib/api'
 import type { AssistantActionRecord } from '@/lib/assistant-types'
-import { bodyBytes, type DailyBody, type DailyCard, type DailyEnd, lineCount } from '@/lib/daily-card'
-import { clockTime, formatBytes } from '@/lib/format'
+import { bodyBytes, type DailyBody, type DailyCard, type DailyEnd, lineCount, markSent } from '@/lib/daily-card'
+import { clockTime, formatBytes, message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
@@ -98,14 +99,18 @@ function Input({ body }: { body: DailyBody }) {
             <CopyButton text={text} label="Copy the command" source={code} />
           </>
         ) : body.kind === 'table' ? (
-          <table className="w-max min-w-full text-left text-ui-sm">
+          <table className="w-full text-left text-ui-sm">
             <thead className="sticky top-0 bg-chrome text-muted">
               <tr>{rows[0]?.map((cell, index) => <th key={index} scope="col" className="px-2 py-1 font-normal">{cell}</th>)}</tr>
             </thead>
             <tbody>
               {rows.slice(1).map((row, index) => (
                 <tr key={index} className="border-t border-seam">
-                  {row.map((cell, column) => <td key={column} className="max-w-[40ch] px-2 py-1 align-top break-words whitespace-pre-wrap">{cell}</td>)}
+                  {row.map((cell, column) => (
+                    <td key={column} className="px-2 py-1 align-top whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {body.times?.includes(column) ? <time dateTime={cell} title={cell} className="whitespace-nowrap">{clockTime(cell)}</time> : cell}
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>
@@ -164,13 +169,16 @@ const shownBy = (fact: { label: string; value: string }, lines: { label: string;
  */
 export function DailyCardBody({ daily, reason, before, waiting, ended }: { daily: DailyCard; reason?: string; before?: boolean; waiting?: boolean; ended?: boolean }) {
   const said = (label: string) => (before ? pastLabels[label] ?? label : label)
-  const lines = daily.lines.map((row) => ({ ...row, label: said(row.label), fact: false }))
+  // A browser card names each host it goes to first, above its address and steps.
+  const hosts = daily.lines.filter((row) => row.label === 'Host').map((row) => ({ ...row, fact: false }))
+  const lines = daily.lines.filter((row) => row.label !== 'Host').map((row) => ({ ...row, label: said(row.label), fact: false }))
   const me = useStore((s) => s.info?.member.id)
   // A fact pins the member's id; the person reads their own as "you".
   const facts = daily.facts.filter((fact) => !shownBy(fact, daily.lines))
     .map((row) => ({ ...row, value: row.name === 'member' && row.value === me ? 'you' : row.value, fact: true, dim: fingerprints.has(row.name) }))
   return (
     <>
+      <Rows rows={hosts} />
       {daily.body && <Input body={{ ...daily.body, label: said(daily.body.label) }} />}
       {(waiting || ended) && lines.length > 0 ? (
         <>
@@ -270,26 +278,52 @@ export function dailyEnd(saved: AssistantActionRecord): DailyEnd | undefined {
   return undefined
 }
 
-/** Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state. */
-export function askAgain(title: string): Promise<boolean> {
-  return sendPrompt(`Ask again: ${title}`)
+/**
+ * Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state; the
+ * server marks card id asked again with it, once, on every device.
+ */
+export async function askAgain(id: string, title: string): Promise<AskedAgain> {
+  const err = await sendPrompt(`Ask again: ${title}`, id)
+  if (err === undefined) return { sent: true }
+  const at = err instanceof ApiError && err.code === codeConflict ? err.data?.asked_again_at : undefined
+  return { sent: false, askedAt: typeof at === 'string' ? at : undefined, gone: err instanceof ApiError && err.code === codeNotFound }
+}
+
+/** Whether the server took an Ask again, when the card was asked again if it already was, and whether the server no longer keeps it. */
+export interface AskedAgain {
+  sent: boolean
+  askedAt?: string
+  gone?: boolean
 }
 
 /**
  * A daily card that no longer waits: done, where and when, with its lines as they were before it ran; or it can
  * no longer run or expired, with its input and facts as of when the card was made. Ask again shows only with `onAskAgain`.
  */
-export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
+export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   card: { method: string; daily: DailyCard; created_at: string; reason?: string }
   end: DailyEnd
   onDismiss: () => void
-  onAskAgain?: () => Promise<boolean> | void
+  onAskAgain?: () => Promise<AskedAgain>
+  /** When the member asked again for the card, from any device, as the server marked it. */
+  askedAt?: string
 }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
-  // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it.
-  const [asking, setAsking] = useState<'idle' | 'busy' | 'sent'>('idle')
-  const { daily } = card
+  // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it, until the
+  // server's mark shows; from then the mark alone decides, so a mark the server releases turns it on again.
+  const [asking, setAsking] = useState<'idle' | 'busy' | 'sent' | 'gone'>('idle')
+  if (asking === 'sent' && askedAt !== undefined) setAsking('idle')
+  // When the server answers that the card was already asked again, beyond the marks the status lists, until the
+  // status shows the mark: from then the mark alone decides here too.
+  const [answeredAt, setAnsweredAt] = useState<string>()
+  if (answeredAt !== undefined && askedAt !== undefined) setAnsweredAt(undefined)
+  const asked = askedAt ?? answeredAt
+  const drive = card.method === 'daily.drive'
+  const daily = drive ? markSent(card.daily, end) : card.daily
   const past = end.state !== 'done'
+  // A batch that stopped part way ran its first steps: it did not fail to start.
+  const stopped = drive && end.state === 'stale' && end.why.startsWith('Stopped')
+  const unconfirmed = drive && end.state === 'stale' && end.why.startsWith('Stop not confirmed:')
   return (
     <RequestCard
       aria-label={daily.title}
@@ -297,7 +331,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
       title={slashed(daily.title)}
       source={<DailySource method={card.method} daily={daily} />}
-      meta={end.state === 'stale' ? 'can no longer run' : end.state === 'expired' ? 'expired' : undefined}
+      meta={stopped ? 'stopped' : unconfirmed ? 'not confirmed' : end.state === 'stale' ? 'can no longer run' : end.state === 'expired' ? 'expired' : undefined}
       footer={(
         <RequestFooter className="static">
           {end.state === 'done' ? (
@@ -310,7 +344,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
             </div>
           ) : (
             <div className="text-ui-sm break-words">
-              {end.state === 'stale' ? (
+              {stopped || unconfirmed ? <p className="font-medium">{end.why}</p> : end.state === 'stale' ? (
                 <>
                   <p><b className="font-medium">Can no longer run.</b> <span>{end.why}</span></p>
                   {end.detail && <p className="text-muted">{end.detail}</p>}
@@ -324,18 +358,21 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
             </div>
           )}
           {past && (
-            <RequestActions>
+            <RequestActions extras={onAskAgain && asked && <p className="text-ui-sm whitespace-nowrap text-muted">{`Asked again at ${clockTime(asked)}.`}</p>}>
               <RequestAction label="Dismiss" className={dailyAction} onClick={onDismiss} />
               {onAskAgain && (
                 <RequestAction
                   label="Ask again"
                   variant="primary"
                   className={dailyAction}
-                  disabled={asking !== 'idle'}
+                  disabled={asked !== undefined || asking !== 'idle'}
                   onClick={() => {
-                    if (asking !== 'idle') return
+                    if (asked !== undefined || asking !== 'idle') return
                     setAsking('busy')
-                    void Promise.resolve(onAskAgain()).then((sent) => setAsking(sent ? 'sent' : 'idle'))
+                    void onAskAgain().then((result) => {
+                      setAnsweredAt(result.askedAt)
+                      setAsking(result.sent ? 'sent' : result.gone ? 'gone' : 'idle')
+                    })
                   }}
                 />
               )}
@@ -352,6 +389,97 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
       <div className={cn('flex min-w-0 flex-col', past && 'opacity-70')}>
         <DailyCardBody daily={daily} reason={card.reason} before={!past} ended={past} />
       </div>
+    </RequestCard>
+  )
+}
+
+/** Drive actions whose steps run on a lease that the card's Stop ends. */
+const stoppable = new Set(['terminal_steps', 'terminal_stop', 'browser_open', 'browser_steps', 'browser_close'])
+
+/** Whether a running daily.drive call with these params has a Stop. */
+export function driveStoppable(method: string, params: unknown): boolean {
+  const action = (params as { action?: unknown } | null)?.action
+  return method === 'daily.drive' && typeof action === 'string' && stoppable.has(action)
+}
+
+/** Tells the store while the element is on screen, and that it is not once it unmounts. */
+function useInView(ref: RefObject<HTMLElement | null>, cardID: string) {
+  useEffect(() => {
+    const element = ref.current
+    if (!element || !cardID) return
+    const { setDriveStopInView } = useStore.getState()
+    const observer = new IntersectionObserver((entries) => setDriveStopInView(cardID, entries.at(-1)?.isIntersecting ?? false))
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+      setDriveStopInView(cardID, false)
+    }
+  }, [ref, cardID])
+}
+
+const none = { current: null }
+
+const stopWords: Record<string, string> = { sent: 'Stopping before the next step.', ended: 'Nothing to stop: the steps already ended.' }
+
+/** Stop steps of card `cardID`: what it says, and the press, which resolves to what it says next and rejects with the server's error. */
+export function useDriveStop(cardID: string) {
+  const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' | 'ended' } | { state: 'failed'; error: string }>({ state: 'idle' })
+  const press = () => {
+    setStop({ state: 'busy' })
+    return api.dailyDriveStop(cardID).then(
+      ({ stopped }) => {
+        const state = stopped ? 'sent' : 'ended'
+        setStop({ state })
+        return stopWords[state]
+      },
+      (err: unknown) => {
+        setStop({ state: 'failed', error: message(err) })
+        throw err
+      },
+    )
+  }
+  return { stop, press, status: stopWords[stop.state] ?? 'Running. Stop steps ends the batch before its next step.' }
+}
+
+/** A running drive card's status and Stop, which ends the batch of card `cardID` before its next step. `seen` reports whether this Stop is on screen. */
+export function DriveStop({ cardID, seen }: { cardID: string; seen?: boolean }) {
+  const footer = useRef<HTMLDivElement>(null)
+  useInView(seen ? footer : none, cardID)
+  const { stop, press, status } = useDriveStop(cardID)
+  return (
+    <RequestFooter ref={footer}>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <p role="status" className="min-w-0 text-ui-sm break-words text-muted">{status}</p>
+        <RequestActions>
+          <RequestAction
+            label="Stop steps"
+            variant="danger"
+            className={dailyAction}
+            disabled={!cardID || stop.state !== 'idle' && stop.state !== 'failed'}
+            onClick={() => void press().catch(() => {})}
+          />
+        </RequestActions>
+      </div>
+      {stop.state === 'failed' && <p role="alert" className="text-ui-sm break-words text-state-failed">{stop.error}</p>}
+    </RequestFooter>
+  )
+}
+
+/** A drive card whose batch runs: its steps, and Stop at the card's foot, which stays in sight while the steps scroll. */
+export function DailyRunningCard({ card }: { card: AssistantActionRecord & { daily: DailyCard } }) {
+  const harness = useStore((s) => s.assistantStatus?.agent ?? '')
+  const { daily } = card
+  return (
+    <RequestCard
+      aria-label={daily.title}
+      tone="working"
+      avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
+      title={slashed(daily.title)}
+      source={<DailySource method={card.method} daily={daily} />}
+      meta="running"
+      footer={<DriveStop cardID={card.confirmation_id ?? ''} seen />}
+    >
+      <DailyCardBody daily={daily} />
     </RequestCard>
   )
 }

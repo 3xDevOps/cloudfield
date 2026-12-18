@@ -87,6 +87,12 @@ func (s *Service) Entry(ctx context.Context, member domain.MemberID, id string) 
 // gets the entry as queued. A prompt sent while a replacement that may save
 // to memory runs is refused, and nothing is queued.
 func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+	return s.prompt(ctx, id, text, key, view, origin, "")
+}
+
+// prompt is Prompt; a new entry with askAgain marks that card asked again
+// as it is queued.
+func (s *Service) prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin, askAgain string) (Entry, error) {
 	if err := s.refuseOff(ctx, id); err != nil {
 		return Entry{}, err
 	}
@@ -112,7 +118,7 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 		err = errNewConversationStarting
 	}
 	if err == nil {
-		entry, err = s.enqueue(ctx, m, text, key, view, origin)
+		entry, err = s.enqueue(ctx, m, text, key, view, origin, askAgain)
 	}
 	m.mu.Lock()
 	behind := m.running != "" || m.oneOff != nil
@@ -139,7 +145,7 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 	return entry, err
 }
 
-func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin, askAgain string) (Entry, error) {
 	row, err := s.stored(ctx, m.id)
 	if err != nil {
 		return Entry{}, err
@@ -155,9 +161,12 @@ func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view
 		}
 	}
 	held, created, err := s.cfg.Store.EnqueueAssistantPrompt(ctx, &store.AssistantQueueEntry{ID: "turn-" + strings.ToLower(rand.Text()), MemberID: m.id,
-		Generation: row.Generation, Key: key, Text: text, View: string(v), Origin: string(o)}, maxQueued)
+		Generation: row.Generation, Key: key, Text: text, View: string(v), Origin: string(o), AskAgain: askAgain}, maxQueued)
 	if errors.Is(err, store.ErrAssistantQueueFull) {
 		return Entry{}, ErrQueueFull
+	}
+	if errors.Is(err, store.ErrAskAgainEarlier) {
+		return Entry{}, err
 	}
 	if err != nil {
 		return Entry{}, fmt.Errorf("assistant: %w", err)

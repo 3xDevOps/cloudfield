@@ -9,6 +9,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { onTabListKeyDown } from '@/lib/keys'
 import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
+import { shellName } from '@/lib/shell-name'
 import type { DevControlFence, DevController, DevTerminal } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 import { useStore, type RootState } from '@/store'
@@ -23,19 +24,15 @@ export const shellPollMs = (visible: boolean) => (visible ? 2_000 : 10_000)
 const shellControlKey = (runID: string, terminal: Pick<DevTerminal, 'terminal_id' | 'incarnation'>) =>
   `${runID}:${terminal.terminal_id}:${terminal.incarnation}`
 
-/** The server names an unnamed shell `tab-N`, and keeps that id for its life. */
-function shellName(terminal: DevTerminal): string {
-  const numbered = /^tab-(\d+)$/.exec(terminal.name)
-  return numbered ? `Shell ${numbered[1]}` : terminal.name
-}
 
 function shellLabel(terminal: DevTerminal): string {
-  const name = shellName(terminal)
+  const name = shellName(terminal.name)
   return terminal.process.state === 'running' ? name : `${name} · ${terminal.process.state}`
 }
 
 export function controllerName(controller: DevController, names: Pick<RootState, 'members' | 'mergedInto'>): string {
   if (controller.kind === 'run_agent') return 'The agent'
+  if (controller.kind === 'assistant') return 'The Assistant'
   return controller.member_id ? memberName(names, controller.member_id) : 'Someone'
 }
 
@@ -230,7 +227,7 @@ export function StopShellDialog({ shells }: { shells: RunShells }) {
         {request && (
           <>
             <DialogHeader>
-              <DialogTitle>Stop {shellName(request.terminal)}?</DialogTitle>
+              <DialogTitle>Stop {shellName(request.terminal.name)}?</DialogTitle>
               <DialogDescription>
                 {controllerName(request.controller, { members, mergedInto })} controls this shell. Stopping it ends its process for everyone using it.
               </DialogDescription>
@@ -302,7 +299,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
               {hidden.length > 0 && <MenuLabel>Hidden, still running</MenuLabel>}
               {hidden.map((item) => (
                 <MenuItem key={item.terminal_id} icon={<Check className="invisible" />} onSelect={() => shells.show(item.terminal_id)}>
-                  Show {shellName(item)}
+                  Show {shellName(item.name)}
                 </MenuItem>
               ))}
             </>
@@ -345,7 +342,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
               <Button
                 variant="ghost"
                 size="icon-sm"
-                label={`Close ${shellName(item)}`}
+                label={`Close ${shellName(item.name)}`}
                 tabIndex={-1}
                 className="size-5 coarse:size-11 [&_svg]:size-3"
                 onClick={ended ? () => useStore.getState().closeShellTab(runID, id) : undefined}
@@ -425,7 +422,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
               <MenuContent align="start">
                 <MenuLabel>Still running</MenuLabel>
                 {hidden.map((item) => (
-                  <MenuItem key={item.terminal_id} onSelect={() => shells.show(item.terminal_id)}>Show {shellName(item)}</MenuItem>
+                  <MenuItem key={item.terminal_id} onSelect={() => shells.show(item.terminal_id)}>Show {shellName(item.name)}</MenuItem>
                 ))}
               </MenuContent>
             </Menu>

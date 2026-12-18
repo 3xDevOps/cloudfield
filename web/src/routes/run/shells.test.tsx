@@ -259,6 +259,31 @@ it('drops what was typed when the server gives the shell to someone else first',
   view.unmount()
 })
 
+it('drops the refusal of control once the shell is this page\'s again', async () => {
+  const view = render(<Shells />)
+  await attach()
+  await type(view, 'ls')
+  await waitFor(() => expect(StubSocket.opened).toHaveLength(2))
+  vi.mocked(api.devControlStatus).mockResolvedValue({ surface, controller: agentController })
+  const refused = StubSocket.last()
+  act(() => {
+    refused.onopen?.()
+    refused.onmessage?.({ data: JSON.stringify({ ok: false, code: -32003, error: 'session control is held by another client' }) })
+    refused.onclose?.({ code: 1008 })
+  })
+  expect(await screen.findByText('session control is held by another client')).toBeTruthy()
+  await waitFor(() => expect(StubSocket.opened).toHaveLength(3))
+  await attach()
+  vi.mocked(api.devControlStatus).mockResolvedValue({ surface, controller: null })
+  await waitFor(() => expect(screen.queryByText('The agent controls')).toBeNull(), { timeout: 5000 })
+  await type(view, 'ls')
+  await waitFor(() => expect(StubSocket.opened).toHaveLength(4))
+  await attach(true)
+  expect(await screen.findByRole('button', { name: 'Release' })).toBeTruthy()
+  expect(screen.queryByText('session control is held by another client')).toBeNull()
+  view.unmount()
+})
+
 it('names who controls a shell and asks before taking it from them', async () => {
   vi.mocked(api.devControlStatus).mockResolvedValue({ surface, controller: agentController })
   const view = render(<Shells />)

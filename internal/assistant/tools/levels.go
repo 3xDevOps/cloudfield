@@ -238,6 +238,7 @@ var sources = map[string]source{
 	protocol.MethodDailyKnowledgeRead:       outsideText,
 	protocol.MethodDailyKnowledgePropose:    serverText,
 	protocol.MethodDailyCheckoutChange:      outsideText,
+	protocol.MethodDailyDrive:               outsideText,
 	protocol.MethodDailyEnvironment:         serverText,
 	protocol.MethodTemplateSave:             serverText,
 	protocol.MethodTemplateDelete:           serverText,

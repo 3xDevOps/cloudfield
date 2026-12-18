@@ -2538,8 +2538,9 @@ survives a restart:
 
 - a member's message, input in the session's terminal or a shell tab, a
   write through Files, a pull request action that changes something, a
-  change of mode or account, **Resume**, and a member's action in the
-  Browser view;
+  change of mode or account, **Resume**, a member's action in the
+  Browser view, and a browser or captures card of theirs the Assistant
+  runs once they approve it, a close, keep or delete included;
 - bytes either way on a port forward, a sync or a `cfd ssh` connection,
   `scp` and editors included, counted at most once a minute per connection;
 - the agent's work as the session knows it: a turn, from its start to its
@@ -2548,7 +2549,8 @@ survives a restart:
   compaction and a wakeup the agent set;
 - the start of a new sandbox, which gets its full time from its start.
 
-Not use: opening or reading a page, an attach with no input, a connection
+Not use: opening or reading a page, what the Assistant reads to make a
+card you have not approved, an attach with no input, a connection
 that carries nothing, mail or a notice arriving, a pause, a usage limit, a
 question nobody answered, terminal output and file changes, and the
 server's own work, such as a sleep, a save or wake by the memory guard, or

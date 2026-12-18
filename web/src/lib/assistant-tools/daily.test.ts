@@ -69,6 +69,16 @@ const designed: Record<string, Record<string, string>> = {
     agent_install: 'daily.environment',
     agent_remove: 'daily.environment',
   },
+  aether_session_drive: {
+    terminal_start: 'daily.drive',
+    terminal_steps: 'daily.drive',
+    terminal_stop: 'daily.drive',
+    browser_open: 'daily.drive',
+    browser_steps: 'daily.drive',
+    browser_close: 'daily.drive',
+    captures_keep: 'daily.drive',
+    captures_delete: 'daily.drive',
+  },
   aether_team_knowledge: {
     list: 'daily.knowledge.read',
     search: 'daily.knowledge.read',
@@ -99,8 +109,8 @@ describe('daily tool rows', () => {
       expect(toolMethod(tool, { action: 'unknown' })).toEqual([])
     }
     for (const [method, from] of tools) expect([method, [...from]]).toEqual([method, [...from].slice(0, 1)])
-    // Each method but the checkout's, the environment's and the knowledge read's comes from one action; those take their action as a param.
-    const actions = Object.values(designed).flatMap((table) => Object.values(table)).filter((method) => !['daily.checkout.change', 'daily.environment', 'daily.knowledge.read'].includes(method))
+    // Each method but the checkout's, the environment's, the knowledge read's and the terminal's comes from one action; those take their action as a param.
+    const actions = Object.values(designed).flatMap((table) => Object.values(table)).filter((method) => !['daily.checkout.change', 'daily.environment', 'daily.knowledge.read', 'daily.drive'].includes(method))
     expect(new Set(actions).size).toBe(actions.length)
   })
 
@@ -135,6 +145,14 @@ describe('daily tool rows', () => {
     ['aether_environment', { action: 'draft_recipe' }, 'Drafted a recipe of your environment'],
     ['aether_environment', { action: 'agent_install', agent: 'codex', enhanced: true }, 'Installed codex with Enhanced mode in your environment'],
     ['aether_environment', { action: 'agent_remove', agent: 'codex' }, 'Removed codex from your environment'],
+    ['aether_session_drive', { action: 'terminal_start', run_id: 'r1' }, 'Started a terminal in session Fix login'],
+    ['aether_session_drive', { action: 'terminal_steps', run_id: 'r1', terminal_id: 'tab-1', steps: [{ kind: 'resize', cols: 120, rows: 40 }] }, 'Resized terminal Shell 1 in session Fix login'],
+    ['aether_session_drive', { action: 'terminal_stop', run_id: 'r1', terminal_id: 'tab-1' }, 'Stopped terminal Shell 1 in session Fix login'],
+    ['aether_session_drive', { action: 'browser_open', run_id: 'r1', url: 'http://localhost:3000/' }, 'Opened the browser in session Fix login'],
+    ['aether_session_drive', { action: 'browser_steps', run_id: 'r1', steps: [{ kind: 'click', role: 'button', name: 'Sign in' }] }, 'Used the browser in session Fix login'],
+    ['aether_session_drive', { action: 'browser_close', run_id: 'r1' }, 'Closed the browser in session Fix login'],
+    ['aether_session_drive', { action: 'captures_keep', run_id: 'r1', capture_ids: ['c1', 'c2'] }, 'Kept 2 captures in session Fix login'],
+    ['aether_session_drive', { action: 'captures_delete', run_id: 'r1', capture_ids: ['c1'] }, 'Deleted 1 capture in session Fix login'],
     ['aether_team_knowledge', { action: 'search', workspace_id: 'ws1', words: 'retry' }, 'Searched team knowledge for "retry" in Shop'],
     ['aether_team_knowledge', { action: 'show', workspace_id: 'ws1', id: 'k7' }, 'Read team item k7 in Shop'],
   ])('says what %s did', (tool, input, done) => {

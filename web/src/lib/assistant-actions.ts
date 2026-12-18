@@ -229,11 +229,17 @@ const refusalPatterns = refusals.map((entry) => {
   return new RegExp(`^${pieces[0]}${parts.join('')}$`)
 })
 
+/**
+ * A call its tool refused by its own arguments, before any server call: the MCP SDK's schema check and the tool's check for an
+ * argument it does not take (internal/ops/ops.go knownArguments). The same arguments meet them again, on every tool.
+ */
+const argumentRefusals = [/^validating "arguments": /, /^unknown argument "[^"]*"; this tool takes /]
+
 /** Whether the same call would be refused again, so retrying it is no use; a method prefix the list does not show is dropped. */
 export function refusedAgain(error: string | undefined): boolean {
   if (!error) return false
   const bare = error.replace(/^[a-z_]+(?:\.[a-z_]+)+: /, '')
-  return refusalPatterns.some((pattern) => pattern.test(error) || pattern.test(bare))
+  return [...refusalPatterns, ...argumentRefusals].some((pattern) => pattern.test(error) || pattern.test(bare))
 }
 
 function actionOutcome(

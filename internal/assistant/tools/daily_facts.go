@@ -53,7 +53,8 @@ func (s *Server) dailyCard(ctx context.Context, req protocol.Request, c *protoco
 }
 
 // Recheck reads the facts of approved card c again and refuses its call,
-// naming the first fact that changed since the card was made.
+// naming the first fact that changed since the card was made; a read
+// refused in the server's fixed words refuses it in those.
 func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) *protocol.Error {
 	if !Rechecks(c) {
 		return nil
@@ -61,6 +62,9 @@ func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) 
 	was := c.Daily.Facts
 	now, rpcErr := dailyFacts[c.Method](s, ctx, c.Params)
 	if rpcErr != nil {
+		if rpcErr.Reason() == protocol.ErrorReasonDailyRefusal {
+			return rpcErr
+		}
 		labels := make([]string, len(was))
 		for i, f := range was {
 			labels[i] = f.Label
@@ -68,7 +72,13 @@ func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) 
 		return &protocol.Error{Code: rpcErr.Code, Message: fmt.Sprintf("Nothing was run: %s could not be read again: %s", cmp.Or(strings.Join(labels, ", "), "the card's facts"), rpcErr.Message)}
 	}
 	changed := func(label, old, current string) *protocol.Error {
-		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: FactChangedMessage(label, old, current)}
+		msg := FactChangedMessage(label, old, current)
+		if c.Method == protocol.MethodDailyDrive {
+			// A drive card's facts are read from a session's terminal or
+			// browser, whose values the Assistant is not told.
+			msg = fmt.Sprintf("Nothing was run: %s changed after the card was made.", label)
+		}
+		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: msg}
 	}
 	for _, f := range was {
 		current := factValue(now, f.Name)

@@ -255,9 +255,12 @@ type AssistantStatus struct {
 	Confirmations []AssistantConfirmation `json:"confirmations"`
 	// Queue is the current conversation's prompts: those waiting and
 	// running, then the latest 50 that ended.
-	Queue       []AssistantQueueEntry `json:"queue"`
-	AutoApprove bool                  `json:"auto_approve"`
-	ShareView   bool                  `json:"share_view"`
+	Queue []AssistantQueueEntry `json:"queue"`
+	// AskedAgain maps each of the conversation's cards the member asked
+	// again for to when.
+	AskedAgain  map[string]time.Time `json:"asked_again,omitempty"`
+	AutoApprove bool                 `json:"auto_approve"`
+	ShareView   bool                 `json:"share_view"`
 	// PreferencesEnabled lets the assistant read and save the member's
 	// preferences; Temporary keeps this conversation from using them.
 	PreferencesEnabled bool `json:"preferences_enabled"`
@@ -400,6 +403,10 @@ type AssistantPromptParams struct {
 	// AssistantDoorDesktop, shown on the prompt; anything else is the
 	// dashboard. It decides nothing.
 	Door string `json:"door,omitempty"`
+	// AskAgain is the id of the member's daily card that expired or can no
+	// longer run that this prompt asks again for; the server marks the card
+	// with the prompt, once.
+	AskAgain string `json:"ask_again,omitempty"`
 }
 
 // AssistantPromptResult is the queue entry a prompt became.
