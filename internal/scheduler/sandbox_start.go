@@ -145,7 +145,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 		case end.Step == protocol.SandboxStepSave:
 			state.Step = protocol.SandboxStepWaitToSave
 		}
-		if failed := cmp.Or(end.RemoveError, end.BootError); failed != "" && !end.RetryAt.IsZero() {
+		if failed := end.waitReason(); failed != "" && !end.RetryAt.IsZero() {
 			state.Error, state.RetryAt = failed, end.RetryAt.UTC().Format(time.RFC3339)
 		}
 	case entry.gone:
@@ -504,6 +504,10 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	s.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("record the checkout: %w", err)
+	}
+	if err = s.restoreCheckoutParks(ctx, run, reopened); err != nil {
+		slog.Warn("scheduler: restore parked checkouts", "run", run.ID, "error", err)
+		return errors.New("the server could not restore the session's checkout")
 	}
 	// The checkout sweep forgets the path of a checkout it removed.
 	if run.Worktree == "" {

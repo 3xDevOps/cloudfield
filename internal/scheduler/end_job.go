@@ -59,6 +59,7 @@ type endIntent struct {
 	Disk        bool             `json:"disk,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
+	Park  *parkRequest `json:"park,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -187,6 +188,16 @@ func (s *Scheduler) runEnd(entry *supervised) {
 	}
 }
 
+// The sandbox status and delete response are shared. Only the owner
+// sees why a checkout needed parking.
+func (end *endIntent) waitReason() string {
+	reason := cmp.Or(end.RemoveError, end.BootError)
+	if end.Park != nil && reason != "" {
+		return "the server could not finish removing the sandbox"
+	}
+	return reason
+}
+
 // endWaitsLocked answers a delete of entry's session while its end waits
 // to go on, after a failed step or a boot host memory refused; nil while
 // its job runs or no end is recorded. The caller holds Scheduler.mu.
@@ -196,7 +207,7 @@ func (s *Scheduler) endWaitsLocked(entry *supervised) error {
 	}
 	end := entry.end
 	return fmt.Errorf("%w; it tries again from %s: %s; delete session %s again once its end is done",
-		errEnding, end.RetryAt.UTC().Format(time.RFC3339), cmp.Or(end.RemoveError, end.BootError), entry.runID)
+		errEnding, end.RetryAt.UTC().Format(time.RFC3339), end.waitReason(), entry.runID)
 }
 
 // updateEnd changes entry's recorded end and publishes the sandbox state.
@@ -333,7 +344,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			return
 		}
 	}
-	if intent.Timed != nil && !removedBeforeRestart {
+	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
 			// A close can take over this job while the proof runs.

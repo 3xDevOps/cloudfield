@@ -102,6 +102,9 @@ type runMeta struct {
 	ResetTokenFor string `json:"reset_token_for,omitempty"`
 	// ResetAgent is the harness of the session's agent at that reset.
 	ResetAgent string `json:"reset_agent,omitempty"`
+	// DiskBase is the ID of the base the VM checkout's disk was created
+	// over, recorded by the server when it created the disk.
+	DiskBase string `json:"disk_base,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {

@@ -2788,8 +2788,14 @@ The server keeps a sandbox on another machine because it cannot verify the work 
 For F6, set a limit on awake sessions or a CPU floor so a request that
 has to wait for capacity stays in the queue across a restart.
 
-If the server cannot verify the work, it keeps the disks and tries again
-an hour later. A VM loaded from saved memory stays paused in memory until
+If the server cannot verify a checkout after publication, it tries to
+save a full image of each checkout disk before release. If any save
+fails, it keeps the source disks and retries. On resume, it restores
+missing disks from these images and leaves existing disks in place.
+Keep the [recovery files](install.md#what-lives-in-the-data-directory)
+with the server database.
+
+When a release is cancelled, a VM loaded from saved memory stays paused until
 `--vm-unload-after` saves it again. An operator hold keeps it in memory.
 If the server started the VM from disk for the check, it stops the VM.
 The next message starts it from disk.

@@ -4869,6 +4869,18 @@ CREATE TABLE usage_daily (
 	disk_partial INTEGER NOT NULL DEFAULT 0
 );
 `,
+	// v205: parked checkout images.
+	`
+CREATE TABLE parked_checkouts (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout TEXT NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	park BLOB NOT NULL,
+	selected INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (run_id, checkout, manifest)
+);
+CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
