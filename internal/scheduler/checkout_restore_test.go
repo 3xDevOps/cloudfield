@@ -5,7 +5,9 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
@@ -93,57 +95,65 @@ func TestASavedCheckoutIsRefusedWhileRecoveryIsOffAndRestoredAfter(t *testing.T)
 	}
 }
 
-// One slow image does not hold the others back, and the disks restored
-// before a start ran out of time are not restored again by the next one.
+// One disk fits the start budget. If two share the same bandwidth,
+// neither finishes and every retry starts from scratch.
 func TestCheckoutsRestoredBeforeAStartRanOutOfTimeStayRestored(t *testing.T) {
 	s, vm, r := parkedSession(t, 2)
-	keys := checkoutKeys(&r)
-	missing := gitengine.Reopened{
-		{Key: keys[0], How: gitengine.ReopenAtTip},
-		{Key: keys[1], How: gitengine.ReopenAtTip},
-		{Key: keys[2], How: gitengine.ReopenAtTip},
+	selected, err := s.parks.SelectedParks(t.Context(), r.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ctx, stop := context.WithCancelCause(t.Context())
-	defer stop(nil)
-	others := make(chan struct{}, 2)
-	vm.slow = func(ctx context.Context, key domain.RunID) error {
-		if key != keys[0] {
-			others <- struct{}{}
+	s.parks = &selectionParks{selected: selected}
+	synctest.Test(t, func(t *testing.T) {
+		var active atomic.Int32
+		vm.slow = func(ctx context.Context, _ domain.RunID) error {
+			active.Add(1)
+			defer active.Add(-1)
+			for left := 7; left > 0; {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(buildTimeout / 5):
+					left--
+					if active.Load() == 1 {
+						left--
+					}
+				}
+			}
 			return nil
 		}
-		for range 2 {
-			select {
-			case <-others:
-			case <-time.After(30 * time.Second):
-				return errors.New("the other checkouts waited for this one")
+		var next gitengine.Reopened
+		for _, key := range checkoutKeys(&r) {
+			next = append(next, gitengine.ReopenedCheckout{Key: key, How: gitengine.ReopenAtTip})
+		}
+		cancelled, stop := context.WithCancel(t.Context())
+		stop()
+		if _, startErr := s.restoreCheckoutParks(cancelled, &r, next, ""); !errors.Is(startErr, context.Canceled) || len(vm.restored) != 0 {
+			t.Fatalf("cancelled start restored %v: %v", vm.restored, startErr)
+		}
+		for attempt := 1; attempt <= len(next); attempt++ {
+			ctx, cancel := context.WithTimeout(t.Context(), buildTimeout)
+			got, startErr := s.restoreCheckoutParks(ctx, &r, next, "")
+			cancel()
+			if attempt < len(next) && !errors.Is(startErr, context.DeadlineExceeded) || attempt == len(next) && startErr != nil {
+				t.Fatalf("start %d: %v", attempt, startErr)
+			}
+			for i, c := range got {
+				if c.Restored {
+					if next[i].How == gitengine.ReopenReused || vm.restored[c.Key] != "disk of "+string(c.Key) {
+						t.Fatalf("start %d restored %+v over %+v", attempt, c, next[i])
+					}
+					next[i].How = gitengine.ReopenReused
+				}
+			}
+			if len(vm.restored) != attempt {
+				t.Fatalf("start %d restored %d disks in total, want %d", attempt, len(vm.restored), attempt)
+			}
+			if paths, globErr := filepath.Glob(filepath.Join(s.cfg.StateDir, ".park-*")); globErr != nil || len(paths) != 0 {
+				t.Fatalf("temporary images %v: %v", paths, globErr)
 			}
 		}
-		// The start's time ran out with this image still being read.
-		stop(context.DeadlineExceeded)
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	got, err := s.restoreCheckoutParks(ctx, &r, missing, "")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("restore past the start's time: %v; want it cancelled", err)
-	}
-	if got[0].Restored || !got[1].Restored || !got[2].Restored {
-		t.Fatalf("reopened %+v; want the two finished disks marked restored", got)
-	}
-
-	// The next start finds those two disks on disk and restores the third.
-	vm.slow, vm.restored = nil, make(map[domain.RunID]string)
-	next := gitengine.Reopened{
-		{Key: keys[0], How: gitengine.ReopenAtTip},
-		{Key: keys[1], How: gitengine.ReopenReused},
-		{Key: keys[2], How: gitengine.ReopenReused},
-	}
-	if got, err = s.restoreCheckoutParks(t.Context(), &r, next, ""); err != nil || !got[0].Restored {
-		t.Fatalf("next start: reopened %+v, %v", got, err)
-	}
-	if len(vm.restored) != 1 || vm.restored[keys[0]] != "disk of "+string(keys[0]) {
-		t.Fatalf("next start restored %v; want only %s", vm.restored, keys[0])
-	}
+	})
 }
 
 // A checkout restored from its saved image is described as the one the

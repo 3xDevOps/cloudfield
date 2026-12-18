@@ -12,8 +12,6 @@ import (
 	"slices"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -125,10 +123,8 @@ func (s *Scheduler) restoreCheckoutParks(ctx context.Context, run *domain.Run, r
 		return reopened, err
 	}
 	out := slices.Clone(reopened)
-	var group errgroup.Group
-	// Let a second disk make progress beside a slow one, but keep at most
-	// two full-size temporary images per start.
-	group.SetLimit(2)
+	// Give one disk at a time the full bandwidth. Splitting it can leave
+	// every disk unfinished when the start times out, even on retry.
 	for i, checkout := range out {
 		p, ok := selected[checkout.Key]
 		if !ok {
@@ -142,20 +138,20 @@ func (s *Scheduler) restoreCheckoutParks(ctx context.Context, run *domain.Run, r
 			// No restore has started: this holds for every checkout or none.
 			return reopened, errRecoveryOff
 		}
-		group.Go(func() error {
-			if p.Generation > run.VMGeneration {
-				return errors.New("scheduler: cannot restore this parked checkout")
-			}
-			path, restoreErr := s.cfg.StateObjects.RestorePark(ctx, p, s.cfg.StateDir)
-			if restoreErr != nil {
-				return restoreErr
-			}
-			restoreErr = s.images.RestoreVMCheckoutDisk(ctx, checkout.Key, path, hex.EncodeToString(p.Disk[:]), resetAfter, run.Harness)
-			out[i].Restored = restoreErr == nil
-			return errors.Join(restoreErr, os.Remove(path))
-		})
+		if p.Generation > run.VMGeneration {
+			return out, errors.New("scheduler: cannot restore this parked checkout")
+		}
+		path, restoreErr := s.cfg.StateObjects.RestorePark(ctx, p, s.cfg.StateDir)
+		if restoreErr != nil {
+			return out, restoreErr
+		}
+		restoreErr = s.images.RestoreVMCheckoutDisk(ctx, checkout.Key, path, hex.EncodeToString(p.Disk[:]), resetAfter, run.Harness)
+		out[i].Restored = restoreErr == nil
+		if err = errors.Join(restoreErr, os.Remove(path)); err != nil {
+			return out, err
+		}
 	}
-	if err = group.Wait(); err == nil && len(selected) != 0 {
+	if len(selected) != 0 {
 		err = errors.New("scheduler: parked checkout missing from session")
 	}
 	return out, err
