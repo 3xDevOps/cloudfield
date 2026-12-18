@@ -100,6 +100,9 @@ type Info struct {
 	// the constants beside it).
 	Helpers     bool
 	HelperLacks []string
+	// HelperKeepers reports a guest that gives a helper root directories
+	// and connects to a socket in one, so it can run an agent keeper.
+	HelperKeepers bool
 }
 
 // Size is a terminal's geometry.
@@ -323,6 +326,7 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 		BootError: truncate(reply.GetBootError()),
 		Helpers:   slices.Contains(reply.GetCapabilities(), HelpersCapability),
 	}
+	info.HelperKeepers = info.Helpers && slices.Contains(reply.GetCapabilities(), HelperKeepersCapability)
 	for _, lack := range reply.GetHelperLacks() {
 		info.HelperLacks = append(info.HelperLacks, truncate(lack))
 	}
@@ -387,7 +391,19 @@ func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) 
 // ErrNoSocket reports a socket nobody listens on, and errors.ErrUnsupported
 // a helper from before the call: a VM keeps the helper it booted with.
 func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error) {
-	_, err := c.api.Connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+	return c.connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+}
+
+// ConnectHelper is Connect to the socket at path as the helper ref names
+// sees it, which lies in one of its HelperSpec.RootPrivate directories or
+// its /tmp. A guest without HelperKeepersCapability does not have it.
+func (c *Client) ConnectHelper(ctx context.Context, ref HelperRef, id, path string) (*Process, error) {
+	return c.connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path, Helper: ref.proto()})
+}
+
+func (c *Client) connect(ctx context.Context, req *guestpb.ConnectRequest) (*Process, error) {
+	id, path := req.GetId(), req.GetPath()
+	_, err := c.api.Connect(ctx, req)
 	switch status.Code(err) {
 	case codes.OK:
 		return c.Process(id), nil

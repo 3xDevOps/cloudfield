@@ -21,7 +21,8 @@ import (
 // vmSlots is how PID 1 places, freezes and clears a slot.
 var vmSlots = slotSystem{
 	place: placeSlot, freeze: freezeSlot, clear: clearSlot, check: checkSlot,
-	upper: func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
+	upper:   func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
+	dialDir: (*slot).dialDir,
 }
 
 // holderID names a slot's holder in the process table.
@@ -55,6 +56,9 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 		if err != nil {
 			return err
 		}
+	}
+	if err = s.placeRoot(); err != nil {
+		return err
 	}
 	if err = s.placeOverlays(); err != nil {
 		return err
@@ -287,7 +291,7 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 			return err
 		}
 	}
-	remove := []string{s.dir(), s.tmp(), filepath.Dir(s.private(0)), filepath.Join(dataRoot, filepath.Dir(s.layers(0))), filepath.Dir(s.file(""))}
+	remove := []string{s.dir(), s.tmp(), filepath.Dir(s.private(0)), filepath.Dir(s.rootPrivate(0)), filepath.Join(dataRoot, filepath.Dir(s.layers(0))), filepath.Dir(s.file(""))}
 	for _, tree := range s.rec.Trees {
 		remove = append(remove, tree.disk(disksDir))
 	}

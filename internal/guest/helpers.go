@@ -12,6 +12,12 @@ import (
 // session's helpers beside it (engineering/vm-guest.md#helpers).
 const HelpersCapability = "helpers"
 
+// HelperKeepersCapability is what Info reports, beside HelpersCapability,
+// for a guest that gives a helper root directories (HelperSpec.RootPrivate)
+// and connects to a socket in one (Client.ConnectHelper): what an agent
+// keeper in a helper needs.
+const HelperKeepersCapability = "helper-keepers"
+
 // What a helper beside its session does not get, as Info.HelperLacks
 // lists it. A helper that needs one of them gets a VM of its own.
 const (
@@ -82,7 +88,12 @@ type HelperSpec struct {
 	// helper's agent keeps its conversations in: the helper writes them in
 	// its layer and CopyHelperHome copies their files into the VM's own.
 	Conversations []string
-	UID, GID      int
+	// RootPrivate are directories beneath /run the helper gets an empty one
+	// of its own over, root's with mode 0700, for an agent keeper's socket.
+	// The guest makes one the VM lacks with that owner and mode; its parent
+	// must exist.
+	RootPrivate []string
+	UID, GID    int
 }
 
 // HelperSample is what one helper's cgroup and trees hold.
@@ -106,6 +117,7 @@ func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
 	req := &guestpb.StartHelperRequest{
 		Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID),
 		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed, Through: spec.Through, Conversations: spec.Conversations,
+		RootPrivate: spec.RootPrivate,
 	}
 	for _, l := range spec.Loopbacks {
 		req.Loopbacks = append(req.Loopbacks, &guestpb.HelperLoopback{Port: uint32(l.Port), Path: l.Path})

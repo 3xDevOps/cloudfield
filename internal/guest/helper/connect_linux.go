@@ -19,7 +19,16 @@ func (s *service) Connect(_ context.Context, req *guestpb.ConnectRequest) (*gues
 	case guest.MainID, guest.SetupID, dockerdID:
 		return nil, status.Errorf(codes.InvalidArgument, "process ID %q is reserved", req.GetId())
 	}
-	if err := s.procs.connect(req.GetId(), req.GetPath()); err != nil {
+	var err error
+	if req.GetHelper() != nil {
+		var t *slots
+		if t, err = s.helperCall(); err == nil {
+			err = t.connectHelper(req.GetHelper(), req.GetId(), req.GetPath())
+		}
+	} else {
+		err = s.procs.connect(req.GetId(), req.GetPath(), req.GetPath())
+	}
+	if err != nil {
 		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) {
 			return nil, status.Error(codes.NotFound, err.Error())
 		}
@@ -28,12 +37,12 @@ func (s *service) Connect(_ context.Context, req *guestpb.ConnectRequest) (*gues
 	return &guestpb.ConnectReply{}, nil
 }
 
-// connect dials the Unix socket at path in the helper itself and records the
-// connection under id as a process without a PID, so the host reads, writes
+// connect dials the Unix socket at address in the helper itself and records
+// the connection under id as a process without a PID, named by path, so the host reads, writes
 // and outlives its own restart as with a process that relays the socket,
 // and none is started. Its output is lossless; it exits with 0 once the
 // socket's peer closed the connection.
-func (t *processes) connect(id, path string) error {
+func (t *processes) connect(id, path, address string) error {
 	if id == "" || len(id) > 1024 || strings.ContainsRune(id, 0) {
 		return fmt.Errorf("%w: process ID must be 1 to 1024 bytes without NUL", errInvalid)
 	}
@@ -48,7 +57,7 @@ func (t *processes) connect(id, path string) error {
 	if err != nil {
 		return err
 	}
-	if err = unix.Connect(fd, &unix.SockaddrUnix{Name: path}); err != nil {
+	if err = unix.Connect(fd, &unix.SockaddrUnix{Name: address}); err != nil {
 		_ = unix.Close(fd)
 		return fmt.Errorf("connect to %s: %w", path, err)
 	}
