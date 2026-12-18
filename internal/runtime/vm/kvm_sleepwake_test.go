@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 const (
@@ -75,7 +76,7 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: float64(envInt("AETHER_VM_TEST_CHAIN_CPUS", 2)), MemoryLimitBytes: int64(limitMiB) << 20,
 		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}},
 	}
-	if _, err = e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err = e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.start(t.Context(), key); err != nil {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit saves a VM whose
@@ -208,7 +209,7 @@ func fullSession(t *testing.T, e *engine, key string, cpus float64) []string {
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: cpus, MemoryLimitBytes: 2 << 30,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {

@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 const sessionUser = "1000:1000"
@@ -37,7 +38,7 @@ func kvmUserSession(t *testing.T, e *engine, key string, mounts ...runtime.Mount
 		Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root", "PATH": "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
 	}
 	start := time.Now()
-	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
+	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {

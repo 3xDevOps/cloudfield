@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // kvmEngine runs the engine as the server does: real systemd units, the
@@ -131,7 +132,7 @@ func TestKVMSessionLifecycle(t *testing.T) {
 		},
 	}
 	start := time.Now()
-	id, err := e.create(t.Context(), spec.CreationKey, spec, options{})
+	id, err := e.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func kvmSession(t *testing.T, e *engine, key string, mounts ...runtime.Mount) {
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
 	}
-	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
+	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {
@@ -271,7 +272,7 @@ func TestKVMRootSessionStartsFromTheFileService(t *testing.T) {
 			{HostPath: t.TempDir(), ContainerPath: "/mnt/host"},
 		},
 	}
-	if _, err = e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err = e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.start(t.Context(), key); err != nil {
@@ -531,7 +532,7 @@ func kvmSessionFrom(t *testing.T, e *engine, key, image string) {
 		Image: image, CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {
@@ -729,7 +730,7 @@ func TestKVMPermissionTiers(t *testing.T) {
 				CPULimit: 1, MemoryLimitBytes: 512 << 20,
 				Mounts: []runtime.Mount{{HostPath: server, ContainerPath: "/usr/local/bin/aether-internal", ReadOnly: true}},
 			}
-			if _, err := e.create(t.Context(), tc.key, spec, options{Offline: true}); err != nil {
+			if _, err := e.create(t.Context(), tc.key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 				t.Fatal(err)
 			}
 			if err := e.start(t.Context(), tc.key); err != nil {
@@ -966,7 +967,7 @@ func TestKVMBrowserInTheSessionVM(t *testing.T) {
 			{HostPath: os.Getenv("AETHER_VM_TEST_SERVER"), ContainerPath: "/usr/local/bin/aether-internal", ReadOnly: true},
 		},
 	}
-	if _, err = e.create(t.Context(), key, spec, options{Offline: true, Browser: true}); err != nil {
+	if _, err = e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true, Browser: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.start(t.Context(), key); err != nil {
@@ -1092,7 +1093,7 @@ func TestKVMBrowserPagesSurviveASave(t *testing.T) {
 		Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
 		CPULimit: 2, MemoryLimitBytes: 2 << 30,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true, Browser: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true, Browser: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {
