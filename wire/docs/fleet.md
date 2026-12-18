@@ -46,16 +46,18 @@ keys; those keys sign the rest.
 | `worker-report` | The worker | The [report](#the-report) |
 
 `version` is 1. A cell is one pool of workers under one operator.
-`purpose` is `identity` or `placement`. A key certificate's `seq` numbers
-the keys of one purpose in one cell, from 1; a floor revokes every key of
-that purpose below `min_seq`, and never goes down. A deny list is the
+`purpose` is `identity`, `placement` or `limits`. A key certificate's `seq`
+numbers the keys of one purpose in one cell, from 1; a floor revokes every
+key of that purpose below `min_seq`, and never goes down. A `limits` key
+whose `cell_id` is empty serves every cell of its operator, with a floor
+and numbers of its own; no other purpose may have an empty `cell_id`. A deny list is the
 whole of what the cell no longer trusts, and a higher `seq` replaces a
 lower one.
 
 A worker takes a document signed by a certified key only when the key's
 certificate is signed by the root it holds, is inside its dates, is at or
 above the floor for its purpose, and is for the worker's own operator and
-cell.
+its cell or, for `limits`, every cell.
 
 ## Join
 
@@ -168,9 +170,12 @@ pass by ignoring its settings. Nothing is placed on a worker before a
 
 Every member is optional.
 
-- `documents` are `key-certificate`, `floor` and `deny-list`. The kind
-  beside each envelope lets the worker pick the key to check it with
-  before it parses anything.
+- `documents` are `key-certificate`, `floor`, `deny-list`, `limits` and
+  `settings`. The kind beside each envelope lets the worker pick the key
+  to check it with before it parses anything. This package does not
+  define the payload of `limits` or `settings`: a worker checks each
+  under the `limits` keys in force, after the key certificates and floors
+  of the same reply.
 - `machine_certificate` renews the worker's certificate, which lasts 24
   hours and is renewed from 12.
 - `orders` are machine orders for this worker.

@@ -63,7 +63,8 @@ func (t *trust) keyCertificate(token string) (fleet.KeyCertificate, error) {
 	if err := open(anchor, signed.KeyCertificate, token, &c); err != nil {
 		return c, err
 	}
-	if c.Version != documentVersion || (c.Purpose != fleet.PurposeIdentity && c.Purpose != fleet.PurposePlacement) || c.Operator == "" || c.CellID == "" || c.Seq == 0 {
+	known := c.Purpose == fleet.PurposeIdentity || c.Purpose == fleet.PurposePlacement || c.Purpose == fleet.PurposeLimits
+	if c.Version != documentVersion || !known || c.Operator == "" || (c.CellID == "" && c.Purpose != fleet.PurposeLimits) || c.Seq == 0 {
 		return c, fmt.Errorf("the key certificate (version %d, purpose %q, cell %q, key number %d) is not one this machine reads", c.Version, c.Purpose, c.CellID, c.Seq)
 	}
 	return c, nil
@@ -79,32 +80,43 @@ func (t *trust) addFloor(token string) error {
 	if err := open(anchor, signed.Floor, token, &f); err != nil {
 		return err
 	}
-	if f.Version != documentVersion || f.Operator != t.Operator || f.CellID != t.CellID {
+	global := f.CellID == "" && f.Purpose == fleet.PurposeLimits
+	if f.Version != documentVersion || f.Operator != t.Operator || (f.CellID != t.CellID && !global) {
 		return fmt.Errorf("the floor is for operator %q, cell %q, version %d: not this machine's", f.Operator, f.CellID, f.Version)
 	}
-	if f.MinSeq > t.Floors[f.Purpose] {
+	if name := floorName(f.Purpose, f.CellID); f.MinSeq > t.Floors[name] {
 		if t.Floors == nil {
 			t.Floors = map[string]uint64{}
 		}
-		t.Floors[f.Purpose] = f.MinSeq
+		t.Floors[name] = f.MinSeq
 	}
 	return nil
 }
 
+// floorName is where trust.Floors keeps the floor of purpose: under the
+// purpose for the worker's cell, and apart for the keys that serve every
+// cell, which are numbered on their own.
+func floorName(purpose, cellID string) string {
+	if cellID == "" {
+		return purpose + "/every-cell"
+	}
+	return purpose
+}
+
 // keys are the keys certified for purpose that may be used now: inside
 // their time window, at or above the floor and, once the worker knows its
-// cell, for that operator and cell.
+// cell, for that operator and either that cell or, for limits, every cell.
 func (t *trust) keys(purpose string, now time.Time) []fleet.KeyCertificate {
 	var live []fleet.KeyCertificate
 	for _, token := range t.KeyCertificates {
 		c, err := t.keyCertificate(token)
-		if err != nil || c.Purpose != purpose || c.Seq < t.Floors[purpose] {
+		if err != nil || c.Purpose != purpose || c.Seq < t.Floors[floorName(purpose, c.CellID)] {
 			continue
 		}
 		if checkWindow("key certificate", c.IssuedAt.Time, c.NotAfter.Time, now) != nil {
 			continue
 		}
-		if t.CellID != "" && (c.Operator != t.Operator || c.CellID != t.CellID) {
+		if t.CellID != "" && (c.Operator != t.Operator || (c.CellID != t.CellID && c.CellID != "")) {
 			continue
 		}
 		live = append(live, c)

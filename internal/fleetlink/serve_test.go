@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +30,10 @@ func shortIntervals(t *testing.T) {
 // unless a test stores an error.
 var unreleased atomic.Pointer[error]
 
+// policy is Options.ApplyPolicy in every serveTest: none unless a test
+// stores one.
+var policy atomic.Pointer[func(operator, cellID, kind, envelope string, keys []ed25519.PublicKey) error]
+
 // serveTest runs Serve until the test ends and returns the VM count it
 // reads.
 
@@ -38,10 +44,17 @@ func serveTest(t *testing.T, dir string, m Machine, resident int32) *atomic.Int3
 	vms.Store(resident)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	opts := Options{}
+	if apply := policy.Load(); apply != nil {
+		opts.ApplyPolicy = func(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, _ time.Time) error {
+			return (*apply)(operator, cellID, kind, envelope, keys)
+		}
+	}
 	go func() {
 		done <- Serve(ctx, dir, Options{
-			Machine: m,
-			VMs:     func(context.Context) (int, error) { return int(vms.Load()), nil },
+			ApplyPolicy: opts.ApplyPolicy,
+			Machine:     m,
+			VMs:         func(context.Context) (int, error) { return int(vms.Load()), nil },
 			Released: func() error {
 				if err := unreleased.Load(); err != nil {
 					return *err
@@ -605,4 +618,112 @@ func TestACertificateIsRenewedFromAReply(t *testing.T) {
 		t.Errorf("a certificate for another key was taken or acknowledged: %+v", second)
 	}
 	waitReport(t, f, "a report under the renewed certificate", func(r fleet.Report) bool { return r.MachineCertificate == renewed })
+}
+
+func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
+	f := newFakeFleet(t)
+	everyCell, thisCell, revoked := testKey(11), testKey(12), testKey(13)
+	certify := func(cell string, seq uint64, key ed25519.PrivateKey) fleet.Document {
+		now := time.Now()
+		return fleet.Document{Kind: signed.KeyCertificate, Envelope: mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator,
+			Purpose: fleet.PurposeLimits, CellID: cell, Seq: seq, PublicKey: pub(key), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(time.Hour))})}
+	}
+	floor := fleet.Document{Kind: signed.Floor, Envelope: mustSign(t, f.root, signed.Floor,
+		fleet.Floor{Version: 1, Operator: testOperator, Purpose: fleet.PurposeLimits, CellID: "", MinSeq: 2})}
+	limits := fleet.Document{Kind: signed.Limits, Envelope: "limits-envelope"}
+	settings := fleet.Document{Kind: signed.Settings, Envelope: "settings-envelope"}
+
+	type call struct {
+		operator, cell, kind, envelope string
+		keys                           []string
+	}
+	var mu sync.Mutex
+	var calls []call
+	var refuse error
+	apply := func(operator, cellID, kind, envelope string, keys []ed25519.PublicKey) error {
+		mu.Lock()
+		defer mu.Unlock()
+		c := call{operator: operator, cell: cellID, kind: kind, envelope: envelope}
+		for _, k := range keys {
+			c.keys = append(c.keys, encodeKey(k))
+		}
+		calls = append(calls, c)
+		return refuse
+	}
+	policy.Store(&apply)
+	t.Cleanup(func() { policy.Store(nil) })
+
+	// No limits key yet: the document reaches no check and is not
+	// acknowledged.
+	f.answer = func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{limits}}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitFor(t, "the missing key in the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && strings.Contains(s.Error, "no usable limits key")
+	})
+	mu.Lock()
+	if len(calls) != 0 {
+		t.Fatalf("the policy check was called with no key in force: %+v", calls)
+	}
+	// The check refuses: still not acknowledged.
+	refuse = errors.New("the limits are older than the ones in force")
+	mu.Unlock()
+	f.answerWith(func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{
+			limits, certify("", 1, revoked), certify("", 2, everyCell), certify(testCell, 1, thisCell), floor, settings,
+		}}
+	})
+	waitFor(t, "the check's refusal in the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && strings.Contains(s.Error, "older than the ones in force")
+	})
+	for _, r := range f.seen() {
+		if r.AckSeq != 0 {
+			t.Fatalf("report %+v acknowledged a reply whose policy document was not applied", r)
+		}
+	}
+	mu.Lock()
+	refuse, calls = nil, nil
+	mu.Unlock()
+	waitReport(t, f, "an acknowledged reply", func(r fleet.Report) bool { return r.AckSeq > 0 })
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{pub(everyCell), pub(thisCell)}
+	for _, c := range calls[:2] {
+		if c.operator != testOperator || c.cell != testCell || !slices.Equal(c.keys, want) {
+			t.Errorf("policy check called with %+v; want this operator and cell, and the two keys at or above their floors", c)
+		}
+	}
+	if calls[0].kind != "limits" || calls[0].envelope != "limits-envelope" || calls[1].kind != "settings" || calls[1].envelope != "settings-envelope" {
+		t.Errorf("policy check calls = %+v", calls[:2])
+	}
+}
+
+func TestOnlyALimitsKeyServesEveryCell(t *testing.T) {
+	f := newFakeFleet(t)
+	now := time.Now()
+	tr := trust{Anchor: pub(f.root)}
+	for _, purpose := range []string{fleet.PurposeIdentity, fleet.PurposePlacement} {
+		token := mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator, Purpose: purpose, CellID: "", Seq: 1,
+			PublicKey: pub(testKey(11)), IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Hour))})
+		if err := tr.addKeyCertificate(token); err == nil {
+			t.Errorf("a %s key for every cell was kept", purpose)
+		}
+	}
+	tr.Operator, tr.CellID = testOperator, testCell
+	other := mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: "another-operator", Purpose: fleet.PurposeLimits, CellID: "", Seq: 1,
+		PublicKey: pub(testKey(11)), IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Hour))})
+	if err := tr.addKeyCertificate(other); err != nil {
+		t.Fatal(err)
+	}
+	if keys := tr.keys(fleet.PurposeLimits, now); len(keys) != 0 {
+		t.Errorf("another operator's limits key is in force: %+v", keys)
+	}
+	floor := mustSign(t, f.root, signed.Floor, fleet.Floor{Version: 1, Operator: testOperator, Purpose: fleet.PurposeIdentity, CellID: "", MinSeq: 9})
+	if err := tr.addFloor(floor); err == nil {
+		t.Error("an identity floor for every cell was taken")
+	}
 }

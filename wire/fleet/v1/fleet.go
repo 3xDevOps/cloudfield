@@ -29,6 +29,9 @@ const MaxRoundTripMicros = 3000
 const (
 	PurposeIdentity  = "identity"
 	PurposePlacement = "placement"
+	// PurposeLimits keys sign limits and settings. One certified with an
+	// empty cell_id serves every cell of its operator.
+	PurposeLimits = "limits"
 )
 
 // ActionDrain is the one action of a machine order a worker takes.
