@@ -47,8 +47,8 @@ func TestCreateBareMakesAVMOfItsImageAlone(t *testing.T) {
 	if disks := launchDisks(t, last.launch.Args); disks["data"] != nil || disks["root"] == nil || len(disks) != 2 {
 		t.Errorf("a bare VM boots with the disks %v, want its helper and its root", disks)
 	}
-	if args := strings.Join(last.launch.Args, " "); !strings.Contains(args, "aether.memory=1073741824,0") {
-		t.Errorf("a bare VM's guest is told of swap: %s", args)
+	if args := strings.Join(last.launch.Args, " "); !strings.Contains(args, "aether.memory=1073741824,0 aether.bare=1") {
+		t.Errorf("a bare VM's guest is told of swap, or not that it is bare: %s", args)
 	}
 	if left := runtimeMax(t, last.properties); left <= 598*time.Second || left > 10*time.Minute {
 		t.Errorf("the unit runs %s, want the time left until the end", left)

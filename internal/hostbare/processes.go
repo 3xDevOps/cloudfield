@@ -75,7 +75,7 @@ func callError(what string, err error) error {
 		return status.FromContextError(err).Err()
 	}
 	switch code := status.Code(err); code {
-	case codes.DeadlineExceeded, codes.Canceled, codes.OutOfRange, codes.FailedPrecondition, codes.InvalidArgument:
+	case codes.DeadlineExceeded, codes.Canceled, codes.OutOfRange, codes.FailedPrecondition, codes.InvalidArgument, codes.ResourceExhausted:
 		return status.Error(code, what+": "+err.Error())
 	}
 	return status.Errorf(codes.Unavailable, "%s: %v", what, err)
