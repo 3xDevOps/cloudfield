@@ -1,18 +1,17 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { GitBranch, Monitor, Upload } from '@/components/icons'
+import { GitBranch, Monitor } from '@/components/icons'
+import { PublishDestination } from '@/components/publish-destination'
 import { Button } from '@/components/ui/button'
-import { Code, CodeBlock } from '@/components/ui/code'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Code } from '@/components/ui/code'
 import { api, type Api } from '@/lib/api'
-import { shellQuote } from '@/lib/shell'
 import type { Workspace, WorkspaceMirrorResult } from '@/lib/types'
 import { actionRow } from '@/routes/onboarding/layout'
-import { useSourceCheck } from '@/routes/onboarding/first-run-step'
+import { useSourceCheck } from '@/components/use-source-check'
 import { RepoStep } from '@/routes/onboarding/repo-step'
 import { OnboardingSourceOption } from '@/routes/onboarding/source-option'
 import { useStore } from '@/store'
 import { androidGateway, type Capability } from '@/lib/capability'
-import { useCommandName, useIsWorkspaceAdmin } from '@/store/hooks'
+import { useIsWorkspaceAdmin } from '@/store/hooks'
 
 type WorkspaceRepositoryProps = {
   client?: Api
@@ -30,7 +29,6 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
   const identity = useStore((state) => state.identityKey)
   const epoch = useStore((state) => state.connectionEpoch)
   const isAdmin = useIsWorkspaceAdmin(workspace.id)
-  const cli = useCommandName()
   const [local, setLocal] = useState(initialLocal)
   const canReadSource = caps.hasMethod('workspace.mirror.status')
   const context = JSON.stringify([identity, epoch, workspace.id, canReadSource, isAdmin])
@@ -59,19 +57,8 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
       githubAvailable={caps.hasMethod('github.oauth.start') && caps.hasMethod('github.repositories.list')}
       onStatusChange={onStatusChange}
     /> : <p className="text-ui-sm text-muted">This gateway cannot check the repository source. You can link a clone, but base pushes are unavailable.</p>}
-    {!source?.enabled && <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted"><GitBranch aria-hidden className="size-3.5 shrink-0" />Local base <Code className="break-all">{workspace.base_branch}</Code></p>}
-    <Collapsible className="border-t border-seam pt-2">
-      <CollapsibleTrigger className="flex-wrap gap-x-2">
-        <Upload aria-hidden className="size-3.5 shrink-0 text-muted" />
-        <span className="font-medium">Publish destination</span>
-        <span className="min-w-0 break-all text-ui-sm text-muted">{workspace.origin || 'Not configured'}</span>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2 pt-2 text-ui-sm text-muted">
-        <p>New sessions use this URL as <Code>origin</Code> for pushes and pull requests. Connecting a source does not change it or grant write access.</p>
-        <p>To set it, run this on your linked computer with a URL you can push to:</p>
-        <CodeBlock className="whitespace-pre-wrap break-words">{`${cli} workspace origin --workspace ${shellQuote(workspace.id)} https://your-git-host/your-team/your-repository.git`}</CodeBlock>
-      </CollapsibleContent>
-    </Collapsible>
+    {!source?.enabled && <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted"><GitBranch aria-hidden className="size-3.5 shrink-0" />Base branch <Code className="break-all">{workspace.base_branch}</Code></p>}
+    <PublishDestination key={generation} client={client} workspace={workspace} editable={caps.hasMethod('workspace.origin')} source={source?.enabled ? source.source_url : undefined} />
     {!packaged && <div className="flex min-w-0 flex-col items-start gap-2 border-t border-seam pt-3">
       <div className="flex w-full flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1 basis-52 space-y-1">
@@ -80,9 +67,9 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
             <p className="text-ui-sm text-text"><Code>{workspace.base_branch}</Code> is ready on the server. You can continue without linking a local clone.</p>
           )}
           {!source?.enabled && base.treeError && <p className="text-ui-sm text-muted break-words">{base.treeError}</p>}
-          <p className="text-ui-sm text-muted">{source?.enabled
-            ? 'Pull session branches to your computer.'
-            : <>Add an <Code>aether</Code> remote without changing origin or your history.</>}</p>
+          <p className="text-ui-sm text-muted">{local && !source?.enabled
+            ? <>Add an <Code>aether</Code> remote without changing origin or your history.</>
+            : 'Pull session branches to your computer.'}</p>
         </div>
         {!local && <Button size="sm" variant="secondary" onClick={() => { setLocal(true); onLocalChange?.(true) }}>Link local repository</Button>}
       </div>

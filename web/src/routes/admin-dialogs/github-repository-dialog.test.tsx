@@ -77,7 +77,7 @@ describe('GitHub repository onboarding', () => {
   })
 
   it('reconnects an auth-failed import locally and accepts the retained workspace without creating a duplicate', async () => {
-    const failed: WorkspaceMirrorResult = { ...observed, source_url: repository.clone_url, observed_commit: undefined, status: 'auth-failed', last_error: 'GitHub authorization revoked' }
+    const failed: WorkspaceMirrorResult = { ...observed, github_member_id: serverInfo.member.id, github_user_id: 7, source_url: repository.clone_url, observed_commit: undefined, status: 'auth-failed', last_error: 'GitHub authorization revoked' }
     const recovered = { ...observed, generation: 9 }
     const client = clientWith({
       githubOAuthStatus: vi.fn().mockResolvedValueOnce({ state: 'connected', login: page.account.login }).mockResolvedValue({ state: 'disconnected' }),

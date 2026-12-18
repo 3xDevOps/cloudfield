@@ -1,12 +1,16 @@
 import { CircleAlert, CircleCheck, FolderGit2, GitBranch, GitCommitHorizontal, GitHub } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
+import { RelativeTime } from '@/components/ui/relative-time'
 import type { WorkspaceMirrorResult } from '@/lib/types'
 import { githubRepository } from '@/routes/diff/publish-target'
 
 export function sourceState(source: WorkspaceMirrorResult) {
   if (source.status === 'ready' && source.accepted_commit) return 'ready'
   if (source.status === 'disabling' || source.status === 'refreshing') return source.status
-  if (source.status === 'pending' || source.status === 'rewritten' || source.status === 'diverged') {
+  // A rejected adoption publishes the actual candidate as an error. Other
+  // failures can retain an old observation; don't present it as a new fetch.
+  const conflict = source.status === 'error' && source.last_error?.startsWith('gitengine: mirror cas-conflict')
+  if (conflict || source.status === 'pending' || source.status === 'rewritten' || source.status === 'diverged') {
     if (source.observed_commit && source.generation) return 'review'
     return source.auth === 'deploy-key' ? 'install' : 'fetch'
   }
@@ -33,9 +37,10 @@ export function RepositorySource({ source }: { source: WorkspaceMirrorResult }) 
       </Badge>
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm text-muted">
-      <span className="flex min-w-0 items-center gap-1"><GitBranch aria-hidden className="size-3.5 shrink-0" /><span className="break-all font-code">{source.branch}</span></span>
+      <span className="flex min-w-0 items-center gap-1"><GitBranch aria-hidden className="size-3.5 shrink-0" />{state === 'ready' && 'New sessions start from '}<span className="break-all font-code text-text">{source.branch}</span></span>
       {source.accepted_commit && <span className="flex items-center gap-1 font-code" title={source.accepted_commit}><GitCommitHorizontal aria-hidden className="size-3.5" />{source.accepted_commit.slice(0, 8)}</span>}
-      <span>{source.auth === 'github' ? 'GitHub account' : source.auth === 'deploy-key' ? 'Deploy key' : 'Public HTTPS'}</span>
+      {state === 'ready' && source.last_success_at && <span>Checked <RelativeTime at={source.last_success_at} /></span>}
+      {source.auth !== 'github' && <span>{source.auth === 'deploy-key' ? 'Deploy key' : 'Public HTTPS'}</span>}
     </div>
   </div>
 }

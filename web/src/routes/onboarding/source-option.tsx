@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { GitHub, Globe, Settings } from '@/components/icons'
+import { Cable, GitHub, RefreshCw, Settings } from '@/components/icons'
 import { RepositorySource, sourceState } from '@/components/repository-source'
 import { WorkspaceMirrorDialog } from '@/components/workspace-mirror-dialog'
 import { Button } from '@/components/ui/button'
@@ -26,6 +26,7 @@ export function OnboardingSourceOption({
   const headingID = useId()
   const [status, setStatus] = useState<WorkspaceMirrorResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [fetching, setFetching] = useState(false)
   const [dialog, setDialog] = useState<'github' | 'public' | null>(null)
   const revision = useRef(0)
   const handleStatusChange = useCallback((current: WorkspaceMirrorResult | null) => {
@@ -49,6 +50,32 @@ export function OnboardingSourceOption({
     return () => { revision.current += 1 }
   }, [check])
 
+  async function fetchLatest() {
+    const request = ++revision.current
+    setFetching(true)
+    try {
+      const next = await client.workspaceMirrorRefresh(workspaceID)
+      if (revision.current !== request) return
+      setFetching(false)
+      handleStatusChange(next)
+    } catch (cause) {
+      if (revision.current !== request) return
+      const failure = message(cause)
+      try {
+        const persisted = await client.workspaceMirrorStatus(workspaceID)
+        if (revision.current !== request) return
+        setFetching(false)
+        handleStatusChange(persisted)
+        if (!persisted.last_error) setError(failure)
+      } catch (readError) {
+        if (revision.current !== request) return
+        setFetching(false)
+        handleStatusChange(null)
+        setError(failure + '\n' + message(readError))
+      }
+    }
+  }
+
   const state = status?.enabled ? sourceState(status) : null
   const ready = state === 'ready'
   return (
@@ -65,12 +92,15 @@ export function OnboardingSourceOption({
               ? 'Start sessions from a remote branch. No local clone needed.'
               : 'No remote repository connected. A workspace admin can connect one.'}</p>}
       </div>
-      {canManageSource && !error && <div className="flex flex-wrap gap-2 max-sm:[&>button]:grow">
-        {status?.enabled ? <Button variant={ready ? 'secondary' : 'primary'} onClick={() => setDialog('public')}>
-          {ready && <Settings aria-hidden />}{ready ? 'Manage source' : state === 'review' ? 'Review commit' : 'Finish setup'}
-        </Button> : <>
+      {canManageSource && !error && <div className="flex flex-wrap gap-2">
+        {status?.enabled ? <>
+          {ready && <Button size="sm" variant="secondary" disabled={fetching} onClick={() => void fetchLatest()}><RefreshCw aria-hidden />{fetching ? 'Fetching…' : 'Fetch latest'}</Button>}
+          <Button size="sm" variant={ready ? 'secondary' : 'primary'} disabled={fetching} onClick={() => setDialog('public')}>
+            {ready && <Settings aria-hidden />}{ready ? 'Manage source' : state === 'review' ? 'Review commit' : 'Finish setup'}
+          </Button>
+        </> : <>
           {githubAvailable && <Button size="sm" onClick={() => setDialog('github')}><GitHub aria-hidden />Choose from GitHub</Button>}
-          <Button size="sm" variant={githubAvailable ? 'secondary' : 'primary'} onClick={() => setDialog('public')}><Globe aria-hidden />Use Git URL</Button>
+          <Button size="sm" variant={githubAvailable ? 'secondary' : 'primary'} onClick={() => setDialog('public')}><Cable aria-hidden />Use Git URL</Button>
         </>}
       </div>}
       {canManageSource && dialog && <WorkspaceMirrorDialog

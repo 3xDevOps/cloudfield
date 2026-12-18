@@ -350,7 +350,7 @@ describe('onboarding wizard', () => {
   })
 
   it.each([
-    { clone: 'no clone', extra: { onboardingSource: 'remote' as const }, after: 'Publish destination' },
+    { clone: 'no clone', extra: { onboardingSource: 'remote' as const }, after: 'Link local repository' },
     { clone: 'a linked clone', extra: { onboardingRepo: connectedRepo }, after: 'Push now' },
   ])('puts the git identity after the chosen workspace and $clone, above Continue', async ({ extra, after }) => {
     seed({ onboardingWorkspace: workspace.id, ...extra })
@@ -1426,6 +1426,19 @@ describe('onboarding wizard', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', false))
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
     await waitFor(() => expect(useStore.getState().route.params.runId).toBe('run_1'))
+  })
+
+  it('launches from a ready mirror even if the original local base has no commit', async () => {
+    const client = fakeApi({
+      filesTree: vi.fn(async () => { throw new Error('files.tree: workspace has no repository yet') }),
+      workspaceMirrorStatus: vi.fn(async () => ({ enabled: true, status: 'ready' as const, branch: 'trunk', accepted_commit: workspaceTip })),
+    })
+    seed({ onboardingFirstRun: { harness: 'claude', task: 'Inspect the repository' } })
+    render(<FirstRunStep client={client} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={vi.fn()} />)
+    await screen.findByText('trunk')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
+    await waitFor(() => expect(client.runLaunch).toHaveBeenCalledOnce())
   })
 
   it('names the adopt step for a fresh import that has no base branch yet', async () => {

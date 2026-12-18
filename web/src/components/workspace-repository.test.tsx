@@ -362,7 +362,7 @@ describe('the base branch on the server', () => {
     seed({ onboardingRepo: null })
     const view = render(<WorkspaceRepository client={fakeApi()} caps={caps} workspace={workspace} onNext={() => {}} />)
     expect(await screen.findByText(ready)).toBeDefined()
-    expect(screen.getByText(sentence('Add an aether remote without changing origin or your history.'))).toBeDefined()
+    expect(screen.getByText('Pull session branches to your computer.')).toBeDefined()
     view.unmount()
 
     const packaged = { ...localCaps, local: ['link.status'] }

@@ -837,6 +837,22 @@ describe('empty board', () => {
     expect(screen.getByRole('heading', { name: 'No workspace yet' })).toBeDefined()
   })
 
+  it('offers a session on an accepted mirror instead of asking for a push to the local base', async () => {
+    seed([])
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, status: 'ready', branch: 'trunk', accepted_commit: 'a'.repeat(40) })
+    renderBoard()
+    expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(api.filesTree).not.toHaveBeenCalled()
+  })
+
+  it('directs a pending source to review instead of a local base push', async () => {
+    seed([])
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, status: 'pending', branch: 'trunk' })
+    renderBoard()
+    fireEvent.click(await screen.findByRole('button', { name: 'Review repository' }))
+    expect(useStore.getState().route).toEqual({ name: 'workspace', params: { workspaceId: workspace.id } })
+  })
+
   it('asks for the base branch when the server cannot read it, with its error', async () => {
     seed([])
     vi.mocked(api.filesTree).mockRejectedValueOnce(

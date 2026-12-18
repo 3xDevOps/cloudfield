@@ -40,6 +40,7 @@ export function WorkspaceMirrorDialog({
   onClose: () => void
 }) {
   const workspace = useStore((s) => s.workspaces[workspaceID])
+  const memberID = useStore((s) => s.info?.member.id)
   const caps = useCapability()
   const canGitHub = githubAvailable ?? (caps.hasMethod('github.oauth.start') && caps.hasMethod('github.repositories.list'))
   const canInstallKey = useIsSuperAdmin()
@@ -99,6 +100,7 @@ export function WorkspaceMirrorDialog({
   }, [client, workspaceID, publish, contextVersion])
 
   const busy = action !== null
+  const writing = busy && action !== 'status'
   const choosing = auth === 'github' && !choice
   const configured = result?.enabled === true
   const form = result && (!configured || editing)
@@ -107,9 +109,10 @@ export function WorkspaceMirrorDialog({
   const ready = state === 'ready'
   const candidate = state === 'review' ? result?.observed_commit : undefined
   const repository = githubRepository(result?.source_url)
+  const authorizer = useStore((s) => result?.github_member_id && s.members[result.github_member_id]?.display_name)
   const url = auth === 'github' ? choice?.repo.clone_url : source.trim()
   const key = auth === 'deploy-key'
-  const needsHostKey = key && url && !githubRepository(url)
+  const needsHostKey = key && url && URL.canParse(url) && new URL(url).hostname.toLowerCase() !== 'github.com'
   const canSubmit = !!url && !!branch.trim() && (!needsHostKey || !!knownHosts.trim()) &&
     (auth !== 'github' || !!choice?.repo.default_branch) && (!key || canInstallKey)
 
@@ -196,11 +199,11 @@ export function WorkspaceMirrorDialog({
   </div>
 
   return <>
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-      <DialogContent showCloseButton={!busy} className="max-w-xl grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+    <Dialog open onOpenChange={(open) => { if (!open && !writing) onClose() }}>
+      <DialogContent showCloseButton={!writing} className="max-w-xl grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
         <DialogHeader>
           <DialogTitle>{editing ? 'Change source' : form ? 'Connect repository' : candidate ? 'Review commit' : 'Repository source'}</DialogTitle>
-          <DialogDescription className="break-words">{workspace?.name ?? workspaceID}</DialogDescription>
+          <DialogDescription className="break-words">Workspace: {workspace?.name ?? workspaceID}</DialogDescription>
         </DialogHeader>
         <div key={form ? 'edit' : 'status'} className="-mx-1 min-h-0 space-y-3 overflow-y-auto px-1 text-ui">
           {error && <Callout tone="failed" role="alert" className="whitespace-pre-wrap break-words">{error}</Callout>}
@@ -222,19 +225,23 @@ export function WorkspaceMirrorDialog({
                 </div>
                 <Button type="button" size="sm" variant="secondary" onClick={() => setChoice(null)}>Change</Button>
               </div> : <GitHubRepositoryPicker client={client} choice={choice} onChange={(next) => {
-                setChoice(next); setBranch(next?.repo.default_branch ?? ''); setError(null)
+                setChoice(next)
+                const sameRepo = editing && next && repository.toLowerCase() === next.repo.full_name.toLowerCase()
+                setBranch(sameRepo && result.branch ? result.branch : next?.repo.default_branch ?? '')
+                setError(null)
               }} /> : <FormField label="Source URL" help={key ? 'Use a GitHub URL or an ssh:// URL. Cloudfield generates a read-only key.' : 'Use an HTTPS clone URL without credentials.'}>
                 <Input value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://github.com/org/repository.git" autoComplete="off" required />
               </FormField>}
-              {choice && !choice.repo.default_branch && <p role="status">Add an initial commit on GitHub, then reload repositories.</p>}
-              {(auth !== 'github' || choice?.repo.default_branch) && <FormField label={<><GitBranch aria-hidden className="mr-1.5 inline size-3.5" />Source branch</>}>
+              {choice && !choice.repo.default_branch && <p role="status">Add an initial commit on GitHub, then click Change to reload repositories.</p>}
+              {(auth !== 'github' || choice?.repo.default_branch) && <FormField label={<><GitBranch aria-hidden className="mr-1.5 inline size-3.5" />Source branch</>} help={choice && <>Default: <Code>{choice.repo.default_branch}</Code></>}>
                 <Input value={branch} onChange={(event) => setBranch(event.target.value)} required />
               </FormField>}
+              {workspace && branch.trim() && branch.trim() !== workspace.base_branch && <p className="text-ui-sm text-muted">New sessions use this branch. Workspace files still show <Code>{workspace.base_branch}</Code>.</p>}
               {needsHostKey && <FormField label="Pinned known_hosts" help="Verify the host key with the host administrator before pasting it here.">
                 <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} placeholder="git.example.com ssh-ed25519 …" rows={3} required />
               </FormField>}
               {editing && <Callout tone="needs-you">Replacing the source resets commit approval.{result.auth === 'deploy-key' && ' The existing key will stop working. Revoke it at the Git host.'}</Callout>}
-              {(auth !== 'github' || choice) && <p className="text-ui-sm text-muted">Members get the code, not your credentials. Publishing stays separate.</p>}
+              {(auth !== 'github' || choice) && <p className="text-ui-sm text-muted">Members get the code, not your credentials. This won't change where sessions push.</p>}
             </fieldset>
           </form>}
           {configured && !editing && <>
@@ -243,22 +250,25 @@ export function WorkspaceMirrorDialog({
               {result.last_error && !error?.includes(result.last_error) && <Callout tone="failed" role="status" className="break-words">{result.last_error}</Callout>}
               {result.warning && <Callout tone="needs-you">{result.warning}</Callout>}
               {candidate && <div className="space-y-2 rounded-panel border border-seam bg-canvas p-3">
-                <p className="flex items-center gap-1.5 font-medium"><GitCommitHorizontal aria-hidden className="size-4 shrink-0" />Use this base for new sessions?</p>
-                <div className="flex items-center gap-2">
-                  <span ref={commitRef} className="min-w-0 break-all font-code text-ui-sm">{candidate}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 font-medium"><GitCommitHorizontal aria-hidden className="size-4 shrink-0" />Start new sessions from this commit?</p>
                   <CopyButton label="Copy commit SHA" text={candidate} source={commitRef} />
                 </div>
+                <span ref={commitRef} className="block break-all font-code text-ui-sm">{candidate}</span>
                 {repository && <a className="inline-flex items-center gap-1 text-ui-sm text-accent hover:underline" href={`https://github.com/${repository}/commit/${candidate}`} target="_blank" rel="noreferrer">View commit on GitHub <ExternalLink aria-hidden className="size-3" /></a>}
-                <p className="text-ui-sm text-muted">This replaces the current base. Fast-forwards apply automatically.</p>
+                {repository && result.accepted_commit && <a className="ml-3 inline-flex items-center gap-1 text-ui-sm text-accent hover:underline" href={`https://github.com/${repository}/compare/${result.accepted_commit}...${candidate}`} target="_blank" rel="noreferrer">Compare changes <ExternalLink aria-hidden className="size-3" /></a>}
+                <p>Later commits on this branch apply automatically if they build on this one. Rewritten history needs another review.</p>
               </div>}
               {reviewStale && <p role="status">Check the current status and review the commit again. Nothing will be accepted automatically.</p>}
               {result.accepted_commit && <p className="break-all text-ui-sm">{ready ? 'Current commit' : 'Last accepted commit'}: <Code>{result.accepted_commit}</Code></p>}
               {result.auth === 'github' && result.status === 'auth-failed' && <>
-                <p className="text-ui-sm text-muted">Reconnect GitHub account ID {result.github_user_id} and retry, or change the source.</p>
-                <GitHubConnection client={client} />
+                {memberID === result.github_member_id ? <>
+                  <p className="text-ui-sm text-muted">Reconnect GitHub account ID {result.github_user_id} and retry, or change the source.</p>
+                  <GitHubConnection client={client} />
+                </> : <p>Ask the original member to reconnect GitHub, or choose Change source to use your account.</p>}
               </>}
-              {result.auth === 'deploy-key' && <div className="space-y-2 text-ui-sm">
-                {!ready && !candidate && <p>Install this deploy key on the repository with write access off, then fetch the branch.</p>}
+              {result.auth === 'deploy-key' && !candidate && <div className="space-y-2 text-ui-sm">
+                {!ready && <p>Install this deploy key on the repository with write access off, then fetch the branch.</p>}
                 {result.public_key && <>
                   <pre ref={publicKeyRef} className="whitespace-pre-wrap break-all rounded-control bg-chrome p-2 font-code">{result.public_key}</pre>
                   <div className="flex flex-wrap items-center gap-3">
@@ -271,7 +281,7 @@ export function WorkspaceMirrorDialog({
                 <CollapsibleTrigger>{candidate ? 'Source details and settings' : 'Source details'}</CollapsibleTrigger>
                 <CollapsibleContent className="space-y-1 text-ui-sm text-muted">
                   <p className="break-all">Source: {result.source_url}</p>
-                  {result.auth === 'github' && <p className="break-words">GitHub account ID {result.github_user_id} · Authorized by {result.github_member_id}</p>}
+                  {result.auth === 'github' && <p className="break-words">Authorized by {result.github_member_id === memberID ? 'you' : authorizer || result.github_member_id} · GitHub account ID {result.github_user_id}</p>}
                   {result.last_attempt_at && <p>Last checked: <time>{result.last_attempt_at}</time></p>}
                   {candidate && manage}
                 </CollapsibleContent>
@@ -284,7 +294,7 @@ export function WorkspaceMirrorDialog({
           {editing && <Button variant="secondary" disabled={busy} onClick={() => { setEditing(false); setError(null) }}>Cancel</Button>}
           {form && !choosing && <Button type="submit" form="workspace-mirror" disabled={busy || !canSubmit}>
             {key ? <KeyRound aria-hidden /> : <Download aria-hidden />}
-            {action === 'fetch' ? 'Fetching…' : busy ? 'Connecting…' : key ? editing ? 'Replace deploy key' : 'Generate deploy key' : editing ? 'Replace and fetch' : 'Connect and fetch'}
+            {action === 'fetch' ? 'Fetching…' : busy ? 'Connecting…' : key ? editing && result.auth === 'deploy-key' ? 'Replace deploy key' : 'Generate deploy key' : editing ? 'Replace and fetch' : 'Connect and fetch'}
           </Button>}
           {!form && (!result || reviewStale) && <Button disabled={busy} onClick={() => void run('status')}>{busy ? 'Checking…' : 'Check status'}</Button>}
           {!form && result && !reviewStale && (disabling

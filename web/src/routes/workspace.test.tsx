@@ -69,6 +69,35 @@ describe('repository page', () => {
     expect(screen.getByRole('button', { name: 'Link local repository' })).toBeDefined()
   })
 
+  it('sets a separate push destination only on request, without losing a collaborator role', async () => {
+    const source = 'https://github.com/team/app.git'
+    seed({ workspaces: { [workspace.id]: { ...workspace, role: 'collaborator' } } })
+    const client = fakeApi({
+      workspaceMirrorStatus: vi.fn(async () => ({ enabled: true, status: 'ready' as const, source_url: source, branch: 'main', accepted_commit: 'a'.repeat(40) })),
+      workspaceOrigin: vi.fn(async (_id, origin) => ({ ...workspace, origin })),
+    })
+    render(<WorkspaceView params={{ workspaceId: workspace.id }} client={client} />)
+    await screen.findByText('Ready for sessions')
+    fireEvent.click(screen.getByRole('button', { name: 'Set destination' }))
+    const field = screen.getByLabelText('HTTPS clone URL')
+    fireEvent.change(field, { target: { value: 'https://user@example.com/repo.git' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save destination' }))
+    await screen.findByText(/without credentials/)
+    fireEvent.click(screen.getByRole('button', { name: 'Use source URL' }))
+    expect(field).toHaveProperty('value', source)
+    expect(client.workspaceOrigin).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save destination' }))
+    await screen.findByText(source)
+    expect(useStore.getState().workspaces[workspace.id].role).toBe('collaborator')
+    expect(client.workspaceOrigin).toHaveBeenCalledExactlyOnceWith(workspace.id, source)
+    expect(client.workspaceMirrorConfigure).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Change destination' }))
+    fireEvent.change(screen.getByLabelText('HTTPS clone URL'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove destination' }))
+    await screen.findByRole('button', { name: 'Set destination' })
+    expect(client.workspaceOrigin).toHaveBeenLastCalledWith(workspace.id, '')
+  })
+
   it('opens the budget dialog for an admin', async () => {
     seed()
     render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)

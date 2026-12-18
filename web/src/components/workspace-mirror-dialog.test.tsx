@@ -64,6 +64,16 @@ describe('workspace repository source', () => {
     expect(client.workspaceMirrorAdopt).not.toHaveBeenCalled()
   })
 
+  it.each(['ssh://github.com/acme/project.git', 'ssh://git@github.com:22/acme/project.git'])('uses the pinned host key for %s', async (source) => {
+    const client = fakeApi({ workspaceMirrorConfigure: vi.fn(async () => ({ ...saved, auth: 'deploy-key' as const })) })
+    render(<WorkspaceMirrorDialog workspaceID={workspace.id} client={client} suggestedSource={source} onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Deploy key' }))
+    expect(screen.queryByLabelText('Pinned known_hosts')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Generate deploy key' }))
+    await screen.findByRole('button', { name: 'Fetch branch' })
+    expect(client.workspaceMirrorConfigure).toHaveBeenCalledExactlyOnceWith({ workspace_id: workspace.id, auth: 'deploy-key', source_url: source, branch: 'main' })
+  })
+
   it('keeps the generated key through installation, copying and fetching', async () => {
     const deploy = { ...saved, auth: 'deploy-key' as const, source_url: 'ssh://git@github.com/acme/project.git', public_key: 'ssh-ed25519 AAAA test' }
     const client = fakeApi({ workspaceMirrorConfigure: vi.fn(async () => deploy), workspaceMirrorRefresh: vi.fn(async () => ({ ...deploy, observed_commit: candidate })) })
@@ -96,11 +106,43 @@ describe('workspace repository source', () => {
     expect(screen.queryByRole('button', { name: 'Use this commit' })).toBeNull()
   })
 
+  it('rebinds a GitHub source to the new member without switching a custom branch to the default', async () => {
+    const repo = { id: 42, full_name: 'acme/project', name: 'project', default_branch: 'main', clone_url: url, private: true, can_push: true }
+    const previous = { ...saved, auth: 'github' as const, github_member_id: 'previous', branch: 'release', status: 'auth-failed' as const }
+    const client = fakeApi({
+      workspaceMirrorStatus: vi.fn(async () => previous),
+      githubOAuthStatus: vi.fn(async () => ({ state: 'connected' as const, login: 'new-admin' })),
+      githubRepositories: vi.fn(async () => ({ account: { id: 13, login: 'new-admin' }, repositories: [repo] })),
+      workspaceMirrorConfigure: vi.fn(async () => ({ ...previous, generation: 5 })),
+      workspaceMirrorRefresh: vi.fn(async () => ({ ...pending, generation: 5 })),
+    })
+    render(<WorkspaceMirrorDialog workspaceID={workspace.id} client={client} githubAvailable onClose={vi.fn()} />)
+    await screen.findByText(/Ask the original member/)
+    expect(client.githubOAuthStatus).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Change source' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'acme/project · Private' }))
+    expect(screen.getByLabelText('Source branch')).toHaveProperty('value', 'release')
+    fireEvent.click(screen.getByRole('button', { name: 'Replace and fetch' }))
+    await screen.findByText(candidate)
+    expect(client.workspaceMirrorConfigure).toHaveBeenCalledExactlyOnceWith({ workspace_id: workspace.id, source_url: url, auth: 'github', branch: 'release', github_account_id: 13 })
+  })
+
+  it('lets the user dismiss a slow status read without publishing its late result', async () => {
+    const read = Promise.withResolvers<WorkspaceMirrorResult>()
+    const client = fakeApi({ workspaceMirrorStatus: vi.fn(() => read.promise) })
+    const onStatusChange = vi.fn()
+    const view = render(<WorkspaceMirrorDialog workspaceID={workspace.id} client={client} onStatusChange={onStatusChange} onClose={() => view.unmount()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => read.resolve(pending))
+    expect(onStatusChange).not.toHaveBeenCalled()
+  })
+
   it('requires renewed confirmation after a rewritten commit changes during review', async () => {
     const nextCommit = 'c'.repeat(40)
     const onClose = vi.fn()
     const client = fakeApi({
-      workspaceMirrorStatus: vi.fn().mockResolvedValueOnce(rewritten).mockResolvedValue({ ...rewritten, observed_commit: nextCommit }),
+      workspaceMirrorStatus: vi.fn().mockResolvedValueOnce(rewritten).mockResolvedValue({ ...rewritten, status: 'error', last_error: 'gitengine: mirror cas-conflict for branch "main"', observed_commit: nextCommit }),
       workspaceMirrorAdopt: vi.fn().mockRejectedValueOnce(new Error('source candidate changed')).mockResolvedValue({ ...ready, accepted_commit: nextCommit, observed_commit: nextCommit }),
     })
     render(<WorkspaceMirrorDialog workspaceID={workspace.id} client={client} onClose={onClose} />)

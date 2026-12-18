@@ -52,6 +52,18 @@ describe('repository source', () => {
     expect(client.workspaceMirrorAdopt).not.toHaveBeenCalled()
   })
 
+  it('shows a new commit after fetching without trying to reconfigure or adopt it', async () => {
+    const client = fakeApi({
+      workspaceMirrorStatus: vi.fn().mockResolvedValueOnce(current).mockResolvedValue({ ...current, status: 'rewritten', observed_commit: 'b'.repeat(40), last_error: 'gitengine: mirror rewritten' }),
+      workspaceMirrorRefresh: vi.fn().mockRejectedValue(new Error('gitengine: mirror rewritten')),
+    })
+    render(<OnboardingSourceOption client={client} workspaceID={workspace.id} canManageSource />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Fetch latest' }))
+    await screen.findByRole('button', { name: 'Review commit' })
+    expect(client.workspaceMirrorConfigure).not.toHaveBeenCalled()
+    expect(client.workspaceMirrorAdopt).not.toHaveBeenCalled()
+  })
+
   it('retries a failed status read without replacing an existing source', async () => {
     const client = fakeApi({ workspaceMirrorStatus: vi.fn().mockRejectedValueOnce(new Error('status unavailable')).mockResolvedValue(current) })
     render(<OnboardingSourceOption client={client} workspaceID={workspace.id} canManageSource />)

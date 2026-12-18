@@ -84,6 +84,7 @@ export function GitHubRepositoryPicker({ client, choice, onChange, children }: {
       {!loading && account && !repositories.length && <p>No accessible repositories were found for this account.</p>}
       {!loading && repositories.length > 0 && !visible.length && <p>No loaded repositories match. {nextPage ? 'Load more or change the filter.' : 'Change the filter.'}</p>}
       {nextPage && <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => void load(nextPage)}>Load more</Button>}
+      {!loading && !visible.length && <p className="text-ui-sm text-muted">Missing a repository? Check that your GitHub account has access, then reload the list.</p>}
       {children?.(repositories)}
     </>}
   </div>

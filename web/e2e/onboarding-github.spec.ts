@@ -308,6 +308,12 @@ test('workspace settings connects GitHub to an existing workspace and keeps the 
   expect(saved.accepted_commit).toBe(fetched.observed_commit)
   expect((await workspaces(admin)).map((entry) => [entry.id, entry.origin ?? ''])).toEqual([[workspace.id, '']])
   await screenshot(page, 'workspace-connected')
+  await page.getByRole('button', { name: 'Set destination' }).click()
+  await page.getByRole('button', { name: 'Use source URL' }).click()
+  await page.getByRole('button', { name: 'Save destination' }).click()
+  await expect(page.getByRole('button', { name: 'Change destination' })).toBeVisible()
+  expect((await workspaces(admin))[0].origin).toBe('https://github.com/team/second.git')
+  await expect(page.getByRole('status', { name: 'Source mirror status' })).toContainText('New sessions start from trunk')
 })
 
 test('collaborators have no repository connection controls and forged administrator RPCs are denied', async ({ page, aether }) => {

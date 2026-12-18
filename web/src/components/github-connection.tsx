@@ -117,7 +117,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected }: 
     <div className="flex flex-wrap gap-2">
       {waiting ? <Button type="button" size="sm" variant="secondary" disabled={busy || !result?.session_id} onClick={() => command.current('cancel')}>Cancel connection</Button>
         : result?.state !== 'connected' && <Button type="button" size="sm" disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
-      {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
+      {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
     </div>
   </section>
 }
