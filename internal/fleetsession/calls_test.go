@@ -39,7 +39,7 @@ func (h *house) did() []string {
 	return calls
 }
 
-// A controller pauses, resumes, saves and stops its own VM at the
+// A controller pauses, resumes and stops its own VM at the
 // generation the checks and the machine record. Two teams do so with one
 // session ID, one generation, the same call IDs and the same sequence,
 // each on its own VM.
@@ -53,7 +53,7 @@ func TestAControllerChangesItsOwnVM(t *testing.T) {
 		team string
 		ctx  context.Context
 	}{{teamA, first}, {teamB, other}} {
-		for i, op := range []string{"pause", "resume", "save", "stop"} {
+		for i, op := range []string{"pause", "resume", "stop"} {
 			reply := h.call(c.ctx, "op-"+op, "run-1", 2, int64(i+1), op)
 			if reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() || reply.GetError() != "" {
 				t.Errorf("%s of team %s's own VM: %v", op, c.team, reply)
@@ -122,6 +122,18 @@ func TestACallOnAnothersVMReachesNothing(t *testing.T) {
 	}
 	if len(slices.Compact(refusals)) != 1 {
 		t.Errorf("another's VM and nobody's are refused apart: %q", refusals)
+	}
+
+	// A save is the machine's alone, and a call names its ID: neither
+	// reaches a controller's own VM or its record of calls.
+	for _, c := range []struct{ id, op string }{{"op-save", "save"}, {"", "stop"}, {"", ""}} {
+		reply, err := h.service.Call(first, &hostpb.CallRequest{OpId: c.id, RunId: "run-1", Generation: 2, Seq: 77, Op: c.op})
+		if err != nil || reply.GetStatus() != hostcall.StatusRefused || reply.GetState() != nil {
+			t.Errorf("the call %q with the ID %q on a controller's own VM: %v, %v", c.op, c.id, reply, err)
+		}
+	}
+	if got := h.did(); len(got) != 0 {
+		t.Fatalf("the refused calls reached the machine's VMs: %v", got)
 	}
 
 	// Each VM's own controller starts at sequence 1.

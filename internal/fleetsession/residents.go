@@ -35,10 +35,10 @@ import (
 // other controller and one nobody has are refused alike. The machine's
 // group is not one controller's to freeze, thaw or read.
 //
-// A controller pauses, resumes, stops and saves its own VM of the
+// A controller pauses, resumes and stops its own VM of the
 // generation the checks and the machine both record, and is answered a
-// repeat of its own call alone. No call that makes, starts or removes a VM
-// is taken yet.
+// repeat of its own call alone. A call with no ID, a save, and a call that
+// makes, starts or removes a VM are not taken.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
@@ -71,8 +71,9 @@ func refused(err error) error {
 }
 
 // taken is the calls a controller makes on its own VM: those that change
-// a VM that exists and start none.
-var taken = map[string]bool{"pause": true, "resume": true, "stop": true, "save": true}
+// a VM that exists, start none and write none down. A save is the
+// machine's own to make.
+var taken = map[string]bool{"pause": true, "resume": true, "stop": true}
 
 func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	l, err := r.sessions.link(ctx)
@@ -81,7 +82,7 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	}
 	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
 	// A call with no operation asks for the answer to an earlier one.
-	if op := req.GetOp(); !taken[op] && (op != "" || req.GetOpId() == "") {
+	if op := req.GetOp(); req.GetOpId() == "" || !taken[op] && op != "" {
 		reply.Error = "this machine does not take that call on a VM from a team's controller yet"
 		return reply, nil
 	}

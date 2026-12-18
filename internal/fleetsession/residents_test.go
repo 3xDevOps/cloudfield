@@ -420,7 +420,7 @@ func TestNoControllerMakesOrEndsAVMOrChangesTheGroup(t *testing.T) {
 	}
 	asked := h.group.actions()
 
-	for _, op := range []string{"admit", "create", "boot", "end", "restore", "hold", "release", "destroy", "start", ""} {
+	for _, op := range []string{"admit", "create", "boot", "end", "save", "restore", "hold", "release", "destroy", "start", ""} {
 		reply, err := h.service.Call(first, &hostpb.CallRequest{OpId: "op-" + op, RunId: "run-1", Generation: 2, Seq: 1, Op: op})
 		if err != nil || reply.GetStatus() != hostcall.StatusRefused || reply.GetOpId() != "op-"+op || reply.GetState() != nil {
 			t.Errorf("the call %q on a controller's own VM: %v, %v", op, reply, err)
