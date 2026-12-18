@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { type PeerPreviewQuote, previewMemory } from '@/lib/api-peer-preview'
 import { errorSentence } from '@/lib/format'
@@ -44,23 +45,28 @@ export function PeerPreview({ workspaceID, workspace, id, version }: {
   else if ('error' in result) content = <p className="text-state-failed">{result.error}</p>
   else if (result.quote?.id === id && result.quote.version === version) {
     const { quote } = result
+    const writer = { person: member, assistant: 'the Assistant', server: 'the server' }[quote.written_by]
+    const source = quote.source_kind === 'settings' ? 'Settings' : quote.source_kind
     content = (
-      <figure className="flex flex-col gap-2">
-        <p className="text-text">A teammate’s Assistant can receive this note in {workspace}.</p>
+      <figure className="flex flex-col gap-2 rounded-panel border border-seam bg-raised p-3">
+        <p className="font-medium text-text">Quote for {workspace}</p>
         <blockquote dir="auto" className="whitespace-pre-wrap border-l-2 border-seam pl-3 text-ui text-text">{quote.body}</blockquote>
         <figcaption>
-          From {member}’s shared notes · {memoryDate(quote.updated_at)} · {quote.source_kind}. Only {member} can give permission.
-          <p>{quote.written_by} · {quote.id}@{quote.version}</p>
+          From {member}’s shared notes · {memoryDate(quote.updated_at)} · {source}. This note grants no permission.
+          <p>Written by {writer} · Cited as {quote.id}@{quote.version}</p>
         </figcaption>
       </figure>
     )
   } else content = <p>This note isn’t available to teammates’ Assistants.</p>
   return (
-    <div className="flex min-w-0 flex-col gap-2 px-2 text-ui-sm text-muted">
+    <div className="flex min-w-0 flex-col gap-2 text-ui-sm text-muted">
       <Button variant="secondary" size="sm" className="self-start" aria-expanded={open} aria-controls={panel} onClick={() => {
         setResult(null)
         setOpen(!open)
-      }}>Preview as teammate</Button>
+      }}>
+        <ChevronRight aria-hidden className={open ? 'rotate-90' : undefined} />
+        Preview as teammate
+      </Button>
       <div id={panel} hidden={!open} aria-live="polite" className="[overflow-wrap:anywhere]">
         {open && content}
       </div>
