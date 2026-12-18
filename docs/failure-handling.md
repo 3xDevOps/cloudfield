@@ -31,6 +31,8 @@ versions before following instructions for a different release.
 - **The server is short of resources** - Ask the operator to check
   [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
   before retrying.
+- **`Paused by the operator`** - The person who runs the server paused
+  this one session: see [A session paused by the operator](#a-session-paused-by-the-operator).
 
 ## Getting help
 
@@ -550,6 +552,8 @@ a line free, above what is booked by writes under way:
 
 | Write | Leaves free |
 | --- | --- |
+| A recovery block or manifest for a running session VM | The growth line plus 4 GiB |
+| A recovery block or manifest for a stopped session VM | The reserve |
 | A wake (1 GiB); the helper disk a VM starts with | Nothing |
 | A save of a session VM's memory; a VM's own copy of its cache disk | The reserve |
 | A launch, an environment terminal, a browser or another new container or VM (1 GiB); the checkout disk a launch builds | The growth line |
@@ -560,6 +564,12 @@ a line free, above what is booked by writes under way:
 | 629 GB filesystem, 29 GiB RAM, `session-runtime vm` | 20 GiB | 29 GiB | 49 GiB | 53 GiB |
 | 64 GB filesystem, 8 GiB RAM, `session-runtime vm` | 5 GiB | 6 GiB | 11 GiB | 15 GiB |
 | 64 GB filesystem, containers | 5 GiB | none | 5 GiB | 9 GiB |
+
+With `carry-git-work` and `durable-commits` enabled together, a live
+recovery copy that lacks room waits for a later attempt. A stopped VM
+keeps its disks until the required copy succeeds. This can also delay a
+kill or a delete that must first stop the VM. Free space on the data
+filesystem and retry. Keep `artifacts/` and `artifact.key` intact.
 
 Cloudfield frees space on its own, on every poll and before refusing a
 launch. When a filesystem is 85% full it removes, at most every 5 minutes
@@ -1219,6 +1229,22 @@ restart it tells of a VM it finds frozen, and of no earlier freeze or save.
 The session's own agent reads the same lines as `vm_held_back` in `aether-internal
 status` and `aether_status` ([coordination.md](coordination.md)), as
 evidence, not proof, that a timeout was the machine's and not its work's.
+
+## A session paused by the operator
+
+On an [operator-managed server](install.md#operator-managed-servers) the
+operator can pause one session. It shows as paused with
+`Paused by the operator: <reason>`, and no message, watch or schedule
+wakes it. Mail sent to it is kept. Your other sessions keep running.
+
+A session that shows `Paused by the operator: <reason>. Resume the
+session to continue.` is yours to resume with `cfd resume <session>`.
+Otherwise `cfd resume <session>` answers one of two lines:
+
+- `Paused by the operator: <reason>. An admin can resume it.` - A member
+  with the admin or super admin role runs `cfd resume <session>`.
+- `Paused by the operator: <reason>. Only the operator can resume it.` -
+  Ask the operator. Nobody on the server can resume it.
 
 ## Capture an unresponsive host
 

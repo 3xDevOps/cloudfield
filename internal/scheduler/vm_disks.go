@@ -190,7 +190,7 @@ func (s *Scheduler) releaseHeldVMs(ctx context.Context) {
 	s.mu.Unlock()
 	for _, e := range held {
 		s.mu.Lock()
-		resumable := e.paused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() && !e.noSandbox()
+		resumable := e.paused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() && !e.noSandbox() && s.heldLocked(e.runID) == nil
 		waiting := s.cfg.Now().Before(e.diskRetryAt)
 		s.mu.Unlock()
 		if !resumable {

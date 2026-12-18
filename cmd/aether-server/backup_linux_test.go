@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -57,6 +59,15 @@ func TestBackupRestoreConversation(t *testing.T) {
 	}
 	defer func() { _ = log.Close() }()
 	if err = log.Append(&acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "check build"}}); err != nil {
+		t.Fatal(err)
+	}
+	objects, err := artifact.OpenLocal(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := []byte("session disk block")
+	digest := sha256.Sum256(block)
+	if err = objects.Put(ctx, digest, block); err != nil {
 		t.Fatal(err)
 	}
 	kept := []string{"scheduler/vm-databases/" + r + "/disk.img",
@@ -124,6 +135,13 @@ func TestBackupRestoreConversation(t *testing.T) {
 	}
 	if err = recoveryCommand("restore", append(args, "--drill"), &result); err != nil || result.String() != "12\n" {
 		t.Fatalf("restore: %q, %v", result.String(), err)
+	}
+	restored, err := artifact.OpenLocal(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, getErr := restored.Get(ctx, digest); getErr != nil || !bytes.Equal(got, block) {
+		t.Fatalf("read restored session block: %v", getErr)
 	}
 	if epoch, epochErr := store.ControllerEpoch(dst); epochErr != nil || epoch != 12 {
 		t.Fatalf("restored epoch %d, %v", epoch, epochErr)
