@@ -137,3 +137,26 @@ func TestMemoryFolderFollowsBothSwitches(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryPushIsForTheSignedInMember(t *testing.T) {
+	t.Parallel()
+	e := newMemoryFolderEnv(t, true, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	files := []protocol.MemoryFile{{Path: "context/new.md", Content: "new words"}}
+	var plan protocol.MemoryPushResult
+	if perr := call(protocol.MethodMemoryPush, protocol.MemoryPushParams{Files: files, DryRun: true, ExpectedMemberID: string(a.ID)}, &plan); perr != nil {
+		t.Fatalf("preview as the signed-in member = %v", perr)
+	}
+	for name, p := range map[string]protocol.MemoryPushParams{
+		"preview": {Files: files, DryRun: true, ExpectedMemberID: "mem-someone-else"},
+		"write":   {Files: files, Plan: plan.Plan, ExpectedMemberID: "mem-someone-else"},
+	} {
+		if perr := call(protocol.MethodMemoryPush, p, nil); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != "signed in as a different member" {
+			t.Errorf("%s for another member = %v", name, perr)
+		}
+	}
+	if n, err := e.srv.cfg.Store.MemoryExportEntries(t.Context(), a.ID, true); err != nil || len(n) != 0 {
+		t.Fatalf("entries after refused pushes = %d, %v", len(n), err)
+	}
+}

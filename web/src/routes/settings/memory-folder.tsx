@@ -15,6 +15,7 @@ import { parsePatch } from '@/routes/diff/parse'
 import { FilePatch } from '@/routes/diff/patch-view'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { today } from '@/routes/settings/memory-portable'
+import { useStore } from '@/store'
 
 export const filesKey = ':files'
 export const filesTitle = 'Memory as files'
@@ -30,12 +31,25 @@ const pushWords = 'Edits to your entries are saved as new versions. New files ar
 /** A file name or folder starting with a dot, such as .git or .DS_Store, is not part of the memory. */
 const hidden = (path: string) => path.split('/').some((part) => part.startsWith('.') || part === '__MACOSX')
 
-/** A zip's files; a zip of the folder itself has every path under one top folder, which is dropped. */
+/** A zip's files; a zip of the folder itself has every path under one top folder, which is dropped. Its count and sizes are checked before anything is inflated. */
 export function zipFiles(bytes: Uint8Array): MemoryFile[] {
-  const entries = Object.entries(unzipSync(bytes)).filter(([name]) => !name.endsWith('/') && !hidden(name))
-  const tops = new Set(entries.map(([name]) => name.split('/')[0]))
-  const nested = tops.size === 1 && entries.every(([name]) => name.split('/').length > 2)
-  return entries.map(([name, data]) => ({ path: nested ? name.slice(name.indexOf('/') + 1) : name, content: strFromU8(data) }))
+  const names: string[] = []
+  let size = 0
+  const entries = Object.entries(unzipSync(bytes, {
+    filter: (f) => {
+      if (f.name.endsWith('/') || hidden(f.name)) return false
+      names.push(f.name)
+      size += f.name.length + f.originalSize
+      if (names.length > maxFiles || size > maxBytes) throw new Error(tooBig)
+      return true
+    },
+  }))
+  const tops = new Set(names.map((name) => name.split('/')[0]))
+  const nested = tops.size === 1 && names.every((name) => name.split('/').length > 2)
+  const path = (name: string) => (nested ? name.slice(name.indexOf('/') + 1) : name)
+  const twice = names.find((name, i) => names.indexOf(name) !== i)
+  if (twice !== undefined) throw new Error(`the folder holds ${path(twice)} twice`)
+  return entries.map(([name, data]) => ({ path: path(name), content: strFromU8(data) }))
 }
 
 /** A picked folder's files, their paths below the picked folder. */
@@ -180,13 +194,14 @@ function PushDialog({ client, files, phone, onClose, onPushed }: { client: Api; 
   const [preview, setPreview] = useState<MemoryPushResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [member] = useState(() => useStore.getState().info?.member?.id)
   useEffect(() => {
     let live = true
-    client.assistantMemoryPush({ files, dry_run: true }).then((p) => live && setPreview(p), (err: unknown) => live && setError(errorSentence(err)))
+    client.assistantMemoryPush({ files, dry_run: true, expected_member_id: member }).then((p) => live && setPreview(p), (err: unknown) => live && setError(errorSentence(err)))
     return () => {
       live = false
     }
-  }, [client, files])
+  }, [client, files, member])
   const items = preview?.items ?? []
   const shown = items.filter((i) => i.outcome !== 'unchanged')
   const refused = count(items, 'refused') > 0
@@ -197,7 +212,7 @@ function PushDialog({ client, files, phone, onClose, onPushed }: { client: Api; 
     setBusy(true)
     setError(null)
     try {
-      const res = await client.assistantMemoryPush({ files, plan: preview.plan })
+      const res = await client.assistantMemoryPush({ files, plan: preview.plan, expected_member_id: member })
       onPushed(res.items)
     } catch (err) {
       setError(errorSentence(err))

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, Zip, ZipPassThrough, zipSync } from 'fflate'
 import { saveFile } from '@/lib/download'
 import type { MemoryPushItem, MemoryPushParams } from '@/lib/memory-types'
 import { MemorySection } from '@/routes/settings/memory'
@@ -57,6 +57,23 @@ describe('Memory as files', () => {
     const zip = zipSync({ 'memory/lessons/a.md': strToU8('a'), 'memory/.git/config': strToU8('x'), 'memory/context/.b.md.swp': strToU8('x') })
     expect(zipFiles(zip)).toEqual([{ path: 'lessons/a.md', content: 'a' }])
     expect(zipFiles(zipSync({ 'lessons/a.md': strToU8('a'), 'notes.md': strToU8('b') }))).toEqual([{ path: 'lessons/a.md', content: 'a' }, { path: 'notes.md', content: 'b' }])
+  })
+
+  it('refuses a zip holding one path twice, and one past the bounds, before the preview', () => {
+    const chunks: Uint8Array[] = []
+    const twice = new Zip((err, chunk) => {
+      if (err) throw err
+      chunks.push(chunk)
+    })
+    for (const words of ['retry once', 'retry twice']) {
+      const file = new ZipPassThrough('memory/lessons/flaky-ci.md')
+      twice.add(file)
+      file.push(strToU8(words), true)
+    }
+    twice.end()
+    expect(() => zipFiles(new Uint8Array(chunks.flatMap((c) => [...c])))).toThrow('the folder holds lessons/flaky-ci.md twice')
+    expect(() => zipFiles(zipSync({ 'context/big.md': strToU8('x'.repeat((4 << 20) + 1)) }))).toThrow('assistant.memory.push: a push takes at most 1,050 files and 4 MiB')
+    expect(() => zipFiles(zipSync(Object.fromEntries(Array.from({ length: 1051 }, (_, i) => [`context/n-${i}.md`, strToU8('n')]))))).toThrow('a push takes at most 1,050 files')
   })
 
   it('counts a preview and words a push as the design does', () => {
@@ -118,6 +135,7 @@ describe('Memory as files', () => {
     expect(write.plan).toBe('plan-1')
     expect(write.dry_run).toBeUndefined()
     expect(write.files.map((f) => f.path)).toEqual(['context/new.md', 'lessons/flaky-ci.md'])
+    for (const [call] of vi.mocked(client.assistantMemoryPush).mock.calls) expect(call.expected_member_id).toBe(serverInfo.member!.id)
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     expect(useStore.getState().route.params.entry).toBe(':quarantined')
   })

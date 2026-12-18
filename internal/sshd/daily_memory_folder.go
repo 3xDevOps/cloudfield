@@ -43,6 +43,9 @@ func memoryExportFolder(ctx context.Context, c memoryCall, p protocol.MemoryExpo
 
 func memoryPush(ctx context.Context, c memoryCall, p protocol.MemoryPushParams) (any, error) {
 	const method = protocol.MethodMemoryPush
+	if err := sameMember(c.member, p.ExpectedMemberID); err != nil {
+		return nil, err
+	}
 	size := 0
 	files := make([]memstore.File, 0, len(p.Files))
 	for _, f := range p.Files {

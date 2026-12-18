@@ -47,6 +47,8 @@ type MemoryPushParams struct {
 	Files  []MemoryFile `json:"files"`
 	DryRun bool         `json:"dry_run,omitempty"`
 	Plan   string       `json:"plan,omitempty"`
+	// ExpectedMemberID refuses the push when another member is signed in.
+	ExpectedMemberID string `json:"expected_member_id,omitempty"`
 }
 
 type MemoryPushItem struct {

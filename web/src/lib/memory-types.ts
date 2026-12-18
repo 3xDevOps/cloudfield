@@ -194,6 +194,8 @@ export interface MemoryPushParams {
   dry_run?: boolean
   /** The preview's plan; required to write. */
   plan?: string
+  /** Refuses the push when another member is signed in. */
+  expected_member_id?: string
 }
 
 export type MemoryPushOutcome = 'unchanged' | 'edit' | 'new' | 'refused'
