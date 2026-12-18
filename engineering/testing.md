@@ -1957,6 +1957,107 @@ needs two teams' VMs on one worker is shown on a test machine.
 Each refusal a case expects stands beside the same call accepted, so a
 check that refuses everything fails too.
 
+### Reading a loaded worker
+
+Two rules are about a machine under load: G13, a team keeps its CPU
+while a neighbour takes all it can, and G15, a team inside its memory
+is not touched while a neighbour fills its own. Their rows are skips.
+`TestPressureOnAWorker` reads a worker while such a load runs and sets
+the readings against the rule's test line. It starts no load and no VM:
+whoever runs it puts the two teams' VMs on the worker and loads them
+first, by other means.
+
+It skips unless `AETHER_TWOTEAM_PRESSURE` names a plan file. On the
+worker, while the load runs:
+
+```sh
+go test -c -o twoteam.test ./internal/twoteam/
+AETHER_TWOTEAM_PRESSURE=plan.json ./twoteam.test -test.run TestPressureOnAWorker -test.v -test.timeout 30m
+```
+
+It reads cgroup v2 only: for each team's slice and every `.service`
+unit in it, `cpu.stat`, `memory.current`, `memory.stat`, `cgroup.events`
+and `memory.events`, the slice's `memory.max`, and the machine's own
+`cpu.stat`. A file or count that is not there ends the run with an
+error.
+
+Every plan has these. The team keys here are made up:
+
+```json
+{
+  "rule": "G13",
+  "cgroup_root": "/sys/fs/cgroup",
+  "team_a": "taaaaaaaaaaaa",
+  "team_b": "tbbbbbbbbbbbb",
+  "seconds": 120,
+  "every_ms": 1000
+}
+```
+
+Team A is the team that takes; team B is the neighbour that is judged.
+A name the test does not know, or a second value after the plan, is
+refused.
+
+A plan for G13 adds:
+
+| Name | What it holds |
+| -- | -- |
+| `floor_millicores` | The CPU each awake session is sure of, in thousandths of a core. |
+| `slots` | The unit names of team B's awake sessions, such as `["b1.service", "b2.service"]`. |
+| `quiet_echoes`, `storm_echoes` | Two files of echo times in a team B session, without the load and with it: one whole number of microseconds a line. |
+
+The load it expects: every slot of team B busy for the whole run, team A
+busy on every CPU, and team A starting 30 sandboxes after the first
+reading. A slot that asks for less than its floor reads the same as one
+that was kept from it. The run needs at least 60 seconds of readings and
+judges each slot in every 60-second window of them.
+
+A plan for G15 adds:
+
+| Name | What it holds |
+| -- | -- |
+| `entitled_bytes` | The memory team B is entitled to on this machine. |
+| `guard_percent` | The share of team A's memory cap at which its guard acts, 1 to 99. |
+| `awake_a` | The unit names of team A's awake sessions. |
+| `counts` | A file of the worker's own counts for team B over the run. |
+
+The counts file is one object with all four counts written out. A count
+left out or `null` is refused, never read as zero:
+
+```json
+{"freezes": 0, "stops": 0, "saves": 0, "operator_faults": 0}
+```
+
+The cgroup files cannot stand in for it. A stopped VM's saved memory and
+an operator fault leave nothing in a cgroup, and a freeze shorter than
+`every_ms` falls between two readings. The load it expects: team A, with
+a memory cap on its slice, filling its VMs until it reaches its guard
+line, while team B grows and stays inside `entitled_bytes`.
+
+Each line of the output is one of three kinds:
+
+- A figure that was read, logged with `-test.v`.
+- `against the line`: a reading breaks the rule.
+- `not shown, for lack of`: something the rule's line needs was not read
+  or the load did not do it, such as team A starting 29 sandboxes or a
+  plan with no `counts`.
+
+The test passes only with none of the last two. A pass shows the rule
+for that load on that machine, not for another.
+
+`TestJudgeCPU`, `TestJudgeMemory`, `TestPressureReading` and
+`TestPressurePlan` run everywhere, on folders a test lays out as a
+cgroup tree. They show that the reading and the arithmetic are right and
+nothing about a worker. Not shown by any test in this repository:
+
+- G13 and G15 themselves, until a run on a worker with two teams' VMs.
+- That "a full worker" was full: the machine's and team A's CPU are
+  logged with no line to meet.
+- A VM paused by its hypervisor: that is no cgroup freeze and is not
+  read.
+- A unit of team A stopped and started under one name between two
+  readings of a G15 run.
+
 ## Windows
 
 CI's `windows` job builds, vets and tests the client packages on Windows.
