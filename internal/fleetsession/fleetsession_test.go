@@ -195,8 +195,7 @@ func (b *bench) open(s *Sessions, team string, host ed25519.PrivateKey) (*worker
 
 // openUnder is open with a team certificate that identity signed.
 func (b *bench) openUnder(identity ed25519.PrivateKey, s *Sessions, team string, host ed25519.PrivateKey) (*workercheck.Link, error) {
-	l, _, err := s.OpenLink(b.certificate(identity, team, 3, host), host.Public().(ed25519.PublicKey), b.now)
-	return l, err
+	return s.OpenLink(b.certificate(identity, team, 3, host), host.Public().(ed25519.PublicKey), b.now, func() {})
 }
 
 // certificate is the team certificate, signed by identity, of the
@@ -553,10 +552,12 @@ func TestNoLinkOpensWhileADenyListIsPending(t *testing.T) {
 }
 
 // heldStore keeps the checks' state in memory. Once held is set, a Save
-// says on saving that it began and returns when release is closed.
+// says on saving that it began and returns when release is closed. While
+// err is set, a Save fails with it.
 type heldStore struct {
 	mu      sync.Mutex
 	state   workercheck.State
+	err     error
 	held    bool
 	saving  chan struct{}
 	release chan struct{}
@@ -578,8 +579,17 @@ func (h *heldStore) Save(s workercheck.State) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.err != nil {
+		return h.err
+	}
 	h.state = s
 	return nil
+}
+
+func (h *heldStore) fail(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.err = err
 }
 
 // within fails the test unless do returns before a deadline.
@@ -617,7 +627,7 @@ func TestADenyListBeingStoredHoldsTheSessionPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Sessions{worker: w, limits: limits, localReady: true}
+	s := &Sessions{worker: w, limits: limits, localReady: true, links: map[*workercheck.Link]*conn{}}
 	if err = b.assign(s, teamA, 3, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -649,7 +659,7 @@ func TestADenyListBeingStoredHoldsTheSessionPath(t *testing.T) {
 
 	before := asked.Load()
 	within(t, "a link while the deny list is being stored", func() {
-		if _, _, openErr := s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now); openErr == nil || !strings.Contains(openErr.Error(), "deny list") {
+		if _, openErr := s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now, func() {}); openErr == nil || !strings.Contains(openErr.Error(), "deny list") {
 			t.Errorf("the denied controller's link while the deny list is being stored: %v", openErr)
 		}
 	})
@@ -686,7 +696,7 @@ func TestADenyListBeingStoredHoldsTheSessionPath(t *testing.T) {
 	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
 		t.Errorf("once the deny list is in force a call on the link it does not name acts for %q, %v", team, teamErr)
 	}
-	if _, _, err = s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now); !errors.Is(err, workercheck.ErrDenied) {
+	if _, err = s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now, func() {}); !errors.Is(err, workercheck.ErrDenied) {
 		t.Errorf("the denied controller's link once the list is in force: %v", err)
 	}
 }

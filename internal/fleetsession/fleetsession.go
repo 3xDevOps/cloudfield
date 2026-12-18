@@ -11,7 +11,9 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -75,6 +77,21 @@ type Sessions struct {
 	// localReady is what LocalReady last took. Nothing else sets it.
 	localReady bool
 	closed     bool
+
+	// linksMu is taken after mu and is not held while a connection is
+	// shut. links holds each open link's connection, and cut those of the
+	// links the checks closed that are not shut yet.
+	linksMu sync.Mutex
+	links   map[*workercheck.Link]*conn
+	cut     []*conn
+}
+
+// conn is what shuts the connection a link came on. started is set, with
+// linksMu held, by the one caller that runs shut, and done closes after it.
+type conn struct {
+	shut    func()
+	started bool
+	done    chan struct{}
 }
 
 // applied is the Enforcer the checks act through, and which teams it now
@@ -128,19 +145,24 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if joined.Operator == "" || joined.CellID == "" || joined.WorkerID == "" {
 		return nil, errors.New("fleet sessions: no machine certificate has named this worker's operator and cell yet")
 	}
-	limits := &applied{Enforcer: parts.Enforcer, teams: map[teamkey.Key]bool{}}
-	w, err := workercheck.New(workercheck.Config{
+	s := &Sessions{
+		limits:      &applied{Enforcer: parts.Enforcer, teams: map[teamkey.Key]bool{}},
+		denyPending: true, links: map[*workercheck.Link]*conn{},
+	}
+	var err error
+	s.worker, err = workercheck.New(workercheck.Config{
 		Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID,
-		Identity: parts.Identity, Placement: parts.Placement, Enforcer: limits,
-		Store: workercheck.FileStore{Path: filepath.Join(dataDir, "host", "checks.json")},
+		Identity: parts.Identity, Placement: parts.Placement, Enforcer: s.limits,
+		Store:  workercheck.FileStore{Path: filepath.Join(dataDir, "host", "checks.json")},
+		Closed: s.cutLink,
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err = w.Reconcile(ctx); err != nil {
+	if err = s.worker.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("fleet sessions: put back in force what this machine holds: %w", err)
 	}
-	return &Sessions{worker: w, limits: limits, denyPending: true}, nil
+	return s, nil
 }
 
 // StartLinked is Start with the keys the fleet link's Serve trusts, for
@@ -162,7 +184,7 @@ func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, 
 // runs with it, and with that Serve saying when the machine may take a
 // new VM and when a link may be opened.
 func (s *Sessions) Options(opts fleetlink.Options) fleetlink.Options {
-	opts.ApplyPolicy, opts.ApplyAssignment, opts.RemoveTeam = s.worker.ApplyPolicy, s.worker.ApplyAssignment, s.worker.RemoveTeam
+	opts.ApplyPolicy, opts.ApplyAssignment, opts.RemoveTeam = s.worker.ApplyPolicy, s.thenShut(s.worker.ApplyAssignment), s.thenShut(s.worker.RemoveTeam)
 	opts.ApplyDenyList, opts.StaleLimits = s.applyDenyList, s.worker.StaleLimits
 	opts.LocalReady, opts.DenyListPending = s.LocalReady, s.DenyListPending
 	if s.keys != nil {
@@ -180,10 +202,62 @@ func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, en
 	s.denyOwed, s.denyTaking, s.denyAgain = true, true, again
 	s.mu.Unlock()
 	err := again(now)
+	s.shutCut(true)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.denyOwed, s.denyTaking = err != nil, false
 	return err
+}
+
+// thenShut is apply, returning once the connection of every link it
+// closed is shut: the fleet link acknowledges the document after that.
+func (s *Sessions) thenShut(apply fleetlink.Check) fleetlink.Check {
+	return func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
+		err := apply(ctx, operator, cellID, kind, envelope, keys, now)
+		s.shutCut(true)
+		return err
+	}
+}
+
+// cutLink takes a link the checks closed. They may say so with mu held,
+// so its connection is shut later, by shutCut.
+func (s *Sessions) cutLink(l *workercheck.Link) {
+	s.linksMu.Lock()
+	defer s.linksMu.Unlock()
+	if c, ok := s.links[l]; ok {
+		delete(s.links, l)
+		s.cut = append(s.cut, c)
+	}
+}
+
+// shutCut shuts the connection of each link the checks closed, with no
+// lock held. With wait it returns only once each is shut, whoever shuts
+// it; without, a connection's own shut may call back into the session
+// path.
+func (s *Sessions) shutCut(wait bool) {
+	s.linksMu.Lock()
+	cut := slices.Clone(s.cut)
+	s.linksMu.Unlock()
+	for _, c := range cut {
+		s.shut(c, wait)
+	}
+}
+
+func (s *Sessions) shut(c *conn, wait bool) {
+	s.linksMu.Lock()
+	first := !c.started
+	c.started = true
+	s.linksMu.Unlock()
+	switch {
+	case first:
+		c.shut()
+		s.linksMu.Lock()
+		s.cut = slices.DeleteFunc(s.cut, func(o *conn) bool { return o == c })
+		s.linksMu.Unlock()
+		close(c.done)
+	case wait:
+		<-c.done
+	}
 }
 
 // DenyListPending takes whether the fleet link may hold a deny list the
@@ -224,33 +298,78 @@ func (s *Sessions) open(now time.Time) error {
 }
 
 // Close shuts the session path down: every later call, link and start is
-// refused.
+// refused, and it returns once the connection of every link is shut.
 func (s *Sessions) Close() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
+	s.mu.Unlock()
+	s.linksMu.Lock()
+	links := maps.Clone(s.links)
+	clear(s.links)
+	s.linksMu.Unlock()
+	for _, c := range links {
+		s.shut(c, true)
+	}
+	s.shutCut(true)
 }
 
 // OpenLink opens a link for the controller that presents certificate with
-// the host key hostKey, as the worker's checks do, and cut holds the links
-// that closed. It asks them only while no deny list is owed or pending,
-// which one is until the fleet link's Serve holds its keys and after it
-// returned: a certificate refused here raises no team's epoch and closes
-// no link.
-func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time) (link *workercheck.Link, cut []*workercheck.Link, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch err = s.open(now); {
-	case err != nil:
-		return nil, nil, err
-	case s.denyPending:
-		return nil, nil, errors.New("fleet sessions: this machine's fleet link has not said that its deny list is in force")
-	}
-	return s.worker.OpenLink(certificate, hostKey, now)
+// the host key hostKey, as the worker's checks do. It asks them only while
+// no deny list is owed or pending, which one is until the fleet link's
+// Serve holds its keys and after it returned: a certificate refused here
+// raises no team's epoch and closes no link.
+//
+// shut shuts the connection the certificate came on. It runs once, with no
+// lock of the session path held, when the link it returns ends: the checks
+// closed it, for a deny list, a higher epoch of its team or its team's
+// removal, or CloseLink or Close did. It does not run for a link that was
+// refused.
+func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time, shut func()) (*workercheck.Link, error) {
+	l, err := s.openLink(certificate, hostKey, now, shut)
+	s.shutCut(false)
+	return l, err
 }
 
-// CloseLink ends l. Every later call on it is refused.
-func (s *Sessions) CloseLink(l *workercheck.Link) { s.worker.CloseLink(l) }
+func (s *Sessions) openLink(certificate string, hostKey []byte, now time.Time, shut func()) (*workercheck.Link, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch err := s.open(now); {
+	case err != nil:
+		return nil, err
+	case s.denyPending:
+		return nil, errors.New("fleet sessions: this machine's fleet link has not said that its deny list is in force")
+	}
+	// Held from before the checks know the link until its connection is
+	// kept, so cutLink waits and finds it. The checks call cutLink with
+	// none of the locks their OpenLink takes.
+	s.linksMu.Lock()
+	defer s.linksMu.Unlock()
+	l, cut, err := s.worker.OpenLink(certificate, hostKey, now)
+	for _, o := range cut {
+		if c, ok := s.links[o]; ok {
+			delete(s.links, o)
+			s.cut = append(s.cut, c)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.links[l] = &conn{shut: shut, done: make(chan struct{})}
+	return l, nil
+}
+
+// CloseLink ends l, for a connection that ended or is to end. Every later
+// call on it is refused.
+func (s *Sessions) CloseLink(l *workercheck.Link) {
+	s.worker.CloseLink(l)
+	s.linksMu.Lock()
+	c, ok := s.links[l]
+	delete(s.links, l)
+	s.linksMu.Unlock()
+	if ok {
+		s.shut(c, false)
+	}
+}
 
 type linkKey struct{}
 
@@ -274,6 +393,7 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 	s.mu.Lock()
 	err := s.open(time.Now())
 	s.mu.Unlock()
+	s.shutCut(false)
 	if err != nil {
 		return "", err
 	}
@@ -293,6 +413,7 @@ func (s *Sessions) MayStart(team teamkey.Key) error {
 	s.mu.Lock()
 	ready, err := s.localReady, s.open(time.Now())
 	s.mu.Unlock()
+	s.shutCut(false)
 	switch {
 	case err != nil:
 		return err

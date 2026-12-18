@@ -415,12 +415,12 @@ func TestNoLinkOpensBeforeTheStoredDenyListIsInForce(t *testing.T) {
 	stop, _ = f.serve(opts, nil)
 	<-handing
 	// The keys are in force and the checks hold no list yet.
-	if _, _, err := s.OpenLink(certificate, denied, f.now); err == nil || !strings.Contains(err.Error(), "deny list") {
+	if _, err := s.OpenLink(certificate, denied, f.now, func() {}); err == nil || !strings.Contains(err.Error(), "deny list") {
 		t.Errorf("the denied controller's link before the stored deny list is in force: %v", err)
 	}
 	close(release)
 	applied()
-	if _, _, err := s.OpenLink(certificate, denied, f.now); !errors.Is(err, workercheck.ErrDenied) {
+	if _, err := s.OpenLink(certificate, denied, f.now, func() {}); !errors.Is(err, workercheck.ErrDenied) {
 		t.Errorf("the denied controller's link once the list is in force: %v", err)
 	}
 	l, err := f.open(s, teamA, testKey(12))
@@ -497,7 +497,7 @@ func TestADenyListTheChecksCouldNotTakeHoldsTheSessionPath(t *testing.T) {
 	if err = s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "deny list") {
 		t.Errorf("a VM under a deny list the checks could not take: %v", err)
 	}
-	if _, _, err = s.OpenLink(certificate, denied, f.now); err == nil || !strings.Contains(err.Error(), "deny list") {
+	if _, err = s.OpenLink(certificate, denied, f.now, func() {}); err == nil || !strings.Contains(err.Error(), "deny list") {
 		t.Errorf("the denied controller's link under a deny list the checks could not take: %v", err)
 	}
 	if _, err = f.open(s, teamA, testKey(13)); err == nil || !strings.Contains(err.Error(), "deny list") {
@@ -536,7 +536,7 @@ func TestADenyListTheChecksCouldNotTakeHoldsTheSessionPath(t *testing.T) {
 	if _, err = f.open(s, teamA, testKey(13)); err != nil {
 		t.Errorf("a new link at the team's own epoch, which the denied controller did not raise: %v", err)
 	}
-	if _, _, err = s.OpenLink(certificate, denied, f.now); !errors.Is(err, workercheck.ErrDenied) {
+	if _, err = s.OpenLink(certificate, denied, f.now, func() {}); !errors.Is(err, workercheck.ErrDenied) {
 		t.Errorf("the denied controller's link once the list is in force: %v", err)
 	}
 }
