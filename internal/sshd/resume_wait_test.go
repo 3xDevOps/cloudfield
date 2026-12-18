@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -71,56 +72,216 @@ func TestAResumeRefusedAnAwakeSessionWaitsAndIsTriedAgain(t *testing.T) {
 	}
 }
 
-// A resume that waits is not made once the member who asked may no longer
-// steer the session, once the session was paused again, once it is paused
-// no more, or once its wait is over.
-func TestAResumeThatWaitsIsNotMadeOnAStaleAsk(t *testing.T) {
-	for name, stale := range map[string]func(t *testing.T, e *testEnv, bob *domain.Member, run *domain.Run) time.Time{
-		"the member lost the right": func(t *testing.T, e *testEnv, bob *domain.Member, _ *domain.Run) time.Time {
-			if _, err := e.db.SetMemberRole(t.Context(), bob.ID, domain.RoleViewer, ""); err != nil {
-				t.Fatal(err)
+// pausedForResume is a session of a new member Bob that is paused, or
+// ended when ended is set, with no awake session free.
+func pausedForResume(t *testing.T, ended bool) (*testEnv, *domain.Member, *domain.Run) {
+	t.Helper()
+	e := newTestEnv(t, nil)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if ended {
+		endSession(t, e, run.ID)
+	} else {
+		e.runs.setPaused(run.ID, true)
+	}
+	e.runs.setErr(&scheduler.AwakeRefusal{Awake: 2, Limit: 2})
+	return e, bob, run
+}
+
+func endSession(t *testing.T, e *testEnv, run domain.RunID) {
+	t.Helper()
+	at := time.Now().UTC()
+	if _, err := e.store.UpdateRunStatus(t.Context(), run, domain.RunMerged, "closed", "", nil, &at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func resumesWaiting(e *testEnv) int {
+	e.srv.resumeMu.Lock()
+	defer e.srv.resumeMu.Unlock()
+	return len(e.srv.resumeWaits)
+}
+
+// The Resume of an ended session that finds no awake session free waits
+// too, and reopens the session with what it chose once there is room.
+func TestAResumeOfAnEndedSessionRefusedAnAwakeSessionWaitsAndReopensIt(t *testing.T) {
+	e, bob, run := pausedForResume(t, true)
+	reopens := func() (n int) {
+		for _, call := range e.runs.Calls() {
+			if call == "relaunch:"+string(run.ID)+":"+string(bob.ID) {
+				n++
 			}
-			return time.Now()
-		},
-		"the session was paused again": func(t *testing.T, e *testEnv, bob *domain.Member, run *domain.Run) time.Time {
+		}
+		return n
+	}
+	_, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunResumeParams{RunID: string(run.ID), Detach: true})
+	if want := "Waiting for a free session. 2 of 2 awake." + resumeWaitsNote; perr == nil || perr.Code != protocol.CodeUnavailable || !strings.HasSuffix(perr.Message, want) {
+		t.Fatalf("resume of an ended session at the limit = %+v; want a refusal that ends %q", perr, want)
+	}
+	e.srv.resumeWaiting(t.Context(), time.Now())
+	if reopens() != 2 || resumesWaiting(e) != 1 {
+		t.Fatalf("a try with no room: %d reopenings, %d waiting; want a second try and the wait kept", reopens(), resumesWaiting(e))
+	}
+	e.runs.setErr(nil)
+	e.srv.resumeWaiting(t.Context(), time.Now())
+	e.runs.mu.Lock()
+	detach := e.runs.resumed.Detach
+	e.runs.mu.Unlock()
+	if reopens() != 3 || resumesWaiting(e) != 0 || !detach {
+		t.Fatalf("a try with room: %d reopenings, %d waiting, detach %t; want the session reopened detached and the wait over", reopens(), resumesWaiting(e), detach)
+	}
+}
+
+// A resume that waits is not made on a session that is no longer as it
+// was found, nor once the member who asked may no longer steer it: the
+// resume of a paused session never reopens one that ended since, and the
+// resume of an ended one never acts on a later ending or an open session.
+func TestAResumeThatWaitsIsNotMadeOnAStaleAsk(t *testing.T) {
+	demote := func(t *testing.T, e *testEnv, bob *domain.Member, _ *domain.Run) {
+		if _, err := e.db.SetMemberRole(t.Context(), bob.ID, domain.RoleViewer, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(t *testing.T, e *testEnv, _ *domain.Member, run *domain.Run) {
+		if _, err := e.store.UpdateRunStatus(t.Context(), run.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		ended bool
+		stale func(t *testing.T, e *testEnv, bob *domain.Member, run *domain.Run)
+	}{
+		"paused, the member lost the right": {false, demote},
+		"ended, the member lost the right":  {true, demote},
+		"the session was paused again": {false, func(t *testing.T, e *testEnv, bob *domain.Member, run *domain.Run) {
 			e.runs.setErr(scheduler.ErrInvalidTransition)
 			if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunPause, protocol.RunIDParams{RunID: string(run.ID)}); perr != nil {
 				t.Fatalf("pause of a paused session whose resume waits = %+v; want it to end the wait", perr)
 			}
-			return time.Now()
-		},
-		"the session is paused no more": func(_ *testing.T, e *testEnv, _ *domain.Member, run *domain.Run) time.Time {
+		}},
+		"the session is paused no more": {false, func(_ *testing.T, e *testEnv, _ *domain.Member, run *domain.Run) {
 			e.runs.setPaused(run.ID, false)
-			return time.Now()
-		},
-		"its wait is over": func(*testing.T, *testEnv, *domain.Member, *domain.Run) time.Time {
-			return time.Now().Add(domain.DefaultStartWait)
-		},
+		}},
+		"the paused session ended": {false, func(t *testing.T, e *testEnv, _ *domain.Member, run *domain.Run) {
+			endSession(t, e, run.ID)
+		}},
+		"the ended session is open again": {true, open},
+		"the ended session was reopened and ended again": {true, func(t *testing.T, e *testEnv, bob *domain.Member, run *domain.Run) {
+			open(t, e, bob, run)
+			time.Sleep(time.Millisecond)
+			endSession(t, e, run.ID)
+		}},
+		"the wait of the ended session was stopped": {true, func(t *testing.T, e *testEnv, bob *domain.Member, run *domain.Run) {
+			e.runs.setErr(scheduler.ErrInvalidTransition)
+			if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunPause, protocol.RunIDParams{RunID: string(run.ID)}); perr != nil {
+				t.Fatalf("pause of an ended session whose resume waits = %+v; want it to end the wait", perr)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newTestEnv(t, nil)
-			_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-			run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
-			if err := e.store.CreateRun(t.Context(), run); err != nil {
-				t.Fatal(err)
+			e, bob, run := pausedForResume(t, c.ended)
+			if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil || resumesWaiting(e) != 1 {
+				t.Fatalf("resume at the limit = %+v with %d waiting; want the refusal and the resume kept", perr, resumesWaiting(e))
 			}
-			e.runs.setPaused(run.ID, true)
-			e.runs.setErr(&scheduler.AwakeRefusal{Awake: 2, Limit: 2})
-			if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil {
-				t.Fatal("resume at the limit = nil; want the refusal")
-			}
-			now := stale(t, e, bob, run)
+			c.stale(t, e, bob, run)
 			e.runs.setErr(nil)
 			e.runs.mu.Lock()
 			e.runs.calls = nil
 			e.runs.mu.Unlock()
-			e.srv.resumeWaiting(t.Context(), now)
-			e.srv.resumeMu.Lock()
-			waits := len(e.srv.resumeWaits)
-			e.srv.resumeMu.Unlock()
-			if calls := e.runs.Calls(); len(calls) != 0 || waits != 0 {
-				t.Fatalf("the scheduler was called %v and %d resumes wait; want no resume made and none waiting", calls, waits)
+			e.srv.resumeWaiting(t.Context(), time.Now())
+			if calls := e.runs.Calls(); len(calls) != 0 || resumesWaiting(e) != 0 {
+				t.Fatalf("the scheduler was called %v and %d resumes wait; want no resume made and none waiting", calls, resumesWaiting(e))
 			}
 		})
+	}
+}
+
+type resumeNotices struct {
+	PushService
+	got chan string
+}
+
+func (n resumeNotices) Notify(_ context.Context, member domain.MemberID, title, body string, _ domain.RunID, _ bool, _ <-chan struct{}, _ func(context.Context) bool) error {
+	n.got <- string(member) + ": " + title + ": " + body
+	return nil
+}
+
+// A resume whose wait is over is not made, and the member who asked is
+// told why and what to do, for a paused and for an ended session.
+func TestAResumeWhoseWaitIsOverTellsItsMemberWhy(t *testing.T) {
+	for name, ended := range map[string]bool{"paused": false, "ended": true} {
+		t.Run(name, func(t *testing.T) {
+			e, bob, run := pausedForResume(t, ended)
+			notices := resumeNotices{got: make(chan string, 2)}
+			e.srv.cfg.Services.Push = notices
+			if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil {
+				t.Fatal("resume at the limit = nil; want the refusal")
+			}
+			e.runs.setErr(nil)
+			e.runs.mu.Lock()
+			e.runs.calls = nil
+			e.runs.mu.Unlock()
+			e.srv.resumeWaiting(t.Context(), time.Now().Add(domain.DefaultStartWait))
+			want := string(bob.ID) + ": A waiting resume did not start: no awake session came free within " + domain.WaitText(domain.DefaultStartWait) +
+				", so session " + string(run.ID) + " was not resumed; resume it again to wait again"
+			select {
+			case got := <-notices.got:
+				if got != want {
+					t.Fatalf("the notice = %q; want %q", got, want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("no notice of the resume whose wait is over")
+			}
+			if calls := e.runs.Calls(); len(calls) != 0 || resumesWaiting(e) != 0 {
+				t.Fatalf("the scheduler was called %v and %d resumes wait; want no resume made and none waiting", calls, resumesWaiting(e))
+			}
+		})
+	}
+}
+
+// A pause sent while a resume that waited is being made waits for it, so
+// the pause is the last word, and no lock of the waits is held meanwhile.
+func TestAPauseDuringATryOfAResumeThatWaitsComesAfterIt(t *testing.T) {
+	e, bob, run := pausedForResume(t, true)
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil {
+		t.Fatal("resume at the limit = nil; want the refusal")
+	}
+	e.runs.setErr(nil)
+	started, release := e.runs.blockRelaunch()
+	tried := make(chan struct{})
+	go func() {
+		defer close(tried)
+		e.srv.resumeWaiting(t.Context(), time.Now())
+	}()
+	<-started
+	paused := make(chan *protocol.Error, 1)
+	go func() {
+		_, perr := callJSON(t, e, bob.ID, protocol.MethodRunPause, protocol.RunIDParams{RunID: string(run.ID)})
+		paused <- perr
+	}()
+	pause := "pause:" + string(run.ID) + ":" + string(bob.ID)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		e.srv.resumeMu.Lock()
+		stopped := e.srv.resumeWaits[run.ID] == nil
+		e.srv.resumeMu.Unlock()
+		if stopped {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the pause did not end the wait while the try was under way")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if slices.Contains(e.runs.Calls(), pause) {
+		t.Fatal("the session was paused while the try was under way; want the pause after it")
+	}
+	close(release)
+	<-tried
+	if perr := <-paused; perr != nil || !slices.Contains(e.runs.Calls(), pause) {
+		t.Fatalf("pause after the try = %+v, calls %v; want the session paused", perr, e.runs.Calls())
 	}
 }

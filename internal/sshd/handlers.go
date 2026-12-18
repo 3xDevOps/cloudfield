@@ -773,10 +773,17 @@ func (s *Server) runSeen(ctx context.Context, member domain.MemberID, params jso
 // that.
 func (s *Server) runPause(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	return s.runAct(ctx, member, params, func(ctx context.Context, run domain.RunID, member domain.MemberID) error {
-		waited := s.dropResume(ctx, run)
-		err := s.cfg.Runs.Pause(ctx, run, member)
-		if waited && errors.Is(err, scheduler.ErrInvalidTransition) && s.cfg.Runs.Paused(run) {
-			return nil
+		waited, err := s.stopResume(ctx, run)
+		if err != nil {
+			return err
+		}
+		err = s.cfg.Runs.Pause(ctx, run, member)
+		// The pause of a session that cannot be paused again, as it is
+		// paused or ended, was the stop of its resume that waited.
+		if waited && err != nil {
+			if row, rerr := s.cfg.Store.GetRun(ctx, run); s.cfg.Runs.Paused(run) || rerr == nil && row.Status.Terminal() {
+				return nil
+			}
 		}
 		return err
 	})

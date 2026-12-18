@@ -299,10 +299,12 @@ type Server struct {
 	launchPass sync.Mutex
 	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
 	launchRoom chan struct{}
-	// resumeWaits are the resumes that wait for an awake session; resumeMu
-	// is held over a try of one, so a pause of its session comes after.
+	// resumeWaits are the resumes that wait for an awake session, and
+	// resumeTrying holds, per session, what closes when the try under way
+	// of its wait is over. resumeMu guards both and is held over no call.
 	resumeMu     sync.Mutex
 	resumeWaits  map[domain.RunID]*resumeWait
+	resumeTrying map[domain.RunID]chan struct{}
 	launchKeysMu sync.Mutex
 	launchKeys   map[launchKey]*launchKeyLock
 
@@ -420,6 +422,7 @@ func New(cfg Config) (*Server, error) {
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
 		resumeWaits:      make(map[domain.RunID]*resumeWait),
+		resumeTrying:     make(map[domain.RunID]chan struct{}),
 		hosts:            newHostRegistry(),
 		tailscaledSocket: DefaultTailscaledSocket,
 	}

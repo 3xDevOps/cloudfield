@@ -616,15 +616,21 @@ now** pauses the session with `run.pause`: it frees its
 awake session once its sandbox is frozen, and its **Resume** takes one
 again. With none free `run.resume` is refused with `Waiting for a free
 session. 2 of 2 awake. The session resumes by itself when one is free.
-Pause it again to stop waiting.` and the resume waits in the order above,
-from the time it was first asked for, until `start_wait_seconds` pass or
-the server restarts. Each try is the `run.resume` of the member who
-asked, by the device or connector that asked, so it is refused if they
-may no longer resume the session; a pause of the session, or its resume
-by anyone, ends the wait. Only the resume is tried again, not a message
-that was refused while the session was paused. The resume of a session
-that has ended is refused with none free and does not wait. A session at
-work stops in the middle of its work, so the page asks first.
+Pause it to stop waiting.` and the resume waits in the order above, from
+the time it was first asked for, until `start_wait_seconds` pass or the
+server restarts. The resume of a session that has ended waits the same
+way, with the login and the choices it named. Each try is the call of
+the member who asked, by the device or connector that asked, so it is
+refused if they may no longer resume the session or use that login. A
+pause of the session with `run.pause`, or its resume by anyone, ends the
+wait, and so does a session that ended, or was reopened, since. When the
+wait runs out or a try is refused for anything but room, the member who
+asked gets the notification **A waiting resume did not start** with the
+reason, such as `no awake session came free within 24 hours, so session
+<id> was not resumed; resume it again to wait again`. Only the resume is
+tried again, not a message that was refused while the session was paused.
+A session at work stops in the middle of its work, so the page asks
+first.
 
 Lowering the limit stops nothing that is awake.
 
