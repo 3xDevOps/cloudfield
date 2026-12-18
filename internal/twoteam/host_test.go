@@ -2,7 +2,9 @@ package twoteam
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -173,10 +175,9 @@ func network() sharedhost.Network {
 	return sharedhost.Network{
 		Taps: "aethervm", Subnet: netip.MustParsePrefix("10.200.0.0/16"),
 		Proxy: netip.MustParseAddr("10.200.0.1"), DNSUDP: 5353, DNSTCP: 5354, ProxyPort: 3128,
-		Own:      []netip.Addr{netip.MustParseAddr("203.0.113.7")},
-		Fleet:    []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
-		LogGroup: 9,
-		Limits:   sharedhost.Limits{NewConnPerSecond: 50, Connections: 4096, BytesPerSecond: 12500000, SMTPPerMinute: 6},
+		Own:    []netip.Addr{netip.MustParseAddr("203.0.113.7")},
+		Fleet:  []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
+		Limits: sharedhost.Limits{NewConnPerSecond: 50, Connections: 4096, BytesPerSecond: 12500000, SMTPPerMinute: 6},
 	}
 }
 
@@ -224,33 +225,34 @@ var g20 = []ruleCase{
 }
 
 // sink is where a machine's records and events go. While down it takes
-// nothing.
+// nothing, and remembers the batches it was offered.
 type sink struct {
-	mu     sync.Mutex
-	down   bool
-	flows  []sharedhost.FlowRecord
-	events []sharedhost.Event
+	mu      sync.Mutex
+	down    bool
+	refused []string
+	taken   []string
+	flows   []sharedhost.FlowRecord
+	events  []sharedhost.Event
 }
 
-func (s *sink) Flows(_ context.Context, records []sharedhost.FlowRecord) error {
+func take[T any](s *sink, b sharedhost.Batch, into *[]T) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.down {
+		s.refused = append(s.refused, b.ID)
 		return errors.New("the link is down")
 	}
-	s.flows = append(s.flows, records...)
+	var got []T
+	if err := json.Unmarshal(b.Body, &got); err != nil || len(got) != b.Count {
+		return fmt.Errorf("batch %s: %d of %d read: %w", b.ID, len(got), b.Count, err)
+	}
+	s.taken = append(s.taken, b.ID)
+	*into = append(*into, got...)
 	return nil
 }
 
-func (s *sink) Events(_ context.Context, events []sharedhost.Event) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.down {
-		return errors.New("the link is down")
-	}
-	s.events = append(s.events, events...)
-	return nil
-}
+func (s *sink) Flows(_ context.Context, b sharedhost.Batch) error  { return take(s, b, &s.flows) }
+func (s *sink) Events(_ context.Context, b sharedhost.Batch) error { return take(s, b, &s.events) }
 
 // outbox is a machine with team A's session s1 on tap aethervm1 and team
 // B's session s1 on aethervm2.
@@ -268,7 +270,7 @@ func outbox(t *testing.T) (*sharedhost.Outbox, *sink) {
 			}
 			return "", "", false
 		},
-		MaxRecords: 64, MaxEvents: 16, EventGap: time.Minute, Window: time.Minute, DistinctDst: 100, DistinctPorts: 4,
+		MaxRecords: 64, MaxEvents: 16, SendTimeout: time.Second, EventGap: time.Minute, Window: time.Minute, DistinctDst: 100, DistinctPorts: 4,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -367,6 +369,11 @@ var g22 = []ruleCase{
 		}
 		if !slices.Equal(s.flows, sent) {
 			t.Errorf("the sink holds %+v, want every record in order: %+v", s.flows, sent)
+		}
+		// The batch that was refused is the batch that came again: whoever
+		// gets it twice can tell.
+		if len(s.refused) != 1 || len(s.taken) != 2 || s.taken[0] != s.refused[0] || s.taken[1] == s.taken[0] {
+			t.Errorf("refused batches %v, taken %v; want the refused one first, then a new one", s.refused, s.taken)
 		}
 		if records, events := o.Lost(); records != 0 || events != 0 {
 			t.Errorf("lost %d records and %d events", records, events)
