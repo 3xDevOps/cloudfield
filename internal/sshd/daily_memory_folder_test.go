@@ -160,3 +160,14 @@ func TestMemoryPushIsForTheSignedInMember(t *testing.T) {
 		t.Fatalf("entries after refused pushes = %d, %v", len(n), err)
 	}
 }
+
+func TestMemoryUntilWithNoSessionIDIsInvalidParams(t *testing.T) {
+	t.Parallel()
+	e := newMemoryFolderEnv(t, true, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	perr := call(protocol.MethodAssistantMemoryEdit, protocol.AssistantMemoryEditParams{Path: "lessons/flaky-ci.md", Body: "retry once", Until: "session_ended:not a run"}, nil)
+	if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != "until session_ended:not a run does not name a session id" {
+		t.Fatalf("page edit with no session id = %v", perr)
+	}
+}

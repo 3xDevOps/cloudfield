@@ -693,6 +693,9 @@ func TestPushPlanCoversTheEntrysEnd(t *testing.T) {
 	ctx := context.Background()
 	a, _ := memoryMembers(t, db)
 	ws := mustCreateWorkspace(t, db).ID
+	if err := db.GrantWorkspace(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
 	run := mustCreateRun(t, db, ws, a, domain.RunRunning)
 	ev, err := memstore.ParseUntilEvent("session_ended:" + string(run.ID))
 	if err != nil {
@@ -780,7 +783,13 @@ func TestPushNeverEditsAnEndedEntry(t *testing.T) {
 			versions := memoryVersionCount(t, db, a)
 			files := []memstore.File{{Path: file.Path, Content: withBody(t, file.Content, "the run's new context")}}
 			p := preview(t, db, a, files)
-			pushRefused(t, p.Items[0], "assistant.memory.push: context/this-run.md: changed since the export: version "+fmt.Sprint(e.Version)+" is current; pull again")
+			stale := "assistant.memory.push: context/this-run.md: changed since the export: version " + fmt.Sprint(e.Version) + " is current; pull again"
+			pushRefused(t, p.Items[0], stale)
+			noEnd := strings.Replace(file.Content, "until: session_ended:"+string(run.ID)+"\n", "", 1)
+			pushRefused(t, preview(t, db, a, []memstore.File{{Path: file.Path, Content: noEnd}}).Items[0], stale)
+			if it := preview(t, db, a, []memstore.File{*file}).Items[0]; it.Outcome != memstore.PushUnchanged {
+				t.Fatalf("the untouched file of an ended entry = %+v, want unchanged", it)
+			}
 			wr, err := db.PushMemoryFolder(ctx, a, files, memstore.Push{Plan: p.Hash})
 			if err != nil || wr.Written || memoryVersionCount(t, db, a) != versions {
 				t.Fatalf("a push to an ended entry wrote: %+v, %v", wr, err)
@@ -865,5 +874,114 @@ func TestPushUntilOfASessionTheMemberCannotSee(t *testing.T) {
 	}
 	if got, unknown := outcome(string(theirs.ID)), outcome("run-0000000000"); got != unknown {
 		t.Fatalf("another member's ended session = %+v, an unknown one = %+v", got, unknown)
+	}
+}
+
+func TestPushReadsStoredCRLFInEveryFolderAndVersion(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	if _, err := db.AddMemberRule(ctx, judged(a, "ask me before merging\r\nor pushing to main")); err != nil {
+		t.Fatal(err)
+	}
+	e := mustPut(t, db, a, personWrite(memstore.KindLesson, "two-lines", "line one\r\nline two"))
+	old := exportFolder(t, db, a, false)
+	if _, _, err := db.EditMemoryEntry(ctx, a, e.ID, e.Version, memstore.Edit{Body: ptr("line one\r\nline three")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][]memstore.File{old, exportFolder(t, db, a, false)} {
+		for _, it := range preview(t, db, a, files).Items {
+			if it.Outcome != memstore.PushUnchanged {
+				t.Fatalf("%s = %s %q, want unchanged", it.Path, it.Outcome, it.Reason)
+			}
+		}
+	}
+}
+
+func TestPushReadsAnUnseenSessionAsNotYetEnded(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, b := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	merged := mustCreateRun(t, db, ws, a, domain.RunMerged)
+	ev, err := memstore.ParseUntilEvent("session_merged:" + string(merged.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := personWrite(memstore.KindContext, "theirs", "ends with their merge")
+	w.UntilEvent = &ev
+	mustPut(t, db, b, w)
+	mustPut(t, db, b, personWrite(memstore.KindLesson, "flaky-ci", "retry once"))
+	files := exportFolder(t, db, b, false)
+	fileAt(t, files, "context/theirs.md").Content = withBody(t, fileAt(t, files, "context/theirs.md").Content, "still mine to edit")
+	lesson := fileAt(t, files, "lessons/flaky-ci.md")
+	plain := lesson.Content
+	withUntil := func(run string) []memstore.File {
+		lesson.Content = replaceLine(t, plain, "version:", "until: session_merged:"+run+"\nversion: 1")
+		return append([]memstore.File(nil), files...)
+	}
+	unknown := preview(t, db, b, withUntil("run-0000000000"))
+	for _, it := range unknown.Items {
+		if it.Outcome != memstore.PushEdit {
+			t.Fatalf("with an unknown session: %s = %s %q, want edit", it.Path, it.Outcome, it.Reason)
+		}
+	}
+	p := push(t, db, b, withUntil(string(merged.ID)))
+	if !p.Written {
+		t.Fatalf("with another member's merged session = %+v", p.Items)
+	}
+	for i, it := range p.Items {
+		if it.Outcome != unknown.Items[i].Outcome {
+			t.Fatalf("%s = %s %q, with an unknown session %s", it.Path, it.Outcome, it.Reason, unknown.Items[i].Outcome)
+		}
+	}
+}
+
+func TestPushOfAnOlderVersionAsksForANewPull(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	if err := db.GrantWorkspace(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	w := personWrite(memstore.KindProcedure, "deploys", "deploy on green")
+	w.WorkspaceID = ws
+	e := mustPut(t, db, a, w)
+	e, err := db.SetMemoryShare(ctx, a, e.ID, memstore.ShareShareable, e.Version, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.RevokeWorkspaceGrant(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	old := exportFolder(t, db, a, false)
+	if _, _, err = db.EditMemoryEntry(ctx, a, e.ID, e.Version, memstore.Edit{Body: ptr("deploy on two greens")}); err != nil {
+		t.Fatal(err)
+	}
+	pushRefused(t, preview(t, db, a, old).Items[0], "assistant.memory.push: procedures/deploys.md: changed since the export: version "+fmt.Sprint(e.Version+1)+" is current; pull again")
+}
+
+func TestPushRefusesAZeroDateUntil(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	seedFolder(t, db, a)
+	lesson := fileAt(t, exportFolder(t, db, a, false), "lessons/flaky-ci.md").Content
+	files := []memstore.File{{Path: "lessons/flaky-ci.md", Content: replaceLine(t, lesson, "version:", "until: 0001-01-01\nversion: 1")}}
+	pushRefused(t, preview(t, db, a, files).Items[0], "assistant.memory.push: lessons/flaky-ci.md: until 0001-01-01 has already passed; a push does not retire an entry")
+}
+
+func TestPushPatchShowsTheNextVersion(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	seedFolder(t, db, a)
+	file := fileAt(t, exportFolder(t, db, a, false), "lessons/flaky-ci.md")
+	it := preview(t, db, a, []memstore.File{{Path: file.Path, Content: withBody(t, file.Content, "retry twice")}}).Items[0]
+	if it.From != 1 || !strings.Contains(it.Patch, "\n-version: 1\n+version: 2\n") {
+		t.Fatalf("from %d, patch:\n%s", it.From, it.Patch)
 	}
 }

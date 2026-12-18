@@ -131,10 +131,17 @@ func ParseUntil(s string) (time.Time, *UntilEvent, error) {
 		return time.Time{}, nil, err
 	}
 	if !sessionID(string(ev.RunID)) {
-		return time.Time{}, nil, errors.New("until " + s + " does not name a session id")
+		return time.Time{}, nil, untilIDError(s)
 	}
 	return time.Time{}, &ev, nil
 }
+
+// untilIDError refuses an until event that names no session id; it is an
+// ErrUntilEvent, so callers answer it as invalid params.
+type untilIDError string
+
+func (e untilIDError) Error() string { return "until " + string(e) + " does not name a session id" }
+func (untilIDError) Unwrap() error   { return ErrUntilEvent }
 
 // sessionID is whether s has a session id's shape: letters, digits and
 // dashes, at most 40.
@@ -244,6 +251,9 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 	if kind == KindRule || kind == KindDecision {
 		return refused(folderRefusal(kind))
 	}
+	if h.Version < cur.Version {
+		return stale
+	}
 	if field := serverField(f.Path, HeaderOf(at), h); field != "" {
 		if stored && serverField(f.Path, HeaderOf(row), h) == "" {
 			return stale
@@ -256,7 +266,7 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 		}
 		return refused(field + " is set by Cloudfield; change it on the Memory page")
 	}
-	if h.Version < cur.Version || cur.State != StateActive && cur.State != StateQuarantined {
+	if cur.State != StateActive && cur.State != StateQuarantined {
 		return stale
 	}
 	return planEdit(f, cur, h, body, st)
@@ -375,13 +385,14 @@ func planEdit(f File, cur Entry, h Header, body string, st PushState) PushStep {
 		if err != nil {
 			return refused(err.Error())
 		}
-		if (!untilAt.IsZero() && !untilAt.After(st.Now)) || (untilEvent != nil && st.Happened[untilEvent.String()]) {
+		if h.Until != "" && (untilEvent == nil && !untilAt.After(st.Now) || untilEvent != nil && st.Happened[untilEvent.String()]) {
 			return refused("until " + h.Until + " has already passed; a push does not retire an entry")
 		}
 		next.UntilAt, next.UntilEvent = untilAt, untilEvent
 	}
 	next.WrittenBy, next.Trust, next.Confirmed = ByPerson, LevelPerson, true
 	next.SourceKind, next.SourceRef = SourceImport, ""
+	next.Version = cur.Version + 1
 	patch, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: difflib.SplitLines(string(Render(cur))),
 		B: difflib.SplitLines(string(Render(next))), FromFile: "a/" + f.Path, ToFile: "b/" + f.Path, Context: 3})
 	if err != nil {
