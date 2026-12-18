@@ -1586,7 +1586,10 @@ type InstallChunk struct {
 	// unsynced lets the helper store a small pack's objects without syncing
 	// them to disk before it applies updates. A helper from before the field
 	// syncs every pack.
-	Unsynced      bool `protobuf:"varint,6,opt,name=unsynced,proto3" json:"unsynced,omitempty"`
+	Unsynced bool `protobuf:"varint,6,opt,name=unsynced,proto3" json:"unsynced,omitempty"`
+	// stashes are stored, in this order, as git stash store does, after the
+	// updates: the last is the checkout's newest stash.
+	Stashes       []*Stash `protobuf:"bytes,7,rep,name=stashes,proto3" json:"stashes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1663,6 +1666,66 @@ func (x *InstallChunk) GetUnsynced() bool {
 	return false
 }
 
+func (x *InstallChunk) GetStashes() []*Stash {
+	if x != nil {
+		return x.Stashes
+	}
+	return nil
+}
+
+// Stash is one stash for Install to store: its commit and its message.
+type Stash struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Commit        string                 `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Stash) Reset() {
+	*x = Stash{}
+	mi := &file_git_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Stash) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Stash) ProtoMessage() {}
+
+func (x *Stash) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Stash.ProtoReflect.Descriptor instead.
+func (*Stash) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *Stash) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *Stash) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 type InstallReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1671,7 +1734,7 @@ type InstallReply struct {
 
 func (x *InstallReply) Reset() {
 	*x = InstallReply{}
-	mi := &file_git_proto_msgTypes[25]
+	mi := &file_git_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1683,7 +1746,7 @@ func (x *InstallReply) String() string {
 func (*InstallReply) ProtoMessage() {}
 
 func (x *InstallReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[25]
+	mi := &file_git_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1696,7 +1759,7 @@ func (x *InstallReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallReply.ProtoReflect.Descriptor instead.
 func (*InstallReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{25}
+	return file_git_proto_rawDescGZIP(), []int{26}
 }
 
 type SwitchRequest struct {
@@ -1709,7 +1772,7 @@ type SwitchRequest struct {
 
 func (x *SwitchRequest) Reset() {
 	*x = SwitchRequest{}
-	mi := &file_git_proto_msgTypes[26]
+	mi := &file_git_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1721,7 +1784,7 @@ func (x *SwitchRequest) String() string {
 func (*SwitchRequest) ProtoMessage() {}
 
 func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[26]
+	mi := &file_git_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1734,7 +1797,7 @@ func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchRequest.ProtoReflect.Descriptor instead.
 func (*SwitchRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{26}
+	return file_git_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SwitchRequest) GetCheckout() *Checkout {
@@ -1762,7 +1825,7 @@ type SwitchReply struct {
 
 func (x *SwitchReply) Reset() {
 	*x = SwitchReply{}
-	mi := &file_git_proto_msgTypes[27]
+	mi := &file_git_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1774,7 +1837,7 @@ func (x *SwitchReply) String() string {
 func (*SwitchReply) ProtoMessage() {}
 
 func (x *SwitchReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[27]
+	mi := &file_git_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1787,7 +1850,7 @@ func (x *SwitchReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchReply.ProtoReflect.Descriptor instead.
 func (*SwitchReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{27}
+	return file_git_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SwitchReply) GetSteps() []*Step {
@@ -1807,7 +1870,7 @@ type TreeRequest struct {
 
 func (x *TreeRequest) Reset() {
 	*x = TreeRequest{}
-	mi := &file_git_proto_msgTypes[28]
+	mi := &file_git_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1819,7 +1882,7 @@ func (x *TreeRequest) String() string {
 func (*TreeRequest) ProtoMessage() {}
 
 func (x *TreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[28]
+	mi := &file_git_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1832,7 +1895,7 @@ func (x *TreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeRequest.ProtoReflect.Descriptor instead.
 func (*TreeRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{28}
+	return file_git_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TreeRequest) GetKey() string {
@@ -1860,7 +1923,7 @@ type TreeEntry struct {
 
 func (x *TreeEntry) Reset() {
 	*x = TreeEntry{}
-	mi := &file_git_proto_msgTypes[29]
+	mi := &file_git_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1872,7 +1935,7 @@ func (x *TreeEntry) String() string {
 func (*TreeEntry) ProtoMessage() {}
 
 func (x *TreeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[29]
+	mi := &file_git_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1885,7 +1948,7 @@ func (x *TreeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeEntry.ProtoReflect.Descriptor instead.
 func (*TreeEntry) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{29}
+	return file_git_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *TreeEntry) GetName() string {
@@ -1918,7 +1981,7 @@ type TreeReply struct {
 
 func (x *TreeReply) Reset() {
 	*x = TreeReply{}
-	mi := &file_git_proto_msgTypes[30]
+	mi := &file_git_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1930,7 +1993,7 @@ func (x *TreeReply) String() string {
 func (*TreeReply) ProtoMessage() {}
 
 func (x *TreeReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[30]
+	mi := &file_git_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1943,7 +2006,7 @@ func (x *TreeReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeReply.ProtoReflect.Descriptor instead.
 func (*TreeReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{30}
+	return file_git_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *TreeReply) GetEntries() []*TreeEntry {
@@ -1964,7 +2027,7 @@ type ReadFileRequest struct {
 
 func (x *ReadFileRequest) Reset() {
 	*x = ReadFileRequest{}
-	mi := &file_git_proto_msgTypes[31]
+	mi := &file_git_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1976,7 +2039,7 @@ func (x *ReadFileRequest) String() string {
 func (*ReadFileRequest) ProtoMessage() {}
 
 func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[31]
+	mi := &file_git_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1989,7 +2052,7 @@ func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileRequest.ProtoReflect.Descriptor instead.
 func (*ReadFileRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{31}
+	return file_git_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ReadFileRequest) GetKey() string {
@@ -2023,7 +2086,7 @@ type FileChunk struct {
 
 func (x *FileChunk) Reset() {
 	*x = FileChunk{}
-	mi := &file_git_proto_msgTypes[32]
+	mi := &file_git_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2035,7 +2098,7 @@ func (x *FileChunk) String() string {
 func (*FileChunk) ProtoMessage() {}
 
 func (x *FileChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[32]
+	mi := &file_git_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2048,7 +2111,7 @@ func (x *FileChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileChunk.ProtoReflect.Descriptor instead.
 func (*FileChunk) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{32}
+	return file_git_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *FileChunk) GetData() []byte {
@@ -2077,7 +2140,7 @@ type WriteFileChunk struct {
 
 func (x *WriteFileChunk) Reset() {
 	*x = WriteFileChunk{}
-	mi := &file_git_proto_msgTypes[33]
+	mi := &file_git_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2089,7 +2152,7 @@ func (x *WriteFileChunk) String() string {
 func (*WriteFileChunk) ProtoMessage() {}
 
 func (x *WriteFileChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[33]
+	mi := &file_git_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2102,7 +2165,7 @@ func (x *WriteFileChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileChunk.ProtoReflect.Descriptor instead.
 func (*WriteFileChunk) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{33}
+	return file_git_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *WriteFileChunk) GetKey() string {
@@ -2141,7 +2204,7 @@ type WriteFileReply struct {
 
 func (x *WriteFileReply) Reset() {
 	*x = WriteFileReply{}
-	mi := &file_git_proto_msgTypes[34]
+	mi := &file_git_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2153,7 +2216,7 @@ func (x *WriteFileReply) String() string {
 func (*WriteFileReply) ProtoMessage() {}
 
 func (x *WriteFileReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[34]
+	mi := &file_git_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2166,7 +2229,7 @@ func (x *WriteFileReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileReply.ProtoReflect.Descriptor instead.
 func (*WriteFileReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{34}
+	return file_git_proto_rawDescGZIP(), []int{35}
 }
 
 type RenamePathRequest struct {
@@ -2180,7 +2243,7 @@ type RenamePathRequest struct {
 
 func (x *RenamePathRequest) Reset() {
 	*x = RenamePathRequest{}
-	mi := &file_git_proto_msgTypes[35]
+	mi := &file_git_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2192,7 +2255,7 @@ func (x *RenamePathRequest) String() string {
 func (*RenamePathRequest) ProtoMessage() {}
 
 func (x *RenamePathRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[35]
+	mi := &file_git_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2205,7 +2268,7 @@ func (x *RenamePathRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenamePathRequest.ProtoReflect.Descriptor instead.
 func (*RenamePathRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{35}
+	return file_git_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *RenamePathRequest) GetKey() string {
@@ -2239,7 +2302,7 @@ type RemovePathRequest struct {
 
 func (x *RemovePathRequest) Reset() {
 	*x = RemovePathRequest{}
-	mi := &file_git_proto_msgTypes[36]
+	mi := &file_git_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2251,7 +2314,7 @@ func (x *RemovePathRequest) String() string {
 func (*RemovePathRequest) ProtoMessage() {}
 
 func (x *RemovePathRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[36]
+	mi := &file_git_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2264,7 +2327,7 @@ func (x *RemovePathRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePathRequest.ProtoReflect.Descriptor instead.
 func (*RemovePathRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{36}
+	return file_git_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *RemovePathRequest) GetKey() string {
@@ -2289,7 +2352,7 @@ type PathReply struct {
 
 func (x *PathReply) Reset() {
 	*x = PathReply{}
-	mi := &file_git_proto_msgTypes[37]
+	mi := &file_git_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2301,7 +2364,7 @@ func (x *PathReply) String() string {
 func (*PathReply) ProtoMessage() {}
 
 func (x *PathReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[37]
+	mi := &file_git_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2314,7 +2377,7 @@ func (x *PathReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PathReply.ProtoReflect.Descriptor instead.
 func (*PathReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{37}
+	return file_git_proto_rawDescGZIP(), []int{38}
 }
 
 type FileDiffRequest struct {
@@ -2327,7 +2390,7 @@ type FileDiffRequest struct {
 
 func (x *FileDiffRequest) Reset() {
 	*x = FileDiffRequest{}
-	mi := &file_git_proto_msgTypes[38]
+	mi := &file_git_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2339,7 +2402,7 @@ func (x *FileDiffRequest) String() string {
 func (*FileDiffRequest) ProtoMessage() {}
 
 func (x *FileDiffRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[38]
+	mi := &file_git_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2352,7 +2415,7 @@ func (x *FileDiffRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDiffRequest.ProtoReflect.Descriptor instead.
 func (*FileDiffRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{38}
+	return file_git_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *FileDiffRequest) GetKey() string {
@@ -2378,7 +2441,7 @@ type FindRequest struct {
 
 func (x *FindRequest) Reset() {
 	*x = FindRequest{}
-	mi := &file_git_proto_msgTypes[39]
+	mi := &file_git_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2390,7 +2453,7 @@ func (x *FindRequest) String() string {
 func (*FindRequest) ProtoMessage() {}
 
 func (x *FindRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[39]
+	mi := &file_git_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2403,7 +2466,7 @@ func (x *FindRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindRequest.ProtoReflect.Descriptor instead.
 func (*FindRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{39}
+	return file_git_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *FindRequest) GetKey() string {
@@ -2423,7 +2486,7 @@ type FindReply struct {
 
 func (x *FindReply) Reset() {
 	*x = FindReply{}
-	mi := &file_git_proto_msgTypes[40]
+	mi := &file_git_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2435,7 +2498,7 @@ func (x *FindReply) String() string {
 func (*FindReply) ProtoMessage() {}
 
 func (x *FindReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[40]
+	mi := &file_git_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2448,7 +2511,7 @@ func (x *FindReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindReply.ProtoReflect.Descriptor instead.
 func (*FindReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{40}
+	return file_git_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *FindReply) GetPaths() []string {
@@ -2477,7 +2540,7 @@ type SearchRequest struct {
 
 func (x *SearchRequest) Reset() {
 	*x = SearchRequest{}
-	mi := &file_git_proto_msgTypes[41]
+	mi := &file_git_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2489,7 +2552,7 @@ func (x *SearchRequest) String() string {
 func (*SearchRequest) ProtoMessage() {}
 
 func (x *SearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[41]
+	mi := &file_git_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2502,7 +2565,7 @@ func (x *SearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
 func (*SearchRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{41}
+	return file_git_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SearchRequest) GetKey() string {
@@ -2547,7 +2610,7 @@ type SearchMatch struct {
 
 func (x *SearchMatch) Reset() {
 	*x = SearchMatch{}
-	mi := &file_git_proto_msgTypes[42]
+	mi := &file_git_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2559,7 +2622,7 @@ func (x *SearchMatch) String() string {
 func (*SearchMatch) ProtoMessage() {}
 
 func (x *SearchMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[42]
+	mi := &file_git_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2572,7 +2635,7 @@ func (x *SearchMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchMatch.ProtoReflect.Descriptor instead.
 func (*SearchMatch) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{42}
+	return file_git_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *SearchMatch) GetPath() string {
@@ -2620,7 +2683,7 @@ type SearchReply struct {
 
 func (x *SearchReply) Reset() {
 	*x = SearchReply{}
-	mi := &file_git_proto_msgTypes[43]
+	mi := &file_git_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2632,7 +2695,7 @@ func (x *SearchReply) String() string {
 func (*SearchReply) ProtoMessage() {}
 
 func (x *SearchReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[43]
+	mi := &file_git_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2645,7 +2708,7 @@ func (x *SearchReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchReply.ProtoReflect.Descriptor instead.
 func (*SearchReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{43}
+	return file_git_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SearchReply) GetMatches() []*SearchMatch {
@@ -2672,7 +2735,7 @@ type SyncChunk struct {
 
 func (x *SyncChunk) Reset() {
 	*x = SyncChunk{}
-	mi := &file_git_proto_msgTypes[44]
+	mi := &file_git_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2684,7 +2747,7 @@ func (x *SyncChunk) String() string {
 func (*SyncChunk) ProtoMessage() {}
 
 func (x *SyncChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[44]
+	mi := &file_git_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2697,7 +2760,7 @@ func (x *SyncChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncChunk.ProtoReflect.Descriptor instead.
 func (*SyncChunk) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{44}
+	return file_git_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SyncChunk) GetKey() string {
@@ -2727,7 +2790,7 @@ type PatchRequest struct {
 
 func (x *PatchRequest) Reset() {
 	*x = PatchRequest{}
-	mi := &file_git_proto_msgTypes[45]
+	mi := &file_git_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2739,7 +2802,7 @@ func (x *PatchRequest) String() string {
 func (*PatchRequest) ProtoMessage() {}
 
 func (x *PatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[45]
+	mi := &file_git_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2752,7 +2815,7 @@ func (x *PatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PatchRequest.ProtoReflect.Descriptor instead.
 func (*PatchRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{45}
+	return file_git_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *PatchRequest) GetKey() string {
@@ -2788,7 +2851,7 @@ type PatchReply struct {
 
 func (x *PatchReply) Reset() {
 	*x = PatchReply{}
-	mi := &file_git_proto_msgTypes[46]
+	mi := &file_git_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2800,7 +2863,7 @@ func (x *PatchReply) String() string {
 func (*PatchReply) ProtoMessage() {}
 
 func (x *PatchReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[46]
+	mi := &file_git_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2813,7 +2876,7 @@ func (x *PatchReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PatchReply.ProtoReflect.Descriptor instead.
 func (*PatchReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{46}
+	return file_git_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *PatchReply) GetBase() string {
@@ -2853,7 +2916,7 @@ type UncarriedRequest struct {
 
 func (x *UncarriedRequest) Reset() {
 	*x = UncarriedRequest{}
-	mi := &file_git_proto_msgTypes[47]
+	mi := &file_git_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2865,7 +2928,7 @@ func (x *UncarriedRequest) String() string {
 func (*UncarriedRequest) ProtoMessage() {}
 
 func (x *UncarriedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[47]
+	mi := &file_git_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2878,7 +2941,7 @@ func (x *UncarriedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UncarriedRequest.ProtoReflect.Descriptor instead.
 func (*UncarriedRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{47}
+	return file_git_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *UncarriedRequest) GetKey() string {
@@ -2901,7 +2964,7 @@ type UncarriedWork struct {
 
 func (x *UncarriedWork) Reset() {
 	*x = UncarriedWork{}
-	mi := &file_git_proto_msgTypes[48]
+	mi := &file_git_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2913,7 +2976,7 @@ func (x *UncarriedWork) String() string {
 func (*UncarriedWork) ProtoMessage() {}
 
 func (x *UncarriedWork) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[48]
+	mi := &file_git_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2926,7 +2989,7 @@ func (x *UncarriedWork) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UncarriedWork.ProtoReflect.Descriptor instead.
 func (*UncarriedWork) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{48}
+	return file_git_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *UncarriedWork) GetKind() string {
@@ -2959,7 +3022,7 @@ type UncarriedReply struct {
 
 func (x *UncarriedReply) Reset() {
 	*x = UncarriedReply{}
-	mi := &file_git_proto_msgTypes[49]
+	mi := &file_git_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2971,7 +3034,7 @@ func (x *UncarriedReply) String() string {
 func (*UncarriedReply) ProtoMessage() {}
 
 func (x *UncarriedReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[49]
+	mi := &file_git_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2984,12 +3047,200 @@ func (x *UncarriedReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UncarriedReply.ProtoReflect.Descriptor instead.
 func (*UncarriedReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{49}
+	return file_git_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *UncarriedReply) GetWork() []*UncarriedWork {
 	if x != nil {
 		return x.Work
+	}
+	return nil
+}
+
+type CarryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CarryRequest) Reset() {
+	*x = CarryRequest{}
+	mi := &file_git_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CarryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CarryRequest) ProtoMessage() {}
+
+func (x *CarryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CarryRequest.ProtoReflect.Descriptor instead.
+func (*CarryRequest) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *CarryRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+// CarriedRef is one name Carry found and the object it names.
+type CarriedRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CarriedRef) Reset() {
+	*x = CarriedRef{}
+	mi := &file_git_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CarriedRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CarriedRef) ProtoMessage() {}
+
+func (x *CarriedRef) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CarriedRef.ProtoReflect.Descriptor instead.
+func (*CarriedRef) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *CarriedRef) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CarriedRef) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type CarryReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// head_ref is the ref HEAD names, or "HEAD" when it is detached.
+	HeadRef string `protobuf:"bytes,1,opt,name=head_ref,json=headRef,proto3" json:"head_ref,omitempty"`
+	Head    string `protobuf:"bytes,2,opt,name=head,proto3" json:"head,omitempty"`
+	// refs are named below refs/, without the stash, the remote-tracking
+	// refs of origin and refs/aether/.
+	Refs []*CarriedRef `protobuf:"bytes,3,rep,name=refs,proto3" json:"refs,omitempty"`
+	// stashes are the stash commits, newest first.
+	Stashes []string `protobuf:"bytes,4,rep,name=stashes,proto3" json:"stashes,omitempty"`
+	// worktrees are the linked worktrees by their records, with their heads.
+	Worktrees []*CarriedRef `protobuf:"bytes,5,rep,name=worktrees,proto3" json:"worktrees,omitempty"`
+	// operations are the commits an unfinished merge, rebase, cherry-pick or
+	// revert names, each by the file that holds it.
+	Operations    []*CarriedRef `protobuf:"bytes,6,rep,name=operations,proto3" json:"operations,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CarryReply) Reset() {
+	*x = CarryReply{}
+	mi := &file_git_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CarryReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CarryReply) ProtoMessage() {}
+
+func (x *CarryReply) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CarryReply.ProtoReflect.Descriptor instead.
+func (*CarryReply) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *CarryReply) GetHeadRef() string {
+	if x != nil {
+		return x.HeadRef
+	}
+	return ""
+}
+
+func (x *CarryReply) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
+}
+
+func (x *CarryReply) GetRefs() []*CarriedRef {
+	if x != nil {
+		return x.Refs
+	}
+	return nil
+}
+
+func (x *CarryReply) GetStashes() []string {
+	if x != nil {
+		return x.Stashes
+	}
+	return nil
+}
+
+func (x *CarryReply) GetWorktrees() []*CarriedRef {
+	if x != nil {
+		return x.Worktrees
+	}
+	return nil
+}
+
+func (x *CarryReply) GetOperations() []*CarriedRef {
+	if x != nil {
+		return x.Operations
 	}
 	return nil
 }
@@ -3093,14 +3344,18 @@ const file_git_proto_rawDesc = "" +
 	"\tRefUpdate\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x10\n" +
 	"\x03new\x18\x02 \x01(\tR\x03new\x12\x10\n" +
-	"\x03old\x18\x03 \x01(\tR\x03old\"\xc3\x01\n" +
+	"\x03old\x18\x03 \x01(\tR\x03old\"\xf5\x01\n" +
 	"\fInstallChunk\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
 	"\aupdates\x18\x02 \x03(\v2\x1a.aether.guest.v1.RefUpdateR\aupdates\x12%\n" +
 	"\x0ereflog_message\x18\x03 \x01(\tR\rreflogMessage\x12\x14\n" +
 	"\x05index\x18\x04 \x01(\tR\x05index\x12\x12\n" +
 	"\x04data\x18\x05 \x01(\fR\x04data\x12\x1a\n" +
-	"\bunsynced\x18\x06 \x01(\bR\bunsynced\"\x0e\n" +
+	"\bunsynced\x18\x06 \x01(\bR\bunsynced\x120\n" +
+	"\astashes\x18\a \x03(\v2\x16.aether.guest.v1.StashR\astashes\"9\n" +
+	"\x05Stash\x12\x16\n" +
+	"\x06commit\x18\x01 \x01(\tR\x06commit\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x0e\n" +
 	"\fInstallReply\"Z\n" +
 	"\rSwitchRequest\x125\n" +
 	"\bcheckout\x18\x01 \x01(\v2\x19.aether.guest.v1.CheckoutR\bcheckout\x12\x12\n" +
@@ -3180,7 +3435,23 @@ const file_git_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06commit\x18\x03 \x01(\tR\x06commit\"D\n" +
 	"\x0eUncarriedReply\x122\n" +
-	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work2\xc8\f\n" +
+	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\" \n" +
+	"\fCarryRequest\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\"0\n" +
+	"\n" +
+	"CarriedRef\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"\xfe\x01\n" +
+	"\n" +
+	"CarryReply\x12\x19\n" +
+	"\bhead_ref\x18\x01 \x01(\tR\aheadRef\x12\x12\n" +
+	"\x04head\x18\x02 \x01(\tR\x04head\x12/\n" +
+	"\x04refs\x18\x03 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\x04refs\x12\x18\n" +
+	"\astashes\x18\x04 \x03(\tR\astashes\x129\n" +
+	"\tworktrees\x18\x05 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\tworktrees\x12;\n" +
+	"\n" +
+	"operations\x18\x06 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\n" +
+	"operations2\x8d\r\n" +
 	"\x03Git\x12C\n" +
 	"\x05Setup\x12\x1d.aether.guest.v1.SetupRequest\x1a\x1b.aether.guest.v1.SetupReply\x12C\n" +
 	"\x05Watch\x12\x19.aether.guest.v1.WatchAck\x1a\x1b.aether.guest.v1.WatchEvent(\x010\x01\x12C\n" +
@@ -3205,7 +3476,8 @@ const file_git_proto_rawDesc = "" +
 	"\x04Find\x12\x1c.aether.guest.v1.FindRequest\x1a\x1a.aether.guest.v1.FindReply\x12F\n" +
 	"\x06Search\x12\x1e.aether.guest.v1.SearchRequest\x1a\x1c.aether.guest.v1.SearchReply\x12B\n" +
 	"\x04Sync\x12\x1a.aether.guest.v1.SyncChunk\x1a\x1a.aether.guest.v1.SyncChunk(\x010\x01\x12O\n" +
-	"\tUncarried\x12!.aether.guest.v1.UncarriedRequest\x1a\x1f.aether.guest.v1.UncarriedReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\tUncarried\x12!.aether.guest.v1.UncarriedRequest\x1a\x1f.aether.guest.v1.UncarriedReply\x12C\n" +
+	"\x05Carry\x12\x1d.aether.guest.v1.CarryRequest\x1a\x1b.aether.guest.v1.CarryReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_git_proto_rawDescOnce sync.Once
@@ -3220,7 +3492,7 @@ func file_git_proto_rawDescGZIP() []byte {
 }
 
 var file_git_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_git_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
+var file_git_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_git_proto_goTypes = []any{
 	(StageRequest_Purpose)(0),  // 0: aether.guest.v1.StageRequest.Purpose
 	(*GitFailure)(nil),         // 1: aether.guest.v1.GitFailure
@@ -3248,32 +3520,36 @@ var file_git_proto_goTypes = []any{
 	(*StageReply)(nil),         // 23: aether.guest.v1.StageReply
 	(*RefUpdate)(nil),          // 24: aether.guest.v1.RefUpdate
 	(*InstallChunk)(nil),       // 25: aether.guest.v1.InstallChunk
-	(*InstallReply)(nil),       // 26: aether.guest.v1.InstallReply
-	(*SwitchRequest)(nil),      // 27: aether.guest.v1.SwitchRequest
-	(*SwitchReply)(nil),        // 28: aether.guest.v1.SwitchReply
-	(*TreeRequest)(nil),        // 29: aether.guest.v1.TreeRequest
-	(*TreeEntry)(nil),          // 30: aether.guest.v1.TreeEntry
-	(*TreeReply)(nil),          // 31: aether.guest.v1.TreeReply
-	(*ReadFileRequest)(nil),    // 32: aether.guest.v1.ReadFileRequest
-	(*FileChunk)(nil),          // 33: aether.guest.v1.FileChunk
-	(*WriteFileChunk)(nil),     // 34: aether.guest.v1.WriteFileChunk
-	(*WriteFileReply)(nil),     // 35: aether.guest.v1.WriteFileReply
-	(*RenamePathRequest)(nil),  // 36: aether.guest.v1.RenamePathRequest
-	(*RemovePathRequest)(nil),  // 37: aether.guest.v1.RemovePathRequest
-	(*PathReply)(nil),          // 38: aether.guest.v1.PathReply
-	(*FileDiffRequest)(nil),    // 39: aether.guest.v1.FileDiffRequest
-	(*FindRequest)(nil),        // 40: aether.guest.v1.FindRequest
-	(*FindReply)(nil),          // 41: aether.guest.v1.FindReply
-	(*SearchRequest)(nil),      // 42: aether.guest.v1.SearchRequest
-	(*SearchMatch)(nil),        // 43: aether.guest.v1.SearchMatch
-	(*SearchReply)(nil),        // 44: aether.guest.v1.SearchReply
-	(*SyncChunk)(nil),          // 45: aether.guest.v1.SyncChunk
-	(*PatchRequest)(nil),       // 46: aether.guest.v1.PatchRequest
-	(*PatchReply)(nil),         // 47: aether.guest.v1.PatchReply
-	(*UncarriedRequest)(nil),   // 48: aether.guest.v1.UncarriedRequest
-	(*UncarriedWork)(nil),      // 49: aether.guest.v1.UncarriedWork
-	(*UncarriedReply)(nil),     // 50: aether.guest.v1.UncarriedReply
-	(*Step)(nil),               // 51: aether.guest.v1.Step
+	(*Stash)(nil),              // 26: aether.guest.v1.Stash
+	(*InstallReply)(nil),       // 27: aether.guest.v1.InstallReply
+	(*SwitchRequest)(nil),      // 28: aether.guest.v1.SwitchRequest
+	(*SwitchReply)(nil),        // 29: aether.guest.v1.SwitchReply
+	(*TreeRequest)(nil),        // 30: aether.guest.v1.TreeRequest
+	(*TreeEntry)(nil),          // 31: aether.guest.v1.TreeEntry
+	(*TreeReply)(nil),          // 32: aether.guest.v1.TreeReply
+	(*ReadFileRequest)(nil),    // 33: aether.guest.v1.ReadFileRequest
+	(*FileChunk)(nil),          // 34: aether.guest.v1.FileChunk
+	(*WriteFileChunk)(nil),     // 35: aether.guest.v1.WriteFileChunk
+	(*WriteFileReply)(nil),     // 36: aether.guest.v1.WriteFileReply
+	(*RenamePathRequest)(nil),  // 37: aether.guest.v1.RenamePathRequest
+	(*RemovePathRequest)(nil),  // 38: aether.guest.v1.RemovePathRequest
+	(*PathReply)(nil),          // 39: aether.guest.v1.PathReply
+	(*FileDiffRequest)(nil),    // 40: aether.guest.v1.FileDiffRequest
+	(*FindRequest)(nil),        // 41: aether.guest.v1.FindRequest
+	(*FindReply)(nil),          // 42: aether.guest.v1.FindReply
+	(*SearchRequest)(nil),      // 43: aether.guest.v1.SearchRequest
+	(*SearchMatch)(nil),        // 44: aether.guest.v1.SearchMatch
+	(*SearchReply)(nil),        // 45: aether.guest.v1.SearchReply
+	(*SyncChunk)(nil),          // 46: aether.guest.v1.SyncChunk
+	(*PatchRequest)(nil),       // 47: aether.guest.v1.PatchRequest
+	(*PatchReply)(nil),         // 48: aether.guest.v1.PatchReply
+	(*UncarriedRequest)(nil),   // 49: aether.guest.v1.UncarriedRequest
+	(*UncarriedWork)(nil),      // 50: aether.guest.v1.UncarriedWork
+	(*UncarriedReply)(nil),     // 51: aether.guest.v1.UncarriedReply
+	(*CarryRequest)(nil),       // 52: aether.guest.v1.CarryRequest
+	(*CarriedRef)(nil),         // 53: aether.guest.v1.CarriedRef
+	(*CarryReply)(nil),         // 54: aether.guest.v1.CarryReply
+	(*Step)(nil),               // 55: aether.guest.v1.Step
 }
 var file_git_proto_depIdxs = []int32{
 	3,  // 0: aether.guest.v1.SetupRequest.checkouts:type_name -> aether.guest.v1.Checkout
@@ -3282,68 +3558,74 @@ var file_git_proto_depIdxs = []int32{
 	8,  // 3: aether.guest.v1.CountedIn.answer:type_name -> aether.guest.v1.HeldAnswer
 	22, // 4: aether.guest.v1.CountedCall.stage:type_name -> aether.guest.v1.StageRequest
 	16, // 5: aether.guest.v1.CountedCall.objects:type_name -> aether.guest.v1.ObjectsRequest
-	46, // 6: aether.guest.v1.CountedCall.patch:type_name -> aether.guest.v1.PatchRequest
-	39, // 7: aether.guest.v1.CountedCall.file_diff:type_name -> aether.guest.v1.FileDiffRequest
+	47, // 6: aether.guest.v1.CountedCall.patch:type_name -> aether.guest.v1.PatchRequest
+	40, // 7: aether.guest.v1.CountedCall.file_diff:type_name -> aether.guest.v1.FileDiffRequest
 	7,  // 8: aether.guest.v1.CountedOut.query:type_name -> aether.guest.v1.HeldQuery
 	23, // 9: aether.guest.v1.CountedOut.stage:type_name -> aether.guest.v1.StageReply
 	17, // 10: aether.guest.v1.CountedOut.chunk:type_name -> aether.guest.v1.Chunk
-	47, // 11: aether.guest.v1.CountedOut.patch:type_name -> aether.guest.v1.PatchReply
+	48, // 11: aether.guest.v1.CountedOut.patch:type_name -> aether.guest.v1.PatchReply
 	0,  // 12: aether.guest.v1.StageRequest.purpose:type_name -> aether.guest.v1.StageRequest.Purpose
 	24, // 13: aether.guest.v1.InstallChunk.updates:type_name -> aether.guest.v1.RefUpdate
-	3,  // 14: aether.guest.v1.SwitchRequest.checkout:type_name -> aether.guest.v1.Checkout
-	51, // 15: aether.guest.v1.SwitchReply.steps:type_name -> aether.guest.v1.Step
-	30, // 16: aether.guest.v1.TreeReply.entries:type_name -> aether.guest.v1.TreeEntry
-	43, // 17: aether.guest.v1.SearchReply.matches:type_name -> aether.guest.v1.SearchMatch
-	49, // 18: aether.guest.v1.UncarriedReply.work:type_name -> aether.guest.v1.UncarriedWork
-	2,  // 19: aether.guest.v1.Git.Setup:input_type -> aether.guest.v1.SetupRequest
-	5,  // 20: aether.guest.v1.Git.Watch:input_type -> aether.guest.v1.WatchAck
-	12, // 21: aether.guest.v1.Git.Flush:input_type -> aether.guest.v1.FlushRequest
-	14, // 22: aether.guest.v1.Git.SnapshotNow:input_type -> aether.guest.v1.SnapshotNowRequest
-	16, // 23: aether.guest.v1.Git.Objects:input_type -> aether.guest.v1.ObjectsRequest
-	9,  // 24: aether.guest.v1.Git.Counted:input_type -> aether.guest.v1.CountedIn
-	46, // 25: aether.guest.v1.Git.Patch:input_type -> aether.guest.v1.PatchRequest
-	18, // 26: aether.guest.v1.Git.Head:input_type -> aether.guest.v1.HeadRequest
-	20, // 27: aether.guest.v1.Git.Observe:input_type -> aether.guest.v1.ObserveRequest
-	22, // 28: aether.guest.v1.Git.Stage:input_type -> aether.guest.v1.StageRequest
-	25, // 29: aether.guest.v1.Git.Install:input_type -> aether.guest.v1.InstallChunk
-	27, // 30: aether.guest.v1.Git.Switch:input_type -> aether.guest.v1.SwitchRequest
-	29, // 31: aether.guest.v1.Git.Tree:input_type -> aether.guest.v1.TreeRequest
-	32, // 32: aether.guest.v1.Git.ReadFile:input_type -> aether.guest.v1.ReadFileRequest
-	34, // 33: aether.guest.v1.Git.WriteFile:input_type -> aether.guest.v1.WriteFileChunk
-	36, // 34: aether.guest.v1.Git.RenamePath:input_type -> aether.guest.v1.RenamePathRequest
-	37, // 35: aether.guest.v1.Git.RemovePath:input_type -> aether.guest.v1.RemovePathRequest
-	39, // 36: aether.guest.v1.Git.FileDiff:input_type -> aether.guest.v1.FileDiffRequest
-	40, // 37: aether.guest.v1.Git.Find:input_type -> aether.guest.v1.FindRequest
-	42, // 38: aether.guest.v1.Git.Search:input_type -> aether.guest.v1.SearchRequest
-	45, // 39: aether.guest.v1.Git.Sync:input_type -> aether.guest.v1.SyncChunk
-	48, // 40: aether.guest.v1.Git.Uncarried:input_type -> aether.guest.v1.UncarriedRequest
-	4,  // 41: aether.guest.v1.Git.Setup:output_type -> aether.guest.v1.SetupReply
-	6,  // 42: aether.guest.v1.Git.Watch:output_type -> aether.guest.v1.WatchEvent
-	13, // 43: aether.guest.v1.Git.Flush:output_type -> aether.guest.v1.FlushReply
-	15, // 44: aether.guest.v1.Git.SnapshotNow:output_type -> aether.guest.v1.SnapshotNowReply
-	17, // 45: aether.guest.v1.Git.Objects:output_type -> aether.guest.v1.Chunk
-	11, // 46: aether.guest.v1.Git.Counted:output_type -> aether.guest.v1.CountedOut
-	47, // 47: aether.guest.v1.Git.Patch:output_type -> aether.guest.v1.PatchReply
-	19, // 48: aether.guest.v1.Git.Head:output_type -> aether.guest.v1.HeadReply
-	21, // 49: aether.guest.v1.Git.Observe:output_type -> aether.guest.v1.ObserveReply
-	23, // 50: aether.guest.v1.Git.Stage:output_type -> aether.guest.v1.StageReply
-	26, // 51: aether.guest.v1.Git.Install:output_type -> aether.guest.v1.InstallReply
-	28, // 52: aether.guest.v1.Git.Switch:output_type -> aether.guest.v1.SwitchReply
-	31, // 53: aether.guest.v1.Git.Tree:output_type -> aether.guest.v1.TreeReply
-	33, // 54: aether.guest.v1.Git.ReadFile:output_type -> aether.guest.v1.FileChunk
-	35, // 55: aether.guest.v1.Git.WriteFile:output_type -> aether.guest.v1.WriteFileReply
-	38, // 56: aether.guest.v1.Git.RenamePath:output_type -> aether.guest.v1.PathReply
-	38, // 57: aether.guest.v1.Git.RemovePath:output_type -> aether.guest.v1.PathReply
-	47, // 58: aether.guest.v1.Git.FileDiff:output_type -> aether.guest.v1.PatchReply
-	41, // 59: aether.guest.v1.Git.Find:output_type -> aether.guest.v1.FindReply
-	44, // 60: aether.guest.v1.Git.Search:output_type -> aether.guest.v1.SearchReply
-	45, // 61: aether.guest.v1.Git.Sync:output_type -> aether.guest.v1.SyncChunk
-	50, // 62: aether.guest.v1.Git.Uncarried:output_type -> aether.guest.v1.UncarriedReply
-	41, // [41:63] is the sub-list for method output_type
-	19, // [19:41] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	26, // 14: aether.guest.v1.InstallChunk.stashes:type_name -> aether.guest.v1.Stash
+	3,  // 15: aether.guest.v1.SwitchRequest.checkout:type_name -> aether.guest.v1.Checkout
+	55, // 16: aether.guest.v1.SwitchReply.steps:type_name -> aether.guest.v1.Step
+	31, // 17: aether.guest.v1.TreeReply.entries:type_name -> aether.guest.v1.TreeEntry
+	44, // 18: aether.guest.v1.SearchReply.matches:type_name -> aether.guest.v1.SearchMatch
+	50, // 19: aether.guest.v1.UncarriedReply.work:type_name -> aether.guest.v1.UncarriedWork
+	53, // 20: aether.guest.v1.CarryReply.refs:type_name -> aether.guest.v1.CarriedRef
+	53, // 21: aether.guest.v1.CarryReply.worktrees:type_name -> aether.guest.v1.CarriedRef
+	53, // 22: aether.guest.v1.CarryReply.operations:type_name -> aether.guest.v1.CarriedRef
+	2,  // 23: aether.guest.v1.Git.Setup:input_type -> aether.guest.v1.SetupRequest
+	5,  // 24: aether.guest.v1.Git.Watch:input_type -> aether.guest.v1.WatchAck
+	12, // 25: aether.guest.v1.Git.Flush:input_type -> aether.guest.v1.FlushRequest
+	14, // 26: aether.guest.v1.Git.SnapshotNow:input_type -> aether.guest.v1.SnapshotNowRequest
+	16, // 27: aether.guest.v1.Git.Objects:input_type -> aether.guest.v1.ObjectsRequest
+	9,  // 28: aether.guest.v1.Git.Counted:input_type -> aether.guest.v1.CountedIn
+	47, // 29: aether.guest.v1.Git.Patch:input_type -> aether.guest.v1.PatchRequest
+	18, // 30: aether.guest.v1.Git.Head:input_type -> aether.guest.v1.HeadRequest
+	20, // 31: aether.guest.v1.Git.Observe:input_type -> aether.guest.v1.ObserveRequest
+	22, // 32: aether.guest.v1.Git.Stage:input_type -> aether.guest.v1.StageRequest
+	25, // 33: aether.guest.v1.Git.Install:input_type -> aether.guest.v1.InstallChunk
+	28, // 34: aether.guest.v1.Git.Switch:input_type -> aether.guest.v1.SwitchRequest
+	30, // 35: aether.guest.v1.Git.Tree:input_type -> aether.guest.v1.TreeRequest
+	33, // 36: aether.guest.v1.Git.ReadFile:input_type -> aether.guest.v1.ReadFileRequest
+	35, // 37: aether.guest.v1.Git.WriteFile:input_type -> aether.guest.v1.WriteFileChunk
+	37, // 38: aether.guest.v1.Git.RenamePath:input_type -> aether.guest.v1.RenamePathRequest
+	38, // 39: aether.guest.v1.Git.RemovePath:input_type -> aether.guest.v1.RemovePathRequest
+	40, // 40: aether.guest.v1.Git.FileDiff:input_type -> aether.guest.v1.FileDiffRequest
+	41, // 41: aether.guest.v1.Git.Find:input_type -> aether.guest.v1.FindRequest
+	43, // 42: aether.guest.v1.Git.Search:input_type -> aether.guest.v1.SearchRequest
+	46, // 43: aether.guest.v1.Git.Sync:input_type -> aether.guest.v1.SyncChunk
+	49, // 44: aether.guest.v1.Git.Uncarried:input_type -> aether.guest.v1.UncarriedRequest
+	52, // 45: aether.guest.v1.Git.Carry:input_type -> aether.guest.v1.CarryRequest
+	4,  // 46: aether.guest.v1.Git.Setup:output_type -> aether.guest.v1.SetupReply
+	6,  // 47: aether.guest.v1.Git.Watch:output_type -> aether.guest.v1.WatchEvent
+	13, // 48: aether.guest.v1.Git.Flush:output_type -> aether.guest.v1.FlushReply
+	15, // 49: aether.guest.v1.Git.SnapshotNow:output_type -> aether.guest.v1.SnapshotNowReply
+	17, // 50: aether.guest.v1.Git.Objects:output_type -> aether.guest.v1.Chunk
+	11, // 51: aether.guest.v1.Git.Counted:output_type -> aether.guest.v1.CountedOut
+	48, // 52: aether.guest.v1.Git.Patch:output_type -> aether.guest.v1.PatchReply
+	19, // 53: aether.guest.v1.Git.Head:output_type -> aether.guest.v1.HeadReply
+	21, // 54: aether.guest.v1.Git.Observe:output_type -> aether.guest.v1.ObserveReply
+	23, // 55: aether.guest.v1.Git.Stage:output_type -> aether.guest.v1.StageReply
+	27, // 56: aether.guest.v1.Git.Install:output_type -> aether.guest.v1.InstallReply
+	29, // 57: aether.guest.v1.Git.Switch:output_type -> aether.guest.v1.SwitchReply
+	32, // 58: aether.guest.v1.Git.Tree:output_type -> aether.guest.v1.TreeReply
+	34, // 59: aether.guest.v1.Git.ReadFile:output_type -> aether.guest.v1.FileChunk
+	36, // 60: aether.guest.v1.Git.WriteFile:output_type -> aether.guest.v1.WriteFileReply
+	39, // 61: aether.guest.v1.Git.RenamePath:output_type -> aether.guest.v1.PathReply
+	39, // 62: aether.guest.v1.Git.RemovePath:output_type -> aether.guest.v1.PathReply
+	48, // 63: aether.guest.v1.Git.FileDiff:output_type -> aether.guest.v1.PatchReply
+	42, // 64: aether.guest.v1.Git.Find:output_type -> aether.guest.v1.FindReply
+	45, // 65: aether.guest.v1.Git.Search:output_type -> aether.guest.v1.SearchReply
+	46, // 66: aether.guest.v1.Git.Sync:output_type -> aether.guest.v1.SyncChunk
+	51, // 67: aether.guest.v1.Git.Uncarried:output_type -> aether.guest.v1.UncarriedReply
+	54, // 68: aether.guest.v1.Git.Carry:output_type -> aether.guest.v1.CarryReply
+	46, // [46:69] is the sub-list for method output_type
+	23, // [23:46] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_git_proto_init() }
@@ -3380,7 +3662,7 @@ func file_git_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_git_proto_rawDesc), len(file_git_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   50,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
