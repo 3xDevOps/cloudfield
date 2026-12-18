@@ -28,7 +28,9 @@ type entry struct {
 	Request    string `json:"request"`
 	Controller string `json:"controller"`
 	Image      string `json:"image"`
-	// EndsAt is when the VM ends. Nothing moves it.
+	// EndsAt is when the VM ends: the grant's end until the VM has booted,
+	// and from then what the engine made of its lifetime. Nothing moves it
+	// after that.
 	EndsAt time.Time `json:"ends_at"`
 	// GrantUntil is the last moment the entry's grant could still pass its
 	// time check: the entry is kept at least that long, so that neither it

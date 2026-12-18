@@ -18,8 +18,11 @@ type BareSpec struct {
 	Image       string
 	CPUMillis   int64
 	MemoryBytes int64
-	// EndsAt is when the VM ends, whatever else happens.
+	// EndsAt is the latest the VM ends, whatever else happens.
 	EndsAt time.Time
+	// Lifetime, when set, ends the VM that long after its first boot if
+	// that is before EndsAt.
+	Lifetime time.Duration
 }
 
 // bareMain keeps a bare VM up for the processes its caller starts: it has
@@ -39,7 +42,7 @@ func (h *Host) CreateBare(ctx context.Context, key string, s BareSpec) error {
 	if err := h.e.cfg.HostCheck(); err != nil {
 		return err
 	}
-	_, err := h.e.create(ctx, key, bareSpec(key, s), options{Kind: vmkind.Bare, Offline: true, EndsAt: s.EndsAt})
+	_, err := h.e.create(ctx, key, bareSpec(key, s), options{Kind: vmkind.Bare, Offline: true, EndsAt: s.EndsAt, Lifetime: s.Lifetime})
 	return err
 }
 
@@ -56,7 +59,7 @@ func checkBare(key string, spec runtime.Spec, opts options, now time.Time) error
 		return fmt.Errorf("a bare VM names its image by digest, and %q does not", spec.Image)
 	case spec.CPULimit <= 0:
 		return errors.New("a bare VM has a CPU limit")
-	case !reflect.DeepEqual(opts, options{Kind: vmkind.Bare, Offline: true, EndsAt: opts.EndsAt}):
+	case !reflect.DeepEqual(opts, options{Kind: vmkind.Bare, Offline: true, EndsAt: opts.EndsAt, Lifetime: opts.Lifetime}):
 		return errors.New("a bare VM has no network, browser, served socket or directory made for it")
 	case !opts.EndsAt.After(now):
 		return errors.New("a bare VM has an end, after now")
@@ -65,13 +68,13 @@ func checkBare(key string, spec runtime.Spec, opts options, now time.Time) error
 }
 
 // lifetimeLeft is how long systemd lets rec's VM run from now: its fixed
-// lifetime, or what is left until its end. A VM whose end has passed does
-// not start.
+// lifetime, or what is left until its end, in whole milliseconds. A VM
+// whose end has passed does not start.
 func lifetimeLeft(rec *record, now time.Time) (time.Duration, error) {
 	if rec.EndsAt.IsZero() {
 		return rec.Lifetime, nil
 	}
-	left := rec.EndsAt.Sub(now).Truncate(time.Second)
+	left := rec.EndsAt.Sub(now).Truncate(time.Millisecond)
 	if left <= 0 {
 		return 0, fmt.Errorf("vm runtime: VM %s ended at %s", rec.Key, rec.EndsAt.UTC().Format(time.RFC3339))
 	}

@@ -730,11 +730,26 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if rec.CPULimit > 0 {
 		properties = append(properties, fmt.Sprintf("CPUQuota=%d%%", int(math.Ceil(rec.CPULimit*100))))
 	}
-	lifetime, err := lifetimeLeft(rec, time.Now())
+	now := time.Now()
+	// A lifetime beside an end runs from the first boot. The end it gives
+	// is written down before the boot, so that no later start moves it.
+	if rec.Lifetime > 0 && !rec.EndsAt.IsZero() {
+		if end := now.Add(rec.Lifetime); end.Before(rec.EndsAt) {
+			rec.EndsAt = end
+		}
+		rec.Lifetime = 0
+		if err = e.store(rec); err != nil {
+			return err
+		}
+	}
+	lifetime, err := lifetimeLeft(rec, now)
 	if err != nil {
 		return err
 	}
-	if lifetime > 0 {
+	switch {
+	case !rec.EndsAt.IsZero():
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%dms", lifetime.Milliseconds()))
+	case lifetime > 0:
 		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(lifetime.Seconds())))
 	}
 	// A spare no member has claimed starts beside the launch it follows,

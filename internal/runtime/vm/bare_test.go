@@ -38,14 +38,64 @@ func TestCreateBareMakesAVMOfItsImageAlone(t *testing.T) {
 	if slices.Contains(last.launch.Args, "--net") || strings.Contains(strings.Join(last.launch.Args, " "), "aether.net=") {
 		t.Errorf("a bare VM has a network: %v", last.launch.Args)
 	}
-	if !slices.ContainsFunc(last.properties, func(p string) bool {
-		return p == "RuntimeMaxSec=599" || p == "RuntimeMaxSec=598"
-	}) {
-		t.Errorf("properties = %v, want the time left until the end", last.properties)
+	if left := runtimeMax(t, last.properties); left <= 598*time.Second || left > 10*time.Minute {
+		t.Errorf("the unit runs %s, want the time left until the end", left)
 	}
 	state, err := host.State(t.Context(), "bare-tlocal-a")
 	if err != nil || state.Kind != vmkind.Bare || !state.EndsAt.Equal(ends) {
 		t.Errorf("State = %+v, %v", state, err)
+	}
+}
+
+// runtimeMax is how long systemd lets a unit with these properties run.
+func runtimeMax(t *testing.T, properties []string) time.Duration {
+	t.Helper()
+	for _, p := range properties {
+		if value, ok := strings.CutPrefix(p, "RuntimeMaxSec="); ok {
+			d, err := time.ParseDuration(value)
+			if err != nil {
+				t.Fatalf("%s: %v", p, err)
+			}
+			return d
+		}
+	}
+	t.Fatalf("properties = %v, want a RuntimeMaxSec", properties)
+	return 0
+}
+
+// A lifetime runs from the first boot, not from the create: a VM of one
+// second that took longer than that to make still runs its second. The
+// boot turns the lifetime into an end no later start moves, and never
+// into one past the end the VM was made with.
+func TestABareVMsLifetimeRunsFromItsFirstBoot(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	spec := BareSpec{Image: bareImage, CPUMillis: 1000, MemoryBytes: 1 << 30, EndsAt: time.Now().Add(time.Hour), Lifetime: time.Second}
+	if err := host.CreateBare(t.Context(), "bare-tlocal-a", spec); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	before := time.Now()
+	if err := host.Start(t.Context(), "bare-tlocal-a"); err != nil {
+		t.Fatal(err)
+	}
+	if left := runtimeMax(t, h.units.last().properties); left <= 900*time.Millisecond || left > time.Second {
+		t.Errorf("the unit of a VM of one second runs %s from its boot", left)
+	}
+	rec := mustLoad(t, h.engine, "bare-tlocal-a")
+	if rec.Lifetime != 0 || rec.EndsAt.Before(before.Add(time.Second)) || rec.EndsAt.After(time.Now().Add(time.Second)) {
+		t.Errorf("after the boot at %s the record has lifetime %s and ends at %s", before, rec.Lifetime, rec.EndsAt)
+	}
+
+	spec.EndsAt, spec.Lifetime = time.Now().Add(time.Minute), time.Hour
+	if err := host.CreateBare(t.Context(), "bare-tlocal-b", spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Start(t.Context(), "bare-tlocal-b"); err != nil {
+		t.Fatal(err)
+	}
+	if rec = mustLoad(t, h.engine, "bare-tlocal-b"); rec.Lifetime != 0 || !rec.EndsAt.Equal(spec.EndsAt) {
+		t.Errorf("a lifetime past the end left lifetime %s and the end at %s, want %s", rec.Lifetime, rec.EndsAt, spec.EndsAt)
 	}
 }
 
@@ -74,7 +124,6 @@ func TestEngineRefusesABareVMWithMoreThanItsImage(t *testing.T) {
 		"a browser":          {opts: func(o *options) { o.Browser = true }, want: "no network"},
 		"a served socket":    {opts: func(o *options) { o.Serves = []guest.Socket{{Port: 9, Path: "/run/s"}} }, want: "no network"},
 		"a made directory":   {opts: func(o *options) { o.OwnedDirs = []string{"/run/d"} }, want: "no network"},
-		"a fixed lifetime":   {opts: func(o *options) { o.Lifetime = time.Hour }, want: "no network"},
 		"no end":             {opts: func(o *options) { o.EndsAt = time.Time{} }, want: "an end"},
 		"an end that passed": {opts: func(o *options) { o.EndsAt = time.Now().Add(-time.Second) }, want: "an end"},
 	} {
@@ -107,7 +156,10 @@ func TestABareVMDoesNotStartPastItsEnd(t *testing.T) {
 	if left, err := lifetimeLeft(rec, rec.EndsAt.Add(-90*time.Second)); err != nil || left != 90*time.Second {
 		t.Errorf("90 s before the end: %s, %v", left, err)
 	}
-	for _, at := range []time.Duration{-500 * time.Millisecond, 0, time.Hour} {
+	if left, err := lifetimeLeft(rec, rec.EndsAt.Add(-500*time.Millisecond)); err != nil || left != 500*time.Millisecond {
+		t.Errorf("500 ms before the end: %s, %v", left, err)
+	}
+	for _, at := range []time.Duration{-500 * time.Microsecond, 0, time.Hour} {
 		if left, err := lifetimeLeft(rec, rec.EndsAt.Add(at)); err == nil {
 			t.Errorf("%s from the end, the VM may run %s", at, left)
 		}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ type Primary struct {
 	// Key signs placement grants; every Hello shows its public half. Nil
 	// shows none.
 	Key ed25519.PrivateKey
-	// Epoch is what every Hello shows.
+	// Epoch is what every Hello shows, until Show.
 	Epoch int64
 
 	ln     net.Listener
@@ -50,7 +51,8 @@ type Primary struct {
 	conn    *grpc.ClientConn
 	changed chan struct{}
 	// open holds every connection a host has open.
-	open map[net.Conn]struct{}
+	open  map[net.Conn]struct{}
+	beats atomic.Int64
 }
 
 // Start listens on addr, such as 127.0.0.1:0, until the test ends.
@@ -241,10 +243,23 @@ func (p *Primary) Conn(t testing.TB, limit time.Duration) *grpc.ClientConn {
 	return p.wait(t, "up", limit, func(cc *grpc.ClientConn) bool { return cc != nil })
 }
 
+// Show makes every later Hello show epoch.
+func (p *Primary) Show(epoch int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.Epoch = epoch
+}
+
+// Beats is how many heartbeats hosts have sent.
+func (p *Primary) Beats() int64 { return p.beats.Load() }
+
 func (p *Primary) Hello(context.Context, *linkv1.HelloRequest) (*linkv1.HelloReply, error) {
+	p.mu.Lock()
+	epoch := p.Epoch
+	p.mu.Unlock()
 	reply := &linkv1.HelloReply{
 		HostId: HostID, ServerId: p.ServerID, Protocol: linkv1.Version, MinProtocol: linkv1.MinVersion, Release: "test primary",
-		Mode: linkv1.ModeOn, Epoch: p.Epoch,
+		Mode: linkv1.ModeOn, Epoch: epoch,
 	}
 	if p.Key != nil {
 		reply.Team, reply.PlacementKey = workerv1.TeamLocal, p.Key.Public().(ed25519.PublicKey)
@@ -253,6 +268,7 @@ func (p *Primary) Hello(context.Context, *linkv1.HelloRequest) (*linkv1.HelloRep
 }
 
 func (p *Primary) Heartbeat(_ context.Context, r *linkv1.HeartbeatRequest) (*linkv1.HeartbeatReply, error) {
+	p.beats.Add(1)
 	return &linkv1.HeartbeatReply{Seq: r.GetSeq(), Mode: linkv1.ModeOn}, nil
 }
 
