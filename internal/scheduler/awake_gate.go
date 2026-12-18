@@ -839,3 +839,19 @@ func (s *Scheduler) StartLeft(queue string, run domain.RunID) {
 		s.noteAwake("start left")
 	}
 }
+
+// scheduledInTime refuses ask, a schedule's start, once it was asked for
+// longer ago than starts wait, and drops its place: nothing else ends a
+// start no queue holds.
+func (s *Scheduler) scheduledInTime(ctx context.Context, ask domain.StartAsk) error {
+	settings, err := s.AwakeSettings(ctx)
+	if err != nil {
+		return err
+	}
+	wait := settings.Wait()
+	if ask.AskedAt.IsZero() || time.Since(ask.AskedAt) < wait {
+		return nil
+	}
+	s.StartLeft("", ask.Run)
+	return fmt.Errorf("%w: none in %s", domain.ErrStartWaitOver, domain.WaitText(wait))
+}

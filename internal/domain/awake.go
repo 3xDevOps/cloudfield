@@ -77,6 +77,10 @@ func (s AwakeSettings) Spares() int { return cmp.Or(s.MaxSpares, DefaultMaxSpare
 // session, for a package the scheduler's own error is out of reach of.
 var ErrNoAwakeSession = errors.New("scheduler: no awake session is free")
 
+// ErrStartWaitOver is the refusal of a start that waited for an awake
+// session longer than starts wait.
+var ErrStartWaitOver = errors.New("scheduler: no awake session came free while the start waited")
+
 // StartAsk is a start that needs an awake session: a launch, a helper's
 // start, or the wake or new sandbox of a session that has none awake.
 type StartAsk struct {

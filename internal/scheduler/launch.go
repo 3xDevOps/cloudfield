@@ -383,6 +383,11 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
+		if opts.Scheduled {
+			if err = s.scheduledInTime(ctx, ask); err != nil {
+				return nil, err
+			}
+		}
 		if awake, err = s.admitLaunch(ctx, ask); err != nil {
 			return nil, err
 		}

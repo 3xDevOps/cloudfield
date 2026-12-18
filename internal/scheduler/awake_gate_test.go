@@ -796,3 +796,50 @@ func TestAPlaceTakenDuringAPassOutlastsIt(t *testing.T) {
 	}
 	hold.release()
 }
+
+// A schedule's start that found no awake session free keeps its place, so
+// a person's later start does not take an unattended start's turn, and it
+// is not made once it was asked for longer ago than starts wait.
+func TestAScheduledStartKeepsItsPlaceUntilItsWaitIsOver(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1, StartWait: 5 * time.Second})
+	holder, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: "run-holder", Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fire := func(asked time.Time) error {
+		_, launchErr := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "sweep", "fake", domain.LaunchTUI,
+			domain.LaunchOptions{Scheduled: true, ReservedRunID: "run-scheduled", AskedAt: asked})
+		return launchErr
+	}
+	if err = fire(time.Now().Add(-time.Second)); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("a schedule's start at 1 of 1 awake = %v; want it to wait", err)
+	}
+	holder.release()
+	e.sched.awake.mu.Lock()
+	e.sched.awake.people = peopleBeforeUnattended
+	e.sched.awake.mu.Unlock()
+	person := domain.StartAsk{Run: "run-person", Member: e.member.ID}
+	if _, err = e.sched.admitLaunch(ctx, person); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("a person's start at the turn of the schedule's that waits = %v; want it behind", err)
+	}
+	if err = fire(time.Now().Add(-10 * time.Second)); !errors.Is(err, domain.ErrStartWaitOver) {
+		t.Fatalf("the schedule's start 10 seconds after it was asked for, where starts wait 5 = %v; want it not made", err)
+	}
+	if _, err = e.db.GetRun(ctx, "run-scheduled"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the session of the start that was not made = %v; want none", err)
+	}
+	hold, err := e.sched.admitLaunch(ctx, person)
+	if err != nil {
+		t.Fatalf("the person's start once the schedule's wait is over = %v; want it admitted", err)
+	}
+	hold.release()
+	if err = fire(time.Now()); err != nil {
+		t.Fatalf("the schedule's next start with an awake session free = %v; want it made", err)
+	}
+	if _, err = e.db.GetRun(ctx, "run-scheduled"); err != nil {
+		t.Fatalf("the session the schedule's start named: %v", err)
+	}
+}

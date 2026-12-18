@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -150,9 +151,14 @@ func TestScheduleMissedWhileDownIsSkippedNotCaughtUp(t *testing.T) {
 type waitingLauncher struct {
 	free            atomic.Bool
 	tries, launches atomic.Int32
+	mu              sync.Mutex
+	asks            []domain.LaunchOptions
 }
 
-func (l *waitingLauncher) LaunchWithOptions(_ context.Context, workspace domain.WorkspaceID, member, _ domain.MemberID, task, harness string, mode domain.LaunchMode, _ domain.LaunchOptions) (*domain.Run, error) {
+func (l *waitingLauncher) LaunchWithOptions(_ context.Context, workspace domain.WorkspaceID, member, _ domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
+	l.mu.Lock()
+	l.asks = append(l.asks, opts)
+	l.mu.Unlock()
 	l.tries.Add(1)
 	if !l.free.Load() {
 		return nil, fmt.Errorf("%w: 1 of 1 awake", domain.ErrNoAwakeSession)
@@ -163,6 +169,8 @@ func (l *waitingLauncher) LaunchWithOptions(_ context.Context, workspace domain.
 
 // A fire refused for want of an awake session is not lost until the next
 // slot: it is tried at each scan and starts once, when a session is free.
+// Every try names the same session and the time the fire was due, so the
+// fire keeps its place among the starts that wait and its wait can end.
 func TestAScheduledFireRefusedAnAwakeSessionStartsOnceWhenOneIsFree(t *testing.T) {
 	ctx := context.Background()
 	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
@@ -209,6 +217,14 @@ func TestAScheduledFireRefusedAnAwakeSessionStartsOnceWhenOneIsFree(t *testing.T
 	}
 	if tries, launches := runs.tries.Load(), runs.launches.Load(); tries < 3 || launches != 0 {
 		t.Fatalf("with no awake session free: %d tries, %d launches; want the fire tried again at each scan and nothing launched", tries, launches)
+	}
+	runs.mu.Lock()
+	asks := slices.Clone(runs.asks)
+	runs.mu.Unlock()
+	for _, ask := range asks {
+		if ask.ReservedRunID == "" || ask.ReservedRunID != asks[0].ReservedRunID || !ask.AskedAt.Equal(clock.now()) || !ask.Scheduled {
+			t.Fatalf("a try of the fire that waits asked as %+v; want each a schedule's, for session %q, asked for at %s", ask, asks[0].ReservedRunID, clock.now())
+		}
 	}
 	runs.free.Store(true)
 	for runs.launches.Load() == 0 && time.Now().Before(deadline) {
