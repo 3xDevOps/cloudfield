@@ -2098,9 +2098,14 @@ PID 1 runs for a quiesced helper, copies them into the VM's own directories:
   beneath the one before, and follows no link. A link, or anything else
   that is no regular file or directory, is refused and listed with its
   reason; a file the layer removed is passed over.
-- It makes a directory the VM lacks with the owner of the layered
-  directory, and gives each copied file that owner and the mode it had in
-  the layer.
+- It takes a file or a directory of the layer only when the owner of the
+  layered directory owns it, and refuses any other as not the helper's:
+  a link a helper made in its layer to a file of another owner is not
+  copied into the home.
+- It makes a directory the VM lacks, opens it without following a link
+  and gives it, through that descriptor, the owner of the layered
+  directory and the mode it had in the layer. Each copied file gets that
+  owner and the mode it had in the layer.
 - A file goes where the VM has none: PID 1 writes it beside its place
   under `.<name>.helper-<run>-<random>`, made with `O_EXCL`, and links it
   there, which fails if the VM got an entry there meanwhile: PID 1 then

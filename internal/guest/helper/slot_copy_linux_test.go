@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
@@ -337,6 +338,21 @@ func TestACopyThatStoppedIsEndedByTheNext(t *testing.T) {
 	}
 }
 
+func TestACopyGivesADirectoryItMakesTheLayersMode(t *testing.T) {
+	h := newCopyHost(t)
+	layer := filepath.Join(h.upper, ".agent/talks/deep")
+	h.write(t, filepath.Join(layer, "one.jsonl"), "one")
+	// A mode the process's file mode mask would take a part of.
+	if err := os.Chmod(layer, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	h.copy(t)
+	info, err := os.Stat(filepath.Join(h.home, ".agent/talks/deep"))
+	if err != nil || info.Mode().Perm() != 0o777 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		t.Fatalf("the directory the copy made: %v, %v", info, err)
+	}
+}
+
 func TestACopyWritesDownItsNextFileAfterALineItStoppedIn(t *testing.T) {
 	h := newCopyHost(t)
 	talks, layer := filepath.Join(h.home, ".agent/talks"), filepath.Join(h.upper, ".agent/talks")
@@ -458,6 +474,36 @@ func TestACopyThatStoppedTakesOnlyThePlacesItReached(t *testing.T) {
 	}
 	if names := h.names(t, talks); !slices.Equal(names, []string{"one.jsonl", "two.jsonl"}) {
 		t.Fatalf("the directory holds %v", names)
+	}
+}
+
+func TestACopyTakesOnlyFilesOfTheHomesOwner(t *testing.T) {
+	h := newCopyHost(t)
+	layer := filepath.Join(h.upper, ".agent/talks")
+	h.write(t, filepath.Join(layer, "one.jsonl"), "one")
+	h.write(t, filepath.Join(layer, "deep/two.jsonl"), "two")
+	from, err := os.Open(layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := unix.Open(h.home, unix.O_PATH|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(home) }()
+	// The home is another user's than the layer's files.
+	c := &homeCopy{ctx: t.Context(), rec: h.rec, mark: &h.mark, uid: os.Getuid() + 1, gid: os.Getgid()}
+	if err = c.walk(from, &homeDir{path: h.home, fd: home, opened: true}); err != nil {
+		t.Fatal(err)
+	}
+	var refused []string
+	for _, r := range c.out.Refused {
+		refused = append(refused, r.Path+": "+r.Reason)
+	}
+	slices.Sort(refused)
+	want := []string{filepath.Join(h.home, "deep") + ": not the helper's file", filepath.Join(h.home, "one.jsonl") + ": not the helper's file"}
+	if !slices.Equal(refused, want) || len(c.out.Copied)+len(c.out.Kept) != 0 || len(h.names(t, h.home)) != 0 {
+		t.Fatalf("the copy refused %q, took %+v and left %v in the home", refused, c.out, h.names(t, h.home))
 	}
 }
 

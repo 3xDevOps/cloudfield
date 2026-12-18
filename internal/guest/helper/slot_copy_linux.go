@@ -308,10 +308,16 @@ func (d *homeDir) open(c *homeCopy) (fd int, ok bool, err error) {
 	}
 	fd, err = openIn(parent, d.name, unix.O_PATH|unix.O_DIRECTORY)
 	if errors.Is(err, unix.ENOENT) {
-		if err = unix.Mkdirat(parent, d.name, d.mode); err == nil {
-			err = unix.Fchownat(parent, d.name, c.uid, c.gid, unix.AT_SYMLINK_NOFOLLOW)
-		}
-		if err == nil || errors.Is(err, unix.EEXIST) {
+		switch err = unix.Mkdirat(parent, d.name, d.mode); {
+		case err == nil:
+			// Owner and mode go to the directory that was opened, not to
+			// what its name leads to by then.
+			if fd, err = openIn(parent, d.name, unix.O_RDONLY|unix.O_DIRECTORY); err == nil {
+				if err = errors.Join(unix.Fchown(fd, c.uid, c.gid), unix.Fchmod(fd, d.mode)); err != nil {
+					_ = unix.Close(fd)
+				}
+			}
+		case errors.Is(err, unix.EEXIST):
 			fd, err = openIn(parent, d.name, unix.O_PATH|unix.O_DIRECTORY)
 		}
 	}
@@ -453,7 +459,14 @@ func (c *homeCopy) entry(src int, name string, to *homeDir) error {
 	if err := unix.Fstatat(src, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return fmt.Errorf("%s in the helper's layer: %w", at, err)
 	}
-	switch st.Mode & unix.S_IFMT {
+	kind := st.Mode & unix.S_IFMT
+	// A link in the layer to a file of another owner would give the home's
+	// owner that file's content.
+	if (kind == unix.S_IFDIR || kind == unix.S_IFREG) && int(st.Uid) != c.uid {
+		c.refuse(at, "not the helper's file")
+		return nil
+	}
+	switch kind {
 	case unix.S_IFDIR:
 		sub, err := openIn(src, name, unix.O_RDONLY|unix.O_DIRECTORY)
 		if err != nil {
