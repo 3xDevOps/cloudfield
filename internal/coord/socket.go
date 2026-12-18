@@ -642,6 +642,8 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			return resp
 		}
 		result, rpcErr = s.NameBranch(ctx, run, p)
+	case protocol.MethodRunSize:
+		result, rpcErr = s.Size(ctx, run)
 	default:
 		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)
