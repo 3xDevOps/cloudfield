@@ -101,9 +101,7 @@ func (s *Scheduler) runLimits(ctx context.Context, run *domain.Run) (domain.RunL
 	var boot operator.BootCeilings
 	if run != nil {
 		launch = run.Limits
-		if s.sessionVMs() {
-			boot = s.cfg.Operator.SessionBoot()
-		}
+		boot = s.cfg.Operator.SessionBoot(s.sessionVMs())
 	}
 	defaults := domain.RunLimits{CPUs: s.cfg.RunCPULimit, MemoryBytes: s.cfg.RunMemoryBytes, Pids: s.cfg.RunPidsLimit}
 	return boot.Resolve(defaults, saved, launch), nil
@@ -225,8 +223,8 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
-	if err := s.checkCompute(); err != nil {
-		return nil, err
+	if err = s.checkCompute(); err != nil {
+		return nil, fmt.Errorf("%w: %w", errBootHeld, err)
 	}
 	if s.startsClosed {
 		return nil, ErrServerUpdating
