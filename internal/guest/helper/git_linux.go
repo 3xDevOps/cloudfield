@@ -787,6 +787,59 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	return reply, nil
 }
 
+// carryPartBytes is about how many bytes of names and ids one part of a
+// Carry listing holds.
+const carryPartBytes = 1 << 20
+
+func (s *gitService) Carry(req *guestpb.CarryRequest, stream grpc.ServerStreamingServer[guestpb.CarryReply]) error {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return err
+	}
+	listing, err := s.engine.ListCarry(stream.Context(), domain.RunID(req.GetKey()))
+	if err != nil {
+		return gitStatus(err)
+	}
+	part, size := &guestpb.CarryReply{HeadRef: listing.HeadRef, Head: listing.Head}, 0
+	sent := func(added int) error {
+		if size += added; size < carryPartBytes {
+			return nil
+		}
+		full := part
+		part, size = &guestpb.CarryReply{}, 0
+		return stream.Send(full)
+	}
+	// part changes as parts are sent, so each entry finds its list anew.
+	refs := func(list func(*guestpb.CarryReply) *[]*guestpb.CarriedRef, in []guest.CarriedRef) error {
+		for _, r := range in {
+			to := list(part)
+			*to = append(*to, &guestpb.CarriedRef{Name: r.Name, Id: r.ID})
+			if sendErr := sent(len(r.Name) + len(r.ID)); sendErr != nil {
+				return sendErr
+			}
+		}
+		return nil
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Refs }, listing.Refs); err != nil {
+		return err
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Worktrees }, listing.Worktrees); err != nil {
+		return err
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Operations }, listing.Operations); err != nil {
+		return err
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Staged }, listing.Staged); err != nil {
+		return err
+	}
+	for _, id := range listing.Stashes {
+		part.Stashes = append(part.Stashes, id)
+		if err = sent(len(id)); err != nil {
+			return err
+		}
+	}
+	return stream.Send(part)
+}
+
 // gitStatus keeps the reason of an engine error the server has a name for,
 // and sends the error as a person reads it (gitengine.ReasonText).
 func gitStatus(err error) error {

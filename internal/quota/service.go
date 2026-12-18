@@ -73,8 +73,9 @@ type Window struct {
 // Service reads quota for member homes. Credential bytes are never retained in
 // this object; only a digest identifies the credential used for a cache entry.
 type Service struct {
-	homes  *memberhome.Manager
-	logins *memberhome.Logins
+	Disabled func() bool
+	homes    *memberhome.Manager
+	logins   *memberhome.Logins
 
 	mu     sync.Mutex
 	cache  map[cacheKey]cacheState
@@ -156,6 +157,9 @@ func (s *Service) ReadLogin(ctx context.Context, account domain.Account, refresh
 }
 
 func (s *Service) read(ctx context.Context, account domain.Account, refresh bool) ([]Provider, error) {
+	if s != nil && s.Disabled != nil && s.Disabled() {
+		return nil, errors.New("usage reads disabled by your operator")
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
