@@ -26,6 +26,8 @@ type trust struct {
 	// fleet.DenyList is the newest list the service sent of what this cell no
 	// longer trusts, kept once its signature was checked.
 	DenyList *fleet.DenyList `json:"deny_list,omitempty"`
+	// DenyListEnvelope is that list as the service signed it.
+	DenyListEnvelope string `json:"deny_list_envelope,omitempty"`
 }
 
 func checkWindow(what string, issued, notAfter, now time.Time) error {
@@ -271,21 +273,29 @@ func (t *trust) removeTeamOrder(payload []byte, workerID string) (orderID string
 }
 
 // addDenyList keeps token when it is a deny list for this cell newer than
-// the one held. An older or equal list is not an error: the service sends
-// the current one with every reply.
-func (t *trust) addDenyList(token string, now time.Time) error {
+// the one held, and says so. The list held, sent again, is not an error:
+// the service sends the current one with every reply. An older list, or
+// another signed list under the number of the one held, is.
+func (t *trust) addDenyList(token string, now time.Time) (fresh bool, err error) {
+	if token == t.DenyListEnvelope && t.DenyList != nil {
+		return false, nil
+	}
 	var d fleet.DenyList
-	if _, err := t.openSigned(fleet.PurposeIdentity, signed.DenyList, token, &d, now); err != nil {
-		return err
+	if _, err = t.openSigned(fleet.PurposeIdentity, signed.DenyList, token, &d, now); err != nil {
+		return false, err
 	}
 	if d.Version != documentVersion || d.Operator != t.Operator || d.CellID != t.CellID || d.Seq == 0 {
-		return fmt.Errorf("the deny list is for operator %q, cell %q, version %d, number %d: not one this machine reads", d.Operator, d.CellID, d.Version, d.Seq)
+		return false, fmt.Errorf("the deny list is for operator %q, cell %q, version %d, number %d: not one this machine reads", d.Operator, d.CellID, d.Version, d.Seq)
 	}
 	if d.IssuedAt.After(now.Add(signed.ClockTolerance)) {
-		return fmt.Errorf("the deny list is dated %s, after this machine's clock", d.IssuedAt.UTC().Format(time.RFC3339))
+		return false, fmt.Errorf("the deny list is dated %s, after this machine's clock", d.IssuedAt.UTC().Format(time.RFC3339))
 	}
-	if t.DenyList == nil || d.Seq > t.DenyList.Seq {
-		t.DenyList = &d
+	switch {
+	case t.DenyList == nil || d.Seq > t.DenyList.Seq:
+		t.DenyList, t.DenyListEnvelope = &d, token
+		return true, nil
+	case d.Seq < t.DenyList.Seq:
+		return false, fmt.Errorf("the deny list is number %d, older than number %d, which this machine holds", d.Seq, t.DenyList.Seq)
 	}
-	return nil
+	return false, fmt.Errorf("the deny list is number %d, as the one this machine holds, and is not the same signed list", d.Seq)
 }

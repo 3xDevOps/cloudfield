@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -52,6 +53,15 @@ type Options struct {
 	ApplyPolicy     Check
 	ApplyAssignment Check
 	RemoveTeam      Check
+	// ApplyDenyList, when set, takes each deny list newer than the one
+	// this worker holds, once the worker checked it and wrote it to disk,
+	// with the identity keys. It takes the list held again at each start.
+	// No reply is acknowledged until it returned nil for the list held.
+	ApplyDenyList Check
+	// StaleLimits, when set, names the teams this worker serves under
+	// limits that are out of date. They go into each report and change
+	// nothing else.
+	StaleLimits func(now time.Time) []string
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
 }
@@ -66,6 +76,9 @@ type worker struct {
 	rtt       time.Duration
 	rttPassed time.Time
 	denied    bool
+	// denyListOwed is true while Options.ApplyDenyList has not taken the
+	// deny list this worker holds.
+	denyListOwed bool
 }
 
 // Serve tests this machine, reports it to the fleet service it joined and
@@ -97,6 +110,10 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		return err
 	}
 	w := &worker{dataDir: dataDir, joined: joined, key: key, client: client, opts: opts}
+	w.denyListOwed = opts.ApplyDenyList != nil && joined.DenyListEnvelope != ""
+	if err = w.applyDenyList(ctx, time.Now()); err != nil {
+		slog.Warn("fleet deny list: not applied at start", "error", err)
+	}
 	state := Status{State: fleet.StateTesting}
 	for {
 		drainStarted, err := w.report(ctx, &state)
@@ -181,11 +198,23 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	build, _ := w.opts.Machine.Build()
 	cores, memory, disk := w.opts.Capacity()
-	token, err := seal(w.key, signed.WorkerReport, fleet.Report{
+	r := fleet.Report{
 		Version: fleet.Version, WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate, Seq: j.Seq, IssuedAt: signed.At(time.Now()),
 		State: s.State, Reason: s.Reason, Cores: cores, MemoryBytes: memory, DiskBytes: disk,
 		MaxRTTMicros: s.MaxRTTMicros, BuildSHA256: build, VMs: s.VMs, OrderID: s.OrderID, AckSeq: j.AckSeq,
-	})
+	}
+	if w.opts.StaleLimits != nil {
+		r.StaleLimits = slices.Compact(slices.Sorted(slices.Values(w.opts.StaleLimits(time.Now()))))
+	}
+	token, err := seal(w.key, signed.WorkerReport, r)
+	// A report has a longest size. The teams that do not fit are left
+	// out: the service still learns that this worker has some.
+	for named := len(r.StaleLimits); err != nil && len(r.StaleLimits) > 0; {
+		r.StaleLimits = r.StaleLimits[:len(r.StaleLimits)/2]
+		if token, err = seal(w.key, signed.WorkerReport, r); err == nil {
+			slog.Warn("fleet report: not every team with stale limits fits a report", "teams", named, "reported", len(r.StaleLimits))
+		}
+	}
 	if err != nil {
 		return false, err
 	}
@@ -238,12 +267,27 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			keep(fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", d.Kind))
 		}
 	}
-	for _, kind := range []signed.Kind{signed.DenyList, signed.Settings, signed.ServeOrder, signed.Limits} {
+	for _, d := range reply.Documents {
+		if d.Kind != signed.DenyList {
+			continue
+		}
+		fresh, err := j.addDenyList(d.Envelope, now)
+		if err != nil {
+			keep(err)
+			continue
+		}
+		if fresh && w.opts.ApplyDenyList != nil {
+			// On disk before it is handed on, so a restart hands on this
+			// list and not the one before it.
+			w.denyListOwed = true
+			keep(j.save(w.dataDir))
+		}
+	}
+	keep(w.applyDenyList(ctx, now))
+	for _, kind := range []signed.Kind{signed.Settings, signed.ServeOrder, signed.Limits} {
 		for _, d := range reply.Documents {
 			switch {
 			case d.Kind != kind:
-			case kind == signed.DenyList:
-				keep(j.addDenyList(d.Envelope, now))
 			case kind == signed.ServeOrder:
 				keep(w.hand(ctx, w.opts.ApplyAssignment, fleet.PurposeIdentity, kind, d.Envelope, now))
 			default:
@@ -317,6 +361,20 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		drainStarted = drainStarted || started
 	}
 	return drainStarted, first
+}
+
+// applyDenyList hands the deny list this worker holds to
+// Options.ApplyDenyList until that takes it: once after a start, and once
+// for each newer list. No reply is acknowledged while it is owed.
+func (w *worker) applyDenyList(ctx context.Context, now time.Time) error {
+	if !w.denyListOwed {
+		return nil
+	}
+	if err := w.hand(ctx, w.opts.ApplyDenyList, fleet.PurposeIdentity, signed.DenyList, w.joined.DenyListEnvelope, now); err != nil {
+		return err
+	}
+	w.denyListOwed = false
+	return nil
 }
 
 // bind ties orderID to the signed order that carries it, on disk, before

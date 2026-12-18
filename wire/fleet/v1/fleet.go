@@ -144,6 +144,10 @@ type Report struct {
 	// AckSeq is the sequence of the last report whose whole reply the
 	// worker checked, applied and wrote down, and 0 before the first.
 	AckSeq uint64 `json:"ack_seq"`
+	// StaleLimits are the ids, sorted and each once, of the teams this
+	// worker serves under limits that are out of date. It is left out
+	// when there are none, and changes nothing about the worker's state.
+	StaleLimits []string `json:"stale_limits,omitempty"`
 }
 
 // ReportReply answers a report with what the service holds for the worker.

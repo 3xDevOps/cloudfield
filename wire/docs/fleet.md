@@ -53,7 +53,8 @@ key of that purpose below `min_seq`, and never goes down. A `limits` key
 serves every cell of its operator: its certificate and its floor have an
 empty `cell_id`, and those of every other purpose name a cell. A deny list is the
 whole of what the cell no longer trusts, and a higher `seq` replaces a
-lower one.
+lower one. A worker refuses a list with a lower `seq` than the one it
+holds, and one with the same `seq` that is not the same signed list.
 
 A worker takes a document signed by a certified key only when the key's
 certificate is signed by the root it holds, is inside its dates, is at or
@@ -139,6 +140,7 @@ report with before it reads it. The payload, in order:
 | `vms` | How many VMs the machine holds |
 | `order_id` | The drain order being served, or empty |
 | `ack_seq` | The `seq` of the last report whose whole reply the worker checked, applied and wrote to disk. 0 before the first |
+| `stale_limits` | The ids, sorted and each once, of the teams the worker serves under limits that are out of date. Left out when there are none; a report without it clears the one before. It changes nothing about the worker's state |
 
 A worker reports when it starts, when its state or reason changes, and
 every 15 seconds.

@@ -109,6 +109,8 @@ func buildVectors(t *testing.T) vectors {
 			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 11000, BuildSHA256: testBuild, AckSeq: 1},
 		"worker_report_draining": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 3, IssuedAt: signed.At(at), State: StateDraining, Reason: ReasonSessionsActive, Cores: 96,
 			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 2900, BuildSHA256: testBuild, VMs: 2, OrderID: "order-test-1", AckSeq: 2},
+		"worker_report_stale_limits": {Version: Version, WorkerID: testWorker, MachineCertificate: certificate, Seq: 4, IssuedAt: signed.At(at), State: StateReady, Cores: 96,
+			MemoryBytes: 768 << 30, DiskBytes: 2 << 40, MaxRTTMicros: 2900, BuildSHA256: testBuild, AckSeq: 3, StaleLimits: []string{"tabcdefghijkl", "tzyxwvutsrqpo"}},
 	} {
 		doc(name, keys["worker"], signed.WorkerReport, report)
 	}
@@ -151,19 +153,20 @@ func TestCommittedVectorsVerify(t *testing.T) {
 		kind signed.Kind
 		into any
 	}{
-		"key_certificate_identity":  {"root", signed.KeyCertificate, &KeyCertificate{}},
-		"key_certificate_placement": {"root", signed.KeyCertificate, &KeyCertificate{}},
-		"floor_placement":           {"root", signed.Floor, &Floor{}},
-		"machine_certificate":       {"identity", signed.MachineCertificate, &MachineCertificate{}},
-		"deny_list":                 {"identity", signed.DenyList, &DenyList{}},
-		"machine_order_drain":       {"placement", signed.MachineOrder, &MachineOrder{}},
-		"machine_order_remove_team": {"placement", signed.MachineOrder, &RemoveTeamOrder{}},
-		"worker_join_token":         {"worker", signed.WorkerJoin, &WorkerJoin{}},
-		"worker_join_identity":      {"worker", signed.WorkerJoin, &WorkerJoin{}},
-		"worker_report_testing":     {"worker", signed.WorkerReport, &Report{}},
-		"worker_report_ready":       {"worker", signed.WorkerReport, &Report{}},
-		"worker_report_refused":     {"worker", signed.WorkerReport, &Report{}},
-		"worker_report_draining":    {"worker", signed.WorkerReport, &Report{}},
+		"key_certificate_identity":   {"root", signed.KeyCertificate, &KeyCertificate{}},
+		"key_certificate_placement":  {"root", signed.KeyCertificate, &KeyCertificate{}},
+		"floor_placement":            {"root", signed.Floor, &Floor{}},
+		"machine_certificate":        {"identity", signed.MachineCertificate, &MachineCertificate{}},
+		"deny_list":                  {"identity", signed.DenyList, &DenyList{}},
+		"machine_order_drain":        {"placement", signed.MachineOrder, &MachineOrder{}},
+		"machine_order_remove_team":  {"placement", signed.MachineOrder, &RemoveTeamOrder{}},
+		"worker_join_token":          {"worker", signed.WorkerJoin, &WorkerJoin{}},
+		"worker_join_identity":       {"worker", signed.WorkerJoin, &WorkerJoin{}},
+		"worker_report_testing":      {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_ready":        {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_refused":      {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_draining":     {"worker", signed.WorkerReport, &Report{}},
+		"worker_report_stale_limits": {"worker", signed.WorkerReport, &Report{}},
 	} {
 		key, err := base64.RawURLEncoding.DecodeString(v.PublicKeys[c.key])
 		if err != nil {

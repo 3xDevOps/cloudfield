@@ -64,7 +64,7 @@ func TestTheProtocolVectors(t *testing.T) {
 	if err := drainAt(&tr, v.Documents["machine_order_drain"], v.Time.Add(-31*time.Second)); err == nil {
 		t.Error("the order was accepted 31 s before it was issued")
 	}
-	if err := tr.addDenyList(v.Documents["deny_list"], now); err != nil || tr.DenyList == nil || len(tr.DenyList.Workers) != 1 {
+	if fresh, err := tr.addDenyList(v.Documents["deny_list"], now); err != nil || !fresh || tr.DenyList == nil || len(tr.DenyList.Workers) != 1 {
 		t.Errorf("deny list = %+v, %v", tr.DenyList, err)
 	}
 	if err := tr.addFloor(v.Documents["floor_placement"]); err != nil {
