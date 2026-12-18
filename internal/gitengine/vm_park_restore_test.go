@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -90,5 +91,62 @@ func TestAFailedStartKeepsARestoredCheckoutDisk(t *testing.T) {
 	}
 	if _, err := os.Stat(disk); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("new disk after a failed start: %v", err)
+	}
+}
+
+// writingDisks is a disk store whose restore leaves a disk at the path.
+type writingDisks struct{ flatDisks }
+
+func (d *writingDisks) RestoreCheckoutDisk(ctx context.Context, raw, digest, path string) (string, error) {
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return "", err
+	}
+	return d.flatDisks.RestoreCheckoutDisk(ctx, raw, digest, path)
+}
+
+// A start that failed after it made a deleted branch again and restored
+// the checkout's disk leaves the branch with the disk: the next start
+// reuses the disk and makes no branch.
+func TestAFailedStartKeepsTheBranchOfARestoredCheckout(t *testing.T) {
+	s := newEndedSession(t, "run-vm")
+	ctx := t.Context()
+	disks := &writingDisks{}
+	s.e.cfg.VM = &VM{Disks: disks, Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
+		return nil, guest.ErrVMNotRunning
+	}}
+	runCheckoutGit(t, s.repo, "update-ref", "-d", "refs/heads/"+s.run.Branch)
+
+	first := s.reopen(t)
+	if first.How != ReopenRecreated || first.At != s.commit {
+		t.Fatalf("reopened %+v, want the branch made again at %s", first, s.commit)
+	}
+	if err := s.e.RestoreVMCheckoutDisk(ctx, s.run.ID, "/raw", "abc", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	first.Restored = true
+	if err := s.e.DropReopenedCheckout(ctx, Reopened{first}); err != nil {
+		t.Fatal(err)
+	}
+	if tip := s.branch(t); tip != s.commit {
+		t.Fatalf("after the failed start the workspace's branch is at %q, want %s", tip, s.commit)
+	}
+
+	if again := s.reopen(t); again.How != ReopenReused {
+		t.Fatalf("the next start reopened %+v, want the restored disk reused", again)
+	}
+	if tip := s.branch(t); tip != s.commit {
+		t.Errorf("after the next start the workspace's branch is at %q, want %s", tip, s.commit)
+	}
+	if len(disks.restored) != 1 {
+		t.Errorf("disk restored %d times, want once: %v", len(disks.restored), disks.restored)
+	}
+
+	// A push that moved the branch before the failed start's cleanup stays.
+	moved := commitOn(t, s.repo, s.commit, s.run.Branch, "moved.txt")
+	if err := s.e.DropReopenedCheckout(ctx, Reopened{first}); err != nil {
+		t.Fatal(err)
+	}
+	if tip := s.branch(t); tip != moved {
+		t.Errorf("after cleanup the moved branch is at %q, want %s", tip, moved)
 	}
 }
