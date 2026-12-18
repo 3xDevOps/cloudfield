@@ -69,7 +69,7 @@ func (e *engine) lowerCPUWeight(key string) {
 	e.mu.Lock()
 	delete(e.startPriority, key)
 	e.mu.Unlock()
-	data, err := os.ReadFile(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key), "cpu.weight"))
+	data, err := os.ReadFile(filepath.Join(e.cgroup(key), "cpu.weight"))
 	if err == nil && strings.TrimSpace(string(data)) == strconv.Itoa(startCPUWeight) {
 		ctx, cancel := context.WithTimeout(context.Background(), setPropertyTimeout)
 		defer cancel()
