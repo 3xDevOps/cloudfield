@@ -1014,6 +1014,7 @@ after the key and value of `config set`.
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes, and `run-disk` any sandbox. |
+| `usage-metrics` | off | Record awake sessions and disk use and serve [team usage totals](#read-team-usage) on a local socket. |
 | `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
@@ -1028,6 +1029,42 @@ live under `logins/` in the [data directory](#what-lives-in-the-data-directory).
 The unit runs the server as root, since Docker access is root-equivalent
 anyway. Its header comment explains how to run
 unprivileged; then every image needs a root user and self-update is off.
+
+### Read team usage
+
+Enable recording only after the team’s admin has agreed to collect these
+totals. On the server, with the default data directory, run
+
+```sh
+sudo cloudfield-server config set usage-metrics true
+sudo systemctl restart cloudfield-server
+sudo curl --unix-socket /var/lib/aether/usage.sock http://localhost/v1/usage
+```
+
+The server opens `usage.sock` for its own user after session recovery.
+The response has `version` 1 and `rows` in date order. Each row covers one
+UTC `day` or `week` from `start` (YYYY-MM-DD). Today’s totals can change.
+
+- `builders` counts approved members who can launch in at least one
+  workspace, at the lowest count recorded in the period. If fewer than
+  three can launch now, only completed weeks appear, starting Monday.
+  A week that recorded fewer than three stays weekly even after more join.
+  Until the week ends, `rows` can be empty.
+- `peak_awake` is the most sessions awake together. `awake_session_hours`
+  adds up the time each held a place, including subsessions. Two sessions
+  awake for half an hour each contribute one hour.
+- Add `controller_gb_days` and `session_gb_days` for total disk use.
+  Each daily reading contributes one GB-day per billion bytes. The server
+  measures files under `data-dir` once, assigning session disks, checkouts
+  and scratch files to sessions. It includes their Docker writable layers.
+  Shared bases count once on the server. Sparse VM disks count written blocks.
+  Check `disk_readings` before summing. A failed reading retries every
+  minute. A day the server missed has no reading.
+
+Only the local database holds the session and member IDs, time, cause
+and states of each awake change. The socket returns team totals only.
+To stop recording, set `usage-metrics` to `false` and restart the service.
+Existing records remain in the database.
 
 ### Keep the server reachable under load
 

@@ -234,6 +234,7 @@ type Config struct {
 	// RunDiskBytes bounds what one session's sandbox takes of the disk;
 	// zero selects 32 GiB and negative sets no bound.
 	RunDiskBytes int64
+	UsageMetrics bool
 
 	// ContainerRuntime is the OCI runtime of run and member environment
 	// containers: DefaultContainerRuntime picks sysbox-runc when Docker has
@@ -281,6 +282,7 @@ type Server struct {
 	carry     *carry.Service
 	carryGit  *endpoint.Handler
 	disk      *storageGauge
+	usage     *usageMeter
 	signing   *signing.Service
 	assistant *assistant.Service
 	// wake starts the turns the Assistant takes on its own; nil with
@@ -592,7 +594,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	var changed func(scheduler.AwakeChange)
+	if cfg.UsageMetrics {
+		s.usage = &usageMeter{dir: cfg.DataDir, db: s.db}
+		changed = s.usage.changed
+	} else if err = reconcileUsage(ctx, s.db, nil); err != nil {
+		return nil, fmt.Errorf("server: stop recording usage: %w", err)
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		AwakeChanged:   changed,
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,
@@ -1180,8 +1190,16 @@ func (s *Server) Run(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	var wg sync.WaitGroup
+	if s.usage != nil {
+		wg.Go(func() {
+			if err := s.usage.serve(runCtx, s.sched, s.rt); err != nil && runCtx.Err() == nil {
+				errc <- fmt.Errorf("server: usage metrics: %w", err)
+				cancel()
+			}
+		})
+	}
 	wg.Add(2)
 	if s.edge != nil {
 		// The agent never ends the server: it retries an unreachable
