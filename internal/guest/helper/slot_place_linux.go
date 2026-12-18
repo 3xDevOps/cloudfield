@@ -98,7 +98,13 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 	view := t.viewOf(s, s.holder.pid, func(path string) bool {
 		_, statErr := os.Lstat(path)
 		return statErr == nil
-	}, mounts)
+	}, mounts, func(path string) bool {
+		info, statErr := os.Lstat(path)
+		return statErr == nil && info.Mode().IsRegular()
+	})
+	if err = s.placeFiles(view.Binds); err != nil {
+		return err
+	}
 	data, err := json.Marshal(view)
 	if err == nil {
 		err = replaceAtomically(s.view(), data)
@@ -281,7 +287,7 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 			return err
 		}
 	}
-	remove := []string{s.dir(), s.tmp(), filepath.Dir(s.private(0)), filepath.Join(dataRoot, filepath.Dir(s.layers(0)))}
+	remove := []string{s.dir(), s.tmp(), filepath.Dir(s.private(0)), filepath.Join(dataRoot, filepath.Dir(s.layers(0))), filepath.Dir(s.file(""))}
 	for _, tree := range s.rec.Trees {
 		remove = append(remove, tree.disk(disksDir))
 	}

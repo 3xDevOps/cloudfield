@@ -50,13 +50,14 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	// inside, the checkout with one, and the guest's own.
 	mounts := map[string]bool{}
 	for _, point := range []string{
-		"/", "/home/dev", "/home/dev/.agent/login.json", "/home/dev/.local/bin",
+		"/", "/home/dev", "/home/dev/.agent/login.json", "/home/dev/.agent/account.json", "/home/dev/.local/bin",
 		"/home/dev/.agent/state", "/home/dev/.agent/state/inner",
 		"/home/dev/project", "/home/dev/project/vendor", privateDir + "/data", "/tmp",
 	} {
 		mounts[point] = true
 	}
-	view := table.viewOf(s, 7, func(string) bool { return true }, mounts)
+	isFile := func(point string) bool { return strings.HasSuffix(point, ".json") }
+	view := table.viewOf(s, 7, func(string) bool { return true }, mounts, isFile)
 	at := map[string]viewBind{}
 	for i, b := range view.Binds {
 		if _, twice := at[b.Target]; twice {
@@ -78,6 +79,11 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 		if b := at[through]; b.Source != s.through(i) || b.ReadOnly {
 			t.Errorf("%s is bound as %+v, want %s, writable", through, b, s.through(i))
 		}
+	}
+	// A file the VM has mounted in place that the helper does not write
+	// through is the helper's own copy, to write.
+	if b := at["/home/dev/.agent/account.json"]; b.Source != s.file("/home/dev/.agent/account.json") || b.ReadOnly || b.Source == s.file("/home/dev/.agent/login.json") {
+		t.Errorf("the VM's file /home/dev/.agent/account.json is bound as %+v, want the helper's own %s, writable", b, s.file("/home/dev/.agent/account.json"))
 	}
 	if b := at["/home/dev/.local/bin"]; b.Source != "/home/dev/.local/bin" || !b.ReadOnly {
 		t.Errorf("the VM's mount /home/dev/.local/bin is bound as %+v, want itself, read-only", b)
@@ -101,7 +107,7 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	}
 	b := table.byRun["b"]
 	b.cgroup = filepath.Join(slotCgroups, "b")
-	for _, bind := range table.viewOf(b, 7, func(string) bool { return true }, mounts).Binds {
+	for _, bind := range table.viewOf(b, 7, func(string) bool { return true }, mounts, isFile).Binds {
 		if bind.Target == "/home/dev" || strings.HasPrefix(bind.Target, "/home/dev/.") {
 			t.Errorf("a helper without a layer binds %+v", bind)
 		}
@@ -183,6 +189,11 @@ func TestSeedsFillAHelpersPrivateDirectoryOnce(t *testing.T) {
 	}
 	write(filepath.Join(state, "config.json"), "login")
 	write(filepath.Join(state, "cache", "onboarding.json"), "done")
+	if err := os.Chmod(filepath.Join(state, "config.json"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier start stopped while it wrote a seed.
+	write(own+".seed", "log")
 	write(filepath.Join(outside, "secret"), "not the session's")
 	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(state, "link")); err != nil {
 		t.Fatal(err)
@@ -210,6 +221,12 @@ func TestSeedsFillAHelpersPrivateDirectoryOnce(t *testing.T) {
 			t.Errorf("%s was seeded", absent)
 		}
 	}
+	if info, err := os.Stat(filepath.Join(own, "config.json")); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("the seeded file has mode %v, %v, want the VM's file's", info.Mode(), err)
+	}
+	if _, err := os.Lstat(own + ".seed"); err == nil {
+		t.Error("a seed left the file it wrote first")
+	}
 	// The helper changed its copy and the VM its file: a repeat, as after a
 	// guest restart, keeps the helper's.
 	write(filepath.Join(own, "config.json"), "the helper's")
@@ -233,6 +250,42 @@ func TestSeedsFillAHelpersPrivateDirectoryOnce(t *testing.T) {
 	}
 }
 
+func TestAHelpersOwnFileIsCopiedOnce(t *testing.T) {
+	root := t.TempDir()
+	from, to := filepath.Join(root, "account.json"), filepath.Join(root, "own")
+	if err := os.WriteFile(from, []byte("the session's"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier start stopped while it wrote the copy.
+	if err := os.WriteFile(to+".new", []byte("the ses"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownFile(from, to); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(to)
+	if data, readErr := os.ReadFile(to); err != nil || readErr != nil || string(data) != "the session's" || info.Mode().Perm() != 0o640 {
+		t.Fatalf("the helper's copy reads %q with mode %v: %v, %v", data, info, err, readErr)
+	}
+	if _, err = os.Lstat(to + ".new"); err == nil {
+		t.Fatal("the copy left the file it wrote first")
+	}
+	// The helper and the session each rewrite theirs: a later start keeps
+	// both.
+	if err = errors.Join(os.WriteFile(to, []byte("the helper's"), 0o640), os.WriteFile(from, []byte("the session's later one"), 0o640)); err != nil {
+		t.Fatal(err)
+	}
+	if err = ownFile(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(to); string(data) != "the helper's" {
+		t.Fatalf("a later start left %q in the helper's copy", data)
+	}
+	if err = ownFile(filepath.Join(root, "absent.json"), filepath.Join(root, "other")); err == nil {
+		t.Fatal("a copy of a file the VM lacks")
+	}
+}
+
 func TestAPathThroughIsARegularFileNoLinkLeadsTo(t *testing.T) {
 	root := t.TempDir()
 	home, outside := filepath.Join(root, "home"), filepath.Join(root, "outside")
@@ -251,6 +304,7 @@ func TestAPathThroughIsARegularFileNoLinkLeadsTo(t *testing.T) {
 		filepath.Join(home, ".agent", "out.json"):  filepath.Join(outside, "login.json"),
 		filepath.Join(home, "elsewhere"):           outside,
 		filepath.Join(home, "same"):                filepath.Join(home, ".agent"),
+		filepath.Join(home, "near"):                ".agent",
 	} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
@@ -272,6 +326,7 @@ func TestAPathThroughIsARegularFileNoLinkLeadsTo(t *testing.T) {
 		"a link out of the directory":   ".agent/out.json",
 		"a file behind a link out":      "elsewhere/login.json",
 		"a file behind a link inside":   "same/login.json",
+		"a file behind a relative link": "near/login.json",
 		"a file the directory lacks":    ".agent/absent.json",
 		"a file in a missing directory": ".other/login.json",
 		"a file beneath a regular file": ".agent/login.json/x",

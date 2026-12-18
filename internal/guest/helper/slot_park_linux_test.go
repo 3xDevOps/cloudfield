@@ -322,13 +322,14 @@ func TestAStartKeepsNothingAnEarlierLifeLeftOfItsTrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, note := range treeNotes(records, "a", "a-tree") {
+	left := append(treeNotes(records, "a", "a-tree"), copiedPath(records, "a"), copyingPath(records, "a"))
+	for _, note := range left {
 		mark(t, note)
 	}
 	if err = table.start(t.Context(), helperStart("a", "two")); err != nil {
 		t.Fatal(err)
 	}
-	for _, note := range treeNotes(records, "a", "a-tree") {
+	for _, note := range left {
 		if _, err = os.Stat(note); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("%s outlived the life that left it: %v", filepath.Base(note), err)
 		}

@@ -70,6 +70,16 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 			}
 		}
 	}
+	// A made-up agent keeps some conversations in a directory a helper gets
+	// its own of: the guest copies none from there, so the list leaves them
+	// out.
+	madeUp := harness.Profile{
+		Name: "made-up", VMState: []harness.VMState{{Dir: ".agent/state"}},
+		Conversations: []string{".agent/state/talks", ".agent/talks", ".agent/state"},
+	}
+	if got, err := helperStateOf(madeUp, home); err != nil || !slices.Equal(got.Conversations, at(".agent/talks")) {
+		t.Errorf("made-up: conversations %v, %v, want only %s", got.Conversations, err, at(".agent/talks"))
+	}
 	for name := range want {
 		t.Errorf("no profile %s", name)
 	}

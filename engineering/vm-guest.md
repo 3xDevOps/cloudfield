@@ -1878,8 +1878,8 @@ read, then makes:
 | Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, masquerades what leaves and drops what one helper sends another. |
 | `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
 | Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM, an empty one on the data disk, the helper's user's. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
-| Seeds | Per file `StartHelper` lists in `seed`, which must lie in a private directory, a copy of the VM's file at that path in the helper's own directory, with the file's owner. PID 1 copies a file the helper's directory lacks and never replaces one, so a repeat and a boot keep the helper's. A source that is missing or no regular file is passed over. |
-| Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory or the guest's own, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>`. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
+| Seeds | Per file `StartHelper` lists in `seed`, which must lie in a private directory, a copy of the VM's file at that path in the helper's own directory, with the file's owner and mode. PID 1 copies a file the helper's directory lacks and never replaces one, so a repeat and a boot keep the helper's. It writes the whole file beside the helper's directory first, syncs it and links it to its name, so a guest that stops leaves no part of a file under the name. A source that is missing or no regular file is passed over. |
+| Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory or the guest's own, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
 | Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
 | Conversation directories | Per directory `StartHelper` lists in `conversations`, at most 16, each beneath a layered directory, none inside another, in or over a private one, or holding a file written through. Nothing is mounted for one: the helper writes it in its layer, and [`CopyHelperHome`](#a-helpers-conversations) copies its files into the VM's own directory. |
 | Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |
@@ -1898,11 +1898,16 @@ The view is the VM's filesystem, all of it read-only to the helper, with
 these over it, writable unless noted, each mounted after the one it lies
 in:
 
-- each layered directory, and over it, read-only, every mount the VM has
-  beneath it that nothing below covers: an overlay shows its directory's
-  own files, not what is mounted in it. A mount of a file is bound as a
-  file;
-- each file it writes through, from where PID 1 bound it;
+- each layered directory, and over it every mount the VM has beneath it
+  that nothing below covers: an overlay shows its directory's own files,
+  not what is mounted in it. A directory mounted there is bound read-only.
+  A file mounted there, which the session's agent rewrites in place, is
+  the helper's own copy, to write: PID 1 copies the VM's file once, with
+  its owner and mode, to `helpers/<run>.files/` on the data disk, as it
+  copies a seed. A boot keeps the copy and `RemoveHelper` removes it. The
+  session's file and another helper's copy do not change with it;
+- each file it writes through, from where PID 1 bound it, in place of such
+  a copy;
 - each tree over the target of the checkout it is cut from, and every
   checkout the helper has no tree of read-only;
 - its own `/tmp` and `/dev/shm`, and its private directories;
@@ -2025,7 +2030,8 @@ on: its marker then names an earlier quiesce, `RemoveHelper` does not
 take it, and the next `Park` parks again. A marker is one life's: `Park`
 and `RemoveHelper` take none of another incarnation, and `StartHelper` for
 a new life removes the files the git service left of the run's trees
-(`.parked.`, `.cut.`, `.branch.`, `.landing.`).
+(`.parked.`, `.cut.`, `.branch.`, `.landing.`) and those of an earlier
+life's copies (`.copied`, `.copying`).
 
 `RemoveHelper` needs a quiesced helper and, for every tree, a park marker
 of its incarnation and the quiesce it is in. For a helper with conversation
@@ -2079,17 +2085,47 @@ PID 1 runs for a quiesced helper, copies them into the VM's own directories:
 - It makes a directory the VM lacks with the owner of the layered
   directory, and gives each copied file that owner and the mode it had in
   the layer.
-- A file goes where the VM has none: PID 1 writes it under a name of the
-  helper's own beside its place and links it there, which fails if the VM
-  got a file there meanwhile. Where the helper's marker,
-  `helpers/<run>.copied`, lists the path from an earlier copy of this
-  helper, the new file replaces that one by rename. A file the VM holds
-  from anyone else, such as an index the session also writes, stays as the
-  VM has it and is listed as kept.
-- The marker keeps, per file the helper put in the VM, the size and time
-  of the layer's file it was copied from, so a repeat with nothing changed
-  writes nothing, and a copy after the helper ran on brings its own files
-  up to date. It reads at most 4,096 entries of the layer.
+- A file goes where the VM has none: PID 1 writes it beside its place
+  under `.<name>.helper-<run>-<random>`, made with `O_EXCL`, and links it
+  there, which fails if the VM got a file there meanwhile. Where the
+  helper's marker, `helpers/<run>.copied`, lists the path from an earlier
+  copy of this helper and the place still holds that copy, the new file
+  replaces it by rename. A regular file the VM holds from anyone else,
+  such as an index the session also writes, stays as the VM has it and is
+  listed as kept. A place that holds a directory, a link or anything else
+  that is no regular file is refused.
+- The marker keeps, per file the helper put in the VM, the size, the
+  modification and change times of the layer's file it was copied from,
+  and the size and SHA-256 of what it held. A repeat with the layer's file
+  unchanged writes nothing, and a copy after the helper ran on brings its
+  own files up to date. The place still holds the helper's copy when it is
+  a regular file with that content: the home's file service numbers its
+  files anew after a boot and a file can be given another's times, so
+  neither tells the two apart. A place that holds something else is kept,
+  and the marker forgets it. Between that comparison and the rename the
+  session can still put a file there, which the rename then replaces.
+- Before anything of a file reaches the VM's directory, PID 1 appends the
+  file's path, the name beside it and the size and SHA-256 of what it is
+  about to be to `helpers/<run>.copying` and syncs that. Every copy first
+  settles each line an earlier one left there, which is one of three: a
+  file that never reached the VM's directory leaves nothing to remove and
+  its place as it was; a file written beside its place and not yet there
+  is removed; a file that reached its place, which then holds exactly the
+  recorded content, is taken as the helper's, and what is left beside it
+  is removed. A line the guest stopped in is passed over: nothing of its
+  file was written yet. Then the copy writes the marker and removes the
+  record. So after a guest that stopped, a repeat leaves every file either
+  the helper's and listed, or untouched, and nothing beside a place. The
+  copy removes and replaces no file but these: the name beside a place has
+  a part no process of the VM knows before the file exists.
+- It reads at most 4,096 entries of the layer, a batch at a time, and
+  paths of at most 900 KiB together, so that its reply fits the client's
+  limit of 1 MiB; past either the copy fails before it stands for the
+  quiesce. A name that is not UTF-8 is refused and listed quoted. A copy of
+  a file stops when the call ends, and leaves nothing of that file.
+
+A copy is refused for a helper that is not quiesced, and for one a boot
+placed again and could not freeze, until `QuiesceHelper` froze it.
 
 The reply lists what the VM holds from the helper, what was kept and what
 was refused. A copy that refused something, or failed, does not stand for

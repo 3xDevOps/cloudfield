@@ -1,8 +1,11 @@
 package helper
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -27,6 +30,10 @@ const (
 	maxSeed      = 64
 	maxLoopbacks = 8
 	maxThrough   = 32
+	// wholeFiles has a layer hold all of every file it holds anything of,
+	// and each under the name the slot sees: the copy of a slot's
+	// conversations reads the layer's files, not the slot's view.
+	wholeFiles = ",metacopy=off,redirect_dir=off"
 )
 
 // viewPath accepts a path of the VM a slot may get something of its own
@@ -131,7 +138,7 @@ func (s *slot) placeOverlays() error {
 			err = os.MkdirAll(target, 0o755)
 		}
 		if err == nil {
-			err = overlayAt(lower, &st, s.layers(i), target)
+			err = overlayAt(lower, &st, s.layers(i), target, wholeFiles)
 		}
 		_ = unix.Close(lower)
 		if err != nil {
@@ -232,7 +239,7 @@ func seedPrivate(rec slotRecord, private func(int) string) error {
 		if err != nil {
 			return err
 		}
-		err = seedFile(own, file, rel)
+		err = seedFile(own, private(i), file, rel)
 		_ = own.Close()
 		if err != nil {
 			return fmt.Errorf("seed %s: %w", file, err)
@@ -241,23 +248,128 @@ func seedPrivate(rec slotRecord, private func(int) string) error {
 	return nil
 }
 
-func seedFile(own *os.Root, file, rel string) error {
+// seedFile copies file to rel beneath own, the slot's directory at dir. It
+// writes beside that directory, where no process of the slot reaches.
+func seedFile(own *os.Root, dir, file, rel string) error {
 	if _, err := own.Lstat(rel); err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	fd, err := unix.Open(file, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) {
-		return nil
+	src, err := openRegular(file)
+	if err != nil || src == nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	var st unix.Stat_t
+	if err = unix.Fstat(int(src.Fd()), &st); err == nil {
+		err = mkdirOwned(own, filepath.Dir(rel), int(st.Uid), int(st.Gid))
 	}
 	if err != nil {
 		return err
 	}
-	src := os.NewFile(uintptr(fd), file)
-	defer func() { _ = src.Close() }()
-	if info, statErr := src.Stat(); statErr != nil || !info.Mode().IsRegular() {
-		return statErr
+	return copyOnce(src, dir+".seed", func(temp string) error {
+		base, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = unix.Close(base) }()
+		parent, err := openIn(base, filepath.Dir(rel), unix.O_PATH|unix.O_DIRECTORY)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = unix.Close(parent) }()
+		return unix.Linkat(unix.AT_FDCWD, temp, parent, filepath.Base(rel), 0)
+	})
+}
+
+// openRegular opens the VM's file at path to read, or returns nil when it
+// is missing, a link or no regular file.
+func openRegular(path string) (*os.File, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) {
+		return nil, nil
 	}
-	return copySeed(own, src, rel)
+	if err != nil {
+		return nil, err
+	}
+	src := os.NewFile(uintptr(fd), path)
+	if info, statErr := src.Stat(); statErr != nil || !info.Mode().IsRegular() {
+		_ = src.Close()
+		return nil, statErr
+	}
+	return src, nil
+}
+
+// copyOnce gives a slot a copy of src, with src's owner and mode. It writes
+// the whole file at temp, in a directory only the guest writes, and has
+// publish link it to its name, which replaces nothing: a guest that stops
+// leaves no part of a file under the name, and a name that is taken stays
+// as it is.
+func copyOnce(src *os.File, temp string, publish func(temp string) error) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(src.Fd()), &st); err != nil {
+		return err
+	}
+	if err := os.Remove(temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	out, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(temp) }()
+	if _, err = io.Copy(out, src); err == nil {
+		err = errors.Join(out.Chown(int(st.Uid), int(st.Gid)), out.Chmod(os.FileMode(st.Mode&0o777)), out.Sync())
+	}
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		if err = publish(temp); errors.Is(err, fs.ErrExist) {
+			err = nil
+		}
+	}
+	return err
+}
+
+// file is the slot's own copy of the file the VM has mounted at point, on
+// the data disk.
+func (s *slot) file(point string) string {
+	sum := sha256.Sum256([]byte(point))
+	return filepath.Join(slotRecordsDir, s.rec.Run+".files", hex.EncodeToString(sum[:8]))
+}
+
+// placeFiles makes each of the slot's own files that binds name and the
+// slot does not have yet.
+func (s *slot) placeFiles(binds []viewBind) error {
+	dir := filepath.Dir(s.file(""))
+	for _, b := range binds {
+		if filepath.Dir(b.Source) != dir {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := ownFile(b.Target, b.Source); err != nil {
+			return fmt.Errorf("the helper's own %s: %w", b.Target, err)
+		}
+	}
+	return nil
+}
+
+// ownFile copies the VM's file at from to to, once.
+func ownFile(from, to string) error {
+	if _, err := os.Lstat(to); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	src, err := openRegular(from)
+	if err != nil {
+		return err
+	}
+	if src == nil {
+		return errors.New("the VM has no regular file there")
+	}
+	defer func() { _ = src.Close() }()
+	return copyOnce(src, to+".new", func(temp string) error { return os.Link(temp, to) })
 }
 
 // localSocket is where PID 1 finds the slot's socket that the slot sees at
@@ -330,11 +442,14 @@ func listenIn(pid int, port uint16) (net.Listener, error) {
 }
 
 // boundAgain are the VM's mounts beneath the slot's layered directories,
-// each bound again read-only: a layer shows its directory's own files, not
-// what is mounted beneath it. A mount that binds already cover, or that
-// lies beneath one of them that is no layer, such as a private directory or
-// a tree, stays out, as does the guest's own.
-func boundAgain(binds []viewBind, layered []string, mounts map[string]bool) []viewBind {
+// each bound again: a layer shows its directory's own files, not what is
+// mounted beneath it. A directory is bound read-only. A file is one the
+// session's agent rewrites in place, so the slot gets a copy of its own to
+// write, which own names; own returns "" for a directory. A mount that
+// binds already cover, such as a file the slot writes through, or that lies
+// beneath one of them that is no layer, such as a private directory or a
+// tree, stays out, as does the guest's own.
+func boundAgain(binds []viewBind, layered []string, mounts map[string]bool, own func(point string) string) []viewBind {
 	var again []viewBind
 	for _, point := range slices.Sorted(maps.Keys(mounts)) {
 		if beneath(point, privateDir) || beneath(point, slotTreesDir) {
@@ -346,7 +461,12 @@ func boundAgain(binds []viewBind, layered []string, mounts map[string]bool) []vi
 				cover = b.Target
 			}
 		}
-		if cover != point && slices.Contains(layered, cover) {
+		if cover == point || !slices.Contains(layered, cover) {
+			continue
+		}
+		if file := own(point); file != "" {
+			again = append(again, viewBind{Source: file, Target: point})
+		} else {
 			again = append(again, viewBind{Source: point, Target: point, ReadOnly: true})
 		}
 	}

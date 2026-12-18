@@ -278,7 +278,7 @@ func bind(root string, m guest.Mount) error {
 		return err
 	}
 	if m.Overlay {
-		return overlayAt(fd, &st, "overlay/"+m.Source, m.Target)
+		return overlayAt(fd, &st, "overlay/"+m.Source, m.Target, "")
 	}
 	if err := unix.Mount("/proc/self/fd/"+strconv.Itoa(fd), m.Target, "", unix.MS_BIND, ""); err != nil {
 		return err
@@ -401,8 +401,8 @@ func bindSelf(target string) error {
 // overlayAt mounts lower at target, read-only beneath a writable layer at
 // dir on the data disk: overlay/<source> for a home entry, as the Isolated
 // tier's home is in a container. The layer's root takes lower's owner and
-// mode, which the merged root shows.
-func overlayAt(lower int, st *unix.Stat_t, dir, target string) error {
+// mode, which the merged root shows. more is added to the mount's options.
+func overlayAt(lower int, st *unix.Stat_t, dir, target, more string) error {
 	data, err := os.OpenRoot(dataRoot)
 	if err != nil {
 		return err
@@ -432,7 +432,7 @@ func overlayAt(lower int, st *unix.Stat_t, dir, target string) error {
 		defer func() { _ = unix.Close(fd) }()
 		layers[i] = fd
 	}
-	options := fmt.Sprintf("lowerdir=/proc/self/fd/%d,upperdir=/proc/self/fd/%d,workdir=/proc/self/fd/%d", lower, layers[0], layers[1])
+	options := fmt.Sprintf("lowerdir=/proc/self/fd/%d,upperdir=/proc/self/fd/%d,workdir=/proc/self/fd/%d", lower, layers[0], layers[1]) + more
 	return unix.Mount("overlay", target, "overlay", unix.MS_NOSUID|unix.MS_NODEV, options)
 }
 

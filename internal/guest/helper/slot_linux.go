@@ -557,13 +557,16 @@ func (t *slots) startHeld(ctx context.Context, s *slot, repeat bool) error {
 
 // recordNew writes the record of a life that starts. A call of the git
 // service for an earlier life of the run may have ended after that life's
-// removal, and what it left of a tree says nothing of this life's.
+// removal, and what it left of a tree says nothing of this life's; neither
+// does what an earlier life's copies left.
 func (t *slots) recordNew(s *slot) error {
+	left := []string{copiedPath(t.records, s.rec.Run), copyingPath(t.records, s.rec.Run)}
 	for _, tree := range s.rec.Trees {
-		for _, note := range treeNotes(t.records, s.rec.Run, tree.Key) {
-			if err := os.Remove(note); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
+		left = append(left, treeNotes(t.records, s.rec.Run, tree.Key)...)
+	}
+	for _, note := range left {
+		if err := os.Remove(note); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 	}
 	return writeSlotRecord(t.records, s.recorded(slotActive))
@@ -678,6 +681,7 @@ func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 		}
 	}
 	_ = os.Remove(copiedPath(t.records, s.rec.Run))
+	_ = os.Remove(copyingPath(t.records, s.rec.Run))
 	if err = os.Remove(slotRecordPath(t.records, s.rec.Run)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -812,7 +816,7 @@ type viewBind struct {
 // viewOf lists the slot's mounts, each after the one it lies in. exists
 // reports whether a path of the VM is there to mount over, and mounts is
 // what the VM has mounted.
-func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map[string]bool) slotView {
+func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map[string]bool, isFile func(string) bool) slotView {
 	view := slotView{Holder: holder}
 	for i, dir := range s.rec.Overlay {
 		view.Binds = append(view.Binds, viewBind{Source: s.overlay(i), Target: dir})
@@ -857,7 +861,12 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	// The keeper and its command wrapper name the session's cgroup by
 	// path: here that path is the slot's own.
 	view.Binds = append(view.Binds, viewBind{Source: s.cgroup, Target: "/sys/fs/cgroup" + sessionCgroupParent})
-	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts)...)
+	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts, func(point string) string {
+		if isFile(point) {
+			return s.file(point)
+		}
+		return ""
+	})...)
 	shallowFirst(view.Binds)
 	for _, mask := range []string{privateDir, slotTreesDir, dockerSocket} {
 		if exists(mask) {

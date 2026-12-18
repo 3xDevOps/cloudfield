@@ -32,6 +32,8 @@ const (
 	// writes a new file beside the old one, cannot rename it over a file
 	// that is mounted, and rewrites the old one in place.
 	renewLogins = `cd "$HOME/.agent" && for f in login/token.json pinned.json; do echo %[1]s > $f.new && if mv $f.new $f 2>/dev/null; then echo "renamed $f"; else cat $f.new > $f; fi; done`
+	// renewAccount is the same for the made-up agent's account file.
+	renewAccount = `cd "$HOME/.agent" && echo %[1]s > account.json.new && if mv account.json.new account.json 2>/dev/null; then echo renamed; else cat account.json.new > account.json; fi`
 )
 
 // TestKVMHelperDatabaseNow runs inside a VM as the made-up agent: it keeps
@@ -71,10 +73,11 @@ func TestKVMHelperDatabaseNow(t *testing.T) {
 
 // TestKVMHelperKeepsItsAgentsStateBesideItsSession boots one session VM
 // with a made-up agent's home: two made-up login files, one of them mounted
-// in place, a conversation, and a state directory that is the session's
-// own. Two helpers get the home through a layer, the state directory as
-// their own with the session's config file, the two login files as the
-// session has them, and the agent's login broker on a loopback port. All
+// in place, an account file mounted in place, conversations, and a state
+// directory that is the session's own. Two helpers get the home through a
+// layer, the state directory as their own with the session's config file,
+// the two login files as the session has them, the account file as a copy
+// of their own, and the agent's login broker on a loopback port. All
 // of it stands after the VM boots again and the helpers start again, and
 // goes with each helper, whose transcript the guest copies into the home
 // first.
@@ -92,6 +95,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	writeHome(t, home, map[string]string{
 		".agent/login/token.json": "token-1\n", ".agent/pinned.json": "pin-1\n",
 		".agent/talks/one.txt": "talk-1\n", ".agent/notes.txt": "notes-1\n",
+		".agent/account.json": "account-1\n", ".agent/talks/old.txt": "old-1\n",
 	})
 	for _, dir := range []string{filepath.Join(home, ".agent/state"), filepath.Join(state, "0")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -120,6 +124,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	h.session(t, ws, key, base,
 		runtime.Mount{HostPath: home, ContainerPath: vmHome},
 		runtime.Mount{HostPath: home, Subpath: ".agent/pinned.json", ContainerPath: vmHome + "/.agent/pinned.json"},
+		runtime.Mount{HostPath: home, Subpath: ".agent/account.json", ContainerPath: vmHome + "/.agent/account.json"},
 		runtime.Mount{HostPath: state, Subpath: "0", ContainerPath: vmHome + "/.agent/state", Kind: runtime.MountState},
 		runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
 	)
@@ -224,10 +229,33 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	v.sh(t, "", `echo three > "$HOME/.agent/pinned.json" && echo three > "$HOME/.agent/login/token.json"`)
 	everyone("three\nthree")
 
+	// The account file is mounted in place in the session and no helper
+	// writes through it: helper a's agent rewrites a copy of its own.
+	if got := v.sh(t, "ha", fmt.Sprintf(renewAccount, "account-a")); got != "" {
+		t.Fatalf("helper a replaced a file that is mounted: %s", got)
+	}
+	accounts := func() {
+		t.Helper()
+		for run, want := range map[string]string{"": "account-1", "ha": "account-a", "hb": "account-1"} {
+			if got := v.sh(t, run, `cat "$HOME/.agent/account.json"`); got != want {
+				t.Fatalf("%q reads %q of the account file, want %q", run, got, want)
+			}
+		}
+		if got := host(".agent/account.json"); got != "account-1" {
+			t.Fatalf("the host reads %q of the account file", got)
+		}
+	}
+	accounts()
+
 	// What a helper writes elsewhere in the home is its own: the file it
 	// left beside a login, its conversation, a new file.
 	for _, name := range []string{"a", "b"} {
-		v.sh(t, "h"+name, fmt.Sprintf(`echo %[1]s > "$HOME/.agent/notes.txt" && echo %[1]s > "$HOME/made.txt" && echo %[1]s > "$HOME/.agent/talks/one.txt" && echo %[1]s-transcript > "$HOME/.agent/talks/%[1]s.jsonl" && echo %[1]s > "$HOME/.agent/login/beside.json"`, name))
+		v.sh(t, "h"+name, fmt.Sprintf(`echo %[1]s > "$HOME/.agent/notes.txt" && echo %[1]s > "$HOME/made.txt" && echo %[1]s > "$HOME/.agent/talks/one.txt" && echo %[1]s-transcript > "$HOME/.agent/talks/%[1]s.jsonl" && echo %[1]s > "$HOME/.agent/login/beside.json" && chmod 640 "$HOME/.agent/talks/old.txt"`, name))
+	}
+	// A layer holds all of a file its helper changed only the mode of: the
+	// copy of the conversations reads the layer's files.
+	if code, got := v.run(t, "", "0:0", "cat /run/aether-guest/data/helpers/ha.overlay/0/upper/.agent/talks/old.txt"); code != 0 || got != "old-1" {
+		t.Fatalf("helper a's layer holds %q of a file it changed the mode of (exit %d)", got, code)
 	}
 	// Its state directory starts with the session's config file, and its
 	// database works there.
@@ -255,7 +283,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		if got := host(".agent/notes.txt") + " " + host(".agent/talks/one.txt"); got != "notes-1 talk-1" {
 			t.Fatalf("the host reads %q of files a helper wrote in its layer", got)
 		}
-		for _, made := range []string{"made.txt", ".agent/talks/a.jsonl", ".agent/talks/b.jsonl", ".agent/login/beside.json", ".agent/login/token.json.new", ".agent/pinned.json.new"} {
+		for _, made := range []string{"made.txt", ".agent/talks/a.jsonl", ".agent/talks/b.jsonl", ".agent/login/beside.json", ".agent/login/token.json.new", ".agent/pinned.json.new", ".agent/account.json.new"} {
 			if _, statErr := os.Stat(filepath.Join(home, made)); statErr == nil {
 				t.Fatalf("%s, which a helper made in its layer, reached the host", made)
 			}
@@ -281,6 +309,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	}
 	start()
 	everyone("three\nthree")
+	accounts()
 	own()
 	for _, name := range []string{"a", "b"} {
 		if got := v.sh(t, "h"+name, useDatabase); got != "rows 2" {
@@ -293,7 +322,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	everyone("four\nfour")
 
 	// Each helper goes: the guest copies its transcript into the home first,
-	// keeps the file the session wrote under the same name as the helper's,
+	// keeps the files the session has under the same names as the helper's,
 	// and nothing of the helper stays in the VM.
 	for name, s := range specs {
 		if err = v.client.QuiesceHelper(t.Context(), s.Ref); err != nil {
@@ -308,7 +337,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		for range 2 {
 			copied, copyErr := v.client.CopyHelperHome(t.Context(), s.Ref, false)
 			if copyErr != nil || !slices.Equal(copied.Copied, []string{vmHome + "/.agent/talks/" + name + ".jsonl"}) ||
-				!slices.Equal(copied.Kept, []string{vmHome + "/.agent/talks/one.txt"}) || len(copied.Refused) != 0 || copied.Dropped {
+				!slices.Equal(copied.Kept, []string{vmHome + "/.agent/talks/old.txt", vmHome + "/.agent/talks/one.txt"}) || len(copied.Refused) != 0 || copied.Dropped {
 				t.Fatalf("the copy of helper %s's conversations: %+v, %v", name, copied, copyErr)
 			}
 		}
@@ -320,14 +349,14 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 			t.Fatalf("the host home holds %v, %v of helper %s's transcript", transcript, statErr, name)
 		}
 	}
-	if got := v.sh(t, "", `cat "$HOME/.agent/talks/a.jsonl" "$HOME/.agent/talks/b.jsonl" "$HOME/.agent/talks/one.txt"; ls -A "$HOME/.agent/talks" | wc -l`); got != "a-transcript\nb-transcript\ntalk-1\n3" {
+	if got := v.sh(t, "", `cat "$HOME/.agent/talks/a.jsonl" "$HOME/.agent/talks/b.jsonl" "$HOME/.agent/talks/one.txt" "$HOME/.agent/talks/old.txt"; ls -A "$HOME/.agent/talks" | wc -l`); got != "a-transcript\nb-transcript\ntalk-1\nold-1\n4" {
 		t.Fatalf("the session reads %q of the conversations", got)
 	}
 	_, left := v.run(t, "", "0:0", `ls -d /run/aether-guest/helpers/h* /run/aether-guest/data/helpers/h* /sys/fs/cgroup/session/helpers/*/ 2>/dev/null | grep -c .; grep -c -e aether-guest/helpers/ -e cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
 	if left != "0\n0\n0" {
 		t.Fatalf("the helpers left a directory, a mount or a link: %s", left)
 	}
-	if got := v.sh(t, "", logins+` && cat "$HOME/.agent/notes.txt" "$HOME/.agent/state/config.json"`); got != "four\nfour\nnotes-1\nconfig-1" {
+	if got := v.sh(t, "", logins+` && cat "$HOME/.agent/notes.txt" "$HOME/.agent/state/config.json" "$HOME/.agent/account.json"`); got != "four\nfour\nnotes-1\nconfig-1\naccount-1" {
 		t.Fatalf("after the helpers went the session reads %q", got)
 	}
 }
