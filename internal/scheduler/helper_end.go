@@ -63,6 +63,9 @@ type helperEnded struct {
 	// NoRecord is a helper the guest held no record of: nothing of it was
 	// parked or removed.
 	NoRecord bool
+	// Uncommitted is a saving end that could start no commit in the
+	// helper and left behind what its tree held uncommitted.
+	Uncommitted bool
 }
 
 // errQuiesce is an end that stopped before anything of the helper was

@@ -2357,9 +2357,9 @@ A server that starts takes up no helper again. It quiesces each one whose
 guest answers and moves its row to `ending`, ends the run as interrupted,
 and leaves the tree, so the place stays taken. The end of the host then
 parks what the helper had committed and removes it, and starts no commit
-in it; files it had not committed keep a saving end of the host waiting.
-Nothing commits them and every end of the host saves, so that end keeps
-trying until a later server takes the helper up again.
+in it: its processes would get the VM's own environment. Files it had
+not committed when the server restarted are not kept, so that they do
+not hold the end, and a note on the subsession says so.
 
 ## Versions
 
