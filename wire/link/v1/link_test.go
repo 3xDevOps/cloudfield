@@ -90,14 +90,16 @@ func TestCallsUseTheMethodNamesOfVersion1(t *testing.T) {
 	t.Cleanup(func() { _ = cc.Close() })
 	ctx := t.Context()
 	controller, worker := NewControllerClient(cc), NewWorkerClient(cc)
-	if reply, err := controller.Hello(ctx, &HelloRequest{Protocol: Version, MinProtocol: MinVersion}); err != nil || reply.GetHostId() != "host1" {
-		t.Fatalf("Hello = %v, %v", reply, err)
+	hello, err := controller.Hello(ctx, &HelloRequest{Protocol: Version, MinProtocol: MinVersion})
+	if err != nil || hello.GetHostId() != "host1" {
+		t.Fatalf("Hello = %v, %v", hello, err)
 	}
 	if _, err = controller.Hello(ctx, &HelloRequest{}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("Hello from version 0 = %v", err)
 	}
-	if reply, err := controller.Heartbeat(ctx, &HeartbeatRequest{Seq: 3}); err != nil || reply.GetSeq() != 3 {
-		t.Fatalf("Heartbeat = %v, %v", reply, err)
+	beat, err := controller.Heartbeat(ctx, &HeartbeatRequest{Seq: 3})
+	if err != nil || beat.GetSeq() != 3 {
+		t.Fatalf("Heartbeat = %v, %v", beat, err)
 	}
 	if _, err = controller.Report(ctx, &MachineReport{CpuCount: 2}); err != nil {
 		t.Fatal(err)
