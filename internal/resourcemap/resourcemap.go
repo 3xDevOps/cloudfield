@@ -1,0 +1,250 @@
+// Package resourcemap computes the team resource map from host readings:
+// what each session VM uses, what its helpers use inside it, the shared
+// remainder and what is free under the team's limit. It reads no title,
+// owner or workspace.
+package resourcemap
+
+import (
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// Why an Amount has no value.
+const (
+	NotMeasured = "not_measured"
+	NoReading   = "no_reading"
+	ReadFailed  = "read_failed"
+	NoLimit     = "no_limit"
+)
+
+const (
+	helperFresh = 30 * time.Second
+	treeFresh   = 3 * time.Minute
+	// helperSlack is how far a helper's sample may lie outside the VM's
+	// own readings and still be compared with them.
+	helperSlack = 10 * time.Second
+)
+
+// Amount is cores or bytes. A missing reading has a Why and is never
+// counted as zero.
+type Amount struct {
+	Value float64
+	Why   string
+}
+
+func Known(v float64) Amount { return Amount{Value: v} }
+
+func Missing(why string) Amount { return Amount{Why: why} }
+
+func (a Amount) OK() bool { return a.Why == "" }
+
+// Sum adds the known amounts. With none known it is missing for the
+// first one's reason.
+func Sum(amounts ...Amount) Amount {
+	var total float64
+	var known bool
+	for _, a := range amounts {
+		if a.OK() {
+			total, known = total+a.Value, true
+		}
+	}
+	if !known && len(amounts) > 0 {
+		return amounts[0]
+	}
+	return Known(total)
+}
+
+type State string
+
+const (
+	Awake State = "awake"
+	// Paused holds its memory on the host and runs nothing.
+	Paused State = "paused"
+	// Stopped holds its disk alone.
+	Stopped State = "stopped"
+)
+
+// HelperSample is one report of a helper's process group from inside its
+// VM. A sample whose Run is the VM's own session is its parent agent's
+// group.
+type HelperSample struct {
+	Run domain.RunID
+	// Incarnation changes when the helper's group is made again, which
+	// starts its counters over.
+	Incarnation string
+	At          time.Time
+	CPUUsec     uint64
+	MemoryBytes uint64
+	// TreeBytes is the helper's working tree without the git storage it
+	// shares, read at TreeAt; TreeAt is zero before the first reading.
+	TreeBytes int64
+	TreeAt    time.Time
+}
+
+// VM is one session VM's host readings. CPU is cores averaged between
+// CPUFrom and CPUTo, Memory what the VM holds of the host and Disk its
+// sandbox's own bytes.
+type VM struct {
+	Run               domain.RunID
+	Spare             bool
+	State             State
+	Held, Frozen      bool
+	CPU, Memory, Disk Amount
+	CPUFrom, CPUTo    time.Time
+	// Helpers are the samples of every group in the VM, oldest first.
+	Helpers []HelperSample
+}
+
+type PartKind string
+
+const (
+	ParentPart PartKind = "parent"
+	HelperPart PartKind = "helper"
+	// SharedPart is what the VM holds that no group accounts for.
+	SharedPart PartKind = "shared"
+)
+
+type Part struct {
+	Kind              PartKind
+	Run               domain.RunID
+	CPU, Memory, Disk Amount
+}
+
+// Block is a VM and what its groups use of it. Parts is empty for a VM
+// with no helper.
+type Block struct {
+	VM
+	Parts []Part
+}
+
+// Total is one resource over every VM. Limit is zero when the team has
+// none, and Free is then missing. Missing counts the VMs with no reading,
+// which Used leaves out.
+type Total struct {
+	Limit   float64
+	Used    float64
+	Free    Amount
+	Missing int
+}
+
+type Limits struct {
+	CPUCores    float64
+	MemoryBytes float64
+	DiskBytes   float64
+}
+
+type Map struct {
+	CPU, Memory, Disk Total
+	Blocks            []Block
+}
+
+func Build(vms []VM, limits Limits, now time.Time) Map {
+	m := Map{
+		CPU:    Total{Limit: limits.CPUCores},
+		Memory: Total{Limit: limits.MemoryBytes},
+		Disk:   Total{Limit: limits.DiskBytes},
+		Blocks: make([]Block, 0, len(vms)),
+	}
+	for _, vm := range vms {
+		m.CPU.add(vm.CPU)
+		m.Memory.add(vm.Memory)
+		m.Disk.add(vm.Disk)
+		m.Blocks = append(m.Blocks, Block{VM: vm, Parts: parts(vm, now)})
+	}
+	m.CPU.settle()
+	m.Memory.settle()
+	m.Disk.settle()
+	return m
+}
+
+func (t *Total) add(a Amount) {
+	if a.OK() {
+		t.Used += a.Value
+	} else {
+		t.Missing++
+	}
+}
+
+func (t *Total) settle() {
+	if t.Limit <= 0 {
+		t.Free = Missing(NoLimit)
+		return
+	}
+	t.Free = Known(max(0, t.Limit-t.Used))
+}
+
+// parts splits an awake VM between its groups. A paused or stopped VM's
+// guest reports nothing, so it stays whole.
+func parts(vm VM, now time.Time) []Part {
+	if vm.State != Awake || len(vm.Helpers) == 0 {
+		return nil
+	}
+	var order []domain.RunID
+	by := map[domain.RunID][]HelperSample{}
+	for _, s := range vm.Helpers {
+		if _, seen := by[s.Run]; !seen {
+			order = append(order, s.Run)
+		}
+		by[s.Run] = append(by[s.Run], s)
+	}
+	from, to := vm.CPUFrom, vm.CPUTo
+	if !vm.CPU.OK() {
+		from, to = now.Add(-time.Minute), now
+	}
+	out := make([]Part, 0, len(order)+1)
+	shared := Part{Kind: SharedPart, CPU: vm.CPU, Memory: vm.Memory, Disk: vm.Disk}
+	for _, run := range order {
+		samples := by[run]
+		last := samples[len(samples)-1]
+		p := Part{Kind: HelperPart, Run: run, CPU: groupCPU(samples, from, to), Memory: Missing(NotMeasured), Disk: Missing(NotMeasured)}
+		if run == vm.Run {
+			p.Kind = ParentPart
+		}
+		if now.Sub(last.At) <= helperFresh {
+			p.Memory = Known(float64(last.MemoryBytes))
+		}
+		if !last.TreeAt.IsZero() && now.Sub(last.TreeAt) <= treeFresh {
+			p.Disk = Known(float64(last.TreeBytes))
+		}
+		shared.CPU = less(shared.CPU, p.CPU)
+		shared.Memory = less(shared.Memory, p.Memory)
+		shared.Disk = less(shared.Disk, p.Disk)
+		out = append(out, p)
+	}
+	return append(out, shared)
+}
+
+// less is rest without part, never under zero: a guest's figure can pass
+// its VM's host figure by the time between the two readings. It is
+// missing when either is.
+func less(rest, part Amount) Amount {
+	if !rest.OK() {
+		return rest
+	}
+	if !part.OK() {
+		return part
+	}
+	return Known(max(0, rest.Value-part.Value))
+}
+
+// groupCPU is one group's cores over the adjacent samples read between
+// from and to. A pair of two incarnations, or whose counter fell, is left
+// out with its time.
+func groupCPU(samples []HelperSample, from, to time.Time) Amount {
+	from, to = from.Add(-helperSlack), to.Add(helperSlack)
+	var used uint64
+	var span time.Duration
+	for i := 1; i < len(samples); i++ {
+		a, b := samples[i-1], samples[i]
+		if a.Incarnation != b.Incarnation || b.CPUUsec < a.CPUUsec || !b.At.After(a.At) || a.At.Before(from) || b.At.After(to) {
+			continue
+		}
+		used += b.CPUUsec - a.CPUUsec
+		span += b.At.Sub(a.At)
+	}
+	if span <= 0 {
+		return Missing(NotMeasured)
+	}
+	return Known(float64(used) / float64(span.Microseconds()))
+}

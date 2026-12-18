@@ -1,6 +1,9 @@
 package sshd
 
-import "github.com/3xDevOps/cloudfield/internal/fallback"
+import (
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/resourcemap"
+)
 
 // Services carries the team-feature service seams the control-channel
 // handlers reach. Every field is optional: a handler whose service is nil
@@ -29,6 +32,12 @@ type Services struct {
 	System SystemReader
 	// Held reads what held a session's VM back for CPU.
 	Held HeldReader
+	// ResourceMap reads each session VM's host readings; nil without
+	// -resource-map.
+	ResourceMap ResourceMapReader
+	// TeamLimits is the team's limits in force, zero where it has none;
+	// nil on a server with no limits lookup.
+	TeamLimits func() resourcemap.Limits
 	// Files reads workspace trees and run checkouts without exposing host paths.
 	Files FileReader
 	// ServerUpdate replaces the server's own binaries and restarts ().
