@@ -27,6 +27,10 @@ type countedSlots struct {
 	placed, cleared []string
 	frozen          map[string]bool
 	fail            error
+	// refuse is what the VM says of a new helper's record.
+	refuse error
+	// layers holds each helper's upper layers.
+	layers string
 	// unfreezable fails every freeze, as one that does not end in time,
 	// and unthawable every thaw, once the helper runs again.
 	unfreezable, unthawable error
@@ -57,6 +61,8 @@ func (c *countedSlots) system() slotSystem {
 			c.cleared = append(c.cleared, s.rec.Run+"/"+s.rec.Incarnation)
 			return nil
 		},
+		check: func(slotRecord) error { return c.refuse },
+		upper: func(s *slot, i int) string { return filepath.Join(c.layers, s.rec.Run, strconv.Itoa(i)) },
 	}
 }
 
@@ -272,7 +278,7 @@ func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 		}
 		s := table.byRun[run]
 		s.cgroup = filepath.Join(slotCgroups, run)
-		views[run] = table.viewOf(s, 7, func(string) bool { return true })
+		views[run] = table.viewOf(s, 7, func(string) bool { return true }, nil, nil)
 	}
 	sources := map[string]string{}
 	for run, view := range views {
@@ -572,6 +578,7 @@ func pausedClear(t *testing.T, records string) (table *slots, entered chan strin
 			<-resume
 			return nil
 		},
+		check: func(slotRecord) error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
