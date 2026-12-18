@@ -40,6 +40,7 @@ var socketMethods = map[string]sessionText{
 	protocol.MethodRunReport:        {none: "answers whether the caller's own turn continues"},
 	protocol.MethodRunTerminal:      {none: "returns nothing"},
 	protocol.MethodRunBranchName:    {none: "names the caller's own branch"},
+	protocol.MethodRunSize:          {none: "the caller's own size, available sizes and limit episodes"},
 	protocol.MethodRunSudo:          {none: "a person's answer to the caller's own request"},
 	protocol.MethodMemoryAdd:        {none: "the note the caller wrote, and notes like it, which a carried session cannot write (CarryMail RefuseMemory); what it wrote before its tree was carried stays as written"},
 	protocol.MethodMemorySearch:     {none: "team memory, which a carried session cannot write (CarryMail RefuseMemory); what it wrote before its tree was carried stays as written"},
