@@ -15,8 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
 )
 
-// ownedBy checks that u is s's owner and a super admin there, and that s
-// has members members.
+// ownedBy checks the member count and that the owner is a super admin.
 func (s *serverNode) ownedBy(t *testing.T, u ghUser, members int) {
 	t.Helper()
 	all, err := s.db.ListMembers(context.Background())
@@ -102,6 +101,7 @@ func TestProvisionedOwnerStatementIsGoodOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitEdgeOwner(t, s, &bob)
+	s.ownedBy(t, bob, 2)
 	b, err := h.signIn(bob)
 	if err != nil {
 		t.Fatal(err)
