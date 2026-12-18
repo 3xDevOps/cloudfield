@@ -57,7 +57,7 @@ func (u *usageMeter) sample(ctx context.Context, rt runtime.Runtime) error {
 	if err != nil {
 		return err
 	}
-	controller, sandboxes, err := disk.UsageBytes(u.dir, sessions)
+	controller, sandboxes, partial, err := disk.UsageBytes(u.dir, sessions)
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,45 @@ func (u *usageMeter) sample(ctx context.Context, rt runtime.Runtime) error {
 	if err = u.flush(ctx); err != nil {
 		return err
 	}
-	return u.db.RecordUsageDisk(ctx, store.UsageDisk{At: time.Now(), Controller: controller, Sessions: sandboxes})
+	return u.db.RecordUsageDisk(ctx, store.UsageDisk{At: time.Now(), Controller: controller, Sessions: sandboxes, Partial: partial})
+}
+
+func (u *usageMeter) checkpoint(ctx context.Context) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if err := u.flush(ctx); err != nil {
+		return err
+	}
+	return u.db.CheckpointUsage(ctx, time.Now())
+}
+
+func usageRetryDelay(previous time.Duration) time.Duration {
+	return min(time.Hour, max(5*time.Minute, previous*2))
+}
+
+// A large disk walk must not delay the checkpoint for open sessions.
+func (u *usageMeter) sampleDaily(ctx context.Context, rt runtime.Runtime) {
+	var retry time.Duration
+	for ctx.Err() == nil {
+		err := u.sample(ctx, rt)
+		if ctx.Err() != nil {
+			return
+		}
+		now := time.Now().UTC()
+		wait := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+		if err != nil {
+			retry = usageRetryDelay(retry)
+			wait = min(wait, retry)
+			slog.Warn("server: retry daily usage reading", "error", err, "after", wait)
+		} else {
+			retry = 0
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 }
 
 func (u *usageMeter) report(w http.ResponseWriter, r *http.Request) {
@@ -109,10 +147,7 @@ func (u *usageMeter) serve(ctx context.Context, s *scheduler.Scheduler, rt runti
 		return nil
 	case <-s.RecoveryReady():
 	}
-	u.mu.Lock()
-	err := u.flush(ctx)
-	u.mu.Unlock()
-	if err != nil {
+	if err := u.checkpoint(ctx); err != nil {
 		return fmt.Errorf("recover awake sessions: %w", err)
 	}
 	// Bind privately so even a permissive umask cannot expose the socket
@@ -145,12 +180,19 @@ func (u *usageMeter) serve(ctx context.Context, s *scheduler.Scheduler, rt runti
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	defer func() { _ = server.Close() }()
+	sampleCtx, stop := context.WithCancel(ctx)
+	sampled := make(chan struct{})
+	go func() {
+		defer close(sampled)
+		u.sampleDaily(sampleCtx, rt)
+	}()
+	defer func() {
+		stop()
+		<-sampled
+	}()
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
-		if err = u.sample(ctx, rt); err != nil && ctx.Err() == nil {
-			slog.Warn("server: retry daily usage reading", "error", err)
-		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -160,11 +202,8 @@ func (u *usageMeter) serve(ctx context.Context, s *scheduler.Scheduler, rt runti
 			}
 			return err
 		case <-tick.C:
-			u.mu.Lock()
-			err = u.flush(ctx)
-			u.mu.Unlock()
-			if err != nil && ctx.Err() == nil {
-				slog.Error("server: retry recording awake changes", "error", err)
+			if err = u.checkpoint(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("server: checkpoint awake sessions", "error", err)
 			}
 		}
 	}

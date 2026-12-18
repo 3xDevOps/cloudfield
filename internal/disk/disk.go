@@ -48,6 +48,9 @@ type Usage struct {
 	// Sessions are taken per reading, largest first, and overlap every
 	// category above.
 	Sessions []Session
+
+	cappedWarnings   int
+	vanishedWarnings int
 }
 
 // Session is what one session holds of the disk: its sandbox at the
@@ -229,10 +232,17 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 				}
 			}
 			if err != nil {
-				e.Uncounted = e.Uncounted || errors.Is(err, errTooDeep) || errors.Is(err, errTooMany)
+				capped := errors.Is(err, errTooDeep) || errors.Is(err, errTooMany)
+				e.Uncounted = e.Uncounted || capped
 				e.Error = measurementError(err)
 				warning := kind + ": partial measurement: " + e.Error
 				if !warnings[warning] {
+					switch {
+					case capped:
+						u.cappedWarnings++
+					case errors.Is(err, fs.ErrNotExist):
+						u.vanishedWarnings++
+					}
 					warnings[warning] = true
 					u.Warnings = append(u.Warnings, warning)
 				}

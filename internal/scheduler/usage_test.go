@@ -64,12 +64,15 @@ func TestUsageRecoveryReplacesStaleSlots(t *testing.T) {
 		cfg.AwakeChanged = func(c AwakeChange) { got = append(got, c) }
 	})
 	s := e.sched
+	s.recovering.Store(true)
+	s.noteUsage("removed")
 	s.mu.Lock()
 	for _, id := range []domain.RunID{"new", "survivor"} {
 		s.runs[id] = &supervised{runID: id, memberID: "owner", status: domain.RunRunning}
 	}
 	s.mu.Unlock()
 	s.noteUsage("recovery")
+	s.recovering.Store(false)
 	s.noteAwake("observed")
 	if len(got) != 2 || got[0].Run != "stale" || got[0].To != "none" || got[1].Run != "new" || got[1].To != "awake" || got[0].At != got[1].At {
 		t.Fatalf("recovery: %+v", got)
@@ -101,5 +104,56 @@ func TestUsageSleepAndWake(t *testing.T) {
 	}
 	if len(events) != 0 {
 		t.Fatal("extra awake changes")
+	}
+}
+
+func TestUsageObservationLeavesReturnsAlone(t *testing.T) {
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.AwakeChanged = func(AwakeChange) {}
+	})
+	s := e.sched
+	s.mu.Lock()
+	for _, id := range []domain.RunID{"waiting", "running"} {
+		s.runs[id] = &supervised{runID: id, memberID: e.member.ID, status: domain.RunRunning,
+			gone: id == "waiting", returnWaits: &returnWait{Since: time.Now()}}
+	}
+	s.mu.Unlock()
+	s.noteUsage("removed")
+	s.awake.mu.Lock()
+	defer s.awake.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.awake.waiting) != 0 || s.runs["running"].returnWaits == nil {
+		t.Fatal("usage observation changed the return queue or cleared a return")
+	}
+}
+
+func TestUsageSavedWake(t *testing.T) {
+	events := make(chan AwakeChange, 8)
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) {
+		cfg.AwakeChanged = func(c AwakeChange) { events <- c }
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	if !e.sched.Sleep(run.ID).Saved {
+		t.Fatal("session was not saved")
+	}
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 2})
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][2]string{{"none", "awake"}, {"awake", "asleep"}, {"asleep", "awake"}} {
+		select {
+		case c := <-events:
+			if c.Run != run.ID || c.From != want[0] || c.To != want[1] {
+				t.Fatalf("want %v, got %+v", want, c)
+			}
+		default:
+			t.Fatalf("missing transition %v", want)
+		}
+	}
+	if len(events) != 0 {
+		t.Fatal("extra saved wake changes")
 	}
 }

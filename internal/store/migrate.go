@@ -4631,7 +4631,8 @@ CREATE TABLE usage_daily (
 	session_ns INTEGER NOT NULL,
 	builders INTEGER NOT NULL,
 	controller_bytes INTEGER,
-	session_bytes INTEGER
+	session_bytes INTEGER,
+	disk_partial INTEGER NOT NULL DEFAULT 0
 );
 `,
 }

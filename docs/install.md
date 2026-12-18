@@ -1052,14 +1052,20 @@ UTC `day` or `week` from `start` (YYYY-MM-DD). Today’s totals can change.
   Until the week ends, `rows` can be empty.
 - `peak_awake` is the most sessions awake together. `awake_session_hours`
   adds up the time each held a place, including subsessions. Two sessions
-  awake for half an hour each contribute one hour.
+  awake for half an hour each contribute one hour. The server saves open
+  intervals every minute. After a restart, surviving sessions continue
+  across the gap. Missing sessions stop at the last saved observation.
+  Disabling recording ends all open usage intervals at that observation.
 - Add `controller_gb_days` and `session_gb_days` for total disk use.
   Each daily reading contributes one GB-day per billion bytes. The server
   measures files under `data-dir` once, assigning session disks, checkouts
   and scratch files to sessions. It includes their Docker writable layers.
   Shared bases count once on the server. Sparse VM disks count written blocks.
-  Check `disk_readings` before summing. A failed reading retries every
-  minute. A day the server missed has no reading.
+  `disk_readings` counts complete days. If a session tree exceeds the
+  depth or entry limit, `partial_disk_readings` counts those days separately.
+  The totals include the bytes measured before the limit and are then
+  lower bounds. Other failures retry after five minutes, doubling up to
+  one hour. A day the server missed has no reading.
 
 Only the local database holds the session and member IDs, time, cause
 and states of each awake change. The socket returns team totals only.

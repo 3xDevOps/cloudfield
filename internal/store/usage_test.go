@@ -207,3 +207,93 @@ func TestUsageSessionOwner(t *testing.T) {
 		t.Fatalf("awake sessions: %v, %v", got, err)
 	}
 }
+
+func TestUsageBuildersAcrossWeeks(t *testing.T) {
+	db := usageTeam(t, 2)
+	ctx := t.Context()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateTeammate(t, db)
+	if err := db.GrantWorkspace(ctx, ws.ID, member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	monday := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	if err := db.RecordAwake(ctx, AwakeChange{"a", member.ID, "none", "awake", "start", monday.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RevokeWorkspaceGrant(ctx, ws.ID, member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordAwake(ctx, AwakeChange{"a", member.ID, "awake", "none", "end", monday.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GrantWorkspace(ctx, ws.ID, member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.UsageTotals(ctx, monday.AddDate(0, 0, 7))
+	want := []UsageTotal{
+		{Start: "2026-12-13", Period: "day", Builders: 3, PeakAwake: 1, AwakeSessionHours: 1},
+		{Start: "2026-12-14", Period: "week", Builders: 2, PeakAwake: 1, AwakeSessionHours: 1},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("after rejoining: %+v, want %+v: %v", got, want, err)
+	}
+}
+
+func TestUsageRecoveryGap(t *testing.T) {
+	for _, cause := range []string{"recovery", "recording disabled"} {
+		t.Run(cause, func(t *testing.T) {
+			db := usageTeam(t, 3)
+			ctx := t.Context()
+			last := time.Date(2026, 12, 15, 23, 0, 0, 0, time.UTC)
+			start := last.Add(-time.Hour)
+			restart := last.Add(2 * time.Hour)
+			record := func(c AwakeChange) {
+				t.Helper()
+				if err := db.RecordAwake(ctx, c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, id := range []domain.RunID{"gone", "survivor"} {
+				record(AwakeChange{id, "owner", "none", "awake", "start", start})
+			}
+			if err := db.CheckpointUsage(ctx, last); err != nil {
+				t.Fatal(err)
+			}
+			record(AwakeChange{"gone", "owner", "awake", "none", cause, restart})
+			wantTimes := []time.Time{start, start, last}
+			want := []float64{2}
+			if cause == "recovery" {
+				record(AwakeChange{"new", "owner", "none", "awake", cause, restart})
+				wantTimes = append(wantTimes, restart)
+				want = []float64{3, 3}
+			} else {
+				record(AwakeChange{"survivor", "owner", "awake", "none", cause, restart})
+				wantTimes = append(wantTimes, last)
+			}
+			totals, err := db.UsageTotals(ctx, restart.Add(time.Hour))
+			if err != nil || len(totals) != len(want) {
+				t.Fatalf("totals %+v: %v", totals, err)
+			}
+			for i, hours := range want {
+				if totals[i].AwakeSessionHours != hours || totals[i].PeakAwake != 2 {
+					t.Fatalf("day %d: %+v, want %v hours and peak 2", i, totals[i], hours)
+				}
+			}
+			rows, err := db.db.QueryContext(ctx, `SELECT record FROM usage_v1 ORDER BY id`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = rows.Close() }()
+			for _, at := range wantTimes {
+				var body []byte
+				var r usageRecord
+				if !rows.Next() || rows.Scan(&body) != nil || json.Unmarshal(body, &r) != nil || r.Awake == nil || !r.Awake.At.Equal(at) {
+					t.Fatalf("record %s, want time %s", body, at)
+				}
+			}
+			if rows.Next() || rows.Err() != nil {
+				t.Fatalf("unexpected record or row error: %v", rows.Err())
+			}
+		})
+	}
+}

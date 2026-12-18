@@ -9,11 +9,17 @@ import (
 
 // UsageBytes partitions a single de-duplicated walk, before the dashboard
 // truncates the list. A shared base stays with the server even when a
-// session has a hard link to it.
-func UsageBytes(dataDir string, sessions map[domain.RunID]bool) (controller, sandboxes uint64, err error) {
-	u := components(dataDir)
-	if len(u.Warnings) > 0 {
-		return 0, 0, fmt.Errorf("disk: usage: %s", strings.Join(u.Warnings, ", "))
+// session has a hard link to it. A capped tree contributes the bytes
+// measured before the cap and makes the reading partial.
+func UsageBytes(dataDir string, sessions map[domain.RunID]bool) (controller, sandboxes uint64, partial bool, err error) {
+	return usageBytes(components(dataDir), sessions)
+}
+
+func usageBytes(u Usage, sessions map[domain.RunID]bool) (controller, sandboxes uint64, partial bool, err error) {
+	// A file removed after the directory listing no longer contributes
+	// bytes. Keep the original warnings for other inventory consumers.
+	if len(u.Warnings) > u.cappedWarnings+u.vanishedWarnings {
+		return 0, 0, false, fmt.Errorf("disk: usage: %s", strings.Join(u.Warnings, ", "))
 	}
 	for _, e := range u.Entries {
 		key := domain.RunID(e.Key)
@@ -30,5 +36,5 @@ func UsageBytes(dataDir string, sessions map[domain.RunID]bool) (controller, san
 			controller += e.Bytes
 		}
 	}
-	return controller, sandboxes, nil
+	return controller, sandboxes, u.cappedWarnings > 0, nil
 }

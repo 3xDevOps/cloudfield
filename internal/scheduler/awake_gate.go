@@ -287,16 +287,35 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 // the sweep calls it for the changes no path reports. A session that
 // stopped being awake frees room for the wakes that wait.
 func (s *Scheduler) noteAwake(cause string) {
-	if s.observeAwake(cause) {
+	s.observeAwake(cause)
+	g := &s.awake
+	now := time.Now().UTC()
+	returns := s.returnsWaiting()
+	g.mu.Lock()
+	for _, ask := range returns {
+		if _, kept := g.waiting[ask.Run]; !kept {
+			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, wake: true}
+		}
+	}
+	wakes := false
+	for _, w := range g.waiting {
+		wakes = wakes || w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap
+	}
+	g.mu.Unlock()
+	if wakes {
 		s.wakeWaiting()
 	}
 }
 
-func (s *Scheduler) observeAwake(cause string) bool {
+func (s *Scheduler) observeAwake(cause string) {
 	g := &s.awake
 	if s.cfg.AwakeChanged != nil {
 		g.records.Lock()
 		defer g.records.Unlock()
+		// A partial inventory during recovery would close survivors.
+		if s.recovering.Load() && cause != "recovery" {
+			return
+		}
 	}
 	var entered, left []AwakeChange
 	g.mu.Lock()
@@ -331,18 +350,6 @@ func (s *Scheduler) observeAwake(cause string) bool {
 	}
 	g.known = awake
 	g.mu.Unlock()
-	returns := s.returnsWaiting()
-	g.mu.Lock()
-	for _, ask := range returns {
-		if _, kept := g.waiting[ask.Run]; !kept {
-			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, wake: true}
-		}
-	}
-	wakes := false
-	for _, w := range g.waiting {
-		wakes = wakes || w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap
-	}
-	g.mu.Unlock()
 	// A replacement seen in the same observation must not inflate the peak.
 	for _, change := range left {
 		s.cfg.AwakeChanged(change)
@@ -350,7 +357,6 @@ func (s *Scheduler) observeAwake(cause string) bool {
 	for _, change := range entered {
 		s.cfg.AwakeChanged(change)
 	}
-	return wakes
 }
 
 // wakeWaiting wakes the sleeping sessions whose wake waited and whose turn

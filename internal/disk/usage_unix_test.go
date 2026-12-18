@@ -19,8 +19,8 @@ func TestUsageSocket(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, newDatabase), []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	controller, sessions, err := UsageBytes(dir, nil)
-	if err != nil || controller != 4 || sessions != 0 {
+	controller, sessions, partial, err := UsageBytes(dir, nil)
+	if err != nil || partial || controller != 4 || sessions != 0 {
 		t.Fatalf("usage with socket: controller %d, sessions %d, error %v", controller, sessions, err)
 	}
 }
