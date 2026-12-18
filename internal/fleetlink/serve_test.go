@@ -535,6 +535,16 @@ func TestOrdersThisWorkerRefuses(t *testing.T) {
 		"a deadline inside its dates": {func(f *fakeFleet) string {
 			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.Deadline = signed.At(o.IssuedAt.Add(time.Second)) })
 		}, "deadline is before"},
+		"to remove a team from another worker": {func(f *fakeFleet) string {
+			return f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.WorkerID = "worker-other" })
+		}, "not this machine"},
+		"to remove a team with no epoch": {func(f *fakeFleet) string {
+			return f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.Epoch = 0 })
+		}, "no id, team, epoch or withdrawal number"},
+		"to remove a team with a drain's deadline": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.Action = fleet.ActionRemoveTeam })
+		}, "signed:"},
+		"to remove a team with nothing to carry it out": {func(f *fakeFleet) string { return f.removeTeamOrder(nil) }, "does not read"},
 		"signed under another kind": {func(f *fakeFleet) string {
 			now := time.Now()
 			return mustSign(f.t, f.placement, signed.MachineCertificate, fleet.MachineOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker,
@@ -697,7 +707,7 @@ func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
 			t.Errorf("policy check called with %+v; want this operator and cell, and the two keys at or above their floors", c)
 		}
 	}
-	if calls[0].kind != "limits" || calls[0].envelope != "limits-envelope" || calls[1].kind != "settings" || calls[1].envelope != "settings-envelope" {
+	if calls[0].kind != "settings" || calls[0].envelope != "settings-envelope" || calls[1].kind != "limits" || calls[1].envelope != "limits-envelope" {
 		t.Errorf("policy check calls = %+v", calls[:2])
 	}
 }
@@ -725,5 +735,116 @@ func TestOnlyALimitsKeyServesEveryCell(t *testing.T) {
 	floor := mustSign(t, f.root, signed.Floor, fleet.Floor{Version: 1, Operator: testOperator, Purpose: fleet.PurposeIdentity, CellID: "", MinSeq: 9})
 	if err := tr.addFloor(floor); err == nil {
 		t.Error("an identity floor for every cell was taken")
+	}
+}
+
+func TestAssignmentsLimitsAndRemovalsAreAppliedInOrderAndAgainAfterARestart(t *testing.T) {
+	shortIntervals(t)
+	f := newFakeFleet(t)
+	limitsKey := testKey(12)
+	now := time.Now()
+	certificate := fleet.Document{Kind: signed.KeyCertificate, Envelope: mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator,
+		Purpose: fleet.PurposeLimits, CellID: testCell, Seq: 1, PublicKey: pub(limitsKey), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(time.Hour))})}
+	remove := f.removeTeamOrder(nil)
+	// The reply lists them in another order than the one they are applied in.
+	f.answer = func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{
+			Orders: []string{remove},
+			Documents: []fleet.Document{
+				{Kind: signed.Limits, Envelope: "limits-envelope"},
+				{Kind: signed.ServeOrder, Envelope: "serve-order-envelope"},
+				{Kind: signed.Settings, Envelope: "settings-envelope"},
+				certificate,
+			},
+		}
+	}
+	dir := joinTest(t, f)
+
+	var mu sync.Mutex
+	var calls []string
+	var cleanup error
+	check := func(name string, purposeKey ed25519.PrivateKey, fail *error) Check {
+		return func(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, _ time.Time) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if operator != testOperator || cellID != testCell || len(keys) != 1 || encodeKey(keys[0]) != pub(purposeKey) {
+				t.Errorf("%s: called for operator %q, cell %q with %d keys; want this worker's and the one key of its purpose", name, operator, cellID, len(keys))
+			}
+			calls = append(calls, name+" "+kind+" "+envelope)
+			if fail != nil {
+				return *fail
+			}
+			return nil
+		}
+	}
+	serve := func(opts Options, until func() bool) {
+		t.Helper()
+		opts.Machine, opts.Released = testMachine(t, dir, time.Millisecond), func() error { return nil }
+		opts.VMs = func(context.Context) (int, error) { return 0, nil }
+		opts.Capacity = func() (int, uint64, uint64) { return 1, 1, 1 }
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- Serve(ctx, dir, opts) }()
+		waitFor(t, "the worker to get that far", until)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	acked := func() bool {
+		j, err := ReadJoined(dir)
+		return err == nil && j.AckSeq > 0
+	}
+	statusHas := func(text string) func() bool {
+		return func() bool {
+			s, err := ReadStatus(dir)
+			return err == nil && strings.Contains(s.Error, text)
+		}
+	}
+	want := []string{
+		"policy settings settings-envelope",
+		"assignment serve-order serve-order-envelope",
+		"policy limits limits-envelope",
+		"remove machine-order " + remove,
+	}
+
+	// Nothing takes assignments: the reply is not applied.
+	serve(Options{ApplyPolicy: check("policy", limitsKey, nil), RemoveTeam: check("remove", f.placement, nil)}, statusHas(`kind "serve-order", which this machine does not read`))
+	if acked() {
+		t.Fatal("a reply with a serve order nothing took was acknowledged")
+	}
+	mu.Lock()
+	if slices.Contains(calls, want[3]) {
+		t.Fatalf("the team was removed in a reply whose serve order was not applied: %q", calls)
+	}
+	mu.Unlock()
+
+	// The removal cannot finish yet: every document before it is applied,
+	// in order, and the reply stays unacknowledged.
+	cleanup = errors.New("the team's VMs are not gone yet")
+	mu.Lock()
+	calls = nil
+	mu.Unlock()
+	all := Options{ApplyPolicy: check("policy", limitsKey, nil), ApplyAssignment: check("assignment", f.identity, nil), RemoveTeam: check("remove", f.placement, &cleanup)}
+	serve(all, statusHas("the team's VMs are not gone yet"))
+	mu.Lock()
+	if len(calls) < 4 || !slices.Equal(calls[:4], want) {
+		t.Fatalf("applied %q, want %q", calls, want)
+	}
+	mu.Unlock()
+	if acked() {
+		t.Fatal("a reply whose removal failed was acknowledged")
+	}
+
+	// After a restart the same reply is applied again, whole, and then
+	// acknowledged.
+	mu.Lock()
+	cleanup, calls = nil, nil
+	mu.Unlock()
+	serve(all, acked)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) < 4 || !slices.Equal(calls[:4], want) {
+		t.Fatalf("after the restart applied %q, want %q", calls, want)
 	}
 }

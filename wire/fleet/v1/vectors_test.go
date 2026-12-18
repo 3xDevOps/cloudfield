@@ -86,6 +86,8 @@ func buildVectors(t *testing.T) vectors {
 		OrderID: "order-test-1", Action: ActionDrain, IssuedAt: signed.At(at), NotAfter: signed.At(at.Add(time.Minute)), Deadline: signed.At(at.Add(4 * time.Hour))})
 	doc("deny_list", keys["identity"], signed.DenyList, DenyList{Version: 1, Operator: testOperator, CellID: testCell, Seq: 1, IssuedAt: signed.At(at),
 		Controllers: []string{}, Workers: []string{testWorker}, Teams: []string{}})
+	doc("machine_order_remove_team", keys["placement"], signed.MachineOrder, RemoveTeamOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker,
+		OrderID: "order-test-2", Action: ActionRemoveTeam, TeamID: "tabcdefghijkl", Epoch: 3, WithdrawalSeq: 17, IssuedAt: signed.At(at), NotAfter: signed.At(at.Add(10 * time.Minute))})
 	settings := Settings{Profile: "shared", Targets: []string{"10.0.0.5:2222"}, MaxRTTMicros: 3000, BuildSHA256: testBuild,
 		MinMicrocode: map[string]uint32{"GenuineIntel-6-143-8": 0x2b000603}}
 	enc := base64.RawURLEncoding.EncodeToString
@@ -155,6 +157,7 @@ func TestCommittedVectorsVerify(t *testing.T) {
 		"machine_certificate":       {"identity", signed.MachineCertificate, &MachineCertificate{}},
 		"deny_list":                 {"identity", signed.DenyList, &DenyList{}},
 		"machine_order_drain":       {"placement", signed.MachineOrder, &MachineOrder{}},
+		"machine_order_remove_team": {"placement", signed.MachineOrder, &RemoveTeamOrder{}},
 		"worker_join_token":         {"worker", signed.WorkerJoin, &WorkerJoin{}},
 		"worker_join_identity":      {"worker", signed.WorkerJoin, &WorkerJoin{}},
 		"worker_report_testing":     {"worker", signed.WorkerReport, &Report{}},

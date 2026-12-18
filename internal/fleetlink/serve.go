@@ -22,6 +22,12 @@ var (
 	rttInterval    = 5 * time.Minute
 )
 
+// Check takes one signed document of this worker's operator and cell with
+// the keys that may have signed it now. It checks the envelope under
+// those keys, applies it durably, and answers a document it has already
+// applied as it did the first time.
+type Check func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error
+
 // Options is what Serve reads of the machine it runs on.
 type Options struct {
 	Machine Machine
@@ -31,11 +37,16 @@ type Options struct {
 	// given left because its controller released it. Until then a drain
 	// with no VM left is not over.
 	Released func() error
-	// ApplyPolicy takes a limits or settings document of this worker's
-	// operator with the keys that may have signed it now. It checks the
-	// envelope and applies it; an error, or no ApplyPolicy, leaves the
-	// reply unacknowledged.
-	ApplyPolicy func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error
+	// ApplyPolicy takes each limits and settings document, with the limits
+	// keys in force. ApplyAssignment takes each serve order, with the
+	// identity keys. RemoveTeam takes each machine order to remove a team,
+	// once a placement key's signature on it held and it names this
+	// worker, with the placement keys. A reply is acknowledged only when
+	// every one of them returned nil; a document with no Check is not
+	// applied.
+	ApplyPolicy     Check
+	ApplyAssignment Check
+	RemoveTeam      Check
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
 }
@@ -184,11 +195,13 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	return drainStarted, writeJSON(statusPath(w.dataDir), s)
 }
 
-// apply takes what a reply carries: key certificates and floors first,
-// since an order may be signed by a key the same reply certifies, then the
-// deny list and a renewed machine certificate, then orders. It applies all
-// it can and returns the first thing it could not, a document of a kind
-// it does not read included: such a reply is never acknowledged.
+// apply takes what a reply carries, in an order that does not depend on
+// the reply's: key certificates and floors first, since anything else may
+// be signed by a key the same reply certifies; then the deny list,
+// settings, assignments and limits; then a renewed machine certificate;
+// then orders. It applies all it can and returns the first thing it could
+// not, a document of a kind it does not read included: such a reply is
+// never acknowledged.
 func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
 	keep := func(err error) {
@@ -202,17 +215,22 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			keep(j.addKeyCertificate(d.Envelope))
 		case signed.Floor:
 			keep(j.addFloor(d.Envelope))
-		case signed.DenyList, signed.Limits, signed.Settings:
+		case signed.DenyList, signed.Settings, signed.ServeOrder, signed.Limits:
 		default:
 			keep(fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", d.Kind))
 		}
 	}
-	for _, d := range reply.Documents {
-		switch d.Kind {
-		case signed.DenyList:
-			keep(j.addDenyList(d.Envelope, now))
-		case signed.Limits, signed.Settings:
-			keep(w.applyPolicy(ctx, d, now))
+	for _, kind := range []signed.Kind{signed.DenyList, signed.Settings, signed.ServeOrder, signed.Limits} {
+		for _, d := range reply.Documents {
+			switch {
+			case d.Kind != kind:
+			case kind == signed.DenyList:
+				keep(j.addDenyList(d.Envelope, now))
+			case kind == signed.ServeOrder:
+				keep(w.hand(ctx, w.opts.ApplyAssignment, fleet.PurposeIdentity, kind, d.Envelope, now))
+			default:
+				keep(w.hand(ctx, w.opts.ApplyPolicy, fleet.PurposeLimits, kind, d.Envelope, now))
+			}
 		}
 	}
 	if reply.MachineCertificate != "" {
@@ -223,7 +241,28 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		}
 	}
 	for _, token := range reply.Orders {
-		order, err := j.drainOrder(token, j.WorkerID, now)
+		payload, action, err := j.machineOrder(token, now)
+		if err != nil {
+			keep(err)
+			continue
+		}
+		if action == fleet.ActionRemoveTeam {
+			// A removal follows the assignments and limits of its reply,
+			// so it waits for a reply in which all of them were applied.
+			if first != nil {
+				continue
+			}
+			if err = j.removeTeamOrder(payload, j.WorkerID); err == nil {
+				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+			}
+			keep(err)
+			continue
+		}
+		if action != fleet.ActionDrain {
+			keep(fmt.Errorf("the machine order asks for %q, which this machine does not do", action))
+			continue
+		}
+		order, err := j.drainOrder(payload, j.WorkerID)
 		if err != nil {
 			keep(err)
 			continue
@@ -254,22 +293,22 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 	return drainStarted, first
 }
 
-// applyPolicy hands a limits or settings document to Options.ApplyPolicy
-// with the limits keys the root certifies for this worker now.
-func (w *worker) applyPolicy(ctx context.Context, d fleet.Document, now time.Time) error {
-	if w.opts.ApplyPolicy == nil {
-		return fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", d.Kind)
+// hand gives a signed document to the check that owns it, with the keys of
+// purpose that are in force now. No check, or no key, is an error.
+func (w *worker) hand(ctx context.Context, check Check, purpose string, kind signed.Kind, envelope string, now time.Time) error {
+	if check == nil {
+		return fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", kind)
 	}
 	var keys []ed25519.PublicKey
-	for _, c := range w.joined.keys(fleet.PurposeLimits, now) {
+	for _, c := range w.joined.keys(purpose, now) {
 		key, err := decodeKey(c.PublicKey)
 		if err != nil {
-			return fmt.Errorf("a %s key certificate: %w", fleet.PurposeLimits, err)
+			return fmt.Errorf("a %s key certificate: %w", purpose, err)
 		}
 		keys = append(keys, key)
 	}
 	if len(keys) == 0 {
-		return fmt.Errorf("this machine holds no usable %s key for the %s", fleet.PurposeLimits, d.Kind)
+		return fmt.Errorf("this machine holds no usable %s key for the %s", purpose, kind)
 	}
-	return w.opts.ApplyPolicy(ctx, w.joined.Operator, w.joined.CellID, string(d.Kind), d.Envelope, keys, now)
+	return check(ctx, w.joined.Operator, w.joined.CellID, string(kind), envelope, keys, now)
 }

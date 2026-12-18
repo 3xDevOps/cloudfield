@@ -126,16 +126,16 @@ func TestEachFlipRefusesAndNamesIt(t *testing.T) {
 		}, "nospectre_v2"},
 		{"microcode below the minimum", Microcode, func(_ *testing.T, _ Host, p *Policy) {
 			p.MinMicrocode = map[string]uint32{cpuKey: 0x2b000604}
-		}, "0x2b000603 and the minimum is 0x2b000604"},
+		}, "0x2b000603, below the minimum of 0x2b000604"},
 		{"one CPU below the minimum", Microcode, func(t *testing.T, h Host, _ *Policy) {
 			write(t, h, "proc/cpuinfo", strings.Replace(cpuinfo, "0x2b000603", "0x2b000111", 1))
 		}, "0x2b000111"},
 		{"CPU not in the list", Microcode, func(_ *testing.T, _ Host, p *Policy) {
 			p.MinMicrocode = map[string]uint32{"AuthenticAMD-25-17-1": 1}
-		}, "is not in the list"},
+		}, "must be in the list of microcode minimums, which does not name it"},
 		{"no list of minimums", Microcode, func(_ *testing.T, _ Host, p *Policy) {
 			p.MinMicrocode = nil
-		}, "is not in the list"},
+		}, "must be in the list of microcode minimums, which does not name it"},
 		{"data directory on a plain partition", DiskEncryption, func(_ *testing.T, _ Host, p *Policy) {
 			p.DataDir = "/srv/aether"
 		}, "block device 8:2"},

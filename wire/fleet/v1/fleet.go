@@ -34,8 +34,12 @@ const (
 	PurposeLimits = "limits"
 )
 
-// ActionDrain is the one action of a machine order a worker takes.
-const ActionDrain = "drain"
+// The actions of a machine order. The action decides the payload:
+// MachineOrder for ActionDrain, RemoveTeamOrder for ActionRemoveTeam.
+const (
+	ActionDrain      = "drain"
+	ActionRemoveTeam = "remove-team"
+)
 
 // The states a worker reports.
 const (
@@ -211,6 +215,23 @@ type MachineOrder struct {
 	NotAfter signed.Time `json:"not_after"`
 	// Deadline is when what a drain has not emptied is stopped.
 	Deadline signed.Time `json:"deadline"`
+}
+
+// RemoveTeamOrder is a placement key's order to one worker to drop a team
+// for good, after the team's assignment to the worker was withdrawn at
+// Epoch and WithdrawalSeq.
+type RemoveTeamOrder struct {
+	Version       int         `json:"version"`
+	Operator      string      `json:"operator"`
+	CellID        string      `json:"cell_id"`
+	WorkerID      string      `json:"worker_id"`
+	OrderID       string      `json:"order_id"`
+	Action        string      `json:"action"`
+	TeamID        string      `json:"team_id"`
+	Epoch         uint64      `json:"epoch"`
+	WithdrawalSeq uint64      `json:"withdrawal_seq"`
+	IssuedAt      signed.Time `json:"issued_at"`
+	NotAfter      signed.Time `json:"not_after"`
 }
 
 // DenyList is the whole of what a cell no longer trusts: each list

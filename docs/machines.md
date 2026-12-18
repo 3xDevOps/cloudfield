@@ -241,7 +241,7 @@ sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host selftest --profile shared
 ok    hyperthreading         hyperthreading is off
 ok    nested-virtualization  neither kvm_intel nor kvm_amd is loaded
 ok    page-merging           this kernel has no page merging
-FAIL  swap                   swap is on: /swapfile; run swapoff -a and remove it from /etc/fstab
+FAIL  swap                   swap is on (/swapfile) and must be off
 ok    mitigations            the kernel command line turns no mitigation off
 ```
 

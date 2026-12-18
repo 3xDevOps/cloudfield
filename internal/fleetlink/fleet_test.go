@@ -113,6 +113,16 @@ func (f *fakeFleet) drainOrder(key ed25519.PrivateKey, id string, edit func(*fle
 	return mustSign(f.t, key, signed.MachineOrder, o)
 }
 
+func (f *fakeFleet) removeTeamOrder(edit func(*fleet.RemoveTeamOrder)) string {
+	now := time.Now()
+	o := fleet.RemoveTeamOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, OrderID: "remove-1", Action: fleet.ActionRemoveTeam,
+		TeamID: "tabcdefghijkl", Epoch: 3, WithdrawalSeq: 17, IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(10 * time.Minute))}
+	if edit != nil {
+		edit(&o)
+	}
+	return mustSign(f.t, f.placement, signed.MachineOrder, o)
+}
+
 func selfSigned(t *testing.T) (der []byte, key *ecdsa.PrivateKey) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

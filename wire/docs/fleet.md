@@ -41,7 +41,8 @@ keys; those keys sign the rest.
 | `floor` | The root | `version`, `operator`, `purpose`, `cell_id`, `min_seq` |
 | `machine-certificate` | An identity key | `version`, `operator`, `cell_id`, `worker_id`, `public_key`, `classes`, `issued_at`, `not_after` |
 | `deny-list` | An identity key | `version`, `operator`, `cell_id`, `seq`, `issued_at`, `controllers`, `workers`, `teams` |
-| `machine-order` | A placement key | `version`, `operator`, `cell_id`, `worker_id`, `order_id`, `action`, `issued_at`, `not_after`, `deadline` |
+| `machine-order`, `action` `drain` | A placement key | `version`, `operator`, `cell_id`, `worker_id`, `order_id`, `action`, `issued_at`, `not_after`, `deadline` |
+| `machine-order`, `action` `remove-team` | A placement key | `version`, `operator`, `cell_id`, `worker_id`, `order_id`, `action`, `team_id`, `epoch`, `withdrawal_seq`, `issued_at`, `not_after` |
 | `worker-join` | The worker | `version`, `public_key`, `credential_sha256`, `issued_at` |
 | `worker-report` | The worker | The [report](#the-report) |
 
@@ -170,15 +171,20 @@ pass by ignoring its settings. Nothing is placed on a worker before a
 
 Every member is optional.
 
-- `documents` are `key-certificate`, `floor`, `deny-list`, `limits` and
-  `settings`. The kind beside each envelope lets the worker pick the key
-  to check it with before it parses anything. This package does not
-  define the payload of `limits` or `settings`: a worker checks each
-  under the `limits` keys in force, after the key certificates and floors
-  of the same reply.
+- `documents` are `key-certificate`, `floor`, `deny-list`, `settings`,
+  `serve-order` and `limits`. The kind beside each envelope lets the
+  worker pick the key to check it with before it parses anything. This
+  package does not define the payload of `settings`, `limits` or
+  `serve-order`: a worker checks `settings` and `limits` under the
+  `limits` keys in force, and a `serve-order`, which assigns a team to
+  the worker, under the identity keys.
 - `machine_certificate` renews the worker's certificate, which lasts 24
   hours and is renewed from 12.
 - `orders` are machine orders for this worker.
+
+Whatever order a reply lists them in, a worker applies key certificates
+and floors first, then the deny list, settings, serve orders and limits,
+then a renewed machine certificate, then orders.
 
 The service sends what is current with every reply, and the worker applies
 it again without effect. The worker raises `ack_seq` only when it has
@@ -206,6 +212,21 @@ The worker reports `drained` when it holds no VM and can show that every
 VM it held was released by its controller; an empty machine alone is not
 that. It removes nothing and never leaves the pool by itself: denying its certificate and removing it
 are the service's, after `drained`.
+
+### Removing a team
+
+A `machine-order` with `action` `remove-team` tells one worker to drop a
+team for good, after the team's assignment to it was withdrawn at `epoch`
+and `withdrawal_seq`. It has no `deadline`. The worker reads `action`
+only once a placement key's signature on the order held, then reads the
+payload that action has, and refuses one that is not for its operator,
+cell and id, or that lacks `order_id`, `team_id`, a positive `epoch` or
+`withdrawal_seq`, or an `issued_at` before its `not_after`.
+
+A removal is carried out only in a reply whose every document was
+applied, and acknowledged with that reply. The same order sent again
+after it was carried out is answered as the first time and removes
+nothing more.
 
 ## Vectors
 

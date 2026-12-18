@@ -116,7 +116,7 @@ func (m Machine) Local(s fleet.Settings) (build string, failures []Failure) {
 	case s.BuildSHA256 == "":
 		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: "the fleet service named no build for this machine to run"})
 	case !strings.EqualFold(build, s.BuildSHA256):
-		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("this machine runs the binary with SHA-256 %s and the fleet service expects %s", build, s.BuildSHA256)})
+		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("this machine runs the binary with SHA-256 %s and must run %s", build, s.BuildSHA256)})
 	}
 	return build, failures
 }

@@ -2,6 +2,7 @@ package fleetlink
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -124,12 +125,12 @@ func (t *trust) keys(purpose string, now time.Time) []fleet.KeyCertificate {
 	return live
 }
 
-// openSigned checks token as a document of kind signed by a key of
-// purpose, and returns the certificate of the key that signed it.
-func (t *trust) openSigned(purpose string, kind signed.Kind, token string, v any, now time.Time) (fleet.KeyCertificate, error) {
+// openPayload returns the payload of token once a key of purpose that is
+// usable now signed it as a document of kind, with that key's certificate.
+func (t *trust) openPayload(purpose string, kind signed.Kind, token string, now time.Time) ([]byte, fleet.KeyCertificate, error) {
 	keys := t.keys(purpose, now)
 	if len(keys) == 0 {
-		return fleet.KeyCertificate{}, fmt.Errorf("this machine holds no usable %s key for the %s", purpose, kind)
+		return nil, fleet.KeyCertificate{}, fmt.Errorf("this machine holds no usable %s key for the %s", purpose, kind)
 	}
 	var last error
 	for _, c := range keys {
@@ -143,9 +144,19 @@ func (t *trust) openSigned(purpose string, kind signed.Kind, token string, v any
 			last = fmt.Errorf("%s: %w", kind, err)
 			continue
 		}
-		return c, decode(kind, payload, v)
+		return payload, c, nil
 	}
-	return fleet.KeyCertificate{}, last
+	return nil, fleet.KeyCertificate{}, last
+}
+
+// openSigned checks token as a document of kind signed by a key of
+// purpose, and returns the certificate of the key that signed it.
+func (t *trust) openSigned(purpose string, kind signed.Kind, token string, v any, now time.Time) (fleet.KeyCertificate, error) {
+	payload, c, err := t.openPayload(purpose, kind, token, now)
+	if err != nil {
+		return fleet.KeyCertificate{}, err
+	}
+	return c, decode(kind, payload, v)
 }
 
 // machineCertificate checks token as this worker's certificate: signed by
@@ -172,12 +183,29 @@ func (t *trust) machineCertificate(token string, own ed25519.PublicKey, workerID
 	return c, checkWindow("machine certificate", c.IssuedAt.Time, c.NotAfter.Time, now)
 }
 
-// drainOrder checks token as an order to drain this worker, signed by a
-// placement key that is usable now. The caller checks the order's own
-// dates.
-func (t *trust) drainOrder(token, workerID string, now time.Time) (fleet.MachineOrder, error) {
+// machineOrder returns the payload and the action of token once a
+// placement key that is usable now signed it as a machine order. The
+// action decides which payload the order has, so it is read first, and
+// only from bytes whose signature held.
+func (t *trust) machineOrder(token string, now time.Time) (payload []byte, action string, err error) {
+	payload, _, err = t.openPayload(fleet.PurposePlacement, signed.MachineOrder, token, now)
+	if err != nil {
+		return nil, "", err
+	}
+	var head struct {
+		Action string `json:"action"`
+	}
+	if err = json.Unmarshal(payload, &head); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", signed.MachineOrder, err)
+	}
+	return payload, head.Action, nil
+}
+
+// drainOrder reads payload as an order to drain this worker. The caller
+// checks the order's own dates.
+func (t *trust) drainOrder(payload []byte, workerID string) (fleet.MachineOrder, error) {
 	var o fleet.MachineOrder
-	if _, err := t.openSigned(fleet.PurposePlacement, signed.MachineOrder, token, &o, now); err != nil {
+	if err := decode(signed.MachineOrder, payload, &o); err != nil {
 		return o, err
 	}
 	switch {
@@ -185,14 +213,33 @@ func (t *trust) drainOrder(token, workerID string, now time.Time) (fleet.Machine
 		return o, fmt.Errorf("the machine order is version %d and this machine reads %d", o.Version, documentVersion)
 	case o.Operator != t.Operator || o.CellID != t.CellID || o.WorkerID != workerID:
 		return o, fmt.Errorf("the machine order is for worker %q in cell %q, not this machine", o.WorkerID, o.CellID)
-	case o.Action != fleet.ActionDrain:
-		return o, fmt.Errorf("the machine order asks for %q, which this machine does not do", o.Action)
 	case o.OrderID == "" || o.Deadline.IsZero():
 		return o, errors.New("the machine order has no id or no deadline")
 	case o.Deadline.Before(o.NotAfter.Time):
 		return o, errors.New("the machine order's deadline is before the end of its own dates")
 	}
 	return o, nil
+}
+
+// removeTeamOrder checks that payload is an order for this worker to drop
+// a team. Whether the order is in its dates, new or a repeat, and matches
+// a withdrawal, is for whoever holds the teams.
+func (t *trust) removeTeamOrder(payload []byte, workerID string) error {
+	var o fleet.RemoveTeamOrder
+	if err := decode(signed.MachineOrder, payload, &o); err != nil {
+		return err
+	}
+	switch {
+	case o.Version != documentVersion:
+		return fmt.Errorf("the machine order is version %d and this machine reads %d", o.Version, documentVersion)
+	case o.Operator != t.Operator || o.CellID != t.CellID || o.WorkerID != workerID:
+		return fmt.Errorf("the machine order is for worker %q in cell %q, not this machine", o.WorkerID, o.CellID)
+	case o.OrderID == "" || o.TeamID == "" || o.Epoch == 0 || o.WithdrawalSeq == 0:
+		return errors.New("the machine order to remove a team has no id, team, epoch or withdrawal number")
+	case !o.IssuedAt.Before(o.NotAfter.Time):
+		return errors.New("the machine order to remove a team does not end after it was issued")
+	}
+	return nil
 }
 
 // addDenyList keeps token when it is a deny list for this cell newer than
