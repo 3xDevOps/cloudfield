@@ -94,7 +94,7 @@ describe('GitHub repository onboarding', () => {
     expect(useStore.getState().workspaces[workspace.id]).toEqual(imported.workspace)
     expect(screen.getByRole('button', { name: 'Use repository' })).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByRole('button', { name: 'Source settings' }))
-    expect(await screen.findByRole('heading', { name: 'Workspace Source' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Repository source' })).toBeTruthy()
     await screen.findByText('GitHub is not connected.')
     fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
     await screen.findByText(`Connected as ${page.account.login}`)

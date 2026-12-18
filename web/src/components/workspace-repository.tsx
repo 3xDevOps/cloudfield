@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { GitBranch, Monitor, Upload } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { api, type Api } from '@/lib/api'
@@ -12,7 +12,7 @@ import { RepoStep } from '@/routes/onboarding/repo-step'
 import { OnboardingSourceOption } from '@/routes/onboarding/source-option'
 import { useStore } from '@/store'
 import { androidGateway, type Capability } from '@/lib/capability'
-import { useCommandName, useIsAdmin } from '@/store/hooks'
+import { useCommandName, useIsWorkspaceAdmin } from '@/store/hooks'
 
 type WorkspaceRepositoryProps = {
   client?: Api
@@ -22,15 +22,14 @@ type WorkspaceRepositoryProps = {
   onLocalChange?: (local: boolean) => void
   back?: ReactNode
   onNext?: () => void
-  advancedOpen?: boolean
   /** Shown above the Continue row. */
   children?: ReactNode
 }
 
-export function WorkspaceRepository({ client = api, caps, workspace, initialLocal = false, onLocalChange, back, onNext, advancedOpen, children }: WorkspaceRepositoryProps) {
+export function WorkspaceRepository({ client = api, caps, workspace, initialLocal = false, onLocalChange, back, onNext, children }: WorkspaceRepositoryProps) {
   const identity = useStore((state) => state.identityKey)
   const epoch = useStore((state) => state.connectionEpoch)
-  const isAdmin = useIsAdmin()
+  const isAdmin = useIsWorkspaceAdmin(workspace.id)
   const cli = useCommandName()
   const [local, setLocal] = useState(initialLocal)
   const canReadSource = caps.hasMethod('workspace.mirror.status')
@@ -42,54 +41,53 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
   const generation = scope.current.generation
   const [ownership, setOwnership] = useState<{ generation: number; status: WorkspaceMirrorResult } | null>(null)
   const source = ownership?.generation === generation ? ownership.status : null
-  const onStatusChange = useCallback((status: WorkspaceMirrorResult) => {
-    if (scope.current.generation === generation) setOwnership({ generation, status })
+  const onStatusChange = useCallback((status: WorkspaceMirrorResult | null) => {
+    if (scope.current.generation === generation) setOwnership(status && { generation, status })
   }, [generation])
 
   const packaged = androidGateway(caps)
-  const notReady = source?.enabled === true && (source.status !== 'ready' || !source.accepted_commit)
   // Only onboarding checks the base; the settings page reads nothing extra.
   const base = useSourceCheck(client, onNext ? workspace.id : undefined, caps)
-  const verified = base.checked && base.error === null && caps.hasMethod('files.tree')
+  const verified = source?.enabled ? source.status === 'ready' && !!source.accepted_commit : base.checked && base.error === null && caps.hasMethod('files.tree')
 
   return <section aria-label="Workspace repository" className="flex min-w-0 flex-col gap-4">
-    {notReady && (
-      <Callout tone="needs-you" title={`The server's copy is ${source.status ?? 'pending'}`}>
-        {source.last_error || ('Sessions start once it is verified and adopted. ' + (source.status !== 'pending' || !source.observed_commit ? 'Open Advanced to review it.' : isAdmin ? 'Adopt it with Review source mirror → Adopt candidate under Advanced.' : 'Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced.'))}
-      </Callout>
-    )}
-    {!packaged && <div className="flex flex-col items-start gap-2">
-      <h3 className="text-ui font-medium text-text">Local clone</h3>
-      {verified && !local && onNext && (
-        <p className="text-ui-sm text-text"><Code>{workspace.base_branch}</Code> is ready on the server. You can continue without linking a local clone.</p>
-      )}
-      {base.treeError && <p className="text-ui-sm text-muted break-words">{base.treeError}</p>}
-      <p className="text-ui-sm text-muted">
-        {source?.enabled
-          ? 'Link a clone on this computer to pull session branches. The base branch stays server-owned.'
-          : <>Linking adds an <Code>aether</Code> remote to your clone. Your history and origin stay as they are. To send <Code>{workspace.base_branch}</Code> to the server, choose <strong className="font-medium">Push now</strong> or run the Git command.</>}
-      </p>
-      {!local && <Button size="sm" variant="secondary" onClick={() => { setLocal(true); onLocalChange?.(true) }}>Link local repository</Button>}
-      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} baseMissing={base.missing} baseReady={verified} rechecking={base.checking} onRecheck={base.retry} extra={children} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
+    {canReadSource ? <OnboardingSourceOption
+      key={generation}
+      client={client}
+      workspaceID={workspace.id}
+      canManageSource={isAdmin}
+      githubAvailable={caps.hasMethod('github.oauth.start') && caps.hasMethod('github.repositories.list')}
+      onStatusChange={onStatusChange}
+    /> : <p className="text-ui-sm text-muted">This gateway cannot check the repository source. You can link a clone, but base pushes are unavailable.</p>}
+    {!source?.enabled && <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted"><GitBranch aria-hidden className="size-3.5 shrink-0" />Local base <Code className="break-all">{workspace.base_branch}</Code></p>}
+    <Collapsible className="border-t border-seam pt-2">
+      <CollapsibleTrigger className="flex-wrap gap-x-2">
+        <Upload aria-hidden className="size-3.5 shrink-0 text-muted" />
+        <span className="font-medium">Publish destination</span>
+        <span className="min-w-0 break-all text-ui-sm text-muted">{workspace.origin || 'Not configured'}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="flex flex-col gap-2 pt-2 text-ui-sm text-muted">
+        <p>New sessions use this URL as <Code>origin</Code> for pushes and pull requests. Connecting a source does not change it or grant write access.</p>
+        <p>To set it, run this on your linked computer with a URL you can push to:</p>
+        <CodeBlock className="whitespace-pre-wrap break-words">{`${cli} workspace origin --workspace ${shellQuote(workspace.id)} https://your-git-host/your-team/your-repository.git`}</CodeBlock>
+      </CollapsibleContent>
+    </Collapsible>
+    {!packaged && <div className="flex min-w-0 flex-col items-start gap-2 border-t border-seam pt-3">
+      <div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-52 space-y-1">
+          <h3 className="flex items-center gap-2 text-ui font-medium text-text"><Monitor aria-hidden className="size-4 text-muted" />Local clone</h3>
+          {verified && !local && onNext && !source?.enabled && (
+            <p className="text-ui-sm text-text"><Code>{workspace.base_branch}</Code> is ready on the server. You can continue without linking a local clone.</p>
+          )}
+          {!source?.enabled && base.treeError && <p className="text-ui-sm text-muted break-words">{base.treeError}</p>}
+          <p className="text-ui-sm text-muted">{source?.enabled
+            ? 'Pull session branches to your computer.'
+            : <>Add an <Code>aether</Code> remote without changing origin or your history.</>}</p>
+        </div>
+        {!local && <Button size="sm" variant="secondary" onClick={() => { setLocal(true); onLocalChange?.(true) }}>Link local repository</Button>}
+      </div>
+      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} baseMissing={!source?.enabled && base.missing} baseReady={verified} rechecking={base.checking} onRecheck={base.retry} extra={children} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
     </div>}
-    <div className="border-t border-seam pt-1">
-      <Collapsible defaultOpen={advancedOpen}>
-        <CollapsibleTrigger>
-          <span className="font-medium">Advanced</span>
-          <span className="min-w-0 truncate text-muted">Repository source and publishing destination</span>
-        </CollapsibleTrigger>
-        <CollapsibleContent forceMount className="flex flex-col gap-4 pt-2 pl-5 data-[state=closed]:hidden">
-          {canReadSource ? <OnboardingSourceOption key={generation} client={client} workspaceID={workspace.id} canManageSource={isAdmin} onStatusChange={onStatusChange} /> : <p className="text-ui-sm text-muted">This gateway does not offer source status, so source ownership cannot be checked. Linking works, but base pushes stay off until local-only ownership is confirmed; ask an administrator to verify the source with Review source mirror on the workspace settings page before launching.</p>}
-          <div className="flex flex-col gap-1.5">
-            <h4 className="text-ui font-medium text-text">Checkout origin</h4>
-            <p className="break-words font-code text-ui-sm">{workspace.origin || 'Not configured; new session checkouts have no publishing remote.'}</p>
-            <p className="text-ui-sm text-muted">The upstream URL a session checkout publishes to, not the read-only source. To change it, run this on your linked computer with the intended URL:</p>
-            <CodeBlock className="whitespace-pre-wrap break-words">{`${cli} workspace origin --workspace ${shellQuote(workspace.id)} https://your-git-host/your-team/your-repository.git`}</CodeBlock>
-          </div>
-          <p className="text-ui-sm text-muted">A read-only deploy key only lets the server fetch. To publish branches or pull requests, set up your own Git or gh credentials in your environment and get upstream permission.</p>
-        </CollapsibleContent>
-      </Collapsible>
-    </div>
     {(!local || packaged) && children}
     {!local && (onNext || back) && <div className={actionRow}>
       {onNext && <Button onClick={onNext}>Continue</Button>}

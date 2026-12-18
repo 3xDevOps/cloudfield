@@ -1,82 +1,61 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { GitHubConnection } from '@/components/github-connection'
+import { GitHubRepositoryPicker, type RepositoryChoice } from '@/components/github-repository-picker'
+import { Check, Download, ExternalLink, GitBranch, GitCommitHorizontal, GitHub, KeyRound, Pencil, RefreshCw, Unplug } from '@/components/icons'
+import { RepositorySource, sourceState } from '@/components/repository-source'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Code } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { CopyButton } from '@/components/ui/copy-button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FormField } from '@/components/ui/form-field'
+import { Input } from '@/components/ui/input'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { Textarea } from '@/components/ui/textarea'
+import { api, type Api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
-import { api, type Api } from '@/lib/api'
-import type {
-  WorkspaceMirrorAuth,
-  WorkspaceMirrorResult,
-} from '@/lib/types'
+import type { WorkspaceMirrorAuth, WorkspaceMirrorResult } from '@/lib/types'
+import { githubRepository } from '@/routes/diff/publish-target'
 import { useStore } from '@/store'
-import { useIsAdmin } from '@/store/hooks'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
-import { GitHubConnection } from '@/components/github-connection'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 
-
-function githubDeployKeyURL(source: string): string | null {
-  const normalized = source.trim().replace(/\.git$/, '')
-  let path = ''
-  if (normalized.startsWith('https://github.com/')) {
-    path = normalized.slice('https://github.com/'.length)
-  } else {
-    const match = normalized.match(/^(?:ssh:\/\/git@|git@)github\.com[/:](.+)$/)
-    path = match?.[1] ?? ''
-  }
-  if (!path || path.split('/').length !== 2 || path.includes('?') || path.includes('#')) {
-    return null
-  }
-  return `https://github.com/${path}/settings/keys`
-}
-
+type Action = 'configure' | 'fetch' | 'adopt' | 'disable' | 'status'
 
 export function WorkspaceMirrorDialog({
-  workspaceID,
-  client = api,
-  suggestedSource,
-  onStatusChange,
-  onClose,
+  workspaceID, client = api, initialAuth = 'public', githubAvailable, suggestedSource, onStatusChange, onClose,
 }: {
   workspaceID: string
   client?: Api
-  /** A checkout remote to offer before the workspace's existing origin. */
+  initialAuth?: 'github' | 'public'
+  githubAvailable?: boolean
   suggestedSource?: string
-  onStatusChange?: (result: WorkspaceMirrorResult) => void
+  onStatusChange?: (result: WorkspaceMirrorResult | null) => void
   onClose: () => void
 }) {
   const workspace = useStore((s) => s.workspaces[workspaceID])
-  const admin = useIsAdmin()
+  const caps = useCapability()
+  const canGitHub = githubAvailable ?? (caps.hasMethod('github.oauth.start') && caps.hasMethod('github.repositories.list'))
+  const canInstallKey = useIsSuperAdmin()
   const [result, setResult] = useState<WorkspaceMirrorResult | null>(null)
+  const [editing, setEditing] = useState(false)
   const [source, setSource] = useState(suggestedSource ?? workspace?.origin ?? '')
   const [branch, setBranch] = useState(workspace?.base_branch ?? 'main')
-  const [auth, setAuth] = useState<WorkspaceMirrorAuth>('public')
+  const [auth, setAuth] = useState<WorkspaceMirrorAuth>(initialAuth)
+  const [choice, setChoice] = useState<RepositoryChoice | null>(null)
   const [knownHosts, setKnownHosts] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
+  const [action, setAction] = useState<Action | null>('status')
   const [error, setError] = useState<string | null>(null)
-  const [disableStateUnavailable, setDisableStateUnavailable] = useState(false)
+  const [reviewStale, setReviewStale] = useState(false)
   const [confirmation, setConfirmation] = useState<'adopt' | 'disable' | null>(null)
   const publicKeyRef = useRef<HTMLPreElement>(null)
+  const commitRef = useRef<HTMLSpanElement>(null)
   const generation = useRef(0)
   const [contextVersion, setContextVersion] = useState(0)
   const previousContext = useRef({ client, workspaceID })
@@ -85,9 +64,8 @@ export function WorkspaceMirrorDialog({
     const reset = () => {
       generation.current += 1
       setContextVersion((version) => version + 1)
-      setResult(null); setSource(''); setBranch(''); setAuth('public'); setKnownHosts('')
-      setBusy(false); setLoading(true); setError(null); setConfirmation(null)
-      setDisableStateUnavailable(false)
+      setResult(null); setSource(''); setBranch(''); setAuth(initialAuth); setChoice(null); setKnownHosts('')
+      setEditing(false); setAction('status'); setError(null); setConfirmation(null); setReviewStale(false)
     }
     if (previousContext.current.client !== client || previousContext.current.workspaceID !== workspaceID) {
       previousContext.current = { client, workspaceID }
@@ -97,411 +75,248 @@ export function WorkspaceMirrorDialog({
       if (state.identityKey !== previous.identityKey || state.connectionEpoch !== previous.connectionEpoch || state.info?.member.id !== previous.info?.member.id || state.info?.member.role !== previous.info?.member.role) reset()
     })
     return () => { generation.current += 1; unsubscribe() }
-  }, [client, workspaceID])
+  }, [client, workspaceID, initialAuth])
 
-  const version = generation.current
-  const isCurrent = () => version === generation.current
-
+  const publish = useCallback((current: WorkspaceMirrorResult | null) => {
+    setResult(current)
+    setReviewStale(false)
+    onStatusChange?.(current)
+  }, [onStatusChange])
 
   useEffect(() => {
+    const version = generation.current
     let live = true
-    const requestVersion = generation.current
-    void client.workspaceMirrorStatus(workspaceID).then(
-      (current) => {
-        if (!live || requestVersion !== generation.current) return
-        setResult(current)
-        setDisableStateUnavailable(false)
-        onStatusChange?.(current)
-        if (current.enabled) {
-          setSource(current.source_url ?? '')
-          setBranch(current.branch ?? workspace?.base_branch ?? 'main')
-          setAuth(current.auth ?? 'public')
+    void client.workspaceMirrorStatus(workspaceID).then((current) => {
+      if (!live || version !== generation.current) return
+      publish(current)
+      setAction(null)
+    }, (cause) => {
+      if (!live || version !== generation.current) return
+      setError(message(cause))
+      setAction(null)
+    })
+    return () => { live = false }
+  }, [client, workspaceID, publish, contextVersion])
+
+  const busy = action !== null
+  const choosing = auth === 'github' && !choice
+  const configured = result?.enabled === true
+  const form = result && (!configured || editing)
+  const state = configured ? sourceState(result) : null
+  const disabling = state === 'disabling'
+  const ready = state === 'ready'
+  const candidate = state === 'review' ? result?.observed_commit : undefined
+  const repository = githubRepository(result?.source_url)
+  const url = auth === 'github' ? choice?.repo.clone_url : source.trim()
+  const key = auth === 'deploy-key'
+  const needsHostKey = key && url && !githubRepository(url)
+  const canSubmit = !!url && !!branch.trim() && (!needsHostKey || !!knownHosts.trim()) &&
+    (auth !== 'github' || !!choice?.repo.default_branch) && (!key || canInstallKey)
+
+  function editSource() {
+    if (!result) return
+    setError(null)
+    setAuth(result.auth === 'github' && canGitHub ? 'github' : result.auth === 'deploy-key' && canInstallKey ? 'deploy-key' : 'public')
+    setSource(result.source_url ?? '')
+    setBranch(result.branch ?? '')
+    setChoice(null)
+    setKnownHosts('')
+    setEditing(true)
+  }
+
+  async function run(operation: Action) {
+    if (busy) return
+    const version = generation.current
+    const current = () => version === generation.current
+    setAction(operation)
+    setError(null)
+    try {
+      if (operation === 'configure') {
+        if (!canSubmit) return
+        const saved = await client.workspaceMirrorConfigure({
+          workspace_id: workspaceID, source_url: url, branch: branch.trim(), auth,
+          ...(auth === 'github' && choice ? { github_account_id: choice.account.id } : {}),
+          ...(needsHostKey ? { known_hosts: knownHosts } : {}),
+        })
+        if (!current()) return
+        publish(saved)
+        setEditing(false)
+        // Configuring starts a new generation and rotates deploy keys. From here
+        // on, only fetch the saved source; never configure it again to retry.
+        if (key) return
+        setAction('fetch')
+      }
+      if (operation === 'adopt') {
+        if (!candidate || !result?.generation || reviewStale) return
+        const adopted = await client.workspaceMirrorAdopt(workspaceID, result.generation, candidate)
+        if (!current()) return
+        publish(adopted)
+        if (adopted.status === 'ready' && adopted.accepted_commit === candidate) {
+          toast.success('Repository ready for new sessions')
+          onClose()
         }
-        setLoading(false)
-      },
-      (err) => {
-        if (!live || requestVersion !== generation.current) return
-        setError(message(err))
-        setLoading(false)
-      },
-    )
-    return () => {
-      live = false
-    }
-  }, [client, workspaceID, workspace?.base_branch, onStatusChange, contextVersion])
-
-  const configure = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const current = await client.workspaceMirrorConfigure({
-        workspace_id: workspaceID,
-        source_url: source.trim(),
-        branch: branch.trim(),
-        auth,
-        ...(auth === 'deploy-key' && knownHosts.trim()
-          ? { known_hosts: knownHosts }
-          : {}),
-      })
-      if (!isCurrent()) return
-      setResult(current)
-      onStatusChange?.(current)
-    } catch (err) {
-      if (!isCurrent()) return
-      setError(message(err))
-    } finally {
-      if (isCurrent()) setBusy(false)
-    }
-  }
-
-  const refresh = async () => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const current = await client.workspaceMirrorRefresh(workspaceID)
-      if (!isCurrent()) return
-      setResult(current)
-      onStatusChange?.(current)
-    } catch (err) {
-      if (!isCurrent()) return
-      const refreshError = message(err)
-      setError(refreshError)
-      try {
-        const current = await client.workspaceMirrorStatus(workspaceID)
-        if (!isCurrent()) return
-        setResult(current)
-        onStatusChange?.(current)
-      } catch {
-        // Keep the original refresh error when the persisted status is unavailable.
+      } else if (operation === 'disable') {
+        const disabled = await client.workspaceMirrorDisable(workspaceID)
+        if (!current()) return
+        publish(disabled)
+        toast.success('Repository disconnected')
+        onClose()
+      } else {
+        const next = operation === 'status' ? await client.workspaceMirrorStatus(workspaceID) : await client.workspaceMirrorRefresh(workspaceID)
+        if (current()) publish(next)
+      }
+    } catch (cause) {
+      if (!current()) return
+      setError(message(cause))
+      if (operation === 'adopt') {
+        setReviewStale(true)
+      } else if (operation !== 'status') {
+        // A failed fetch can still leave a reviewable commit. A lost write
+        // response cannot tell us which source or deploy key is active.
+        try {
+          const persisted = await client.workspaceMirrorStatus(workspaceID)
+          if (!current()) return
+          publish(persisted)
+          if (persisted.generation !== result?.generation) setEditing(false)
+        } catch (readError) {
+          if (!current()) return
+          publish(null)
+          setEditing(false)
+          setError(`${message(cause)}\n${message(readError)}`)
+        }
       }
     } finally {
-      if (isCurrent()) setBusy(false)
+      if (current()) setAction(null)
     }
   }
 
-  const adopt = async () => {
-    if (busy || !result?.generation || !result.observed_commit) return
-    setBusy(true)
-    setError(null)
-    try {
-      const current = await client.workspaceMirrorAdopt(workspaceID, result.generation, result.observed_commit)
-      if (!isCurrent()) return
-      setResult(current)
-      onStatusChange?.(current)
-      toast.success('Workspace source candidate adopted')
-    } catch (err) {
-      if (!isCurrent()) return
-      setError(message(err))
-    } finally {
-      if (isCurrent()) setBusy(false)
-    }
-  }
+  const manage = <div className="flex flex-wrap gap-2">
+    <Button variant="secondary" size="sm" disabled={busy} onClick={editSource}><Pencil aria-hidden />Change source</Button>
+    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmation('disable')}><Unplug aria-hidden />Disconnect</Button>
+  </div>
 
-  const disable = async () => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const current = await client.workspaceMirrorDisable(workspaceID)
-      if (!isCurrent()) return
-      setResult(current)
-      setDisableStateUnavailable(false)
-      onStatusChange?.(current)
-      toast.success('Workspace source disabled')
-    } catch (err) {
-      if (!isCurrent()) return
-      setError(message(err))
-      // Only a successful status read can establish the next action.
-      setResult(null)
-      setDisableStateUnavailable(true)
-      try {
-        const current = await client.workspaceMirrorStatus(workspaceID)
-        if (!isCurrent()) return
-        setResult(current)
-        setDisableStateUnavailable(false)
-        onStatusChange?.(current)
-      } catch {
-        // Keep the original disable error and withhold all stale actions.
-      }
-    } finally {
-      if (isCurrent()) setBusy(false)
-    }
-  }
-
-  const isDisabling = result?.status === 'disabling'
-  const candidate =
-    result?.enabled &&
-    result.observed_commit &&
-    result.observed_commit !== result.accepted_commit
-      ? result.observed_commit
-      : null
-  const githubURL = auth === 'deploy-key' ? githubDeployKeyURL(source) : null
-  const configuredGithubURL =
-    result?.auth === 'deploy-key' ? githubDeployKeyURL(result.source_url ?? source) : null
-
-  return (
-    <>
-      <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[min(640px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
-          <DialogHeader>
-            <DialogTitle>Workspace Source</DialogTitle>
-            <DialogDescription>
-              {workspace?.name ?? workspaceID} · optional server-owned base source
-            </DialogDescription>
-          </DialogHeader>
-          <div className="min-h-0 space-y-4 overflow-y-auto -mx-1 px-1">
-            {loading && <p className="text-ui-sm text-muted">Loading source status…</p>}
-            {error && (
-              <p role="alert" className="border-l-2 border-state-failed/60 bg-state-failed/5 px-3 py-2 text-ui-sm text-state-failed">
-                {error}
-              </p>
-            )}
-            {disableStateUnavailable && (
-              <p role="status" className="text-ui-sm text-muted">
-                The persisted source state could not be confirmed after disable failed. Reopen the dialog before trying again.
-              </p>
-            )}
-            {!loading && result && (
-              <section aria-label="Source status" className="space-y-2 border-y bg-chrome/40 px-3 py-2.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <p className="text-ui-sm font-medium text-muted">State</p>
-                  <p className="font-code text-ui" data-testid="mirror-state">
-                    {isDisabling ? 'disabling' : result.enabled ? result.status ?? 'Unknown' : 'local-only'}
-                  </p>
+  return <>
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
+      <DialogContent showCloseButton={!busy} className="max-w-xl grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>{editing ? 'Change source' : form ? 'Connect repository' : candidate ? 'Review commit' : 'Repository source'}</DialogTitle>
+          <DialogDescription className="break-words">{workspace?.name ?? workspaceID}</DialogDescription>
+        </DialogHeader>
+        <div key={form ? 'edit' : 'status'} className="-mx-1 min-h-0 space-y-3 overflow-y-auto px-1 text-ui">
+          {error && <Callout tone="failed" role="alert" className="whitespace-pre-wrap break-words">{error}</Callout>}
+          {!result && <p role="status" className="text-ui-sm text-muted">{busy ? 'Checking repository…' : 'Check the source status before making changes.'}</p>}
+          {form && <form id="workspace-mirror" onSubmit={(event) => { event.preventDefault(); void run('configure') }}>
+            <fieldset disabled={busy} className="min-w-0 space-y-3">
+              {!choice && (canGitHub || canInstallKey) && <RadioPills className="max-w-full flex-wrap" aria-label="Authentication" value={auth} onValueChange={(value) => {
+                setAuth(value as WorkspaceMirrorAuth); setError(null); setChoice(null); setBranch(result.branch ?? workspace?.base_branch ?? 'main')
+              }}>
+                {canGitHub && <RadioPillsItem value="github">GitHub</RadioPillsItem>}
+                <RadioPillsItem value="public">Public HTTPS</RadioPillsItem>
+                {canInstallKey && <RadioPillsItem value="deploy-key">Deploy key</RadioPillsItem>}
+              </RadioPills>}
+              {auth === 'github' ? choice ? <div className="flex items-center gap-2 rounded-control bg-canvas p-2.5">
+                <GitHub aria-hidden className="size-5 shrink-0" />
+                <div className="min-w-0 flex-1 break-all">
+                  <p className="font-medium">{choice.repo.full_name}</p>
+                  <p className="text-ui-sm text-muted">{choice.repo.private ? 'Private' : 'Public'} · @{choice.account.login}</p>
                 </div>
-                {isDisabling && (
-                  <p role="status" className="text-ui-sm text-muted">
-                    Disabling the workspace source; other actions are unavailable until cleanup finishes.
-                  </p>
-                )}
-                {result.enabled && !isDisabling && (
-                  <dl className="grid min-w-0 gap-x-4 gap-y-2 text-ui-sm sm:grid-cols-2">
-                    <div className="min-w-0">
-                      <dt className="text-muted">Source</dt>
-                      <dd className="mt-0.5 break-all font-code" title={result.source_url}>
-                        {result.source_url || '-'}
-                      </dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="text-muted">Source identity</dt>
-                      <dd className="mt-0.5 break-all font-code">{result.source_identity || '-'}</dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="text-muted">Branch</dt>
-                      <dd className="mt-0.5 break-all font-code">{result.branch || '-'}</dd>
-                    </div>
-                    {result.auth === 'github' && <div className="min-w-0 sm:col-span-2">
-                      <dt className="text-muted">GitHub source authorization</dt>
-                      <dd className="mt-0.5 break-all">Account ID {result.github_user_id ?? 'unavailable'} · authorizing member {result.github_member_id ?? 'unavailable'}</dd>
-                    </div>}
-                    <div className="min-w-0">
-                      <dt className="text-muted">Observed SHA</dt>
-                      <dd className="mt-0.5 break-all font-code">{result.observed_commit || '-'}</dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="text-muted">Accepted SHA</dt>
-                      <dd className="mt-0.5 break-all font-code">{result.accepted_commit || '-'}</dd>
-                    </div>
-                    <div className="min-w-0 sm:col-span-2">
-                      <dt className="text-muted">Last checked</dt>
-                      <dd className="mt-0.5 break-all font-code">
-                        {result.last_attempt_at ?? result.updated_at ?? '-'}
-                      </dd>
-                    </div>
-                  </dl>
-                )}
-                {!isDisabling && result.last_error && (
-                  <p role="status" className="border-l-2 border-state-failed/60 bg-state-failed/5 px-3 py-2 text-ui-sm text-state-failed">
-                    {result.last_error}
-                  </p>
-                )}
-                {!isDisabling && result.warning && (
-                  <p role="status" className="border-l-2 border-state-needs-you/60 bg-state-needs-you-soft px-3 py-2 text-ui-sm text-state-needs-you">
-                    {result.warning}
-                  </p>
-                )}
-                {!isDisabling && candidate && (
-                  <div className="space-y-2 border-t border-seam/70 pt-2">
-                    <p className="text-ui-sm text-state-needs-you">
-                      Candidate SHA <span className="font-code">{candidate}</span> is not accepted.
-                    </p>
-                    <p className="text-ui-sm text-muted">
-                      Adoption accepts only this reviewed SHA. If the candidate changes, refresh the source and review it before confirming again.
-                    </p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() => setConfirmation('adopt')}
-                    >
-                      Adopt candidate
-                    </Button>
+                <Button type="button" size="sm" variant="secondary" onClick={() => setChoice(null)}>Change</Button>
+              </div> : <GitHubRepositoryPicker client={client} choice={choice} onChange={(next) => {
+                setChoice(next); setBranch(next?.repo.default_branch ?? ''); setError(null)
+              }} /> : <FormField label="Source URL" help={key ? 'Use a GitHub URL or an ssh:// URL. Cloudfield generates a read-only key.' : 'Use an HTTPS clone URL without credentials.'}>
+                <Input value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://github.com/org/repository.git" autoComplete="off" required />
+              </FormField>}
+              {choice && !choice.repo.default_branch && <p role="status">Add an initial commit on GitHub, then reload repositories.</p>}
+              {(auth !== 'github' || choice?.repo.default_branch) && <FormField label={<><GitBranch aria-hidden className="mr-1.5 inline size-3.5" />Source branch</>}>
+                <Input value={branch} onChange={(event) => setBranch(event.target.value)} required />
+              </FormField>}
+              {needsHostKey && <FormField label="Pinned known_hosts" help="Verify the host key with the host administrator before pasting it here.">
+                <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} placeholder="git.example.com ssh-ed25519 …" rows={3} required />
+              </FormField>}
+              {editing && <Callout tone="needs-you">Replacing the source resets commit approval.{result.auth === 'deploy-key' && ' The existing key will stop working. Revoke it at the Git host.'}</Callout>}
+              {(auth !== 'github' || choice) && <p className="text-ui-sm text-muted">Members get the code, not your credentials. Publishing stays separate.</p>}
+            </fieldset>
+          </form>}
+          {configured && !editing && <>
+            <RepositorySource source={result} />
+            {disabling ? <p role="status">Disconnect in progress. Retry to finish cleanup.</p> : <>
+              {result.last_error && !error?.includes(result.last_error) && <Callout tone="failed" role="status" className="break-words">{result.last_error}</Callout>}
+              {result.warning && <Callout tone="needs-you">{result.warning}</Callout>}
+              {candidate && <div className="space-y-2 rounded-panel border border-seam bg-canvas p-3">
+                <p className="flex items-center gap-1.5 font-medium"><GitCommitHorizontal aria-hidden className="size-4 shrink-0" />Use this base for new sessions?</p>
+                <div className="flex items-center gap-2">
+                  <span ref={commitRef} className="min-w-0 break-all font-code text-ui-sm">{candidate}</span>
+                  <CopyButton label="Copy commit SHA" text={candidate} source={commitRef} />
+                </div>
+                {repository && <a className="inline-flex items-center gap-1 text-ui-sm text-accent hover:underline" href={`https://github.com/${repository}/commit/${candidate}`} target="_blank" rel="noreferrer">View commit on GitHub <ExternalLink aria-hidden className="size-3" /></a>}
+                <p className="text-ui-sm text-muted">This replaces the current base. Fast-forwards apply automatically.</p>
+              </div>}
+              {reviewStale && <p role="status">Check the current status and review the commit again. Nothing will be accepted automatically.</p>}
+              {result.accepted_commit && <p className="break-all text-ui-sm">{ready ? 'Current commit' : 'Last accepted commit'}: <Code>{result.accepted_commit}</Code></p>}
+              {result.auth === 'github' && result.status === 'auth-failed' && <>
+                <p className="text-ui-sm text-muted">Reconnect GitHub account ID {result.github_user_id} and retry, or change the source.</p>
+                <GitHubConnection client={client} />
+              </>}
+              {result.auth === 'deploy-key' && <div className="space-y-2 text-ui-sm">
+                {!ready && !candidate && <p>Install this deploy key on the repository with write access off, then fetch the branch.</p>}
+                {result.public_key && <>
+                  <pre ref={publicKeyRef} className="whitespace-pre-wrap break-all rounded-control bg-chrome p-2 font-code">{result.public_key}</pre>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button type="button" variant="secondary" size="sm" onClick={() => void copyText(result.public_key!, publicKeyRef.current)}>Copy public key</Button>
+                    {repository && <a className="text-accent hover:underline" href={`https://github.com/${repository}/settings/keys`} target="_blank" rel="noreferrer">Open GitHub deploy keys</a>}
                   </div>
-                )}
-              </section>
-            )}
-            {!loading && !disableStateUnavailable && !isDisabling && (
-              <form id="workspace-mirror" className="space-y-3" onSubmit={(event) => void configure(event)}>
-                <div className="space-y-1">
-                  <Label htmlFor="workspace-mirror-source">Source URL</Label>
-                  <Input
-                    id="workspace-mirror-source"
-                    value={source}
-                    onChange={(event) => setSource(event.target.value)}
-                    placeholder="https://github.com/org/repository.git"
-                    autoComplete="off"
-                    required
-                  />
-                  <p className="text-ui-sm text-muted">
-                    Use a credential-free URL. This source is fetched by the server and owns the workspace base branch; it does not set checkout Origin or grant publishing access.
-                  </p>
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="workspace-mirror-branch">Source branch</Label>
-                  <Input
-                    id="workspace-mirror-branch"
-                    value={branch}
-                    onChange={(event) => setBranch(event.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="workspace-mirror-auth">Authentication</Label>
-                  <select
-                    id="workspace-mirror-auth"
-                    className="h-[26px] min-h-[26px] w-full rounded-control border border-control bg-canvas px-2 text-ui"
-                    value={auth}
-                    onChange={(event) => setAuth(event.target.value as WorkspaceMirrorAuth)}
-                  >
-                    <option value="public">Public HTTPS</option>
-                    <option value="deploy-key">Private repository - read-only deploy key</option>
-                    {admin && <option value="github">Connected GitHub account</option>}
-                  </select>
-                </div>
-                {auth === 'github' && <div className="space-y-2 border-l-2 border-seam/70 pl-3">
-                  <GitHubConnection client={client} />
-                  <p className="text-ui-sm text-muted">The server fetches this GitHub source using the authorizing member's native account. Save source explicitly binds it to your current connected account. Existing accepted code remains available if authorization fails; reconnect the original account or save to rebind, then refresh and review the fetched revision. Credentials are not copied to workspace members.</p>
-                </div>}
-                {auth === 'deploy-key' && (
-                  <div className="space-y-2 border-l-2 border-seam/70 pl-3">
-                    <div className="space-y-1">
-                      <Label htmlFor="workspace-mirror-known-hosts">known_hosts (generic SSH only)</Label>
-                      <Textarea
-                        id="workspace-mirror-known-hosts"
-                        value={knownHosts}
-                        onChange={(event) => setKnownHosts(event.target.value)}
-                        placeholder="git.example.com ssh-ed25519 AAAA…"
-                        rows={3}
-                      />
-                      <p className="text-ui-sm text-muted">
-                        Paste the exact host key verified with the host administrator for a non-GitHub SSH source. Do not blindly trust ssh-keyscan output. GitHub uses its pinned host key.
-                      </p>
-                    </div>
-                    <p className="text-ui-sm text-muted">Install the generated key read-only with a repository administrator. It is not your native Git/gh publishing credential. After installation use Verify / Refresh; Save source rotates the key. Fetching is not approval: explicitly adopt the reviewed candidate.</p>
-                    {(result?.public_key || (result?.auth === 'deploy-key' && result.enabled)) && (
-                      <div className="space-y-1">
-                        <Label htmlFor="workspace-mirror-public-key">Public deploy key</Label>
-                        <div className="flex min-w-0 gap-2">
-                          <pre
-                            id="workspace-mirror-public-key"
-                            ref={publicKeyRef}
-                            className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all border border-seam/70 bg-chrome px-2 py-1.5 font-code text-ui-sm"
-                          >
-                            {result?.public_key || 'The public key is only shown by the server after key setup.'}
-                          </pre>
-                          {result?.public_key && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => void copyText(result.public_key ?? '', publicKeyRef.current)}
-                            >
-                              Copy public key
-                            </Button>
-                          )}
-                        </div>
-                        {(githubURL || configuredGithubURL) && (
-                          <div className="space-y-1 text-ui-sm">
-                            <a
-                              className="text-accent underline underline-offset-2"
-                              href={githubURL || configuredGithubURL || '#'}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              Install this key in GitHub deploy keys
-                            </a>
-                            <p className="break-all font-code text-muted">
-                              {githubURL || configuredGithubURL}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </form>
-            )}
-          </div>
-          <DialogFooter className="flex-wrap border-t pt-3">
-            {!disableStateUnavailable && (result?.enabled || isDisabling) && (
-              <Button type="button" variant="danger" onClick={() => setConfirmation('disable')} disabled={busy}>
-                {isDisabling ? 'Retry disable' : 'Disable source'}
+                </>}
+              </div>}
+              <Collapsible>
+                <CollapsibleTrigger>{candidate ? 'Source details and settings' : 'Source details'}</CollapsibleTrigger>
+                <CollapsibleContent className="space-y-1 text-ui-sm text-muted">
+                  <p className="break-all">Source: {result.source_url}</p>
+                  {result.auth === 'github' && <p className="break-words">GitHub account ID {result.github_user_id} · Authorized by {result.github_member_id}</p>}
+                  {result.last_attempt_at && <p>Last checked: <time>{result.last_attempt_at}</time></p>}
+                  {candidate && manage}
+                </CollapsibleContent>
+              </Collapsible>
+              {!candidate && manage}
+            </>}
+          </>}
+        </div>
+        {(!form || !choosing || editing) && <DialogFooter className="border-t border-seam pt-3">
+          {editing && <Button variant="secondary" disabled={busy} onClick={() => { setEditing(false); setError(null) }}>Cancel</Button>}
+          {form && !choosing && <Button type="submit" form="workspace-mirror" disabled={busy || !canSubmit}>
+            {key ? <KeyRound aria-hidden /> : <Download aria-hidden />}
+            {action === 'fetch' ? 'Fetching…' : busy ? 'Connecting…' : key ? editing ? 'Replace deploy key' : 'Generate deploy key' : editing ? 'Replace and fetch' : 'Connect and fetch'}
+          </Button>}
+          {!form && (!result || reviewStale) && <Button disabled={busy} onClick={() => void run('status')}>{busy ? 'Checking…' : 'Check status'}</Button>}
+          {!form && result && !reviewStale && (disabling
+            ? <Button variant="danger" disabled={busy} onClick={() => setConfirmation('disable')}>Retry disconnect</Button>
+            : <>
+              <Button variant={candidate ? 'secondary' : 'primary'} disabled={busy} onClick={() => void run('fetch')}>
+                {candidate ? <RefreshCw aria-hidden /> : <Download aria-hidden />}
+                {action === 'fetch' ? 'Fetching…' : ready || candidate ? 'Fetch latest' : result.last_error ? 'Retry fetch' : 'Fetch branch'}
               </Button>
-            )}
-            <span className="flex-1" />
-            <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>
-              Close
-            </Button>
-            {!disableStateUnavailable && !isDisabling && result?.enabled && (
-              <Button type="button" variant="secondary" onClick={() => void refresh()} disabled={busy}>
-                {busy ? 'Checking…' : result.status === 'ready' ? 'Refresh' : 'Verify'}
-              </Button>
-            )}
-            {!disableStateUnavailable && !isDisabling && (
-              <Button type="submit" form="workspace-mirror" disabled={busy || loading}>
-                {busy ? 'Saving…' : result?.enabled ? 'Save source' : 'Configure source'}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <AlertDialog open={confirmation === 'adopt'} onOpenChange={(open) => !open && setConfirmation(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Adopt source candidate?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This explicitly replaces the accepted workspace base with candidate SHA{' '}
-              <span className="font-code">{candidate}</span>. Review the source change before continuing.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void adopt()} disabled={busy}>
-              Adopt candidate
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={confirmation === 'disable'} onOpenChange={(open) => !open && setConfirmation(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Disable workspace source?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The workspace becomes local-only and its base branch can be pushed by clients again. Existing deploy keys are not revoked on GitHub automatically.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void disable()} disabled={busy}>
-              Disable source
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
-  )
+              {candidate && <Button disabled={busy} onClick={() => result.status === 'pending' ? void run('adopt') : setConfirmation('adopt')}>
+                <Check aria-hidden />{action === 'adopt' ? 'Applying…' : 'Use this commit'}
+              </Button>}
+            </>)}
+        </DialogFooter>}
+      </DialogContent>
+    </Dialog>
+    <AlertDialog open={confirmation !== null} onOpenChange={(open) => !open && setConfirmation(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{confirmation === 'adopt' ? 'Replace the workspace base?' : 'Disconnect repository?'}</AlertDialogTitle>
+          <AlertDialogDescription className="break-words">
+            {confirmation === 'adopt' ? <>The branch history changed. Replace the current base with <Code className="break-all">{candidate}</Code> for new sessions?</>
+              : <>The workspace becomes local-only. Members can push its base branch again. Revoke any deploy key at the Git host separately.</>}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={() => { if (confirmation) void run(confirmation) }} disabled={busy}>
+            {confirmation === 'adopt' ? 'Replace base' : 'Disconnect'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>
 }

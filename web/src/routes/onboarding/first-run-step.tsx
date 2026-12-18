@@ -14,7 +14,7 @@ import { Step } from '@/routes/onboarding/layout'
 import { CONNECTORS_SECTION_ID } from '@/routes/settings/connectors'
 import { sameIdentity, useStore } from '@/store'
 import { rememberChoice, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useIsAdmin, useSelfRole, useWaitingForGrant } from '@/store/hooks'
+import { useCapability, useIsWorkspaceAdmin, useSelfRole, useWaitingForGrant } from '@/store/hooks'
 
 /** The server's files.tree refusal for a workspace without a base. The gateway's transport failures share its code. */
 const noBase = 'files.tree: workspace has no repository yet'
@@ -23,7 +23,7 @@ const noBase = 'files.tree: workspace has no repository yet'
 export function useSourceCheck(client: Api, workspaceID: string | undefined, given?: Capability) {
   const gateway = useCapability()
   const caps = given ?? gateway
-  const isAdmin = useIsAdmin()
+  const isAdmin = useIsWorkspaceAdmin(workspaceID)
   const [check, setCheck] = useState<{ workspace: string; error: string | null; missing: boolean; tree?: boolean; pending?: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -37,7 +37,7 @@ export function useSourceCheck(client: Api, workspaceID: string | undefined, giv
         if (caps.hasMethod('workspace.mirror.status')) {
           const source = await client.workspaceMirrorStatus(workspaceID)
           if (source.enabled && (source.status !== 'ready' || !source.accepted_commit)) {
-            throw new Error(source.last_error || `Source is ${source.status ?? 'pending'}; ${isAdmin ? 'verify and adopt the candidate' : 'ask an administrator to verify and adopt the candidate'} before launching: Review source mirror → Adopt candidate under Advanced on the workspace settings page.`)
+            throw new Error(source.last_error || `Source is ${source.status ?? 'pending'}. ${isAdmin ? 'Finish setup' : 'Ask a workspace admin to finish setup'} in Workspace settings → Repository before launching.`)
           }
         }
         if (caps.hasMethod('files.tree')) {

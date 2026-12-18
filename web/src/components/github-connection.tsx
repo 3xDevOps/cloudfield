@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { GitHub } from '@/components/icons'
+import { CircleCheck, GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -86,9 +86,9 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected }: 
 
   if (!admin) return null
   const waiting = pending(result?.state)
-  return <section aria-label="GitHub connection" className="space-y-3 text-ui">
-    <p className="text-ui-sm text-muted">Connect GitHub to choose repositories and let your sessions publish changes.</p>
-    <p role="status">{result?.state === 'connected' ? `Connected as ${result.login ?? result.connection?.login ?? 'GitHub member'}`
+  return <section aria-label="GitHub connection" className="flex flex-wrap items-center justify-between gap-2 text-ui">
+    {result?.state !== 'connected' && !waiting && <p className="w-full text-ui-sm text-muted">Connect GitHub to choose repositories and let your sessions publish changes.</p>}
+    <p role="status" className="flex min-w-0 items-center gap-1.5 break-all">{result?.state === 'connected' && <CircleCheck aria-hidden className="size-4 shrink-0 text-state-done" />}{result?.state === 'connected' ? `Connected as ${result.login ?? result.connection?.login ?? 'GitHub member'}`
       : result?.state === 'finishing' ? 'Finishing GitHub setup…'
         : waiting ? 'Waiting for GitHub authorization…'
           : result?.state === 'cancelled' ? 'GitHub connection cancelled.'
