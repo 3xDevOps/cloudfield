@@ -43,10 +43,10 @@ func TestSignedLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.apply(file, func(string, string) error { return nil }); err != nil {
+	if err = p.apply(file, func(string, string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.BindSignedLimits("example", "tzzzzzzzzzzzz", path, pub, now); err == nil {
+	if _, err = p.BindSignedLimits("example", "tzzzzzzzzzzzz", path, pub, now); err == nil {
 		t.Fatal("accepted unrelated team")
 	}
 	source, err := p.BindSignedLimits("example", team, path, pub, now)
@@ -57,7 +57,7 @@ func TestSignedLimits(t *testing.T) {
 		t.Fatal("empty source overrode local limits")
 	}
 	for range 2 {
-		if err := source.Apply(pub, sign(doc), now); err != nil {
+		if err = source.Apply(pub, sign(doc), now); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -49,7 +49,7 @@ func Verify[T any](key ed25519.PublicKey, kind, token string, dst *T) error {
 		return fmt.Errorf("invalid %s signature", kind)
 	}
 	var doc T
-	if err := json.Unmarshal(payload, &doc); err != nil {
+	if err = json.Unmarshal(payload, &doc); err != nil {
 		return fmt.Errorf("decode %s document: %w", kind, err)
 	}
 	// JSON decoding alone accepts duplicate, unknown and case-folded fields.
