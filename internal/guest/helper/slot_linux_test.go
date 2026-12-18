@@ -1029,3 +1029,40 @@ func TestParkAfterTheHelperRanOnParksAgain(t *testing.T) {
 		t.Fatalf("the marker names quiesce %d and %s, %v; want %d and %s", quiesces, head, err, h.recs["a"].Quiesces, want)
 	}
 }
+
+func TestAParkThatCannotReadWhereAStoppedOneLeftTheBranchStops(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	h := newTreeHost(t)
+	landing := landingPath(h.svc.slots.records, "a", "a-tree")
+	if err := replaceAtomically(landing, []byte(h.base)); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, h.parent, "branch", "task/a", h.base)
+	if meant, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/a", landing); err != nil || meant != h.base {
+		t.Fatalf("a branch where the stopped park left it: %q, %v", meant, err)
+	}
+	// A branch elsewhere, a checkout without the branch and no record are
+	// answers, not failures.
+	if meant, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/none", landing); err != nil || meant != "" {
+		t.Fatalf("a checkout without the branch: %q, %v", meant, err)
+	}
+	if meant, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/a", landing+".none"); err != nil || meant != "" {
+		t.Fatalf("no record: %q, %v", meant, err)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if _, err := stoppedLanding(ended, h.parent, "refs/heads/task/a", landing); err == nil {
+		t.Fatal("a park whose git could not run went on")
+	}
+	if err := os.Remove(landing); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(landing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/a", landing); err == nil {
+		t.Fatal("a park that could not read the record went on")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -270,19 +271,18 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 	if err != nil {
 		return "", err
 	}
-	// A park that stopped after it moved the branch left where it meant to
-	// put it: a branch found there is where the git service left it.
 	landing := landingPath(s.slots.records, rec.Run, tree.Key)
-	if meant, readErr := os.ReadFile(landing); readErr == nil {
-		current, _ := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-		if strings.TrimSpace(current) == string(meant) {
-			// Recorded before the next move's intent takes this one's
-			// place, so a move that fails leaves nothing unknown.
-			if err = replaceAtomically(given, meant); err != nil {
-				return "", err
-			}
-			expected = meant
+	meant, err := stoppedLanding(ctx, parent, ref, landing)
+	if err != nil {
+		return "", err
+	}
+	if meant != "" {
+		// Recorded before the next move's intent takes this one's place,
+		// so a move that fails leaves nothing unknown.
+		if err = replaceAtomically(given, []byte(meant)); err != nil {
+			return "", err
 		}
+		expected = []byte(meant)
 	}
 	if err = replaceAtomically(landing, []byte(head)); err != nil {
 		return "", err
@@ -294,6 +294,31 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 		return "", err
 	}
 	return head, os.Remove(landing)
+}
+
+// stoppedLanding returns the commit a park that stopped after it moved
+// parent's ref left the ref at: the one its landing record names, when the
+// ref is there. It returns "" when no park stopped so or the ref is
+// elsewhere.
+func stoppedLanding(ctx context.Context, parent, ref, landing string) (string, error) {
+	meant, err := os.ReadFile(landing)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	current, err := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	// Git exits with 1 for a ref that is not there; anything else says
+	// nothing of where the ref is.
+	var exit *exec.ExitError
+	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+		return "", err
+	}
+	if strings.TrimSpace(current) == string(meant) {
+		return string(meant), nil
+	}
+	return "", nil
 }
 
 // landBranch gives parent the objects of head from the repository git and
