@@ -49,7 +49,12 @@ type memoryCall struct {
 // connector client, a call with no person present (the person the rules
 // methods take), and every call while -assistant-memory is off.
 func memoryMethod[P any](name string, call func(context.Context, memoryCall, P) (any, error)) {
-	registerGuarded(name, permissions.View, nil, func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	registerGuarded(name, permissions.View, nil, memoryHandler(name, call))
+}
+
+// memoryHandler is memoryMethod's handler.
+func memoryHandler[P any](name string, call func(context.Context, memoryCall, P) (any, error)) methodHandler {
+	return func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 		if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); (ok && id.connector != "") || domain.ViaFrom(ctx) != "" {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrConnector.Error()}
 		}
@@ -71,7 +76,7 @@ func memoryMethod[P any](name string, call func(context.Context, memoryCall, P) 
 			return nil, memoryError(err)
 		}
 		return out, nil
-	})
+	}
 }
 
 // memoryError is err on the wire, with the store's text for a person.

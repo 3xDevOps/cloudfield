@@ -62,7 +62,7 @@ func requestBodyLimit(method string) int64 {
 		return maxEditorWriteRequestBody
 	case protocol.MethodDictationTranscribe:
 		return maxDictationRequestBody
-	case protocol.MethodMemberImport:
+	case protocol.MethodMemberImport, protocol.MethodMemoryPush:
 		return maxMemberImportRequestBody
 	case protocol.MethodMemberSignInsImport:
 		return maxSignInsImportRequestBody
