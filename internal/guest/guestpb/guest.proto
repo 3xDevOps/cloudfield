@@ -54,7 +54,9 @@ service Guest {
   // socket sends as stdout, Write sends to it, closing the input closes the
   // connection's write side, and Status reports exit code 0 once the
   // socket's peer closed the connection. NOT_FOUND reports a socket nobody
-  // listens on.
+  // listens on. With a helper, FAILED_PRECONDITION reports a ref the guest
+  // does not hold and INVALID_ARGUMENT a path outside the helper's
+  // root_private directories or one that holds a link.
   rpc Connect(ConnectRequest) returns (ConnectReply);
   // StartHelper makes a session of its own inside this VM for a helper of
   // the VM's session: trees cut from the session's checkouts, a cgroup,
@@ -95,7 +97,8 @@ message InfoReply {
   // boot_error is the first PID 1 duty that failed, empty when all succeeded.
   string boot_error = 4;
   // capabilities names what this helper does beyond its protocol number.
-  // "helpers": it answers the Helper calls.
+  // "helpers": it answers the Helper calls. "helper-keepers": a helper
+  // gets root_private directories and Connect takes its HelperRef.
   repeated string capabilities = 5;
   // helper_lacks names what a helper beside the session does not get from
   // this guest, each a reason to give a helper that needs it a VM of its
@@ -330,6 +333,10 @@ message BrowserReply {}
 message ConnectRequest {
   string id = 1;
   string path = 2;
+  // helper, when set, dials path as that helper sees it, and only inside
+  // one of its root_private directories. The guest resolves the path in
+  // the directory it keeps for the helper and follows no link.
+  HelperRef helper = 3;
 }
 
 message ConnectReply {}
@@ -398,6 +405,10 @@ message StartHelperRequest {
   // helper's agent keeps its conversations in. The helper writes them in
   // its layer; CopyHelperHome copies their files into the VM's own.
   repeated string conversations = 12;
+  // root_private are directories beneath /run the helper gets an empty
+  // one of its own over, which root owns with mode 0700: an agent keeper
+  // listens there. PID 1 makes one the VM lacks with that owner and mode.
+  repeated string root_private = 13;
 }
 
 // HelperLoopback makes the guest listen on 127.0.0.1:port inside the

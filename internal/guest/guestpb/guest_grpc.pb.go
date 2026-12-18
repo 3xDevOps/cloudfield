@@ -100,7 +100,9 @@ type GuestClient interface {
 	// socket sends as stdout, Write sends to it, closing the input closes the
 	// connection's write side, and Status reports exit code 0 once the
 	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
-	// listens on.
+	// listens on. With a helper, FAILED_PRECONDITION reports a ref the guest
+	// does not hold and INVALID_ARGUMENT a path outside the helper's
+	// root_private directories or one that holds a link.
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
 	// StartHelper makes a session of its own inside this VM for a helper of
 	// the VM's session: trees cut from the session's checkouts, a cgroup,
@@ -439,7 +441,9 @@ type GuestServer interface {
 	// socket sends as stdout, Write sends to it, closing the input closes the
 	// connection's write side, and Status reports exit code 0 once the
 	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
-	// listens on.
+	// listens on. With a helper, FAILED_PRECONDITION reports a ref the guest
+	// does not hold and INVALID_ARGUMENT a path outside the helper's
+	// root_private directories or one that holds a link.
 	Connect(context.Context, *ConnectRequest) (*ConnectReply, error)
 	// StartHelper makes a session of its own inside this VM for a helper of
 	// the VM's session: trees cut from the session's checkouts, a cgroup,
