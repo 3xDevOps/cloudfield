@@ -5,9 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
@@ -54,7 +59,59 @@ func teamLayout(dataDir string) *vm.TeamLayout {
 			path, _ := teamslice.Path(cgroupRoot, team)
 			return path
 		},
+		SameFilesystem: disk.SameFilesystem,
 	}
+}
+
+// teamFolders is the folder of each team under dataDir, by its key. A
+// folder there that no team key names is no team's.
+func teamFolders(dataDir string) (map[string]string, error) {
+	entries, err := os.ReadDir(filepath.Join(dataDir, "teams"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	folders := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() && teamkey.Key(e.Name()).Valid() {
+			folders[e.Name()] = filepath.Join(dataDir, "teams", e.Name())
+		}
+	}
+	return folders, nil
+}
+
+// teamVMs is the engine's key of each VM that has a folder under a team's.
+func teamVMs(dataDir string) ([]string, error) {
+	folders, err := teamFolders(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for team, folder := range folders {
+		entries, err := os.ReadDir(filepath.Join(folder, "vm"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				keys = append(keys, team+"-"+e.Name())
+			}
+		}
+	}
+	return keys, nil
+}
+
+// callJournals is the journal of the machine's own VM calls and of each
+// team's, there or not.
+func callJournals(dataDir string) ([]string, error) {
+	folders, err := teamFolders(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	journals := []string{filepath.Join(dataDir, "host", "journal.jsonl")}
+	for _, team := range slices.Sorted(maps.Keys(folders)) {
+		journals = append(journals, filepath.Join(folders[team], "host", "journal.jsonl"))
+	}
+	return journals, nil
 }
 
 // pinnedIdentity is whose VMs a call acts on, on a host that joined one

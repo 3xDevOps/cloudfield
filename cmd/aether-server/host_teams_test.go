@@ -190,3 +190,118 @@ func TestAMachineThatKeepsTeamsApartServesNoSessionOfNoTeam(t *testing.T) {
 		t.Errorf("VMs of no team: %v", err)
 	}
 }
+
+func TestTeamLayoutTellsFilesystemsApart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if same, err := teamLayout(dir).SameFilesystem(dir, dir); err != nil || !same {
+		t.Errorf("a folder and itself: %v, %v", same, err)
+	}
+	if same, err := teamLayout(dir).SameFilesystem(dir, "/proc"); err != nil || same {
+		t.Errorf("a folder and /proc: %v, %v", same, err)
+	}
+	if _, err := teamLayout(dir).SameFilesystem(dir, filepath.Join(dir, "none")); err == nil {
+		t.Error("a folder that is not there has a filesystem")
+	}
+}
+
+// A drain and the status count a team's VMs with the machine's own, each
+// once, and say so when they cannot read them.
+func TestADrainCountsEveryTeamsVMs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeHostFile(t, dir, "link.json", hostlink.Link{Primary: "server.example:2222", ServerID: "sid", HostID: "host-1"})
+	const a, b = "taaaaaaaaaaaa", "tbbbbbbbbbbbb"
+	for _, vm := range []string{
+		filepath.Join("vm", "run-a"),
+		filepath.Join("teams", a, "vm", "run-a"), filepath.Join("teams", b, "vm", "run-a"),
+		// Neither a team's VM nor a team.
+		filepath.Join("teams", a, "vm", ".records"), filepath.Join("teams", a, "host"), filepath.Join("teams", "quarantine", "vm", "run-q"),
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, vm), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Being made, with its folder already there: one VM, not two.
+	made, err := fleetlink.Admit(dir, a+"-run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Being made, with no folder yet.
+	making, err := fleetlink.Admit(dir, b+"-run-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(want int, when string) {
+		t.Helper()
+		if n, err := residentVMs(dir); err != nil || n != want {
+			t.Fatalf("%s: %d VMs, %v; want %d", when, n, err, want)
+		}
+	}
+	count(4, "three folders and one start with none")
+	var out bytes.Buffer
+	if err = hostDrain(&out, dir, time.Now()); err != nil || !strings.Contains(out.String(), "4 session VMs are still on it") {
+		t.Fatalf("drain = %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err = hostStatus(&out, dir, time.Now()); !strings.Contains(out.String(), "4 session VMs left") {
+		t.Fatalf("status = %v\n%s", err, out.String())
+	}
+	made()
+	making()
+	count(3, "both starts ended")
+	if err = os.RemoveAll(filepath.Join(dir, "teams", a, "vm", "run-a")); err != nil {
+		t.Fatal(err)
+	}
+	count(2, "one team's VM left")
+
+	if os.Geteuid() == 0 {
+		return
+	}
+	for _, unreadable := range []string{filepath.Join(dir, "teams", b, "vm"), filepath.Join(dir, "teams")} {
+		if err = os.Chmod(unreadable, 0); err != nil {
+			t.Fatal(err)
+		}
+		if n, countErr := residentVMs(dir); countErr == nil {
+			t.Errorf("%d VMs counted with %s unreadable", n, unreadable)
+		}
+		if releaseErr := neverHeldVMs(dir); unreadable == filepath.Join(dir, "teams") && releaseErr == nil {
+			t.Error("released with the teams' folder unreadable")
+		}
+		if err = os.Chmod(unreadable, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A team's call journal holds the machine as its own does, after the VM
+// has left as before.
+func TestAMachineThatTookATeamsCallsIsNotReleased(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := neverHeldVMs(dir); err != nil {
+		t.Fatalf("a machine that took no call: %v", err)
+	}
+	vm := filepath.Join(dir, "teams", "taaaaaaaaaaaa", "vm", "run-a")
+	journal := filepath.Join(dir, "teams", "taaaaaaaaaaaa", "host", "journal.jsonl")
+	for _, folder := range []string{vm, filepath.Dir(journal)} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := neverHeldVMs(dir); err != nil {
+		t.Fatalf("a team's folder with no journal: %v", err)
+	}
+	if err := os.WriteFile(journal, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(vm); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := residentVMs(dir); err != nil || n != 0 {
+		t.Fatalf("%d VMs, %v", n, err)
+	}
+	if err := neverHeldVMs(dir); err == nil || !strings.Contains(err.Error(), "has taken VM calls ("+journal+")") {
+		t.Fatalf("release after a team's VM left = %v", err)
+	}
+}
