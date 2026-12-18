@@ -72,8 +72,9 @@ type oomTarget struct {
 }
 
 // watchCreated starts a container this server just created at no kills, so
-// one before the first sweep is told too. A container found after a restart
-// keeps its first reading as the baseline: its kills were told before.
+// one before the first sweep is told too; created holds it until its first
+// reading. A container found after a restart keeps its first reading as the
+// baseline: a kill the server did not see before it stopped is not told.
 func (s *Scheduler) watchCreated(id runtime.ID) {
 	if !s.cfg.LimitNotices {
 		return
@@ -119,7 +120,7 @@ func (s *Scheduler) checkOOMKills(ctx context.Context) {
 func (s *Scheduler) checkOOMKill(ctx context.Context, t oomTarget) (limit uint64, killedAt time.Time) {
 	limit, killedAt, kills := s.readOOMKill(ctx, t)
 	if kills > 0 && limit > 0 {
-		s.tellLimit(ctx, t.workspace, t.run, store.LimitMemory, int64(limit), int64(kills), memoryLimitNotice(limit))
+		s.tellLimit(ctx, t.workspace, t.run, store.LimitMemory, int64(limit), int64(kills))
 	}
 	return limit, killedAt
 }
@@ -139,13 +140,17 @@ func (s *Scheduler) readOOMKill(ctx context.Context, t oomTarget) (limit uint64,
 	stats, err := s.oom.read(probeCtx, pids, t.container)
 	cancel()
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, runtime.ErrNotFound) {
+		// A container created and not yet started has no counter to read.
+		_, starting := s.oom.created[t.container]
+		switch {
+		case errors.Is(err, runtime.ErrNotFound), errors.Is(err, fs.ErrNotExist) && !starting:
 			s.oom.forget(t.container)
-		} else {
+		case !errors.Is(err, fs.ErrNotExist):
 			slog.Warn("scheduler: read container memory events", "run", t.run, "container", t.container, "error", err)
 		}
 		return 0, time.Time{}, 0
 	}
+	delete(s.oom.created, t.container)
 	prev, known := s.oom.kills[t.container]
 	atLimit := stats.limitHits > s.oom.limitHits[t.container]
 	s.oom.kills[t.container], s.oom.limitHits[t.container] = stats.oomKills, stats.limitHits

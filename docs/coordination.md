@@ -1425,6 +1425,9 @@ A session gets the notice once per limit, however many processes are killed
 there, also across a server restart. A kill by the host's own
 out-of-memory killer, which is not at the session's limit, sends none. With
 `conflict-coordination` off the kills are recorded and no notice is written.
+A notice that cannot be written, as with the session's inbox full, is
+written at a later check. A kill the server had not yet seen when it
+stopped is not told after it restarts.
 
 The notice is unread mail that starts no turn:
 

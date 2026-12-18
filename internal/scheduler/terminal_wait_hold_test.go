@@ -62,6 +62,7 @@ func TestAVCPULimitNoticeIsHeldBackWhileTheSessionWaitsOnATerminal(t *testing.T)
 	sample(0, true)
 	sample(10*time.Minute, true)
 	e.sched.TellHeldBack(t.Context(), run.ID)
+	e.sched.retellLimits(t.Context())
 	if got := c.noticesOf(run.ID); len(got) != 0 || told() {
 		t.Fatalf("while the session waits on a terminal the agent was told %q", got)
 	}
@@ -79,7 +80,7 @@ func TestAVCPULimitNoticeIsHeldBackWhileTheSessionWaitsOnATerminal(t *testing.T)
 	waits.set(run.ID, false, nil)
 	e.sched.TellHeldBack(t.Context(), run.ID)
 	e.sched.TellHeldBack(t.Context(), run.ID)
-	want := "Held: while this session waited on its terminal, its team was at its 4 vCPUs for 10 minutes on end. Nothing failed: commands ran slower.\n" +
+	want := "Held: this session's team was at its 4 vCPUs for 10 minutes on end. Nothing failed: commands ran slower until the team used less CPU.\n" +
 		"Next: " + e.sched.RunCLI(t.Context(), run.ID) + " size"
 	got := c.noticesOf(run.ID)
 	if len(got) != 2 || got[1] != want || !told() {
@@ -103,7 +104,7 @@ func TestAHoldThatOutlastsTheWaitIsToldAsItStands(t *testing.T) {
 	e.sched.CPUHeld(t.Context(), run.ID, 4, true)
 	waits.set(run.ID, false, nil)
 	e.sched.TellHeldBack(t.Context(), run.ID)
-	want := cpuLimitNotice(4000)(e.sched.RunCLI(t.Context(), run.ID))
+	want := cpuLimitNotice(4000, e.sched.RunCLI(t.Context(), run.ID))
 	if got := c.noticesOf(run.ID); len(got) != 1 || got[0] != want {
 		t.Fatalf("the agent was told %q, want the line of a hold that still stands:\n%s", got, want)
 	}
@@ -126,5 +127,27 @@ func TestAnUnreadableTerminalWaitHoldsTheLineBack(t *testing.T) {
 	e.sched.TellHeldBack(t.Context(), run.ID)
 	if got := c.noticesOf(run.ID); len(got) != 1 {
 		t.Fatalf("once the wait reads as over the agent was told %q, want one line", got)
+	}
+}
+
+func TestTheRetryWritesAHeldBackLineOnceTheWaitIsOver(t *testing.T) {
+	t.Parallel()
+	e, c, _, ahead := tellEnv(t, true)
+	run := e.idleSession(t)
+	waits := &fakeTerminalWaits{live: map[domain.RunID]bool{run.ID: true}}
+	e.sched.UseRunWaits(waits)
+	e.sched.CPUHeld(t.Context(), run.ID, 4, true)
+	*ahead = cpuHeldBeforeTold
+	e.sched.CPUHeld(t.Context(), run.ID, 4, true)
+	e.sched.retellLimits(t.Context())
+	if got := c.noticesOf(run.ID); len(got) != 0 {
+		t.Fatalf("the retry told the agent %q during the wait", got)
+	}
+	waits.set(run.ID, false, nil)
+	e.sched.retellLimits(t.Context())
+	e.sched.retellLimits(t.Context())
+	e.sched.TellHeldBack(t.Context(), run.ID)
+	if got := c.noticesOf(run.ID); len(got) != 1 {
+		t.Fatalf("after the wait the agent was told %q, want one line", got)
 	}
 }

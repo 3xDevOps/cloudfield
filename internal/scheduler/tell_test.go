@@ -36,11 +36,16 @@ type quietCoordinator struct {
 	mu      sync.Mutex
 	notices map[domain.RunID][]string
 	keys    map[string]string
+	// full refuses every notice, as a full inbox does.
+	full bool
 }
 
 func (c *quietCoordinator) NotifyQuiet(_ context.Context, run domain.RunID, body, key string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.full {
+		return "", errors.New("the inbox is full")
+	}
 	key = string(run) + "/" + key
 	if id, ok := c.keys[key]; ok {
 		return id, nil
@@ -145,6 +150,8 @@ func TestAKillBeforeTheFirstCheckIsToldInASessionThisServerStarted(t *testing.T)
 				e.sched.checkOOMKill(t.Context(), oomTarget{e.cid(t, run), e.ws.ID, run})
 			}
 			started := e.idleSession(t).ID
+			// A check before the container runs finds no counter to read.
+			e.sched.checkOOMKill(t.Context(), oomTarget{e.cid(t, started), e.ws.ID, started})
 			check(started, 1)
 			if got := c.noticesOf(started); len(got) != 1 {
 				t.Fatalf("a kill before the first check told the agent %q, want once", got)
@@ -180,6 +187,49 @@ func TestAKillBeforeTheFirstCheckIsToldInASessionThisServerStarted(t *testing.T)
 				t.Fatal("a sweep forgot a container created after it began")
 			}
 		})
+	}
+}
+
+// A limit hit while the session's inbox is full is told once the inbox has
+// room, with nothing more hitting the limit, and is counted once.
+func TestALimitHitWithAFullInboxIsToldOnceItHasRoom(t *testing.T) {
+	t.Parallel()
+	e, c, events, ahead := tellEnv(t, true)
+	run := e.idleSession(t)
+	setFull := func(full bool) {
+		c.mu.Lock()
+		c.full = full
+		c.mu.Unlock()
+	}
+	setFull(true)
+	events("oom 1\noom_kill 1\n")
+	e.sched.checkOOMKill(t.Context(), oomTarget{e.cid(t, run.ID), e.ws.ID, run.ID})
+	e.sched.CPUHeld(t.Context(), run.ID, 4, true)
+	*ahead = cpuHeldBeforeTold
+	e.sched.CPUHeld(t.Context(), run.ID, 4, true)
+	e.sched.retellLimits(t.Context())
+	if got := c.noticesOf(run.ID); len(got) != 0 {
+		t.Fatalf("a full inbox took %q", got)
+	}
+
+	setFull(false)
+	e.sched.retellLimits(t.Context())
+	e.sched.retellLimits(t.Context())
+	got := c.noticesOf(run.ID)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "Out of memory:") || !strings.HasPrefix(got[1], "Held:") {
+		t.Fatalf("with room in the inbox the agent was told %q, want the memory notice and the CPU notice, once each", got)
+	}
+	size, err := e.sched.RunSize(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range size.Episodes {
+		if ep.Count != 1 || !ep.Told {
+			t.Fatalf("the episodes = %+v, want each counted once and told", size.Episodes)
+		}
+	}
+	if len(size.Episodes) != 2 {
+		t.Fatalf("the episodes = %+v, want one for memory and one for CPU", size.Episodes)
 	}
 }
 

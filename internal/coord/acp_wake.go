@@ -165,7 +165,12 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if len(ids) < protocol.CoordMaxUnread {
 		read = s.readInTurn(run)
 	}
-	loud, quiet := s.unwoken(run, ids, read, s.quietMail(ctx, run))
+	quietIDs, err := s.quietMail(ctx, ids)
+	if err != nil {
+		slog.Warn("coord: enhanced wake: list quiet mail", "run", run, "error", err)
+		return false
+	}
+	loud, quiet := s.unwoken(run, ids, read, quietIDs)
 	// Like the hooks, tell only a working agent about overlapping edits, once
 	// per set of them.
 	var overlap string
@@ -319,8 +324,12 @@ func (s *Service) TypeHeldWake(ctx context.Context, run domain.RunID) (bool, err
 	s.mu.Lock()
 	reading := s.inboxConsumers[run] > 0
 	s.mu.Unlock()
+	quiet, err := s.quietMail(ctx, ids)
+	if err != nil {
+		return false, fmt.Errorf("coord: typed wake: list quiet mail: %w", err)
+	}
 	// Quiet mail alone is typed no line: it starts no turn.
-	if len(ids) == len(s.quietMail(ctx, run)) || reading {
+	if len(ids) == len(quiet) || reading {
 		return false, nil
 	}
 	if err = s.cfg.Waker.Wake(ctx, run, protocol.CoordInboxContext(len(ids))); err != nil {
@@ -413,29 +422,27 @@ func (s *Service) unwoken(run domain.RunID, ids []string, read, quietIDs map[str
 	return loud, quiet
 }
 
-// quietMail is run's unread mail that starts no turn. A read that fails
-// counts none as quiet, so mail is never held back for it.
-func (s *Service) quietMail(ctx context.Context, run domain.RunID) map[string]struct{} {
+// quietMail is those of ids, one listing of a session's unread mail, that
+// start no turn.
+func (s *Service) quietMail(ctx context.Context, ids []string) (map[string]struct{}, error) {
 	mail, ok := s.cfg.Mail.(store.QuietRunMessageIDsStore)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	quiet, err := mail.ListUnackedQuietRunMessageIDs(ctx, run)
-	if err != nil {
-		slog.Warn("coord: list quiet mail", "run", run, "error", err)
-		return nil
-	}
-	return quiet
+	return mail.ListQuietRunMessageIDs(ctx, ids)
 }
 
 // wakingMail is run's unread mail that may start a turn: all of it but the
 // quiet mail.
 func (s *Service) wakingMail(ctx context.Context, run domain.RunID) ([]string, error) {
 	ids, err := s.cfg.Mail.(store.UnackedRunMessageIDsStore).ListUnackedRunMessageIDs(ctx, run, protocol.CoordMaxUnread)
-	if err != nil || len(ids) == 0 {
-		return ids, err
+	if err != nil {
+		return nil, err
 	}
-	quiet := s.quietMail(ctx, run)
+	quiet, err := s.quietMail(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	return slices.DeleteFunc(ids, func(id string) bool {
 		_, ok := quiet[id]
 		return ok

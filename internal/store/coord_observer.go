@@ -43,28 +43,36 @@ func (d *DB) ListUnackedRunMessageIDs(ctx context.Context, to domain.RunID, limi
 // QuietRunMessageIDsStore is an optional, read-only mailbox observation
 // seam, as UnackedRunMessageIDsStore is.
 type QuietRunMessageIDsStore interface {
-	ListUnackedQuietRunMessageIDs(context.Context, domain.RunID) (map[string]struct{}, error)
+	ListQuietRunMessageIDs(context.Context, []string) (map[string]struct{}, error)
 }
 
 var _ QuietRunMessageIDsStore = (*DB)(nil)
 
-// ListUnackedQuietRunMessageIDs returns the unread mail of to that starts
-// no turn (RunMessage.Quiet).
-func (d *DB) ListUnackedQuietRunMessageIDs(ctx context.Context, to domain.RunID) (map[string]struct{}, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT id FROM run_messages WHERE to_run=? AND quiet = 1 AND `+unreadMessage, to)
+// ListQuietRunMessageIDs returns those of ids that start no turn
+// (RunMessage.Quiet). A message is quiet from when it is stored, so the
+// answer holds for the listing ids came from.
+func (d *DB) ListQuietRunMessageIDs(ctx context.Context, ids []string) (map[string]struct{}, error) {
+	quiet := map[string]struct{}{}
+	if len(ids) == 0 {
+		return quiet, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM run_messages WHERE quiet = 1 AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("store: quiet messages of %s: %w", to, err)
+		return nil, fmt.Errorf("store: quiet messages: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only rows
-	ids := map[string]struct{}{}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("store: quiet messages of %s: %w", to, err)
+			return nil, fmt.Errorf("store: quiet messages: %w", err)
 		}
-		ids[id] = struct{}{}
+		quiet[id] = struct{}{}
 	}
-	return ids, rows.Err()
+	return quiet, rows.Err()
 }
 
 // OwedMail is mail a parked run was to be woken by and has not been shown.
