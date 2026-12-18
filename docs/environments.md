@@ -553,11 +553,20 @@ of the member with the fewest awake sessions, then the oldest. After four
 starts for people in a row, the first unattended one goes. A start that is
 not first is refused with `A start asked for earlier goes first.`
 
-A wake from disk or a new sandbox for an open session that is refused
-keeps its place in that order, in the server's memory, until
-`start_wait_seconds` pass or the server restarts. The server wakes the
-session itself when its turn comes; a prompt that was refused with the
-wake is not sent again.
+A wake from disk that is refused keeps its place in that order, in the
+server's memory, until `start_wait_seconds` pass or the server restarts.
+The server wakes the session itself when its turn comes; a prompt that was
+refused with the wake is not sent again.
+
+A new sandbox for an open session that has none, as after a
+[release](failure-handling.md#idle-release), waits the same way when it is
+refused for memory, for CPU or for an awake session, on a server where
+`max_awake_sessions` or `cpu_floor` is set: the session keeps the refusal as its sandbox error and shows
+no failed start, and the server builds the sandbox in the session's turn,
+trying again whenever a session stops being awake and on its regular
+sweep. The wait is saved with the session, so a restart takes it up. After
+`start_wait_seconds` without room the session shows that its sandbox did
+not start, and **Resume** tries again, as after any other failed start.
 
 `server.awake` lists the awake sessions to a member whose launch waits.
 The launch's page shows those the member may read, each with **Sleep

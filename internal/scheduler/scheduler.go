@@ -1014,7 +1014,10 @@ type supervised struct {
 	startStop  context.CancelCauseFunc
 	startClaim func()
 	startErr   string
-	releasedAt time.Time
+	// returnWaits is set while the last build was refused for room: the
+	// scheduler builds again in the session's turn, with no person asking.
+	returnWaits *returnWait
+	releasedAt  time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool

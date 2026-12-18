@@ -57,6 +57,11 @@ var hostCPUs = goruntime.NumCPU
 // after its last try. Both queues try or name their starts more often.
 const awakeWaitKept = 2 * time.Minute
 
+// returnRetryGap is the least time between two tries of one wake that
+// waits, so that two of them refused for memory do not try in turns
+// without a pause.
+const returnRetryGap = 5 * time.Second
+
 // sessionWakeLimit is how long one wake of a session that waited may take.
 const sessionWakeLimit = 30 * time.Minute
 
@@ -89,6 +94,7 @@ type awakeWait struct {
 	// wake marks a sleeping session's wake, which no queue tries again:
 	// the scheduler does, when its turn comes. trying is set while it does.
 	wake, trying bool
+	tried        time.Time
 }
 
 // awakeLimit is the most sessions awake at once, 0 for no limit.
@@ -299,9 +305,17 @@ func (s *Scheduler) noteAwake(cause string) {
 		}
 	}
 	g.known = awake
+	g.mu.Unlock()
+	returns := s.returnsWaiting()
+	g.mu.Lock()
+	for _, ask := range returns {
+		if _, kept := g.waiting[ask.Run]; !kept {
+			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, wake: true}
+		}
+	}
 	wakes := false
 	for _, w := range g.waiting {
-		wakes = wakes || w.wake && !w.trying
+		wakes = wakes || w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap
 	}
 	g.mu.Unlock()
 	if wakes {
@@ -319,6 +333,7 @@ func (s *Scheduler) wakeWaiting() {
 		return
 	}
 	now := time.Now().UTC()
+	s.expireReturns(now, settings.Wait())
 	g := &s.awake
 	g.mu.Lock()
 	awake := s.awakeLocked()
@@ -335,8 +350,8 @@ func (s *Scheduler) wakeWaiting() {
 		if i >= free {
 			break
 		}
-		if w := g.waiting[ask.Run]; w.wake && !w.trying {
-			w.trying = true
+		if w := g.waiting[ask.Run]; w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap {
+			w.trying, w.tried = true, now
 			g.waiting[ask.Run] = w
 			turn = append(turn, ask)
 		}
@@ -357,13 +372,14 @@ func (s *Scheduler) wakeWaited(ask domain.StartAsk) {
 	if err == nil {
 		release()
 	}
+	again := errors.Is(err, ErrAwakeLimit) || s.returnWaits(ask.Run)
 	g := &s.awake
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	w, waits := g.waiting[ask.Run]
 	switch {
 	case !waits:
-	case errors.Is(err, ErrAwakeLimit):
+	case again:
 		w.trying = false
 		g.waiting[ask.Run] = w
 	default:
