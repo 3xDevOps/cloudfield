@@ -22,6 +22,9 @@ session and its committed work, and the next message starts a scoped one.
 A message sent before the release is refused with the reason. An
 environment terminal left running from before the restart is removed, with
 what it had not saved to its image, and the next open starts a new one.
+The same happens to a running terminal at its next open after you define
+an agent, or change one's login paths: it was made before those paths
+were hidden.
 
 ## What a scoped session sees of the home
 
@@ -73,10 +76,12 @@ What follows from that:
   `~/.config/anthropic` or its account file and not in its login file,
   does not start on that sign-in. The error names the way out:
   `cloudfield agent login claude --as <name> --console` adds the Console
-  sign-in as a login of its own.
+  sign-in as a login of its own. A login file that holds no token, or one
+  that has expired and cannot be renewed, counts as no login file here.
 - Only an omp session reaches the member's omp logins.
 - A session does not start while a login it does not get has a second
-  hard link. The error names the path; remove the extra link.
+  hard link, or is a symlink to a file or folder the session mounts. The
+  error names the path; remove the extra link.
 - An Isolated session keeps its conversations in its own home, which goes
   with its sandbox, and reads a login that is a folder without writing it.
 
