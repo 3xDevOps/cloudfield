@@ -326,7 +326,7 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", errHostNotLinked, err)
 	}
-	if err := drainStatus(w, dataDir); err != nil {
+	if err = drainStatus(w, dataDir); err != nil {
 		return err
 	}
 	st, err := hostlink.ReadStatus(dataDir)

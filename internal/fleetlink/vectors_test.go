@@ -113,7 +113,7 @@ func TestCommittedVectorsVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	var v vectors
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err = json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
 	worker, err := decodeKey(v.PublicKeys["worker"])
@@ -123,7 +123,7 @@ func TestCommittedVectorsVerify(t *testing.T) {
 	now := v.Time.Add(time.Second)
 	tr := trust{Anchor: v.PublicKeys["root"]}
 	for _, name := range []string{"key_certificate_identity", "key_certificate_placement"} {
-		if err := tr.addKeyCertificate(v.Documents[name]); err != nil {
+		if err = tr.addKeyCertificate(v.Documents[name]); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}

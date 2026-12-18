@@ -94,7 +94,7 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		return nil, err
 	}
 	var reply JoinReply
-	if err := e.post(ctx, client, JoinPath, req, &reply); err != nil {
+	if err = e.post(ctx, client, JoinPath, req, &reply); err != nil {
 		return nil, fmt.Errorf("join %s: %w", e.URL, err)
 	}
 	j := &Joined{Endpoint: e, WorkerID: reply.WorkerID, trust: trust{Anchor: reply.OperatorAnchor}, MachineCertificate: reply.MachineCertificate, Settings: reply.Settings}
@@ -105,7 +105,7 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		return nil, spent(fmt.Errorf("worker id %q is not 1 to 63 lowercase letters, digits and dashes", reply.WorkerID))
 	}
 	for _, token := range reply.KeyCertificates {
-		if err := j.addKeyCertificate(token); err != nil {
+		if err = j.addKeyCertificate(token); err != nil {
 			return nil, spent(err)
 		}
 	}

@@ -61,10 +61,10 @@ func hostFleetJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, c
 		return err
 	}
 	var cfg fleetConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	if err = json.Unmarshal(raw, &cfg); err != nil {
 		return fmt.Errorf("read %s: %w", configPath, err)
 	}
-	if _, err := hostlink.ReadLink(dataDir); err == nil {
+	if _, linkErr := hostlink.ReadLink(dataDir); linkErr == nil {
 		return fmt.Errorf("this machine is a host of one Cloudfield server (%s/host/link.json) and cannot also join a fleet: use another machine", dataDir)
 	}
 	if !noService && os.Geteuid() != 0 {
@@ -79,8 +79,8 @@ func hostFleetJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, c
 	case cfg.Identity != "":
 		return fmt.Errorf("%s: identity %q with --token-file %q: want identity \"aws\" and no token file, or no identity", configPath, cfg.Identity, tokenFile)
 	case tokenFile != "":
-		b, err := os.ReadFile(tokenFile)
-		if err != nil {
+		var b []byte
+		if b, err = os.ReadFile(tokenFile); err != nil {
 			return fmt.Errorf("read the join token: %w", err)
 		}
 		cred.Token = strings.TrimSpace(string(b))

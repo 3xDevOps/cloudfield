@@ -129,7 +129,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	// The sequence is written before it is used, so a restart never signs
 	// one twice.
 	j.Seq++
-	if err := j.save(w.dataDir); err != nil {
+	if err = j.save(w.dataDir); err != nil {
 		return false, err
 	}
 	build, _ := w.opts.Machine.Build()
@@ -211,7 +211,7 @@ func (w *worker) apply(reply ReportReply, now time.Time) (drainStarted bool, fir
 		}
 		j.Orders[order.OrderID] = order.NotAfter.Time
 		// The order is written down before it is acted on.
-		if err := j.save(w.dataDir); err != nil {
+		if err = j.save(w.dataDir); err != nil {
 			keep(err)
 			continue
 		}

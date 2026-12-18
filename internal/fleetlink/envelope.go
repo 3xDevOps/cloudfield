@@ -71,7 +71,7 @@ func open(key ed25519.PublicKey, kind, token string, v any) error {
 	if len(sig) != ed25519.SignatureSize || !ed25519.Verify(key, append(signContext(kind), payload...), sig) {
 		return fmt.Errorf("%s: %w", kind, errSignature)
 	}
-	if err := json.Unmarshal(payload, v); err != nil {
+	if err = json.Unmarshal(payload, v); err != nil {
 		return fmt.Errorf("decode the %s: %w", kind, err)
 	}
 	again, err := json.Marshal(v)
