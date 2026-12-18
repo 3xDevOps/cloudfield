@@ -1,0 +1,197 @@
+package fleetlink
+
+import (
+	"time"
+)
+
+// Time is a time as every document on the fleet link writes it: UTC, to
+// the second. A document that writes one any other way does not survive
+// being read and written again, and is refused.
+type Time struct{ time.Time }
+
+// At is t as a document carries it.
+func At(t time.Time) Time { return Time{t.UTC().Truncate(time.Second)} }
+
+// MarshalJSON writes t in UTC to the second.
+func (t Time) MarshalJSON() ([]byte, error) {
+	return []byte(t.UTC().Format(`"2006-01-02T15:04:05Z"`)), nil
+}
+
+// The paths a worker posts to on its fleet service.
+const (
+	JoinPath   = "/v1/worker/join"
+	ReportPath = "/v1/worker/report"
+)
+
+// MaxBody bounds a request and a reply.
+const MaxBody = 64 << 10
+
+// The kinds of signed document on the fleet link.
+const (
+	KindKeyCertificate     = "key-certificate"
+	KindFloor              = "floor"
+	KindMachineCertificate = "machine-certificate"
+	KindMachineOrder       = "machine-order"
+	KindWorkerReport       = "worker-report"
+)
+
+// The purposes a key certificate gives a key.
+const (
+	PurposeIdentity  = "identity"
+	PurposePlacement = "placement"
+)
+
+// ActionDrain is the one action of a machine order a worker takes.
+const ActionDrain = "drain"
+
+// The states a worker reports.
+const (
+	StateTesting  = "testing"
+	StateReady    = "ready"
+	StateRefused  = "refused"
+	StateDraining = "draining"
+	StateDrained  = "drained"
+)
+
+// The reasons a worker reports with StateRefused, besides the names of the
+// host checks, and with StateDraining while VMs remain. A report carries a
+// code and never an address or an error's text.
+const (
+	ReasonKVM                   = "kvm"
+	ReasonClock                 = "clock"
+	ReasonBuild                 = "build"
+	ReasonControllerRTT         = "controller_rtt"
+	ReasonControllerUnreachable = "controller_unreachable"
+	ReasonSessionsActive        = "sessions_active"
+)
+
+// JoinRequest presents a worker's key with one proof that the machine was
+// expected: a join token, or the supplier's signed identity document for
+// the instance, both as the worker received them.
+type JoinRequest struct {
+	PublicKey         string `json:"public_key"`
+	Token             string `json:"token,omitempty"`
+	IdentityDocument  string `json:"identity_document,omitempty"`
+	IdentitySignature string `json:"identity_signature,omitempty"`
+}
+
+// JoinReply is what a joined worker keeps: its id, the operator's root
+// key, the key certificates under it, its machine certificate and what its
+// self-test holds it to.
+type JoinReply struct {
+	WorkerID           string   `json:"worker_id"`
+	OperatorAnchor     string   `json:"operator_anchor"`
+	KeyCertificates    []string `json:"key_certificates"`
+	MachineCertificate string   `json:"machine_certificate"`
+	Settings           Settings `json:"settings"`
+}
+
+// Settings are one worker's self-test parameters.
+type Settings struct {
+	Profile string `json:"profile"`
+	// Targets are the host:port addresses the worker must be near.
+	Targets []string `json:"targets"`
+	// MaxRTTMicros lowers the round-trip limit below MaxJoinRTT.
+	MaxRTTMicros int64 `json:"max_rtt_us"`
+	// BuildSHA256 is the SHA-256 of the binary the worker must run, in hex.
+	BuildSHA256 string `json:"build_sha256"`
+	// MinMicrocode is hostprobe.Policy's table.
+	MinMicrocode map[string]uint32 `json:"min_microcode"`
+}
+
+// ReportRequest carries a report beside the id that names the key it is
+// signed with.
+type ReportRequest struct {
+	WorkerID string `json:"worker_id"`
+	Report   string `json:"report"`
+}
+
+// Report is the payload of a worker-report, signed with the worker's key.
+type Report struct {
+	WorkerID           string `json:"worker_id"`
+	MachineCertificate string `json:"machine_certificate"`
+	Seq                uint64 `json:"seq"`
+	IssuedAt           Time   `json:"issued_at"`
+	State              string `json:"state"`
+	Reason             string `json:"reason"`
+	Cores              int    `json:"cores"`
+	MemoryBytes        uint64 `json:"memory_bytes"`
+	DiskBytes          uint64 `json:"disk_bytes"`
+	MaxRTTMicros       int64  `json:"max_rtt_us"`
+	BuildSHA256        string `json:"build_sha256"`
+	// AckSeq is the sequence of the last report whose reply the worker
+	// applied and wrote down.
+	AckSeq uint64 `json:"ack_seq,omitempty"`
+}
+
+// ReportReply answers a report with what the service holds for the worker.
+type ReportReply struct {
+	// Orders are machine orders.
+	Orders    []string   `json:"orders,omitempty"`
+	Documents []Document `json:"documents,omitempty"`
+	// MachineCertificate renews the worker's certificate.
+	MachineCertificate string `json:"machine_certificate,omitempty"`
+}
+
+// Document is a signed document with its kind beside it, so that a reader
+// picks the key to check it with before it parses the payload.
+type Document struct {
+	Kind  string `json:"kind"`
+	Token string `json:"token"`
+}
+
+// ErrorBody is the body of every reply that is not 200.
+type ErrorBody struct {
+	Error  string `json:"error"`
+	Reason string `json:"reason"`
+}
+
+// KeyCertificate is the root's statement that a key serves one purpose in
+// one cell.
+type KeyCertificate struct {
+	Version   int    `json:"version"`
+	Operator  string `json:"operator"`
+	Purpose   string `json:"purpose"`
+	CellID    string `json:"cell_id"`
+	Seq       uint64 `json:"seq"`
+	PublicKey string `json:"public_key"`
+	IssuedAt  Time   `json:"issued_at"`
+	NotAfter  Time   `json:"not_after"`
+}
+
+// Floor is the root's statement that keys of a purpose in a cell below
+// MinSeq are revoked.
+type Floor struct {
+	Version  int    `json:"version"`
+	Operator string `json:"operator"`
+	Purpose  string `json:"purpose"`
+	CellID   string `json:"cell_id"`
+	MinSeq   uint64 `json:"min_seq"`
+}
+
+// MachineCertificate is an identity key's statement that a key is a worker
+// of a cell.
+type MachineCertificate struct {
+	Version   int      `json:"version"`
+	Operator  string   `json:"operator"`
+	CellID    string   `json:"cell_id"`
+	WorkerID  string   `json:"worker_id"`
+	PublicKey string   `json:"public_key"`
+	Classes   []string `json:"classes"`
+	IssuedAt  Time     `json:"issued_at"`
+	NotAfter  Time     `json:"not_after"`
+}
+
+// MachineOrder is a placement key's order to one worker.
+type MachineOrder struct {
+	Version  int    `json:"version"`
+	Operator string `json:"operator"`
+	CellID   string `json:"cell_id"`
+	WorkerID string `json:"worker_id"`
+	OrderID  string `json:"order_id"`
+	Action   string `json:"action"`
+	IssuedAt Time   `json:"issued_at"`
+	NotAfter Time   `json:"not_after"`
+	// Deadline is when what a drain has not emptied is stopped.
+	Deadline Time `json:"deadline"`
+}

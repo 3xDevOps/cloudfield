@@ -1,0 +1,133 @@
+package fleetlink
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Endpoint is a fleet service and the key a worker knows it by.
+type Endpoint struct {
+	// URL is the service's origin, https://host[:port].
+	URL string `json:"url"`
+	// Pin is "sha256:" and the unpadded base64url SHA-256 of the DER
+	// SubjectPublicKeyInfo of a certificate the service presents.
+	Pin string `json:"pin"`
+}
+
+const pinPrefix = "sha256:"
+
+func (e Endpoint) check() ([]byte, error) {
+	u, err := url.Parse(e.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("the fleet service's URL %q: want https://host[:port]", e.URL)
+	}
+	enc, ok := strings.CutPrefix(e.Pin, pinPrefix)
+	sum, err := base64.RawURLEncoding.Strict().DecodeString(enc)
+	if !ok || err != nil || len(sum) != sha256.Size {
+		return nil, fmt.Errorf("the fleet service's pin %q: want sha256:<unpadded base64url of the SHA-256 of its public key>", e.Pin)
+	}
+	return sum, nil
+}
+
+// Refusal is a fleet service's answer that is not 200.
+type Refusal struct {
+	Status int
+	Code   string
+	Reason string
+}
+
+func (r *Refusal) Error() string {
+	if r.Code == "" && r.Reason == "" {
+		return fmt.Sprintf("the fleet service answered HTTP %d", r.Status)
+	}
+	return fmt.Sprintf("the fleet service answered HTTP %d %s: %s", r.Status, r.Code, r.Reason)
+}
+
+// requestTimeout bounds one call: the dial, the handshake and the reply.
+const requestTimeout = 30 * time.Second
+
+// client reaches the service at e and nothing else: it trusts no
+// certificate authority, accepts a connection only when one certificate
+// the peer presents has the pinned key, checked before any request is
+// written, uses no proxy and follows no redirect.
+func (e Endpoint) client() (*http.Client, error) {
+	pin, err := e.check()
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{
+		Timeout: requestTimeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS13,
+				// The pin is the whole check: VerifyConnection below
+				// refuses every peer without the pinned key.
+				InsecureSkipVerify: true, //nolint:gosec // see above
+				VerifyConnection: func(cs tls.ConnectionState) error {
+					for _, cert := range cs.PeerCertificates {
+						sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+						if subtle.ConstantTimeCompare(sum[:], pin) == 1 {
+							return nil
+						}
+					}
+					return errors.New("the machine that answered is not the fleet service this machine was given: its key does not match the pin")
+				},
+			},
+			DisableKeepAlives: true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
+}
+
+// post sends req to path and decodes a 200 into reply. Any other status is
+// a *Refusal.
+func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if len(body) > MaxBody {
+		return fmt.Errorf("the request to %s is %d bytes, limit %d", path, len(body), MaxBody)
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	r.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
+	if err != nil {
+		return fmt.Errorf("read the fleet service's reply: %w", err)
+	}
+	if len(raw) > MaxBody {
+		return fmt.Errorf("the fleet service's reply is over %d bytes", MaxBody)
+	}
+	if resp.StatusCode != http.StatusOK {
+		refusal := &Refusal{Status: resp.StatusCode}
+		var e ErrorBody
+		if json.Unmarshal(raw, &e) == nil {
+			refusal.Code, refusal.Reason = e.Error, e.Reason
+		}
+		return refusal
+	}
+	if err := json.Unmarshal(raw, reply); err != nil {
+		return fmt.Errorf("decode the fleet service's reply: %w", err)
+	}
+	return nil
+}
