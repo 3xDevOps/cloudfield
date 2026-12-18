@@ -67,6 +67,25 @@ func TestSignedLimits(t *testing.T) {
 	if cpus, mem := p.Boot(); cpus != 1 || mem != 4<<30 {
 		t.Fatalf("boot = %d, %d", cpus, mem)
 	}
+	t.Run("key rotation", func(t *testing.T) {
+		newPub, newPriv, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc := base64.RawURLEncoding
+		sig := ed25519.Sign(newPriv, append([]byte("cloudfield-limits-v1\x00"), body...))
+		token := enc.EncodeToString(body) + "." + enc.EncodeToString(sig)
+		if err := source.Apply(newPub, token, now); err != nil {
+			t.Fatal(err)
+		}
+		reopened := new(Policy)
+		if _, err := reopened.BindSignedLimits("example", team, path, newPub, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := reopened.Lookup(Limits{}); got != doc.Limits {
+			t.Fatalf("restored limits = %+v", got)
+		}
+	})
 	for name, change := range map[string]func(*LimitsDocument){
 		"older":         func(d *LimitsDocument) { d.Seq = 1 },
 		"same sequence": func(d *LimitsDocument) { d.Seq--; d.Limits.VCPUs++ },

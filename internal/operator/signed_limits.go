@@ -67,6 +67,7 @@ type SignedLimits struct {
 	mu                   sync.RWMutex
 	operator, team, path string
 	current              LimitsDocument
+	token                string
 }
 
 // BindSignedLimits attaches a team's signed source before the policy is served.
@@ -77,7 +78,8 @@ func (p *Policy) BindSignedLimits(operator, team, path string, key ed25519.Publi
 	s := &SignedLimits{operator: operator, team: team, path: path}
 	data, err := os.ReadFile(path)
 	if err == nil {
-		s.current, err = VerifyLimits(key, operator, team, string(data), now)
+		s.token = string(data)
+		s.current, err = VerifyLimits(key, operator, team, s.token, now)
 		if err != nil {
 			return nil, fmt.Errorf("restore signed limits: %w", err)
 		}
@@ -115,7 +117,10 @@ func (s *SignedLimits) Apply(key ed25519.PublicKey, token string, now time.Time)
 		if !reflect.DeepEqual(doc, s.current) {
 			return fmt.Errorf("conflicting limits at sequence %d", doc.Seq)
 		}
-		return nil
+		// The same document can be signed again when its key rotates.
+		if token == s.token {
+			return nil
+		}
 	}
 	if doc.Stale(now) {
 		return errors.New("cannot apply an expired limits document")
@@ -123,6 +128,6 @@ func (s *SignedLimits) Apply(key ed25519.PublicKey, token string, now time.Time)
 	if err := selfupdate.WriteFileAtomic(s.path, []byte(token)); err != nil {
 		return fmt.Errorf("persist signed limits: %w", err)
 	}
-	s.current = doc
+	s.current, s.token = doc, token
 	return nil
 }
