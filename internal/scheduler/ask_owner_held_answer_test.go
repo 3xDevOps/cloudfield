@@ -55,7 +55,7 @@ func (h *heldAnswers) DueQuestions(ctx context.Context, now time.Time, limit int
 // to its end with the answer still held, and once the store moves again
 // the deadline must take the default and mail it to the lead.
 func TestAskOwnerReturnsWhileTheAnswerPathIsHeld(t *testing.T) {
-	t.Parallel()
+	// Run alone in this process so parallel tests don't consume the one-second budget.
 	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
 	ctx := t.Context()
 	// Unix socket paths must stay short.
@@ -110,7 +110,7 @@ func TestAskOwnerReturnsWhileTheAnswerPathIsHeld(t *testing.T) {
 			}
 			return asked
 		case <-time.After(time.Second):
-			t.Fatalf("ask --owner %s did not return within a second while the answer path was held", key)
+			t.Fatalf("ask --owner %s did not return within a second", key)
 		}
 		return protocol.CoordAskResult{}
 	}
