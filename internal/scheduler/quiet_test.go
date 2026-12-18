@@ -177,9 +177,9 @@ func TestSleepHoldsRespectsAnUpdatesClosedAdmission(t *testing.T) {
 	reopenUpdate()
 }
 
-// A sandbox nobody used holds the server once its release is due, and
-// before that names when the server must run again; one that no release
-// takes, and a server with releases off, name nothing.
+// A sandbox nobody used is counted once its release is due, and before
+// that names when the server must run again; one that no release takes,
+// and a server with releases off, name nothing.
 func TestNextReleaseOfUnusedSandboxes(t *testing.T) {
 	t.Parallel()
 	e, _ := newMemoryEnv(t)
@@ -205,13 +205,6 @@ func TestNextReleaseOfUnusedSandboxes(t *testing.T) {
 	later := now.Add(90 * time.Minute)
 	if due, next := e.sched.NextRelease(later); due != 1 || !next.Equal(used.Add(49*time.Hour)) {
 		t.Fatalf("once one is due: %d due, next %s", due, next)
-	}
-	e.sched.mu.Lock()
-	e.sched.runs["idle"].lastUsed = now.Add(-49 * time.Hour)
-	e.sched.mu.Unlock()
-	holds, reopen := sleepHolds(t, e, true)
-	if strings.Join(holds, "; ") != "1 unused session's sandbox is due for release" || reopen != nil {
-		t.Fatalf("with a release due: holds %q, reopen set %v", holds, reopen != nil)
 	}
 
 	e.sched.cfg.RunReleaseAfter = 0

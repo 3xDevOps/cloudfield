@@ -33,6 +33,10 @@ const (
 	// sleepClockFile, in the data directory, holds when the quiet period
 	// began for a server that stopped by its lifecycle socket.
 	sleepClockFile = "sleep-clock"
+	// releaseLead is how near an unused sandbox's release keeps the
+	// server from stopping: a stopped server cannot be started again in
+	// less.
+	releaseLead = 2 * time.Minute
 )
 
 // LifecycleStatus is the answer of GET /v1/idle on the lifecycle socket.
@@ -230,6 +234,9 @@ func (l *lifecycle) holds(ctx context.Context, closing bool) (holds []string, re
 	if starts != nil {
 		reopen = starts
 	}
+	if hold, _ := l.release(); hold != "" {
+		holds = append(holds, hold)
+	}
 	switch open, _ := l.clients.Use(); {
 	case !closing || len(holds) > 0:
 		if open > 0 {
@@ -379,14 +386,23 @@ func (l *lifecycle) serveSleep(w http.ResponseWriter, r *http.Request) {
 			reopen()
 		}
 	}
-	// A connection or call that came while this request was answered
-	// waits to be served, so the server does not stop under it.
-	if len(holds) == 0 && !l.clients.KeepClosed() {
-		holds = []string{"a client connected while the server prepared to stop"}
-		if err := os.Remove(filepath.Join(l.dataDir, sleepClockFile)); err != nil {
-			holds = append(holds, "state unknown: "+err.Error())
+	// The release is read again once the checkpoint is done, and that
+	// reading is the one answered: time passed since the first. A
+	// connection or call that came while this request was answered waits
+	// to be served, so the server does not stop under it either.
+	var next *time.Time
+	if len(holds) == 0 {
+		var hold string
+		if hold, next = l.release(); hold == "" && !l.clients.KeepClosed() {
+			hold = "a client connected while the server prepared to stop"
 		}
-		reopen()
+		if hold != "" {
+			holds = []string{hold}
+			if err := os.Remove(filepath.Join(l.dataDir, sleepClockFile)); err != nil {
+				holds = append(holds, "state unknown: "+err.Error())
+			}
+			reopen()
+		}
 	}
 	if len(holds) > 0 {
 		writeLifecycle(w, http.StatusConflict, LifecycleSleep{Busy: holds})
@@ -396,7 +412,7 @@ func (l *lifecycle) serveSleep(w http.ResponseWriter, r *http.Request) {
 	l.sleeping = true
 	l.mu.Unlock()
 	slog.Info("server: stopping because nothing used it", "quiet", quiet.Truncate(time.Second))
-	writeLifecycle(w, http.StatusOK, LifecycleSleep{Sleeping: true, NextWakeAt: l.nextWake(), DurableMark: mark})
+	writeLifecycle(w, http.StatusOK, LifecycleSleep{Sleeping: true, NextWakeAt: next, DurableMark: mark})
 	l.stop()
 }
 
@@ -407,6 +423,22 @@ func (l *lifecycle) nextWake() *time.Time {
 		return &next
 	}
 	return nil
+}
+
+// release names the hold of unused sandboxes whose release is due within
+// releaseLead, empty when none is, and then when the next one is due, nil
+// for none.
+func (l *lifecycle) release() (hold string, next *time.Time) {
+	due, at := l.releases(time.Now().UTC().Add(releaseLead))
+	switch {
+	case due == 1:
+		return fmt.Sprintf("1 unused session's sandbox is due for release within %s", releaseLead), nil
+	case due > 1:
+		return fmt.Sprintf("%d unused sessions' sandboxes are due for release within %s", due, releaseLead), nil
+	case at.IsZero():
+		return "", nil
+	}
+	return "", &at
 }
 
 // settle writes the database's write-ahead log into the database, reads

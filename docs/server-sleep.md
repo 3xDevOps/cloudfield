@@ -93,7 +93,7 @@ counts as a hold and is reported as `state unknown: <error>`.
   nobody used it, or gone holds nothing. Spare sessions are kept for up to 8
   hours after the last launch of their kind.
 - An unused session's sandbox whose release after `run-release-after` is due
-  and has not finished.
+  within two minutes and has not finished.
 - An open client connection, a dashboard or connector call, or a connector
   request being served. Links from [other machines](machines.md) are not
   clients.

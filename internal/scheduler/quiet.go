@@ -11,8 +11,8 @@ import (
 // that holds a container or VM, awake, paused in memory or spare, a
 // working session the server saved to make room and wakes by itself, a
 // start in flight, a session end still owed, or another restart under way.
-// Sessions whose sandbox is stopped, saved to disk or gone hold nothing,
-// until a sandbox nobody used is due for release (NextRelease).
+// Sessions whose sandbox is stopped, saved to disk or gone hold nothing;
+// NextRelease tells when one nobody used is due for release.
 // Anything it cannot tell is a hold.
 //
 // With closeStarts and no hold it also refuses every start from then on,
@@ -83,8 +83,6 @@ func (s *Scheduler) SleepHolds(ctx context.Context, closeStarts bool) ([]string,
 	hold(spares, "1 spare session is kept", "%d spare sessions are kept")
 	hold(ends, "1 session's end is not finished", "%d sessions' ends are not finished")
 	hold(terminals, "1 member environment is running", "%d member environments are running")
-	due, _ := s.NextRelease(time.Now().UTC())
-	hold(due, "1 unused session's sandbox is due for release", "%d unused sessions' sandboxes are due for release")
 	if len(holds) > 0 || !closeStarts {
 		return holds, nil
 	}
