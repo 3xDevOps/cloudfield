@@ -5,12 +5,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -208,6 +210,13 @@ func TestADefaultSignInAStoppedServerLeftIsRemoved(t *testing.T) {
 		return id
 	}
 	left := plant()
+	const leftSignIn, added = domain.LoginID("lgn-left000000"), domain.LoginID("lgn-added00000")
+	if _, err := e.logins.Add(e.member.ID, "claude", added); err != nil {
+		t.Fatal(err)
+	}
+	e.pty.mu.Lock()
+	e.pty.leftSignIns = []domain.LoginID{leftSignIn, added}
+	e.pty.mu.Unlock()
 	if _, _, err := e.signInDefault(t, func(home string) {
 		writeHomeFile(t, home, ".claude/.credentials.json", addedLoginFile)
 	}); err != nil {
@@ -215,6 +224,12 @@ func TestADefaultSignInAStoppedServerLeftIsRemoved(t *testing.T) {
 	}
 	if _, err := e.rt.get(left); err == nil {
 		t.Fatal("the sandbox an earlier sign-in left outlived the member's next sign-in")
+	}
+	e.pty.mu.Lock()
+	removed := slices.Clone(e.pty.removedTranscripts)
+	e.pty.mu.Unlock()
+	if !slices.Contains(removed, ptyhost.LoginSignInSession(e.member.ID, leftSignIn)) || slices.Contains(removed, ptyhost.LoginSignInSession(e.member.ID, added)) {
+		t.Fatalf("transcripts removed: %v; want the left sign-in's, and not the one a login directory answers for", removed)
 	}
 
 	left = plant()

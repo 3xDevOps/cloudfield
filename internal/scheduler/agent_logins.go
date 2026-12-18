@@ -451,7 +451,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		plan.Mounts = append(plan.Mounts, mounts...)
 	}
 	if sign.signsInDefault() {
-		if err = s.removeByCreationKey(ctx, sign.creationKey()); err != nil {
+		if err = s.removeLeftDefaultSignIn(ctx, sign.member); err != nil {
 			return nil, err
 		}
 	}

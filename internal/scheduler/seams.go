@@ -139,6 +139,7 @@ type PTYHost interface {
 	StopSession(ctx context.Context, key ptyhost.SessionKey) error
 	RemoveRunTranscripts(ctx context.Context, run domain.RunID) error
 	RemoveSessionTranscript(ctx context.Context, key ptyhost.SessionKey) error
+	LeftSignInTranscripts(member domain.MemberID) ([]domain.LoginID, error)
 	ItemLogPath(run domain.RunID) string
 	StopSessionsWithPrefix(ctx context.Context, prefix string)
 	ActiveSessions(prefix string) []ptyhost.SessionKey

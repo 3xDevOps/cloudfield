@@ -1319,6 +1319,8 @@ type fakePTY struct {
 	removedTranscripts []ptyhost.SessionKey
 	// removeTranscriptErr fails every RemoveSessionTranscript.
 	removeTranscriptErr error
+	// leftSignIns is what LeftSignInTranscripts answers.
+	leftSignIns []domain.LoginID
 	// pasteOff makes every terminal refuse InjectPasted, as one whose agent
 	// has not turned bracketed paste mode on.
 	pasteOff bool
@@ -1432,6 +1434,12 @@ func (p *fakePTY) RemoveSessionTranscript(_ context.Context, key ptyhost.Session
 	}
 	p.removedTranscripts = append(p.removedTranscripts, key)
 	return nil
+}
+
+func (p *fakePTY) LeftSignInTranscripts(domain.MemberID) ([]domain.LoginID, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.leftSignIns, nil
 }
 
 func (p *fakePTY) RemoveRunTranscripts(_ context.Context, run domain.RunID) error {

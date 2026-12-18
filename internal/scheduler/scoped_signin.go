@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -37,6 +39,40 @@ func (sign *loginSignIn) creationKey() string {
 
 func defaultSignInCreationKey(member domain.MemberID) string {
 	return "login-signin-default-" + string(member)
+}
+
+// removeLeftDefaultSignIn removes what a server that stopped during a
+// sign-in of member's default login left: its sandbox, and each sign-in
+// transcript of theirs that no session, no sign-in this server knows and
+// no login directory answers for. A directory's is the logins
+// reconcile's to remove.
+func (s *Scheduler) removeLeftDefaultSignIn(ctx context.Context, member domain.MemberID) error {
+	if err := s.removeByCreationKey(ctx, defaultSignInCreationKey(member)); err != nil {
+		return err
+	}
+	if s.cfg.PTY == nil || s.cfg.Logins == nil {
+		return nil
+	}
+	left, err := s.cfg.PTY.LeftSignInTranscripts(member)
+	if err != nil {
+		return err
+	}
+	stored, err := s.cfg.Logins.List(member)
+	if err != nil {
+		return err
+	}
+	for _, id := range left {
+		s.mu.Lock()
+		_, known := s.loginSignIns[id]
+		s.mu.Unlock()
+		if known || slices.ContainsFunc(stored, func(l memberhome.StoredLogin) bool { return l.ID == id }) {
+			continue
+		}
+		if err = s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(member, id)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DefaultSignIn says where member signs in the default login of agent
