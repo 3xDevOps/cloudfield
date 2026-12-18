@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/wire/limits/v1"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 )
 
 // SignedLimits serializes delivery over multiple links. A stale document
