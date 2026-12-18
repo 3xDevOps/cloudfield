@@ -4,15 +4,29 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-func TestServerAwakeSettings(t *testing.T) {
+// Without the awake-settings option the server serves neither method.
+func TestAwakeMethodsNeedTheServerOption(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	for _, method := range []string{protocol.MethodServerAwakeSettings, protocol.MethodServerAwake} {
+		_, perr := callJSON(t, e, e.member.ID, method, struct{}{})
+		if perr == nil || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "config set awake-settings true") {
+			t.Fatalf("%s on a server without the option = %v; want CodeInvalidState with the command that turns it on", method, perr)
+		}
+	}
+}
+
+func TestServerAwakeSettings(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.AwakeSettings = true })
 	set := protocol.ServerAwakeSettingsParams{Settings: &protocol.AwakeSettings{
 		MaxAwakeSessions: 2, StartWaitSeconds: 3600, CPUFloor: 0.5, SessionSliceWeight: 200, StartBrakes: true,
 	}}
@@ -49,7 +63,7 @@ func TestServerAwakeSettings(t *testing.T) {
 
 func TestServerAwakeNamesTheSessionsTheMemberMayRead(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, func(cfg *Config) { cfg.AwakeSettings = true })
 	if err := e.store.SetAwakeSettings(t.Context(), "", domain.AwakeSettings{MaxAwakeSessions: 2}); err != nil {
 		t.Fatal(err)
 	}

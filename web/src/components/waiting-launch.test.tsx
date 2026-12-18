@@ -40,7 +40,7 @@ describe('a launch waiting for room', () => {
       holding: [{ run_id: 'run-a', title: 'fix the login page', owner: 'Alice', working: false, may_pause: true }],
       others: [{ owner: 'Bob', count: 1 }],
     }
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['server.awake'], ws: [] } })
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait', 'awake-settings'] }, capabilities: { gateway: 'remote', methods: ['server.awake'], ws: [] } })
     vi.mocked(api.serverAwake).mockResolvedValue(full)
     vi.mocked(api.runPause).mockClear()
     holding(waiting({ refusal: 'Waiting for a free session. 2 of 2 awake.' }))

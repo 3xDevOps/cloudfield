@@ -156,6 +156,9 @@ type Config struct {
 	// the actions behind the assistant-actions option; it needs
 	// AssistantAccess.
 	AssistantActions bool
+	// AwakeSettings serves the settings for sessions awake at once, the
+	// awake-settings option.
+	AwakeSettings bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -815,6 +818,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.AssistantActions = cfg.AssistantActions
+	sshCfg.AwakeSettings = cfg.AwakeSettings
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

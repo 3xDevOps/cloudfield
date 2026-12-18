@@ -134,6 +134,9 @@ type Config struct {
 	// AssistantActions is the server's assistant-actions option; a handler
 	// serves what it adds for the Assistant only with it on.
 	AssistantActions bool
+	// AwakeSettings is the server's awake-settings option: without it the
+	// settings for sessions awake at once are neither read nor changed.
+	AwakeSettings bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 

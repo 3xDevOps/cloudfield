@@ -519,8 +519,16 @@ or is removed. A [spare session](enhanced-sessions.md#spare-sessions), a
 paused sandbox and a sleeping one are not awake. A sandbox that sleeps
 with its memory kept wakes without being counted first.
 
-A super admin sets what bounds the awake sessions in **Settings → Server →
-Awake sessions**, which calls `server.awake_settings`. Every setting is
+The settings need the server's `awake-settings` option, off by default:
+
+```sh
+sudo cloudfield-server config set awake-settings true
+sudo systemctl restart aether-server
+```
+
+With it on, a super admin sets what bounds the awake sessions in
+**Settings → Server → Awake sessions**, which calls
+`server.awake_settings`. Every setting is
 `0` on a new server and after an upgrade, which keeps what the server did
 before:
 

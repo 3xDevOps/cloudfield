@@ -8,6 +8,8 @@ import type { LaunchWaiting, ServerAwake } from '../src/lib/types'
 import { expect, test } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 
+test.use({ serverOptions: { args: ['--awake-settings'] } })
+
 const json = (route: Route, body: unknown) =>
   route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 

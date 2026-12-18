@@ -7751,8 +7751,8 @@ holds the launch: **Waiting for room on the
 server**, the task, that no session exists yet, when the server gives up,
 how long ago it was asked, how often it was tried and how many launches
 started while it waited, the server's last refusal verbatim, and **Cancel
-launch** (`launch.waiting.cancel`). While the server is at its limit of
-awake sessions (`server.awake`, read every 5 seconds while the launch
+launch** (`launch.waiting.cancel`). On a server with the `awake-settings`
+feature, while it is at its limit of awake sessions (`server.awake`, read every 5 seconds while the launch
 waits) it lists them under the refusal: the ones the member may read with
 their owner, **working** or **idle**, and **Sleep now** (`run.pause`) where
 they may pause it, then the rest as a count by owner. A failed read keeps
@@ -10687,7 +10687,8 @@ Categories:
   saved limit and the suggestion. A failed read shows the error and **Try
   again**; a failed save shows the server's error under the row.
 - **Awake sessions**, a row in **Server › Admin**, for super admins when the
-  server answers `server.awake_settings`: seven number fields in two columns
+  server lists the `awake-settings` feature and answers
+  `server.awake_settings`: seven number fields in two columns
   (one on a phone), each with its help line, and the **Limit how fast
   sessions start** switch. An empty field is `0`; its placeholder says what
   that means (**No limit**, **Off**, **Unchanged**) or the default in force.
