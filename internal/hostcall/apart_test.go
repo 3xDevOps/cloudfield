@@ -45,6 +45,14 @@ func TestApartAnOlderGenerationStillTakesItsCalls(t *testing.T) {
 			t.Fatalf("%s = %v, want refused", q.GetOpId(), got)
 		}
 	}
+	// An end of a generation this machine was never asked to make, however
+	// high, refuses no later create and moves no other generation on.
+	if got := r.Call(ctx, req("op-far", "run-a", 9, 7, "end")); got.GetStatus() != StatusDone {
+		t.Fatalf("end of generation 9 = %v", got)
+	}
+	if got := r.Call(ctx, req("op-next", "run-a", 3, 1, "admit")); got.GetStatus() != StatusDone {
+		t.Fatalf("admit of generation 3 after an end of generation 9 = %v", got)
+	}
 	if seq := r.LastOf("run-a", 1); seq != 2 {
 		t.Fatalf("LastOf generation 1 = %d", seq)
 	}
@@ -57,8 +65,11 @@ func TestApartAnOlderGenerationStillTakesItsCalls(t *testing.T) {
 	if got := r.Call(ctx, req("op-8", "run-a", 1, 2, "destroy")); got.GetStatus() != StatusRefused {
 		t.Fatalf("after a restart, a call at generation 1's last position = %v", got)
 	}
-	if got := r.Call(ctx, req("op-9", "run-a", 1, 1, "create")); got.GetStatus() != StatusRefused {
-		t.Fatalf("after a restart, a create below generation 2 = %v", got)
+	if got := r.Call(ctx, req("op-9", "run-a", 2, 2, "create")); got.GetStatus() != StatusRefused {
+		t.Fatalf("after a restart, a create below generation 3 = %v", got)
+	}
+	if got := r.Call(ctx, req("op-11", "run-a", 4, 1, "create")); got.GetStatus() != StatusDone {
+		t.Fatalf("after a restart, a create below the generation 9 an end named = %v", got)
 	}
 	if got := r.Call(ctx, req("op-10", "run-a", 1, 3, "destroy")); got.GetStatus() != StatusDone {
 		t.Fatalf("after a restart, generation 1's next call = %v", got)
