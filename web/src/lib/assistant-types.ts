@@ -152,6 +152,8 @@ export interface AssistantStatus {
   confirmations: AssistantConfirmation[]
   /** The conversation's prompts: waiting and running, then the latest that ended. Absent from a server without the queue. */
   queue?: AssistantQueueEntry[]
+  /** When the member asked again for each of the conversation's ended daily cards, by card id. */
+  asked_again?: Record<string, string>
   /** Confirmed tools run without a card, as if approved. */
   auto_approve: boolean
   /** The member approved enough cards by hand that the panel may suggest auto-approval. */

@@ -25,7 +25,7 @@ func browserPage(p *browser.Page) protocol.DevBrowserPage {
 	if p == nil {
 		return protocol.DevBrowserPage{}
 	}
-	return protocol.DevBrowserPage{SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, ViewportID: p.ViewportID, URL: p.URL, Title: p.Title, Width: p.Width, Height: p.Height}
+	return protocol.DevBrowserPage{SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, ViewportID: p.ViewportID, URL: p.URL, Title: p.Title, Width: p.Width, Height: p.Height, Loading: p.Loading}
 }
 func browserTarget(p protocol.DevBrowserPageTarget) browser.Request {
 	return browser.Request{SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision}
@@ -159,6 +159,22 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		out.Reason = err.Error()
 		return out, nil
 	}
+	if method == protocol.MethodDevBrowserReset {
+		var p protocol.DevBrowserResetParams
+		if err := decodeDevelopment(raw, &p); err != nil {
+			return nil, err
+		}
+		if reset := resetRequest(p); reset.Operation == "reset_page" {
+			if err := reset.Validate(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if method == protocol.MethodDevBrowserPages {
+		// The page list reads what the companion holds, so it does not wait
+		// behind a step that holds the browser.
+		return s.browserPages(ctx, id, live, p, raw, auth)
+	}
 	lock := d.lock(id)
 	lock.Lock()
 	defer lock.Unlock()
@@ -167,7 +183,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	}
 	status, client, browserErr := s.activeBrowser(ctx, live, p, false)
 	if browserErr != nil {
-		if method == protocol.MethodDevBrowserReset && errors.Is(browserErr, browser.ErrUnavailable) && browserIncarnation(status) != "" {
+		if method == protocol.MethodDevBrowserReset && errors.Is(browserErr, browser.ErrUnavailable) && browserIncarnation(status) != "" && !boundReset(raw) {
 			return s.restartDevelopmentBrowser(ctx, live, p, raw, browserIncarnation(status), auth)
 		}
 		return nil, browserErr
@@ -180,19 +196,6 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	mutation := false
 	var convert func(browser.Result) (any, error)
 	switch method {
-	case protocol.MethodDevBrowserPages:
-		var p protocol.DevBrowserPagesParams
-		if err := decodeDevelopment(raw, &p); err != nil {
-			return nil, err
-		}
-		req = browser.Request{Operation: "pages", SessionID: p.SessionID}
-		convert = func(r browser.Result) (any, error) {
-			out := protocol.DevBrowserPagesResult{Pages: []protocol.DevBrowserPage{}, SelectedPageID: r.SelectedPageID}
-			for _, page := range r.Pages {
-				out.Pages = append(out.Pages, browserPage(&page))
-			}
-			return out, nil
-		}
 	case protocol.MethodDevBrowserNavigate:
 		var p protocol.DevBrowserNavigateParams
 		if err := decodeDevelopment(raw, &p); err != nil {
@@ -397,7 +400,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		if err := decodeDevelopment(raw, &p); err != nil {
 			return nil, err
 		}
-		req = browser.Request{Operation: "reset", SessionID: p.SessionID}
+		req = resetRequest(p)
 		fence = p.DevControlFence
 		mutation = true
 		convert = func(r browser.Result) (any, error) {
@@ -458,6 +461,39 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	}
 	return convert(result)
 }
+func (s *Scheduler) browserPages(ctx context.Context, id domain.RunID, live LiveRun, principal control.Principal, raw json.RawMessage, auth func() error) (any, error) {
+	var p protocol.DevBrowserPagesParams
+	if err := decodeDevelopment(raw, &p); err != nil {
+		return nil, err
+	}
+	status, client, err := s.activeBrowser(ctx, live, principal, false)
+	if err != nil {
+		return nil, err
+	}
+	if p.SessionID == "" || p.SessionID != status.SessionID {
+		return nil, control.ErrStale
+	}
+	if err = auth(); err != nil {
+		return nil, err
+	}
+	current, err := s.ResolveLiveRun(ctx, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if current.ContainerID != live.ContainerID {
+		return nil, control.ErrStale
+	}
+	r, err := client.Do(ctx, browser.Request{Operation: "pages", SessionID: p.SessionID})
+	if err != nil {
+		return nil, err
+	}
+	out := protocol.DevBrowserPagesResult{Pages: []protocol.DevBrowserPage{}, SelectedPageID: r.SelectedPageID}
+	for _, page := range r.Pages {
+		out.Pages = append(out.Pages, browserPage(&page))
+	}
+	return out, nil
+}
+
 func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p control.Principal, raw json.RawMessage, auth func() error) (any, error) {
 	var req protocol.DevBrowserOpenParams
 	if err := decodeDevelopment(raw, &req); err != nil {
@@ -499,6 +535,10 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 	}
 	surface := browserSurface(status.SessionID)
 	fence := req.DevControlFence
+	// handed is set once the open's result, with the lease a first open
+	// took, is returned; until then the lease is given up on any way out,
+	// a panic included.
+	handed := false
 	if req.SessionID == "" {
 		if req.ControlGeneration != 0 {
 			return nil, control.ErrStale
@@ -523,8 +563,12 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 			return nil, err
 		}
 		fence = protocol.DevControlFence{ControlSessionID: acquired.SessionID, ControlGeneration: acquired.Generation}
+		defer func() {
+			if !handed {
+				_ = s.cfg.Control.ReleaseSurface(string(live.Run.ID), surface, p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
+			}
+		}()
 		if err := s.markBrowserOpened(live.Run.ID, status.SessionID); err != nil {
-			_ = s.cfg.Control.ReleaseSurface(string(live.Run.ID), surface, p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
 			return nil, err
 		}
 	} else if req.SessionID != status.SessionID {
@@ -549,11 +593,9 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		return err
 	})
 	if openErr != nil {
-		if req.SessionID == "" {
-			_ = s.cfg.Control.ReleaseSurface(string(live.Run.ID), surface, p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
-		}
 		return nil, fmt.Errorf("browser open: %w", openErr)
 	}
+	handed = true
 	return protocol.DevBrowserOpenResult{Page: browserPage(result.Page), Control: fence}, nil
 }
 
@@ -604,4 +646,22 @@ func (s *Scheduler) restartDevelopmentBrowser(ctx context.Context, live LiveRun,
 	}
 	_, err = s.cfg.Control.RevokeSurface(string(live.Run.ID), browserSurface(session), func() error { return nil })
 	return protocol.DevBrowserResetResult{SessionID: fresh.SessionID}, err
+}
+
+// resetRequest binds a reset that names any part of a page to that page.
+// A companion that does not know the bound reset refuses it rather than
+// reset a page it did not check.
+func resetRequest(p protocol.DevBrowserResetParams) browser.Request {
+	if p.PageID == "" && p.PageRevision == 0 && p.Host == "" {
+		return browser.Request{Operation: "reset", SessionID: p.SessionID}
+	}
+	return browser.Request{Operation: "reset_page", SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, Host: p.Host}
+}
+
+// boundReset reports whether a reset names the page it is for: a browser
+// that cannot be reached is then not restarted, since that would close a
+// page the reset was not checked against.
+func boundReset(raw json.RawMessage) bool {
+	var p protocol.DevBrowserResetParams
+	return json.Unmarshal(raw, &p) == nil && resetRequest(p).Operation == "reset_page"
 }

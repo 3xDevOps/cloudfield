@@ -1224,7 +1224,13 @@ The first two get the brief, and so does the third when the session had a
 turn before it. A Background session has nobody to
 choose, so a failed restore ends it as failed with the agent's error.
 
-If the agent refuses a turn with `Authentication required`, Cloudfield shows
+Claude Code can keep using an old Anthropic Console profile after the
+sign-in changes, even across sleep. If a turn fails with `Credentials file
+not found` for that profile or Claude asks you to re-authenticate it,
+Cloudfield handles it like `Authentication required`. The original error
+stays in Chat. A missing profile alone does not mark the account signed out.
+
+On `Authentication required`, Cloudfield shows
 **Sign-in refused**, or **Agent signed out** when the login file cannot sign
 the agent in, restarts the adapter in the same container so it reads the
 account's login again, and restores the conversation. Agent mail is offered

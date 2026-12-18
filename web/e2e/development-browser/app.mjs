@@ -6,6 +6,7 @@ import { readFile, watch } from 'node:fs/promises'
 // network namespace. Sessions survive page reloads and module hot updates.
 const sessions = new Set()
 const subscribers = new Set()
+const held = new Set()
 const root = new URL('./', import.meta.url)
 const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared login app</title>
 <style>
@@ -64,6 +65,15 @@ const server = createServer(async (request, response) => {
       response.write(': connected\n\n')
       subscribers.add(response)
       response.on('close', () => subscribers.delete(response))
+    } else if (url.pathname === '/slow') {
+      // A page that answers only once the spec asks /release, so its load holds a step for as long as the spec needs.
+      await new Promise((resolve) => held.add(resolve))
+      response.setHeader('Content-Type', 'text/html')
+      response.end('<!doctype html><title>Slow page</title><h1>Slow page</h1>')
+    } else if (url.pathname === '/release') {
+      for (const resolve of held) resolve()
+      held.clear()
+      response.end('Released')
     } else if (url.pathname === '/popup') {
       response.setHeader('Content-Type', 'text/html')
       response.end('<!doctype html><title>Authentication popup</title><h1>Shared popup</h1><button onclick="window.close()">Close popup</button>')

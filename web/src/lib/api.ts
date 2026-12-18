@@ -884,8 +884,11 @@ export const api = {
   questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
-  assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
-    call<unknown>('assistant.prompt', { text, idempotency_key: idempotencyKey, ...(viewContext ? { view_context: viewContext } : {}), ...(door ? { door } : {}) }, signal),
+  /** With askAgain, the prompt asks again for that ended daily card, which the server then marks once. */
+  assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal, askAgain?: string) =>
+    call<unknown>('assistant.prompt', {
+      text, idempotency_key: idempotencyKey, ...(viewContext ? { view_context: viewContext } : {}), ...(door ? { door } : {}), ...(askAgain ? { ask_again: askAgain } : {}),
+    }, signal),
   assistantQueueRemove: (entryID: string) => call<unknown>('assistant.queue.remove', { entry_id: entryID }),
   /** Replaces the member's latest view context. */
   assistantView: (viewContext: ViewContext) => call<unknown>('assistant.view', { view_context: viewContext }),
@@ -894,6 +897,7 @@ export const api = {
     call<unknown>('assistant.answer', { request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
   assistantConfirm: (confirmationID: string, approve: boolean, dailyDigest?: string) =>
     call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve, ...(dailyDigest ? { daily_digest: dailyDigest } : {}) }),
+  dailyDriveStop: (cardID: string) => call<{ stopped: boolean }>('daily.drive.stop', { card_id: cardID }),
   assistantApproveAlways: (confirmationID: string) =>
     call<{ rule?: AssistantRule }>('assistant.confirm', { confirmation_id: confirmationID, approve: true, always: true }),
   assistantRules: () => call<{ rules: AssistantRule[] }>('assistant.rules', {}).then((r) => r.rules),

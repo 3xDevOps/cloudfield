@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { paramRows } from '@/components/assistant/cards'
-import { askAgain, dailyEnd, DailyEndedCard } from '@/components/assistant/daily-card'
+import { askAgain, dailyEnd, DailyEndedCard, DailyRunningCard, driveStoppable } from '@/components/assistant/daily-card'
 import { PreferenceDetail, PreferenceUndo, UsedPreferences } from '@/components/assistant/preference-notice'
 import { hearBack } from '@/components/assistant/launch-summary'
 import { AssistantSheet } from '@/components/assistant/suggestion'
@@ -65,6 +65,25 @@ function startsWork(action: AssistantAction): boolean {
 
 /** States the member chose or let lapse: said quietly, with any error kept for the details. */
 const quiet = new Set<ActionState>(['declined', 'expired', 'withdrawn'])
+
+const pageReads = new Set(['browser_open', 'browser_steps', 'browser_close', 'captures_keep', 'captures_delete'])
+
+/** Whether a call that reads the session's browser for its card has gone a second with no card yet. */
+function useWaitingForPage(action: AssistantAction): boolean {
+  const reads = action.state === 'running' && !action.daily && action.tool === 'aether_session_drive' && pageReads.has(String(action.input.action))
+  const [asked, setAsked] = useState(false)
+  if (action.state === 'approval' && !asked) setAsked(true)
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!reads) return
+    const timer = setTimeout(() => setLate(true), 1000)
+    return () => {
+      clearTimeout(timer)
+      setLate(false)
+    }
+  }, [reads])
+  return reads && late && !asked
+}
 
 export function stateLine(action: AssistantAction, background: boolean): string {
   return [
@@ -141,7 +160,9 @@ export function ActionCard({ action }: { action: AssistantAction }) {
   const details = useStore((s) => s.expandedRows[assistantSessionID]?.[action.id] ?? false)
   const setRow = useStore((s) => s.setSessionRow)
   const dismissed = useStore((s) => s.expandedRows[assistantSessionID]?.[`${action.id}:daily`] ?? false)
-  const summary = actionSummary(action, names)
+  const askedAt = useStore((s) => (action.daily?.confirmation_id ? s.assistantStatus?.asked_again?.[action.daily.confirmation_id] : undefined))
+  const waiting = useWaitingForPage(action)
+  const summary = waiting ? "Waiting for the page in the session's browser" : actionSummary(action, names)
   const tone = background ? 'working' : actionTone[action.state]
   const state = stateLine(action, background)
   const ended = action.daily && !dismissed ? dailyEnd(action.daily) : undefined
@@ -152,10 +173,12 @@ export function ActionCard({ action }: { action: AssistantAction }) {
         card={card}
         end={ended}
         onDismiss={() => setRow(assistantSessionID, `${action.id}:daily`, true)}
-        onAskAgain={ended.state === 'expired' || card.again ? () => askAgain(card.daily.title) : undefined}
+        onAskAgain={card.confirmation_id && (ended.state === 'expired' || card.again) ? () => askAgain(card.confirmation_id!, card.daily.title) : undefined}
+        askedAt={askedAt}
       />
     )
   }
+  if (action.daily && action.state === 'running' && driveStoppable(action.daily.method, action.input)) return <DailyRunningCard card={action.daily} />
   if (action.state === 'approval') {
     return (
       <div data-slot="action-card" data-state={action.state} role="group" aria-label={`${summary}. ${state}`} className="flex min-w-0 items-start gap-2 px-3 text-ui-sm">

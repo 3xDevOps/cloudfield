@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -1307,6 +1309,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if mode == "" {
 		mode = r.Mode
 	}
+	// A start over a shell, or a switch, runs the command it writes there
+	// before the swap, which the record may not follow.
+	next, _ := os.ReadFile(filepath.Join(sc.CoordDir, coordtransport.NextCommandName))
+	startedOnAppServer := r.Harness == "codex" && sc.CoordDir != "" && bytes.Contains(next, []byte("codex-app-server"))
 	// A mode switch writes the sidecar before the run row.
 	acp := r.ACP
 	if mode.Interactive() {
@@ -1407,7 +1413,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		answeredAt:          answeredAt,
 		launchMode:          mode,
 		acp:                 acp,
-		appServer:           sc.AppServer,
+		appServer:           sc.AppServer || mode == domain.LaunchTUI && startedOnAppServer,
 		serverTurn:          sc.ServerTurn,
 		idleWake:            sc.IdleWake,
 		harness:             r.Harness,

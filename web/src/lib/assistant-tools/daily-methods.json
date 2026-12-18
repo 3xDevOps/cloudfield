@@ -4,6 +4,7 @@
   "child.settings",
   "connector.revoke",
   "daily.checkout.change",
+  "daily.drive",
   "daily.environment",
   "daily.knowledge.propose",
   "grant.revoke",

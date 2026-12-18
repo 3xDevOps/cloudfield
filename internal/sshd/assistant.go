@@ -25,11 +25,13 @@ type AssistantService interface {
 	Status(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
 	Start(ctx context.Context, member domain.MemberID, p protocol.AssistantStartParams) (protocol.AssistantStatus, error)
 	Prompt(ctx context.Context, member domain.MemberID, text, idempotencyKey string, view *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error)
+	AskAgain(ctx context.Context, member domain.MemberID, card, text, idempotencyKey string, view *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error)
 	RemoveQueued(ctx context.Context, member domain.MemberID, entryID string) error
 	SetView(ctx context.Context, member domain.MemberID, view *protocol.AssistantViewContext) error
 	Cancel(ctx context.Context, member domain.MemberID) error
 	Answer(member domain.MemberID, requestID, optionID string, values map[string]any) error
 	Confirm(ctx context.Context, member domain.MemberID, confirmationID string, approve bool) error
+	StopApproved(ctx context.Context, member domain.MemberID, id, why string) (bool, error)
 	ApproveAlways(ctx context.Context, member domain.MemberID, confirmationID string) (protocol.AssistantRule, error)
 	Rules(ctx context.Context, member domain.MemberID) ([]protocol.AssistantRule, error)
 	RevokeRule(ctx context.Context, member domain.MemberID, ruleID string) error
@@ -136,6 +138,20 @@ func (s *Server) assistantPrompt(ctx context.Context, member domain.MemberID, ra
 	view, err := assistant.CleanViewContext(p.ViewContext)
 	if err != nil {
 		return nil, invalidParams(err.Error())
+	}
+	// With the server's assistant-actions option off, an Ask again is the
+	// prompt it carries.
+	if p.AskAgain != "" && s.cfg.AssistantActions {
+		// A card is asked again from the member's own Assistant panel, never
+		// for them.
+		if notAPerson(ctx) != "" {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodAssistantPrompt + ": only you ask again for a card, in the Assistant panel"}
+		}
+		entry, askErr := svc.AskAgain(ctx, member, p.AskAgain, p.Text, p.IdempotencyKey, view, assistant.Door(p.Door))
+		if askErr != nil {
+			return nil, assistantError(askErr)
+		}
+		return protocol.AssistantPromptResult{Entry: entry.AssistantQueueEntry}, nil
 	}
 	entry, err := svc.Prompt(ctx, member, p.Text, p.IdempotencyKey, view, assistant.Door(p.Door))
 	if err != nil {
@@ -325,6 +341,9 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	var settings protocol.AssistantSettings
 	var err error
 	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil || p.UseAssistant != nil
+	if p.UseAssistant != nil && !*p.UseAssistant {
+		s.drives.endAll(member, errDriveOff)
+	}
 	if set {
 		if settings, err = svc.SetSettings(ctx, member, p); err != nil {
 			return nil, assistantError(err)
@@ -499,9 +518,19 @@ func (s *Server) removeAssistant(ctx context.Context, member domain.MemberID) er
 
 func assistantError(err error) *protocol.Error {
 	var notReady *assistant.AgentNotReadyError
+	var asked *assistant.AskedAgainError
 	switch {
 	case errors.As(err, &notReady):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.As(err, &asked):
+		data, _ := json.Marshal(map[string]time.Time{"asked_again_at": asked.At})
+		return &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodAssistantPrompt + ": " + asked.Error(), Data: data}
+	case errors.Is(err, assistant.ErrNoCard):
+		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
+	case errors.Is(err, assistant.ErrNotAskable):
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
+	case errors.Is(err, assistant.ErrAskAgainEarlier):
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantPrompt + ": " + err.Error()}
 	case errors.Is(err, assistant.ErrNoConfirmation), errors.Is(err, assistant.ErrNoSuchRule), errors.Is(err, assistant.ErrNoEntry):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoRule), errors.Is(err, assistant.ErrOff):

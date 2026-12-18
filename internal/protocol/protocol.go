@@ -191,6 +191,9 @@ const (
 	// CodeUpgradeRequired refuses a client older than the server's release;
 	// see UpgradeRequired.
 	CodeUpgradeRequired = -32005
+	// CodeStopUnconfirmed fails a daily.drive terminal stop whose process
+	// was not seen to end, and nothing else, so its audit rows stand apart.
+	CodeStopUnconfirmed = -32006
 )
 
 // Request is one JSON-RPC 2.0 request. Clients send requests only, every

@@ -297,10 +297,13 @@ export function useAttentionSupported(): boolean {
   return useCapability().hasMethod('attention.list') && !unsupported
 }
 
-/** Reads the list again on each `run.question` event, which moves no session, so the board and a session's header offer a new question's Answer. */
+/**
+ * Reads the list again on each `run.question` and `assistant.cards` event, which move no session, so the board and a
+ * session's header offer a new question's Answer and the Needs you count holds a raised card.
+ */
 export function useQuestionRefresh() {
   const supported = useAttentionSupported()
-  const events = useStore((s) => s.questionEvents)
+  const events = useStore((s) => s.questionEvents + s.cardEvents)
   useEffect(() => {
     if (supported && events > 0) void refreshAttention()
   }, [supported, events])

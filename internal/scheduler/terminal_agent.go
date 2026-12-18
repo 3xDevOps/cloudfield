@@ -470,6 +470,11 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 			}
 			s.publishAgentNote(ctx, run.WorkspaceID, run.ID, actor, note)
 		}
+		// As writeTerminal, before the swap, whose answer can be lost: an
+		// agent the server steers runs on its app-server.
+		s.mu.Lock()
+		entry.appServer = profile.Capabilities.Steer
+		s.mu.Unlock()
 		s.agentStarted(entry)
 		err = s.swapChild(ctx, cid, nonce, tuiSettle)
 	}
@@ -477,12 +482,21 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	if err != nil {
 		// A lost swap acknowledgement can leave the new agent running.
 		// Only undo the boundary when we know the shell is still there.
-		if runs, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {
+		runs, syncErr := s.syncTerminal(ctx, entry)
+		if syncErr != nil {
 			slog.Warn("scheduler: read the terminal after the agent failed to start", "run", entry.runID, "error", syncErr)
-		} else if !runs && startingFresh {
-			if werr := s.acp.persist(entry, func() { entry.sideBoundary = prior }); werr != nil {
-				slog.Warn("scheduler: restore the previous conversation boundary", "run", entry.runID, "error", werr)
+		}
+		switch {
+		case syncErr == nil && !runs:
+			if startingFresh {
+				if werr := s.acp.persist(entry, func() { entry.sideBoundary = prior }); werr != nil {
+					slog.Warn("scheduler: restore the previous conversation boundary", "run", entry.runID, "error", werr)
+				}
 			}
+		case profile.Capabilities.Steer:
+			// A terminal that cannot be read may run the agent; a dial
+			// that fails is tried again on the next send.
+			s.appServer.connect(entry, nil)
 		}
 		return err
 	}

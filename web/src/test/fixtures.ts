@@ -625,6 +625,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     assistantCancel: vi.fn(async () => needsOverride('assistantCancel')),
     assistantAnswer: vi.fn(async () => needsOverride('assistantAnswer')),
     assistantConfirm: vi.fn(async () => needsOverride('assistantConfirm')),
+    dailyDriveStop: vi.fn(async () => needsOverride('dailyDriveStop')),
     assistantApproveAlways: vi.fn(async () => needsOverride('assistantApproveAlways')),
     assistantRules: vi.fn(async () => []),
     assistantRuleRevoke: vi.fn(async () => needsOverride('assistantRuleRevoke')),

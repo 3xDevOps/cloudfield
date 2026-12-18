@@ -174,6 +174,53 @@ func TestRecheckReadErrorRunsNothing(t *testing.T) {
 	}
 }
 
+// TestFixedDriveRefusalsReachTheCardAsTheyAre: a read refused in the
+// server's fixed words for the session as it is ends a waiting or a
+// parked approval in those words.
+func TestFixedDriveRefusalsReachTheCardAsTheyAre(t *testing.T) {
+	for _, words := range []string{
+		"daily.drive: this session is showing a desktop preview; the Assistant uses only the server browser. Switch the Browser tab to Server browser, then ask again",
+		"daily.drive: Shell 2 has ended; start a new shell",
+		"daily.drive: the session is not awake; wake or resume it, then ask again",
+		"Someone is driving Shell 2. The Assistant waits until it is free.",
+		"Someone is driving the browser. The Assistant waits until it is free.",
+		"daily.drive: the browser is unavailable; the session's Browser tab says why",
+	} {
+		refusal := &protocol.Error{Code: protocol.CodeConflict, Data: protocol.ReasonData(protocol.ErrorReasonDailyRefusal), Message: words}
+		t.Run("waiting", func(t *testing.T) {
+			w, head := dailyWorld(t)
+			c, done := w.callDaily(t.Context())
+			head.set("", refusal)
+			w.approve(c.ID)
+			if err := wait(t, done); err == nil || !strings.HasPrefix(err.Error(), words+" [") {
+				t.Fatalf("approved call = %v, want %q", err, words)
+			}
+			if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != words {
+				t.Fatalf("card = %s %q, want failed: %q", got.State, got.Error, words)
+			}
+			if w.ranDaily() {
+				t.Fatalf("%s ran", testDaily)
+			}
+		})
+		t.Run("parked", func(t *testing.T) {
+			w, head := dailyWorld(t)
+			ctx, hangUp := context.WithCancel(t.Context())
+			c, done := w.callDaily(ctx)
+			hangUp()
+			_ = wait(t, done)
+			w.detached(c.ID)
+			head.set("", refusal)
+			w.approve(c.ID)
+			if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != words {
+				t.Fatalf("parked card = %s %q, want failed: %q", got.State, got.Error, words)
+			}
+			if w.ranDaily() {
+				t.Fatalf("%s ran", testDaily)
+			}
+		})
+	}
+}
+
 // drawn is what the test's daily card shows besides its params: one more
 // line and a body, each changed on its own.
 type drawn struct {
@@ -376,5 +423,59 @@ func TestRetitledSessionKeepsItsDailyCard(t *testing.T) {
 	w.approve(parked.ID)
 	if got := w.settled(parked.ID); got.State != protocol.AssistantCardSucceeded {
 		t.Fatalf("parked card after the session was retitled = %s %q, want succeeded", got.State, got.Error)
+	}
+}
+
+// TestChangedDailyCardWithTheSameTitleSaysWhatChanged: an approved daily
+// card that now differs only below its title is refused naming the part
+// that changed, not by printing the same title twice.
+func TestChangedDailyCardWithTheSameTitleSaysWhatChanged(t *testing.T) {
+	w, _ := dailyWorld(t)
+	d := &drawn{line: "main", body: "Fix login"}
+	t.Cleanup(tools.DailyDrawForTest(testDaily, d.draw))
+	c, done := w.callDaily(t.Context())
+	d.set("dev", "Fix login")
+	w.approve(c.ID)
+	const want = "The card changed after you approved it, so nothing was run.\nBranch changed after the card was made."
+	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("approved call after its line changed = %v, want %q", err, want)
+	}
+	if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != want {
+		t.Fatalf("card = %s %q, want failed: %q", got.State, got.Error, want)
+	}
+	if w.ranDaily() {
+		t.Fatalf("%s ran", testDaily)
+	}
+}
+
+// TestDailyCardTitleIsShownNotPinned: an approved daily card whose
+// unpinned line alone changed runs; one whose pinned line changed is
+// refused naming that line.
+func TestDailyCardTitleIsShownNotPinned(t *testing.T) {
+	w, _ := dailyWorld(t)
+	var mu sync.Mutex
+	page, title := "http://localhost:3000/login", "Sign in"
+	t.Cleanup(tools.DailyDrawForTest(testDaily, func(c *protocol.DailyCard) {
+		mu.Lock()
+		defer mu.Unlock()
+		c.Lines = append(c.Lines, protocol.DailyLine{Label: "Page", Value: page}, protocol.DailyLine{Label: "Title", Value: title, Unpinned: true})
+	}))
+	set := func(p, t string) {
+		mu.Lock()
+		defer mu.Unlock()
+		page, title = p, t
+	}
+	c, done := w.callDaily(t.Context())
+	set("http://localhost:3000/login", "Sign in (2 new)")
+	w.approve(c.ID)
+	if err := wait(t, done); err != nil || !w.ranDaily() {
+		t.Fatalf("approved card whose title alone changed = %v, ran %v; want it run", err, w.ranDaily())
+	}
+	c, done = w.callDaily(t.Context())
+	set("http://localhost:3000/settings", "Sign in (2 new)")
+	w.approve(c.ID)
+	const want = "The card changed after you approved it, so nothing was run.\nPage changed after the card was made."
+	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("approved card whose page changed = %v, want %q", err, want)
 	}
 }

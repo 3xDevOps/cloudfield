@@ -93,7 +93,15 @@ test('detached DOM targets, navigation, popups and reset preserve session bounda
   const network = await session.execute({ ...page, operation: 'network', after: 0 });
   assert.ok(network.logs.some((entry) => entry.status === 503));
   const process = session.processID;
-  const reset = await session.execute({ operation: 'reset', session_id: page.session_id });
+  const listed = (await session.execute({ operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
+  const bound = { operation: 'reset_page', session_id: page.session_id, page_id: listed.page_id, page_revision: listed.page_revision, host: new URL(listed.url).host };
+  await assert.rejects(session.execute({ ...bound, page_revision: listed.page_revision + 1 }), { code: 'stale_target' });
+  await assert.rejects(session.execute({ ...bound, host: 'elsewhere.test' }), { code: 'stale_target' });
+  for (const field of ['page_id', 'page_revision', 'host']) {
+    await assert.rejects(session.execute({ operation: 'reset', session_id: page.session_id, [field]: bound[field] }), { code: 'invalid_request' });
+  }
+  assert.equal(session.sessionID, page.session_id);
+  const reset = await session.execute(bound);
   assert.equal(reset.pages.length, 0);
   assert.equal(session.processID, process);
   await assert.rejects(session.execute({ ...page, operation: 'snapshot' }), { code: 'stale_target' });
@@ -108,6 +116,32 @@ test('detached DOM targets, navigation, popups and reset preserve session bounda
   });
   const bounded = await session.execute({ ...page, operation: 'snapshot' });
   assert.equal(bounded.snapshot.truncated, true, 'DOM scan cap must not claim a complete observation');
+});
+
+test('a card run reads an unmatched wait as its timeout and scrolls at a viewport point', { timeout: 120000 }, async (t) => {
+  const app = http.createServer((request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end('<!doctype html><title>Card fixture</title><div style="height:3000px"></div>');
+  });
+  await new Promise((resolve, reject) => { app.once('error', reject); app.listen(0, '127.0.0.1', resolve); });
+  t.after(async () => { app.closeAllConnections(); await new Promise((resolve) => app.close(resolve)); });
+  const session = await BrowserSession.launch();
+  t.after(() => session.close());
+  const { page } = await session.execute({ operation: 'open', url: `http://127.0.0.1:${app.address().port}`, width: 800, height: 600 });
+  const state = session.pages.get(page.page_id);
+  const waited = await session.execute({ ...page, operation: 'wait', condition: 'text', text: 'Never shown', timeout_ms: 500 });
+  assert.equal(waited.matched, false);
+  assert.equal(waited.timed_out, true);
+  await session.execute({ ...page, operation: 'scroll', viewport_id: page.viewport_id, x: page.width / 2, y: page.height / 2, delta_x: 0, delta_y: 400 });
+  await state.page.waitForFunction(() => window.scrollY > 0);
+});
+
+test('a wait whose page does not answer before its deadline reads as timed out', { timeout: 120000 }, async (t) => {
+  const { call, origin } = await liveCompanion(t, '<!doctype html><title>Busy</title><script>setTimeout(() => { const start = Date.now(); while (Date.now() - start < 2000); }, 200)</script>busy');
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  await delay(300);
+  const waited = await call('/command', { ...page, operation: 'wait', condition: 'text', text: 'Never shown', timeout_ms: 500 });
+  assert.deepEqual([waited.matched, waited.timed_out], [false, true]);
 });
 
 test('physical input keeps live identity and the last observed title until observation refreshes it', { timeout: 120000 }, async (t) => {
@@ -158,7 +192,7 @@ test('physical pointer targeting survives an intervening DOM click elsewhere', {
 });
 
 async function liveCompanion(t, html) {
-  const app = http.createServer((request, response) => {
+  const app = http.createServer(typeof html === 'function' ? html : (request, response) => {
     response.setHeader('Content-Type', 'text/html');
     response.end(html);
   });
@@ -217,7 +251,7 @@ async function liveCompanion(t, html) {
     t.after(() => stream.destroy());
     return { first, records, received: () => received, close: () => stream.destroy() };
   };
-  return { session, call, watch, origin: `http://127.0.0.1:${app.address().port}` };
+  return { session, call, watch, socketPath, origin: `http://127.0.0.1:${app.address().port}` };
 }
 
 test('late static viewers receive original current pixels and invalidated frames never cross page geometry', { timeout: 120000 }, async (t) => {
@@ -419,6 +453,9 @@ test('host authority cleanup releases native held input without clearing another
   const released = await call('/release-input', { session_id: page.session_id });
   assert.equal(released.released, true);
   assert.equal(released.session_id, page.session_id);
+  // Chromium hands the page a touchcancel, which nothing can cancel, at its
+  // next frame, after the dispatch that sent it returned.
+  await native.waitForFunction(() => events.some((event) => event.type === 'touchcancel'), null, { timeout: 5000 });
   assert.equal(await native.evaluate(() => events.findLast((event) => event.type === 'touchcancel').touches), 0);
   await native.locator('#value').focus();
   await input({ operation: 'key', key: 'x' });
@@ -434,6 +471,242 @@ test('host authority cleanup releases native held input without clearing another
   await input({ operation: 'touch', action: 'end', touch_id: 1, x: 300, y: 250 });
   assert.equal(await native.evaluate(() => events.findLast((event) => event.type === 'touchend').touches), 0);
   assert.deepEqual(await native.evaluate(() => [document.cookie, localStorage.getItem('held-test')]), ['held-test=present', 'present']);
+});
+
+test('a navigation stops loading when its caller stops waiting, its time limit passes or its holder\'s input is released', { timeout: 120000 }, async (t) => {
+  const { session, call, socketPath, origin } = await liveCompanion(t, async (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    if (request.url.startsWith('/slow')) await delay(3000);
+    response.end(`<!doctype html><title>${request.url.startsWith('/slow') ? 'Slow page' : 'Start'}</title>page`);
+  });
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
+  const before = await shown();
+  const abandoned = http.request({ socketPath, path: '/command', method: 'POST' });
+  abandoned.on('error', () => {});
+  abandoned.end(JSON.stringify({ ...page, operation: 'navigate', url: `${origin}/slow?n=1`, timeout_ms: 30000 }));
+  await delay(300);
+  abandoned.destroy();
+  await delay(4000);
+  const stopped = await shown();
+  assert.deepEqual([stopped.url, stopped.page_revision], [before.url, before.page_revision], 'a navigation whose caller stopped waiting still loaded');
+
+  const released = call('/command', { ...page, page_revision: stopped.page_revision, operation: 'navigate', url: `${origin}/slow?n=2`, timeout_ms: 30000 });
+  released.catch(() => {});
+  let loading = await shown();
+  for (const deadline = Date.now() + 5000; !loading.loading && loading.page_revision === stopped.page_revision && Date.now() < deadline; loading = await shown()) await delay(50);
+  const listed = Date.now();
+  loading = await shown();
+  assert.ok(Date.now() - listed < 1000, 'the page list waited for the navigation to load');
+  assert.deepEqual([loading.loading, loading.page_revision], [true, stopped.page_revision], 'a page loading another document read as loaded');
+  const started = Date.now();
+  await call('/release-input', { session_id: session.sessionID });
+  assert.ok(Date.now() - started < 2000, 'releasing input waited for the navigation to load');
+  await assert.rejects(released);
+  await delay(4000);
+  const after = await shown();
+  assert.deepEqual([after.url, after.page_revision], [before.url, before.page_revision], 'a navigation whose holder\'s input was released still loaded');
+
+  await assert.rejects(call('/command', { ...page, page_revision: after.page_revision, operation: 'navigate', url: `${origin}/slow?n=3`, timeout_ms: 1000 }));
+  await delay(4000);
+  const late = await shown();
+  assert.deepEqual([late.url, late.page_revision], [before.url, before.page_revision], 'a navigation past its time limit still loaded');
+
+  await assert.rejects(call('/command', { operation: 'open', session_id: page.session_id, url: `${origin}/slow?n=4`, width: 800, height: 600, timeout_ms: 1000 }));
+  await delay(4000);
+  const opened = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id !== page.page_id);
+  assert.equal(opened.url, 'about:blank', 'a page opened past its time limit still loaded');
+});
+
+test('the page revision moves when the main frame loads another document or changes its address', { timeout: 120000 }, async (t) => {
+  const { session, call, origin } = await liveCompanion(t, (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    const pages = {
+      '/ad': '<meta http-equiv="refresh" content="0.2">ad',
+      '/widget': '<title>Widget</title><iframe src="/ad"></iframe>',
+      '/replace': '<title>Replace</title><script>setInterval(() => history.replaceState({}, "", location.href), 200)</script>',
+      '/push': '<title>Push</title><script>window.push = () => history.pushState({}, "", "/push?step=2")</script>',
+      '/router': '<title>Router</title><script>let n = 0; setInterval(() => history.pushState({}, "", "/router?n=" + (++n)), 500)</script>',
+      '/long': '<title>Long</title>long',
+      '/button': '<title>Button</title><button onclick="window.clicks++">Go</button><script>window.clicks = 0</script>',
+    };
+    response.end(`<!doctype html>${pages[request.url.split('?')[0]] ?? '<title>Other</title>other'}`);
+  });
+  let { page } = await call('/command', { operation: 'open', url: `${origin}/widget`, width: 800, height: 600 });
+  const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
+  // The address event can follow the script that pushed it.
+  const nextRevision = async (revision) => {
+    let now = await shown();
+    for (let i = 0; i < 20 && now.page_revision === revision; i++) { await delay(50); now = await shown(); }
+    return now;
+  };
+  const go = async (url) => {
+    ({ page } = await call('/command', { ...page, page_revision: (await shown()).page_revision, operation: 'navigate', url }));
+    await delay(500);
+    return shown();
+  };
+  const still = async (path) => {
+    const before = await go(origin + path);
+    await delay(2000);
+    const after = await shown();
+    assert.equal(after.page_revision, before.page_revision, `${path} moved the revision without loading another document or changing its address`);
+    return after;
+  };
+  await still('/widget');
+  await still('/replace');
+  const pinned = await still('/push');
+  const native = session.pages.get(page.page_id).page;
+  await native.evaluate(() => window.push());
+  const pushed = await nextRevision(pinned.page_revision);
+  assert.deepEqual([pushed.url, pushed.page_revision], [`${origin}/push?step=2`, pinned.page_revision + 1], 'a pushed address kept the revision');
+  const stale = { ...page, page_revision: pinned.page_revision };
+  await assert.rejects(call('/command', { ...stale, operation: 'viewport', width: 640, height: 480 }), { code: 'stale_target' });
+  await assert.rejects(call('/command', { ...stale, operation: 'close' }), { code: 'stale_target' });
+  await assert.rejects(call('/command', { operation: 'reset_page', session_id: page.session_id, page_id: page.page_id, page_revision: pinned.page_revision, host: new URL(origin).host }), { code: 'stale_target' });
+  assert.deepEqual([native.isClosed(), native.url()], [false, `${origin}/push?step=2`], 'a command made on the old address acted');
+
+  const state = session.pages.get(page.page_id);
+  const recorded = state.revisionURL;
+  state.revisionURL = `${origin}/push?step=1`;
+  await assert.rejects(call('/command', { ...page, page_revision: pushed.page_revision, operation: 'viewport', width: 640, height: 480 }), { code: 'stale_target' });
+  state.revisionURL = recorded;
+
+  const routed = await go(`${origin}/router`);
+  let routing = await shown();
+  for (const deadline = Date.now() + 20000; routing.page_revision < routed.page_revision + 3 && Date.now() < deadline; routing = await shown()) await delay(100);
+  assert.ok(routing.page_revision >= routed.page_revision + 3, 'a page pushing new addresses kept its revision');
+
+  const long = await go(`${origin}/long?x=${'a'.repeat(2900)}#summary`);
+  await native.evaluate(() => { location.hash = 'editor'; });
+  const moved = await nextRevision(long.page_revision);
+  assert.deepEqual([moved.url, moved.page_revision], [long.url, long.page_revision + 1], 'an address change past the reported cut kept the revision');
+
+  const other = await go(`${origin}/other`);
+  assert.equal(other.page_revision, moved.page_revision + 1, 'loading another document kept the revision');
+
+  // The address can change while a step is checked; the step then acts on nothing.
+  let button = await go(`${origin}/button`);
+  const go2 = (await session.execute({ ...page, page_revision: button.page_revision, operation: 'snapshot' })).snapshot.nodes.find((node) => node.role === 'button');
+  const handle = state.nodes.get(go2.node_id);
+  const evaluate = handle.evaluate.bind(handle);
+  handle.evaluate = async (...args) => { await native.evaluate(() => history.pushState({}, '', '/button?checked')); return evaluate(...args); };
+  await assert.rejects(call('/command', { ...page, page_revision: button.page_revision, operation: 'click', node_id: go2.node_id }), { code: 'stale_target' });
+  button = await go(`${origin}/button`);
+  const move = native.mouse.move.bind(native.mouse);
+  native.mouse.move = async (...args) => { await native.evaluate(() => history.pushState({}, '', '/button?moved')); return move(...args); };
+  await assert.rejects(call('/command', { ...page, page_revision: button.page_revision, operation: 'pointer', action: 'click', x: 20, y: 15, viewport_id: page.viewport_id }), { code: 'stale_target' });
+  button = await go(`${origin}/button`);
+  native.mouse.move = async (...args) => { await native.evaluate(() => history.pushState({}, '', '/button?hovered')); return move(...args); };
+  await assert.rejects(call('/command', { ...page, page_revision: button.page_revision, operation: 'scroll', x: 20, y: 15, delta_x: 0, delta_y: 100, viewport_id: page.viewport_id }), { code: 'stale_target' });
+  native.mouse.move = move;
+  assert.equal(await native.evaluate(() => window.clicks), 0, 'a step clicked after the address changed');
+
+  button = await go(`${origin}/button`);
+  while (state.titleRead) await delay(20);
+  const title = native.title.bind(native);
+  native.title = async () => { await native.evaluate(() => history.pushState({}, '', '/edit')); return title(); };
+  const waited = call('/command', { ...page, page_revision: button.page_revision, operation: 'wait', condition: 'url', text: '/button' });
+  await assert.rejects(waited, { code: 'stale_target' }, 'a wait matched on an address that moved before it answered');
+  native.title = title;
+});
+
+test('a page takes no command and reads as loading until its address is followed', { timeout: 120000 }, async (t) => {
+  const { session, call, origin } = await liveCompanion(t, (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end('<!doctype html><title>Page</title><script>window.pop = (path) => window.open(path)</script>page');
+  });
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const native = session.pages.get(page.page_id).page;
+  const cdp = session.cdp.bind(session);
+  let follow;
+  session.cdp = (state) => state.page === native ? cdp(state) : (state.cdp ||= new Promise((resolve, reject) => { follow = { resolve: () => resolve(cdp({ ...state, cdp: null })), reject }; }));
+  await native.evaluate(() => window.pop('/popup'));
+  let popup;
+  for (let i = 0; i < 50 && !popup; i++) {
+    await delay(100);
+    popup = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id !== page.page_id);
+  }
+  assert.ok(popup, 'the popup was not listed');
+  await delay(1000);
+  popup = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === popup.page_id);
+  assert.equal(popup.loading, true, 'a page whose address is not yet followed read as loaded');
+  const state = session.pages.get(popup.page_id);
+  await state.page.evaluate(() => history.pushState({}, '', '/popup?moved'));
+  await assert.rejects(call('/command', { ...popup, operation: 'close' }), { code: 'stale_target' });
+  follow.resolve();
+  await state.tracking;
+  await assert.rejects(call('/command', { ...popup, operation: 'close' }), { code: 'stale_target' });
+  assert.equal(state.page.isClosed(), false, 'a close read before the page was followed closed it');
+
+  await native.evaluate(() => window.pop('/failed'));
+  let failed;
+  for (let i = 0; i < 50 && !failed; i++) {
+    await delay(100);
+    failed = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id !== page.page_id && entry.page_id !== popup.page_id);
+  }
+  follow.reject(new Error('setup failed'));
+  await session.pages.get(failed.page_id).tracking;
+  failed = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === failed.page_id);
+  assert.equal(failed.loading, true, 'a page that cannot be followed read as loaded');
+  await assert.rejects(call('/command', { ...failed, operation: 'close' }), { code: 'unavailable', message: 'The browser cannot follow this page\'s address; reset the browser' });
+});
+
+test('a page reads as loading until its new document commits and its title is read', { timeout: 120000 }, async (t) => {
+  const { session, call, origin } = await liveCompanion(t, async (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    if (request.url.startsWith('/slow')) await delay(1500);
+    response.end(`<!doctype html><title>${request.url.startsWith('/slow') ? 'Slow page' : 'Start'}</title>page`);
+  });
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
+  let start = await shown();
+  for (let i = 0; i < 50 && start.loading; i++) { await delay(100); start = await shown(); }
+  assert.deepEqual([start.loading, start.title], [false, 'Start']);
+  await session.pages.get(page.page_id).page.evaluate(() => { location.href = '/slow'; });
+  let committing = await shown();
+  for (const deadline = Date.now() + 5000; !committing.loading && committing.page_revision === start.page_revision && Date.now() < deadline; committing = await shown()) await delay(50);
+  assert.deepEqual([committing.loading, committing.page_revision], [true, start.page_revision], 'a page whose next document has not committed reads as loaded');
+  await delay(1500);
+  let loaded = await shown();
+  for (let i = 0; i < 50 && loaded.loading; i++) { await delay(100); loaded = await shown(); }
+  assert.deepEqual([loaded.loading, loaded.title], [false, 'Slow page'], 'a loaded page reads as loading or without its title');
+});
+
+test('the page list read beside a close or a reset shows each page whole, from one browser session', { timeout: 120000 }, async (t) => {
+  const { call, origin } = await liveCompanion(t, (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end('<!doctype html><title>Page</title>page');
+  });
+  const { page: kept } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const whole = (list) => {
+    for (const entry of list.pages) {
+      assert.equal(entry.session_id, list.session_id, 'a listed page came from another browser session');
+      assert.ok(entry.page_id && Number.isSafeInteger(entry.page_revision) && typeof entry.url === 'string', 'a listed page was not whole');
+    }
+    return list;
+  };
+  const beside = async (command) => {
+    const lists = [];
+    let done = false;
+    const ended = command().finally(() => { done = true; });
+    while (!done) lists.push(whole(await call('/command', { operation: 'pages' })));
+    await ended;
+    return lists;
+  };
+  for (let i = 0; i < 5; i++) {
+    const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+    const lists = await beside(() => call('/command', { ...page, operation: 'close' }));
+    assert.ok(lists.length > 0);
+    assert.ok(lists.every((list) => list.pages.some((entry) => entry.page_id === kept.page_id)), 'a close of another page hid the kept page');
+    assert.ok(!whole(await call('/command', { operation: 'pages' })).pages.some((entry) => entry.page_id === page.page_id), 'a closed page was still listed');
+  }
+  const lists = await beside(() => call('/command', { operation: 'reset', session_id: kept.session_id }));
+  const after = whole(await call('/command', { operation: 'pages' }));
+  assert.notEqual(after.session_id, kept.session_id, 'the reset kept the browser session');
+  for (const list of lists) {
+    if (list.session_id === kept.session_id) assert.ok(list.pages.some((entry) => entry.page_id === kept.page_id), 'a list of the old session missed its page');
+    else assert.equal(list.session_id, after.session_id, 'a list read during the reset named a third session');
+  }
 });
 
 test('inspect describes the element under a point without touching the page or returning form values', { timeout: 120000 }, async (t) => {

@@ -426,7 +426,10 @@ it types one line that points at the inbox, never a message:
    The outcome
    stays in the message. Typed lines and hook-driven sessions get only the
    inbox instruction. Each set of new
-   unread messages starts at most one such turn. Hooks stay silent in these sessions
+   unread messages starts at most one such turn. If the agent refuses the
+   wake for lack of a sign-in, Cloudfield offers the unread mail again
+   [after restarting the agent](enhanced-sessions.md), even if it showed
+   the error in Chat before refusing. Hooks stay silent in these sessions
    (`CLOUDFIELD_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
 6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These
    CLIs have no hook or API that starts a turn, so the server pastes the
@@ -1085,6 +1088,21 @@ either: the terminal keeps its process, and output cursors, input and `wait`
 continue once the server is back
 ([terminal.md](terminal.md#reconnects-and-server-updates)). `terminal stop` on a
 terminal whose process is provably gone removes it without a control lease.
+
+A member's Assistant is a third kind of controller, `assistant` in a
+controller's `kind`, beside `member` and `run_agent`. It drives a terminal
+or the browser only from a card the member approved
+([assistant-actions.md](assistant-actions.md#session-terminals),
+[browser](assistant-actions.md#session-browser-and-captures)): it takes a
+surface only while nobody holds it, never by takeover, and holds it for at
+most 2 minutes, which a server restart ends. A person's takeover displaces
+it, as it displaces the agent, and ends its steps at the next one, or at a
+wait it is in. What it reads to make a card is no use of the session
+([idle release](failure-handling.md#idle-release)). A terminal it started reads `started_by`
+`assistant` and counts among the terminals people opened. Its browser
+lease is on the browser's surface, kind and id `browser`, whose
+incarnation is the browser's session id; an open that starts the browser
+takes the lease itself.
 
 Browser startup is lazy and works on a standard **headless Ubuntu server**.
 There is no X11, Wayland, Xvfb, desktop session, host browser or disabled

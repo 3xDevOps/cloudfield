@@ -5,7 +5,7 @@ import { DailyEndedCard } from '@/components/assistant/daily-card'
 import { AppShell } from '@/components/shell/app-shell'
 import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { assistantView, type AssistantAction } from '@/lib/assistant-actions'
 import type { AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyBody, DailyCard } from '@/lib/daily-card'
@@ -16,7 +16,7 @@ import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
 import { stepsBlock } from '@/store/session-steps'
 import { applyEvent, hydrate } from '@/store/sync'
-import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
+import { alice, assistantOn, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/xterm-host', async (importOriginal) => {
@@ -263,6 +263,47 @@ describe('daily card', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_push' } })
   })
 
+  it('draws the keep and delete capture cards as the server sends them', () => {
+    // The cards daily.drive.card returns for captures_keep and captures_delete.
+    const keep: DailyCard = {"title": "Keep 1 capture", "target": {"kind": "run", "id": "run-fa32506jwa", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}, {"label": "Notes", "value": "Sign-in works"}, {"label": "Kept for", "value": "Your team, as the session's evidence"}, {"label": "Kept with them", "value": "The session's checkout revision and its transcript"}], "body": {"kind": "table", "label": "Captures", "rows": [["Capture", "Taken", "Id"], ["Browser: http://localhost:3000/login", "2026-12-15T10:00:00Z", "0f1e2d3c4b5a69788796a5b4c3d2e1f0"]], "times": [1]}, "facts": [], "confirm": "Keep"}
+    const drop: DailyCard = {"title": "Delete 1 capture", "target": {"kind": "run", "id": "run-fa32506jwa", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}], "body": {"kind": "table", "label": "Captures", "rows": [["Capture", "Taken", "Id"], ["Browser: http://localhost:3000/login", "2026-12-15T10:00:00Z", "0f1e2d3c4b5a69788796a5b4c3d2e1f0"]], "times": [1]}, "facts": [], "confirm": "Delete", "lost": "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay."}
+    for (const daily of [keep, drop]) {
+      cleanup()
+      render(<ConfirmationCard confirmation={{ ...card(), method: 'daily.drive', params: { run_id: 'run-ysxv0xfwy7' }, daily }} />)
+      expect(screen.getByText(daily.title)).toBeTruthy()
+      expect(screen.getAllByText(/0f1e2d3c/).length).toBeGreaterThan(0)
+      expect(screen.getByText('Browser: http://localhost:3000/login')).toBeTruthy()
+      expect(screen.getByText(clockTime('2026-12-15T10:00:00Z')).getAttribute('datetime')).toBe('2026-12-15T10:00:00Z')
+    }
+    expect(screen.getByText(/Cannot be undone: the captures are deleted/)).toBeTruthy()
+  })
+
+  it('shows the hosts of a browser card first, above its address and steps', () => {
+    const steps: DailyCard = {
+      title: 'Use the browser',
+      target: { kind: 'run', id: 'run-1', label: 'Fix login' },
+      lines: [{ label: 'Session', value: 'yours' }, { label: 'Page', value: 'http://localhost:3000/login' }, { label: 'Title', value: 'Sign in' }, { label: 'Host', value: 'sso.example.test' }],
+      body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'navigate: http://sso.example.test/']] },
+      facts: [],
+      confirm: 'Use the browser',
+    }
+    const open: DailyCard = {
+      title: 'Open the browser',
+      target: { kind: 'run', id: 'run-1', label: 'Fix login' },
+      lines: [{ label: 'Session', value: 'yours' }, { label: 'Browser', value: 'Not started; opening starts it' }, { label: 'Host', value: 'localhost:3000' }],
+      body: { kind: 'text', label: 'URL', text: 'http://localhost:3000/' },
+      facts: [],
+      confirm: 'Open browser',
+    }
+    for (const [daily, first] of [[steps, 'Page'], [open, 'Session']] as const) {
+      cleanup()
+      render(<ConfirmationCard confirmation={{ ...card(), method: 'daily.drive', params: { run_id: 'run-1' }, daily }} />)
+      const host = screen.getByText('Host')
+      expect(follows(screen.getByRole('region', { name: new RegExp(daily.body!.label) }), host)).toBe(true)
+      expect(follows(screen.getByText(first), host)).toBe(true)
+    }
+  })
+
   it('keeps the buttons in a bar outside the scrolling input at 390 wide', () => {
     atViewport(390, { pointer: 'coarse' })
     render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text: diffOf(1000) } })} />)
@@ -277,7 +318,7 @@ describe('a daily card that no longer waits', () => {
   const asOf = `As of ${clockTime(created)}, out of date.`
 
   it('stale card: Ask again only when it can help', () => {
-    const askAgain = vi.fn()
+    const askAgain = vi.fn(async () => ({ sent: true }))
     const dismiss = vi.fn()
     const end = { state: 'stale', why: 'The branch moved after this card was made.', detail: 'fix-login-redirect committed 9d0e6aa at 10:39, after the pinned head 7c41e0d. Nothing was pushed.' } as const
     render(<DailyEndedCard card={card()} end={end} onDismiss={dismiss} onAskAgain={askAgain} />)
@@ -333,7 +374,7 @@ describe('a daily card that no longer waits', () => {
   })
 
   it('expired card offers Ask again', () => {
-    const askAgain = vi.fn()
+    const askAgain = vi.fn(async () => ({ sent: true }))
     render(<DailyEndedCard card={card()} end={{ state: 'expired' }} onDismiss={vi.fn()} onAskAgain={askAgain} />)
     expect(screen.getByText('Expired.')).toBeTruthy()
     expect(screen.getByText('No answer in 10 minutes.')).toBeTruthy()
@@ -377,7 +418,7 @@ describe('a daily card in the transcript', () => {
   const failed: AssistantAction = {
     id: 'a1', tool: 'aether_checkout_change', read: false, at: created, state: 'failed', input: { action: 'push', run_id: 'run_push' }, result: {},
     daily: {
-      id: 'rec1', method: 'daily.checkout.change', summary: pushCard.title, target: { run_id: 'run_push' }, outcome: 'failed', created_at: created,
+      id: 'rec1', method: 'daily.checkout.change', summary: pushCard.title, target: { run_id: 'run_push' }, outcome: 'failed', created_at: created, confirmation_id: 'card-push',
       error: 'Nothing was run: Head pinned changed after the card was made. It was 7c41e0d; it is now 9d0e6aa.', daily: pushCard, again: true,
     },
   }
@@ -402,12 +443,85 @@ describe('a daily card in the transcript', () => {
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
   })
 
+  it('asks again with the card for the server to mark, off on every device once marked and on after a failed send', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: null })
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(new Error('offline'))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.assistantPrompt).mock.calls[0]![5]).toBe('card-push')
+    await waitFor(() => expect(ask().disabled).toBe(false))
+    expect(screen.queryByText(/^Asked again at/)).toBeNull()
+    cleanup()
+
+    const at = '2026-12-16T18:46:00Z'
+    useStore.setState({ assistantStatus: { ...assistantOn, asked_again: { 'card-push': at } } })
+    render(<ActionCard action={failed} />)
+    expect(ask().disabled).toBe(true)
+    expect(screen.getByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
+  })
+
+  it('turns Ask again on again when a later status shows the card no longer marked', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn } })
+    vi.mocked(api.assistantPrompt).mockClear().mockResolvedValueOnce({})
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn, asked_again: { 'card-push': '2026-12-16T18:46:00Z' } } }))
+    expect(ask().disabled).toBe(true)
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn } }))
+    await waitFor(() => expect(ask().disabled).toBe(false))
+    expect(screen.queryByText(/^Asked again at/)).toBeNull()
+  })
+
+  it('shows the card asked again at the time the server answers, with Ask again off', async () => {
+    const at = '2026-12-16T18:46:00Z'
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn } })
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(
+      new ApiError(200, `assistant.prompt: card card-push was already asked again at ${at}`, -32003, { asked_again_at: at }))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    expect(await screen.findByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
+    expect(ask().disabled).toBe(true)
+  })
+
+  it('on a second device, follows the mark once the status shows it, so a released mark turns Ask again on', async () => {
+    const at = '2026-12-16T18:46:00Z'
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn } })
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(
+      new ApiError(200, `assistant.prompt: card card-push was already asked again at ${at}`, -32003, { asked_again_at: at }))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    expect(await screen.findByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn, asked_again: { 'card-push': at } } }))
+    expect(ask().disabled).toBe(true)
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn } }))
+    await waitFor(() => expect(ask().disabled).toBe(false))
+    expect(screen.queryByText(/^Asked again at/)).toBeNull()
+  })
+
+  it('turns Ask again off for a card the server no longer keeps', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn }, assistantError: undefined })
+    const gone = 'assistant: card card-push is no longer kept; ask the Assistant in your own words'
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(new ApiError(200, gone, -32000))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(useStore.getState().assistantError).toBe(gone))
+    expect(ask().disabled).toBe(true)
+  })
+
   it('ties the record of an answer the session replaced to its aether_answer call', () => {
     const answer = { id: '1:t0', tool: 'other', label: '', status: 'done' as const, at: created, name: 'aether_answer', input: { run_id: 'run_push', question_id: 'q1', option_id: 'merge' } }
     const replaced = 'Nothing was run: the session replaced this question; it is at version 2 now.'
     const daily: DailyCard = { title: 'Answer the question of fix-login-redirect', target: { kind: 'run', id: 'run_push', label: 'fix-login-redirect · atlas' }, lines: [{ label: 'Answer', value: 'Merge now' }], facts: [] }
     const records = new Map([['ev:1', {
-      id: 'rec1', method: 'question.answer', summary: daily.title, target: { run_id: 'run_push' }, outcome: 'failed' as const, approval: 'card' as const,
+      id: 'rec1', method: 'question.answer', summary: daily.title, target: { run_id: 'run_push' }, outcome: 'failed' as const, approval: 'card' as const, confirmation_id: 'card-answer',
       created_at: created, error: replaced, daily, again: true,
     }]])
     const view = assistantView([stepsBlock('b1', [{ kind: 'tool', id: answer.id, at: created, entry: answer }], created), { kind: 'event', id: 'ev:1', at: created, text: daily.title }], [], { records, calls: new Map() })
@@ -435,13 +549,13 @@ describe('a waiting card in Needs you', () => {
 
   const later: AttentionItem = { ...item, kind: 'some-later-kind' as AttentionItem['kind'], run_id: 'run_other', title: 'A later kind', reason: 'Waits for you', card: undefined }
 
-  async function showNeedsYou(width: number, first: AttentionItem[]) {
+  async function showNeedsYou(width: number, first: AttentionItem[], route: 'needs-you' | 'board' = 'needs-you') {
     atViewport(width, width < 768 ? { pointer: 'coarse' } : {})
     useStore.getState().setOnboarded(true)
     await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
     useStore.setState({
       runs: {},
-      route: { name: 'needs-you', params: {} },
+      route: { name: route, params: {} },
       capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] },
       assistantOpen: false,
       assistantCard: null,
@@ -463,6 +577,16 @@ describe('a waiting card in Needs you', () => {
     await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: workspace.id, run_id: '', actor_id: '', type: 'assistant.cards', payload: null })))
     expect(await cards.findByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Needs you, 2' })).toBeTruthy()
+  })
+
+  it('Needs you re-reads when a card is raised, with the Assistant panel closed', async () => {
+    const list = await showNeedsYou(1280, [], 'board')
+    await waitFor(() => expect(useAttention.getState().items).toEqual([]))
+    const reads = list.mock.calls.length
+    list.mockResolvedValue({ items: [item] })
+    await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: '', run_id: '', actor_id: '', type: 'assistant.cards', payload: null })))
+    expect(await screen.findByRole('button', { name: 'Needs you, 1 waiting' })).toBeTruthy()
+    expect(list).toHaveBeenCalledTimes(reads + 1)
   })
 
   it('the desktop Needs you button counts a waiting card', async () => {
@@ -498,5 +622,128 @@ describe('a waiting card in Needs you', () => {
     const approved = { ...card(), id: 'card_3', state: 'approved' as const }
     expect(assistantWaiting({ assistantConfirmations: [waiting, running, approved], acpSessions: {} })).toBe(1)
     expect(asking([item, { ...item, kind: 'ready' }])).toEqual([item])
+  })
+})
+
+describe('a terminal card', () => {
+  const resizeCard: DailyCard = {
+    title: 'Resize terminal tab-1',
+    target: { kind: 'run', id: 'run_push', label: 'fix-login-redirect · atlas' },
+    lines: [{ label: 'Session', value: 'yours' }, { label: 'Terminal', value: 'tab-1' }],
+    body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'resize to 100 × 30'], ['2', 'resize to 120 × 40'], ['3', 'resize to 90 × 20']] },
+    facts: [{ name: 'incarnation', label: 'Terminal incarnation', value: '8f3a51c2d9e04b7a6c1d2e3f40516273' }],
+    confirm: 'Resize',
+    warning: 'Takes the terminal only if nobody is driving it, for at most 2 minutes.',
+  }
+  const action = (outcome: 'approved' | 'failed' | 'succeeded', error?: string): AssistantAction => ({
+    id: 'a-drive', tool: 'aether_session_drive', read: false, at: created, state: outcome === 'approved' ? 'running' : outcome === 'failed' ? 'failed' : 'done',
+    input: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, result: {},
+    daily: { id: 'rec-drive', method: 'daily.drive', summary: resizeCard.title, target: { run_id: 'run_push' }, outcome, approval: 'card',
+      confirmation_id: 'card_drive', created_at: created, ...(error ? { error } : {}), daily: resizeCard },
+  })
+
+  it('while its batch runs, shows every step whole and Stop, which ends the batch of its card', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: true })
+    render(<ActionCard action={action('approved')} />)
+    for (const step of ['resize to 100 × 30', 'resize to 120 × 40', 'resize to 90 × 20']) expect(screen.getByText(step)).toBeTruthy()
+    const stop = screen.getByRole('button', { name: 'Stop steps' })
+    expect(stop.closest('[data-slot="request-footer"]')?.className).toMatch(/sticky/)
+    expect(stop.className).toMatch(/min-h-11/)
+    fireEvent.click(stop)
+    expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
+    await waitFor(() => expect(screen.getByText('Stopping before the next step.')).toBeTruthy())
+    expect((stop as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows the real error when Stop fails', async () => {
+    vi.mocked(api.dailyDriveStop).mockClear().mockRejectedValue(new Error('daily.drive.stop: only you press a card\'s Stop steps, in the Cloudfield app'))
+    render(<ActionCard action={action('approved')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'daily.drive.stop: only you press a card\'s Stop steps, in the Cloudfield app')
+  })
+
+  it('once stopped, says where and why and marks the steps that were sent', () => {
+    render(<ActionCard action={action('failed', 'Stopped at step 2: Pat took over.')} />)
+    expect(screen.getByText('Stopped at step 2: Pat took over.')).toBeTruthy()
+    expect(screen.getByText('stopped')).toBeTruthy()
+    expect(screen.queryByText('Can no longer run.')).toBeNull()
+    expect(screen.getByText('✓ 1')).toBeTruthy()
+    expect(screen.queryByText('✓ 2')).toBeNull()
+  })
+
+  it('when the page left its host after the last step, marks every step it sent', () => {
+    const why = 'Stopped after step 3: the page went to sso.example.test, not localhost:3000.'
+    render(<ActionCard action={action('failed', why)} />)
+    expect(screen.getByText(why)).toBeTruthy()
+    expect(screen.getByText('stopped')).toBeTruthy()
+    for (const n of ['✓ 1', '✓ 2', '✓ 3']) expect(screen.getByText(n)).toBeTruthy()
+  })
+
+  it('when a stop is not confirmed, says so and marks nothing sent', () => {
+    const why = "Stop not confirmed: terminal tab-1's process was not seen to end; it may still be running."
+    render(<ActionCard action={action('failed', why)} />)
+    expect(screen.getByText(why)).toBeTruthy()
+    expect(screen.getByText('not confirmed')).toBeTruthy()
+    expect(screen.queryByText('Can no longer run.')).toBeNull()
+    expect(screen.queryByText('✓ 1')).toBeNull()
+  })
+
+  it('once done, marks every step', () => {
+    render(<ActionCard action={action('succeeded')} />)
+    for (const n of ['✓ 1', '✓ 2', '✓ 3']) expect(screen.getByText(n)).toBeTruthy()
+  })
+
+  it('says so when Stop finds no batch left to end', async () => {
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: false })
+    render(<ActionCard action={action('approved')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
+    await waitFor(() => expect(screen.getByText('Nothing to stop: the steps already ended.')).toBeTruthy())
+    expect(screen.queryByText('Stopping before the next step.')).toBeNull()
+  })
+
+  it('shows no Stop on a start, which Stop cannot end', () => {
+    const start = action('approved')
+    render(<ActionCard action={{ ...start, input: { action: 'terminal_start', run_id: 'run_push' } }} />)
+    expect(screen.queryByRole('button', { name: 'Stop steps' })).toBeNull()
+  })
+
+  it('leaves Stop to the conversation card while it is on screen, and shows it again once it is not', () => {
+    const running: AssistantConfirmation = {
+      id: 'card_drive', method: 'daily.drive', summary: 'Resize terminal tab-1', created_at: created, expires_at: created,
+      params: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, state: 'running', decided_at: created, daily: resizeCard, daily_digest: 'd',
+    }
+    let seen: (inView: boolean) => void = () => {}
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) {
+        seen = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+      }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      render(<><ActionCard action={action('approved')} /><ConfirmationCard confirmation={running} /></>)
+      act(() => seen(true))
+      expect(screen.getAllByRole('button', { name: 'Stop steps' })).toHaveLength(1)
+      expect(screen.getByText(/running…$/)).toBeDefined()
+      act(() => seen(false))
+      expect(screen.getAllByRole('button', { name: 'Stop steps' })).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows Stop on its approved confirmation, with no conversation row, at phone width', () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: true })
+    const running: AssistantConfirmation = {
+      id: 'card_drive', method: 'daily.drive', summary: 'Resize terminal tab-1', created_at: created, expires_at: created,
+      params: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, state: 'running', decided_at: created, daily: resizeCard, daily_digest: 'd',
+    }
+    render(<ConfirmationCard confirmation={running} />)
+    const stop = screen.getByRole('button', { name: 'Stop steps' })
+    expect(stop.closest('[data-slot="request-footer"]')?.className).toMatch(/sticky/)
+    fireEvent.click(stop)
+    expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
   })
 })

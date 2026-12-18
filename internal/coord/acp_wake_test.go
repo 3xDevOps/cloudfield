@@ -465,6 +465,63 @@ func TestEnhancedWakeRefusedOncePerSession(t *testing.T) {
 	}
 }
 
+func TestEnhancedWakeRefusedAfterAcceptance(t *testing.T) {
+	waker := newFakeWaker()
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	waker.endTurn(b)
+	if _, err := h.svc.Send(t.Context(), a, sendParams(b, "first")); err != nil {
+		t.Fatal(err)
+	}
+	first := waker.next(t)
+	h.svc.EnhancedWakeEnded(b, true)
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if waker.count() != 1 {
+		t.Fatal("the failed agent received the same wake again")
+	}
+	h.svc.EnhancedSessionOpened(b)
+	h.svc.wakeEnhanced(b)
+	if got := waker.next(t); got != first {
+		t.Fatalf("wake after sign-in restart = %q, want %q", got, first)
+	}
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 2 {
+		t.Fatalf("got %d wakes, want one per opening", n)
+	}
+}
+
+func TestSuccessfulWakeAcrossReopenSupersedesRefusal(t *testing.T) {
+	waker := newFakeWaker()
+	var h *coordHarness
+	h = newHarness(t, 2, func(c *Config) {
+		c.Waker = waker
+		c.WakeAdmission = func(_ context.Context, run domain.RunID, send func() error) error {
+			h.svc.EnhancedWakeEnded(run, true)
+			h.svc.EnhancedSessionOpened(run)
+			return send()
+		}
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	waker.endTurn(b)
+	if _, err := h.svc.Send(t.Context(), a, sendParams(b, "arrived during restart")); err != nil {
+		t.Fatal(err)
+	}
+	waker.next(t)
+	h.svc.EnhancedWakeEnded(b, false)
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 1 {
+		t.Fatalf("the old refusal invalidated the replacement's delivery: %d wakes", n)
+	}
+}
+
 // A session the server steers mid-turn stays wakeable while its agent waits
 // in aether-internal inbox, which takes the mail itself.
 func TestWakeLeavesMailToAnInboxWait(t *testing.T) {

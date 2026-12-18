@@ -162,7 +162,7 @@ func (s *Scheduler) developmentTerminalResize(ctx context.Context, run domain.Ru
 	}
 	terminal, observation, err := s.CaptureDevelopmentTerminal(ctx, run, params.DevTerminalTarget)
 	if err != nil {
-		return result, err
+		return result, &CallRanError{Err: err}
 	}
 	return protocol.DevTerminalResizeResult{Terminal: terminal, ScreenRevision: observation.Revision, GeometryRevision: observation.GeometryRevision}, nil
 }

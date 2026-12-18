@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -19,7 +20,11 @@ import (
 )
 
 // sendTimeout bounds a turn request once it is sent.
-const sendTimeout = 15 * time.Second
+var sendTimeout = 15 * time.Second
+
+// ErrNoConversation refuses a message when the app-server does not have
+// exactly one main conversation loaded to take it.
+var ErrNoConversation = fmt.Errorf("%w: Cloudfield could not identify one main Codex conversation in this session, because Codex has none or more than one loaded; keep one conversation open in the terminal, wait a minute after leaving another, then send the message again", domain.ErrPromptNotSent)
 
 // Status is what the app-server reports of the terminal's thread.
 type Status int
@@ -75,9 +80,21 @@ type thread struct {
 	ParentThreadID *string       `json:"parentThreadId"`
 	UpdatedAt      int64         `json:"updatedAt"`
 	Status         *threadStatus `json:"status"`
+	// Codex before parentThreadId marks a subagent's thread by these only.
+	AttachedToThreadID *string `json:"attachedToThreadId"`
+	AgentNickname      *string `json:"agentNickname"`
+	AgentRole          *string `json:"agentRole"`
+	// Source is a name, such as "cli", or an object, {"subAgent": ...}.
+	Source json.RawMessage `json:"source"`
 }
 
-func (t thread) terminal() bool { return !t.Ephemeral && t.ParentThreadID == nil }
+func (t thread) terminal() bool {
+	var source struct {
+		SubAgent json.RawMessage `json:"subAgent"`
+	}
+	_ = json.Unmarshal(t.Source, &source)
+	return !t.Ephemeral && t.ParentThreadID == nil && t.AttachedToThreadID == nil && t.AgentNickname == nil && t.AgentRole == nil && source.SubAgent == nil
+}
 
 type threadStatus struct {
 	Type        string   `json:"type"`
@@ -190,12 +207,15 @@ func (c *Client) StartTurn(ctx context.Context, text string) error {
 }
 
 func (c *Client) send(ctx context.Context, text string, steer bool) error {
-	thread := c.Thread()
-	if thread == "" {
-		return errors.New("codex app-server: the terminal has not opened a thread yet")
+	// A frozen app-server answers no read either.
+	readCtx, cancelRead := context.WithTimeout(ctx, sendTimeout)
+	defer cancelRead()
+	thread, err := c.Conversation(readCtx)
+	if err != nil {
+		return err
 	}
-	turn, _ := c.runningTurn(ctx, thread)
-	if err := ctx.Err(); err != nil {
+	turn, _ := c.runningTurn(readCtx, thread)
+	if err = readCtx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	if turn != "" && !steer {
@@ -207,19 +227,27 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 	defer cancel()
 	input := []textInput{{Type: "text", Text: text}}
 	if turn != "" {
-		_, err := acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input})
+		_, err = acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input})
 		if err == nil {
 			return nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || c.closed() {
 			// Unanswered, the steer may still be applied, and a start
 			// would then submit the text a second time.
-			return fmt.Errorf("codex app-server: steer the running turn: %w", err)
+			return fmt.Errorf("codex app-server: steer the running turn: %s", c.logged(ctx, "steer the running turn", err))
 		}
 		// The turn ended before the steer reached it.
+		if thread, err = c.Conversation(ctx); err != nil {
+			return err
+		}
 	}
-	if _, err := acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/start", map[string]any{"threadId": thread, "input": input}); err != nil {
-		return fmt.Errorf("codex app-server: start a turn: %w", err)
+	if _, err = acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/start", map[string]any{"threadId": thread, "input": input}); err != nil {
+		failure := c.logged(ctx, "start a turn", err)
+		// Codex answered, refusing the turn.
+		if ctx.Err() == nil && !c.closed() {
+			return fmt.Errorf("%w: %s", ErrNoConversation, failure)
+		}
+		return fmt.Errorf("codex app-server: start a turn: %s", failure)
 	}
 	return nil
 }
@@ -308,6 +336,66 @@ func (c *Client) read(ctx context.Context, id string) (thread, error) {
 		return thread{}, fmt.Errorf("codex app-server: read thread %s: %w", id, err)
 	}
 	return res.Thread, nil
+}
+
+// Conversation is the one main conversation the app-server has loaded,
+// whatever its status, read afresh: the app-server cannot say which
+// conversation the terminal shows, so with none or more than one there is
+// none to send to.
+func (c *Client) Conversation(ctx context.Context) (string, error) {
+	loaded, err := acp.SendRequest[struct {
+		Data []string `json:"data"`
+	}](c.conn, ctx, "thread/loaded/list", struct{}{})
+	var found []string
+	for _, id := range loaded.Data {
+		if err != nil {
+			break
+		}
+		var t thread
+		if t, err = c.read(ctx, id); err == nil && t.ID == id && t.terminal() && (t.Status == nil || t.Status.Type != "notLoaded") {
+			found = append(found, id)
+		}
+	}
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, ctx.Err())
+	case err != nil:
+		return "", fmt.Errorf("%w: %s", ErrNoConversation, c.logged(ctx, "find the main conversation", err))
+	case len(found) != 1:
+		return "", ErrNoConversation
+	}
+	return found[0], nil
+}
+
+// logged logs a failure to do what and returns only its kind: a message's
+// row is shown to everyone in the workspace, and Codex's message and data
+// can name threads, paths and people.
+func (c *Client) logged(ctx context.Context, what string, err error) string {
+	slog.Warn("codex app-server: "+what, "error", err)
+	return c.failure(ctx, err)
+}
+
+// failure names the kind of a request's failure, and nothing Codex wrote.
+func (c *Client) failure(ctx context.Context, err error) string {
+	var reply *acp.RequestError
+	switch {
+	case c.closed():
+		return "the connection to Codex closed"
+	case ctx.Err() != nil:
+		return "timed out"
+	case errors.As(err, &reply):
+		return fmt.Sprintf("Codex answered error %d", reply.Code)
+	}
+	return "unexpected reply from Codex"
+}
+
+func (c *Client) closed() bool {
+	select {
+	case <-c.conn.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 // handle runs on the SDK's notification loop, which a request issued from it

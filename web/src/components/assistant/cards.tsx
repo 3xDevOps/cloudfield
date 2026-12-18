@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from 'react'
 import { toast } from 'sonner'
-import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, dailyAction, slashed } from '@/components/assistant/daily-card'
+import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, DriveStop, dailyAction, driveStoppable, slashed } from '@/components/assistant/daily-card'
 import { originLabel } from '@/components/assistant/labels'
 import { isLaunch, launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
 import { AssistantSettingsLink } from '@/components/assistant/suggestion'
@@ -142,6 +142,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   const { busy, error, run } = useAction()
   const startFresh = useContext(NewConversation)
   const { harness } = useAssistantAgent()
+  const stopInView = useStore((s) => s.driveStopsInView.includes(confirmation.id))
   const confirm = (approve: boolean) => approve && confirmation.daily_digest
     ? api.assistantConfirm(confirmation.id, approve, confirmation.daily_digest)
     : api.assistantConfirm(confirmation.id, approve)
@@ -234,12 +235,12 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
             <p className="text-ui-xs"><AssistantSettingsLink>Skip these cards…</AssistantSettingsLink></p>
           )}
         </RequestFooter>
-      ) || (
+      ) || (daily && driveStoppable(confirmation.method, confirmation.params) && !stopInView ? <DriveStop cardID={confirmation.id} /> : (
         // In the footer, the status leaves the title its full width.
         <RequestFooter className="static">
           <p className="text-ui-sm text-muted">Approved{confirmation.decided_at && <> <RelativeTime at={confirmation.decided_at} /></>}, running…</p>
         </RequestFooter>
-      )}
+      ))}
     >
       {daily ? <DailyCardBody daily={daily} reason={confirmation.reason} waiting={pending} /> : launch ? (
         <RequestSection label="What starts">

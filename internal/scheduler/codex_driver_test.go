@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +34,8 @@ type codexRuntime struct {
 	servers  map[runtime.ID]*codexmock.Server
 	execs    []*acpExec
 	startErr error
+	// hold, when set, keeps each bridge from starting until it is closed.
+	hold chan struct{}
 }
 
 func (r *codexRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpec) (runtime.ManagedExec, error) {
@@ -39,6 +43,12 @@ func (r *codexRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpe
 }
 
 func (r *codexRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	r.mu.Lock()
+	hold := r.hold
+	r.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.startErr != nil {
@@ -196,7 +206,7 @@ func TestStandardCodexSendsAMessageOnlyOnceTaken(t *testing.T) {
 }
 
 // A restarted server reattaches to the app-server its terminal kept, and
-// follows the session the run recorded.
+// sends to its conversation only once it is the one loaded there.
 func TestRecoveredStandardCodexReattachesToItsAppServer(t *testing.T) {
 	t.Parallel()
 	e, rt, _ := newCodexEnv(t)
@@ -227,6 +237,10 @@ func TestRecoveredStandardCodexReattachesToItsAppServer(t *testing.T) {
 	rt.bridge(t, 2)
 	dialed(t, srv, 2)
 	waitFor(t, "the reattached client", func() bool { return s2.Wakeable(run.ID) })
+	if err := s2.Wake(t.Context(), run.ID, "mail"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Wake with two conversations loaded = %v, want codexapp.ErrNoConversation", err)
+	}
+	srv.SetStatus("thread-2", "notLoaded")
 	if err := s2.Wake(t.Context(), run.ID, "mail"); err != nil {
 		t.Fatalf("Wake: %v", err)
 	}
@@ -567,13 +581,472 @@ func TestStandardCodexWithoutItsAppServerShowsWhy(t *testing.T) {
 	if !strings.Contains(parked.Reason, "codex app-server unavailable: start the bridge: no such container") {
 		t.Fatalf("reason = %q", parked.Reason)
 	}
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
-		t.Fatalf("Inject: %v", err)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Inject without the app-server = %v, want codexapp.ErrNoConversation", err)
 	}
 	e.pty.mu.Lock()
 	defer e.pty.mu.Unlock()
-	if len(e.pty.injects) != 1 || e.pty.injects[0].message != "hello" {
-		t.Fatalf("terminal injects = %+v, want the message typed into the terminal", e.pty.injects)
+	if len(e.pty.injects) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", e.pty.injects)
+	}
+}
+
+// A message to a connected Standard Codex session reaches only the one main
+// conversation its app-server has loaded, and is refused, typing nothing,
+// with none or two. A connection that failed is dialed again for the next
+// message.
+func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, bridge := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	inject := func(text string) error {
+		_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text}, false, nil)
+		return err
+	}
+	if err := inject("before any conversation"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Inject before the terminal opened a conversation = %v, want codexapp.ErrNoConversation", err)
+	}
+	srv.StartThread("thread-1", false, "")
+	srv.LoadThread("thread-2", false, "", 9)
+	if err := inject("which one"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Inject with two conversations loaded = %v, want codexapp.ErrNoConversation", err)
+	}
+	srv.SetStatus("thread-2", "notLoaded")
+	if err := inject("now"); err != nil {
+		t.Fatalf("Inject to the one conversation: %v", err)
+	}
+	srv.EndTurn("thread-1", "completed")
+	rt.mu.Lock()
+	rt.startErr = errors.New("no such container")
+	rt.mu.Unlock()
+	_ = bridge.agentOut.Close()
+	waitFor(t, "the failed reconnect", func() bool { return !e.sched.Wakeable(run.ID) })
+	time.Sleep(2 * appServerReconnectDelay)
+	rt.mu.Lock()
+	rt.startErr = nil
+	rt.mu.Unlock()
+	if err := inject("after the reconnect failed"); err != nil {
+		t.Fatalf("Inject after a failed reconnect: %v", err)
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"now", "after the reconnect failed"}) {
+		t.Fatalf("turn/start inputs = %q", got)
+	}
+	e.pty.mu.Lock()
+	defer e.pty.mu.Unlock()
+	if len(e.pty.injects) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", e.pty.injects)
+	}
+}
+
+// A Codex agent the server starts in a terminal that booted a shell runs on
+// its app-server, whether or not the start's answer arrives, and also as a
+// server that restarts finds it; no message is then typed.
+func TestAStandardCodexStartedOverAShellIsManagedHoweverItsStartEnds(t *testing.T) {
+	t.Parallel()
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord, faults: []string{"lost"}}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	e.sched.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err == nil {
+		t.Fatal("Resume whose start lost its answer succeeded")
+	}
+	inject := func(s *Scheduler) {
+		t.Helper()
+		_, _ = s.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
+	}
+	inject(e.sched)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	sidecarErr := e.sched.writeSidecar(entry.sidecar())
+	e.sched.mu.Unlock()
+	if sidecarErr != nil {
+		t.Fatal(sidecarErr)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	pty := newFakePTY()
+	cfg.PTY = pty
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	waitFor(t, "the recovered session", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		return s2.runs[run.ID] != nil
+	})
+	inject(s2)
+	if typed := append(e.pty.injected(), pty.injected()...); len(typed) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", typed)
+	}
+}
+
+// A restarted server takes a Codex terminal for one on its app-server only
+// where its record or its last start command says so, not for one an older
+// server started without it.
+func TestARecoveredCodexTerminalStartedWithoutItsAppServerIsNotManaged(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	sidecarErr := e.sched.writeSidecar(entry.sidecar())
+	e.sched.mu.Unlock()
+	if sidecarErr != nil {
+		t.Fatal(sidecarErr)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	waitFor(t, "the recovered session", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		return s2.runs[run.ID] != nil
+	})
+	s2.mu.Lock()
+	managed := s2.runs[run.ID].appServer
+	s2.mu.Unlock()
+	if managed {
+		t.Fatal("a terminal no start ran on its app-server was taken for a managed one")
+	}
+}
+
+// Only a Codex terminal is managed after a restart, whatever another
+// agent's start command holds.
+func TestARecoveredTerminalOfAnotherAgentIsNotManaged(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "claude")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	sc := entry.sidecar()
+	e.sched.mu.Unlock()
+	if sc.CoordDir == "" {
+		t.Fatal("the session records no session directory")
+	}
+	if err := os.WriteFile(filepath.Join(sc.CoordDir, coordtransport.NextCommandName), []byte("# n\nclaude codex-app-server\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	waitFor(t, "the recovered session", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		return s2.runs[run.ID] != nil
+	})
+	s2.mu.Lock()
+	managed := s2.runs[run.ID].appServer
+	s2.mu.Unlock()
+	if managed {
+		t.Fatal("a Claude Code terminal was taken for a managed Codex one")
+	}
+}
+
+// A Codex agent started over a shell with no connection connects although
+// the start's answer is lost, and takes messages through it.
+func TestAStandardCodexStartWithALostAnswerConnects(t *testing.T) {
+	t.Parallel()
+	for _, fault := range []string{"lost", "lost unread"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			startWithALostAnswer(t, fault)
+		})
+	}
+}
+
+func startWithALostAnswer(t *testing.T, fault string) {
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord, faults: []string{fault}}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	// As a terminal that booted a shell, with no connection.
+	e.sched.appServer.disconnect(run.ID)
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err == nil {
+		t.Fatal("Resume whose start lost its answer succeeded")
+	}
+	sup.mu.Lock()
+	sup.unread = false
+	sup.mu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
+		t.Fatalf("Inject after the start lost its answer: %v", err)
+	}
+	if fault == "lost unread" {
+		// The record still says the agent is not running, so the message
+		// waits until a person starts the agent again.
+		_ = e.sched.Resume(t.Context(), run.ID, e.member.ID)
+	}
+	waitFor(t, "the message through the app-server", func() bool {
+		return slices.Equal(promptTexts(t, srv.Requests("turn/start")), []string{"hello"})
+	})
+}
+
+// Messages held while a Standard Codex agent was not running stay held,
+// and can be taken back, until the agent's restart connects to its
+// app-server, which then takes them in order; nothing is typed. The
+// restart attaches to the app-server also where the terminal last booted a
+// shell.
+func TestAStartedStandardCodexAgentTakesItsHeldMessagesThroughItsAppServer(t *testing.T) {
+	t.Parallel()
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	e.sched.mu.Unlock()
+	var d delivery
+	ids := map[string]string{}
+	for _, text := range []string{"first", "taken back", "second"} {
+		ids[text] = e.sending(t, run.ID, text)
+		outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: ids[text]}, false, d.of(text))
+		if err != nil || outcome != acphost.OutcomeQueued {
+			t.Fatalf("Inject(%q) = %q, %v; want it queued", text, outcome, err)
+		}
+	}
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	rt.mu.Lock()
+	rt.hold = hold
+	rt.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	time.Sleep(2 * appServerReconnectDelay)
+	if _, settled := d.got("first"); settled || !e.sched.TakeBackHeld(run.ID, ids["taken back"]) {
+		t.Fatal("the messages left the hold before the app-server connected")
+	}
+	rt.mu.Lock()
+	rt.hold = nil
+	rt.mu.Unlock()
+	release()
+	waitFor(t, "the held messages settled", func() bool {
+		_, one := d.got("first")
+		_, two := d.got("second")
+		return one && two
+	})
+	for _, text := range []string{"first", "second"} {
+		if err, _ := d.got(text); err != nil {
+			t.Fatalf("the held message %q: %v", text, err)
+		}
+	}
+	if got := promptTexts(t, append(srv.Requests("turn/start"), srv.Requests("turn/steer")...)); !slices.Equal(got, []string{"first", "second"}) {
+		t.Fatalf("turns and steers = %q, want the held messages in order", got)
+	}
+	if typed := e.pty.injected(); len(typed) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", typed)
+	}
+}
+
+// heldAcrossARestart holds texts for a Standard Codex session whose agent
+// exited, and starts the agent again, with every bridge held from starting
+// until the test ends where held is set. before runs on its app-server
+// first. It returns each text's room message.
+func heldAcrossARestart(t *testing.T, held bool, before func(*codexmock.Server), texts ...string) (*testEnv, domain.RunID, *delivery, map[string]string) {
+	t.Helper()
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	d, ids := &delivery{}, map[string]string{}
+	for _, text := range texts {
+		ids[text] = e.sending(t, run.ID, text)
+		if outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: ids[text]}, false, d.of(text)); err != nil || outcome != acphost.OutcomeQueued {
+			t.Fatalf("Inject(%q) = %q, %v; want it queued", text, outcome, err)
+		}
+	}
+	if held {
+		hold := make(chan struct{})
+		t.Cleanup(func() { close(hold) })
+		rt.mu.Lock()
+		rt.hold = hold
+		rt.mu.Unlock()
+	}
+	if before != nil {
+		before(srv)
+	}
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	return e, run.ID, d, ids
+}
+
+// Messages still held when the wait for Codex's connection ends are not
+// sent, even where a frozen app-server answered just before, and each is
+// settled with the wait, not after a read of its own.
+func TestNoHeldCodexMessageIsSentAfterTheWaitEnds(t *testing.T) {
+	wait := heldCodexWait
+	heldCodexWait = 3 * time.Second
+	t.Cleanup(func() { heldCodexWait = wait })
+	var srv *codexmock.Server
+	// The new connection's dial and the wait each list once.
+	_, _, d, _ := heldAcrossARestart(t, false, func(s *codexmock.Server) { srv = s; s.SilentLists(2) }, "one", "two", "three")
+	deadline := time.Now().Add(heldCodexWait + 2*time.Second)
+	for _, text := range []string{"one", "two", "three"} {
+		for {
+			if _, settled := d.got(text); settled {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the held message %q was not settled with the wait", text)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err, _ := d.got(text); !errors.Is(err, domain.ErrPromptNotSent) {
+			t.Fatalf("the held message %q: %v, want it not sent", text, err)
+		}
+	}
+	if starts := srv.Requests("turn/start"); len(starts) != 0 {
+		t.Fatalf("turn/start = %s, want none after the wait", starts)
+	}
+}
+
+// Once the wait for Codex's connection ends, every message still held is
+// settled at once, not after a further wait each.
+func TestHeldCodexMessagesSettleTogetherWhenTheWaitEnds(t *testing.T) {
+	wait := heldCodexWait
+	heldCodexWait = time.Second
+	t.Cleanup(func() { heldCodexWait = wait })
+	_, _, d, _ := heldAcrossARestart(t, true, nil, "one", "two", "three")
+	waitFor(t, "the held messages settled", func() bool {
+		_, settled := d.got("three")
+		return settled
+	})
+	for _, text := range []string{"one", "two", "three"} {
+		if err, _ := d.got(text); !errors.Is(err, codexapp.ErrNoConversation) {
+			t.Fatalf("the held message %q: %v, want codexapp.ErrNoConversation", text, err)
+		}
+	}
+}
+
+// While a held message waits for Codex's connection it still waits for the
+// sandbox, and so does one sent behind it.
+func TestAHeldCodexMessageWaitsForTheSandboxUntilTheConnection(t *testing.T) {
+	t.Parallel()
+	e, run, d, ids := heldAcrossARestart(t, true, nil, "first")
+	time.Sleep(2 * appServerReconnectDelay)
+	behind := e.sending(t, run, "behind")
+	if outcome, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "behind", MessageID: behind}, false, d.of("behind")); err != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("Inject behind the held message = %q, %v; want it queued", outcome, err)
+	}
+	if got := e.sched.Awaiting(run, ids["first"]); got != store.CauseSandbox {
+		t.Fatalf("the held message waits for %q, want the sandbox", got)
+	}
+	if got := e.sched.Awaiting(run, behind); got != store.CauseSandbox {
+		t.Fatalf("the message behind it waits for %q, want the sandbox", got)
+	}
+}
+
+// A message the record took for one to a shell finds the agent started and
+// nothing held: it is not held, where nothing would hand it over, but sent.
+func TestAMessageToAStartedCodexAgentStartsNoHold(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	held, err := e.sched.holdPrompt(t.Context(), e.entryOf(run.ID), e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
+	if err != nil || held {
+		t.Fatalf("holdPrompt for a started agent = %v, %v; want it not held", held, err)
+	}
+}
+
+// A server that stops does not wait for a held message's connection.
+func TestTheServerStopsWhileAHeldCodexMessageWaits(t *testing.T) {
+	t.Parallel()
+	e, _, _, _ := heldAcrossARestart(t, true, nil, "waiting")
+	time.Sleep(2 * appServerReconnectDelay)
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.Close() }()
+	select {
+	case <-closed:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the server waited for the held message's connection to stop")
 	}
 }
 
