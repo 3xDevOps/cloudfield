@@ -30,6 +30,9 @@ const (
 	// tries that a sign of room asks for.
 	launchRetryEvery = 30 * time.Second
 	launchRoomGap    = 5 * time.Second
+	// launchEndedShown is how long launch.waiting.list shows a launch
+	// that ended without a session.
+	launchEndedShown = 24 * time.Hour
 	// launchReclaimEvery is how often a try may free disk as a launch
 	// somebody asks for does. Reclaim removes what closed and sleeping
 	// sessions keep, so the other tries leave it alone.
@@ -37,6 +40,8 @@ const (
 	// launchIntentsKept is how long an ended waiting launch is kept, to
 	// answer its idempotency key.
 	launchIntentsKept = 7 * 24 * time.Hour
+	// launchQueue names the waiting launches to the scheduler's start order.
+	launchQueue = "launches"
 	// maxWaitingParams bounds the request a waiting launch stores, so that
 	// every launch the dashboard's gateway or a connector's edge accepts,
 	// a body of 1 MiB (webgate.MaxRequestBody), can wait: stored as
@@ -151,6 +156,11 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	}
 	if !existing {
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitingLaunchOp, Run: in.ID, Text: in.Refusal})
+		// Its place in the order is taken now, not at the next pass: a
+		// start asked for after it must not go first meanwhile.
+		if err = s.cfg.Runs.StartWaits(ctx, launchQueue, domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt}); err != nil {
+			slog.Warn("launch: give a launch that waits its place in the order", "launch", in.ID, "error", err)
+		}
 	}
 	// One sent behind the others was refused no room: it is tried soon.
 	if errors.Is(refusal, scheduler.ErrLaunchesWaiting) {
@@ -204,7 +214,7 @@ func (s *Server) launchWaitingList(ctx context.Context, member domain.MemberID, 
 		return result, nil
 	}
 	wait := s.awakeSettings(ctx).Wait()
-	list, err := s.cfg.Store.LaunchIntents(ctx, member, time.Now().Add(-wait))
+	list, err := s.cfg.Store.LaunchIntents(ctx, member, time.Now().Add(-launchEndedShown))
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -290,22 +300,6 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 		return nil, perr
 	}
 	return *wireWaiting(in, s.awakeSettings(ctx).Wait()), nil
-}
-
-// waitText is how long a start waits, in the largest unit that says it
-// exactly: 24 hours, 90 minutes, 45 seconds, 1 hour.
-func waitText(wait time.Duration) string {
-	n, unit := int64(wait/time.Second), "second"
-	switch {
-	case wait%time.Hour == 0:
-		n, unit = int64(wait/time.Hour), "hour"
-	case wait%time.Minute == 0:
-		n, unit = int64(wait/time.Minute), "minute"
-	}
-	if n != 1 {
-		unit += "s"
-	}
-	return fmt.Sprintf("%d %s", n, unit)
 }
 
 func cancelledBy(member domain.MemberID) string { return "cancelled by " + string(member) }
@@ -400,19 +394,34 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 		slog.Warn("launch: list waiting launches", "error", err)
 		return
 	}
-	waiting = slices.DeleteFunc(waiting, func(in *domain.LaunchIntent) bool { return in.State != domain.IntentWaiting })
+	wait := s.awakeSettings(ctx).Wait()
+	expire := func(in *domain.LaunchIntent, at time.Time) {
+		reason := fmt.Sprintf("no room within %s; the last refusal: %s", domain.WaitText(wait), in.Refusal)
+		if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
+			s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
+		} else if !errors.Is(err, store.ErrConflict) {
+			slog.Warn("launch: expire a waiting launch", "launch", in.ID, "error", err)
+		}
+	}
+	// One whose wait is over takes no place in the order.
+	waiting = slices.DeleteFunc(waiting, func(in *domain.LaunchIntent) bool {
+		if in.State == domain.IntentWaiting && now.Sub(in.CreatedAt) >= wait {
+			expire(in, now)
+			return true
+		}
+		return in.State != domain.IntentWaiting
+	})
 	asks := make([]domain.StartAsk, len(waiting))
 	for i, in := range waiting {
 		asks[i] = domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt}
 	}
-	if order, orderErr := s.cfg.Runs.StartOrder(ctx, "launches", asks); orderErr != nil {
+	if order, orderErr := s.cfg.Runs.StartOrder(ctx, launchQueue, asks); orderErr != nil {
 		slog.Warn("launch: order the waiting launches; the oldest goes first", "error", orderErr)
 	} else {
 		slices.SortStableFunc(waiting, func(a, b *domain.LaunchIntent) int {
 			return cmp.Compare(slices.Index(order, a.ID), slices.Index(order, b.ID))
 		})
 	}
-	wait := s.awakeSettings(ctx).Wait()
 	began := time.Now()
 	for _, in := range waiting {
 		if ctx.Err() != nil {
@@ -421,12 +430,7 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 		// A try can take a while: the ones after it are judged at their own time.
 		at := now.Add(time.Since(began))
 		if at.Sub(in.CreatedAt) >= wait {
-			reason := fmt.Sprintf("no room within %s; the last refusal: %s", waitText(wait), in.Refusal)
-			if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
-				s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
-			} else if !errors.Is(err, store.ErrConflict) {
-				slog.Warn("launch: expire a waiting launch", "launch", in.ID, "error", err)
-			}
+			expire(in, at)
 			continue
 		}
 		if !s.startWaitingLaunch(ctx, in, at) {

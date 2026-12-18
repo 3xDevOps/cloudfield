@@ -130,6 +130,10 @@ type timer struct {
 	spec string
 	rule cron.Schedule
 	next time.Time
+	// waits is set while the last fire was refused for want of an awake
+	// session: each scan tries it again until it starts, another refusal
+	// ends it or the next slot is due.
+	waits bool
 }
 
 // Launched is a template launch and the run carrying its immutable base

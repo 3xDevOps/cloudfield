@@ -376,6 +376,7 @@ type fakeRuns struct {
 	// answer and applyAwakeErr answers ApplyAwakeSettings.
 	awake         []domain.AwakeSession
 	startOrder    func([]domain.RunID) []domain.RunID
+	startWaits    []string
 	applyAwakeErr error
 	mu            sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
@@ -901,6 +902,13 @@ func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return sch
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
 func (f *fakeRuns) AwakeSessions() []domain.AwakeSession { return f.awake }
+
+func (f *fakeRuns) StartWaits(_ context.Context, queue string, ask domain.StartAsk) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startWaits = append(f.startWaits, queue+" "+string(ask.Run))
+	return nil
+}
 
 func (f *fakeRuns) StartOrder(_ context.Context, _ string, asks []domain.StartAsk) ([]domain.RunID, error) {
 	ids := make([]domain.RunID, len(asks))

@@ -165,11 +165,14 @@ func (s *Service) scan(ctx context.Context, fire bool) error {
 		// A zero next is a rule with no reachable slot; it is never due,
 		// or it would be due on every scan forever.
 		if t.next.IsZero() || now.Before(t.next) {
+			if t.waits {
+				due = append(due, sc)
+			}
 			continue
 		}
 		// One fire per due schedule per scan, and the next slot is
 		// computed from now: overdue slots are dropped, not queued.
-		t.next = following(t.rule, t.next, now)
+		t.next, t.waits = following(t.rule, t.next, now), false
 		due = append(due, sc)
 	}
 	for id := range before {
@@ -195,8 +198,24 @@ func (s *Service) scan(ctx context.Context, fire bool) error {
 // is re-checked against their current row first: a cron fire never reaches
 // the RPC boundary, so this is the only place that check can happen.
 func (s *Service) fire(ctx context.Context, sc *store.Schedule, at time.Time) {
-	if err := s.store.MarkScheduleFired(ctx, sc.ID, at); err != nil {
-		slog.Warn("templates: record schedule fire", "schedule", sc.ID, "error", err)
+	// waited says this is another try of a fire that waits; waits, set
+	// below, that it waits on.
+	waits := false
+	s.mu.Lock()
+	tm := s.timers[sc.ID]
+	waited := tm != nil && tm.waits
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.timers[sc.ID] == tm && tm != nil {
+			tm.waits = waits
+		}
+		s.mu.Unlock()
+	}()
+	if !waited {
+		if err := s.store.MarkScheduleFired(ctx, sc.ID, at); err != nil {
+			slog.Warn("templates: record schedule fire", "schedule", sc.ID, "error", err)
+		}
 	}
 	t, err := s.store.GetTemplate(ctx, sc.WorkspaceID, sc.Template)
 	if err != nil {
@@ -210,6 +229,14 @@ func (s *Service) fire(ctx context.Context, sc *store.Schedule, at time.Time) {
 		return
 	}
 	launched, err := s.launch(ctx, t, sc.MemberID, nil, nil, true)
+	if waits = errors.Is(err, domain.ErrNoAwakeSession); waits {
+		if !waited {
+			slog.Info("templates: schedule fire waits", "schedule", sc.ID, "template", t.Name, "reason", err)
+			s.publish(ctx, t.WorkspaceID, "", sc.MemberID,
+				fmt.Sprintf("schedule for template %q waits to start: %s", t.Name, err))
+		}
+		return
+	}
 	if err != nil {
 		slog.Warn("templates: schedule fire failed", "schedule", sc.ID, "template", t.Name, "error", err)
 		s.publish(ctx, t.WorkspaceID, "", sc.MemberID,

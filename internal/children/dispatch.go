@@ -48,7 +48,10 @@ func (s *Service) dispatch(ctx context.Context) error {
 			return err
 		}
 		for _, c := range triable[parent] {
-			asks = append(asks, domain.StartAsk{Run: c.RunID, Member: c.OwnerID, Unattended: true, AskedAt: c.CreatedAt})
+			// One whose wait is over is tried only to be refused.
+			if c.Error == "" || s.cfg.Now().Sub(c.CreatedAt) < waitLimit {
+				asks = append(asks, domain.StartAsk{Run: c.RunID, Member: c.OwnerID, Unattended: true, AskedAt: c.CreatedAt})
+			}
 		}
 	}
 	first, err := s.cfg.Runs.StartOrder(ctx, "subsessions", asks)
@@ -59,6 +62,12 @@ func (s *Service) dispatch(ctx context.Context) error {
 	for _, id := range first {
 		parent := queued[slices.IndexFunc(queued, func(c *domain.ChildReservation) bool { return c.RunID == id })].ParentRunID
 		if !slices.Contains(order, parent) {
+			order = append(order, parent)
+		}
+	}
+	// A parent with none but subsessions whose wait is over comes last.
+	for _, parent := range known {
+		if len(triable[parent]) > 0 && !slices.Contains(order, parent) {
 			order = append(order, parent)
 		}
 	}
@@ -169,6 +178,11 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 		_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
 			fmt.Sprintf("Subsession %s (%s) did not start: %s", c.RunID, c.Purpose, reason), "child-refused:"+string(c.RunID))
 	}
+	// Room that comes after its wait is over starts it no more.
+	if c.Error != "" && s.cfg.Now().Sub(c.CreatedAt) >= waitLimit {
+		refuse(fmt.Sprintf("no room within %s; the last refusal: %s", domain.WaitText(waitLimit), c.Error))
+		return
+	}
 	p, err := s.resolve(ctx, c.ParentRunID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -246,7 +260,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 		waits = (limit != nil || s.cfg.Runs.CapacityRefused(err)) && s.cfg.Now().Sub(c.CreatedAt) < waitLimit && s.wait(ctx, c, err.Error())
 		unlock()
 		if waits {
-			s.toldWaiting(ctx, c, err.Error())
+			s.toldWaiting(ctx, c, err.Error(), waitLimit)
 			return
 		}
 		refuse(err.Error())
@@ -312,7 +326,7 @@ const waitingNoticeKey = "child-waiting:"
 
 // toldWaiting tells subscribers a subsession waits for room, and its parent
 // the first time it does.
-func (s *Service) toldWaiting(ctx context.Context, c *domain.ChildReservation, reason string) {
+func (s *Service) toldWaiting(ctx context.Context, c *domain.ChildReservation, reason string, waitLimit time.Duration) {
 	if c.Error == "" {
 		s.count(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitOp, Run: c.RunID, Text: reason})
 	}
@@ -326,8 +340,8 @@ func (s *Service) toldWaiting(ctx context.Context, c *domain.ChildReservation, r
 		return
 	}
 	_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
-		fmt.Sprintf("Subsession %s (%s) is waiting to start: %s\nIt starts by itself when the server has room, and is refused if it has none within 24 hours of your request. To stop waiting: %s subsession cancel --run-id %s",
-			c.RunID, c.Purpose, reason, s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID), key)
+		fmt.Sprintf("Subsession %s (%s) is waiting to start: %s\nIt starts by itself when the server has room, and is refused if it has none within %s of your request. To stop waiting: %s subsession cancel --run-id %s",
+			c.RunID, c.Purpose, reason, domain.WaitText(waitLimit), s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID), key)
 }
 
 // retryDue reports whether a subsession that waits for room may be tried

@@ -1945,6 +1945,37 @@ func TestSubsessionWithNoRoomWaitsAndStartsLater(t *testing.T) {
 	}
 }
 
+// Room that comes after the start wait is over starts the subsession no
+// more: it is refused, and its parent was told the wait the server keeps.
+func TestRoomAfterTheStartWaitDoesNotStartASubsession(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	if err := h.db.SetAwakeSettings(h.ctx, "", domain.AwakeSettings{StartWait: 5 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.full = errNoRoom
+	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	h.settle()
+	if notice := h.mail.sent[len(h.mail.sent)-1].body; !strings.Contains(notice, "within 5 seconds of your request") {
+		t.Fatalf("notice of the wait = %q; want the server's start wait of 5 seconds", notice)
+	}
+	tried := h.runs.tried()
+	h.runs.mu.Lock()
+	h.runs.full = nil
+	h.runs.mu.Unlock()
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	h.settle()
+	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
+	if want := "no room within 5 seconds; the last refusal: " + errNoRoom.Error(); err != nil || child.State != domain.ChildRefused || child.Error != want {
+		t.Fatalf("subsession whose room came after its wait = %+v, %v; want it refused with %q", child, err, want)
+	}
+	if got := h.runs.tried(); got != tried || len(h.runs.launched) != 0 {
+		t.Fatalf("launch attempts after the wait = %d, started %d; want none", got-tried, len(h.runs.launched))
+	}
+}
+
 // After the default start wait a capacity refusal is final, as it was at once
 // before subsessions waited.
 func TestSubsessionWithNoRoomIsRefusedAfterADay(t *testing.T) {
@@ -1957,8 +1988,8 @@ func TestSubsessionWithNoRoomIsRefusedAfterADay(t *testing.T) {
 	h.now = h.now.Add(domain.DefaultStartWait + time.Minute)
 	h.settle()
 	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
-	if err != nil || child.State != domain.ChildRefused || child.Error != errNoRoom.Error() {
-		t.Fatalf("subsession with no room for a day = %+v, %v; want it refused with the last refusal", child, err)
+	if want := "no room within 24 hours; the last refusal: " + errNoRoom.Error(); err != nil || child.State != domain.ChildRefused || child.Error != want {
+		t.Fatalf("subsession with no room for a day = %+v, %v; want it refused with %q", child, err, want)
 	}
 	if last := h.mail.sent[len(h.mail.sent)-1]; !strings.Contains(last.body, "did not start") {
 		t.Fatalf("last notice = %q, want the refusal", last.body)

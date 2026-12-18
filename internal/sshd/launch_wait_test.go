@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -272,6 +273,49 @@ func TestAWaitingLaunchExpiresAfterADay(t *testing.T) {
 	}
 	if list := e.listed(e.member.ID); len(list) != 1 || list[0].State != "expired" {
 		t.Fatalf("what its member sees = %+v, want the expired launch", list)
+	}
+}
+
+// A launch whose wait is over takes no place in the start order, the wait
+// in its reason is the server's, and its member sees it for a day however
+// short that wait is.
+func TestAnExpiredLaunchTakesNoPlaceAndIsListedForADay(t *testing.T) {
+	e := newWaitEnv(t)
+	if err := e.db.SetAwakeSettings(t.Context(), "", domain.AwakeSettings{StartWait: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	w, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "wait", Wait: true})
+	if perr != nil || w.Waiting == nil {
+		t.Fatalf("launch = %+v, %v", w, perr)
+	}
+	// It took its place when it was kept, before any pass.
+	e.runs.mu.Lock()
+	placed := slices.Clone(e.runs.startWaits)
+	e.runs.mu.Unlock()
+	if want := []string{"launches " + w.Waiting.ID}; !slices.Equal(placed, want) {
+		t.Fatalf("places taken when the launch was kept = %v; want %v", placed, want)
+	}
+	var ordered []domain.RunID
+	e.runs.startOrder = func(ids []domain.RunID) []domain.RunID {
+		ordered = append(ordered, ids...)
+		return ids
+	}
+	created := e.intent(w.Waiting.ID).CreatedAt
+	e.srv.startWaitingLaunches(t.Context(), created.Add(2*time.Minute))
+	in := e.intent(w.Waiting.ID)
+	if want := "no room within 1 minute; the last refusal: "; in.State != domain.IntentExpired || !strings.HasPrefix(in.Refusal, want) || len(ordered) != 0 {
+		t.Fatalf("after its wait = %+v, ordered %v; want it expired with %q and given no place", in, ordered, want)
+	}
+	// One that ended two minutes ago, twice the wait, is still within the day.
+	old, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "ended before", Wait: true})
+	if perr != nil || old.Waiting == nil {
+		t.Fatalf("launch = %+v, %v", old, perr)
+	}
+	if err := e.db.EndLaunchIntent(t.Context(), domain.RunID(old.Waiting.ID), domain.IntentExpired, "no room", time.Now().Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if list := e.listed(e.member.ID); len(list) != 2 || list[1].ID != old.Waiting.ID || list[1].State != "expired" {
+		t.Fatalf("what its member sees two minutes after a launch expired = %+v; want both expired launches", list)
 	}
 }
 
@@ -1077,17 +1121,5 @@ func TestAWaitingLaunchsTryReadsOnlyItsStoredRequestForInPerson(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestWaitTextSaysTheWaitExactly(t *testing.T) {
-	t.Parallel()
-	for wait, want := range map[time.Duration]string{
-		45 * time.Second: "45 seconds", 90 * time.Second: "90 seconds", time.Second: "1 second",
-		time.Minute: "1 minute", 90 * time.Minute: "90 minutes", time.Hour: "1 hour", 24 * time.Hour: "24 hours",
-	} {
-		if got := waitText(wait); got != want {
-			t.Errorf("waitText(%s) = %q, want %q", wait, got, want)
-		}
 	}
 }
