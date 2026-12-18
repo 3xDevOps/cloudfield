@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -419,5 +420,99 @@ func TestWithNoAwakeSettingARefusedReturnDoesNotWait(t *testing.T) {
 	row, err := e.db.GetRun(ctx, run.ID)
 	if err != nil || e.sched.returnWaits(run.ID) || !strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) {
 		t.Fatalf("after the refusal: row %+v, %v, waits %t; want the failed start shown and no wait", row, err, e.sched.returnWaits(run.ID))
+	}
+}
+
+// A new session a start brake holds takes no place in the order: with one
+// held, whether its queue named it or it asked itself, a resume that may
+// go is admitted.
+func TestAStartABrakeHoldsTakesNoTurnFromOneThatMayGo(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 2, StartBrakes: true})
+	ctx := t.Context()
+	// 12 began this minute, twice the limit of 6: a person's start waits.
+	e.sched.awake.mu.Lock()
+	for range 12 {
+		e.sched.awake.starts = append(e.sched.awake.starts, time.Now().UTC())
+	}
+	e.sched.awake.mu.Unlock()
+	held := domain.StartAsk{Run: "run-held", Member: e.member.ID, AskedAt: time.Now().UTC().Add(-time.Hour)}
+	waits := func() bool {
+		e.sched.awake.mu.Lock()
+		defer e.sched.awake.mu.Unlock()
+		_, ok := e.sched.awake.waiting[held.Run]
+		return ok
+	}
+
+	if _, err := e.sched.StartOrder(ctx, []domain.StartAsk{held}); err != nil || !waits() {
+		t.Fatalf("StartOrder = %v, waits %t; want the queue's start noted", err, waits())
+	}
+	hold, err := e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-resumes", Member: e.member.ID})
+	if err != nil {
+		t.Fatalf("a resume behind a start the brake holds = %v; want it admitted", err)
+	}
+	hold.release()
+
+	var brake *StartBrakeRefusal
+	if _, err = e.sched.admitLaunch(ctx, held); !errors.As(err, &brake) || !brake.Wait || waits() {
+		t.Fatalf("the held start = %v, in the order %t; want the brake's wait and no place in the order", err, waits())
+	}
+	if hold, err = e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-resumes", Member: e.member.ID}); err != nil {
+		t.Fatalf("a resume after the held start asked itself = %v; want it admitted", err)
+	}
+	hold.release()
+}
+
+// With the start brakes on, at most max(20, 10 x awake limit) new sessions
+// wait in the order when an unattended one asks: one past that is held
+// outside the order, behind the ranked ones in its queue, and joins on a
+// later try once a ranked one has started. A person's start and a wake are
+// never held by it.
+func TestUnattendedStartsPastTheWaitingLimitAreHeldOutsideTheOrder(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 2, StartBrakes: true})
+	ctx := t.Context()
+	base := time.Now().UTC().Add(-time.Hour)
+	var asks []domain.StartAsk
+	for i := range 22 {
+		asks = append(asks, domain.StartAsk{Run: domain.RunID(fmt.Sprintf("run-%02d", i)), Member: e.member.ID, Unattended: true, AskedAt: base.Add(time.Duration(i) * time.Second)})
+	}
+	ranked := func() int {
+		e.sched.awake.mu.Lock()
+		defer e.sched.awake.mu.Unlock()
+		return len(e.sched.awake.waiting)
+	}
+
+	order, err := e.sched.StartOrder(ctx, asks)
+	if err != nil || len(order) != 22 || !slices.Equal(order[20:], []domain.RunID{"run-20", "run-21"}) || ranked() != 20 {
+		t.Fatalf("StartOrder = %v, %v, %d ranked; want 20 ranked and run-20, run-21 held behind them", order, err, ranked())
+	}
+	var brake *StartBrakeRefusal
+	if _, err = e.sched.admitLaunch(ctx, asks[20]); !errors.As(err, &brake) || brake.Waiting != 20 || !errors.Is(err, ErrAwakeLimit) || ranked() != 20 {
+		t.Fatalf("the 21st unattended start = %v, %d ranked; want it held as a start that waits, outside the order", err, ranked())
+	}
+	person := domain.StartAsk{Run: "run-person", Member: e.member.ID, AskedAt: base.Add(time.Minute)}
+	hold, err := e.sched.admitLaunch(ctx, person)
+	if err != nil {
+		t.Fatalf("a person's start with 20 waiting = %v; want it admitted ahead of the unattended ones", err)
+	}
+	hold.release()
+	if _, err = e.sched.admitWake(ctx, domain.StartAsk{Run: "run-wakes", Member: e.member.ID, Unattended: true}); errors.As(err, &brake) {
+		t.Fatalf("an unattended wake with 20 waiting = %v; want no start brake on a wake", err)
+	}
+	e.sched.awake.mu.Lock()
+	delete(e.sched.awake.waiting, "run-wakes")
+	e.sched.awake.mu.Unlock()
+
+	// The oldest ranked start goes, and the held one joins on its next try.
+	if hold, err = e.sched.admitLaunch(ctx, asks[0]); err != nil {
+		t.Fatalf("the oldest ranked start = %v; want it admitted", err)
+	}
+	hold.release()
+	var behind *AwakeRefusal
+	if _, err = e.sched.admitLaunch(ctx, asks[20]); !errors.As(err, &behind) || !behind.Behind || ranked() != 20 {
+		t.Fatalf("the held start once one started = %v, %d ranked; want it in the order behind the earlier ones", err, ranked())
 	}
 }
