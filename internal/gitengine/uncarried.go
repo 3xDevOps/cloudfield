@@ -370,20 +370,44 @@ func (e *Engine) worktreeDirty(ctx context.Context, key domain.RunID, checkout, 
 // returned: guest.ErrGuestCheckOutdated for a guest older than the check,
 // and ctx's error, around git's, for one ctx ended.
 func (e *Engine) CheckUncarried(ctx context.Context, run domain.RunID) error {
+	_, err := e.CheckAndCarry(ctx, run)
+	return err
+}
+
+// CheckoutCarry is what this check carried of one checkout: the session's,
+// or an extra repository's. Carry is nil when the check found, and proved,
+// that the checkout has no git work to carry.
+type CheckoutCarry struct {
+	Key   domain.RunID
+	Carry *Carry
+}
+
+// CheckAndCarry is CheckUncarried, and returns one CheckoutCarry for each
+// checkout whose git work this very check listed with the carry option on:
+// never an earlier check's carry. A checkout that is gone, one the check
+// could not list and one whose carry failed or could not be verified have
+// none, and the last two are in the error.
+func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]CheckoutCarry, error) {
+	var carries []CheckoutCarry
 	one := func(key domain.RunID) error {
 		found, checked, err := e.uncarried(ctx, key)
 		if !checked {
 			return err
 		}
 		if err == nil && e.cfg.CarryGitWork {
-			found, err = e.carryUncarried(ctx, key, found)
+			var carried *Carry
+			var listed bool
+			if found, carried, listed, err = e.carryUncarried(ctx, key, found); err == nil && listed {
+				carries = append(carries, CheckoutCarry{Key: key, Carry: carried})
+			}
 		}
 		if err != nil && ctx.Err() != nil {
 			err = fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
 		return errors.Join(err, e.recordUncarried(key, found, err))
 	}
-	return errors.Join(one(run), e.eachExtra(run, false, one))
+	err := errors.Join(one(run), e.eachExtra(run, false, one))
+	return carries, err
 }
 
 // uncarried is what key's checkout holds that a commit cannot carry and no
@@ -471,29 +495,30 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 // found what its carry holds: each stash, each linked worktree's head and
 // each operation in progress, whose position no release keeps. A checkout
 // whose files a linked worktree or a nested repository holds is kept for
-// them as before.
-func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []UncarriedWork) ([]UncarriedWork, error) {
+// them as before. listed is false for a checkout whose workspace
+// repository is gone, which has nothing to carry into.
+func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []UncarriedWork) (_ []UncarriedWork, carried *Carry, listed bool, err error) {
 	meta, err := e.readRunMeta(key)
 	if err != nil {
-		return found, err
+		return found, nil, false, err
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if errors.Is(err, ErrRepoNotFound) {
-		return found, nil
+		return found, nil, false, nil
 	}
 	if err != nil {
-		return found, err
+		return found, nil, false, err
 	}
-	carried, err := e.carryCheckout(ctx, key, meta, repo)
+	carried, err = e.carryCheckout(ctx, key, meta, repo)
 	if err != nil {
-		return found, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
+		return found, nil, false, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}
 	if carried == nil {
-		return found, nil
+		return found, nil, true, nil
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
 		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedOperation}, w.Kind)
-	}), nil
+	}), carried, true, nil
 }
 
 // recordUncarried writes found, and failure when the check failed or ran

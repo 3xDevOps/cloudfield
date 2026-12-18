@@ -35,7 +35,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 			err = errors.Join(err, e.markFailedCommit(run, err))
 		}
 	}()
-	tree, head, err := g.Stage(ctx, string(run), false)
+	tree, head, before, err := g.StageCommit(ctx, string(run))
 	if err != nil {
 		return "", vmErr(err)
 	}
@@ -113,7 +113,14 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err = recordVMHead(run, store, commit); err != nil {
 		return "", err
 	}
-	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "HEAD", New: commit, Old: head}}, "commit: "+subject, tree, &pack)
+	updates := []guest.RefUpdate{{Ref: "HEAD", New: commit, Old: head}}
+	// The tree stays in the VM: the server names it and reads nothing of it.
+	if !e.cfg.CarryGitWork || !validObjectID(before) || before == tree || before == strings.TrimSpace(headTree) {
+		before = ""
+	} else {
+		updates = append(updates, guest.RefUpdate{Ref: stagedBefore + commit, New: before})
+	}
+	err = g.InstallStaged(ctx, string(run), updates, "commit: "+subject, tree, before, &pack)
 	if err != nil {
 		return "", vmErr(err)
 	}

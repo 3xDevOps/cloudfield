@@ -262,3 +262,33 @@ func TestWithCarryOffACheckoutWithAStashIsKept(t *testing.T) {
 		t.Fatalf("a carry was taken with the setting off: %v", err)
 	}
 }
+
+// What a session had staged when the server committed its files is in its
+// next checkout under the commit's id, for git read-tree to stage again.
+func TestTheStagingBeforeTheFinalCommitIsCarried(t *testing.T) {
+	s := newCarriedSession(t)
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(s.checkout, "work"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("staged\n")
+	runCheckoutGit(t, s.checkout, "add", "work")
+	staged := runCheckoutGit(t, s.checkout, "write-tree")
+	write("left unstaged\n")
+	if err := endCheckout(t, s.e, t.Context()); err != nil {
+		t.Fatalf("cleanup = %v, want the checkout gone", err)
+	}
+	next := s.reopen(t)
+	ref := stagedBefore + runCheckoutGit(t, next, "rev-parse", "HEAD")
+	if got := runCheckoutGit(t, next, "rev-parse", ref); got != staged {
+		t.Fatalf("%s = %q, want the staged tree %s", ref, got, staged)
+	}
+	if got := runCheckoutGit(t, next, "show", ref+":work"); got != "staged" {
+		t.Fatalf("the staged file = %q", got)
+	}
+	if got := runCheckoutGit(t, next, "show", "HEAD:work"); got != "left unstaged" {
+		t.Fatalf("the committed file = %q", got)
+	}
+}
