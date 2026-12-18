@@ -110,7 +110,7 @@ func hostJoinCodeCmd(args []string) error {
 			return err
 		}
 	}
-	return hostJoinCode(context.Background(), os.Stdout, *o.dataDir, addr, time.Now())
+	return hostJoinCode(context.Background(), os.Stdout, *o.dataDir, addr, time.Now(), *o.durableCommits)
 }
 
 // defaultHostAddress is this machine's name with the port of listen, the
@@ -160,7 +160,7 @@ func currentSchema(path string) error {
 // it at each join. It never migrates the database: a server older than
 // this binary must be updated first, or the command would change the
 // schema under it.
-func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now time.Time) error {
+func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now time.Time, durable bool) error {
 	if host, port, err := net.SplitHostPort(address); err != nil || host == "" || !validPort(port) {
 		return fmt.Errorf("--address %q: want the host:port a host dials, such as server.example:2222", address)
 	}
@@ -183,7 +183,7 @@ func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now
 	if err != nil {
 		return err
 	}
-	db, err := store.Open(path)
+	db, err := openCommandStore(path, durable)
 	if err != nil {
 		return err
 	}

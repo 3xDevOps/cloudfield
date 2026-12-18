@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -171,8 +172,9 @@ func (s *session) pump() {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := out.Read(buf)
-		if n > 0 {
-			s.deliver(buf[:n])
+		if n > 0 && !s.deliver(buf[:n]) {
+			s.end()
+			return
 		}
 		if err != nil {
 			s.end()
@@ -185,28 +187,34 @@ type OutputObserver interface {
 	AgentOutput([]byte, time.Time)
 }
 
-func (s *session) deliver(p []byte) {
+func (s *session) deliver(p []byte) (ok bool) {
 	if len(p) == 0 {
-		return
+		return true
 	}
 	now := time.Now()
 	s.mu.Lock()
 	if s.stopped || s.ended {
 		s.mu.Unlock()
-		return
+		return true
 	}
 	// These scanners and clocks describe when bytes arrived from the PTY,
 	// rather than when a slow geometry RPC eventually lets the emulator
 	// consume them.
 	if s.consumeEcho(p, now) {
-		if observer, ok := s.att.(OutputObserver); ok {
-			defer observer.AgentOutput(p, now)
+		if observer, observes := s.att.(OutputObserver); observes {
+			defer func() {
+				if ok {
+					observer.AgentOutput(p, now)
+				}
+			}()
 		}
 		if now.After(s.paintQuietUntil) {
 			s.lastOut = now
 		}
 	}
-	s.title.scan(p, s.onTitle)
+	if s.tr == nil || !s.tr.durable {
+		s.title.scan(p, s.onTitle)
+	}
 	for {
 		if s.resizeActive {
 			// Keep the one deferred buffer bounded. In particular, do not
@@ -222,7 +230,7 @@ func (s *session) deliver(p []byte) {
 					s.mu.Lock()
 					if s.stopped || s.ended {
 						s.mu.Unlock()
-						return
+						return true
 					}
 					s.resizeActive = false
 					continue
@@ -231,9 +239,16 @@ func (s *session) deliver(p []byte) {
 				s.mu.Lock()
 				if s.stopped || s.ended {
 					s.mu.Unlock()
-					return
+					return true
 				}
 				continue
+			}
+			// A runtime can wait for its repaint to drain before returning
+			// from Resize. Buffer it here and publish after syncing the geometry.
+			if s.tr != nil && s.tr.durable {
+				s.pendingScreen = append(s.pendingScreen, p...)
+				s.mu.Unlock()
+				return true
 			}
 			s.queuePendingOutputLocked(p, true, "")
 			// Raw consumers (notably the adapter tap) must remain live while
@@ -244,11 +259,15 @@ func (s *session) deliver(p []byte) {
 				c.enqueue(p)
 			}
 			s.mu.Unlock()
-			return
+			return true
 		}
-		s.commitOutputLocked(p)
+		err := s.commitOutputLocked(p, "")
 		s.mu.Unlock()
-		return
+		if err != nil {
+			slog.Error("ptyhost: recording terminal output", "session", s.run, "err", err)
+			return false
+		}
+		return true
 	}
 }
 
@@ -266,17 +285,34 @@ func (s *session) queuePendingOutputLocked(p []byte, visible bool, marker string
 
 // commitOutputLocked applies client-visible output to every durable/live
 // representation, advancing the ring before enqueueing clients. Callers hold s.mu.
-func (s *session) commitOutputLocked(p []byte) {
+func (s *session) commitOutputLocked(p []byte, marker string) error {
 	if len(p) == 0 {
-		return
+		return nil
 	}
 	// A query is answered by the position before the output it is in, so
 	// the output on either side of quiet is applied apart.
 	if s.ring != nil {
 		if at := s.ring.position().Sequence; at < s.quiet && s.quiet-at < TerminalSequence(len(p)) {
 			n := int(s.quiet - at)
-			s.commitOutputLocked(p[:n])
+			if err := s.commitOutputLocked(p[:n], ""); err != nil {
+				return err
+			}
 			p = p[n:]
+		}
+	}
+	if s.tr != nil {
+		if s.tr.durable {
+			if err := s.tr.commit(p, marker); err != nil {
+				return err
+			}
+			if marker == "" {
+				s.title.scan(p, s.onTitle)
+			}
+		} else {
+			s.tr.output(p)
+			if marker != "" {
+				s.tr.marker(marker)
+			}
 		}
 	}
 	if s.screen != nil {
@@ -286,15 +322,13 @@ func (s *session) commitOutputLocked(p []byte) {
 	if s.ring != nil {
 		s.ring.write(p)
 	}
-	if s.tr != nil {
-		s.tr.output(p)
-	}
 	s.maintainTranscriptLocked()
 	s.changedLocked()
 	for c := range s.clients {
 		c.enqueue(p)
 	}
 	s.answeredLocked()
+	return nil
 }
 
 // commitPendingOutputLocked applies output withheld while a resize RPC was in
@@ -821,6 +855,14 @@ func (s *session) applyResizeContext(parent context.Context) error {
 	applied := rpcOK && !s.ended && !s.stopped
 	s.paintQuietUntil = time.Now().Add(paintQuiet)
 	changed := cols != s.acceptedCols || rows != s.acceptedRows
+	var historyErr error
+	if applied && changed && s.tr != nil {
+		s.tr.resize(cols, rows)
+		if s.tr.durable {
+			historyErr = s.tr.syncHistory()
+			applied = historyErr == nil
+		}
+	}
 	if applied {
 		s.acceptedCols, s.acceptedRows = cols, rows
 		if s.screen != nil {
@@ -830,18 +872,19 @@ func (s *session) applyResizeContext(parent context.Context) error {
 			s.geometryRevision++
 			s.changedLocked()
 		}
-		// Keep the cast's resize event before every output emitted while the
-		// RPC was pending. This is the same order used by the emulator.
-		if changed && s.tr != nil {
-			s.tr.resize(cols, rows)
-		}
 	} else if s.geoGen == gen && gen > 0 {
 		// Keep this generation eligible for a later retry without spinning a
 		// retry loop here. A subsequent client resize or attach calls force.
 		s.geoApplied = gen - 1
 	}
 	if len(s.pendingScreen) > 0 {
-		s.commitPendingOutputLocked(s.pendingScreen)
+		if s.tr != nil && s.tr.durable {
+			if historyErr == nil {
+				historyErr = s.commitOutputLocked(s.pendingScreen, "")
+			}
+		} else {
+			s.commitPendingOutputLocked(s.pendingScreen)
+		}
 		s.pendingEvents = nil
 		s.pendingScreen = nil
 	}
@@ -881,6 +924,11 @@ func (s *session) applyResizeContext(parent context.Context) error {
 		boundary.signal()
 	}
 	s.resizeMu.Unlock()
+	if historyErr != nil {
+		slog.Error("ptyhost: recording terminal resize", "session", s.run, "err", historyErr)
+		s.end()
+		return historyErr
+	}
 	if next {
 		go s.applyResize()
 	}
@@ -962,7 +1010,7 @@ func (s *session) annotateInjection(ctx context.Context, actorName, actorColor, 
 			s.mu.Unlock()
 			return ErrSessionEnded
 		}
-		if s.resizeActive && len(s.pendingScreen)+len(banner) > maxClientBuffer {
+		if s.resizeActive && ((s.tr != nil && s.tr.durable) || len(s.pendingScreen)+len(banner) > maxClientBuffer) {
 			done := s.resizeDone
 			if done == nil {
 				s.resizeActive = false
@@ -985,9 +1033,9 @@ func (s *session) annotateInjection(ctx context.Context, actorName, actorColor, 
 				c.enqueue(banner)
 			}
 		} else {
-			s.commitOutputLocked(banner)
-			if s.tr != nil {
-				s.tr.marker(marker)
+			if err := s.commitOutputLocked(banner, marker); err != nil {
+				s.mu.Unlock()
+				return err
 			}
 		}
 		s.mu.Unlock()
@@ -1075,12 +1123,14 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 func (s *session) annotateDelivered(ctx context.Context, tr *castWriter, actorName, actorColor, message string) error {
 	if err := s.annotateInjection(context.WithoutCancel(ctx), actorName, actorColor, message); err != nil {
 		if errors.Is(err, ErrSessionEnded) || errors.Is(err, ErrNoSession) {
-			if tr != nil {
-				tr.lateMarker("inject by " + bannerText(actorName) + ": " + bannerText(message))
+			if tr == nil {
+				return nil
 			}
-			return nil
+			err = tr.lateMarker("inject by " + bannerText(actorName) + ": " + bannerText(message))
 		}
-		return err
+		if err != nil {
+			slog.Error("ptyhost: recording delivered input", "session", s.run, "err", err)
+		}
 	}
 	return nil
 }

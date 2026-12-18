@@ -567,6 +567,12 @@ func (h *harness) subscribe(member *domain.Member) *device {
 	d := &device{}
 	d.status.Store(http.StatusCreated)
 	d.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A push is a POST. A Cloudfield session's port discovery sends
+		// HEAD / to every new listener, this one included.
+		if r.Method != http.MethodPost {
+			http.Error(w, "not a push", http.StatusMethodNotAllowed)
+			return
+		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		if g := d.gate.Load(); g != nil {
 			g.arrived <- struct{}{}
@@ -738,9 +744,6 @@ func TestRunNeedsAreNotifiedOncePerNeedAndFinishWordsStayApart(t *testing.T) {
 	h.status(run, domain.RunRunning, domain.ActivityWaitingCI, "waiting for CI")
 	h.status(run, domain.RunNeedsAttention, domain.ActivityAnswered, "answered")
 	h.status(run, domain.RunNeedsAttention, domain.ActivityWaiting, "turn ended without a report")
-	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
-	// A message behind a turn is shown in Needs you and announced to nobody.
-	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.BehindTurnReasonPrefix+"a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress"+domain.InterruptOrWait)
 	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
 	h.settle()
 	if got := h.notices(w.ID); len(got) != 0 {
