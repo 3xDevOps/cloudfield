@@ -159,3 +159,16 @@ func TestBackupNeedsParkedCheckout(t *testing.T) {
 		t.Fatalf("kept checkout: %v", err)
 	}
 }
+
+func TestBackupOptIn(t *testing.T) {
+	for _, enabled := range []string{"", "1"} {
+		t.Setenv("CLOUDFIELD_BACKUP", enabled)
+		var out bytes.Buffer
+		usage(&out)
+		for _, command := range []string{"backup", "restore"} {
+			if strings.Contains(out.String(), "\n  "+command+" ") != (enabled == "1") {
+				t.Fatalf("unexpected %s visibility with CLOUDFIELD_BACKUP=%q", command, enabled)
+			}
+		}
+	}
+}

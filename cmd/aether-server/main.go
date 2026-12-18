@@ -326,8 +326,9 @@ func named(text string) string {
 func usage(w io.Writer) {
 	name := selfupdate.ServerCommand()
 	_, _ = fmt.Fprintf(w, "usage: %s <command>\n", name)
+	var recovery string
 	if os.Getenv("CLOUDFIELD_BACKUP") == "1" {
-		_, _ = fmt.Fprintln(w, "backup   archive a read-only snapshot\nrestore  recover a backup into a new data directory")
+		recovery = "  backup   archive a read-only snapshot\n  restore  recover a backup into a new data directory\n"
 	}
 	if name == "cfd-server" {
 		_, _ = fmt.Fprintln(w, "cloudfield-server and aether-server still work in place of cfd-server")
@@ -348,13 +349,13 @@ commands:
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)
   status   memory, disk and session VMs against their limits, and what was refused for want of them
-  version  print the version (also --version)
+%s  version  print the version (also --version)
 
 serve and install options, which are also the config file keys:
   %s
 
 run "cloudfield-server serve -h" for what each one does, or keep them in %s
-`, joinOptions(), serversetup.DefaultConfigPath)))
+`, recovery, joinOptions(), serversetup.DefaultConfigPath)))
 }
 
 type serveOptions struct {
