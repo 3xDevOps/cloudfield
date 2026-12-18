@@ -45,13 +45,13 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 	p.Guest = func() (guest.Info, error) {
 		// Asked under the authorization lock, which a guest that does not
 		// answer must not hold.
-		ctx, cancel := context.WithTimeout(ctx, helperAskLimit)
+		bounded, cancel := context.WithTimeout(ctx, helperAskLimit)
 		defer cancel()
-		g, err := s.cfg.Helpers.HelperGuest(ctx, parent.ID)
-		if err != nil {
-			return guest.Info{}, err
+		g, guestErr := s.cfg.Helpers.HelperGuest(bounded, parent.ID)
+		if guestErr != nil {
+			return guest.Info{}, guestErr
 		}
-		return g.Ping(ctx)
+		return g.Ping(bounded)
 	}
 	return placeHelper(p)
 }
