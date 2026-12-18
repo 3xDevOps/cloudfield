@@ -809,15 +809,11 @@ func (h onLog) Handle(ctx context.Context, r slog.Record) error {
 	return h.Handler.Handle(ctx, r)
 }
 
-// A reply this machine stopped at, before it read the reply's orders, ends
-// LocalReady until a reply it reads to the end: the service not answering
-// after it does not bring it back.
-func TestAReplyStoppedBeforeItsOrdersKeepsLocalReadyEnded(t *testing.T) {
-	f := newFakeFleet(t)
-	f.answer = denied
-	dir := joinTest(t, f)
-	// The worker's file cannot be written when the reply's keys are kept,
-	// and can again from the log line that says so.
+// writableOnceAReplyIsNotApplied lifts what obstructs the worker's file
+// under dir, once, from the log line that says a reply was not applied:
+// the write of a reply's keys fails and the writes after it hold.
+func writableOnceAReplyIsNotApplied(t *testing.T, dir string) {
+	t.Helper()
 	before := slog.Default()
 	slog.SetDefault(slog.New(onLog{slog.NewTextHandler(io.Discard, nil), "fleet report: the reply was not applied", sync.OnceFunc(func() {
 		if err := os.RemoveAll(joinedPath(dir)); err != nil {
@@ -829,6 +825,16 @@ func TestAReplyStoppedBeforeItsOrdersKeepsLocalReadyEnded(t *testing.T) {
 		log.SetOutput(os.Stderr)
 		log.SetFlags(log.LstdFlags)
 	})
+}
+
+// A reply this machine stopped at, before it read the reply's orders, ends
+// LocalReady until a reply it reads to the end: the service not answering
+// after it does not bring it back.
+func TestAReplyStoppedBeforeItsOrdersKeepsLocalReadyEnded(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = denied
+	dir := joinTest(t, f)
+	writableOnceAReplyIsNotApplied(t, dir)
 	var said told
 	serveKeys(t, dir, Options{Keys: new(LiveKeys), LocalReady: said.ready})
 	waitStatus(t, dir, "a ready report that was denied", func(s Status) bool { return s.State == fleet.StateReady && strings.Contains(s.Error, "HTTP 403") })
@@ -934,4 +940,44 @@ func TestAnUnansweredReportDoesNotEndLocalReadyAcrossARestart(t *testing.T) {
 	var said told
 	serveKeys(t, dir, Options{LocalReady: said.ready})
 	wantTold(t, &said, "ready")
+}
+
+// A reply's keys that could not be written come with its deny list: when a
+// later write holds both, the list is handed on before the keys are
+// answered with, with no answer from the service, and the reply is not
+// acknowledged.
+func TestADenyListWhoseKeysWereWrittenLateIsHandedOnWithNoAnswer(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	writableOnceAReplyIsNotApplied(t, dir)
+	rotated := testKey(6)
+	list := denyList(t, rotated, 1, "tabcdefghijkl")
+	reply := fleet.ReportReply{Documents: []fleet.Document{
+		{Kind: signed.KeyCertificate, Envelope: f.keyCertificate(fleet.PurposeIdentity, 2, rotated)},
+		{Kind: signed.DenyList, Envelope: list},
+	}}
+	var answered atomic.Uint64
+	f.answer = func(r fleet.Report) (int, any) {
+		if !answered.CompareAndSwap(0, r.Seq) {
+			return 0, nil
+		}
+		obstruct(t, joinedPath(dir))
+		return http.StatusOK, reply
+	}
+	keys := new(LiveKeys)
+	var said told
+	serveKeys(t, dir, Options{Keys: keys, DenyListPending: tellPending(&said, keys),
+		ApplyDenyList: func(_ context.Context, _, _, _, envelope string, _ []ed25519.PublicKey, _ time.Time) error {
+			if envelope != list {
+				t.Error("handed on another list than the reply's")
+			}
+			keyed(&said, keys, "handed on")
+			return nil
+		}})
+	wantTold(t, &said, "pending with 0 keys", "settled with 1 keys", "pending with 1 keys", "handed on with 0 keys", "settled with 2 keys")
+	moreReports(t, f)
+	wantTold(t, &said, "pending with 0 keys", "settled with 1 keys", "pending with 1 keys", "handed on with 0 keys", "settled with 2 keys")
+	if joined, err := ReadJoined(dir); err != nil || joined.AckSeq >= answered.Load() || joined.DenyListEnvelope != list {
+		t.Fatalf("on disk: acknowledged %d with the reply to %d not applied, the reply's list held %v, %v", joined.AckSeq, answered.Load(), joined.DenyListEnvelope == list, err)
+	}
 }

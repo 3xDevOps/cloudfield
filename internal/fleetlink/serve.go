@@ -280,9 +280,15 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	if err = j.save(w.dataDir); err != nil {
 		return false, err
 	}
-	// What was just written holds every key and floor this worker has.
+	// What was just written holds every key and floor this worker has,
+	// and the deny list of the reply they came with: a list that reply
+	// left owed is handed on before its keys are answered with.
 	if k := w.opts.Keys; k != nil && !k.holds(&j.trust) {
+		if owed := w.applyDenyList(ctx, time.Now()); owed != nil {
+			slog.Warn("fleet deny list: not applied with its reply's keys", "error", owed)
+		}
 		k.hold(&j.trust)
+		w.settleDenyList(true)
 	}
 	// The digest a report carries is read for it, and held to the fleet's
 	// build as the self-test held its own read: a report never says ready
