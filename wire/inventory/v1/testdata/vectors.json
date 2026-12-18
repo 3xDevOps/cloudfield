@@ -1,0 +1,17 @@
+{
+  "request_challenge_snapshot": {
+    "payload": "{\"v\":1,\"op\":\"challenge\",\"for\":\"snapshot\",\"operator\":\"op1\",\"cell\":\"c1\",\"worker\":\"w1\",\"certificate\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"nonce\":\"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaE\",\"issued_at\":\"2027-01-15T08:00:00Z\"}",
+    "envelope": "eyJ2IjoxLCJvcCI6ImNoYWxsZW5nZSIsImZvciI6InNuYXBzaG90Iiwib3BlcmF0b3IiOiJvcDEiLCJjZWxsIjoiYzEiLCJ3b3JrZXIiOiJ3MSIsImNlcnRpZmljYXRlIjoiYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMSIsIm5vbmNlIjoib2FHaG9hR2hvYUdob2FHaG9hR2hvYUdob2FHaG9hR2hvYUdob2FHaG9hRSIsImlzc3VlZF9hdCI6IjIwMjctMDEtMTVUMDg6MDA6MDBaIn0.z2gvTgEJKYyg0xr48WaMZI4d2GZXejILXFm3jmNyDu3LRcgWrc5m1dklV4Pb-cjhn-JaAPWwBgeN1bq_a7GfDg",
+    "sha256": "b0a0b4d24ccec97948f3fcbcafe4f5688e6ea543fedc97053f2aaae6a3dceaad"
+  },
+  "request_challenge_stage": {
+    "payload": "{\"v\":1,\"op\":\"challenge\",\"for\":\"stage\",\"operator\":\"op1\",\"cell\":\"c1\",\"worker\":\"w1\",\"certificate\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"nonce\":\"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaE\",\"issued_at\":\"2027-01-15T08:00:00Z\"}",
+    "envelope": "eyJ2IjoxLCJvcCI6ImNoYWxsZW5nZSIsImZvciI6InN0YWdlIiwib3BlcmF0b3IiOiJvcDEiLCJjZWxsIjoiYzEiLCJ3b3JrZXIiOiJ3MSIsImNlcnRpZmljYXRlIjoiYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMSIsIm5vbmNlIjoib2FHaG9hR2hvYUdob2FHaG9hR2hvYUdob2FHaG9hR2hvYUdob2FHaG9hRSIsImlzc3VlZF9hdCI6IjIwMjctMDEtMTVUMDg6MDA6MDBaIn0.04vL21EqKLDtloi01V1Lj3go6bm7rIri2wZpdp0aG32jR9G00oKEGIfxqjiBjKkpGomcZ3X6eEM96gFas8-xCQ",
+    "sha256": "7d10423eae25bac8e486f028d8c3167ac4cbd5842e112e211150975804659ba8"
+  },
+  "request_cursor": {
+    "payload": "{\"v\":1,\"op\":\"cursor\",\"for\":\"\",\"operator\":\"op1\",\"cell\":\"c1\",\"worker\":\"w1\",\"certificate\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"nonce\":\"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaE\",\"issued_at\":\"2027-01-15T08:00:00Z\"}",
+    "envelope": "eyJ2IjoxLCJvcCI6ImN1cnNvciIsImZvciI6IiIsIm9wZXJhdG9yIjoib3AxIiwiY2VsbCI6ImMxIiwid29ya2VyIjoidzEiLCJjZXJ0aWZpY2F0ZSI6ImMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzFjMWMxYzEiLCJub25jZSI6Im9hR2hvYUdob2FHaG9hR2hvYUdob2FHaG9hR2hvYUdob2FHaG9hR2hvYUUiLCJpc3N1ZWRfYXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiJ9.nE7CV1EPAVOZ-9J8UU4sOhJi1CHusKchizz6wh9rtzhJFWfy6NhKWsh0fl4j_wlhwDBpWCHbCtZQcPw7JCcTDw",
+    "sha256": "a8f71b59ef28349206ad0be35efe9a7b5a82fff85ce83d797da4fa44090b0c26"
+  }
+}

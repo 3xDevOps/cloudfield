@@ -111,6 +111,21 @@ func TestSizeLimitsByKind(t *testing.T) {
 			t.Errorf("%s: a document over %d bytes was sealed", kind, MaxLargeBytes)
 		}
 	}
+	// A worker's inventory proof and request have the small limit: the
+	// largest payload is 6078 bytes, in an envelope of 8191.
+	for _, kind := range []Kind{WorkerInventory, WorkerInventoryRequest} {
+		var small string
+		small, err = Seal(key, kind, make([]byte, 6078))
+		if err != nil || len(small) != 8191 {
+			t.Fatalf("%s: an envelope of %d bytes: %v", kind, len(small), err)
+		}
+		if _, err = Open(small, kind, public(key)); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+		if _, err = Seal(key, kind, make([]byte, 6079)); err == nil {
+			t.Errorf("%s: a payload of 6079 bytes was sealed", kind)
+		}
+	}
 	if _, err = Seal(key, "placement", []byte("{}")); err == nil {
 		t.Error("Seal took a kind nobody signs")
 	}
