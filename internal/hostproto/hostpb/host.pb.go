@@ -113,7 +113,15 @@ type HelloReply struct {
 	// joined | named | on | off
 	Mode string `protobuf:"bytes,6,opt,name=mode,proto3" json:"mode,omitempty"`
 	// 30
-	GraceSeconds  int32 `protobuf:"varint,7,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
+	GraceSeconds int32 `protobuf:"varint,7,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
+	// What a host pins when it joins and takes from no later Hello: the team
+	// the primary speaks for and the public half of the key that signs its
+	// placement grants. A primary that signs none sends neither.
+	Team         string `protobuf:"bytes,8,opt,name=team,proto3" json:"team,omitempty"`
+	PlacementKey []byte `protobuf:"bytes,9,opt,name=placement_key,json=placementKey,proto3" json:"placement_key,omitempty"`
+	// Grows when the primary is restored or replaced. 0 from a primary that
+	// signs no placement grants.
+	Epoch         int64 `protobuf:"varint,10,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -193,6 +201,27 @@ func (x *HelloReply) GetMode() string {
 func (x *HelloReply) GetGraceSeconds() int32 {
 	if x != nil {
 		return x.GraceSeconds
+	}
+	return 0
+}
+
+func (x *HelloReply) GetTeam() string {
+	if x != nil {
+		return x.Team
+	}
+	return ""
+}
+
+func (x *HelloReply) GetPlacementKey() []byte {
+	if x != nil {
+		return x.PlacementKey
+	}
+	return nil
+}
+
+func (x *HelloReply) GetEpoch() int64 {
+	if x != nil {
+		return x.Epoch
 	}
 	return 0
 }
@@ -1924,7 +1953,7 @@ const file_host_proto_rawDesc = "" +
 	"\fmin_protocol\x18\x02 \x01(\x05R\vminProtocol\x12\x18\n" +
 	"\arelease\x18\x03 \x01(\tR\arelease\x12\x1a\n" +
 	"\bhostname\x18\x04 \x01(\tR\bhostname\x12\x17\n" +
-	"\aboot_id\x18\x05 \x01(\tR\x06bootId\"\xd4\x01\n" +
+	"\aboot_id\x18\x05 \x01(\tR\x06bootId\"\xa3\x02\n" +
 	"\n" +
 	"HelloReply\x12\x17\n" +
 	"\ahost_id\x18\x01 \x01(\tR\x06hostId\x12\x1b\n" +
@@ -1933,7 +1962,11 @@ const file_host_proto_rawDesc = "" +
 	"\fmin_protocol\x18\x04 \x01(\x05R\vminProtocol\x12\x18\n" +
 	"\arelease\x18\x05 \x01(\tR\arelease\x12\x12\n" +
 	"\x04mode\x18\x06 \x01(\tR\x04mode\x12#\n" +
-	"\rgrace_seconds\x18\a \x01(\x05R\fgraceSeconds\"L\n" +
+	"\rgrace_seconds\x18\a \x01(\x05R\fgraceSeconds\x12\x12\n" +
+	"\x04team\x18\b \x01(\tR\x04team\x12#\n" +
+	"\rplacement_key\x18\t \x01(\fR\fplacementKey\x12\x14\n" +
+	"\x05epoch\x18\n" +
+	" \x01(\x03R\x05epoch\"L\n" +
 	"\x10HeartbeatRequest\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12&\n" +
 	"\x0flast_rtt_micros\x18\x02 \x01(\x03R\rlastRttMicros\"6\n" +

@@ -1750,6 +1750,10 @@ for it. In this release it runs none: it joins and keeps a link.
   connected, and the server records when.
 - Removing a host marks its row removed and its key stays refused; a
   connected host is disconnected within a few seconds.
+- A host runs [bare VMs](machines.md#bare-vms-on-a-host) for the server
+  only when it joined with `--bare-vms`, which is off by default, and then
+  only for placement grants signed with the key the server showed at that
+  join. No server release shows one yet.
 
 A machine can instead join a [fleet service](machines.md#join-a-fleet-service)
 as a worker (`sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join --fleet <file>`;

@@ -12,6 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
@@ -53,6 +55,15 @@ func CallLink(ctx context.Context) uint64 {
 	return n
 }
 
+type callEpochKey struct{}
+
+// CallEpoch is the epoch the primary showed in the Hello of the link a
+// call came on; 0 from a primary that has none.
+func CallEpoch(ctx context.Context) int64 {
+	n, _ := ctx.Value(callEpochKey{}).(int64)
+	return n
+}
+
 // linker owns the link of one host: it alone dials, and dials again, both
 // of its connections.
 type linker struct {
@@ -77,6 +88,9 @@ type ServeOptions struct {
 	// host opens on each control connection once its mode is past joined.
 	// Nil opens none.
 	Calls hostpb.HostServer
+	// Services, when not nil, registers what else the host answers on the
+	// down channel, beside Calls.
+	Services func(grpc.ServiceRegistrar)
 	// Tunnel is this host's end of the tunnel. Nil refuses guest streams.
 	Tunnel Tunnel
 	// Guard, when not nil, is told of each link and each answer.
@@ -227,6 +241,20 @@ func (l *linker) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Before the link is used for anything else.
+	if l.link.Pinned() {
+		if err = sawEpoch(l.dataDir, reply.GetEpoch()); err != nil {
+			return err
+		}
+	}
+	// A join may show this machine a higher epoch while this link is being
+	// set up or is up. The link is then used for nothing more.
+	current := func() error {
+		if !l.link.Pinned() {
+			return nil
+		}
+		return passed(l.dataDir, reply.GetEpoch())
+	}
 	bulk, err := dial(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
 	if err != nil {
 		return err
@@ -234,6 +262,9 @@ func (l *linker) session(ctx context.Context) error {
 	defer bulk.Close() //nolint:errcheck // a lost connection is reported by Wait
 	defer context.AfterFunc(ctx, func() { _ = bulk.Close() })()
 	if _, err := openChannel(bulk, hostproto.ChannelBulk); err != nil {
+		return err
+	}
+	if err := current(); err != nil {
 		return err
 	}
 	if l.opts.Guard != nil {
@@ -248,7 +279,7 @@ func (l *linker) session(ctx context.Context) error {
 	l.setState(StateConnected, "")
 	slog.Info("hostlink: linked to the primary", "primary", l.link.Primary, "host", reply.GetHostId(), "mode", reply.GetMode(), "release", reply.GetRelease())
 
-	lost := make(chan error, 3)
+	lost := make(chan error, 4)
 	openDown := func() error {
 		ch, err := openChannel(control, hostproto.ChannelDown)
 		if err != nil {
@@ -258,7 +289,7 @@ func (l *linker) session(ctx context.Context) error {
 		if l.opts.Guard != nil {
 			link = l.opts.Guard.Link()
 		}
-		go l.serveCalls(ctx, control, ch, link, lost)
+		go l.serveCalls(ctx, control, ch, link, reply.GetEpoch(), current, lost)
 		return nil
 	}
 	down := l.opts.Calls == nil
@@ -317,6 +348,9 @@ func (l *linker) session(ctx context.Context) error {
 		case <-silence.C:
 			return fmt.Errorf("the primary answered no heartbeat for %s", time.Since(heard).Round(time.Second))
 		case <-beat.C:
+			if err := current(); err != nil {
+				return err
+			}
 			// The bulk connection is probed on the heartbeat's clock, so
 			// it too is judged within one heartbeat of the grace period.
 			if time.Since(bulkHeard) > l.grace {
@@ -346,6 +380,9 @@ func (l *linker) session(ctx context.Context) error {
 				return a.err
 			}
 			if a.ok {
+				if err := current(); err != nil {
+					return err
+				}
 				rtt, heard = a.rtt, time.Now()
 				silence.Reset(l.grace)
 				if l.opts.Guard != nil {
@@ -366,6 +403,9 @@ func (l *linker) session(ctx context.Context) error {
 				return err
 			}
 		case <-report.C:
+			if err := current(); err != nil {
+				return err
+			}
 			if !reporting {
 				reporting = true
 				go func() { reports <- l.sendReport(ctx, pc) }()
@@ -403,12 +443,20 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 // control, until either closes, each carrying link. Its end is the link's:
 // the primary closes the channel only with the connection. The caller reads
 // link while the link is up: read here, a Guard.Down could come first.
-func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, link uint64, lost chan<- error) {
+func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, link uint64, epoch int64, current func() error, lost chan<- error) {
 	conn := chanconn.New(ch, control.LocalAddr(), control.RemoteAddr())
+	var once sync.Once
 	g := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		return handler(context.WithValue(ctx, callLinkKey{}, link), req)
+		if err := current(); err != nil {
+			once.Do(func() { lost <- err })
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+		return handler(context.WithValue(context.WithValue(ctx, callLinkKey{}, link), callEpochKey{}, epoch), req)
 	}))
 	hostpb.RegisterHostServer(g, l.opts.Calls)
+	if l.opts.Services != nil {
+		l.opts.Services(g)
+	}
 	go func() { _ = g.Serve(chanconn.Listen(conn)) }()
 	select {
 	case <-ctx.Done():
