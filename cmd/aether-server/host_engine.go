@@ -80,12 +80,12 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if err != nil {
 		return opts, closeCalls, err
 	}
-	bare, epoch, err := hostBare(ctx, dir, engine, measure)
+	bare, err := hostBare(ctx, dir, engine, measure)
 	if err != nil {
 		return opts, closeCalls, errors.Join(err, svc.Close())
 	}
 	guard := &linkGuard{Guard: f, pushed: pushed, blocker: engine, after: linkBlockAfter, down: true}
-	return hostlink.ServeOptions{Guard: guard, Calls: svc, Services: bare, Epoch: epoch, SaveMemory: memory}, svc.Close, nil
+	return hostlink.ServeOptions{Guard: guard, Calls: svc, Services: bare, SaveMemory: memory}, svc.Close, nil
 }
 
 // hostMachine is the host's disk budget and the machine its admission

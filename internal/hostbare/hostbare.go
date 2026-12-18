@@ -293,27 +293,6 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Linked takes the epoch the primary showed in a link's Hello, and
-// returns once the highest one is on disk: a link of a lower epoch is
-// refused from then on, across restarts and whatever it is used for.
-func (s *Service) Linked(epoch int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	seen := s.journal.Epoch
-	if epoch < seen {
-		return fmt.Errorf("the primary showed epoch %d and this machine has seen %d: it takes no link of a lower one", epoch, seen)
-	}
-	if epoch == seen {
-		return nil
-	}
-	s.journal.Epoch = epoch
-	if err := s.save(); err != nil {
-		s.journal.Epoch = seen
-		return err
-	}
-	return nil
-}
-
 // link refuses a call on a link whose primary showed no epoch, or one
 // below the highest this host has seen.
 func (s *Service) link(ctx context.Context) (int64, error) {

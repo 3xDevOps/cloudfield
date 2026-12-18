@@ -265,6 +265,16 @@ was:
 join server.example:2222: this machine is pinned to the Cloudfield server <server id> and its placement key, in /var/lib/aether/host/link.json; it joins no other
 ```
 
+A server that shows a placement key also shows its epoch, a number it
+raises when it is restored or replaced. A pinned machine writes the
+highest one it was shown to `<data-dir>/host/epoch`, and takes no join and
+no link at a lower one or at none, whether or not it runs bare VMs.
+`cfd-server host status` then says why:
+
+```
+link: unreachable since 2026-01-15 10:04:05 UTC: the primary showed epoch 2 and this machine has seen 3: it takes no link of a lower one
+```
+
 No command moves a pinned machine to another server or to another key.
 To stop running bare VMs for the server, set `"bare_vms"` to `false` in
 that file and restart `aether-host.service`: the host makes no new one and

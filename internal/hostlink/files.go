@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -39,6 +41,35 @@ type Link struct {
 	// BareVMs is this machine's own choice, made at its join, to run bare
 	// VMs for the primary. It runs none without a pinned placement key.
 	BareVMs bool `json:"bare_vms,omitempty"`
+}
+
+func epochPath(dataDir string) string { return filepath.Join(dataDir, "host", "epoch") }
+
+// sawEpoch takes the epoch a pinned machine's primary showed in a Hello,
+// and returns once the highest one shown is on disk. It refuses none, and
+// one below the highest: a pinned machine takes no link of an earlier
+// controller, at a join or after a restart.
+func sawEpoch(dataDir string, shown int64) error {
+	var seen int64
+	b, err := os.ReadFile(epochPath(dataDir))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if seen, err = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err != nil {
+			return fmt.Errorf("read %s: %w", epochPath(dataDir), err)
+		}
+	}
+	switch {
+	case shown < 1:
+		return errors.New("the primary showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
+	case shown < seen:
+		return fmt.Errorf("the primary showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
+	case shown == seen:
+		return nil
+	}
+	return selfupdate.WriteFileAtomic(epochPath(dataDir), []byte(strconv.FormatInt(shown, 10)+"\n"))
 }
 
 // Pinned reports whether the join pinned a team and a placement key.

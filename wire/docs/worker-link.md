@@ -54,8 +54,9 @@ later join that shows another team or key is refused and the pinned record
 stays as it was.
 
 `epoch` is a number the controller raises when it is restored or replaced.
-The worker keeps the highest it has seen and serves no VM call on a link
-whose `Hello` showed a lower one.
+A worker that pinned a key keeps the highest it has seen, from its join on
+and across restarts. It ends a link, before it uses it for anything else,
+whose `Hello` showed a lower one or none, and refuses a join that does.
 
 A controller that signs no placement grants sends no team, key or epoch.
 A worker pins nothing from it and serves it no call of `worker/v1`.
