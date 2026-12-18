@@ -1,0 +1,95 @@
+package store
+
+import (
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func TestStatePointRetention(t *testing.T) {
+	ctx := t.Context()
+	db := openTestDB(t)
+	db.db.SetMaxOpenConns(1)
+	ws := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	root := t.TempDir()
+	objects, err := artifact.Open(root, "team", [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := func(at int64, generation int64, data string) (artifact.Point, error) {
+		t.Helper()
+		c := artifact.Capture{Run: run.ID, At: time.Unix(at, 0), Generation: generation}
+		return db.CaptureState(ctx, objects, c, []string{"state"}, strings.NewReader(data))
+	}
+	if p, captureErr := capture(1, 0, "one"); captureErr == nil || p != (artifact.Point{}) {
+		t.Fatal("receipt before a durable commit")
+	}
+	if _, err = db.db.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
+		t.Fatal(err)
+	}
+	for i, data := range []string{"one", "two", "three", "three"} {
+		if _, err = capture(min(int64(i+1), 3), 0, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rejected := range []struct {
+		at, generation int64
+		data           string
+	}{
+		{4, 1, "wrong generation"},
+		{1, 0, "late arrival"},
+		{3, 0, "different bytes"},
+	} {
+		if _, err = capture(rejected.at, rejected.generation, rejected.data); !errors.Is(err, ErrConflict) {
+			t.Fatalf("accepted conflicting capture: %v", err)
+		}
+	}
+	if _, err = capture(4, 0, ""); err == nil {
+		t.Fatal("accepted empty disk")
+	}
+	points, err := db.StatePoints(ctx, run.ID)
+	if err != nil || len(points) != 2 {
+		t.Fatalf("kept %d points: %v", len(points), err)
+	}
+	for i, want := range []string{"three", "two"} {
+		dir := filepath.Join(t.TempDir(), "restore")
+		if err = objects.RestoreState(ctx, points[i], dir); err != nil {
+			t.Fatal(err)
+		}
+		data, readErr := os.ReadFile(filepath.Join(dir, "disk.img"))
+		if readErr != nil || string(data) != want {
+			t.Fatalf("restored %q: %v", data, readErr)
+		}
+	}
+	// Lose a block of the newest point, then take another. A restore must
+	// still have the older good point as its fallback.
+	blocks, err := filepath.Glob(filepath.Join(root, "*", hex.EncodeToString(points[0].Disk[:])))
+	if err != nil || len(blocks) != 1 {
+		t.Fatalf("newest disk block: %v, %v", blocks, err)
+	}
+	if err = os.Remove(blocks[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = capture(4, 0, "four"); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := db.StatePoints(ctx, run.ID)
+	if err != nil || len(kept) != 2 || kept[1] != points[1] {
+		t.Fatalf("lost the last good fallback: %v, %v", kept, err)
+	}
+	if err := db.DeleteRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if pts, err := db.StatePoints(ctx, run.ID); err != nil || len(pts) != 0 {
+		t.Fatalf("points after deletion: %v, %v", pts, err)
+	}
+}

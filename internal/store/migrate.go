@@ -4789,6 +4789,17 @@ ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';
 UPDATE runs SET continued_branch = working_branch
 	WHERE working_branch <> '' AND (start_pr <> '' OR branch_source = 'launch');`,
+	// v200: verified session recovery points.
+	`
+CREATE TABLE state_points (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	captured_at INTEGER NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	point BLOB NOT NULL,
+	PRIMARY KEY (run_id, generation, captured_at)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
