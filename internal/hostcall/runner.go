@@ -56,7 +56,9 @@ type Runner struct {
 	broken  error
 	calls   map[string]*call
 	last    map[lane]position
-	// top is the highest generation taken for each run, kept when apart.
+	// top is the highest generation an admit or a create named for each
+	// run, kept when apart. No other call raises it: an end of a
+	// generation this machine never made refuses no later create.
 	top map[string]int64
 	// tail is the done channel of each run's last call taken: the calls of
 	// one run are carried out one at a time, in the order they were taken.
@@ -111,7 +113,7 @@ func Open(path string, do Do, now time.Time) (*Runner, error) {
 // run, so the VM of an older generation still takes its calls once a
 // newer one was named. An end cuts short and overtakes the calls of its
 // own generation only. An admit or a create below the highest generation
-// taken for its run is refused.
+// an admit or a create named for its run is refused.
 func OpenApart(path string, do Do, now time.Time) (*Runner, error) {
 	return open(path, do, now, true)
 }
@@ -149,7 +151,7 @@ func (r *Runner) advance(req *hostpb.CallRequest) {
 	if l := r.lane(req); r.last[l].before(p) {
 		r.last[l] = p
 	}
-	if r.apart && r.top[req.GetRunId()] < req.GetGeneration() {
+	if r.apart && (req.GetOp() == "admit" || req.GetOp() == "create") && r.top[req.GetRunId()] < req.GetGeneration() {
 		r.top[req.GetRunId()] = req.GetGeneration()
 	}
 }
@@ -302,7 +304,7 @@ func (r *Runner) admit(req *hostpb.CallRequest) error {
 		return fmt.Errorf("generation %d sequence %d is not after %d/%d", req.GetGeneration(), req.GetSeq(), last.generation, last.seq)
 	}
 	if top := r.top[req.GetRunId()]; (req.GetOp() == "admit" || req.GetOp() == "create") && req.GetGeneration() < top {
-		return fmt.Errorf("generation %d is below %d, which this machine was already asked for", req.GetGeneration(), top)
+		return fmt.Errorf("generation %d is below %d, which this machine was already asked to make", req.GetGeneration(), top)
 	}
 	return nil
 }
