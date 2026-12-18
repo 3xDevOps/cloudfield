@@ -395,8 +395,8 @@ func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error)
 }
 
 // ConnectHelper is Connect to the socket at path as the helper ref names
-// sees it, which lies in one of its HelperSpec.RootPrivate directories. A
-// guest without HelperKeepersCapability does not have it.
+// sees it, which lies in one of its HelperSpec.RootPrivate directories or
+// its /tmp. A guest without HelperKeepersCapability does not have it.
 func (c *Client) ConnectHelper(ctx context.Context, ref HelperRef, id, path string) (*Process, error) {
 	return c.connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path, Helper: ref.proto()})
 }

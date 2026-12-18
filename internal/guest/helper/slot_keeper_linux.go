@@ -68,17 +68,11 @@ func checkRoot(rec slotRecord) error {
 	return nil
 }
 
-// placeRoot makes the slot's root directories, root's with mode 0700, and
-// each the VM lacks with the same owner and mode: a slot's process would
-// make it 0755, and an agent keeper of the session refuses a socket root
-// others can enter.
+// placeRoot makes the slot's root directories, root's with mode 0700.
 func (s *slot) placeRoot() error {
 	for i, dir := range s.rec.RootPrivate {
-		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("root directory %s: %w", dir, err)
-		}
-		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-			return fmt.Errorf("root directory %s: the VM has no such directory", dir)
+		if err := ensureRootDir(dir); err != nil {
+			return err
 		}
 		own := s.rootPrivate(i)
 		for _, path := range []string{filepath.Dir(own), own} {
@@ -97,11 +91,36 @@ func (s *slot) placeRoot() error {
 	return nil
 }
 
+// ensureRootDir makes dir in the VM, root's with mode 0700, when the VM
+// lacks it: a slot's process would make it 0755, and an agent keeper of the
+// session refuses a socket root others can enter. A directory the VM has
+// keeps its owner and mode, which a keeper of the session may have set.
+func ensureRootDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("root directory %s: %w", dir, err)
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("%w: root directory %s: the VM has no such directory", errInvalid, dir)
+	}
+	return nil
+}
+
+// dialDir is the directory PID 1 keeps for dir of the slot's view, one of
+// its root directories or its /tmp.
+func (s *slot) dialDir(dir string) string {
+	if dir == "/tmp" {
+		return s.tmp()
+	}
+	return s.rootPrivate(slices.Index(s.rec.RootPrivate, dir))
+}
+
 // connectHelper dials the socket at path as the slot ref names sees it.
-// The path lies inside one of the slot's root directories; PID 1 resolves
-// the rest beneath the directory it keeps for the slot, following no link,
-// and enters none of the slot's mount namespaces, so nothing a process of
-// the slot mounts in its own changes what is dialled.
+// The path lies inside one of the slot's root directories, where its agent
+// keeper listens, or inside its /tmp, where a managed command's supervisor
+// does as the slot's user. PID 1 resolves the rest beneath the directory it
+// keeps for the slot, following no link, and enters none of the slot's
+// mount namespaces, so nothing a process of the slot mounts in its own
+// changes what is dialled.
 func (t *slots) connectHelper(ref *guestpb.HelperRef, id, path string) error {
 	s, err := t.held(ref)
 	if err != nil {
@@ -119,13 +138,15 @@ func (t *slots) connectHelper(ref *guestpb.HelperRef, id, path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsRune(path, 0) {
 		return fmt.Errorf("%w: socket path %q", errInvalid, path)
 	}
-	i := slices.IndexFunc(s.rec.RootPrivate, func(dir string) bool { return path != dir && beneath(path, dir) })
-	if i < 0 {
-		return fmt.Errorf("%w: %q is in no root directory of helper %s", errInvalid, path, s.rec.Run)
+	base := "/tmp"
+	if i := slices.IndexFunc(s.rec.RootPrivate, func(dir string) bool { return path != dir && beneath(path, dir) }); i >= 0 {
+		base = s.rec.RootPrivate[i]
+	} else if path == base || !beneath(path, base) {
+		return fmt.Errorf("%w: %q is in no root directory of helper %s and not in its /tmp", errInvalid, path, s.rec.Run)
 	}
-	fd, err := openBeneath(t.system.root(s, i), strings.TrimPrefix(path, s.rec.RootPrivate[i]+"/"))
+	fd, err := openBeneath(t.system.dialDir(s, base), strings.TrimPrefix(path, base+"/"))
 	if err != nil {
-		return err
+		return fmt.Errorf("socket %s of helper %s: %w", path, s.rec.Run, err)
 	}
 	defer func() { _ = unix.Close(fd) }()
 	return t.procs.connect(id, path, "/proc/self/fd/"+strconv.Itoa(fd))
@@ -136,18 +157,15 @@ func (t *slots) connectHelper(ref *guestpb.HelperRef, id, path string) error {
 func openBeneath(dir, rel string) (int, error) {
 	dirFD, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, fmt.Errorf("open %s: %w", dir, err)
+		return -1, err
 	}
 	defer func() { _ = unix.Close(dirFD) }()
 	fd, err := unix.Openat2(dirFD, rel, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
 	})
-	switch {
-	case errors.Is(err, unix.ELOOP), errors.Is(err, unix.EXDEV):
-		return -1, fmt.Errorf("%w: %s holds a link or leaves its directory: %w", errInvalid, rel, err)
-	case err != nil:
-		return -1, fmt.Errorf("open %s: %w", rel, err)
+	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EXDEV) {
+		return -1, fmt.Errorf("%w: the path holds a link or leaves its directory: %w", errInvalid, err)
 	}
-	return fd, nil
+	return fd, err
 }

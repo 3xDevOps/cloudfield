@@ -21,8 +21,8 @@ import (
 // vmSlots is how PID 1 places, freezes and clears a slot.
 var vmSlots = slotSystem{
 	place: placeSlot, freeze: freezeSlot, clear: clearSlot, check: checkSlot,
-	upper: func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
-	root:  (*slot).rootPrivate,
+	upper:   func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
+	dialDir: (*slot).dialDir,
 }
 
 // holderID names a slot's holder in the process table.

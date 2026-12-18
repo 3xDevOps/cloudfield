@@ -56,7 +56,7 @@ service Guest {
   // socket's peer closed the connection. NOT_FOUND reports a socket nobody
   // listens on. With a helper, FAILED_PRECONDITION reports a ref the guest
   // does not hold and INVALID_ARGUMENT a path outside the helper's
-  // root_private directories or one that holds a link.
+  // root_private directories and /tmp, or one that holds a link.
   rpc Connect(ConnectRequest) returns (ConnectReply);
   // StartHelper makes a session of its own inside this VM for a helper of
   // the VM's session: trees cut from the session's checkouts, a cgroup,
@@ -334,8 +334,8 @@ message ConnectRequest {
   string id = 1;
   string path = 2;
   // helper, when set, dials path as that helper sees it, and only inside
-  // one of its root_private directories. The guest resolves the path in
-  // the directory it keeps for the helper and follows no link.
+  // one of its root_private directories or its /tmp. The guest resolves
+  // the path in the directory it keeps for the helper and follows no link.
   HelperRef helper = 3;
 }
 

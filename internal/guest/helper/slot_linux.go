@@ -297,9 +297,9 @@ type slotSystem struct {
 	// upper is the upper directory of the slot's layer over the i-th of its
 	// record's Overlay.
 	upper func(s *slot, i int) string
-	// root is the slot's own directory for the i-th of its record's
-	// RootPrivate.
-	root func(s *slot, i int) string
+	// dialDir is the slot's own directory for dir of its view, one of its
+	// root directories or its /tmp, where Connect dials.
+	dialDir func(s *slot, dir string) string
 }
 
 // slots are the helpers of the VM's session.

@@ -123,7 +123,7 @@ func keeperHelpers(t *testing.T) (*slots, *countedSlots) {
 		if err = table.start(t.Context(), req); err != nil {
 			t.Fatal(err)
 		}
-		if err = os.MkdirAll(filepath.Join(vm.roots, run, "0"), 0o700); err != nil {
+		if err = os.MkdirAll(filepath.Join(vm.roots, run, keeperRoot), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -134,7 +134,7 @@ func keeperHelpers(t *testing.T) (*slots, *countedSlots) {
 // directory and answers each connection with run's name.
 func listenAt(t *testing.T, vm *countedSlots, run string) {
 	t.Helper()
-	path := filepath.Join(vm.roots, run, "0", "k1", "keeper.sock")
+	path := filepath.Join(vm.roots, run, keeperRoot, "k1", "keeper.sock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -196,10 +196,16 @@ func TestConnectWithAHelperRefusesWhatIsNotItsRootDirectory(t *testing.T) {
 	table, vm := keeperHelpers(t)
 	a := helperStart("a", "one").GetHelper()
 	listenAt(t, vm, "a")
-	if err := os.Symlink("k1", filepath.Join(vm.roots, "a", "0", "link")); err != nil {
+	if err := os.Symlink("k1", filepath.Join(vm.roots, "a", keeperRoot, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("keeper.sock", filepath.Join(vm.roots, "a", "0", "k1", "named.sock")); err != nil {
+	if err := os.Symlink("keeper.sock", filepath.Join(vm.roots, "a", keeperRoot, "k1", "named.sock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(vm.roots, "a", "tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../"+keeperRoot+"/k1", filepath.Join(vm.roots, "a", "tmp", "link")); err != nil {
 		t.Fatal(err)
 	}
 	for name, path := range map[string]string{
@@ -212,6 +218,10 @@ func TestConnectWithAHelperRefusesWhatIsNotItsRootDirectory(t *testing.T) {
 		"a directory that is a link": keeperRoot + "/link/keeper.sock",
 		"a socket that is a link":    keeperRoot + "/k1/named.sock",
 		"a path with a NUL":          keeperRoot + "/k1/keeper.sock\x00",
+		"/tmp itself":                "/tmp",
+		"a link in /tmp":             "/tmp/link/keeper.sock",
+		"/dev/shm":                   "/dev/shm/keeper.sock",
+		"the tree":                   "/workspace/keeper.sock",
 	} {
 		if err := table.connectHelper(a, "x", path); !errors.Is(err, errInvalid) {
 			t.Errorf("%s: %v", name, err)
@@ -220,7 +230,7 @@ func TestConnectWithAHelperRefusesWhatIsNotItsRootDirectory(t *testing.T) {
 	if err := table.connectHelper(a, "x", keeperRoot+"/k2/keeper.sock"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("nothing at the path: %v", err)
 	}
-	quiet, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(vm.roots, "a", "0", "k1", "quiet.sock"), Net: "unix"})
+	quiet, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(vm.roots, "a", keeperRoot, "k1", "quiet.sock"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +238,59 @@ func TestConnectWithAHelperRefusesWhatIsNotItsRootDirectory(t *testing.T) {
 	_ = quiet.Close()
 	if err = table.connectHelper(a, "x", keeperRoot+"/k1/quiet.sock"); err == nil || !strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("a socket nobody listens on: %v", err)
+	}
+}
+
+func TestConnectWithAHelperReachesASocketInItsTmp(t *testing.T) {
+	table, vm := keeperHelpers(t)
+	control := filepath.Join(vm.roots, "a", "tmp", ".aether-devexec-1", "control.sock")
+	if err := os.MkdirAll(filepath.Dir(control), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		if conn, acceptErr := l.Accept(); acceptErr == nil {
+			_, _ = io.WriteString(conn, "control")
+			_ = conn.Close()
+		}
+	}()
+	path := "/tmp/.aether-devexec-1/control.sock"
+	if err = table.connectHelper(helperStart("b", "one").GetHelper(), "x", path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("helper b reached helper a's /tmp: %v", err)
+	}
+	if err = table.connectHelper(helperStart("a", "one").GetHelper(), "control", path); err != nil {
+		t.Fatal(err)
+	}
+	if got := answer(t, table, "control"); got != "control" {
+		t.Fatalf("the connection reached %q", got)
+	}
+}
+
+func TestARootDirectoryTheVMHasKeepsItsOwnerAndMode(t *testing.T) {
+	vm := t.TempDir()
+	missing, kept, file := filepath.Join(vm, "missing"), filepath.Join(vm, "kept"), filepath.Join(vm, "file")
+	if err := os.Mkdir(kept, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{missing, kept} {
+		if err := ensureRootDir(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dir, want := range map[string]os.FileMode{missing: 0o700, kept: 0o755} {
+		if info, err := os.Lstat(dir); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v, want mode %v", dir, info.Mode(), err, want)
+		}
+	}
+	if err := ensureRootDir(file); !errors.Is(err, errInvalid) {
+		t.Errorf("a file the VM has: %v", err)
 	}
 }
 
@@ -295,7 +358,7 @@ func TestAHelpersViewMountsItsRootDirectoryFromItsOwn(t *testing.T) {
 		for _, b := range view.Binds {
 			if b.Target == keeperRoot {
 				found = true
-				if b.Source != s.rootPrivate(0) || b.ReadOnly {
+				if b.Source != s.rootPrivate(0) || s.dialDir(keeperRoot) != b.Source || b.ReadOnly {
 					t.Errorf("helper %s mounts %+v at %s", run, b, keeperRoot)
 				}
 			}

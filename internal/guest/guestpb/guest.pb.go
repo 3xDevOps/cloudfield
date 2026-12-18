@@ -2199,8 +2199,8 @@ type ConnectRequest struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// helper, when set, dials path as that helper sees it, and only inside
-	// one of its root_private directories. The guest resolves the path in
-	// the directory it keeps for the helper and follows no link.
+	// one of its root_private directories or its /tmp. The guest resolves
+	// the path in the directory it keeps for the helper and follows no link.
 	Helper        *HelperRef `protobuf:"bytes,3,opt,name=helper,proto3" json:"helper,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
