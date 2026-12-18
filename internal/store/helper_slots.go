@@ -135,7 +135,7 @@ func (d *DB) PlaceHelper(ctx context.Context, run, host domain.RunID, generation
 	_, err = tx.ExecContext(ctx, `INSERT INTO helper_slots (run_id, host_run_id, generation, incarnation, state, place, created_at, updated_at)
 		VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?6)
 		ON CONFLICT (run_id) DO UPDATE SET host_run_id = excluded.host_run_id, generation = excluded.generation, incarnation = excluded.incarnation,
-			state = 'starting', place = excluded.place, head = '', kept_ref = '', reported_at = NULL, delivered_at = NULL,
+			state = 'starting', place = excluded.place, head = '', kept_ref = '',
 			created_at = excluded.created_at, updated_at = excluded.updated_at`,
 		run, host, generation, incarnation, place, at)
 	if err != nil {
