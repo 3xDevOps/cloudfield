@@ -3433,10 +3433,10 @@ If it fails, Cloudfield keeps the checkout. Resume to save the work yourself.
 A stash, dirty worktree or unfinished operation can still need the checkout.
 
 **Carried git work.** With the server option `carry-git-work` on
-([install.md](install.md#server-options)), a session whose checkout is
-a folder on the server no longer keeps it for a stash, a linked worktree at
-another commit or an unfinished merge, rebase, cherry-pick or revert. The
-check copies this to the session's private archive,
+([install.md](install.md#server-options)), a session no longer keeps its
+checkout for a stash, a linked worktree at another commit or an unfinished
+merge, rebase, cherry-pick or revert. The check copies this to the
+session's private archive,
 `repos/<workspace-id>.git/saved/<run-id>.git`, the same one that holds
 saved branches:
 
@@ -3475,7 +3475,11 @@ back before any process runs in it:
 
 A carry that no longer passes its check stops that start with `verify the
 carry <sha256> of session <run-id>: <error>`, and nothing is built over it.
-A session in a VM is not carried yet: its checkout is kept as before.
+A checkout in a session VM is listed by the VM's guest and gets its carry
+back at the next VM's boot, after the checkout is set up and before the
+session's processes start. A VM whose guest is older than the server cannot
+list it: its disk is kept with `this session's VM runs a guest older than
+the Cloudfield server`.
 
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes

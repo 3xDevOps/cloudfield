@@ -402,6 +402,22 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 	return g.install(ctx, first, pack)
 }
 
+// Stash is one stash for InstallCarried to store: its commit and message.
+type Stash struct{ Commit, Message string }
+
+// InstallCarried is Install that also stores stashes, oldest first, as git
+// stash store does, after the updates.
+func (g *Git) InstallCarried(ctx context.Context, key string, updates []RefUpdate, stashes []Stash, reflogMessage string, pack io.Reader) error {
+	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage}
+	for _, u := range updates {
+		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
+	}
+	for _, s := range stashes {
+		first.Stashes = append(first.Stashes, &guestpb.Stash{Commit: s.Commit, Message: s.Message})
+	}
+	return g.install(ctx, first, pack)
+}
+
 // InstallUnsynced adds pack's objects to the checkout without syncing a
 // small pack's to disk. It is for the Switch of a spare's claim, whose own
 // writes to the files, the index and the refs are not synced either. The
@@ -609,6 +625,44 @@ func (g *Git) Uncarried(ctx context.Context, key string) ([]UncarriedWork, error
 	}
 	return out, nil
 }
+
+// CarriedRef is one name a checkout gave an object.
+type CarriedRef struct{ Name, ID string }
+
+// CarryListing is the git work of a checkout that a commit of its files
+// does not hold. Refs are named below refs/, without the stash, the
+// remote-tracking refs of origin and refs/aether/. Stashes are newest
+// first. Worktrees are named by their records, and Operations by the file
+// that holds each commit. What a VM sends is untrusted.
+type CarryListing struct {
+	HeadRef, Head               string
+	Refs, Worktrees, Operations []CarriedRef
+	Stashes                     []string
+}
+
+// Carry lists the checkout's git work that a commit does not hold. A guest
+// from before the call answers ErrGuestCheckOutdated.
+func (g *Git) Carry(ctx context.Context, key string) (CarryListing, error) {
+	reply, err := g.api.Carry(ctx, &guestpb.CarryRequest{Key: key}, grpc.MaxCallRecvMsgSize(MaxCarryListingBytes))
+	if err != nil {
+		return CarryListing{}, newerCallErr("carry", key, err, ErrGuestCheckOutdated)
+	}
+	refs := func(in []*guestpb.CarriedRef) []CarriedRef {
+		out := make([]CarriedRef, len(in))
+		for i, r := range in {
+			out[i] = CarriedRef{Name: r.GetName(), ID: r.GetId()}
+		}
+		return out
+	}
+	return CarryListing{
+		HeadRef: reply.GetHeadRef(), Head: reply.GetHead(),
+		Refs: refs(reply.GetRefs()), Worktrees: refs(reply.GetWorktrees()), Operations: refs(reply.GetOperations()),
+		Stashes: reply.GetStashes(),
+	}, nil
+}
+
+// MaxCarryListingBytes bounds one Carry reply.
+const MaxCarryListingBytes = 8 << 20
 
 // ErrGuestCheckOutdated reports a VM whose guest predates Uncarried.
 var ErrGuestCheckOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot look for work a commit cannot carry, such as a stash or another branch")

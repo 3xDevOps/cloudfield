@@ -27,6 +27,10 @@ type CheckoutDisks interface {
 	// InstallVMCheckoutHead brings g the objects of the Head the checkout
 	// key's first boot puts its branch at, before Setup.
 	InstallVMCheckoutHead(ctx context.Context, key domain.RunID, g *guest.Git) error
+	// RestoreVMCheckoutCarry gives the checkout key, on a disk a boot has
+	// yet to start its session on, the git work its last sandbox left
+	// that a commit could not hold, after Setup.
+	RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g *guest.Git) error
 }
 
 // checkoutDisk is a worktree mount whose checkout lives on its own disk.

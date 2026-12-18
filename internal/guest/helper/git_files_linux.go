@@ -160,6 +160,11 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 			return gitStatus(err)
 		}
 	}
+	for _, stash := range first.GetStashes() {
+		if err := ownerGit(ctx, dir, nil, "stash", "store", "--quiet", "--message", stash.GetMessage(), stash.GetCommit()); err != nil {
+			return gitStatus(fmt.Errorf("store stash %s: %w", stash.GetCommit(), err))
+		}
+	}
 	if tree := first.GetIndex(); tree != "" {
 		if err := s.installIndex(ctx, key, dir, tree); err != nil {
 			return gitStatus(err)

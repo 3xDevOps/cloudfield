@@ -756,6 +756,28 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	return reply, nil
 }
 
+func (s *gitService) Carry(_ context.Context, req *guestpb.CarryRequest) (*guestpb.CarryReply, error) {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return nil, err
+	}
+	listing, err := s.engine.ListCarry(domain.RunID(req.GetKey()))
+	if err != nil {
+		return nil, gitStatus(err)
+	}
+	refs := func(in []guest.CarriedRef) []*guestpb.CarriedRef {
+		out := make([]*guestpb.CarriedRef, len(in))
+		for i, r := range in {
+			out[i] = &guestpb.CarriedRef{Name: r.Name, Id: r.ID}
+		}
+		return out
+	}
+	return &guestpb.CarryReply{
+		HeadRef: listing.HeadRef, Head: listing.Head,
+		Refs: refs(listing.Refs), Worktrees: refs(listing.Worktrees), Operations: refs(listing.Operations),
+		Stashes: listing.Stashes,
+	}, nil
+}
+
 // gitStatus keeps the reason of an engine error the server has a name for,
 // and sends the error as a person reads it (gitengine.ReasonText).
 func gitStatus(err error) error {

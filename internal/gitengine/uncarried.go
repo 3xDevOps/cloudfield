@@ -467,14 +467,14 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	}), true, nil
 }
 
-// carryUncarried carries the git work of key's checkout, a folder on this
-// machine, and drops from found what its carry holds: each stash, each
-// linked worktree's head and each operation in progress, whose position
-// no release keeps. A checkout whose files a linked worktree or a nested
-// repository holds is kept for them as before.
+// carryUncarried carries the git work of key's checkout and drops from
+// found what its carry holds: each stash, each linked worktree's head and
+// each operation in progress, whose position no release keeps. A checkout
+// whose files a linked worktree or a nested repository holds is kept for
+// them as before.
 func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []UncarriedWork) ([]UncarriedWork, error) {
 	meta, err := e.readRunMeta(key)
-	if err != nil || meta.VM {
+	if err != nil {
 		return found, err
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
@@ -488,7 +488,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 	if err != nil {
 		return found, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}
-	if !carried {
+	if carried == nil {
 		return found, nil
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
