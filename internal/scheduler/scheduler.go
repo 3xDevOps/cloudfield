@@ -375,6 +375,8 @@ type Scheduler struct {
 	// capacityCounts carries capacity events to countCapacityEvents.
 	capacityCounts chan capacityCount
 	reclaimMu      sync.Mutex
+	// releaseSweepMu serializes releaseIdle.
+	releaseSweepMu sync.Mutex
 	// reclaimSpent is the last pass that ran the whole ladder and left the
 	// filesystem short. Guarded by reclaimMu.
 	reclaimSpent reclaimPass

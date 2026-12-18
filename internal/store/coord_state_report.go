@@ -186,6 +186,23 @@ func (d *DB) ReportHandedAt(ctx context.Context, run, parent domain.RunID) (time
 	return decodeTime(handed.Int64), nil
 }
 
+// ReportFollowUp is when run made its latest outcome report, zero when it
+// made none, and whether a message for run was sent since.
+func (d *DB) ReportFollowUp(ctx context.Context, run domain.RunID) (reported time.Time, mail bool, err error) {
+	var at int64
+	err = d.db.QueryRowContext(ctx,
+		`SELECT r.created_at, EXISTS (SELECT 1 FROM run_messages m WHERE m.to_run = r.run_id AND m.created_at >= r.created_at)
+		 FROM coord_reports r WHERE r.run_id = ?1 AND r.state = ?2 AND r.superseded_at IS NULL
+		 ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, run, CoordReportFinalized).Scan(&at, &mail)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, false, nil
+	case err != nil:
+		return time.Time{}, false, fmt.Errorf("store: the latest report of %s: %w", run, err)
+	}
+	return decodeTime(at), mail, nil
+}
+
 // LastCoordReportAt is when run last reported an outcome of any kind, zero
 // when it never did. A refused state report released its receipt and does
 // not count.

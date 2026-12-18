@@ -227,6 +227,9 @@ type Store interface {
 	// ReportHandedAt is when parent's inbox handed its agent run's latest
 	// outcome report, zero when it has not.
 	ReportHandedAt(ctx context.Context, run, parent domain.RunID) (time.Time, error)
+	// ReportFollowUp is when run made its latest outcome report, zero when
+	// it made none, and whether a message for run was sent since.
+	ReportFollowUp(ctx context.Context, run domain.RunID) (reported time.Time, mail bool, err error)
 	// SetRunTitle sets only the run's title, leaving every other field
 	// untouched.
 	SetRunTitle(ctx context.Context, id domain.RunID, title string) error
