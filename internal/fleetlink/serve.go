@@ -72,10 +72,11 @@ type Options struct {
 	// Serve signs a ready report, on the build and the drain mark it read
 	// for that report, and false again once a check fails, a drain is
 	// seen or Serve returns. No answer from the fleet service changes it,
-	// but an HTTP 403 does: from one it is false until the service takes
-	// a report, also in a Serve started in between. It is false while a
-	// drain order that held could not be marked. A drain that begins
-	// between two reports is Admit's to refuse.
+	// but an HTTP 403 does, and a reply this machine stopped at before
+	// its orders or with a drain order it could not mark: from either it
+	// is false until this machine reads a reply to the end, also in a
+	// Serve started in between. A drain that begins between two reports
+	// is Admit's to refuse.
 	LocalReady func(ready bool)
 	// DenyListPending, when set, is told whether a link may be opened
 	// under the deny list this worker holds, and is not told before that
@@ -109,9 +110,10 @@ type worker struct {
 	// ready and pending are what Options.LocalReady and
 	// Options.DenyListPending were last told.
 	ready, pending bool
-	// drainOwed is true from a reply with a drain order that held, was in
-	// its dates and could not be marked, until a reply without one.
-	drainOwed bool
+	// unfinished is true while a reply is applied, and after one that
+	// stopped before its orders or held a drain order, in its dates, that
+	// could not be marked.
+	unfinished bool
 }
 
 func (w *worker) setReady(ready bool) {
@@ -270,7 +272,10 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 		w.setReady(false)
 	}
 	// The sequence is written before it is used, so a restart never signs
-	// one twice.
+	// one twice. So is that this report's outcome is not known: a start
+	// that finds it so takes no new VM until a reply is read to the end.
+	unsettled := j.Unsettled
+	j.Unsettled = true
 	j.Seq++
 	if err = j.save(w.dataDir); err != nil {
 		return false, err
@@ -320,34 +325,33 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	// of the drain mark, and before the service is asked: a service that
 	// cannot be reached holds no VM back.
 	ready := s.State == fleet.StateReady
-	w.setReady(ready && !j.Denied && !w.drainOwed)
+	w.setReady(ready && !unsettled)
 	var reply fleet.ReportReply
-	var denialErr error
 	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply, func(status int) {
-		// A denial holds from its status on, whatever its body does, and
-		// is on disk for the Serve that follows this one.
+		// A denial holds from its status on, whatever its body does.
 		if status == http.StatusForbidden {
 			w.setReady(false)
-			if !j.Denied {
-				j.Denied = true
-				denialErr = j.save(w.dataDir)
-			}
 		}
 	})
-	if denialErr != nil {
-		return false, denialErr
-	}
 	s.Accepted, s.Error, s.Unapplied, s.UpdatedAt = postErr == nil, "", "", time.Now().UTC()
 	w.denied = false
 	if postErr != nil {
 		var refusal *Refusal
 		w.denied = errors.As(postErr, &refusal) && refusal.Status == http.StatusForbidden
+		// A denial is on disk already. Anything else that is not a reply
+		// leaves this machine as it was before the report.
+		if !w.denied {
+			j.Unsettled = unsettled
+			if err := j.save(w.dataDir); err != nil {
+				return false, err
+			}
+		}
 		s.Error = postErr.Error()
 		slog.Warn("fleet report", "state", s.State, "error", postErr)
 		return false, writeJSON(statusPath(w.dataDir), s)
 	}
-	j.Denied = false
 	drainStarted, applyErr := w.apply(ctx, reply, time.Now())
+	j.Unsettled = w.unfinished
 	if applyErr != nil {
 		s.Unapplied = applyErr.Error()
 		slog.Warn("fleet report: the reply was not applied", "error", applyErr)
@@ -361,7 +365,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 		// The service took the report, and that is on disk. Its reply may
 		// have taken time or ordered a drain: the mark is read again.
 		mark, markErr := ReadDrain(w.dataDir)
-		w.setReady(mark == nil && markErr == nil && !w.drainOwed)
+		w.setReady(mark == nil && markErr == nil && !j.Unsettled)
 	}
 	return drainStarted, writeJSON(statusPath(w.dataDir), s)
 }
@@ -375,6 +379,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 // never acknowledged.
 func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
+	w.unfinished = true
 	keep := func(err error) {
 		if first == nil {
 			first = err
@@ -527,10 +532,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		}
 		drainStarted = drainStarted || started
 	}
-	w.drainOwed = owed
-	if owed {
-		w.setReady(false)
-	}
+	w.unfinished = owed
 	return drainStarted, first
 }
 
