@@ -1114,6 +1114,9 @@ A failed save is retried.
 Reading history and signing in remain available. To resume, send a higher
 sequence with `"compute": "active"`. Session VMs wake on use.
 Use Resume for frozen containers.
+With `--scoped-sessions` no session VM is saved: an idle one is stopped
+with its disks kept, and one that is working or holds a request is paused
+in memory ([What happens to a sleeping session](scoped-sessions.md#what-happens-to-a-sleeping-session)).
 
 Before a planned reboot, ask the server to save session VMs and block
 starts until restart.
@@ -1125,7 +1128,10 @@ sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
 
 Reboot only after a successful response. A failed request reopens
 admission. Fix the reported error and retry. A runtime that cannot save
-a session VM prevents preparation.
+a session VM prevents preparation. With `--scoped-sessions` the request
+stops idle session VMs with their disks kept, saves none, and fails while
+a session is working or holds a request a person has yet to answer: the
+error names the session.
 
 ### Keep the server reachable under load
 

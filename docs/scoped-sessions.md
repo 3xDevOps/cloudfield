@@ -170,6 +170,18 @@ A failed wake and a server restart also stop or pause the VM. Only the
 memory guard still writes memory to disk, when the host is short of memory
 ([Recover from memory pressure](failure-handling.md#recover-from-memory-pressure)).
 
+An operator's compute pause and `prepare-reboot`
+([Operator-managed servers](install.md#operator-managed-servers)) save
+nothing either. Each stops the VM of an idle session and keeps its disks,
+with a timeline note. A session whose agent is working, or whose VM would
+stay paused past its stop mark, is not stopped:
+
+- a compute pause pauses its VM in memory, and a turn in flight carries on
+  at its next wake;
+- `prepare-reboot` is refused, as a reboot would lose that VM, and the
+  server takes starts again. Let the turn end and answer the request, or
+  end the session, then prepare the reboot again.
+
 ## GitHub access
 
 A scoped session has no `gh` login and no git credential of its member.

@@ -2,19 +2,28 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
 	// unscopedSandboxReason is why a sandbox planned before scoped sessions
 	// were turned on is released as it sleeps and never woken.
-	unscopedSandboxReason = "this session's sandbox was built before scoped sessions were turned on and mounts the whole home, so it is released and not woken; message the session again once its sandbox is released"
-	stoppedAtMarkNote     = "Stopped this idle session's VM and kept its disks: the processes it ran have stopped, and it starts again from its disk when it next wakes"
-	stoppedFailedWakeNote = "Stopped this session's VM, whose wake failed, and kept its disks: the processes it ran have stopped, and it starts again from its disk when it next wakes"
+	unscopedSandboxReason  = "this session's sandbox was built before scoped sessions were turned on and mounts the whole home, so it is released and not woken; message the session again once its sandbox is released"
+	stoppedAtMarkNote      = "Stopped this idle session's VM and kept its disks: the processes it ran have stopped, and it starts again from its disk when it next wakes"
+	stoppedFailedWakeNote  = "Stopped this session's VM, whose wake failed, and kept its disks: the processes it ran have stopped, and it starts again from its disk when it next wakes"
+	stoppedForOperatorNote = "Stopped this session's VM and kept its disks, as the server's operator paused or is restarting it: the processes it ran have stopped, and it starts again from its disk when it next wakes"
 )
+
+// errScopedReboot refuses a restart of the server over a scoped session
+// whose VM can neither be saved nor stopped without losing something.
+var errScopedReboot = fmt.Errorf("%w save no memory to disk, and a stop of this session's VM would lose its agent's turn, its conversation or a request that waits for an answer; let the turn end and answer the request, or end the session, then prepare the reboot again", ErrScopedSessions)
 
 // staysPausedLocked reports whether a scoped session's VM stays paused in
 // memory past its stop mark: a stop would lose the conversation of an agent
@@ -44,4 +53,78 @@ func (s *Scheduler) pauseRecoveredAsleep(ctx context.Context, entry *supervised,
 	entry.asleepRunning, entry.asleepHalted = true, halted
 	s.mu.Unlock()
 	s.publishSleep(entry)
+}
+
+// stopForOperator is saveForOperator for a scoped session, no memory of
+// which is written to disk: its VM is stopped with its disks kept, as at
+// its stop mark. One whose agent works, or that staysPausedLocked, would
+// lose that to a stop: a compute pause pauses it in memory, and a reboot,
+// which no paused VM outlives, is refused. asleep says the run is marked
+// asleep, its VM still there. Caller holds e.lifecycleMu.
+func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep bool) error {
+	working := s.agentWorking(e)
+	s.mu.Lock()
+	cid := e.containerID
+	if s.runs[e.runID] != e || e.waking != nil || e.sleeping || e.memorySaving > 0 || s.guestsNeeded[cid] > 0 || e.endingLocked() || e.finalizing || s.captureJobRunningLocked(e.runID) {
+		s.mu.Unlock()
+		return errStayAwake
+	}
+	keep := working || s.staysPausedLocked(e)
+	if keep && (asleep || s.rebooting.Load()) {
+		s.mu.Unlock()
+		if s.rebooting.Load() {
+			return errScopedReboot
+		}
+		return nil
+	}
+	if !asleep {
+		e.sleeping = true
+		e.sleepDone = make(chan struct{})
+	}
+	s.mu.Unlock()
+	if asleep {
+		defer s.publishSleep(e)
+		return s.stopVMKeepingDisks(ctx, e, "which the operator paused", stoppedForOperatorNote)
+	}
+	if err := s.markAsleep(e, time.Now().UTC()); err != nil {
+		s.endSleep(e, false)
+		return err
+	}
+	if !keep {
+		defer s.endSleep(e, true)
+		return s.stopVMKeepingDisks(ctx, e, "which the operator paused", stoppedForOperatorNote)
+	}
+	return s.haltForOperator(ctx, e, cid)
+}
+
+// haltForOperator is haltLive for a compute pause, whatever the agent is
+// doing: a turn in flight carries on once a wake runs the guest again.
+// Caller holds e.lifecycleMu, set sleeping and marked the run asleep.
+func (s *Scheduler) haltForOperator(ctx context.Context, e *supervised, cid runtime.ID) error {
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	if !ok {
+		return errors.Join(errors.New("runtime cannot pause a session VM in memory"), s.unmarkAsleep(e))
+	}
+	s.mu.Lock()
+	e.paused = true
+	s.mu.Unlock()
+	detachErrs, acpDriven := s.detachTerminals(ctx, e)
+	if acpDriven {
+		if err := s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(e.runID)); err != nil && !errors.Is(err, ptyhost.ErrNoSession) {
+			detachErrs = append(detachErrs, fmt.Errorf("let go of the agent's terminal: %w", err))
+		}
+	}
+	detachErr := errors.Join(detachErrs...)
+	if err := vms.Halt(ctx, cid); err != nil {
+		s.mu.Lock()
+		e.paused = false
+		e.saveFailedAt = time.Now().UTC()
+		s.mu.Unlock()
+		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), e), s.unmarkAsleep(e))
+	}
+	s.mu.Lock()
+	e.asleepRunning, e.asleepHeld, e.asleepHalted = true, true, true
+	s.mu.Unlock()
+	s.endSleep(e, true)
+	return detachErr
 }
