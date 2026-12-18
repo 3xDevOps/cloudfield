@@ -431,7 +431,12 @@ export function MemoryBrowser({ client }: { client: Api }) {
     </>
   )
   const search = <MemorySearchBox onQuery={setQuery} />
-  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={reload} onReview={() => go(quarantinedKey)} />
+  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={reload} onReview={() => {
+    go(quarantinedKey)
+    if (phone) return
+    window.document.getElementById('memory-browser')?.scrollIntoView({ block: 'start' })
+    focusSoon(`#memory-browser section[aria-label="${listTitles[quarantinedKey]}"]`)
+  }} />
 
   if (phone) {
     const left = entry && !address.history ? entry.id : undefined
@@ -505,7 +510,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
           ? overview.kind === 'ready' && <FolderStrip {...folderProps} />
           : skeleton && overview.kind === 'loading' ? <FolderSkeleton /> : <FolderColumn {...folderProps} />}
         <div className={cn('min-h-0 min-w-0', narrow ? 'grid flex-1 grid-cols-[16.25rem_minmax(0,1fr)] lg:grid-cols-[18rem_minmax(0,1fr)]' : 'contents')}>
-          {!historyOpen && <section aria-label={query ? 'Search' : folder?.label} className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-r border-seam">{listPane}</section>}
+          {!historyOpen && <section aria-label={query ? 'Search' : folder?.label} tabIndex={-1} className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-r border-seam outline-none">{listPane}</section>}
           <div className={cn('min-h-0 min-w-0 overflow-y-auto p-5', historyOpen && 'col-span-2')}>{document}</div>
         </div>
       </div>

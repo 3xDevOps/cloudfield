@@ -31,24 +31,24 @@ const pushWords = 'Edits to your entries are saved as new versions. New files ar
 /** A file name or folder starting with a dot, such as .git or .DS_Store, is not part of the memory. */
 const hidden = (path: string) => path.split('/').some((part) => part.startsWith('.') || part === '__MACOSX')
 
-/** A zip's files; a zip of the folder itself has every path under one top folder, which is dropped. Its count and sizes are checked before anything is inflated. */
+/** A zip's files; a zip of the folder itself has every path under one top folder, which is dropped. Its count and sizes, measured after that, are checked before anything is inflated. */
 export function zipFiles(bytes: Uint8Array): MemoryFile[] {
-  const names: string[] = []
-  let size = 0
-  const entries = Object.entries(unzipSync(bytes, {
+  const listed: { name: string; size: number }[] = []
+  unzipSync(bytes, {
     filter: (f) => {
-      if (f.name.endsWith('/') || hidden(f.name)) return false
-      names.push(f.name)
-      size += f.name.length + f.originalSize
-      if (names.length > maxFiles || size > maxBytes) throw new Error(tooBig)
-      return true
+      if (!f.name.endsWith('/') && !hidden(f.name)) listed.push({ name: f.name, size: f.originalSize })
+      return false
     },
-  }))
+  })
+  const names = listed.map((f) => f.name)
   const tops = new Set(names.map((name) => name.split('/')[0]))
   const nested = tops.size === 1 && names.every((name) => name.split('/').length > 2)
   const path = (name: string) => (nested ? name.slice(name.indexOf('/') + 1) : name)
+  const size = listed.reduce((n, f) => n + path(f.name).length + f.size, 0)
+  if (listed.length > maxFiles || size > maxBytes) throw new Error(tooBig)
   const twice = names.find((name, i) => names.indexOf(name) !== i)
   if (twice !== undefined) throw new Error(`the folder holds ${path(twice)} twice`)
+  const entries = Object.entries(unzipSync(bytes, { filter: (f) => !f.name.endsWith('/') && !hidden(f.name) }))
   return entries.map(([name, data]) => ({ path: path(name), content: strFromU8(data) }))
 }
 
@@ -223,7 +223,7 @@ function PushDialog({ client, files, phone, onClose, onPushed }: { client: Api; 
 
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className={cn('grid-cols-[minmax(0,1fr)] md:max-w-3xl', phone && 'max-md:h-[100dvh] max-md:max-h-[100dvh] max-md:rounded-none')} showCloseButton={!busy}>
+      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-3xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>Push a folder</DialogTitle>
           <DialogDescription>{preview ? pushCounts(items) : `Reading ${files.length} files…`}</DialogDescription>

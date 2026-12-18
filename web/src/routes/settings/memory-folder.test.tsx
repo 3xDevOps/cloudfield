@@ -76,6 +76,12 @@ describe('Memory as files', () => {
     expect(() => zipFiles(zipSync(Object.fromEntries(Array.from({ length: 1051 }, (_, i) => [`context/n-${i}.md`, strToU8('n')]))))).toThrow('a push takes at most 1,050 files')
   })
 
+  it('measures a zip after dropping its one top folder', () => {
+    const body = 'x'.repeat((4 << 20) - 'context/big.md'.length)
+    expect(zipFiles(zipSync({ 'context/big.md': strToU8(body) }))).toHaveLength(1)
+    expect(zipFiles(zipSync({ 'exported-memory/context/big.md': strToU8(body) }))).toEqual([{ path: 'context/big.md', content: body }])
+  })
+
   it('counts a preview and words a push as the design does', () => {
     expect(pushCounts([edit, rule, { path: 'a', outcome: 'unchanged' }])).toBe('1 unchanged · 1 edits · 0 new · 1 refused')
     expect(pushedWords([{ path: 'a', outcome: 'unchanged' }])).toBe('Nothing changed: the folder matches your memory.')
@@ -136,8 +142,13 @@ describe('Memory as files', () => {
     expect(write.dry_run).toBeUndefined()
     expect(write.files.map((f) => f.path)).toEqual(['context/new.md', 'lessons/flaky-ci.md'])
     for (const [call] of vi.mocked(client.assistantMemoryPush).mock.calls) expect(call.expected_member_id).toBe(serverInfo.member!.id)
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     expect(useStore.getState().route.params.entry).toBe(':quarantined')
+    const list = await screen.findByRole('region', { name: 'Quarantined' })
+    await waitFor(() => expect(document.activeElement).toBe(list))
+    expect(scrolled.mock.contexts).toContain(document.getElementById('memory-browser'))
   })
 
   it('shows the server refusing a stale plan and writes nothing else', async () => {
@@ -165,5 +176,10 @@ describe('Memory as files', () => {
     expect(await screen.findByRole('heading', { name: 'Memory as files' })).toBeDefined()
     expect(screen.getByRole('button', { name: 'Push a folder…' })).toBeDefined()
     expect(screen.getByTestId('memory-folder-picker').getAttribute('accept')).toBe('.zip,application/zip')
+    pickZip({ 'lessons/flaky-ci.md': lesson })
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Nothing changed: the folder matches your memory.')
+    expect(dialog.className).not.toMatch(/h-\[100dvh\]/)
+    expect(within(dialog).getByRole('button', { name: 'Push' }).parentElement!.className).toMatch(/\bsticky\b/)
   })
 })
