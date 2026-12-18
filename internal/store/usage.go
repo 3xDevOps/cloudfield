@@ -162,6 +162,9 @@ func appendUsage(ctx context.Context, tx *sql.Tx, at time.Time, delta int, r usa
 			break
 		}
 		day, through, peak, ns = midnight, midnight, awake, 0
+		if day == end {
+			peak = 0
+		}
 		if awake == 0 {
 			day = at.Truncate(usageDay).UnixNano()
 			through = day
@@ -210,23 +213,13 @@ func (d *DB) UsageTotals(ctx context.Context, now time.Time) ([]UsageTotal, erro
 		}
 		days = days[:0]
 	}
-	for rows.Next() {
-		var start, through, awake, ns, controller, sessions int64
-		day := UsageTotal{Period: "day"}
-		if err = rows.Scan(&start, &through, &awake, &day.PeakAwake, &ns, &day.Builders, &controller, &sessions, &day.DiskReadings, &current); err != nil {
-			return nil, err
-		}
-		date := time.Unix(0, start).UTC()
+	add := func(date time.Time, day UsageTotal) {
 		if len(days) == 0 || !date.Before(monday.AddDate(0, 0, 7)) {
 			flush()
 			monday = date.AddDate(0, 0, -(int(date.Weekday())+6)%7)
 			week = UsageTotal{Period: "week", Start: monday.Format(time.DateOnly), Builders: day.Builders}
 		}
 		day.Start = date.Format(time.DateOnly)
-		ns += max(0, min(now.UnixNano(), start+int64(usageDay))-through) * awake
-		day.AwakeSessionHours = time.Duration(ns).Hours()
-		day.ControllerGBDays = float64(controller) / 1e9
-		day.SessionGBDays = float64(sessions) / 1e9
 		days = append(days, day)
 		week.Builders = min(week.Builders, day.Builders)
 		week.PeakAwake = max(week.PeakAwake, day.PeakAwake)
@@ -235,8 +228,28 @@ func (d *DB) UsageTotals(ctx context.Context, now time.Time) ([]UsageTotal, erro
 		week.SessionGBDays += day.SessionGBDays
 		week.DiskReadings += day.DiskReadings
 	}
+	var start, awake int64
+	for rows.Next() {
+		var through, ns, controller, sessions int64
+		day := UsageTotal{Period: "day"}
+		if err = rows.Scan(&start, &through, &awake, &day.PeakAwake, &ns, &day.Builders, &controller, &sessions, &day.DiskReadings, &current); err != nil {
+			return nil, err
+		}
+		ns += max(0, min(now.UnixNano(), start+int64(usageDay))-through) * awake
+		day.AwakeSessionHours = time.Duration(ns).Hours()
+		day.ControllerGBDays = float64(controller) / 1e9
+		day.SessionGBDays = float64(sessions) / 1e9
+		add(time.Unix(0, start).UTC(), day)
+	}
 	if err = rows.Err(); err != nil {
 		return nil, err
+	}
+	// A slow or failed disk walk must not stop the clock at midnight.
+	if awake > 0 {
+		for date := time.Unix(0, start).UTC().Add(usageDay); date.Before(now); date = date.Add(usageDay) {
+			add(date, UsageTotal{Period: "day", Builders: current, PeakAwake: int(awake),
+				AwakeSessionHours: float64(awake) * min(now.Sub(date), usageDay).Hours()})
+		}
 	}
 	flush()
 	return out, nil

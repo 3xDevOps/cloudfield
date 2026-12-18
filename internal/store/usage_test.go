@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,7 +123,19 @@ func TestUsageDiskMonth(t *testing.T) {
 func TestUsageSmallTeam(t *testing.T) {
 	db := usageTeam(t, 2)
 	ctx := t.Context()
-	_ = mustCreateTeammate(t, db) // No workspace access.
+	outsider := mustCreateTeammate(t, db)
+	ws := mustCreateWorkspace(t, db)
+	for _, m := range []*domain.Member{
+		{DisplayName: "Viewer", TailnetLogin: "viewer@example.test", Role: domain.RoleViewer},
+		{DisplayName: "Pending", TailnetLogin: "pending@example.test", Role: domain.RoleCollaborator, Pending: true},
+	} {
+		if err := db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.GrantWorkspace(ctx, ws.ID, m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	monday := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	for i := range 7 {
 		if err := db.RecordUsageDisk(ctx, UsageDisk{At: monday.AddDate(0, 0, i), Controller: 2e9, Sessions: 500e6}); err != nil {
@@ -132,9 +145,7 @@ func TestUsageSmallTeam(t *testing.T) {
 	if got, err := db.UsageTotals(ctx, monday.AddDate(0, 0, 6)); err != nil || len(got) != 0 {
 		t.Fatalf("partial week %v: %v", got, err)
 	}
-	ws := mustCreateWorkspace(t, db)
-	m := mustCreateMember(t, db)
-	if err := db.GrantWorkspace(ctx, ws.ID, m.ID, ""); err != nil {
+	if err := db.GrantWorkspace(ctx, ws.ID, outsider.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	next := monday.AddDate(0, 0, 7)
@@ -154,11 +165,32 @@ func TestUsageRollback(t *testing.T) {
 	if _, err := db.db.Exec(`CREATE TRIGGER reject_usage BEFORE INSERT ON usage_daily BEGIN SELECT RAISE(ABORT,'busy'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordAwake(ctx, AwakeChange{Run: domain.RunID("run"), Member: "member", From: "none", To: "awake", Cause: "start", At: time.Now()}); err == nil {
+	if err := db.RecordAwake(ctx, AwakeChange{Run: "run", Member: "member", From: "none", To: "awake", Cause: "start", At: time.Now()}); err == nil {
 		t.Fatal("write succeeded")
 	}
 	var count int
 	if err := db.db.QueryRow(`SELECT (SELECT count(*) FROM usage_v1)+(SELECT count(*) FROM usage_awake)`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("partial writes %d: %v", count, err)
+	}
+}
+
+func TestUsageOpenAcrossMissingReadings(t *testing.T) {
+	db := usageTeam(t, 3)
+	ctx := t.Context()
+	midnight := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	if err := db.RecordAwake(ctx, AwakeChange{Run: "one", Member: "owner", From: "none", To: "awake", Cause: "start", At: midnight.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	now := midnight.Add(25 * time.Hour)
+	before, err := db.UsageTotals(ctx, now)
+	if err != nil || len(before) != 3 || before[0].AwakeSessionHours != 1 || before[1].AwakeSessionHours != 24 || before[2].AwakeSessionHours != 1 || before[1].DiskReadings != 0 {
+		t.Fatalf("open across midnight %+v: %v", before, err)
+	}
+	if err = db.RecordAwake(ctx, AwakeChange{Run: "one", Member: "owner", From: "awake", To: "none", Cause: "end", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := db.UsageTotals(ctx, now.Add(time.Hour))
+	if err != nil || !slices.Equal(after, before) {
+		t.Fatalf("closed interval changed the report %+v: %v", after, err)
 	}
 }
