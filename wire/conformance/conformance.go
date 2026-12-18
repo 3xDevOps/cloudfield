@@ -189,6 +189,26 @@ func (s suite) request(t testing.TB, id string, lifetime int64) *workerv1.Create
 	return &workerv1.CreateRequest{VmId: id, Spec: spec, Grant: s.grant(t, s.p.Key, id, spec, nil)}
 }
 
+// endAfter has the case's end remove the VM req makes, at the generation
+// of req's own grant: the VM is there at that generation whether or not
+// the create was answered, and whatever else took the id before or after.
+// A grant the suite's key did not sign makes no VM.
+func (s suite) endAfter(t *testing.T, req *workerv1.CreateRequest) {
+	t.Helper()
+	grant, err := placementv1.Open(req.GetGrant(), s.p.Key.Public().(ed25519.PublicKey))
+	if err != nil {
+		return
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), s.p.Boot)
+		defer cancel()
+		end := &workerv1.EndRequest{VmId: req.GetVmId(), Generation: grant.Generation}
+		if _, err := workerv1.NewVMsClient(s.p.Conn(t)).End(ctx, end); err != nil {
+			t.Errorf("end %s at generation %d: %v", end.GetVmId(), end.GetGeneration(), err)
+		}
+	})
+}
+
 // create makes a VM that the case's end removes.
 func (s suite) create(t *testing.T, id string, lifetime int64) *workerv1.VM {
 	t.Helper()
@@ -198,23 +218,7 @@ func (s suite) create(t *testing.T, id string, lifetime int64) *workerv1.VM {
 func (s suite) createWith(t *testing.T, req *workerv1.CreateRequest) *workerv1.VM {
 	t.Helper()
 	id := req.GetVmId()
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), s.p.Boot)
-		defer cancel()
-		end := &workerv1.EndRequest{VmId: id}
-		// A create that got no answer made its VM, if it made one, at the
-		// generation of its grant.
-		if _, made := s.made.Load(id); !made {
-			grant, err := placementv1.Open(req.GetGrant(), s.p.Key.Public().(ed25519.PublicKey))
-			if err != nil {
-				return
-			}
-			end.Generation = grant.Generation
-		}
-		if _, err := s.vms(t).End(ctx, end); err != nil {
-			t.Errorf("end %s: %v", id, err)
-		}
-	})
+	s.endAfter(t, req)
 	reply, err := s.vms(t).Create(within(t, s.p.Boot), req)
 	if err != nil {
 		t.Fatalf("create %s: %v", id, err)

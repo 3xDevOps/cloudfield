@@ -38,6 +38,9 @@ type strictWorker struct {
 	// acknowledged is how many bytes of a VM's process a read has
 	// acknowledged.
 	acknowledged map[string]int64
+	// unanswered holds the ids whose next create is done and gets no
+	// answer, as when the link drops before the reply.
+	unanswered map[string]bool
 }
 
 func (w *strictWorker) Create(_ context.Context, r *workerv1.CreateRequest) (*workerv1.CreateReply, error) {
@@ -55,6 +58,10 @@ func (w *strictWorker) Create(_ context.Context, r *workerv1.CreateRequest) (*wo
 		EndsAtUnix: time.Now().Unix() + r.GetSpec().GetLifetimeSeconds(), Generation: grant.Generation,
 	}
 	w.vms[vm.GetVmId()], w.acknowledged[vm.GetVmId()] = vm, 0
+	if w.unanswered[vm.GetVmId()] {
+		delete(w.unanswered, vm.GetVmId())
+		return nil, status.Error(codes.Unavailable, "the link dropped")
+	}
 	return &workerv1.CreateReply{Vm: vm}, nil
 }
 
@@ -130,10 +137,11 @@ func (w *strictWorker) Read(ctx context.Context, r *workerv1.ReadRequest) (*work
 
 // The cases that read by offset and end by generation pass against a
 // worker that answers reads short, drops what a read acknowledged and
-// ends only the generation an End names.
+// ends only the generation an End names, and the suite leaves it with no
+// VM.
 func TestCasesAgainstAStrictWorker(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
-	worker := &strictWorker{key: key.Public().(ed25519.PublicKey), vms: map[string]*workerv1.VM{}, acknowledged: map[string]int64{}}
+	worker := &strictWorker{key: key.Public().(ed25519.PublicKey), vms: map[string]*workerv1.VM{}, acknowledged: map[string]int64{}, unanswered: map[string]bool{}}
 	server := grpc.NewServer()
 	workerv1.RegisterVMsServer(server, worker)
 	workerv1.RegisterProcessesServer(server, worker)
@@ -153,5 +161,25 @@ func TestCasesAgainstAStrictWorker(t *testing.T) {
 	}, new(atomic.Int64), new(sync.Map)}
 	t.Run("ReadFromOffset", s.readFromOffset)
 	t.Run("EndAfterReplacement", s.endAfterReplacement)
+	// A case's end removes the VM of a create that was done and never
+	// answered, though the id had an earlier VM whose generation is the
+	// last one the suite was told.
+	t.Run("CreateWithNoAnswer", func(t *testing.T) {
+		const id = "unanswered1"
+		first := s.create(t, id, 600)
+		if ended, err := s.vms(t).End(within(t, time.Minute), &workerv1.EndRequest{VmId: id}); err != nil || !ended.GetExisted() {
+			t.Fatalf("end answered %v, %v", ended, err)
+		}
+		worker.mu.Lock()
+		worker.unanswered[id] = true
+		worker.mu.Unlock()
+		req := s.request(t, id, 600)
+		s.endAfter(t, req)
+		_, err := s.vms(t).Create(within(t, time.Minute), req)
+		wantCode(t, "a create whose answer is lost", err, codes.Unavailable)
+		if got := s.listed(t)[id]; got.GetGeneration() <= first.GetGeneration() {
+			t.Fatalf("after the create, list shows %v", got)
+		}
+	})
 	t.Run("NothingLeft", s.nothingLeft)
 }
