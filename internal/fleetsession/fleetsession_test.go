@@ -390,8 +390,11 @@ func TestNoVMStartsForARemovedTeam(t *testing.T) {
 	if err := b.assign(again, teamB, 3, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := again.MayStart(teamB); (err == nil) != slices.Contains(b.machine.done(), "limits "+teamB) {
-		t.Errorf("the team assigned anew, with %v in force: %v", b.machine.done(), err)
+	if got := b.machine.done(); !slices.Contains(got, "limits "+teamB) {
+		t.Errorf("the assignment anew put in force %v, not the team's limits", got)
+	}
+	if err := again.MayStart(teamB); err != nil {
+		t.Errorf("the team assigned anew, its limits in force: %v", err)
 	}
 }
 
