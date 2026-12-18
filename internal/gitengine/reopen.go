@@ -453,12 +453,13 @@ func (e *Engine) reopenBranch(ctx context.Context, repo string, r domain.RunRepo
 // that failed before its session's agent ran there: each checkout it made
 // new, with its disk and identity, and each branch it made again while
 // that is still where it was made. A checkout it reused stays as it is,
-// and so does one whose disk was restored from its saved image, so the
-// next start does not restore that disk again.
+// and so does one whose disk was restored from its saved image, with a
+// branch made again for it: the next start reuses that disk, restoring
+// nothing and making no branch.
 func (e *Engine) DropReopenedCheckout(ctx context.Context, reopened Reopened) error {
 	var errs []error
 	for _, c := range reopened {
-		if c.How == "" || c.How == ReopenReused {
+		if c.How == "" || c.How == ReopenReused || c.Restored {
 			continue
 		}
 		meta, err := e.readRunMeta(c.Key)
@@ -466,11 +467,9 @@ func (e *Engine) DropReopenedCheckout(ctx context.Context, reopened Reopened) er
 			errs = append(errs, err)
 			continue
 		}
-		if !c.Restored {
-			if err = e.removeRunCheckout(ctx, c.Key, false); err != nil {
-				errs = append(errs, err)
-				continue
-			}
+		if err = e.removeRunCheckout(ctx, c.Key, false); err != nil {
+			errs = append(errs, err)
+			continue
 		}
 		if c.How == ReopenAtTip {
 			continue
