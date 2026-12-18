@@ -498,7 +498,7 @@ func (q *qualify) build(version, context string, build int) edgeImage {
 func (q *qualify) patched(name string, steps ...migrationStep) string {
 	q.t.Helper()
 	dir := filepath.Join(q.work, "src-"+name)
-	for _, p := range []string{"cmd/aether-edge", "internal", "images/edge"} {
+	for _, p := range []string{"cmd/aether-edge", "internal", "wire", "images/edge"} {
 		if err := os.CopyFS(filepath.Join(dir, p), os.DirFS(filepath.Join(q.root, p))); err != nil {
 			q.t.Fatal(err)
 		}
