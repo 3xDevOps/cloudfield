@@ -76,7 +76,7 @@ function AttentionFeed() {
   return null
 }
 
-/** Without the feed, a desktop still reads the list on each question event, which moves no session. */
+/** Without the feed, a desktop still reads the list on each question or card event, which moves no session. */
 function QuestionFeed() {
   useQuestionRefresh()
   return null

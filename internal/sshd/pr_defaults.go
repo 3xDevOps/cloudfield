@@ -11,7 +11,8 @@ import (
 
 // prDefaults fills a zero expected with the checkout's branch and head, and
 // a zero target with the pull request the dashboard proposes
-// (web/src/routes/diff/publish-pr.ts): the branch's upstream, else origin
+// (web/src/routes/diff/publish-pr.ts): the starting PR on its head branch,
+// otherwise the branch's upstream, else origin
 // when the workspace sets one, into the run's base branch on the workspace
 // source. A store failure is perr; repoErr is what the checkout cannot
 // answer, for the result's error.
@@ -30,6 +31,13 @@ func (s *Server) prDefaults(ctx context.Context, call runRepoCall, expected *pro
 		*expected = protocol.RunGitExpected{Branch: state.Branch, Head: state.Head}
 	}
 	if *target != (protocol.RunPRTarget{}) {
+		return nil, nil
+	}
+	if pr := call.run.StartPR; pr != nil && call.repoOwner() == "" && state.Branch == pr.HeadBranch {
+		*target = protocol.RunPRTarget{
+			Repository: pr.Repository, BaseBranch: pr.BaseBranch,
+			HeadRepository: pr.HeadRepository, HeadBranch: pr.HeadBranch,
+		}
 		return nil, nil
 	}
 	remotes, upstream, err := call.native.Remotes(ctx, call.execution, state.Branch)

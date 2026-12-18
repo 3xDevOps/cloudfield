@@ -425,7 +425,10 @@ top to bottom:
    state; a change saves the member setting at once with `child.settings`
    `choice`, one save after another, and **Settings → Subsessions** shows the
    same menu. An account whose agents could not be listed is named, with the
-   server's error, below the row (`choices_error`). **New branch name**, last and behind its own seam, empty by
+   server's error, below the row (`choices_error`). On a server with
+   `branch-start`, the selector opens a searchable popover, or a sheet on
+   phones. **Continue** keeps the selected branch name; selecting a PR continues
+   its head. Neither pushes. **New branch name**, empty by
    default, sends what is typed, trimmed, as `branch` on `run.launch`, as the
    whole branch name; no prefix is added. Left blank, the agent
    [names the branch](../docs/coordination.md#name-the-session-branch). A name the
@@ -2940,8 +2943,7 @@ the done colour) when it reports `merged_pull_request` and no pull request
 of the session is still open, naming the base branch of the session's pull
 request when the header found it merged and the session's base branch
 otherwise, then one short phrase per warning, most
-pressing first, joined with " · "; unmerged commits take the warning
-colour (`text-state-needs-you`):
+pressing first, joined with " · "; unmerged commits use muted text:
 
 | Warning | Phrase |
 | --- | --- |
@@ -2953,7 +2955,7 @@ colour (`text-state-needs-you`):
 | `subsessions` | 2 unfinished subsessions |
 | `protected` | protected |
 
-With none of these it reads "no unmerged commits"; without a base branch,
+With none of these it reads "ready for review"; without a base branch,
 "work merged" and "commits not merged". Before the check answers it reads
 "checking what closing affects…" and the lead button **Checking…**,
 disabled. A failed check reads "could not check what closing affects", with
@@ -2971,7 +2973,7 @@ two lines about the close are the lead button's `aria-describedby` and its
 tooltip. The panel starts closed and is not remembered.
 
 The lead button is **Mark complete**, or **Close as merged** when the work
-is merged; with a warning or a failed check it is **Close anyway**, the
+is merged; with a non-Git warning or a failed check it is **Close anyway**, the
 same close. The close is a merged one (`run.close` with outcome `merged`)
 when the check reports `merged_pull_request` and no pull request of the
 session is still open; the session's own `unmerged_work` is then no
@@ -3028,18 +3030,15 @@ ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
 is gone and nothing is kept where its work is ("· Work is on *branch* at
 *sha8*.", the branch and commit in the code face, `closedWork` in
 `src/lib/status.ts`), then **Resume** first where the session can resume
-(except after a merge or when **Checkout kept** offers it),
+(except after a merge or when the server kept a checkout),
 and **Archive**
 (the `archive` command). For a `completed` session a member who may archive
 it gets a strip that reads
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
-`internal/sshd/close_check.go`: an open pull request, live subsessions,
-sessions waiting on it) the strip adds " · archive blocked:"
-and the phrases above ("Marked complete 2 minutes ago · archive blocked: PR
-#412 open"), with **Check again** in place of the button; its arrow opens
-"The server refuses to archive it while:" and those warnings, the pull
-request linked. A check that failed shows its error
+`internal/sshd/close_check.go`: live subsessions or sessions waiting on it)
+the strip adds " · archive blocked:" and the phrases above, with **Check again**
+in place of the button. Its arrow opens the list. A check that failed shows its error
 with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
 outcome and names the session's open pull requests and unmerged commits on
@@ -3349,9 +3348,9 @@ and lists the warnings with `CloseWarnings` (`src/components/close-warnings.tsx`
 which orders them by risk (pull requests, read as one line of numbers when
 there are several, and unmerged work, then mail, waiting sessions,
 subsessions with their own warnings nested under each,
-protection). The buttons read **Close as abandoned** and **Close as
-merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary.
+protection). Alongside **Close as abandoned** and **Close as merged**,
+**Mark complete** accepts a live session without claiming a merge. It is
+primary unless a merge is known or another warning needs attention.
 On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`), and closing the dialog returns focus to what had it when the dialog opened (`useReturnFocus`); the finish box hands over its lead button (`handOverFocus`), which loses focus while it is disabled for the second read. Closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
 actions menu or the palette, outcome `completed`; the finish box names the
@@ -4338,30 +4337,25 @@ no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
 
-An ended session, or an open one with no sandbox or one ending, with a
-branch Cloudfield has not published (`publish_refusals`) gets a **Branch
-not published** box per branch under the header
-(`components/unpublished-branches.tsx`). It names what happened:
-a failed commit, a failed publish of a named commit, the bound's refusal with
-the command that raises it, a member who moved or deleted the branch, or a
-checkout the server keeps. Git's error of a failed one, and the server's
-for a kept checkout, is plain text in a wrapped monospace block. One
-**Checkout kept** row groups all `checkout-kept` entries. It summarizes
-what was kept; expanding it shows each session branch, the server's full
-reason with **Copy error**, and why a VM did not boot when the timeline
-says. The header and session tree keep the review state or outcome. The owner's
-**Needs you** list shows the same expandable summary. A box whose
-entry has `retry` has **Publish again** for whoever may close the session
-(`allowed('kill', …)`), hidden while the session is ending; one without says
-the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`,
-**Checkout kept** (otherwise the last box) has two visible buttons for the
-whole checkout: **Resume**, which starts a
-new sandbox with it, and **Discard…**, which opens the Discard dialog, for
-whoever may close the session on a server with the `discard` feature
-([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). **Publish again** calls `run.republish`: while it runs every box's button is disabled
-and the pressed one reads **Publishing…**; its answer replaces the boxes, and
-a refusal shows under the pressed button as `Publish again failed: <error>`.
-A timeline note that a branch's outcome changed re-reads the session.
+A session with `publish_refusals` gets one expandable row under the header
+(`components/unpublished-branches.tsx`). It reads **Branch not published**,
+**N unpublished branches**, or **Checkout kept** when there are only kept
+checkouts. Expand it for the affected backup branches, Git errors with
+**Copy error**, the command to raise a size bound, and the reason a VM did
+not boot if the timeline says. Identical checkout errors share a block.
+The details scroll independently of the summary and actions. A kept
+checkout also has an expandable summary in the owner's **Needs you** list.
+The header and session tree keep the session's review state or outcome.
+
+**Publish again** makes one `run.republish` call for all retryable branches
+in the session. The button reads **Publishing…** and is disabled until
+the answer replaces the list. A refusal opens the details with
+`Publish again failed: <error>`. The button appears only for someone who
+may close the session, with a `retry` entry and no end in progress.
+**Discard…** opens the confirmation for all kept checkouts if the viewer
+may close the session and the server offers `discard`
+([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). A timeline
+note that a branch's outcome changed re-reads the session.
 
 The actions, in order:
 
@@ -4375,7 +4369,7 @@ The actions, in order:
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. An ended
    session, and an open one with no sandbox, get **Resume**
-   in **Checkout kept** alone when present, otherwise in the header
+   in the header
    (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
    **More**), **Retry** after a failed start: the filled action when nothing
    else is, and a plain button beside a filled **Review** or other action,
@@ -5690,19 +5684,20 @@ the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
-sandbox. When **Checkout kept** shows, its **Resume** replaces the one in
-the header, on the disk-limit row and in the phone's Details sheet, and
-the **No sandbox since** row above the terminal is omitted.
+sandbox. When any `publish_refusals` entry is `kept`, the disk-limit row
+and the phone's Details sheet omit their **Resume**, and the terminal
+omits the **No sandbox since** row.
 
 An ended session the viewer can resume keeps its message box in Chat, in
 both modes. With the box empty its **Send** is disabled, since the header
-or **Checkout kept** offers **Resume**; with text the pill reads
+offers **Resume**; with text the pill reads
 **Resume and send** and is the one filled button. It resumes through
 `useResumeRun`, so a subsession of an ended parent asks first, and sends
 only once the server took the resume; a refusal keeps the draft and shows
 the **Resume failed** row above the box. Its placeholder reads `Write a
 message to send when it resumes`. Attaching files waits for the
-resume, and typing starts nothing. The line under the box (`endedHint` in
+resume, and typing starts nothing. The line under the box (screen-reader
+only for a kept checkout, `endedHint` in
 `composer-state.ts`) reads "This session has finished. Resume starts a new
 sandbox on its branch; running processes and installed packages do not
 come back.", with "with the checkout Cloudfield kept" in place of "on its
@@ -6830,9 +6825,11 @@ both what it renders and the overlap set the conflict chips read.
   replaces the second sentence with its number, title and state, linking to
   GitHub, and the title fields go. A push to anything but GitHub says no
   pull request is filled in.
-- **Change destination holds the fields.** The seven fields the sentences
-  are built from, the push remote, its URL and branch and the pull request's
-  repository, base, head repository and head branch, sit behind one
+- **Push and PR are independent.** A continued branch starts with push
+  only. **Commit** shows the file count; **Push** can be used directly.
+  A launch from a PR matches its exact head repository, not just the
+  name. **Open a pull request** exposes the editable base. The push remote,
+  URL and branch and the PR's repository and head fields sit behind one
   disclosure with **Discover existing PR**, the full HEAD, the agent
   account's id and the branch's upstream. It opens by itself only when a
   sentence cannot be written or a destination refused: no checkout Origin, a
@@ -7353,10 +7350,10 @@ and applies again once there is room. Sections (`details.tsx`):
   result, unless the linked server or member changed meanwhile or a newer
   read already replaced that condition. The section rereads the session on
   every `run.wait.changed` event.
-- **Branch and pull requests** (`branches.tsx`), always: **Branch**, the
-  session's branch, which a click copies. When the checkout has moved to
-  another branch the two rows read **Session branch** and **Current
-  branch**. **Last commit** follows. Under them, every pull request the session opened: those
+- **Branch and pull requests** (`branches.tsx`): **Branch** copies the
+  checkout name. The header links here. **Backup** is shown
+  separately if different. **Saved branches** lets the owner restore a
+  private tip to a new workspace branch. Under them, the session's PRs: those
   `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
   agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
   joined on repository and number with the pull request the
@@ -7660,10 +7657,12 @@ reduced motion requested, neither animates.
 [side questions](../docs/enhanced-sessions.md#side-questions); `store/side-questions.ts`
 holds them. The session's `agentEntry` gives the capability even while it
 sleeps: `side_questions` in Enhanced, `standard_side_questions` in Standard,
-or `assistant_side_questions` for a built-in agent that needs the asker's
-Claude Code Assistant. In that case **Ask** opens a confirmation for this
-question only. The request carries `use_assistant: true` only after **Ask my
-Assistant**. Both composers recognize `/btw`; the Enhanced `/` menu lists it
+or `assistant_side_questions` for an agent that needs the asker's Claude
+Code Assistant. A CLI absent from the loaded catalogue also needs the
+Assistant. **Ask** opens a confirmation for this question only. Only after
+**Ask my Assistant** does the request carry `use_assistant: true`, with
+`include_activity: true` in Enhanced to share recent work, including tool
+output and diffs. Both composers recognize `/btw`; the Enhanced `/` menu lists it
 first, dropping an agent command of that name. The header gains the **Side
 questions** toggle.
 
@@ -7700,7 +7699,7 @@ row, the answer as Markdown with **Copy the answer**, or a failed `Callout`
 with the server's error. A polite status region names the question, shortened
 by `clipLabel`, and says it was answered, or why not. An empty list shows "No
 side questions yet"; a list has a fixed footer under its scroller: "Answers
-use the conversation so far, without tools."
+use the conversation and recorded activity. They can’t run tools."
 
 The inline panel slides in from the right with the sheet easing,
 `--ease-sheet` over 220 ms, two frames after it mounts, only when the viewer

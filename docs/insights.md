@@ -77,7 +77,10 @@ A pull request counts once Cloudfield records it: one opened through
 Cloudfield, or one an agent opened with `gh` whose description ends with
 `Opened from Cloudfield session <session id>`
 ([how](coordination.md#native-git-and-pull-requests)). A merge is counted only after
-Cloudfield has seen it. On load, the page checks up to 10 open pull requests
+Cloudfield has seen it. Starting a session from an existing PR does not
+credit the session with opening or merging it.
+
+On load, the page checks up to 10 open pull requests
 from your finished sessions against GitHub, so a pull request merged after its
 session finished appears within a moment. An older one can stay `open` until its
 session's pull request status is read again. If GitHub cannot be read, the row

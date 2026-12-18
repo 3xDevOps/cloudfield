@@ -136,8 +136,8 @@ running turn, or for the session's sandbox, agent or conversation. Each reads
 already took reads **Sent**. Messages already waiting from someone who may
 steer the protected session, an admin or its owner with the collaborator role,
 stay waiting. They reach the agent unless their sender can no longer steer it
-when the agent takes them. While protected, other members cannot message the
-session.
+when the agent takes them. While protected, only an admin or the owner with
+the collaborator role can send the session a new message.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session
@@ -173,11 +173,11 @@ sandbox shows the row **No sandbox since <time>** with **Resume**, which
 starts a new one on its branch; a key typed in the terminal starts one too,
 unless the session is paused, its last start failed, or its sandbox was
 removed at its [disk limit](failure-handling.md#disk-limit-per-session),
-which shows the row **Sandbox removed at its disk limit** instead. If you
-see [**Checkout kept**](failure-handling.md#a-kept-checkout), use **Resume**
-there. It starts a new sandbox with the kept checkout instead of a fresh
-copy of the branch. Without permission to steer, the line under the
-toolbar reads **You can watch this session but not type in it.**
+which shows the row **Sandbox removed at its disk limit** instead. If the
+server [kept the checkout](failure-handling.md#a-kept-checkout), choose
+**Resume** in the session header. It starts a new sandbox with that checkout
+instead of a fresh copy of the branch. Without permission to steer, the
+line under the toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
 text size** (on a phone, **Fit to width** in its place), **Copy selection**, **Copy screen**, **Paste** and **Upload
@@ -255,9 +255,32 @@ precedence. Sending or clearing a draft removes its preview.
   A prompt the agent does not report still gets the message typed into it:
   Claude Code's permission prompts, and every prompt of an agent without
   [status reporting](harnesses.md#status-reporting).
-- Standard Codex takes the message through its app-server instead, as a new
-  turn when idle or a steer added to the running turn
+- Standard Codex that Cloudfield starts on its app-server, a managed Codex
+  session, takes the message through that connection instead, as a new turn
+  when idle or a steer added to the running turn
   ([Codex](harnesses.md#codex)). **Sent** then means Codex accepted it.
+  After the start command, a chat message reaches a managed Codex session
+  only through Codex's own connection, to the one main conversation
+  Cloudfield can identify there; when it cannot identify exactly one, the
+  message is refused. Chat is never typed into the terminal. A subagent's
+  thread or a side chat is not a main conversation, and one whose last turn
+  failed still is. With two conversations loaded, the message is refused,
+  never guessed. The row and
+  `cfd message` give the reason, `agent prompt was not sent: Cloudfield
+  could not identify one main Codex conversation in this session, because
+  Codex has none or more than one loaded; keep one conversation open in the
+  terminal, wait a minute after leaving another, then send the message
+  again`. A
+  message that waited for the agent or the sandbox keeps waiting for up to
+  120 seconds from the agent's start, then is sent through the connection
+  or reads **Not sent** with that reason. A send whose reply is lost reads
+  **Delivery uncertain**, not **Not sent**. Cloudfield's own wakes and
+  report reminders to the session follow the same rule. Codex keeps a
+  conversation you started with `/new` and left without sending anything
+  loaded for as long as it runs. While it is loaded beside another,
+  Cloudfield refuses messages to the session. To clear it, open `/agents`
+  in Codex and archive the untitled conversation, or exit Codex and start
+  it again in the terminal, then wait a minute.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
 - **Annotate** on a retained capture sends your notes on it as one such
@@ -512,6 +535,10 @@ keep driving a shell you only read.
 - When the agent or a teammate controls it, the toolbar names them beside
   **Take control**. **Take control of this shell?** asks first. The agent can
   take a free shell but never one from a person.
+- Your Assistant takes a free shell only while it runs a card you approved,
+  for at most 2 minutes, and the toolbar reads **The Assistant controls this
+  shell.** **Take control** ends the card's steps
+  ([assistant-actions.md](assistant-actions.md#session-terminals)).
 - **Release** releases only that shell. Leaving the Terminal view releases it
   for you. Switching tabs or closing the page lets it lapse after 15 seconds.
 

@@ -210,7 +210,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
       <div className="flex min-w-0 flex-col gap-2">
         {linked}
         <FormField label="Task" help={headless && 'Required in Background mode.'}>
-          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
+          <TaskBox className={cn('[field-sizing:content] coarse:resize-none', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
         </FormField>
       </div>
     </>

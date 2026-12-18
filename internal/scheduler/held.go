@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -65,16 +67,19 @@ func (s *Scheduler) UseHoldChanged(f func(run domain.RunID, messages []string) e
 	s.holdChanged = f
 }
 
-func (s *Scheduler) changedHold(run domain.RunID, messages ...string) {
+// changedHold reports whether the room recorded why messages wait.
+func (s *Scheduler) changedHold(run domain.RunID, messages ...string) bool {
 	s.mu.Lock()
 	f := s.holdChanged
 	s.mu.Unlock()
 	if f == nil || len(messages) == 0 {
-		return
+		return false
 	}
 	if err := f(run, messages); err != nil {
 		slog.Warn("scheduler: record why held messages wait", "run", run, "error", err)
+		return false
 	}
+	return true
 }
 
 // unpark starts handing the prompts parked for run to the conversation that
@@ -134,6 +139,15 @@ func (s *Scheduler) Awaiting(run domain.RunID, message string) string {
 	if !held {
 		return ""
 	}
+	// Held messages wait for a started Codex agent's connection, which
+	// starts no hold of its own.
+	s.mu.Lock()
+	entry := s.runs[run]
+	codex := entry != nil && entry.conversationErr == "" && entry.appServer && time.Now().Before(entry.agentStartedAt.Add(heldCodexWait))
+	s.mu.Unlock()
+	if codex {
+		return store.CauseSandbox
+	}
 	return s.awaits(run)
 }
 
@@ -162,8 +176,9 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 // and the next is tried.
 // settle is told once whether the agent's command took it: it then counts
 // as delivered, and otherwise is given back to the front of the hold, which
-// its row says again, or told why the give-back was refused.
-func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
+// its row says again, or told why the give-back was refused. It reports
+// false while the row of a given-back message does not say why it waits.
+func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool) bool) {
 	for {
 		s.parkedMu.Lock()
 		q := s.parked[run]
@@ -171,7 +186,7 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 		// terminal, as one sent while it runs does.
 		if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
 			s.parkedMu.Unlock()
-			return "", "", func(bool) {}
+			return "", "", func(bool) bool { return true }
 		}
 		p := q.prompts[0]
 		q.prompts = q.prompts[1:]
@@ -186,16 +201,20 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 			continue
 		}
 		s.changedHold(run, id)
-		var once sync.Once
-		return id, p.prompt.TextWithAttachments(), func(rode bool) {
-			once.Do(func() { s.settleBoot(run, p, rode) })
+		var (
+			once  sync.Once
+			saved bool
+		)
+		return id, p.prompt.TextWithAttachments(), func(rode bool) bool {
+			once.Do(func() { saved = s.settleBoot(run, p, rode) })
+			return saved
 		}
 	}
 }
 
 // settleBoot settles p, which bootPrompt took for the command of run's new
-// agent, once that command took it or not.
-func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) {
+// agent, once that command took it or not, and reports what settle does.
+func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) bool {
 	id := p.prompt.MessageID
 	var refused error
 	switch {
@@ -209,7 +228,7 @@ func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) {
 		if p.delivered != nil {
 			p.delivered(refused)
 		}
-		return
+		return true
 	}
 	s.parkedMu.Lock()
 	if q := s.parked[run]; q == nil {
@@ -218,7 +237,7 @@ func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) {
 		q.prompts = append([]parkedPrompt{p}, q.prompts...)
 	}
 	s.parkedMu.Unlock()
-	s.changedHold(run, id)
+	return s.changedHold(run, id)
 }
 
 // dropEmptyHold removes run's hold once nothing is left in it: an empty hold
@@ -235,6 +254,7 @@ func (s *Scheduler) dropEmptyHold(run domain.RunID) {
 // the conversation is shut again stay parked, and so does one a terminal
 // did not take.
 func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
+	waited := false
 	for {
 		s.parkedMu.Lock()
 		// Read under the hold's lock: the unpark that follows a change
@@ -254,14 +274,32 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			return
 		}
 		next := p.prompts[0]
+		s.mu.Lock()
+		entry := s.runs[run]
+		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI
+		codex := entry != nil && !enhanced && entry.appServer && next.member != nil
+		var deadline time.Time
+		if codex {
+			deadline = entry.agentStartedAt.Add(heldCodexWait)
+		}
+		s.mu.Unlock()
+		// The message stays held, and can be taken back, while Codex's
+		// connection comes up.
+		if codex && !waited {
+			s.parkedMu.Unlock()
+			s.appServer.awaitConversation(entry, deadline, func() bool { return s.shut(run) })
+			waited = true
+			continue
+		}
 		p.prompts = p.prompts[1:]
 		s.startTransfer(run)
 		s.parkedMu.Unlock()
 		s.changedHold(run, next.prompt.MessageID)
-		s.mu.Lock()
-		entry := s.runs[run]
-		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI
-		s.mu.Unlock()
+		if codex {
+			s.appServer.deliverHeld(next, deadline)
+			s.endTransfer(run)
+			continue
+		}
 		// The session's mode now, not when the prompt was held: after a
 		// switch to Enhanced the terminal runs a login shell.
 		if next.member == nil || enhanced {
@@ -323,6 +361,12 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 	}
 	id, typed, stale := p.prompt.MessageID, false, false
 	err = admit(func() error {
+		s.mu.Lock()
+		codex := entry.appServer
+		s.mu.Unlock()
+		if codex {
+			return codexapp.ErrNoConversation
+		}
 		if takeErr := s.take(id); takeErr != nil {
 			return takeErr
 		}

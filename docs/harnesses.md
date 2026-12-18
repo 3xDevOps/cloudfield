@@ -74,7 +74,7 @@ What each agent can do (side questions require a developer nightly):
   stay awake. In a VM, every agent's sessions sleep
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)).
 - **Side questions**: `yes` means the session's own agent can answer. In a
-  Standard or Enhanced session with any other built-in agent, `/btw <question>`
+  Standard or Enhanced session with any other agent, `/btw <question>`
   in the dashboard asks you before sending the question and session context
   to your own Claude Code Assistant instead
   ([Side questions](enhanced-sessions.md#side-questions)).
@@ -571,7 +571,10 @@ attaches the Codex terminal to it with `codex --remote`. Cloudfield follows the
 same session through that app-server: Codex reports the start and end of each
 turn, and mail and your messages from the dashboard or `cfd message` arrive
 as a new turn when Codex is idle, or as a steer added to the running turn. They
-show in the terminal as prompts, under Cloudfield's attribution banner. Press
+show in the terminal as prompts, under Cloudfield's attribution banner.
+Nothing is typed into the terminal: a message Cloudfield cannot hand to one
+main conversation through the app-server is refused
+([Messages and notes](terminal.md#messages-and-notes)). Press
 Esc in the terminal to stop a turn, or run `cfd interrupt <session-id>`,
 which stops it through the app-server. Cloudfield loads no hooks into Standard
 Codex, so remove any copy of its hooks from `~/.codex/hooks.json`: it would
@@ -1216,7 +1219,9 @@ prints it from the server on a resume or a compaction.
 
 ### Custom and unlisted agents
 
-Any CLI can be a session's agent. Register one for yourself:
+Any CLI can be a session's agent. The dashboard can ask your Assistant
+[side questions](enhanced-sessions.md#side-questions) about its work without
+any special CLI support. Register one for yourself:
 
 ```sh
 cloudfield agent add mycli --standard "mycli {task}" --background "mycli -p {task}"

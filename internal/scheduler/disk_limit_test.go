@@ -324,7 +324,7 @@ func TestMailDoesNotRebuildASessionReleasedForItsDisk(t *testing.T) {
 				t.Fatalf("a wake by %q after the release = %v; want it refused as removed at its disk limit", actor, err)
 			}
 		}
-		if err := e.sched.startingSandbox(run.ID); err == nil || !strings.Contains(err.Error(), "removed at its disk limit") {
+		if err := e.sched.startingSandbox(t.Context(), run.ID); err == nil || !strings.Contains(err.Error(), "removed at its disk limit") {
 			t.Fatalf("a call that cannot wait after the release = %v; want it refused as removed at its disk limit", err)
 		}
 		if _, err := e.sched.ResolveLiveRun(ctx, run.ID, false); err == nil || !strings.Contains(err.Error(), "removed at its disk limit") {

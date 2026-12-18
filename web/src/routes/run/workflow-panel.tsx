@@ -7,6 +7,7 @@ import { WorkflowTree } from '@/components/workflow/workflow-tree'
 import { useClock } from '@/lib/clock'
 import { needsYou } from '@/lib/needs-you'
 import { headerStateName, runLabel, toneOf } from '@/lib/status'
+import { workingBranch } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { countChecks, usePullRequest } from '@/routes/diff/publish-pr'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -112,7 +113,7 @@ export function WorkflowPanel({ run, shown, agent, nav, onClose, onLeave, classN
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2 [&>*]:shrink-0">
         <WorkflowTree root={tree} label="Session tree" onSelect={select} />
         <SubsessionsNotice run={run} className="px-1" />
-        {run.branch && !shown.includes('changes') && <GitFlow runId={run.id} compact go={nav.go} />}
+        {workingBranch(run) && !shown.includes('changes') && <GitFlow runId={run.id} compact go={nav.go} />}
       </div>
     </div>
   )

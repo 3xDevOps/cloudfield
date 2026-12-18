@@ -241,7 +241,8 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	if err != nil {
 		return back(err, m.reopenEnhanced)
 	}
-	if err = m.recordIntent(&switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake}); err != nil {
+	intent := switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake, AppServer: m.profile.Capabilities.Steer}
+	if err = m.recordIntent(&intent); err != nil {
 		return back(err, m.reopenEnhanced)
 	}
 	m.s.agentStarted(m.entry)
@@ -250,8 +251,11 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	}
 	m.s.acp.switchNotice(m.entry.runID, "info", "Switched to Standard",
 		"The conversation continues in the agent's terminal and is not recorded here until the session switches back to Enhanced.")
-	err = m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake)
+	err = m.s.commitMode(ctx, m.entry, intent)
 	m.s.acp.ended(m.entry.runID)
+	if intent.AppServer {
+		m.s.appServer.connect(m.entry, nil)
+	}
 	// After commitMode: a pack deferred to the hold's release is given
 	// only to a session already Standard.
 	m.s.finishStandard(ctx, m.entry, open, nil)
@@ -272,7 +276,8 @@ func (m modeSwitch) toEnhanced(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := m.recordIntent(&switchIntent{Mode: domain.LaunchACP, Nonce: nonce, Reporter: harness.ReporterFull}); err != nil {
+	intent := switchIntent{Mode: domain.LaunchACP, Nonce: nonce, Reporter: harness.ReporterFull}
+	if err := m.recordIntent(&intent); err != nil {
 		return err
 	}
 	if err := m.s.swapChild(ctx, m.cid, nonce, 0); err != nil {
@@ -284,7 +289,8 @@ func (m modeSwitch) toEnhanced(ctx context.Context) error {
 		m.s.acp.switchNotice(m.entry.runID, "error", "Switch to Enhanced failed", err.Error())
 		return errors.Join(err, m.restoreStandard(ctx))
 	}
-	return m.s.commitMode(ctx, m.entry, domain.LaunchACP, harness.ReporterFull, false)
+	m.s.appServer.disconnect(m.entry.runID)
+	return m.s.commitMode(ctx, m.entry, intent)
 }
 
 // restoreEnhanced and restoreStandard keep the switch's intent until the
@@ -459,7 +465,8 @@ func (m modeSwitch) writeShell() (string, error) {
 
 // commitMode records the mode the container now runs. The intent stays until
 // the run row holds the mode, so a restart retries a row that failed to save.
-func (s *Scheduler) commitMode(ctx context.Context, entry *supervised, mode domain.LaunchMode, reporter harness.Reporter, idleWake bool) error {
+func (s *Scheduler) commitMode(ctx context.Context, entry *supervised, intent switchIntent) error {
+	mode := intent.Mode
 	acp := mode == domain.LaunchACP
 	err := s.cfg.Store.SetRunMode(ctx, entry.runID, mode, acp)
 	if err != nil {
@@ -467,7 +474,7 @@ func (s *Scheduler) commitMode(ctx context.Context, entry *supervised, mode doma
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry.launchMode, entry.acp, entry.reporter, entry.idleWake = mode, acp, reporter, idleWake
+	entry.launchMode, entry.acp, entry.reporter, entry.idleWake, entry.appServer = mode, acp, intent.Reporter, intent.IdleWake, intent.AppServer
 	// The new mode's wake is first tried now.
 	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
 	if err == nil {
@@ -498,7 +505,7 @@ func (s *Scheduler) settleSwitch(ctx context.Context, entry *supervised) {
 		return
 	}
 	if nonce, _, _ := strings.Cut(state, " "); nonce == intent.Nonce {
-		if err := s.commitMode(ctx, entry, intent.Mode, intent.Reporter, intent.IdleWake); err != nil {
+		if err := s.commitMode(ctx, entry, *intent); err != nil {
 			slog.Warn("scheduler: finish an interrupted mode switch", "run", entry.runID, "error", err)
 		}
 		return
@@ -517,6 +524,8 @@ type switchIntent struct {
 	Nonce    string            `json:"nonce"`
 	Reporter harness.Reporter  `json:"reporter,omitempty"`
 	IdleWake bool              `json:"idle_wake,omitempty"`
+	// AppServer: the terminal runs on Codex's app-server.
+	AppServer bool `json:"app_server,omitempty"`
 }
 
 // The instruction argument's value in a next-command argv, plain and

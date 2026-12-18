@@ -93,11 +93,11 @@ test('a conflict chip names the first shared files and counts them all', async (
   await setUp(page, aether)
   const card = page.getByRole('region', { name: 'Working' }).getByRole('article').filter({ hasText: 'Cache the pricing table per region' })
   await card.getByRole('button', { name: '1 overlap' }).click()
-  const chip = page.getByRole('dialog', { name: 'File overlap warnings' }).getByRole('button', { name: /^400 overlapping files with / })
-  await expect(chip).toContainText('export_00000.go')
-  await expect(chip).toContainText('+399')
-  await chip.hover()
-  await expect(page.getByRole('tooltip')).toContainText('and 397 more')
+  const shared = page.getByRole('dialog', { name: 'Shared files' })
+  await expect(shared.getByRole('button')).toHaveCount(3)
+  await expect(shared.getByRole('button', { name: /export_00000.go/ })).toBeVisible()
+  await expect(shared.getByText('Showing 3 of 400 shared files')).toBeVisible()
+  await expect(shared.getByText('aether/run-lead')).toBeVisible()
 })
 
 test('search and a link reach a finished session the load left out', async ({ page, aether }) => {

@@ -11,14 +11,18 @@ import { Textarea } from '@/components/ui/textarea'
 import { Actual, Attest, Diagnostics, InlineError, Outcome } from '@/routes/diff/publish-parts'
 import { stateLabel } from '@/routes/diff/publish-pr'
 import type { Publish } from '@/routes/diff/publish-state'
-import { githubRepository } from '@/routes/diff/publish-target'
+import { githubRepository, pushMatches, sameBranch } from '@/routes/diff/publish-target'
 
 /** Why no push sentence can be written, which also holds the push back. */
 function undetermined(p: Publish): string | null {
   const push = p.pushTarget
+  if (p.start && !push.remote) return `No single push URL selected for ${p.start.head_repository}:${p.start.head_branch}. Choose a remote for PR #${p.start.number}, or add one with git and refresh.`
   if (!p.status?.remotes?.length) return 'This checkout has no remote. Add one with git in the session’s terminal, then refresh the status.'
   if (!push.remote) return 'This workspace sets no checkout Origin, so no destination is chosen for you. Pick a remote, or add one with git in the session’s terminal.'
   if (!push.repository) return `Remote ${push.remote} has more than one push URL. Choose the exact one.`
+  if (!p.status.remotes.some((entry) => entry.name === push.remote && entry.push_urls.includes(push.repository))) {
+    return 'The selected push URL is no longer on this remote. Choose a destination again.'
+  }
   if (!push.head_branch.trim()) return p.status.detached ? 'The checkout is on a detached HEAD. Name the branch to push this commit as.' : 'Name the branch to push to.'
   return null
 }
@@ -33,7 +37,7 @@ export function PushStep({ p }: { p: Publish }) {
     p.errors.push || (p.push && !p.push.pushed) || p.errors.discover || found?.result.error || p.errors.create || p.creation?.error,
   )
   const opened = useRef(false)
-  if (gap || refused) opened.current = true
+  if (gap || refused || p.sourceError) opened.current = true
   const [toggled, setToggled] = useState<boolean>()
   const pushOutcome = useRef<HTMLDivElement>(null)
   const creationOutcome = useRef<HTMLDivElement>(null)
@@ -45,14 +49,21 @@ export function PushStep({ p }: { p: Publish }) {
   }, [p.creation])
   if (!status) return null
 
-  const { pushTarget: push, target } = p
+  const { pushTarget: push, target, start } = p
   const urls = status.remotes?.find((remote) => remote.name === push.remote)?.push_urls ?? []
   const pr = found?.result.pull_request
   const identity = found?.result.identity || status.identity
-  const opens = !pr && p.targetComplete
-  const canPush = !p.busy && p.canWrite && p.caps.hasMethod('run.git.push') && !!p.expected && !gap
+  const advanced = toggled ?? opened.current
+  const existing = pr?.state === 'open'
+  const merged = pr?.state === 'merged' && !!status.head && pr.head_oid === status.head
+  const matches = pushMatches(push, target)
+  const replacement = existing && matches && !!start && pushMatches(push, start) &&
+    (pr.number !== start.number || pr.repository.toLowerCase() !== start.repository.toLowerCase())
+  const opens = !existing && !merged && !p.uncertain && p.wantsPR
+  const canDiscover = p.caps.hasMethod('run.pr.status')
+  const canPush = !p.busy && p.canWrite && p.caps.hasMethod('run.git.push') && !!p.expected?.head && !gap
   const canOpen =
-    !p.busy && p.canWrite && p.caps.hasMethod('run.pr.create') && !p.uncertain && !!found && !found.result.error && !!found.result.identity &&
+    !p.busy && p.canWrite && p.caps.hasMethod('run.pr.create') && !!p.expected && !p.uncertain && !!found && !found.result.error && !!found.result.identity &&
     !!p.title.trim()
   const pushOnly = () => void p.perform('push', p.pushBranch)
 
@@ -62,10 +73,10 @@ export function PushStep({ p }: { p: Publish }) {
         {gap ? (
           <p>{gap}</p>
         ) : (
-          <p>
-            Pushes commit <Code>{status.head.slice(0, 8)}</Code> to <Code>{push.repository}</Code> as branch <Code>{push.head_branch}</Code>. Never
-            a force push.
-          </p>
+          <div className="grid min-w-0 gap-1 text-ui-sm [overflow-wrap:anywhere]">
+            <p><span className="text-muted">Push to </span><Code>{push.repository}</Code></p>
+            <p><span className="text-muted">Branch </span>{status.branch !== push.head_branch && <><Code>{status.branch || status.head.slice(0, 8)}</Code> → </>}<Code className="inline-block max-w-full align-top">{push.head_branch}</Code></p>
+          </div>
         )}
         <InlineError>{p.errors.push}</InlineError>
         {p.push && (
@@ -77,34 +88,29 @@ export function PushStep({ p }: { p: Publish }) {
               </p>
               <Actual actual={p.push.actual} />
               <Diagnostics output={p.push.output} error={p.push.error} />
-              {p.push.pushed && <p className="text-muted">A later PR error does not undo this push.</p>}
             </Outcome>
           </div>
         )}
-        {pr ? (
-          <div className="grid gap-0.5 break-words">
+        {pr && (
+          <div className="grid min-w-0 gap-0.5 [overflow-wrap:anywhere]">
             <a className="justify-self-start text-accent underline-offset-2 hover:underline" href={pr.url} target="_blank" rel="noreferrer">
               #{pr.number}: {pr.title}
             </a>
             <p className="text-ui-sm text-muted">
-              {stateLabel(pr)} · {pr.head_repository}:{pr.head_branch} → {pr.repository}:{pr.base_branch}. Its checks and review comments are
-              under #{pr.number} in the session’s header.
+              {stateLabel(pr)} · {pr.head_repository}:{pr.head_branch} → {pr.repository}:{pr.base_branch}
+              {existing && !gap && (matches ? ` · Pushing updates #${pr.number}.` : ` · This push won’t update #${pr.number}.`)}
+              {merged && ' · This commit was already merged.'}
             </p>
           </div>
-        ) : p.targetComplete ? (
-          <p>
-            Opens a pull request into <Code>{target.repository}:{target.base_branch}</Code> from{' '}
-            <Code>{target.head_repository}:{target.head_branch}</Code>
-            {identity ? <> as <strong className="font-medium">{identity}</strong></> : null}. It is not merged from here.
-          </p>
-        ) : (
-          push.repository && !githubRepository(push.repository) && (
-            <p className="text-ui-sm text-muted">
-              No pull request is filled in: <Code>{push.repository}</Code> is not a github.com repository.
-            </p>
-          )
+        )}
+        {replacement && (
+          <p className="text-ui-sm text-state-needs-you">This branch now updates {pr.repository}#{pr.number}, not the session’s starting pull request {start.repository}#{start.number}.</p>
+        )}
+        {start && !gap && !pushMatches(push, start) && (
+          <p className="text-ui-sm text-state-needs-you">This push won’t update {start.repository}#{start.number}. Its head is {start.head_repository}:{start.head_branch}.</p>
         )}
         {p.action === 'discover' && !p.uncertain && <p role="status" className="text-ui-sm text-muted">Looking for an existing pull request…</p>}
+        <InlineError>{p.sourceError}</InlineError>
         <InlineError>{p.errors.discover}</InlineError>
         {found && (
           <>
@@ -124,7 +130,7 @@ export function PushStep({ p }: { p: Publish }) {
             </Outcome>
           </div>
         )}
-        <Collapsible open={toggled ?? opened.current} onOpenChange={setToggled} className="min-w-0">
+        <Collapsible open={advanced} onOpenChange={setToggled} className="min-w-0">
           <CollapsibleTrigger>
             <span className="text-ui-sm text-muted">Change destination</span>
           </CollapsibleTrigger>
@@ -171,32 +177,6 @@ export function PushStep({ p }: { p: Publish }) {
                   <Input value={push.head_branch} onChange={(event) => p.changePushTarget({ head_branch: event.target.value })} />
                 </FormField>
               </fieldset>
-              <fieldset aria-label="GitHub pull request" disabled={p.busy || p.uncertain} className="grid min-w-0 gap-3 sm:grid-cols-2">
-                <FormField label="PR repository (owner/name)">
-                  <Input value={target.repository} onChange={(event) => p.changeTarget('repository', event.target.value)} />
-                </FormField>
-                <FormField label="PR base branch">
-                  <Input value={target.base_branch} onChange={(event) => p.changeTarget('base_branch', event.target.value)} />
-                </FormField>
-                <FormField label="PR head repository (owner/name)">
-                  <Input value={target.head_repository} onChange={(event) => p.changeTarget('head_repository', event.target.value)} />
-                </FormField>
-                <FormField label="PR head branch">
-                  <Input value={target.head_branch} onChange={(event) => p.changeTarget('head_branch', event.target.value)} />
-                </FormField>
-              </fieldset>
-              {!found && !p.uncertain && p.action !== 'discover' && (
-                <div>
-                  <Button
-                    variant="secondary"
-                    disabled={p.busy || !p.expected || !p.targetComplete || !p.caps.hasMethod('run.pr.status')}
-                    onClick={() => void p.perform('discover', p.discoverPR)}
-                  >
-                    Discover existing PR
-                  </Button>
-                </div>
-              )}
-              {found && !pr && !found.result.error && <p className="text-ui-sm text-muted">No existing PR for this exact repository, base and head.</p>}
               <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-ui-sm">
                 <dt className="text-muted">HEAD</dt>
                 <dd className="font-code break-all">{status.head || '(unborn)'}</dd>
@@ -216,8 +196,51 @@ export function PushStep({ p }: { p: Publish }) {
             </div>
           </CollapsibleContent>
         </Collapsible>
+        {!existing && !merged && !p.uncertain && canDiscover && p.caps.hasMethod('run.pr.create') && (githubRepository(push.repository) || opens) && (
+          <Attest checked={opens} disabled={p.busy} onChange={p.togglePR}>Open a pull request</Attest>
+        )}
+        {(advanced || opens) && (
+          <fieldset aria-label="GitHub pull request" disabled={p.busy || p.uncertain} className={advanced ? 'grid min-w-0 gap-3 sm:grid-cols-2' : 'grid min-w-0 gap-3'}>
+            {advanced && (
+              <FormField label="PR repository (owner/name)">
+                <Input value={target.repository} onChange={(event) => p.changeTarget('repository', event.target.value)} />
+              </FormField>
+            )}
+            <FormField label="PR base branch">
+              <Input value={target.base_branch} onChange={(event) => p.changeTarget('base_branch', event.target.value)} />
+            </FormField>
+            {advanced && (
+              <>
+                <FormField label="PR head repository (owner/name)">
+                  <Input value={target.head_repository} onChange={(event) => p.changeTarget('head_repository', event.target.value)} />
+                </FormField>
+                <FormField label="PR head branch">
+                  <Input value={target.head_branch} onChange={(event) => p.changeTarget('head_branch', event.target.value)} />
+                </FormField>
+              </>
+            )}
+          </fieldset>
+        )}
+        {opens && sameBranch(target) && <p className="text-ui-sm text-state-needs-you">Choose a different base branch or push without a pull request.</p>}
+        {(opens || p.uncertain) && p.targetComplete && (
+          <p className="break-all">
+            PR <Code>{target.head_repository}:{target.head_branch}</Code> → <Code>{target.repository}:{target.base_branch}</Code>
+            {identity && <> as {identity}</>}
+          </p>
+        )}
+        {opens && !gap && !matches && p.targetComplete && (
+          <p className="text-ui-sm text-state-needs-you">The push destination differs from the PR head. Match them to push and open together.</p>
+        )}
+        {opens && (!found || found.result.error) && p.action !== 'discover' && (
+          <div>
+            <Button variant="secondary" disabled={p.busy || !p.expected || !p.targetComplete || !canDiscover} onClick={() => void p.perform('discover', p.discoverPR)}>
+              Discover existing PR
+            </Button>
+          </div>
+        )}
+        {advanced && found && !pr && !found.result.error && <p className="text-ui-sm text-muted">No existing PR for this exact repository, base and head.</p>}
       </section>
-      {opens && (
+      {opens && p.targetComplete && (
         <div className="grid min-w-0 gap-3">
           <FormField label="PR title" help={p.title.trim() ? undefined : 'A pull request needs a title.'}>
             <Input value={p.title} disabled={p.busy} onChange={(event) => p.setTitle(event.target.value)} />
@@ -240,20 +263,20 @@ export function PushStep({ p }: { p: Publish }) {
           <Button disabled={p.busy || !p.expected || !p.caps.hasMethod('run.pr.status')} onClick={() => void p.perform('discover', p.discoverPR)}>
             Reconcile PR read-only
           </Button>
-        ) : !opens ? (
+        ) : !opens || !p.targetComplete ? (
           <Button disabled={!canPush} onClick={pushOnly}>
-            Push branch
+            {replacement ? `Push to #${pr.number} instead` : 'Push branch'}
           </Button>
-        ) : p.pushed || gap ? (
+        ) : p.pushed || gap || (!matches && canOpen) ? (
           <Button disabled={!canOpen} onClick={() => void p.perform('create', p.createPR)}>
             Open pull request
           </Button>
         ) : (
-          <Button disabled={!canPush || !canOpen} onClick={() => void p.perform('push', p.pushAndOpen)}>
+          <Button disabled={!canPush || !canOpen || !matches} onClick={() => void p.perform('push', p.pushAndOpen)}>
             Push and open pull request
           </Button>
         )}
-        {(opens || p.uncertain) && (
+        {((opens && p.targetComplete) || p.uncertain) && (
           <Button variant="secondary" disabled={!canPush} onClick={pushOnly}>
             Push only
           </Button>

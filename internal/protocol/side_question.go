@@ -27,6 +27,8 @@ type RunSideAskParams struct {
 	// UseAssistant consents to sending this question and bounded context
 	// to the asker's own Assistant instead of the session's agent.
 	UseAssistant bool `json:"use_assistant,omitempty"`
+	// IncludeActivity consents to sharing Enhanced activity as well as Chat.
+	IncludeActivity bool `json:"include_activity,omitempty"`
 }
 
 type RunSideAskResult struct {

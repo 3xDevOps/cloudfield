@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
@@ -83,6 +84,9 @@ func DailyMethodForTest(method string, shape secretscreen.Shape, facts func(cont
 	if facts != nil {
 		dailyFacts[method] = func(_ *Server, ctx context.Context, _ json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {
 			read, err := facts(ctx)
+			if rpcErr := (*protocol.Error)(nil); errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
 			if err != nil {
 				return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 			}

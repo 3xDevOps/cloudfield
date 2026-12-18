@@ -232,6 +232,7 @@ func (s *Server) delegatePause(ctx context.Context, member domain.MemberID, _ js
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	s.drives.endAll(member, errDrivePause)
 	if w := s.cfg.Services.Wake; w != nil {
 		if err = w.Cancel(ctx, member, wake.ErrPaused); err != nil {
 			return nil, rpcError(err)

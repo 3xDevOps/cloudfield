@@ -32,7 +32,9 @@ func TestEnhancedRunKeepsItsGuideWhenQuestionsTurnOff(t *testing.T) {
 	if err = e.db.SetWorkspaceQuestions(ctx, e.ws.ID, false, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if fresh := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI}); fresh == card {
+	guide := interactiveGuide(run)
+	guide.Questions = false
+	if fresh := e.sched.runInstructions(guide); fresh == card {
 		t.Fatal("a guide built with questions off equals the launch guide; the test shows nothing")
 	}
 	if _, err = e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "second"}, false, nil); err != nil {

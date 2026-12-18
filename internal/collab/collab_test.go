@@ -1278,49 +1278,61 @@ func TestProtectCancelsMessagesQueuedBehindTheTurn(t *testing.T) {
 	}
 }
 
-func TestProtectedRunRejectsOwnerAndAdminSteering(t *testing.T) {
+// A protected session takes the owner's and an admin's steer and refuses
+// another collaborator's and a viewer's. Who is in control decides, as on
+// any session, whether a steer is sent at once or held.
+func TestAProtectedSessionTakesASteerFromItsOwnerAndAnAdmin(t *testing.T) {
 	st, clock, ws, owner, admin, run := setupCollab(t)
 	run.Protected = true
 	admin.Role = domain.RoleAdmin
+	teammate := &domain.Member{ID: "teammate", DisplayName: "Teammate", Role: domain.RoleCollaborator}
+	viewer := &domain.Member{ID: "viewer", DisplayName: "Viewer", Role: domain.RoleViewer}
+	st.members[teammate.ID], st.members[viewer.ID] = teammate, viewer
 	pty := &collabPTY{}
-	service, err := New(Config{Store: st, Runs: st, Workspaces: st, Inject: pty.Inject, Now: clock.Now})
+	ctl := control.New(control.Config{Now: clock.Now})
+	service, err := New(Config{Store: st, Runs: st, Workspaces: st, Inject: pty.Inject, Control: ctl, Now: clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, actor := range []*domain.Member{owner, admin} {
-		_, postErr := service.Post(context.Background(), MessageInput{
+	post := func(actor *domain.Member, key string) (Result, error) {
+		return service.Post(context.Background(), MessageInput{
 			WorkspaceID: ws.ID, RunID: run.ID, ActorID: actor.ID,
-			Kind: store.RoomMessageSteerRequest, Body: "must be refused",
-			IdempotencyKey: "protected-" + string(actor.ID),
+			Kind: store.RoomMessageSteerRequest, Body: key, IdempotencyKey: key,
 		})
-		if postErr == nil || !errors.Is(postErr, permissions.ErrDenied) {
-			t.Fatalf("protected steer by %s = %v, want permission denial", actor.Role, postErr)
+	}
+	for _, actor := range []*domain.Member{teammate, viewer} {
+		if _, postErr := post(actor, "refused-"+string(actor.ID)); !errors.Is(postErr, permissions.ErrDenied) {
+			t.Fatalf("protected steer by %s = %v, want permission denial", actor.ID, postErr)
 		}
 	}
 	if got := pty.Calls(); got != 0 {
-		t.Fatalf("protected steer PTY calls = %d, want 0", got)
+		t.Fatalf("refused steers PTY calls = %d, want 0", got)
 	}
-	run.Protected = false
-	queued, err := service.Post(context.Background(), MessageInput{
-		WorkspaceID: ws.ID, RunID: run.ID, ActorID: admin.ID,
-		Kind: store.RoomMessageSteerRequest, Body: "protect before delivery",
-		IdempotencyKey: "protected-delivery",
-	})
-	if err != nil {
-		t.Fatal("queue before protection: ", err)
+	sent, err := post(owner, "owner-sent")
+	if err != nil || sent.Receipt != ReceiptSent || pty.Calls() != 1 {
+		t.Fatalf("the owner's steer with nobody in control = %+v, %v, PTY calls %d; want sent once", sent, err, pty.Calls())
 	}
-	run.Protected = true
-	clock.Add(SteeringDelay)
-	if _, deliveryErr := service.DeliverDue(context.Background(), 10); deliveryErr != nil {
-		t.Fatal("deliver after protection: ", deliveryErr)
-	}
-	got, err := st.GetRoomMessage(context.Background(), queued.Message.ID)
+	lease, _, err := ctl.Acquire(string(run.ID), string(admin.ID), "admin-session", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Protection keeps the owner's and admins' messages.
-	if got.State != store.RoomMessageSent || pty.Calls() != 1 {
-		t.Fatalf("the admin's message queued before protection is %q, PTY calls %d; want sent once", got.State, pty.Calls())
+	held, err := post(owner, "owner-held")
+	if err != nil || held.Message == nil || held.Message.DeliverAfter == nil || pty.Calls() != 1 {
+		t.Fatalf("the owner's steer while the admin is in control = %+v, %v, PTY calls %d; want it held", held.Message, err, pty.Calls())
+	}
+	if err = ctl.Release(string(run.ID), admin.ID, lease.SessionID, lease.Generation); err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(SteeringDelay)
+	if _, deliveryErr := service.DeliverDue(context.Background(), 10); deliveryErr != nil {
+		t.Fatal("deliver the held steer: ", deliveryErr)
+	}
+	got, err := st.GetRoomMessage(context.Background(), held.Message.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.RoomMessageSent || pty.Calls() != 2 {
+		t.Fatalf("the owner's held steer is %q, PTY calls %d; want sent once it is due", got.State, pty.Calls())
 	}
 }
 

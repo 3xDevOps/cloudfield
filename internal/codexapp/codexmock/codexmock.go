@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"sync"
 )
 
@@ -18,6 +19,8 @@ type thread struct {
 	updatedAt int64
 	status    map[string]any
 	turns     []turn
+	// fields are further thread fields a test sets, such as agentRole.
+	fields map[string]any
 }
 
 type turn struct {
@@ -43,6 +46,14 @@ type Server struct {
 	failSteer bool
 	// silentSteer applies a turn/steer and never answers it.
 	silentSteer bool
+	// failStart refuses every turn/start as one for an unloaded thread.
+	failStart bool
+	// silentList leaves every thread/loaded/list unanswered, as a frozen
+	// app-server does, once listsLeft more are answered.
+	silentList bool
+	listsLeft  int
+	// readError, when set, is the error every thread/read answers.
+	readError map[string]any
 	// experimental is set by a client that opted into the experimental API,
 	// which Codex 0.131.0 needs to list a thread's turns.
 	experimental bool
@@ -69,6 +80,30 @@ func (s *Server) SilentSteers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.silentSteer = true
+}
+
+// FailStarts refuses every later turn/start as Codex refuses one for a
+// thread that unloaded.
+func (s *Server) FailStarts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failStart = true
+}
+
+// SilentLists answers n more thread/loaded/list requests and leaves every
+// later one unanswered.
+func (s *Server) SilentLists(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.silentList, s.listsLeft = true, n
+}
+
+// FailReads answers every later thread/read with the JSON-RPC error
+// failure, its code, message and data.
+func (s *Server) FailReads(failure map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readError = failure
 }
 
 // LateInterrupts makes every later turn/interrupt reach its turn after the
@@ -100,7 +135,9 @@ func (s *Server) Serve(in io.Reader, out io.Writer) {
 		result, failure := s.answer(msg.Method, msg.Params)
 		if _, never := result.(unanswered); msg.ID != nil && !never {
 			reply := map[string]any{"id": msg.ID}
-			if failure != "" {
+			if msg.Method == "thread/read" && s.readError != nil {
+				reply["error"] = s.readError
+			} else if failure != "" {
 				reply["error"] = map[string]any{"code": -32600, "message": failure}
 			} else {
 				reply["result"] = result
@@ -128,6 +165,12 @@ func (s *Server) answer(method string, raw json.RawMessage) (any, string) {
 		s.experimental = p.Capabilities.ExperimentalAPI
 		return map[string]any{"userAgent": "codexmock"}, ""
 	case "thread/loaded/list":
+		if s.silentList {
+			if s.listsLeft == 0 {
+				return unanswered{}, ""
+			}
+			s.listsLeft--
+		}
 		return map[string]any{"data": s.order}, ""
 	case "thread/read":
 		if t == nil {
@@ -150,7 +193,7 @@ func (s *Server) answer(method string, raw json.RawMessage) (any, string) {
 		}
 		return map[string]any{"data": []any{map[string]any{"id": last.id, "status": last.status, "items": items}}}, ""
 	case "turn/start":
-		if t == nil {
+		if t == nil || s.failStart {
 			return nil, "thread not found: " + p.ThreadID
 		}
 		if n := len(t.turns); n > 0 && t.turns[n-1].status == "inProgress" {
@@ -191,7 +234,19 @@ func (t *thread) json() map[string]any {
 	if t.parent != "" {
 		m["parentThreadId"] = t.parent
 	}
+	maps.Copy(m, t.fields)
 	return m
+}
+
+// SetField sets a further field of the thread, as thread/read returns it.
+func (s *Server) SetField(id, key string, value any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.threads[id]
+	if t.fields == nil {
+		t.fields = map[string]any{}
+	}
+	t.fields[key] = value
 }
 
 // send runs under s.mu, so lines never interleave.

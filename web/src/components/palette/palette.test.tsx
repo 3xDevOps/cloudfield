@@ -100,6 +100,18 @@ describe('command palette', () => {
     expect(useStore.getState().runs.run_old).toBeUndefined()
   })
 
+  it('finds a session by its working branch or backup and shows the working branch', async () => {
+    const record = toRecord(run({ branch: 'cloudfield/backup-81', working_branch: 'feature/billing' }))
+    useStore.setState({ runs: { [record.id]: record } })
+    open()
+    const search = screen.getByRole('combobox')
+    for (const value of ['feature/billing', 'backup-81']) {
+      fireEvent.change(search, { target: { value } })
+      const option = await screen.findByRole('option', { name: /feature\/billing/ })
+      expect(option.textContent).not.toContain('backup-81')
+    }
+  })
+
   it("finds a person's sessions by their name and shows only theirs on Home", async () => {
     const theirs = run({ id: 'run_bob', task: 'port the billing page', member_id: bob.id })
     useStore.setState({

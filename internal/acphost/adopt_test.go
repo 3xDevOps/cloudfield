@@ -45,6 +45,32 @@ func TestAdoptionTakesOverTheOpenTurnsPrompt(t *testing.T) {
 	_ = s
 }
 
+func TestAdoptedMailWakeReportsALateAuthRefusal(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "accepted"}})
+		<-call.ctx.Done()
+		return nil, nil
+	}
+	path := t.TempDir() + "/wake.jsonl"
+	s, _ := startMock(t, m, Config{LogPath: path})
+	if started, err := s.PromptIdle(WithMailWake(t.Context()), textPrompt("mail"), nil); !started || err != nil {
+		t.Fatalf("wake = %t, %v", started, err)
+	}
+	s.Detach()
+	_ = m.stdout.Close()
+	<-s.Done()
+	m = newMockAgent(t, loadFixture(t, "claude"))
+	m.onAdopt = func(*mockAgent) (any, *acp.RequestError) { return nil, acp.NewAuthRequired(nil) }
+	var refused bool
+	_, rec := startMock(t, m, Config{LogPath: path, OnMailWakeEnd: func(failed bool) { refused = failed }, Adopt: &Adoption{
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 1,
+	}})
+	if reason := rec.waitIdle(t); reason != "error" || !refused {
+		t.Fatalf("adopted turn ended %q, refused wake = %t", reason, refused)
+	}
+}
+
 func TestAdoptionInterruptsATurnWhosePromptNeverReachedTheAgent(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
 	// The keeper still holds turn 1's prompt, answered but not acked.

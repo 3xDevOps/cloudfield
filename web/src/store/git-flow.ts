@@ -89,7 +89,7 @@ export function layoutGraph(log: RunGitLogResult, expanded = false, previous?: G
   const base = log.merge_base ? rows.length : -1
   if (log.merge_base) {
     place.set(log.merge_base, { row: base, lane: 1 })
-    rows.push({ kind: 'base', key: `base:${log.merge_base}`, sha: log.merge_base, ref: log.base_ref })
+    rows.push({ kind: 'base', key: `base:${log.merge_base}`, sha: log.merge_base, ref: log.base_ref || 'the starting commit' })
   }
 
   const edges = new Map<string, GraphEdge>()
@@ -145,6 +145,7 @@ export interface ReadinessItem {
 export interface Readiness {
   items: ReadinessItem[]
   ready: boolean
+  conflictLog?: RunGitLogResult
 }
 
 const notChecked = 'Not checked yet'
@@ -193,12 +194,13 @@ function reviewItem(feedback: RunPRFeedbackResult | undefined): ReadinessItem {
   if (changes.length) return item('review', 'blocked', `Changes requested by ${changes.join(', ')}`, 'changes requested')
   if (feedback.error || feedback.truncated) return item('review', 'unknown', 'Incomplete answer from GitHub', 'reviews incomplete')
   if (approved.length) return item('review', 'ok', `Approved by ${approved.join(', ')}`, 'approved')
-  return item('review', 'pending', 'No approving review yet', 'awaiting review')
+  return item('review', 'pending', 'No approving review yet', 'awaiting review', 'neutral')
 }
 
-/** The log, when it measured what the pull request would merge: the same head, into the same base. */
+/** A fork's origin need not be the repository the pull request targets. */
 function comparedWith(log: RunGitLogResult | undefined, pr: RunPullRequest | null | undefined): RunGitLogResult | undefined {
-  if (!log || log.error) return undefined
+  if (!log || log.error || !log.base_ref) return undefined
+  if (pr && pr.repository !== pr.head_repository) return undefined
   if (pr && log.base_ref !== pr.base_branch && log.base_ref !== `origin/${pr.base_branch}`) return undefined
   if (pr?.state === 'open' && log.head !== pr.head_oid) return undefined
   return log
@@ -206,6 +208,12 @@ function comparedWith(log: RunGitLogResult | undefined, pr: RunPullRequest | nul
 
 /** Before a pull request the log only predicts: its base is the checkout's last fetch, so nothing it says counts as done. */
 function predicted(log: RunGitLogResult): [ReadinessItem, ReadinessItem] {
+  if (!log.base_ref) {
+    return [
+      item('conflicts', 'unknown', log.conflicts_error || 'No target branch fetched'),
+      item('base', 'unknown', 'Compared with the starting commit only'),
+    ]
+  }
   const ref = `${log.base_ref} as last fetched`
   const count = log.conflicts?.length ?? 0
   return [
@@ -224,10 +232,10 @@ const current = new Set(['CLEAN', 'UNSTABLE', 'HAS_HOOKS'])
 
 /** GitHub's own verdict on the pull request; the log, when it measured the same merge, names the files. */
 function reported(feedback: RunPRFeedbackResult, pr: RunPullRequest, read: RunGitLogResult | undefined): [ReadinessItem, ReadinessItem] {
-  const count = read?.conflicts?.length ?? 0
+  const count = read?.conflicts_error ? 0 : read?.conflicts?.length ?? 0
   const conflicts =
     feedback.mergeable === 'CONFLICTING'
-      ? item('conflicts', 'blocked', `GitHub reports conflicts with ${pr.base_branch}${count ? `: ${plural(count, 'file')}` : ''}`, count ? plural(count, 'conflict') : 'conflicts', 'needs-you')
+      ? item('conflicts', 'blocked', `GitHub reports conflicts with ${pr.base_branch}${count ? ` · ${plural(count, 'file')} as last fetched` : ''}`, count ? plural(count, 'conflict') : 'conflicts', 'needs-you')
       : feedback.mergeable === 'MERGEABLE'
         ? item('conflicts', 'ok', `None with ${pr.base_branch}`)
         : item('conflicts', 'unknown')
@@ -254,7 +262,8 @@ function unpushed(log: RunGitLogResult, pr: RunPullRequest): ReadinessItem {
 export function readiness(log: RunGitLogResult | undefined, feedback: RunPRFeedbackResult | undefined): Readiness {
   const pr = feedback?.pull_request
   const fresh = log && !log.error ? log : undefined
-  let [conflicts, base] = pr ? reported(feedback!, pr, comparedWith(fresh, pr)) : fresh ? predicted(fresh) : [item('conflicts', 'unknown'), item('base', 'unknown')]
+  const compared = comparedWith(fresh, pr)
+  let [conflicts, base] = pr ? reported(feedback!, pr, compared) : fresh ? predicted(fresh) : [item('conflicts', 'unknown'), item('base', 'unknown')]
   if (pr?.state === 'open' && fresh && fresh.head !== pr.head_oid) base = unpushed(fresh, pr)
   const items = [
     ...(pr?.state === 'open' && pr.draft ? [item('draft', 'pending', 'Draft: mark it ready for review on GitHub', 'draft')] : []),
@@ -263,7 +272,8 @@ export function readiness(log: RunGitLogResult | undefined, feedback: RunPRFeedb
     reviewItem(feedback),
     base,
   ]
-  return { items, ready: items.every((entry) => entry.state === 'ok') }
+  const conflictLog = conflicts.state === 'blocked' && compared?.conflicts?.length && !compared.conflicts_error ? compared : undefined
+  return { items, ready: items.every((entry) => entry.state === 'ok'), conflictLog }
 }
 
 type PRWord = 'Draft' | 'Open' | 'Merged' | 'Closed'
@@ -283,7 +293,7 @@ export interface HeadRow {
 }
 
 export function headRow(log: RunGitLogResult | undefined, pr: RunPullRequest | null | undefined, ready: Readiness): HeadRow {
-  const base = pr?.base_branch || log?.base_ref || 'the base'
+  const base = pr?.base_branch || log?.base_ref || (log ? 'the starting commit' : 'the base')
   if (pr?.state === 'merged') return { label: `Merged into ${base}`, state: 'merged', tone: 'done' }
   if (pr?.state === 'closed') return { label: 'Closed without merging', state: 'closed', tone: 'closed' }
   const blocker = (['blocked', 'pending', 'unknown'] as const).map((state) => ready.items.find((entry) => entry.state === state)).find(Boolean)
@@ -294,6 +304,7 @@ export function headRow(log: RunGitLogResult | undefined, pr: RunPullRequest | n
     return { label: 'Open pull request', state: state?.short ?? (log && !log.error ? `${log.ahead} ahead` : ''), tone: state?.tone ?? 'neutral' }
   }
   if (ready.ready) return { label: `Merge into ${base}`, state: 'ready', tone: 'done' }
+  if (conflicts.state === 'blocked') return { label: `Merge into ${base}`, state: conflicts.short, tone: conflicts.tone }
   return { label: `Merge into ${base}`, state: blocker!.short, tone: blocker!.tone }
 }
 
@@ -320,7 +331,7 @@ export function chooseAction(
 ): ActionKind | null {
   if (pr && pr.state !== 'open') return 'github'
   const conflicted = ready.items.find((entry) => entry.key === 'conflicts')!.state === 'blocked'
-  if (conflicted && can.prompt) return 'resolve'
+  if (conflicted && can.prompt && log?.branch && !log.error && (!pr || pr.head_oid === log.head)) return 'resolve'
   if (!pr) {
     if (log && !log.error && log.ahead > 0 && can.publish && can.create && !conflicted) return 'open-pr'
     return onChanges ? null : 'review'
@@ -331,15 +342,14 @@ export function chooseAction(
 }
 
 /** Names the files when the checkout's log found them; GitHub alone says only that there are conflicts. */
-export function resolvePrompt(log: RunGitLogResult | undefined, pr: RunPullRequest | null | undefined): string {
-  const base = pr ? `origin/${pr.base_branch}` : log?.base_ref ?? 'the base branch'
-  const branch = log?.branch || pr?.head_branch || 'the session branch'
-  const sameBase = !pr || log?.base_ref === base || log?.base_ref === pr.base_branch
-  const paths = sameBase ? (log?.conflicts ?? []).map((conflict) => `- ${conflict.path}`).join('\n') : ''
-  const found = paths && log
-    ? `Merging ${log.base_ref} (${log.base.slice(0, 12)}) into ${branch} conflicts in these files:\n${paths}`
-    : `GitHub reports that pull request #${pr?.number} conflicts with ${pr?.base_branch}.`
-  return `${found}\n\nFetch ${base}, merge it into ${branch}, resolve each conflict keeping the intent of both sides, run the checks, and commit the merge.`
+export function resolvePrompt(log: RunGitLogResult, pr: RunPullRequest | null): string {
+  const read = comparedWith(log, pr)
+  const paths = read && !read.conflicts_error ? read.conflicts.map(({ path }) => `- ${JSON.stringify(path)}`).join('\n') : ''
+  const target = pr ? `${pr.repository}:${pr.base_branch}` : log.base_ref
+  const found = paths && read
+    ? `Git found conflicts with ${read.base_ref} (${read.base.slice(0, 12)}) as last fetched. File names:\n${paths}`
+    : `GitHub reports that pull request #${pr?.number} conflicts with ${target}.`
+  return `${found}\n\nVerify the checkout is still on ${log.branch} at ${log.head}. If it moved or has uncommitted changes, stop and ask me. Fetch the current target (${target}) from its repository and check again. If it still conflicts, resolve the merge keeping both sides’ intent, run the checks, and commit locally. Do not push.`
 }
 
 export type PillState = 'failing' | 'running' | 'passing'

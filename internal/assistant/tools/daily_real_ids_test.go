@@ -16,6 +16,7 @@ import (
 var realLengthTested = map[string]string{
 	protocol.MethodDailyEnvironment:         "sshd TestEnvironmentCardShowsAContainerIDItCanShow",
 	protocol.MethodDailyCheckoutChange:      "sshd TestCommitCardInASHA256Repository",
+	protocol.MethodDailyDrive:               "sshd TestTerminalCardPinsTheIncarnation",
 	protocol.MethodWorkspaceMirrorWarm:      "sshd TestMirrorCardsWithRealLengthCommits",
 	protocol.MethodWorkspaceMirrorRefresh:   "sshd TestMirrorCardsWithRealLengthCommits",
 	protocol.MethodWorkspaceMirrorDisable:   "sshd TestMirrorCardsWithRealLengthCommits",

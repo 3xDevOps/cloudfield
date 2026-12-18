@@ -3,7 +3,7 @@
 // Assistant's line for the call. The cards are planted (daily-cards.ts) in
 // the shapes internal/sshd/daily_checkout.go writes.
 
-import { type Card, dailyOptions, editCard, editDiff, headerHolds, plantDaily, shop } from './daily-cards'
+import { type Card, dailyOptions, editCard, editDiff, headerHolds, plantDaily, reachable, shop } from './daily-cards'
 import { expect, test } from './fixtures'
 
 test.use({ serverOptions: dailyOptions, viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
@@ -138,7 +138,7 @@ test('a long conversation stays on its newest row as a card docks and is decline
   await expect(log.getByText('Kept the legacy export files.')).toBeInViewport()
 })
 
-test('Ask again on an expired card asks in one tap and leaves a typed draft alone', async ({ page, aether }) => {
+test('Ask again on an expired card asks in one tap, leaves a typed draft alone and stays off after a reload', async ({ page, aether }) => {
   const { alice } = await shop(aether)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
@@ -160,4 +160,45 @@ test('Ask again on an expired card asks in one tap and leaves a typed draft alon
   await expect(ask).toBeDisabled()
   expect(planted.prompts).toEqual([prompt])
   await expect(composer).toHaveValue('my own words')
+
+  await expect(ended.getByText(/^Asked again at \d{1,2}:\d{2}/)).toBeVisible()
+
+  await page.reload()
+  await expect(ended).toContainText('Expired. No answer in 10 minutes.')
+  await expect(ended.getByRole('button', { name: 'Dismiss' })).toBeEnabled()
+  await expect(ask).toBeDisabled()
+  await expect(ended.getByText(/^Asked again at \d{1,2}:\d{2}/)).toBeVisible()
+  expect(planted.prompts).toEqual([prompt])
+})
+
+test('Ask again on one client turns it off on the member\'s other client at once, and a failed send leaves both on', async ({ page, context, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(context)
+  const other = await context.newPage()
+  await page.goto(`${alice.url}&assistant=1`)
+  await other.goto(`${alice.url}&assistant=1`)
+  await planted.connected(2)
+  planted.raise(editCard)
+  planted.end(editCard, 'expired')
+  const card = (client: typeof page) => client.locator('#assistant').getByRole('group', { name: editCard.daily.title, exact: true })
+  for (const client of [page, other]) await expect(card(client)).toContainText('Expired. No answer in 10 minutes.')
+
+  planted.failNextPrompt()
+  const ask = card(page).getByRole('button', { name: 'Ask again' })
+  await reachable(ask)
+  await ask.click()
+  await expect(page.locator('#assistant').getByText('assistant.prompt: the assistant is not running')).toBeVisible()
+  for (const client of [page, other]) {
+    await expect(card(client).getByRole('button', { name: 'Ask again' })).toBeEnabled()
+    await expect(card(client).getByText(/^Asked again at/)).toHaveCount(0)
+  }
+  expect(planted.prompts).toEqual([])
+
+  await reachable(ask)
+  await ask.click()
+  for (const client of [page, other]) {
+    await expect(card(client).getByRole('button', { name: 'Ask again' })).toBeDisabled()
+    await expect(card(client).getByText(/^Asked again at \d{1,2}:\d{2}/)).toBeVisible()
+  }
+  expect(planted.prompts).toEqual([`Ask again: ${editCard.daily.title}`])
 })
