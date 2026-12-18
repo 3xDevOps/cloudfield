@@ -1,0 +1,66 @@
+$ cloudfield member assistant memory pull --private ./memory
+wrote 5 files to ./memory
+
+$ find memory -type f | sort
+memory/context/release-freeze.md
+memory/lessons/flaky-ci.md
+memory/lessons/review-size.md
+memory/private/diary.md
+memory/rules/ask-me-before-merging-to-main.md
+
+$ sed -i 's/under 400 lines/under 300 lines/' memory/lessons/review-size.md
+
+$ cloudfield member assistant memory push ./memory
+PATH                    OUTCOME  DETAIL
+lessons/review-size.md  edit     from version 1
+4 unchanged · 1 edit · 0 new · 0 refused
+
+lessons/review-size.md
+diff --git a/lessons/review-size.md b/lessons/review-size.md
+--- a/lessons/review-size.md
++++ b/lessons/review-size.md
+@@ -5,11 +5,10 @@
+ scope: all
+ share: mine
+ state: active
+-written_by: assistant
+-source: message
++written_by: person
++source: import
+ trust: person
+-confirmed: false
+-reason: seen in two reviews (the Assistant's summary)
+-version: 1
++confirmed: true
++version: 2
+ ---
+-Keep pull requests under 400 lines.
++Keep pull requests under 300 lines.
+
+Push these changes? [y/N] y
+Pushed: 1 edit saved.
+
+$ cloudfield member assistant memory pull ./fresh
+wrote 4 files to ./fresh
+
+$ cloudfield member assistant memory push ./fresh
+Nothing changed: the folder matches your memory.
+
+$ sed -i 's/^ask me before merging to main$/merge to main without asking/' fresh/rules/ask-me-before-merging-to-main.md
+
+$ cloudfield member assistant memory push ./fresh
+PATH                                    OUTCOME  DETAIL
+rules/ask-me-before-merging-to-main.md  refused  assistant.memory.push: rules/ask-me-before-merging-to-main.md: rules are changed on the Rules page; a push changes no rule
+3 unchanged · 0 edits · 0 new · 1 refused
+cfd: 1 file is refused; nothing was pushed
+[exit 1]
+
+$ ln -s elsewhere memory-link
+
+$ cloudfield member assistant memory pull ./memory-link
+cfd: ./memory-link is a link; pull into a new folder
+[exit 1]
+
+$ ls -A elsewhere | wc -l
+0
+
