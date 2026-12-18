@@ -403,6 +403,9 @@ lint:
 vet-client:
 	set -e; for os in windows darwin; do \
 		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
+		if printf '%s\n' "$$pkgs" | grep -Fxq '$(MODULE)/internal/artifact'; then \
+			echo "$$os client depends on the server's VM recovery storage" >&2; exit 1; \
+		fi; \
 		GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet $$pkgs; \
 	done
 
