@@ -448,6 +448,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 		}
 		if purpose == EnvironmentPurposeRun && run != nil && s.sessionVMs() {
+			if !confined {
+				if err := s.restoreMissingState(ctx, run); err != nil {
+					return nil, err
+				}
+			}
 			state, stateErr := s.vmStateMounts(run.ID, confined, member.ID, profile, home, env)
 			if stateErr != nil {
 				return nil, stateErr

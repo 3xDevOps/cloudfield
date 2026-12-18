@@ -31,6 +31,8 @@ versions before following instructions for a different release.
 - **The server is short of resources** - Ask the operator to check
   [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
   before retrying.
+- **`Paused by the operator`** - The person who runs the server paused
+  this one session: see [A session paused by the operator](#a-session-paused-by-the-operator).
 
 ## Getting help
 
@@ -102,7 +104,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
-| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
+| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. With `limit-notices` on, the session's agent gets one notice per limit in its inbox ([Limit notices and the session's size](coordination.md#limit-notices-and-the-sessions-size)). |
 | A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic, unless the sandbox reaches its [disk limit](#disk-limit-per-session). The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size. | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
@@ -550,6 +552,8 @@ a line free, above what is booked by writes under way:
 
 | Write | Leaves free |
 | --- | --- |
+| A recovery block or manifest for a running session VM | The growth line plus 4 GiB |
+| A recovery block or manifest for a stopped session VM | The reserve |
 | A wake (1 GiB); the helper disk a VM starts with | Nothing |
 | A save of a session VM's memory; a VM's own copy of its cache disk | The reserve |
 | A launch, an environment terminal, a browser or another new container or VM (1 GiB); the checkout disk a launch builds | The growth line |
@@ -560,6 +564,12 @@ a line free, above what is booked by writes under way:
 | 629 GB filesystem, 29 GiB RAM, `session-runtime vm` | 20 GiB | 29 GiB | 49 GiB | 53 GiB |
 | 64 GB filesystem, 8 GiB RAM, `session-runtime vm` | 5 GiB | 6 GiB | 11 GiB | 15 GiB |
 | 64 GB filesystem, containers | 5 GiB | none | 5 GiB | 9 GiB |
+
+With `carry-git-work` and `durable-commits` enabled together, a live
+recovery copy that lacks room waits for a later attempt. A stopped VM
+keeps its disks until the required copy succeeds. This can also delay a
+kill or a delete that must first stop the VM. Free space on the data
+filesystem and retry. Keep `artifacts/` and `artifact.key` intact.
 
 Cloudfield frees space on its own, on every poll and before refusing a
 launch. When a filesystem is 85% full it removes, at most every 5 minutes
@@ -1219,6 +1229,22 @@ restart it tells of a VM it finds frozen, and of no earlier freeze or save.
 The session's own agent reads the same lines as `vm_held_back` in `aether-internal
 status` and `aether_status` ([coordination.md](coordination.md)), as
 evidence, not proof, that a timeout was the machine's and not its work's.
+
+## A session paused by the operator
+
+On an [operator-managed server](install.md#operator-managed-servers) the
+operator can pause one session. It shows as paused with
+`Paused by the operator: <reason>`, and no message, watch or schedule
+wakes it. Mail sent to it is kept. Your other sessions keep running.
+
+A session that shows `Paused by the operator: <reason>. Resume the
+session to continue.` is yours to resume with `cfd resume <session>`.
+Otherwise `cfd resume <session>` answers one of two lines:
+
+- `Paused by the operator: <reason>. An admin can resume it.` - A member
+  with the admin or super admin role runs `cfd resume <session>`.
+- `Paused by the operator: <reason>. Only the operator can resume it.` -
+  Ask the operator. Nobody on the server can resume it.
 
 ## Capture an unresponsive host
 

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -231,9 +232,12 @@ type Config struct {
 	FirstEventGrace  time.Duration
 	StreamQuietGrace time.Duration
 	PollInterval     time.Duration
-	RunSleepAfter    time.Duration
-	VMSleepAfter     time.Duration
-	VMUnloadAfter    time.Duration
+	// LimitNotices is limit-notices: a session's agent is told of the
+	// limits the session runs into, and run.size answers.
+	LimitNotices  bool
+	RunSleepAfter time.Duration
+	VMSleepAfter  time.Duration
+	VMUnloadAfter time.Duration
 	// ScopedSessions and RepositoryTokens are the scheduler's.
 	ScopedSessions   bool
 	RepositoryTokens scheduler.RepositoryTokens
@@ -627,10 +631,23 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	var statePoints scheduler.StatePointStore
+	var stateObjects *artifact.Folder
+	if cfg.CarryGitWork && cfg.DurableCommits && cfg.SessionRuntime == SessionRuntimeVM {
+		stateObjects, err = artifact.OpenLocal(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
+		}
+		stateObjects.Ledger = ledger
+		statePoints = s.db
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		Operator:       cfg.Operator,
 		DurableHistory: cfg.DurableCommits,
+		StatePoints:    statePoints,
+		StateObjects:   stateObjects,
 		Store:          s.db.WithSpares(),
+		Holds:          s.db,
 		Runtime:        s.rt,
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
@@ -662,6 +679,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		FirstEventGrace:      cfg.FirstEventGrace,
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
+		LimitNotices:         cfg.LimitNotices,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
@@ -729,6 +747,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Git:             lazyGit{s.git},
 		PTY:             s.pty,
 		Runs:            s.sched,
+		Holds:           s.sched,
 		Carry:           s.carry,
 		Recovered:       s.sched.RecoveryReady(),
 		Control:         s.control,

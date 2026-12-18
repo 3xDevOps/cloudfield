@@ -38,6 +38,10 @@ type fakeRuntime struct {
 	createHook  func()
 	// pauseErr, when set, is what every Pause fails with.
 	pauseErr error
+	// pauseHook, when set, runs as each Pause starts.
+	pauseHook func()
+	// pauseBlock, when set, answers each Pause in the runtime's place.
+	pauseBlock func(context.Context, runtime.ID) error
 	// resumeHook, when set, runs as each Resume starts.
 	resumeHook func()
 	idByName   bool // one id per container name, as the VM runtime gives a session
@@ -287,10 +291,18 @@ func (r *fakeRuntime) Start(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
-func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
+func (r *fakeRuntime) Pause(ctx context.Context, id runtime.ID) error {
 	r.mu.Lock()
-	pauseErr := r.pauseErr
+	pauseErr, hook, block := r.pauseErr, r.pauseHook, r.pauseBlock
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if block != nil {
+		if err := block(ctx, id); err != nil {
+			return err
+		}
+	}
 	if pauseErr != nil {
 		return pauseErr
 	}

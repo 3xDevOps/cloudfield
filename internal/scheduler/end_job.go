@@ -438,6 +438,13 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		if booted || !saved {
 			return booted
 		}
+		// A held VM is not run again, even to save its work: the end
+		// keeps its checkout.
+		if held := s.checkOperatorHold(ctx, run); held != nil {
+			saved = false
+			s.noBoot(ctx, entry, held)
+			return false
+		}
 		release, err := s.bootForEnd(entry, booter, cid)
 		switch {
 		case err == nil:

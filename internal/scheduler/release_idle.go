@@ -121,6 +121,9 @@ func (s *Scheduler) releasing(entry *supervised) bool {
 func (s *Scheduler) releaseHold(e *supervised) string {
 	s.mu.Lock()
 	hold := e.releaseHoldLocked()
+	if hold == "" && s.heldLocked(e.runID) != nil {
+		hold = "a hold by the operator"
+	}
 	s.mu.Unlock()
 	if hold == "" && s.agentAtWork(e) {
 		hold = "the agent's work"

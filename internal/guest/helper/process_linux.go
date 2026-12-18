@@ -43,6 +43,7 @@ const (
 var (
 	errInvalid = errors.New("invalid process")
 	errExists  = errors.New("process ID was already used")
+	errFull    = fmt.Errorf("the VM has been given the %d process IDs a bare VM takes", guest.MaxBareProcesses)
 	errPaused  = errors.New("the session is paused")
 	errUnknown = errors.New("no such process")
 	errExited  = errors.New("process exited")
@@ -108,6 +109,11 @@ type processes struct {
 	// sessionFrozen refuses session processes while FreezeSession holds the
 	// session: one forked into a frozen cgroup never reaches exec.
 	sessionFrozen bool
+	// bare is the table of a bare VM: no record is forgotten, so an ID
+	// stays used and its output stays readable for the VM's life, and
+	// kept counts the IDs taken, beside the main process's.
+	bare bool
+	kept int
 }
 
 // forked is a child between its fork and its program's start.
@@ -181,8 +187,16 @@ func (t *processes) spawn(spec spawnSpec) (*process, error) {
 	if _, ok := t.byID[spec.ID]; ok {
 		return nil, errExists
 	}
+	counted := t.bare && spec.ID != guest.MainID
+	if counted && t.kept >= guest.MaxBareProcesses {
+		return nil, errFull
+	}
 	if t.sessionFrozen && spec.inSession() {
 		return nil, errPaused
+	}
+	// From here the ID is in the table, whatever becomes of its program.
+	if counted {
+		t.kept++
 	}
 	p := &process{
 		id: spec.ID, done: make(chan struct{}),
@@ -602,6 +616,9 @@ func (t *processes) retire(p *process) {
 	}
 	t.exits++
 	p.exit = t.exits
+	if t.bare {
+		return
+	}
 	t.exited = append(t.exited, p.id)
 	older := len(t.exited) - maxExited
 	kept := t.exited[:0]

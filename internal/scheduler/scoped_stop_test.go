@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/repotoken"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type scopedVMs struct{ *haltRuntime }
@@ -108,6 +109,38 @@ func TestAScopedVMStaysPausedWhereAStopWouldLoseSomething(t *testing.T) {
 				t.Fatalf("the session reads %+v, want it in memory", state)
 			}
 		})
+	}
+}
+
+// The operator's hold leaves a scoped session's VM as it stands at its stop
+// mark: paused in memory, neither run again nor stopped, with nothing
+// saved. The mark stops it once the hold is released.
+func TestAHeldScopedVMStaysPausedAtItsStopMark(t *testing.T) {
+	t.Parallel()
+	e, hr, cid := newScopedStopEnv(t, time.Hour)
+	holdsOn(e)
+	ctx := t.Context()
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if err := e.sched.HoldForOperator(ctx, run, store.HoldProvider, "report 1"); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	entry := e.entryOf(run)
+	if err := e.sched.unloadIdle(ctx, entry); err != errStayAwake {
+		t.Fatalf("unloadIdle of a held VM = %v, want the VM left as it is", err)
+	}
+	if state := e.sched.Sleep(run); !state.InMemory || !hr.Halted(ctx, cid) || containerState(e.container(t, run)) == "stopped" {
+		t.Fatalf("the held session reads %+v, halted %v, its VM %s; want it paused in memory", state, hr.Halted(ctx, cid), containerState(e.container(t, run)))
+	}
+	if err := e.sched.ReleaseOperatorHold(ctx, run, HoldActor{}, "report 1 closed"); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if err := e.sched.unloadIdle(ctx, entry); err != nil {
+		t.Fatalf("unloadIdle after the release: %v", err)
+	}
+	if state := e.sched.Sleep(run); state.InMemory || state.Saved || containerState(e.container(t, run)) != "stopped" || hr.unhalts.Load() != 0 || hr.saveCount() != 0 {
+		t.Fatalf("after the release the session reads %+v, its VM %s after %d unhalts and %d saves; want it stopped as it stood, with its disks kept",
+			state, containerState(e.container(t, run)), hr.unhalts.Load(), hr.saveCount())
 	}
 }
 
