@@ -39,6 +39,10 @@ type Message struct {
 	Notice           bool
 	Clear            bool
 	Card             string
+	Answer           *Answer
+	// Still, when set, is read before each device is sent the message;
+	// once it is false, no further device is.
+	Still func(context.Context) bool
 }
 
 type message struct {
@@ -53,7 +57,7 @@ type message struct {
 // Deliver does not wait for member to leave a dashboard. No result means
 // member has no device.
 func (s *Service) Deliver(ctx context.Context, member domain.MemberID, m Message) ([]DeviceResult, error) {
-	n := notification{Title: clip(m.Title, fallbackTitleRunes), Body: clip(m.Body, maxBodyRunes), Run: string(m.Run), Notice: m.Notice, Card: m.Card}
+	n := notification{Title: clip(m.Title, fallbackTitleRunes), Body: clip(m.Body, maxBodyRunes), Run: string(m.Run), Notice: m.Notice, Card: m.Card, Answer: m.Answer}
 	if m.Clear {
 		n.Body, n.Clear = cmp.Or(n.Body, clearedBody), true
 	}
@@ -69,7 +73,7 @@ func (s *Service) Deliver(ctx context.Context, member domain.MemberID, m Message
 	if m.Topic != "" {
 		topic = topicOf(m.Topic)
 	}
-	return s.deliverPayload(ctx, member, payload, topic, urgency)
+	return s.deliverPayload(ctx, member, payload, topic, urgency, m.Still)
 }
 
 // Inform tells member n on every device at once, then through the sink: no
@@ -110,17 +114,20 @@ func (s *Service) Push(ctx context.Context, member domain.MemberID, m Message, n
 		results, deliverErr := s.Deliver(ctx, member, m)
 		return results, false, deliverErr
 	}
-	results, err := s.deliverPayload(ctx, member, sum.payload, sum.topic, sum.urgency)
+	results, err := s.deliverPayload(ctx, member, sum.payload, sum.topic, sum.urgency, nil)
 	return results, true, err
 }
 
-func (s *Service) deliverPayload(ctx context.Context, member domain.MemberID, payload []byte, topic, urgency string) ([]DeviceResult, error) {
+func (s *Service) deliverPayload(ctx context.Context, member domain.MemberID, payload []byte, topic, urgency string, still func(context.Context) bool) ([]DeviceResult, error) {
 	subs, err := s.store.ListPushSubscriptions(ctx, member)
 	if err != nil {
 		return nil, fmt.Errorf("push: list subscriptions: %w", err)
 	}
 	results := make([]DeviceResult, 0, len(subs))
 	for _, sub := range subs {
+		if still != nil && !still(ctx) {
+			break
+		}
 		r := DeviceResult{Status: DeviceDelivered}
 		if err := s.send(ctx, sub, payload, topic, urgency); err != nil {
 			r.Status, r.Err = DeviceFailed, err

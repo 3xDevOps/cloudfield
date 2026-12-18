@@ -3,11 +3,15 @@ package push
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func carryInput(id, title string, to domain.MemberID) domain.RunInputRequest {
@@ -204,4 +208,135 @@ func TestACarryRequestWithNewWordsIsPushedAgainOnce(t *testing.T) {
 	}
 	phone.expect(t, notification{Title: "Fix the login form", Body: next.Title, Run: string(run.ID)})
 	phone.expectNone(t, testQuiet)
+}
+
+func TestUnconfinedStartIsAnsweredFromThePush(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	raise := func(kind string) domain.RunInputRequest {
+		t.Helper()
+		r := store.CarryRequest{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: kind, Ref: "refs/heads/fix-login-form", Old: "o1", New: "n1", CreatedAt: time.Now()}
+		if err := h.db.CreateCarryRequest(h.ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		return carryInput(r.ID, kind+" request", h.ada.ID)
+	}
+	start, force := raise(string(carry.RequestStart)), raise(string(carry.RequestForcePush))
+	next := func() notification {
+		t.Helper()
+		select {
+		case got := <-phone.received:
+			return got
+		case <-time.After(10 * time.Second):
+			t.Fatal("no notification arrived")
+		}
+		return notification{}
+	}
+
+	h.runs.set(run.ID, start)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start}})
+	want := Answer{Run: string(run.ID), Request: start.ID, Allow: "Start with my GitHub login", Deny: "Keep it stopped"}
+	if got := next(); got.Body != start.Title || got.Answer == nil || *got.Answer != want {
+		t.Fatalf("the start request's push = %+v (answer %+v), want answer %+v", got, got.Answer, want)
+	}
+
+	h.runs.set(run.ID, start, force)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start, force}})
+	if got := next(); got.Body != force.Title || got.Answer != nil {
+		t.Fatalf("the force push's push = %+v, want no answer on the device", got)
+	}
+}
+
+// TestACarryRequestHeldByQuietHoursIsPushedWhenTheyAreShortened: a carry
+// request raised in quiet hours waits for their end, and is pushed at once
+// when the member saves hours that ended, with no other event.
+func TestACarryRequestHeldByQuietHoursIsPushedWhenTheyAreShortened(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	now := h.clock.now().UTC()
+	prefs := store.NotifyPrefs{Push: true, Level: protocol.NotifyBlockers, DigestAt: now.Add(10 * time.Hour).Format("15:04"),
+		QuietStart: now.Add(-time.Hour).Format("15:04"), QuietEnd: now.Add(8 * time.Hour).Format("15:04"), QuietTZ: "UTC"}
+	if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, prefs); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge #7 into main", h.ada.ID)
+	h.runs.set(run.ID, merge)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{merge}})
+	phone.expectNone(t, testQuiet)
+
+	prefs.QuietEnd = now.Add(-time.Minute).Format("15:04")
+	if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, prefs); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.PrefsChanged()
+	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
+}
+
+// TestAWithdrawnCarryRequestIsNotPushed: a carry request whose stored row
+// no longer waits is not pushed, though it is still among the run's
+// inputs; one beside it that waits is.
+func TestAWithdrawnCarryRequestIsNotPushed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	raise := func(kind string) domain.RunInputRequest {
+		t.Helper()
+		r := store.CarryRequest{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: kind, Ref: "refs/heads/fix-login-form", Old: "o1", New: "n1", CreatedAt: time.Now()}
+		if err := h.db.CreateCarryRequest(h.ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		return carryInput(r.ID, kind+" request", h.ada.ID)
+	}
+	start, force := raise(string(carry.RequestStart)), raise(string(carry.RequestForcePush))
+	if _, err := h.db.WithdrawCarryStarts(h.ctx, run.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.set(run.ID, start, force)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start, force}})
+	phone.expect(t, notification{Title: "Fix the login form", Body: force.Title, Run: string(run.ID)})
+	phone.expectNone(t, testQuiet)
+}
+
+// TestACarryRequestClosedWhileOneDeviceStallsReachesNoOtherDevice: a carry
+// request decided while its push to the first device stalls is not sent to
+// the member's next device, and both devices are then cleared.
+func TestACarryRequestClosedWhileOneDeviceStallsReachesNoOtherDevice(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	laptop, phone := h.subscribe(h.ada), h.subscribe(h.ada)
+	laptop.slow.Store(true)
+	var once sync.Once
+	release := func() { once.Do(func() { laptop.slow.Store(false); close(laptop.release) }) }
+	t.Cleanup(release)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	r := store.CarryRequest{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: string(carry.RequestStart), CreatedAt: time.Now()}
+	if err := h.db.CreateCarryRequest(h.ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	start := carryInput(r.ID, "Start it?", h.ada.ID)
+	h.runs.set(run.ID, start)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start}})
+	select {
+	case got := <-laptop.received:
+		if got.Body != start.Title || got.Answer == nil {
+			t.Fatalf("the laptop's push = %+v, want the start request", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the laptop was not pushed the start request")
+	}
+
+	if _, err := h.db.WithdrawCarryStarts(h.ctx, run.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	release()
+	cleared := notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true}
+	phone.expect(t, cleared)
+	laptop.expect(t, cleared)
 }

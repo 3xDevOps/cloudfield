@@ -256,7 +256,7 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 	}
 	d := store.DelegateAction{Member: member, NeedKey: domain.QuestionNeed(q.ID), Call: method, At: time.Now()}
 	if passed {
-		d.GrantID, d.GrantVersion = pass.GrantID, pass.GrantVersion
+		d.GrantID, d.GrantVersion, a.OpenOnly = pass.GrantID, pass.GrantVersion, pass.Judged
 		a.Through = fmt.Sprintf("Assistant under grant %s v%d", pass.GrantID, pass.GrantVersion)
 	}
 	held, err := st.IntendDelegateAction(ctx, d)
@@ -341,6 +341,9 @@ func (s *Server) admitRecipient(ctx context.Context, member domain.MemberID, run
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	admitted := func(holder control.Snapshot, held bool) error {
+		if perr := s.transcriptRefusal(ctx, member, run); perr != nil {
+			return perr
+		}
 		if held && holder.MemberID != member {
 			return s.controlRefusal(ctx, &controlHeldError{holder: holder.MemberID}, method, run, "the question is theirs to answer")
 		}

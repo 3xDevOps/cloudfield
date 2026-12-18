@@ -506,3 +506,31 @@ func TestServeFlagsReadBothVariableNames(t *testing.T) {
 		t.Errorf("browser image = %q, want the CLOUDFIELD_ value to win", *o.browserImage)
 	}
 }
+
+// TestAssistantCarryAnswersOptionDefaultsOff: carried answers start off,
+// and the flag and the config-file key both turn them on.
+func TestAssistantCarryAnswersOptionDefaultsOff(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if *o.assistantCarry {
+		t.Fatal("assistant-carry-answers defaults on")
+	}
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"assistant-carry-answers": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	fs = flag.NewFlagSet("serve", flag.ContinueOnError)
+	o = serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := applyConfigFile(fs, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if !*o.assistantCarry {
+		t.Fatal("assistant-carry-answers from the config file is off")
+	}
+}

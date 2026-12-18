@@ -121,6 +121,13 @@ func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker
 		if revoked {
 			return ompbroker.Account{}, fmt.Errorf("session %s may no longer use %s's account", session, run.AccountMember())
 		}
+		carried, err := s.carriedOrChildOfCarried(ctx, run)
+		if err != nil {
+			return ompbroker.Account{}, err
+		}
+		if carried {
+			return ompbroker.Account{}, fmt.Errorf("session %s runs as a carried session, which holds no omp login", session)
+		}
 		account = run.AccountMember()
 		shared = account != runLauncher(run)
 	}
@@ -133,6 +140,24 @@ func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker
 	}
 	prepare := func(ctx context.Context) (int, int, error) { return s.prepareOMPBroker(ctx, account) }
 	return ompbroker.Account{ID: string(account), Home: home, Shared: shared, Prepare: prepare}, nil
+}
+
+// carriedOrChildOfCarried reports whether run's newest sandbox, or its
+// parent session's, started confined, as recorded in the store.
+func (s *Scheduler) carriedOrChildOfCarried(ctx context.Context, run *domain.Run) (bool, error) {
+	confiner := s.confiner()
+	if confiner == nil {
+		return false, nil
+	}
+	for _, id := range []domain.RunID{run.ID, run.ParentRunID} {
+		if id == "" {
+			continue
+		}
+		if _, confined, err := confiner.Sandbox(ctx, id); err != nil || confined {
+			return confined, err
+		}
+	}
+	return false, nil
 }
 
 // ompBeforeBroker reports whether run is an omp session whose VM was made

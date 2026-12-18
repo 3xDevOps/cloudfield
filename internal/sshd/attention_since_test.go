@@ -54,11 +54,11 @@ func TestAttentionSinceIsWhenTheRequestOpened(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if record := e.srv.runSnapshot(row); record.NeedsYouSince == nil || *record.NeedsYouSince != want {
+		if record := e.srv.runSnapshot(t.Context(), e.member.ID, row); record.NeedsYouSince == nil || *record.NeedsYouSince != want {
 			t.Fatalf("parked %v: needs_you_since = %v, want %s", parked, record.NeedsYouSince, want)
 		}
 		e.runs.setPaused(run.ID, true)
-		if record := e.srv.runSnapshot(row); record.NeedsYouSince != nil {
+		if record := e.srv.runSnapshot(t.Context(), e.member.ID, row); record.NeedsYouSince != nil {
 			t.Fatalf("parked %v: needs_you_since = %s on a paused session", parked, *record.NeedsYouSince)
 		}
 		e.runs.setPaused(run.ID, false)
@@ -74,7 +74,7 @@ func TestAttentionSinceIsWhenTheRequestOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record := e.srv.runSnapshot(row); record.NeedsYouSince != nil {
+	if record := e.srv.runSnapshot(t.Context(), e.member.ID, row); record.NeedsYouSince != nil {
 		t.Fatalf("needs_you_since = %s on a working session", *record.NeedsYouSince)
 	}
 }
@@ -100,11 +100,11 @@ func TestABackgroundQuestionNeedsNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	set(acphost.RequestQuestion, "question")
-	if record := e.srv.runSnapshot(row); record.NeedsYouSince != nil {
+	if record := e.srv.runSnapshot(t.Context(), e.member.ID, row); record.NeedsYouSince != nil {
 		t.Fatalf("needs_you_since = %s for a question nobody can answer", *record.NeedsYouSince)
 	}
 	set(acphost.RequestPermission, "permission")
-	if record := e.srv.runSnapshot(row); record.NeedsYouSince == nil || *record.NeedsYouSince != asked.Format(time.RFC3339Nano) {
+	if record := e.srv.runSnapshot(t.Context(), e.member.ID, row); record.NeedsYouSince == nil || *record.NeedsYouSince != asked.Format(time.RFC3339Nano) {
 		t.Fatalf("needs_you_since = %v for a permission request, want %s", record.NeedsYouSince, asked.Format(time.RFC3339Nano))
 	}
 }

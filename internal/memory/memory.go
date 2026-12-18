@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -60,10 +61,17 @@ type Config struct {
 
 type Service struct {
 	cfg Config
+	// carried hides from a reader the tasks carried sessions outside its
+	// reach gave their subsessions; nil hides none.
+	carried *carry.Service
 	// agentWrites makes a run's note count and its next insert one step,
 	// so concurrent adds from one run cannot pass its limit.
 	agentWrites sync.Mutex
 }
+
+// SetCarriedReads sets what hides the tasks carried sessions gave their
+// subsessions, before the service serves.
+func (s *Service) SetCarriedReads(c *carry.Service) { s.carried = c }
 
 func New(cfg Config) (*Service, error) {
 	if cfg.Store == nil || cfg.Bus == nil || cfg.Log == nil {

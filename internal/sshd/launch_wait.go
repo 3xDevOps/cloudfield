@@ -126,7 +126,7 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
 		MemberID: member, WorkspaceID: domain.WorkspaceID(p.WorkspaceID), IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: params,
 		Harness: p.Harness, Task: strings.ToValidUTF8(p.Task[:min(len(p.Task), waitingTaskBytes)], ""),
-		Base: *selected, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, Refusal: refusal.Error(),
+		Base: *selected, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, InPerson: domain.InPersonFrom(ctx), Refusal: refusal.Error(),
 	}, maxWaitingLaunches, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):
@@ -444,7 +444,8 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	done := make(chan *protocol.Error, 1)
 	go func() {
 		defer s.wg.Done()
-		_, perr := local.Call(domain.WithVia(context.WithValue(ctx, launchAttemptKey{}, attempt), in.Via), in.Method, params)
+		try := domain.WithInPersonAs(domain.WithVia(context.WithValue(ctx, launchAttemptKey{}, attempt), in.Via), in.InPerson)
+		_, perr := local.Call(try, in.Method, params)
 		done <- perr
 	}()
 	started := func() bool {
