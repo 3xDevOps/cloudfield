@@ -376,6 +376,12 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		} else if !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
+		if still, guarded := ctx.Value(guardKey{}).(func() error); guarded {
+			if err = still(); err != nil {
+				s.admit.release(start)
+				return refusal{err}
+			}
+		}
 		if err = s.admit.spend(start, req.GetReservation()); err != nil {
 			return refusal{err}
 		}
@@ -476,6 +482,16 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 	}
 	st.Holds = s.held(v.Key)
 	return st
+}
+
+type guardKey struct{}
+
+// Guarded is ctx for a Call that makes a VM only while still returns nil.
+// The create asks it once it has waited its turn and passed the machine's
+// gate, just before it spends its admission and makes the VM: an error
+// refuses the create and gives up the room it was admitted.
+func Guarded(ctx context.Context, still func() error) context.Context {
+	return context.WithValue(ctx, guardKey{}, still)
 }
 
 // Takes refuses the VM a create of session run at generation asks for

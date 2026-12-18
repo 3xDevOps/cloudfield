@@ -595,3 +595,94 @@ func TestTwoCreatesOfOneSessionMakeOneVM(t *testing.T) {
 		t.Errorf("the machine made %d VMs for %d sessions", creates, sessions)
 	}
 }
+
+// A create that waited its turn until its statement's end takes nothing.
+func TestACreateThatWaitedPastItsEndTakesNothing(t *testing.T) {
+	h := newCreateHouse(t)
+	first, l := h.on(teamA, firstOfA)
+	end := time.Now().Add(3 * time.Second).Truncate(time.Second)
+	statement := h.stated(firstOfA, teamA, "run-8", 1, 1, func(s *placementv1.Statement) {
+		s.EndBy, s.CreateBy = signed.At(end), signed.At(end.Add(30*time.Second))
+	})
+	unlock := h.service.creating.lock(teamA + "/run-8")
+	done := make(chan *hostpb.CallReply, 1)
+	go func() { done <- h.create(first, statement, asks("run-8", 1)) }()
+	for waiting := 0; waiting != 2; time.Sleep(time.Millisecond) {
+		if !time.Now().Before(end) {
+			t.Fatal("the create did not wait its session's turn")
+		}
+		h.service.creating.mu.Lock()
+		waiting = h.service.creating.held[teamA+"/run-8"].waiting
+		h.service.creating.mu.Unlock()
+	}
+	time.Sleep(time.Until(end) + 10*time.Millisecond)
+	unlock()
+	if reply := <-done; reply.GetStatus() != hostcall.StatusRefused {
+		t.Errorf("a create that waited past its statement's end: %v", reply)
+	}
+	if _, ok := h.record(l, "run-8"); ok || len(h.did()) != 0 {
+		t.Errorf("a create that waited past its statement's end left a record, %t, or reached the machine: %v", ok, h.did())
+	}
+}
+
+// What lets a create begin is asked again once it has waited at the
+// machine's gate, just before the VM is made: a create whose statement
+// ended, whose link closed, whose team was withdrawn or whose machine may
+// start no VM by then makes none, gives back the room it was admitted,
+// and stays refused when asked again.
+func TestACreateWhoseAuthorityWentAtTheGateMakesNothing(t *testing.T) {
+	var end time.Time
+	for _, c := range []struct {
+		name string
+		gone func(h *house, l *workercheck.Link)
+		back func(h *house)
+	}{
+		{"its statement ended", func(*house, *workercheck.Link) { time.Sleep(time.Until(end) + 10*time.Millisecond) }, nil},
+		{"the machine may start no VM", func(h *house, _ *workercheck.Link) { h.s.LocalReady(false) }, func(h *house) { h.s.LocalReady(true) }},
+		{"its link closed", func(h *house, l *workercheck.Link) { h.s.CloseLink(l) }, nil},
+		{"its team was withdrawn", func(h *house, _ *workercheck.Link) {
+			if err := h.order(h.s, teamA, workercheck.ActionWithdraw, 3, 2); err != nil {
+				h.t.Error(err)
+			}
+		}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newCreateHouse(t)
+			h.tight.Store(true)
+			first, l := h.on(teamA, firstOfA)
+			spare, _ := h.on(teamA, firstOfA)
+			other, _ := h.on(teamB, onlyOfB)
+			end = time.Now().Add(3 * time.Second).Truncate(time.Second)
+			statement := h.stated(firstOfA, teamA, "run-8", 1, 1, func(s *placementv1.Statement) {
+				s.EndBy, s.CreateBy = signed.At(end), signed.At(end.Add(30*time.Second))
+			})
+			passed := 0
+			h.atGate = func(string) {
+				if passed++; passed == 2 {
+					c.gone(h, l)
+				}
+			}
+			reply := h.create(first, statement, asks("run-8", 1))
+			h.atGate = nil
+			if reply.GetStatus() != hostcall.StatusRefused || passed != 2 {
+				t.Errorf("a create whose authority went at the gate, passed %d times: %v", passed, reply)
+			}
+			if got := h.did(); len(got) != 0 {
+				t.Fatalf("the create reached the machine's VMs: %v", got)
+			}
+			if c.back != nil {
+				c.back(h)
+			}
+			// The room for the machine's one start is free again.
+			if reply = h.create(other, h.stated(onlyOfB, teamB, "run-8", 1, 1, nil), asks("run-8", 1)); reply.GetStatus() != hostcall.StatusDone {
+				t.Errorf("another team's create after the refused one: %v", reply)
+			}
+			if reply = h.create(spare, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused {
+				t.Errorf("the refused create asked again: %v", reply)
+			}
+			if got := h.did(); !slices.Equal(got, []string{"create " + teamB + "-run-8"}) {
+				t.Errorf("the machine's VMs were asked %v", got)
+			}
+		})
+	}
+}

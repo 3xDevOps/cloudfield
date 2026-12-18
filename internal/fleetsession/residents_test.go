@@ -188,6 +188,11 @@ type house struct {
 	// full leaves the machine no room for a start, and draining shuts its
 	// gate to them.
 	full, draining atomic.Bool
+	// tight leaves the machine room for one start.
+	tight atomic.Bool
+	// atGate, when set, runs as each start passes the machine's gate:
+	// first for its admission, then for its create.
+	atGate func(key string)
 }
 
 var (
@@ -256,10 +261,16 @@ func (h *house) open() {
 		if h.full.Load() {
 			return scheduler.MachineStatus{MemoryFloorBytes: 1}
 		}
+		if h.tight.Load() {
+			return scheduler.MachineStatus{MemoryAvailableBytes: 1, StartMemoryBytes: 1}
+		}
 		return scheduler.MachineStatus{}
-	}, h.dir, h.s.Team, func(string) (func(), error) {
+	}, h.dir, h.s.Team, func(key string) (func(), error) {
 		if h.draining.Load() {
 			return nil, errors.New("this machine is draining")
+		}
+		if h.atGate != nil {
+			h.atGate(key)
 		}
 		return func() {}, nil
 	})

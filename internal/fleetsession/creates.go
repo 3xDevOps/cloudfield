@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // kindSession is the kind a create statement gives a session's VM.
@@ -63,9 +66,6 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	case s.Team != l.Team.String() || s.Session != run || s.Generation != generation || s.Kind != kindSession:
 		reply.Error = "the create statement is for something else"
 		return reply, nil
-	case !s.EndBy.After(time.Now()):
-		reply.Error = "the create statement's end has come"
-		return reply, nil
 	case !(cpu > 0) || math.Abs(cpu-float64(shape.CPUMillis)) > 1e-6 || shape != s.Shape:
 		reply.Error = "the VM asked for is not of the create statement's shape"
 		return reply, nil
@@ -83,13 +83,27 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		record, vmErr := r.sessions.worker.VM(l, run)
 		return vmErr == nil && record.Generation == generation && record.Grant == s.CreateID
 	}
+	// may is why the create may not begin now: it is asked before the
+	// checks record the create and again just before the VM is made.
+	may := func() error {
+		now := time.Now()
+		switch {
+		case !s.EndBy.After(now) || now.After(s.CreateBy.Add(signed.ClockTolerance)):
+			return errors.New("the create statement's time has passed")
+		case !slices.ContainsFunc(r.sessions.worker.DialTargets(), func(t workercheck.DialTarget) bool {
+			return t.Team == l.Team && !t.Withdrawn && t.Epoch == l.Epoch && t.Seq == s.Seq
+		}):
+			return errors.New("the team's serve order is not the one the create was stated under")
+		}
+		return r.sessions.MayStart(l.Team)
+	}
 	again := stands()
 	switch {
 	case made != 0 && (!again || made != generation):
 		reply.Error = "the session already has a VM on this machine"
 		return reply, nil
-	case !again && r.sessions.MayStart(l.Team) != nil:
-		reply.Error = "this machine starts no VM for the team now"
+	case !again && may() != nil:
+		reply.Error = "this machine starts no VM under the create statement now"
 		return reply, nil
 	}
 	created, err := r.sessions.worker.CreateUnderOrder(l, statement, workercheck.Request{
@@ -128,7 +142,12 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	if admit.GetStatus() != hostcall.StatusDone {
 		return relayed(reply, admit, ""), nil
 	}
-	create, err := r.teams.Call(ctx, &hostpb.CallRequest{
+	create, err := r.teams.Call(hostvm.Guarded(ctx, func() error {
+		if !stands() {
+			return errors.New("the checks no longer record the create")
+		}
+		return may()
+	}), &hostpb.CallRequest{
 		OpId: id, RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "create", Spec: spec, Reservation: admit.GetReservation(),
 	})
 	if err != nil {
