@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -444,5 +445,57 @@ func TestARepeatedParkWithDiscardFindsTheBranchItKept(t *testing.T) {
 		if err = os.WriteFile(filepath.Join(refs, "cloudfield", "helpers", "a", "one", "task", "a.lock"), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestAQuiesceWhoseFreezeFailsLeavesTheHelperActive(t *testing.T) {
+	ctx, records, vm := t.Context(), t.TempDir(), &countedSlots{}
+	table, err := newSlots(records, nil, slotCheckouts, vm.system())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := &guestpb.HelperRef{RunId: "a", Generation: 3, Incarnation: "one"}
+	if err = table.start(ctx, helperStart("a", "one")); err != nil {
+		t.Fatal(err)
+	}
+	mark(t, cutPath(records, "a", "a-tree"))
+	// runs says the helper is recorded as active and takes a process.
+	runs := func(after string) {
+		t.Helper()
+		recs, readErr := readSlotRecords(records)
+		if readErr != nil || len(recs) != 1 || recs[0].State != slotActive {
+			t.Fatalf("after %s the record is %+v, %v", after, recs, readErr)
+		}
+		_, release, admitErr := table.admit(ref)
+		if admitErr != nil {
+			t.Fatalf("after %s the helper takes no process: %v", after, admitErr)
+		}
+		release()
+	}
+	vm.unfreezable = errors.New("the freeze did not end")
+	if err = table.quiesce(ctx, ref); !errors.Is(err, vm.unfreezable) {
+		t.Fatalf("a quiesce whose freeze failed: %v", err)
+	}
+	runs("a quiesce whose freeze failed")
+	// A park read the record while it said quiesced, and ends late.
+	late := parkedMark{Incarnation: "one", Quiesces: 1}
+	vm.unfreezable = nil
+	if err = table.quiesce(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err = writeParked(parkedPath(records, "a", "a-tree"), late); err != nil {
+		t.Fatal(err)
+	}
+	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) {
+		t.Fatalf("a removal on a park of the quiesce that failed: %v", err)
+	}
+	// A freeze of the quiesced helper that fails leaves it running too.
+	vm.unfreezable = errors.New("the freeze did not end")
+	if err = table.setFrozen(ctx, ref, true); !errors.Is(err, vm.unfreezable) {
+		t.Fatalf("a freeze that failed: %v", err)
+	}
+	runs("a freeze of the quiesced helper that failed")
+	if _, err = os.Stat(parkedPath(records, "a", "a-tree")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the helper runs and its tree is still marked parked: %v", err)
 	}
 }

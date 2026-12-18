@@ -1992,6 +1992,9 @@ way; a call that waited for a removal to end is refused once it ended.
 records that the helper takes no more processes and freezes it, so its
 trees hold still for `Park`. A thaw of a quiesced helper makes it active
 again and removes its park markers.
+A freeze that fails leaves the helper's processes running, so a quiesce
+or a freeze of a quiesced helper that fails does the same as that thaw and
+returns the error: the next quiesce is a new one.
 
 The record counts the helper's quiesces, and a park marker names the one
 its park read from the record. PID 1 and the git service are two

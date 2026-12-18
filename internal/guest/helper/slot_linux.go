@@ -594,23 +594,44 @@ func (t *slots) setFrozen(ctx context.Context, ref *guestpb.HelperRef, frozen bo
 		return fmt.Errorf("%w: helper %s is not running", errPaused, s.rec.Run)
 	}
 	if !frozen && s.state == slotQuiesced {
-		// The trees may change again, so what was parked no longer
-		// stands for them.
-		for _, tree := range s.rec.Trees {
-			if err = os.Remove(parkedPath(t.records, s.rec.Run, tree.Key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		if err = writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
+		if err = t.runAgain(s); err != nil {
 			return err
 		}
-		s.state = slotActive
 	}
 	if err = t.system.freeze(ctx, s, frozen); err != nil {
+		if frozen {
+			err = errors.Join(err, t.unfrozen(s))
+		}
 		return err
 	}
 	s.frozen = frozen
 	return nil
+}
+
+// runAgain records a quiesced slot as active. Its trees may change again,
+// so what was parked no longer stands for them.
+func (t *slots) runAgain(s *slot) error {
+	for _, tree := range s.rec.Trees {
+		if err := os.Remove(parkedPath(t.records, s.rec.Run, tree.Key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if err := writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
+		return err
+	}
+	s.state = slotActive
+	return nil
+}
+
+// unfrozen takes in that a freeze failed, which leaves the slot's processes
+// running: a quiesced slot is active again, so the next quiesce is a new
+// one and nothing parked meanwhile stands.
+func (t *slots) unfrozen(s *slot) error {
+	s.frozen = false
+	if s.state != slotQuiesced {
+		return nil
+	}
+	return t.runAgain(s)
 }
 
 // quiesce records that the slot takes no more processes, then freezes it,
@@ -636,7 +657,7 @@ func (t *slots) quiesce(ctx context.Context, ref *guestpb.HelperRef) error {
 		return nil
 	}
 	if err = t.system.freeze(ctx, s, true); err != nil {
-		return err
+		return errors.Join(err, t.unfrozen(s))
 	}
 	s.frozen = true
 	return nil
