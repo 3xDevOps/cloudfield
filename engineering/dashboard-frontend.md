@@ -8997,7 +8997,11 @@ Where `agent.list` gives `sign_in_sandbox` or `sign_in_refused`,
 `DefaultSignIn` and `AgentSetup` render `SignInElsewhere` (the CLI command,
 or the server's reason) in place of every default sign-in: no terminal tab
 opens and no API key is sent. `DefaultSignIn` keeps that for the open
-dialog whatever a later read says.
+dialog whatever a later read says. A running sign-in with
+`replaces: "default"`, in the dialog's target or in `agent.login.list`,
+makes `AddedSignIn` and `NamedCodexSignIn` render `DefaultSignInRuns`:
+the same command, no sign-in socket, no `agent.login.add` and no result
+wait.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 

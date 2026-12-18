@@ -105,6 +105,8 @@ that saved nothing leaves the login unchanged.
   pass through the terminal.
 - The dashboard starts no sign-in of a default login and sends no default
   API key. It shows the CLI command, or the reason the agent is refused.
+  It shows the command too, and attaches to nothing, while a sign-in of
+  the default login that the CLI started is running.
 
 The environment terminal keeps the home writable, so installs and dotfile
 edits persist. These paths are hidden from it:

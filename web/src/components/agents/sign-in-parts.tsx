@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Label } from '@/components/ui/label'
 import { ServerText } from '@/components/ui/server-text'
-import { dialogFooterClass } from '@/components/ui/dialog'
+import { DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
 import { ApiError, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
@@ -17,6 +17,7 @@ import type { AgentInfo, AgentLogin, AgentLoginSignIn } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 import { sameIdentity } from '@/store'
 import { useCommandName } from '@/store/hooks'
+import { closeSignIn, type SignInTarget } from '@/store/sign-in-dialog'
 import { unanswered } from '@/store/optimistic'
 
 export type SignInOutcome = { login: AgentLogin } | { refused: string }
@@ -182,6 +183,25 @@ export function SignInElsewhere({ agent }: { agent: ElsewhereSignIn }) {
     <Callout tone="needs-you">
       Sign in from the CLI with <Code className="select-all">{cli} agent login {agent.name}</Code>. This server runs sign-in in a separate sandbox.
     </Callout>
+  )
+}
+
+/**
+ * Whether the dialog is on a sign-in of the default login: the one it was opened to return to, or the member's running one.
+ * The CLI started it in a sandbox of its own, so the dashboard neither returns to it nor starts another beside it.
+ */
+export function defaultSignInRuns(target: Pick<SignInTarget, 'replaces'>, listed: Pick<AgentLoginSignIn, 'replaces'> | null): boolean {
+  return target.replaces === 'default' || listed?.replaces === 'default'
+}
+
+/** The dialog in place of a named sign-in where defaultSignInRuns. */
+export function DefaultSignInRuns({ agent, name }: { agent: string; name: string }) {
+  return (
+    <>
+      <DialogHeader><DialogTitle>Sign in to {name}</DialogTitle></DialogHeader>
+      <SignInElsewhere agent={{ name: agent, sign_in_sandbox: true }} />
+      <div className={dialogFooterClass}><Button variant="secondary" onClick={closeSignIn}>Close</Button></div>
+    </>
   )
 }
 
