@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -12,8 +13,8 @@ import (
 // SleepHolds reports what a stopped server would leave owed here, one
 // line each: the sessions with unread mail that the server still means to
 // start a turn for, as sweepEnhancedWakes would try again. Mail a turn was
-// started for, or that an agent took, holds nothing. Mail it cannot read
-// is a hold.
+// started for, that an agent took, or that is kept for a protected
+// session holds nothing. Mail or a session it cannot read is a hold.
 func (s *Service) SleepHolds(ctx context.Context) []string {
 	mail, ok := s.cfg.Mail.(store.UnackedRunMessageIDsStore)
 	if !ok || s.cfg.Waker == nil || s.cfg.WakeAdmission == nil {
@@ -38,7 +39,16 @@ func (s *Service) SleepHolds(ctx context.Context) []string {
 		if len(ids) < protocol.CoordMaxUnread {
 			read = s.readInTurn(run)
 		}
-		if s.owedMail(run, ids, read) {
+		if !s.owedMail(run, ids, read) {
+			continue
+		}
+		// The server starts no turn for a protected session (WakeAdmission),
+		// so its mail is kept for the person who lifts the protection.
+		switch r, rerr := s.cfg.Self(ctx, run); {
+		case errors.Is(rerr, store.ErrNotFound), rerr == nil && r == nil:
+		case rerr != nil:
+			return []string{"state unknown: a session with unread mail could not be read: " + rerr.Error()}
+		case !r.Protected:
 			owed++
 		}
 	}
