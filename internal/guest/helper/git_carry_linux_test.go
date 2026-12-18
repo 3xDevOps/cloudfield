@@ -106,6 +106,15 @@ func (p *gitPair) reopenCarried(t *testing.T, ctx context.Context) (string, *gue
 }
 
 func TestVMReleaseRetriesTheOriginalIndex(t *testing.T) {
+	checkVMReleaseIndex(t, false)
+}
+
+func TestVMReleaseAfterANewCommitUsesItsIndex(t *testing.T) {
+	checkVMReleaseIndex(t, true)
+}
+
+func checkVMReleaseIndex(t *testing.T, newCommit bool) {
+	t.Helper()
 	pairCarriesGitWork = true
 	t.Cleanup(func() { pairCarriesGitWork = false })
 	p := newGitPair(t, nil)
@@ -137,6 +146,12 @@ func TestVMReleaseRetriesTheOriginalIndex(t *testing.T) {
 	if publishErr == nil {
 		t.Fatal("published without the repository")
 	}
+	want := "unstaged"
+	if newCommit {
+		want, staged = "later", ""
+		write(want)
+		runGit(t, p.checkout, "commit", "--quiet", "-am", "later work")
+	}
 	commit()
 	if _, err := p.host.PublishRunBranch(ctx, testRun); err != nil {
 		t.Fatal(err)
@@ -152,10 +167,10 @@ func TestVMReleaseRetriesTheOriginalIndex(t *testing.T) {
 	if err := p.host.RestoreVMCheckoutCarry(ctx, testRun, client); err != nil {
 		t.Fatal(err)
 	}
-	if got := runGit(t, disk, "show", "HEAD:README"); got != "unstaged" {
+	if got := runGit(t, disk, "show", "HEAD:README"); got != want {
 		t.Fatalf("restored file = %q", got)
 	}
 	if got := runGit(t, disk, "for-each-ref", "--format=%(objectname)", "refs/carried/*/staged"); got != staged {
-		t.Fatalf("restored staged tree = %q, want %s", got, staged)
+		t.Fatalf("restored staged tree = %q, want %q", got, staged)
 	}
 }

@@ -109,12 +109,11 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 				return "", err
 			}
 		}
-		// A retry after Install sees the index the server installed.
-		// A no-op commit must not discard the staging it replaced.
-		if e.cfg.CarryGitWork && stage.Index == tree {
-			before = meta.Staged
+		installed := ""
+		if e.cfg.CarryGitWork && head == meta.StagedHead && stage.Index == tree {
+			before, installed = meta.Staged, head
 		}
-		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before))
+		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before, installed))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
 	if err != nil {
@@ -130,7 +129,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	}
 	// Record the old index before replacing it, including when the
 	// guest installs the commit but its reply never reaches us.
-	if err = e.recordStaged(run, before); err != nil {
+	if err = e.recordStaged(run, before, commit); err != nil {
 		return "", err
 	}
 	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "HEAD", New: commit, Old: head}}, "commit: "+subject, tree, &pack)
@@ -207,15 +206,18 @@ var ErrStagingUnkept = errors.New("the checkout's index cannot be written as a t
 // recordStaged records tree, the index as a commit of run's files found it
 // when it is not the commit's own tree, for the checkout's carry. An empty
 // tree forgets the one recorded.
-func (e *Engine) recordStaged(run domain.RunID, tree string) error {
+func (e *Engine) recordStaged(run domain.RunID, tree, installed string) error {
+	if tree == "" {
+		installed = ""
+	}
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
 	meta, err := e.readRunMeta(run)
-	if err != nil || meta.Staged == tree {
+	if err != nil || meta.Staged == tree && meta.StagedHead == installed {
 		return err
 	}
-	meta.Staged = tree
+	meta.Staged, meta.StagedHead = tree, installed
 	return e.writeRunMeta(run, meta)
 }
 
