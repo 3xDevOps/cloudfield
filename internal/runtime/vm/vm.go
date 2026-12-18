@@ -87,6 +87,10 @@ type Config struct {
 	// marks it, so a VM made before the mark gets it with no guest handle of
 	// the file alive.
 	PinnedLogin func(runtime.Mount) bool
+	// Helpers lets each VM booted from now on run its session's helpers
+	// beside it (engineering/vm-guest.md#helpers). Off, as it is unless a
+	// caller sets it, the guest refuses every helper call.
+	Helpers bool
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts

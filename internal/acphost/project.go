@@ -769,11 +769,11 @@ func (p *projector) subagentToolOpen() bool {
 	return false
 }
 
-// toolsOpen reports whether a tool call of the current turn is pending or
-// running.
-func (p *projector) toolsOpen() bool {
-	for _, st := range p.tools {
-		if !st.ended && (st.call.Status == "pending" || st.call.Status == "in_progress") {
+// toolsOpen reports whether a tool call of the current turn, other than
+// those in asked, is pending or running.
+func (p *projector) toolsOpen(asked map[string]bool) bool {
+	for id, st := range p.tools {
+		if !asked[id] && !st.ended && (st.call.Status == "pending" || st.call.Status == "in_progress") {
 			return true
 		}
 	}

@@ -3188,6 +3188,224 @@ func (x *UncarriedReply) GetWork() []*UncarriedWork {
 	return nil
 }
 
+type CutRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// helper is the life of the helper the tree belongs to: a call that
+	// names another is refused.
+	Helper        *HelperRef `protobuf:"bytes,2,opt,name=helper,proto3" json:"helper,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CutRequest) Reset() {
+	*x = CutRequest{}
+	mi := &file_git_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CutRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CutRequest) ProtoMessage() {}
+
+func (x *CutRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CutRequest.ProtoReflect.Descriptor instead.
+func (*CutRequest) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *CutRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *CutRequest) GetHelper() *HelperRef {
+	if x != nil {
+		return x.Helper
+	}
+	return nil
+}
+
+type CutReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CutReply) Reset() {
+	*x = CutReply{}
+	mi := &file_git_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CutReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CutReply) ProtoMessage() {}
+
+func (x *CutReply) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CutReply.ProtoReflect.Descriptor instead.
+func (*CutReply) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{53}
+}
+
+type ParkRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Discard       bool                   `protobuf:"varint,2,opt,name=discard,proto3" json:"discard,omitempty"`
+	Helper        *HelperRef             `protobuf:"bytes,3,opt,name=helper,proto3" json:"helper,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ParkRequest) Reset() {
+	*x = ParkRequest{}
+	mi := &file_git_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ParkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ParkRequest) ProtoMessage() {}
+
+func (x *ParkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ParkRequest.ProtoReflect.Descriptor instead.
+func (*ParkRequest) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *ParkRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ParkRequest) GetDiscard() bool {
+	if x != nil {
+		return x.Discard
+	}
+	return false
+}
+
+func (x *ParkRequest) GetHelper() *HelperRef {
+	if x != nil {
+		return x.Helper
+	}
+	return nil
+}
+
+type ParkReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// head is the commit of the tree's branch that the checkout now holds:
+	// on its own copy of the branch, or under kept.
+	Head string `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`
+	// kept is the ref of the checkout that holds head when the checkout's
+	// copy of the branch was not where the tree was cut or last parked, or
+	// could not be moved in a park with discard: a ref of this helper's
+	// life. That copy is left as it was.
+	Kept string `protobuf:"bytes,2,opt,name=kept,proto3" json:"kept,omitempty"`
+	// dropped reports a park with discard whose checkout could not take the
+	// branch: the checkout holds nothing of the tree, and head is empty.
+	Dropped       bool `protobuf:"varint,3,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ParkReply) Reset() {
+	*x = ParkReply{}
+	mi := &file_git_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ParkReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ParkReply) ProtoMessage() {}
+
+func (x *ParkReply) ProtoReflect() protoreflect.Message {
+	mi := &file_git_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ParkReply.ProtoReflect.Descriptor instead.
+func (*ParkReply) Descriptor() ([]byte, []int) {
+	return file_git_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *ParkReply) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
+}
+
+func (x *ParkReply) GetKept() string {
+	if x != nil {
+		return x.Kept
+	}
+	return ""
+}
+
+func (x *ParkReply) GetDropped() bool {
+	if x != nil {
+		return x.Dropped
+	}
+	return false
+}
+
 type CarryRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -3197,7 +3415,7 @@ type CarryRequest struct {
 
 func (x *CarryRequest) Reset() {
 	*x = CarryRequest{}
-	mi := &file_git_proto_msgTypes[52]
+	mi := &file_git_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3209,7 +3427,7 @@ func (x *CarryRequest) String() string {
 func (*CarryRequest) ProtoMessage() {}
 
 func (x *CarryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[52]
+	mi := &file_git_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3222,7 +3440,7 @@ func (x *CarryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CarryRequest.ProtoReflect.Descriptor instead.
 func (*CarryRequest) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{52}
+	return file_git_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *CarryRequest) GetKey() string {
@@ -3243,7 +3461,7 @@ type CarriedRef struct {
 
 func (x *CarriedRef) Reset() {
 	*x = CarriedRef{}
-	mi := &file_git_proto_msgTypes[53]
+	mi := &file_git_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3255,7 +3473,7 @@ func (x *CarriedRef) String() string {
 func (*CarriedRef) ProtoMessage() {}
 
 func (x *CarriedRef) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[53]
+	mi := &file_git_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3268,7 +3486,7 @@ func (x *CarriedRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CarriedRef.ProtoReflect.Descriptor instead.
 func (*CarriedRef) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{53}
+	return file_git_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *CarriedRef) GetName() string {
@@ -3309,7 +3527,7 @@ type CarryReply struct {
 
 func (x *CarryReply) Reset() {
 	*x = CarryReply{}
-	mi := &file_git_proto_msgTypes[54]
+	mi := &file_git_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3321,7 +3539,7 @@ func (x *CarryReply) String() string {
 func (*CarryReply) ProtoMessage() {}
 
 func (x *CarryReply) ProtoReflect() protoreflect.Message {
-	mi := &file_git_proto_msgTypes[54]
+	mi := &file_git_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3334,7 +3552,7 @@ func (x *CarryReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CarryReply.ProtoReflect.Descriptor instead.
 func (*CarryReply) Descriptor() ([]byte, []int) {
-	return file_git_proto_rawDescGZIP(), []int{54}
+	return file_git_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *CarryReply) GetHeadRef() string {
@@ -3589,7 +3807,21 @@ const file_git_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06commit\x18\x03 \x01(\tR\x06commit\"D\n" +
 	"\x0eUncarriedReply\x122\n" +
-	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\" \n" +
+	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\"R\n" +
+	"\n" +
+	"CutRequest\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +
+	"\x06helper\x18\x02 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"\n" +
+	"\n" +
+	"\bCutReply\"m\n" +
+	"\vParkRequest\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
+	"\adiscard\x18\x02 \x01(\bR\adiscard\x122\n" +
+	"\x06helper\x18\x03 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"M\n" +
+	"\tParkReply\x12\x12\n" +
+	"\x04head\x18\x01 \x01(\tR\x04head\x12\x12\n" +
+	"\x04kept\x18\x02 \x01(\tR\x04kept\x12\x18\n" +
+	"\adropped\x18\x03 \x01(\bR\adropped\" \n" +
 	"\fCarryRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"0\n" +
 	"\n" +
@@ -3606,7 +3838,7 @@ const file_git_proto_rawDesc = "" +
 	"\n" +
 	"operations\x18\x06 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\n" +
 	"operations\x123\n" +
-	"\x06staged\x18\a \x03(\v2\x1b.aether.guest.v1.CarriedRefR\x06staged2\x8f\r\n" +
+	"\x06staged\x18\a \x03(\v2\x1b.aether.guest.v1.CarriedRefR\x06staged2\x90\x0e\n" +
 	"\x03Git\x12C\n" +
 	"\x05Setup\x12\x1d.aether.guest.v1.SetupRequest\x1a\x1b.aether.guest.v1.SetupReply\x12C\n" +
 	"\x05Watch\x12\x19.aether.guest.v1.WatchAck\x1a\x1b.aether.guest.v1.WatchEvent(\x010\x01\x12C\n" +
@@ -3631,7 +3863,9 @@ const file_git_proto_rawDesc = "" +
 	"\x04Find\x12\x1c.aether.guest.v1.FindRequest\x1a\x1a.aether.guest.v1.FindReply\x12F\n" +
 	"\x06Search\x12\x1e.aether.guest.v1.SearchRequest\x1a\x1c.aether.guest.v1.SearchReply\x12B\n" +
 	"\x04Sync\x12\x1a.aether.guest.v1.SyncChunk\x1a\x1a.aether.guest.v1.SyncChunk(\x010\x01\x12O\n" +
-	"\tUncarried\x12!.aether.guest.v1.UncarriedRequest\x1a\x1f.aether.guest.v1.UncarriedReply\x12E\n" +
+	"\tUncarried\x12!.aether.guest.v1.UncarriedRequest\x1a\x1f.aether.guest.v1.UncarriedReply\x12=\n" +
+	"\x03Cut\x12\x1b.aether.guest.v1.CutRequest\x1a\x19.aether.guest.v1.CutReply\x12@\n" +
+	"\x04Park\x12\x1c.aether.guest.v1.ParkRequest\x1a\x1a.aether.guest.v1.ParkReply\x12E\n" +
 	"\x05Carry\x12\x1d.aether.guest.v1.CarryRequest\x1a\x1b.aether.guest.v1.CarryReply0\x01B7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
@@ -3647,7 +3881,7 @@ func file_git_proto_rawDescGZIP() []byte {
 }
 
 var file_git_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_git_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
+var file_git_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_git_proto_goTypes = []any{
 	(StageRequest_Purpose)(0),  // 0: aether.guest.v1.StageRequest.Purpose
 	(*GitFailure)(nil),         // 1: aether.guest.v1.GitFailure
@@ -3702,10 +3936,15 @@ var file_git_proto_goTypes = []any{
 	(*UncarriedRequest)(nil),   // 50: aether.guest.v1.UncarriedRequest
 	(*UncarriedWork)(nil),      // 51: aether.guest.v1.UncarriedWork
 	(*UncarriedReply)(nil),     // 52: aether.guest.v1.UncarriedReply
-	(*CarryRequest)(nil),       // 53: aether.guest.v1.CarryRequest
-	(*CarriedRef)(nil),         // 54: aether.guest.v1.CarriedRef
-	(*CarryReply)(nil),         // 55: aether.guest.v1.CarryReply
-	(*Step)(nil),               // 56: aether.guest.v1.Step
+	(*CutRequest)(nil),         // 53: aether.guest.v1.CutRequest
+	(*CutReply)(nil),           // 54: aether.guest.v1.CutReply
+	(*ParkRequest)(nil),        // 55: aether.guest.v1.ParkRequest
+	(*ParkReply)(nil),          // 56: aether.guest.v1.ParkReply
+	(*CarryRequest)(nil),       // 57: aether.guest.v1.CarryRequest
+	(*CarriedRef)(nil),         // 58: aether.guest.v1.CarriedRef
+	(*CarryReply)(nil),         // 59: aether.guest.v1.CarryReply
+	(*Step)(nil),               // 60: aether.guest.v1.Step
+	(*HelperRef)(nil),          // 61: aether.guest.v1.HelperRef
 }
 var file_git_proto_depIdxs = []int32{
 	3,  // 0: aether.guest.v1.SetupRequest.checkouts:type_name -> aether.guest.v1.Checkout
@@ -3725,65 +3964,71 @@ var file_git_proto_depIdxs = []int32{
 	25, // 14: aether.guest.v1.InstallChunk.updates:type_name -> aether.guest.v1.RefUpdate
 	27, // 15: aether.guest.v1.InstallChunk.stashes:type_name -> aether.guest.v1.Stash
 	3,  // 16: aether.guest.v1.SwitchRequest.checkout:type_name -> aether.guest.v1.Checkout
-	56, // 17: aether.guest.v1.SwitchReply.steps:type_name -> aether.guest.v1.Step
+	60, // 17: aether.guest.v1.SwitchReply.steps:type_name -> aether.guest.v1.Step
 	32, // 18: aether.guest.v1.TreeReply.entries:type_name -> aether.guest.v1.TreeEntry
 	45, // 19: aether.guest.v1.SearchReply.matches:type_name -> aether.guest.v1.SearchMatch
 	51, // 20: aether.guest.v1.UncarriedReply.work:type_name -> aether.guest.v1.UncarriedWork
-	54, // 21: aether.guest.v1.CarryReply.refs:type_name -> aether.guest.v1.CarriedRef
-	54, // 22: aether.guest.v1.CarryReply.worktrees:type_name -> aether.guest.v1.CarriedRef
-	54, // 23: aether.guest.v1.CarryReply.operations:type_name -> aether.guest.v1.CarriedRef
-	54, // 24: aether.guest.v1.CarryReply.staged:type_name -> aether.guest.v1.CarriedRef
-	2,  // 25: aether.guest.v1.Git.Setup:input_type -> aether.guest.v1.SetupRequest
-	6,  // 26: aether.guest.v1.Git.Watch:input_type -> aether.guest.v1.WatchAck
-	13, // 27: aether.guest.v1.Git.Flush:input_type -> aether.guest.v1.FlushRequest
-	15, // 28: aether.guest.v1.Git.SnapshotNow:input_type -> aether.guest.v1.SnapshotNowRequest
-	17, // 29: aether.guest.v1.Git.Objects:input_type -> aether.guest.v1.ObjectsRequest
-	10, // 30: aether.guest.v1.Git.Counted:input_type -> aether.guest.v1.CountedIn
-	48, // 31: aether.guest.v1.Git.Patch:input_type -> aether.guest.v1.PatchRequest
-	19, // 32: aether.guest.v1.Git.Head:input_type -> aether.guest.v1.HeadRequest
-	21, // 33: aether.guest.v1.Git.Observe:input_type -> aether.guest.v1.ObserveRequest
-	23, // 34: aether.guest.v1.Git.Stage:input_type -> aether.guest.v1.StageRequest
-	26, // 35: aether.guest.v1.Git.Install:input_type -> aether.guest.v1.InstallChunk
-	29, // 36: aether.guest.v1.Git.Switch:input_type -> aether.guest.v1.SwitchRequest
-	31, // 37: aether.guest.v1.Git.Tree:input_type -> aether.guest.v1.TreeRequest
-	34, // 38: aether.guest.v1.Git.ReadFile:input_type -> aether.guest.v1.ReadFileRequest
-	36, // 39: aether.guest.v1.Git.WriteFile:input_type -> aether.guest.v1.WriteFileChunk
-	38, // 40: aether.guest.v1.Git.RenamePath:input_type -> aether.guest.v1.RenamePathRequest
-	39, // 41: aether.guest.v1.Git.RemovePath:input_type -> aether.guest.v1.RemovePathRequest
-	41, // 42: aether.guest.v1.Git.FileDiff:input_type -> aether.guest.v1.FileDiffRequest
-	42, // 43: aether.guest.v1.Git.Find:input_type -> aether.guest.v1.FindRequest
-	44, // 44: aether.guest.v1.Git.Search:input_type -> aether.guest.v1.SearchRequest
-	47, // 45: aether.guest.v1.Git.Sync:input_type -> aether.guest.v1.SyncChunk
-	50, // 46: aether.guest.v1.Git.Uncarried:input_type -> aether.guest.v1.UncarriedRequest
-	53, // 47: aether.guest.v1.Git.Carry:input_type -> aether.guest.v1.CarryRequest
-	4,  // 48: aether.guest.v1.Git.Setup:output_type -> aether.guest.v1.SetupReply
-	7,  // 49: aether.guest.v1.Git.Watch:output_type -> aether.guest.v1.WatchEvent
-	14, // 50: aether.guest.v1.Git.Flush:output_type -> aether.guest.v1.FlushReply
-	16, // 51: aether.guest.v1.Git.SnapshotNow:output_type -> aether.guest.v1.SnapshotNowReply
-	18, // 52: aether.guest.v1.Git.Objects:output_type -> aether.guest.v1.Chunk
-	12, // 53: aether.guest.v1.Git.Counted:output_type -> aether.guest.v1.CountedOut
-	49, // 54: aether.guest.v1.Git.Patch:output_type -> aether.guest.v1.PatchReply
-	20, // 55: aether.guest.v1.Git.Head:output_type -> aether.guest.v1.HeadReply
-	22, // 56: aether.guest.v1.Git.Observe:output_type -> aether.guest.v1.ObserveReply
-	24, // 57: aether.guest.v1.Git.Stage:output_type -> aether.guest.v1.StageReply
-	28, // 58: aether.guest.v1.Git.Install:output_type -> aether.guest.v1.InstallReply
-	30, // 59: aether.guest.v1.Git.Switch:output_type -> aether.guest.v1.SwitchReply
-	33, // 60: aether.guest.v1.Git.Tree:output_type -> aether.guest.v1.TreeReply
-	35, // 61: aether.guest.v1.Git.ReadFile:output_type -> aether.guest.v1.FileChunk
-	37, // 62: aether.guest.v1.Git.WriteFile:output_type -> aether.guest.v1.WriteFileReply
-	40, // 63: aether.guest.v1.Git.RenamePath:output_type -> aether.guest.v1.PathReply
-	40, // 64: aether.guest.v1.Git.RemovePath:output_type -> aether.guest.v1.PathReply
-	49, // 65: aether.guest.v1.Git.FileDiff:output_type -> aether.guest.v1.PatchReply
-	43, // 66: aether.guest.v1.Git.Find:output_type -> aether.guest.v1.FindReply
-	46, // 67: aether.guest.v1.Git.Search:output_type -> aether.guest.v1.SearchReply
-	47, // 68: aether.guest.v1.Git.Sync:output_type -> aether.guest.v1.SyncChunk
-	52, // 69: aether.guest.v1.Git.Uncarried:output_type -> aether.guest.v1.UncarriedReply
-	55, // 70: aether.guest.v1.Git.Carry:output_type -> aether.guest.v1.CarryReply
-	48, // [48:71] is the sub-list for method output_type
-	25, // [25:48] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	61, // 21: aether.guest.v1.CutRequest.helper:type_name -> aether.guest.v1.HelperRef
+	61, // 22: aether.guest.v1.ParkRequest.helper:type_name -> aether.guest.v1.HelperRef
+	58, // 23: aether.guest.v1.CarryReply.refs:type_name -> aether.guest.v1.CarriedRef
+	58, // 24: aether.guest.v1.CarryReply.worktrees:type_name -> aether.guest.v1.CarriedRef
+	58, // 25: aether.guest.v1.CarryReply.operations:type_name -> aether.guest.v1.CarriedRef
+	58, // 26: aether.guest.v1.CarryReply.staged:type_name -> aether.guest.v1.CarriedRef
+	2,  // 27: aether.guest.v1.Git.Setup:input_type -> aether.guest.v1.SetupRequest
+	6,  // 28: aether.guest.v1.Git.Watch:input_type -> aether.guest.v1.WatchAck
+	13, // 29: aether.guest.v1.Git.Flush:input_type -> aether.guest.v1.FlushRequest
+	15, // 30: aether.guest.v1.Git.SnapshotNow:input_type -> aether.guest.v1.SnapshotNowRequest
+	17, // 31: aether.guest.v1.Git.Objects:input_type -> aether.guest.v1.ObjectsRequest
+	10, // 32: aether.guest.v1.Git.Counted:input_type -> aether.guest.v1.CountedIn
+	48, // 33: aether.guest.v1.Git.Patch:input_type -> aether.guest.v1.PatchRequest
+	19, // 34: aether.guest.v1.Git.Head:input_type -> aether.guest.v1.HeadRequest
+	21, // 35: aether.guest.v1.Git.Observe:input_type -> aether.guest.v1.ObserveRequest
+	23, // 36: aether.guest.v1.Git.Stage:input_type -> aether.guest.v1.StageRequest
+	26, // 37: aether.guest.v1.Git.Install:input_type -> aether.guest.v1.InstallChunk
+	29, // 38: aether.guest.v1.Git.Switch:input_type -> aether.guest.v1.SwitchRequest
+	31, // 39: aether.guest.v1.Git.Tree:input_type -> aether.guest.v1.TreeRequest
+	34, // 40: aether.guest.v1.Git.ReadFile:input_type -> aether.guest.v1.ReadFileRequest
+	36, // 41: aether.guest.v1.Git.WriteFile:input_type -> aether.guest.v1.WriteFileChunk
+	38, // 42: aether.guest.v1.Git.RenamePath:input_type -> aether.guest.v1.RenamePathRequest
+	39, // 43: aether.guest.v1.Git.RemovePath:input_type -> aether.guest.v1.RemovePathRequest
+	41, // 44: aether.guest.v1.Git.FileDiff:input_type -> aether.guest.v1.FileDiffRequest
+	42, // 45: aether.guest.v1.Git.Find:input_type -> aether.guest.v1.FindRequest
+	44, // 46: aether.guest.v1.Git.Search:input_type -> aether.guest.v1.SearchRequest
+	47, // 47: aether.guest.v1.Git.Sync:input_type -> aether.guest.v1.SyncChunk
+	50, // 48: aether.guest.v1.Git.Uncarried:input_type -> aether.guest.v1.UncarriedRequest
+	53, // 49: aether.guest.v1.Git.Cut:input_type -> aether.guest.v1.CutRequest
+	55, // 50: aether.guest.v1.Git.Park:input_type -> aether.guest.v1.ParkRequest
+	57, // 51: aether.guest.v1.Git.Carry:input_type -> aether.guest.v1.CarryRequest
+	4,  // 52: aether.guest.v1.Git.Setup:output_type -> aether.guest.v1.SetupReply
+	7,  // 53: aether.guest.v1.Git.Watch:output_type -> aether.guest.v1.WatchEvent
+	14, // 54: aether.guest.v1.Git.Flush:output_type -> aether.guest.v1.FlushReply
+	16, // 55: aether.guest.v1.Git.SnapshotNow:output_type -> aether.guest.v1.SnapshotNowReply
+	18, // 56: aether.guest.v1.Git.Objects:output_type -> aether.guest.v1.Chunk
+	12, // 57: aether.guest.v1.Git.Counted:output_type -> aether.guest.v1.CountedOut
+	49, // 58: aether.guest.v1.Git.Patch:output_type -> aether.guest.v1.PatchReply
+	20, // 59: aether.guest.v1.Git.Head:output_type -> aether.guest.v1.HeadReply
+	22, // 60: aether.guest.v1.Git.Observe:output_type -> aether.guest.v1.ObserveReply
+	24, // 61: aether.guest.v1.Git.Stage:output_type -> aether.guest.v1.StageReply
+	28, // 62: aether.guest.v1.Git.Install:output_type -> aether.guest.v1.InstallReply
+	30, // 63: aether.guest.v1.Git.Switch:output_type -> aether.guest.v1.SwitchReply
+	33, // 64: aether.guest.v1.Git.Tree:output_type -> aether.guest.v1.TreeReply
+	35, // 65: aether.guest.v1.Git.ReadFile:output_type -> aether.guest.v1.FileChunk
+	37, // 66: aether.guest.v1.Git.WriteFile:output_type -> aether.guest.v1.WriteFileReply
+	40, // 67: aether.guest.v1.Git.RenamePath:output_type -> aether.guest.v1.PathReply
+	40, // 68: aether.guest.v1.Git.RemovePath:output_type -> aether.guest.v1.PathReply
+	49, // 69: aether.guest.v1.Git.FileDiff:output_type -> aether.guest.v1.PatchReply
+	43, // 70: aether.guest.v1.Git.Find:output_type -> aether.guest.v1.FindReply
+	46, // 71: aether.guest.v1.Git.Search:output_type -> aether.guest.v1.SearchReply
+	47, // 72: aether.guest.v1.Git.Sync:output_type -> aether.guest.v1.SyncChunk
+	52, // 73: aether.guest.v1.Git.Uncarried:output_type -> aether.guest.v1.UncarriedReply
+	54, // 74: aether.guest.v1.Git.Cut:output_type -> aether.guest.v1.CutReply
+	56, // 75: aether.guest.v1.Git.Park:output_type -> aether.guest.v1.ParkReply
+	59, // 76: aether.guest.v1.Git.Carry:output_type -> aether.guest.v1.CarryReply
+	52, // [52:77] is the sub-list for method output_type
+	27, // [27:52] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_git_proto_init() }
@@ -3820,7 +4065,7 @@ func file_git_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_git_proto_rawDesc), len(file_git_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   55,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
