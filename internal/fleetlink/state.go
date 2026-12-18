@@ -39,6 +39,12 @@ type Joined struct {
 	// Orders has, for the id of each machine order this worker took, the
 	// SHA-256 of the signed order that carried it.
 	Orders map[string]string `json:"orders,omitempty"`
+	// Unsettled is true from the service's HTTP 403 to a report, and from
+	// a reply this machine stopped at before its orders or with a drain
+	// order it could not mark, until a reply it reads to the end. It is
+	// written true before each report is sent, so a report whose outcome
+	// did not reach the disk counts as one of those.
+	Unsettled bool `json:"unsettled,omitempty"`
 }
 
 // ErrNotJoined is ReadJoined's error on a machine that joined no fleet.

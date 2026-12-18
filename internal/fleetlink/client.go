@@ -105,9 +105,10 @@ type unanswered struct{ error }
 func (u unanswered) Unwrap() error { return u.error }
 
 // post sends req to path and decodes a 200 into reply. Any other status is
-// a *Refusal, also when its body was cut short. No answer, or a 200 cut
-// short, is unanswered.
-func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any) error {
+// a *Refusal, also when its body was cut short or is longer than a reply
+// may be. No answer, or a 200 cut short, is unanswered. status, when set,
+// is called with the status once it arrived, before the body is read.
+func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any, status func(int)) error {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return err
@@ -125,25 +126,25 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 		return unanswered{err}
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
+	if status != nil {
+		status(resp.StatusCode)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, fleet.MaxReply+1))
-	if err != nil && resp.StatusCode != http.StatusOK {
-		// The status arrived whole: a refusal whose text was cut short is
-		// still that refusal.
-		return &Refusal{Status: resp.StatusCode}
+	if resp.StatusCode != http.StatusOK {
+		// The status arrived whole: a refusal whose text was cut short or
+		// is too long is still that refusal, without the text.
+		refusal := &Refusal{Status: resp.StatusCode}
+		var e fleet.ErrorBody
+		if err == nil && len(raw) <= fleet.MaxReply && json.Unmarshal(raw, &e) == nil {
+			refusal.Code, refusal.Reason = e.Error, e.Reason
+		}
+		return refusal
 	}
 	if err != nil {
 		return unanswered{fmt.Errorf("read the fleet service's reply: %w", err)}
 	}
 	if len(raw) > fleet.MaxReply {
 		return fmt.Errorf("the fleet service's reply is over %d bytes", fleet.MaxReply)
-	}
-	if resp.StatusCode != http.StatusOK {
-		refusal := &Refusal{Status: resp.StatusCode}
-		var e fleet.ErrorBody
-		if json.Unmarshal(raw, &e) == nil {
-			refusal.Code, refusal.Reason = e.Error, e.Reason
-		}
-		return refusal
 	}
 	if err := json.Unmarshal(raw, reply); err != nil {
 		return fmt.Errorf("decode the fleet service's reply: %w", err)
