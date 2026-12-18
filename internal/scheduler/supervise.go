@@ -272,6 +272,14 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 			s.recordCleanupError(entry, cause)
 		}
 	}()
+	if entry.helper != nil {
+		// What a helper's failed start left is its place in its session's
+		// VM, which no removal of a sandbox frees.
+		cause = cleanupRuntimeError
+		if _, _, err := s.endHelper(ctx, entry.runID, ""); err != nil {
+			return fmt.Errorf("end the helper a failed start left: %w", err)
+		}
+	}
 	if cid == "" {
 		found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(entry.runID))
 		if err != nil {

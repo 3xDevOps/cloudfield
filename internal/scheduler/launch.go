@@ -1131,7 +1131,16 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	var cid runtime.ID
 	if entry.helper != nil {
 		if cid, err = s.startHelper(ctx, entry, run, profile, spec); err != nil {
-			return nil, fmt.Errorf("start beside session %s: %w", entry.helper.host, err)
+			step := "start beside session " + string(entry.helper.host)
+			if cid == "" {
+				return nil, fmt.Errorf("%s: %w", step, err)
+			}
+			// As for a sandbox that did not start: a helper that cannot be
+			// ended now stays the run's to end.
+			s.mu.Lock()
+			entry.containerID = cid
+			s.mu.Unlock()
+			return nil, s.failContainer(ctx, entry, cid, step, err)
 		}
 	} else if cid, err = s.createContainer(ctx, spec); err != nil {
 		s.spareVMEnded(run.ID)

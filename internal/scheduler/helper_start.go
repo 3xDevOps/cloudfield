@@ -55,7 +55,7 @@ func helperPorts(place int) []uint32 {
 // main process with spec's command and environment. profile is the
 // agent's. The ID it returns is the helper's, under which the run's
 // commands start in the helper. A start that fails once the helper has its
-// place ends the helper in the guest's order and leaves the place free.
+// place returns that ID with the error, for the caller to end the helper.
 func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, spec runtime.Spec) (runtime.ID, error) {
 	hr := s.cfg.Helpers
 	if hr == nil {
@@ -115,10 +115,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	ending := host.endingLocked()
 	s.mu.Unlock()
 	fail := func(step string, cause error) (runtime.ID, error) {
-		if _, _, endErr := s.endHelper(context.WithoutCancel(ctx), run.ID, ""); endErr != nil {
-			cause = errors.Join(cause, fmt.Errorf("scheduler: end the helper that did not start: %w", endErr))
-		}
-		return "", fmt.Errorf("%s: %w", step, cause)
+		return id, fmt.Errorf("%s: %w", step, cause)
 	}
 	if ending {
 		return fail("take a place in the VM", fmt.Errorf("session %s is ending", sb.host))

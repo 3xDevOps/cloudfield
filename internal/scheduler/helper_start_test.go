@@ -392,6 +392,59 @@ func TestAServerRestartEndsASubsessionItCannotTakeUp(t *testing.T) {
 	}
 }
 
+// A start that failed and could not end its helper keeps the run's record
+// as one that owes a removal. The retry of that removal ends the helper,
+// in this server and in the next, and frees its place while its session
+// runs on.
+func TestAHelperAFailedStartLeftIsEndedByTheRetry(t *testing.T) {
+	t.Parallel()
+	for _, restart := range []bool{false, true} {
+		name := "same server"
+		if restart {
+			name = "next server"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _, vms := newHelperEnv(t)
+			parent := e.launchACP(t, "lead the work")
+			vms.guest.fail = func(call string, made int) error {
+				if strings.HasPrefix(call, "cut ") || call == "remove" && made == 0 {
+					return errors.New("guest: not now")
+				}
+				return nil
+			}
+			if _, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID}); err == nil {
+				t.Fatal("launch succeeded, want the guest's refusal")
+			}
+			slots, err := e.cfg.HelperSlots.LiveHelperSlots(t.Context())
+			if err != nil || len(slots) != 1 {
+				t.Fatalf("live slots = %+v, %v; want the one the failed end left", slots, err)
+			}
+			child := slots[0].Run
+			if restart {
+				// The next server takes the record up with its end due, and
+				// starts that end at a poll.
+				if err = e.sched.Close(); err != nil {
+					t.Fatal(err)
+				}
+				e.startNextACP(t).drainOne(t.Context())
+			} else {
+				e.sched.mu.Lock()
+				entry := e.sched.runs[child]
+				e.sched.mu.Unlock()
+				e.sched.retryDestroyPending(t.Context(), entry)
+			}
+			waitFor(t, "the helper's place to be free", func() bool { return e.slot(t, child).State == store.HelperRemoved })
+			if got := vms.guest.made(); got[len(got)-1] != "remove" {
+				t.Fatalf("guest calls = %v, want the helper removed last", got)
+			}
+			if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
+				t.Fatalf("session = %+v, %v; want it open", got, getErr)
+			}
+		})
+	}
+}
+
 // A helper that a server from before its environment and sockets were
 // stored placed is not taken up: the starting server starts no process in
 // it, not even the commit of its tree, and ends it as interrupted by the
