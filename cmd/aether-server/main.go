@@ -397,6 +397,8 @@ type serveOptions struct {
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
 	runReleaseAfter      *time.Duration
+	finishedReleaseAfter *time.Duration
+	helperReleaseAfter   *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
@@ -480,6 +482,11 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
+	o.finishedReleaseAfter = fs.Duration("finished-release-after", 0,
+		"how long after its agent reported finished, and after its last use and its last work, a sleeping session's sandbox is released as -run-release-after releases one (0 = never); "+
+			"none is released until the server can prove the work in it is saved and that a new sandbox can start")
+	o.helperReleaseAfter = fs.Duration("helper-release-after", 0,
+		"the same for a subsession, counted from when its parent's agent read its report (0 = never); one whose report was not read waits -finished-release-after")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -635,20 +642,22 @@ func serve(args []string) error {
 		// no test binary can reach the host's service manager.
 		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
-		StallThreshold:   *o.stallThreshold,
-		FirstEventGrace:  *o.firstEventGrace,
-		StreamQuietGrace: *o.streamQuietGrace,
-		PollInterval:     *o.pollInterval,
-		RunSleepAfter:    *o.runSleepAfter,
-		VMSleepAfter:     vmSleepAfter,
-		VMUnloadAfter:    *o.vmUnloadAfter,
-		SleepWaiting:     *o.sleepWaiting,
-		RunReleaseAfter:  *o.runReleaseAfter,
-		MinFreeDiskBytes: *o.minFreeDisk,
-		RunCPULimit:      float64(*o.runCPUs),
-		RunMemoryBytes:   int64(*o.runMemory),
-		RunPidsLimit:     int64(*o.runPids),
-		RunDiskBytes:     *o.runDisk,
+		StallThreshold:       *o.stallThreshold,
+		FirstEventGrace:      *o.firstEventGrace,
+		StreamQuietGrace:     *o.streamQuietGrace,
+		PollInterval:         *o.pollInterval,
+		RunSleepAfter:        *o.runSleepAfter,
+		VMSleepAfter:         vmSleepAfter,
+		VMUnloadAfter:        *o.vmUnloadAfter,
+		SleepWaiting:         *o.sleepWaiting,
+		RunReleaseAfter:      *o.runReleaseAfter,
+		FinishedReleaseAfter: *o.finishedReleaseAfter,
+		HelperReleaseAfter:   *o.helperReleaseAfter,
+		MinFreeDiskBytes:     *o.minFreeDisk,
+		RunCPULimit:          float64(*o.runCPUs),
+		RunMemoryBytes:       int64(*o.runMemory),
+		RunPidsLimit:         int64(*o.runPids),
+		RunDiskBytes:         *o.runDisk,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,
