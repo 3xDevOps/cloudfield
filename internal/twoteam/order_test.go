@@ -365,7 +365,7 @@ var afterCapCases = []ruleCase{
 			t.Fatal(err)
 		}
 		inOrder("limits with no memory limit", from, 0)
-		if err = b.w.Destroy(b.link(b.a), "a1"); err != nil {
+		if err = b.w.Destroy(b.link(b.a), "a1", 1); err != nil {
 			t.Fatal(err)
 		}
 		b.withdraw(b.a.team, 2)
@@ -710,7 +710,7 @@ var limitsOrderCases = []ruleCase{
 		// Removal: refused while a unit is in the slice, then the slice
 		// stops and the folder is cleared, and nothing of team B moves.
 		la := b.link(b.a)
-		if err = b.w.Destroy(la, "a1"); err != nil {
+		if err = b.w.Destroy(la, "a1", 1); err != nil {
 			t.Fatal(err)
 		}
 		b.withdraw(b.a.team, 2)

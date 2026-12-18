@@ -205,5 +205,6 @@ var (
 	ErrLeaseFull     = errors.New("the lease's residents are all in use")
 	ErrResident      = errors.New("the team still has a sandbox on this machine")
 	ErrNoSuchSession = errors.New("no such session")
+	ErrGeneration    = errors.New("the session's record is of another generation")
 	ErrNoStatements  = errors.New("this machine takes a create only with a placement grant")
 )

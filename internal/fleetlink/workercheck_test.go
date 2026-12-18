@@ -239,7 +239,7 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 	if err = create(w, la, "s1", "grant00000000001"); err != nil {
 		t.Fatalf("control: a create once the reply was taken: %v", err)
 	}
-	if err = w.Destroy(la, "s1"); err != nil {
+	if err = w.Destroy(la, "s1", 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = link(w, teamC); !errors.Is(err, workercheck.ErrDenied) {

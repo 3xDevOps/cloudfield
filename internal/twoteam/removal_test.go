@@ -152,7 +152,7 @@ var removalCases = []ruleCase{
 			t.Fatalf("a refused removal acted: removed %v, team A's link live %v", teams, b.w.Current(la))
 		}
 
-		if err = b.w.Destroy(la, "s1"); err != nil {
+		if err = b.w.Destroy(la, "s1", 1); err != nil {
 			t.Fatal(err)
 		}
 		// The machine cannot clean up: the removal is not done, and comes
@@ -255,7 +255,7 @@ var removalCases = []ruleCase{
 			t.Fatal("a late removal acted on a team that is assigned again")
 		}
 		b.create(la, b.a, "s1")
-		if err = b.w.Destroy(la, "s1"); err != nil {
+		if err = b.w.Destroy(la, "s1", 1); err != nil {
 			t.Fatal(err)
 		}
 

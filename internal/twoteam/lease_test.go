@@ -131,7 +131,7 @@ var g2Lease = []ruleCase{
 		la = b.link(b.a)
 		_, err = b.underLease(la, b.a, "s2", again, 10, nil)
 		refused(t, "a second resident after the agent restarts", err, workercheck.ErrLeaseFull)
-		if err = b.w.Destroy(la, "s1"); err != nil {
+		if err = b.w.Destroy(la, "s1", 1); err != nil {
 			t.Fatal(err)
 		}
 		b.leased(la, b.a, "s2", again, 10)
