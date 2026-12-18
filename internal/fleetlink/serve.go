@@ -139,34 +139,44 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	}
 }
 
-// assess is the state this machine is in now: draining once it is marked,
-// and otherwise ready or refused by its self-test.
-func (w *worker) assess(ctx context.Context) Status {
+// draining is the state of a machine that is marked as draining, and nil
+// for one that is not. It reads this machine's own files only.
+func (w *worker) draining(ctx context.Context) *Status {
 	drain, err := ReadDrain(w.dataDir)
+	if err == nil && drain == nil {
+		return nil
+	}
 	// Counted after the mark is read: a VM let start before the drain
 	// began is counted, and none is let start after.
 	vms, countErr := w.opts.VMs(ctx)
 	if err != nil {
 		// A mark that cannot be read may be a drain: take no new work.
-		return Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms,
+		return &Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms,
 			Failures: []Failure{{Code: fleet.ReasonSessionsActive, Detail: fmt.Sprintf("cannot tell whether this machine is draining: %v", err)}}}
 	}
-	if drain != nil {
-		s := Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms, OrderID: drain.OrderID}
-		switch {
-		case countErr != nil:
-			s.Failures = []Failure{{Code: fleet.ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)}}
-		case vms > 0:
-		default:
-			if err = w.opts.Released(); err != nil {
-				s.Reason = fleet.ReasonReceiptMissing
-				s.Failures = []Failure{{Code: fleet.ReasonReceiptMissing, Detail: err.Error()}}
-				break
-			}
-			s.State, s.Reason = fleet.StateDrained, ""
+	s := &Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms, OrderID: drain.OrderID}
+	switch {
+	case countErr != nil:
+		s.Failures = []Failure{{Code: fleet.ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)}}
+	case vms > 0:
+	default:
+		if err = w.opts.Released(); err != nil {
+			s.Reason = fleet.ReasonReceiptMissing
+			s.Failures = []Failure{{Code: fleet.ReasonReceiptMissing, Detail: err.Error()}}
+			break
 		}
-		return s
+		s.State, s.Reason = fleet.StateDrained, ""
 	}
+	return s
+}
+
+// assess is the state this machine is in now: draining once it is marked,
+// and otherwise ready or refused by its self-test.
+func (w *worker) assess(ctx context.Context) Status {
+	if s := w.draining(ctx); s != nil {
+		return *s
+	}
+	vms, countErr := w.opts.VMs(ctx)
 	_, failures := w.opts.Machine.Local(w.joined.Settings)
 	if countErr != nil {
 		failures = append(failures, Failure{Code: fleet.ReasonKVM, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)})
@@ -201,13 +211,21 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	build, _ := w.opts.Machine.Build()
 	cores, memory, disk := w.opts.Capacity()
+	var stale []string
+	if w.opts.StaleLimits != nil {
+		stale = slices.Compact(slices.Sorted(slices.Values(w.opts.StaleLimits(time.Now()))))
+	}
+	// The drain is read last, after every check that takes time, and
+	// with nothing between it and the signature but the signing: a
+	// machine that began to drain during a check never signs that it is
+	// ready. A drain that ended since is in the next report.
+	if d := w.draining(ctx); d != nil {
+		*s = *d
+	}
 	r := fleet.Report{
 		Version: fleet.Version, WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate, Seq: j.Seq, IssuedAt: signed.At(time.Now()),
 		State: s.State, Reason: s.Reason, Cores: cores, MemoryBytes: memory, DiskBytes: disk,
-		MaxRTTMicros: s.MaxRTTMicros, BuildSHA256: build, VMs: s.VMs, OrderID: s.OrderID, AckSeq: j.AckSeq,
-	}
-	if w.opts.StaleLimits != nil {
-		r.StaleLimits = slices.Compact(slices.Sorted(slices.Values(w.opts.StaleLimits(time.Now()))))
+		MaxRTTMicros: s.MaxRTTMicros, BuildSHA256: build, VMs: s.VMs, OrderID: s.OrderID, AckSeq: j.AckSeq, StaleLimits: stale,
 	}
 	token, err := seal(w.key, signed.WorkerReport, r)
 	// A report has a longest size. The teams that do not fit are left

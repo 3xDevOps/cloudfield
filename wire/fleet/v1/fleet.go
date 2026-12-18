@@ -149,7 +149,8 @@ type Report struct {
 	// when there are none, and changes nothing about the worker's state.
 	StaleLimits []string `json:"stale_limits,omitempty"`
 	// StaleLimitsOverflow is true when StaleLimits leaves out teams that
-	// did not fit the report, also when none fitted.
+	// did not fit the report, also when none fitted. Such a report is
+	// partial and never clears the last complete list.
 	StaleLimitsOverflow bool `json:"stale_limits_overflow,omitempty"`
 }
 

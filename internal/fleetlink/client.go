@@ -105,7 +105,8 @@ type unanswered struct{ error }
 func (u unanswered) Unwrap() error { return u.error }
 
 // post sends req to path and decodes a 200 into reply. Any other status is
-// a *Refusal, and no answer, or one cut short, is unanswered.
+// a *Refusal, also when its body was cut short. No answer, or a 200 cut
+// short, is unanswered.
 func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any) error {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -125,6 +126,11 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, fleet.MaxReply+1))
+	if err != nil && resp.StatusCode != http.StatusOK {
+		// The status arrived whole: a refusal whose text was cut short is
+		// still that refusal.
+		return &Refusal{Status: resp.StatusCode}
+	}
 	if err != nil {
 		return unanswered{fmt.Errorf("read the fleet service's reply: %w", err)}
 	}
