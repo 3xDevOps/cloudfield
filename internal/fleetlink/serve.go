@@ -209,7 +209,13 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	if err = j.save(w.dataDir); err != nil {
 		return false, err
 	}
-	build, _ := w.opts.Machine.Build()
+	// The digest a report carries is read for it, and held to the fleet's
+	// build as the self-test held its own read: a report never says ready
+	// with a digest that did not pass.
+	build, failure := w.opts.Machine.build(j.Settings)
+	if failure != nil && s.State == fleet.StateReady {
+		*s = Status{State: fleet.StateRefused, Reason: fleet.ReasonBuild, Failures: []Failure{*failure}, MaxRTTMicros: s.MaxRTTMicros, VMs: s.VMs}
+	}
 	cores, memory, disk := w.opts.Capacity()
 	var stale []string
 	if w.opts.StaleLimits != nil {
