@@ -21,13 +21,11 @@ const (
 
 func teamSlice(team teamkey.Key) string { return "aether-t-" + string(team) + ".slice" }
 
-// newTeamHarness is a harness whose engine keeps teams apart under root,
-// below its data directory.
-func newTeamHarness(t *testing.T, root string) *harness {
+func newTeamHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	dataDir := filepath.Dir(h.engine.root)
-	teams := filepath.Join(dataDir, root)
+	teams := filepath.Join(dataDir, "teams")
 	h.engine.cfg.Teams = &TeamLayout{
 		Root:           teams,
 		Slice:          teamSlice,
@@ -65,7 +63,7 @@ func sliceOf(call startCall) string {
 }
 
 func TestATeamsVMIsKeptUnderItsTeam(t *testing.T) {
-	h := newTeamHarness(t, "teams")
+	h := newTeamHarness(t)
 	host := &Host{e: h.engine}
 	dataDir := filepath.Dir(h.engine.root)
 	keys := []string{"run-a", teamA + "-run-a", teamB + "-run-a"}
@@ -179,7 +177,7 @@ func TestWithoutATeamLayoutAKeyIsPlacedAsBefore(t *testing.T) {
 }
 
 func TestOnlyAFolderWhereItsKeyIsKeptIsAVM(t *testing.T) {
-	h := newTeamHarness(t, "teams")
+	h := newTeamHarness(t)
 	dataDir := filepath.Dir(h.engine.root)
 	for _, dir := range []string{
 		filepath.Join(h.engine.root, teamA+"-run-x"),
@@ -202,8 +200,17 @@ func TestOnlyAFolderWhereItsKeyIsKeptIsAVM(t *testing.T) {
 // exactly that is made, and one a byte longer is refused before anything
 // of it is.
 func TestATeamsVMWhoseSocketsHaveNoPathIsRefusedBeforeItIsMade(t *testing.T) {
-	h := newTeamHarness(t, "teams")
-	dataDir := filepath.Dir(h.engine.root)
+	h := newTeamHarness(t)
+	// A short data directory of the test's own: the harness makes its one
+	// under TMPDIR, which may leave a socket no path at all.
+	dataDir, err := os.MkdirTemp("/tmp", "vmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
+	e := h.newEngine(dataDir)
+	layout := *h.engine.cfg.Teams
+	e.cfg.Teams = &layout
 	// The folder of the teams and the run's name share what the data
 	// directory, the team's folder and the socket's name leave of a path.
 	left := sunPathMax - socketRoom - len(filepath.Join(dataDir, "d", teamA, "vm", "r")) + 1
@@ -211,20 +218,20 @@ func TestATeamsVMWhoseSocketsHaveNoPathIsRefusedBeforeItIsMade(t *testing.T) {
 		t.Fatalf("the test's data directory %s leaves no path for a socket of a team's VM", dataDir)
 	}
 	run := min(left-1, 48)
-	h.engine.cfg.Teams.Root = filepath.Join(dataDir, strings.Repeat("d", left-run))
+	layout.Root = filepath.Join(dataDir, strings.Repeat("d", left-run))
 	fits, over := teamA+"-"+strings.Repeat("r", run), teamA+"-"+strings.Repeat("r", run+1)
-	longest := func(key string) int { return len(h.engine.path(key, vsockSocket+"_4294967295")) }
+	longest := func(key string) int { return len(e.path(key, vsockSocket+"_4294967295")) }
 	if longest(fits) != 107 || longest(over) != 108 {
 		t.Fatalf("the test's longest socket paths are %d and %d bytes, want 107 and 108", longest(fits), longest(over))
 	}
-	_, err := h.engine.create(t.Context(), over, sessionSpec(over), options{Kind: vmkind.Session})
+	_, err = e.create(t.Context(), over, sessionSpec(over), options{Kind: vmkind.Session})
 	if err == nil || !strings.Contains(err.Error(), "the path of a socket") {
 		t.Fatalf("create with a socket path of 108 bytes = %v", err)
 	}
-	if exists(t, h.engine.cfg.Teams.Root) {
+	if exists(t, layout.Root) {
 		t.Error("the refused VM left files")
 	}
-	if _, err = h.engine.create(t.Context(), fits, sessionSpec(fits), options{Kind: vmkind.Session}); err != nil {
+	if _, err = e.create(t.Context(), fits, sessionSpec(fits), options{Kind: vmkind.Session}); err != nil {
 		t.Fatalf("create with a socket path of 107 bytes = %v", err)
 	}
 }
@@ -238,7 +245,7 @@ func TestNoTeamsVMIsMadeThroughALink(t *testing.T) {
 		"the team's folder":        filepath.Join("teams", teamA),
 		"the team's folder of VMs": filepath.Join("teams", teamA, "vm"),
 	} {
-		h := newTeamHarness(t, "teams")
+		h := newTeamHarness(t)
 		dataDir := filepath.Dir(h.engine.root)
 		target, link := filepath.Join(dataDir, "elsewhere"), filepath.Join(dataDir, folder)
 		if err := errors.Join(os.MkdirAll(target, 0o700), os.MkdirAll(filepath.Dir(link), 0o700), os.Symlink(target, link)); err != nil {
@@ -303,6 +310,49 @@ func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
 	}
 }
 
+// The teams' folder and the folder of the machine's own VMs are reached
+// through folders alone: a link below the data directory may lead one into
+// the other, whatever the two are called.
+func TestATeamLayoutIsNotReachedThroughALink(t *testing.T) {
+	for name, c := range map[string]struct {
+		folders []string
+		// link is a link and the folder it leads to.
+		link [2]string
+		root string
+		ok   bool
+	}{
+		"folders":                   {folders: []string{"vm", "teams"}, root: "teams", ok: true},
+		"a folder above the teams'": {folders: []string{"vm", "a"}, root: "a/teams", ok: true},
+		"nothing there yet":         {root: "a/teams", ok: true},
+		"the teams' folder leads to the machine's VMs":                                {folders: []string{"vm"}, link: [2]string{"teams", "vm"}, root: "teams"},
+		"the machine's VMs' folder leads to the teams'":                               {folders: []string{"teams"}, link: [2]string{"vm", "teams"}, root: "teams"},
+		"a folder above the teams' that are not there yet leads to the machine's VMs": {folders: []string{"vm"}, link: [2]string{"a", "vm"}, root: "a/teams"},
+		"a folder above the teams' leads elsewhere":                                   {folders: []string{"vm", "b"}, link: [2]string{"a", "b"}, root: "a/teams"},
+	} {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		for _, folder := range append([]string{""}, c.folders...) {
+			if err := os.MkdirAll(filepath.Join(dataDir, folder), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.link[0] != "" {
+			if err := os.Symlink(filepath.Join(dataDir, c.link[1]), filepath.Join(dataDir, c.link[0])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		layout := &TeamLayout{
+			Root:           filepath.Join(dataDir, c.root),
+			Slice:          teamSlice,
+			Cgroup:         func(string, teamkey.Key) string { return "" },
+			SameFilesystem: disk.SameFilesystem,
+		}
+		err := layout.check(dataDir)
+		if (err == nil) != c.ok || err != nil && !strings.Contains(err.Error(), "is a symbolic link") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // A team layout is a host's: a server's runtime keeps no teams apart and
 // takes none.
 func TestAServersRuntimeTakesNoTeamLayout(t *testing.T) {
@@ -362,7 +412,7 @@ func TestATeamsVMIsMadeOnlyOnTheDataDirectorysFilesystem(t *testing.T) {
 		"one VM on its own":                {func(d string) devices { return devices{filepath.Join(d, "teams", teamA, "vm", "run-a"): 1} }, true, false},
 		"a filesystem that cannot be told": {func(d string) devices { return devices{filepath.Join(d, "teams", teamA): -1} }, true, false},
 	} {
-		h := newTeamHarness(t, "teams")
+		h := newTeamHarness(t)
 		dataDir := filepath.Dir(h.engine.root)
 		mounts := c.mounts(dataDir)
 		for mount := range mounts {

@@ -32,8 +32,9 @@ type TeamLayout struct {
 }
 
 // check refuses a layout whose folders a VM's unit would see, one among
-// the machine's own VMs, and one on a machine whose VMs' folders are not
-// all on the data directory's filesystem.
+// the machine's own VMs by its name or through a link below the data
+// directory, and one on a machine whose VMs' folders are not all on the
+// data directory's filesystem.
 func (l *TeamLayout) check(dataDir string) error {
 	if l == nil {
 		return nil
@@ -49,7 +50,19 @@ func (l *TeamLayout) check(dataDir string) error {
 	if l.Slice == nil || l.Cgroup == nil || l.SameFilesystem == nil {
 		return fmt.Errorf("vm runtime: a team layout names each team's slice and control group, and tells one filesystem from another")
 	}
+	if err = unlinked(append(below(dataDir, vms), below(dataDir, l.Root)...)...); err != nil {
+		return fmt.Errorf("vm runtime: the teams' folder %s and the machine's own VMs in %s are reached through folders alone: %w", l.Root, vms, err)
+	}
 	return l.oneFilesystem(dataDir, vms, l.Root)
+}
+
+// below is dir and each folder above it that is under dataDir.
+func below(dataDir, dir string) []string {
+	var dirs []string
+	for dataDir, dir = filepath.Clean(dataDir), filepath.Clean(dir); dir != dataDir && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		dirs = append(dirs, dir)
+	}
+	return dirs
 }
 
 // oneFilesystem is an error unless each of dirs, or what is there of it,
@@ -124,9 +137,9 @@ func (e *engine) vmRoots() ([]vmRoot, error) {
 	return roots, nil
 }
 
-// unlinked is an error when one of dirs is a symbolic link. A team's
-// folder and its folder of VMs are folders: a link may lead where the list
-// of VMs does not read.
+// unlinked is an error when one of dirs is a symbolic link. The folders
+// that hold VMs are folders: a link may lead where the list of VMs does
+// not read, or into another's.
 func unlinked(dirs ...string) error {
 	for _, dir := range dirs {
 		info, err := os.Lstat(dir)
@@ -134,7 +147,7 @@ func unlinked(dirs ...string) error {
 			return err
 		}
 		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a symbolic link, and a team's VMs are kept in folders: put the folder in its place", dir)
+			return fmt.Errorf("%s is a symbolic link, and VMs are kept in folders: put the folder in its place", dir)
 		}
 	}
 	return nil

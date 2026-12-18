@@ -27,7 +27,7 @@ func scopedSpec(team, run string) runtime.Spec {
 // its team and its run, with the run's own ID in the guest, and makes a
 // session of no team as before.
 func TestHostCreatesATeamsSession(t *testing.T) {
-	h := newTeamHarness(t, "teams")
+	h := newTeamHarness(t)
 	host := &Host{e: h.engine}
 	dataDir := filepath.Dir(h.engine.root)
 	for _, team := range []string{string(teamkey.Local), teamA, teamB} {
@@ -84,7 +84,7 @@ func TestHostRefusesAKeyThatIsNotItsGuestsRun(t *testing.T) {
 		{"a session of no team under another's run", keyed("run-a", "run-b")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := newTeamHarness(t, "teams")
+			h := newTeamHarness(t)
 			asked := 0
 			h.engine.cfg.HostCheck = func() error { asked++; return nil }
 			if err := (&Host{e: h.engine}).Create(t.Context(), c.spec); err == nil {
@@ -144,7 +144,7 @@ var frozenSlices = map[string]struct {
 // threeVMs starts a session of no team and one of each of two teams.
 func threeVMs(t *testing.T) (*harness, *Host, []string) {
 	t.Helper()
-	h := newTeamHarness(t, "teams")
+	h := newTeamHarness(t)
 	keys := []string{"run-a", teamA + "-run-a", teamB + "-run-a"}
 	for _, key := range keys {
 		h.createStarted(key, sessionSpec(key))
