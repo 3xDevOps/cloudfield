@@ -52,17 +52,18 @@ type wake struct {
 // to serverID, which holds no control channel, while a Waker starts the
 // server, and reports whether it enrolled. Connections to one server share
 // one Wake call and its wakeHold: one that arrives late waits only for the
-// rest of it. It reports false at once without a Waker, for a server that
-// holds a control channel, and past maxWakes or the server's connection
-// limit.
+// rest of it. A server that enrolled since the connection was refused has
+// enrolled. It reports false at once without a Waker, while the relay
+// closes, and past maxWakes or the server's connection limit.
 func (r *Relay) awaitWake(ctx context.Context, serverID string) bool {
 	if r.waker == nil {
 		return false
 	}
 	r.mu.Lock()
 	if reg := r.servers[serverID]; r.closing || reg != nil && reg.ctx.Err() == nil {
+		enrolled := !r.closing
 		r.mu.Unlock()
-		return false
+		return enrolled
 	}
 	w := r.wakes[serverID]
 	if w == nil {

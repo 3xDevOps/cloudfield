@@ -242,6 +242,55 @@ func TestWakeChecksAccessAgainAfterTheHold(t *testing.T) {
 	}
 }
 
+// A connection opened again after its open went to a server that then left
+// is refused as before: nothing is started for it.
+func TestWakeNeverFollowsASentOpen(t *testing.T) {
+	e := newEnv(t)
+	w := &fakeWaker{}
+	e.r.waker = w
+	e.r.wakeHold = 5 * time.Second
+	s := newAsleep(t, e, "1")
+	a := enroll(t, e, s.signer)
+	go a.run()
+	start := time.Now()
+	dial := dialSoon(t.Context(), e, s.id, s.token)
+	first := next[edgeproto.Open](t, a)
+	e.r.mu.Lock()
+	delete(e.r.servers, s.id)
+	e.r.conns[first.ConnID].cancel(errConnClosed)
+	e.r.mu.Unlock()
+	select {
+	case err := <-dial:
+		if err == nil || err.Error() != string(edgeproto.RefusalNotConnected) {
+			t.Fatalf("a connection whose server left after its open: %v, want %q", err, edgeproto.RefusalNotConnected)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the connection never ended")
+	}
+	if held := time.Since(start); held >= e.r.wakeHold {
+		t.Fatalf("held %s", held)
+	}
+	if got := w.called(); len(got) != 0 {
+		t.Fatalf("Wake calls %v, want none", got)
+	}
+}
+
+// A server that enrolled between the refusal and the wait is opened at
+// once, with no start asked for.
+func TestWakeFindsAServerThatJustEnrolled(t *testing.T) {
+	e := newEnv(t)
+	w := &fakeWaker{}
+	e.r.waker = w
+	s := newAsleep(t, e, "1")
+	a := claimedAgentWith(t, e, s.signer)
+	if !e.r.awaitWake(t.Context(), a.id) {
+		t.Fatal("a server with a control channel is not enrolled")
+	}
+	if got := w.called(); len(got) != 0 {
+		t.Fatalf("Wake calls %v, want none", got)
+	}
+}
+
 // One server enrolling opens only its own held connections.
 func TestWakeIsPerServer(t *testing.T) {
 	e := newEnv(t)
