@@ -46,8 +46,8 @@ func TestATeamsVMKeepsNamedValuesOnItsDataDisk(t *testing.T) {
 	g := h.guest(key)
 	started := func(when string) {
 		t.Helper()
-		if _, _, _, err := e.exec(t.Context(), key, []string{"true"}, ""); err != nil {
-			t.Fatal(err)
+		if _, _, _, execErr := e.exec(t.Context(), key, []string{"true"}, ""); execErr != nil {
+			t.Fatal(execErr)
 		}
 		specs := append(g.spawned(), g.boots[len(g.boots)-1].Main)
 		for _, spec := range specs {
