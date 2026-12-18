@@ -3685,9 +3685,13 @@ What only you can settle stays until you do:
   the next end checks again. A VM's uncommitted changes come back this way:
   publishing again does not commit them.
 - **Discard…** on the session, or `cfd discard <session-id>`, deletes every
-  checkout the server keeps for the session, whatever it holds. Both list
-  each branch with why its checkout is kept, then ask; `--yes` skips the
-  question and is needed without a terminal. The branches, the transcript
+  checkout the server keeps for the session, whatever it holds. Resume
+  then uses the session branches even if the server saved checkout images
+  earlier. If an image is still selected, enable both `carry-git-work` and
+  `durable-commits` before discarding so the server can clear the selection.
+  Both the dashboard and the CLI list each branch and why its checkout is
+  kept, then ask for confirmation. `--yes` skips the question and is needed
+  without a terminal. The branches, the transcript
   and the history stay, and the timeline notes `Discarded the checkout
   Cloudfield kept for this session. What it held that the branches lack is
   gone:` with each branch and its reason. It needs the same permission as

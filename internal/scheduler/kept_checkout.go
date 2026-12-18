@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -369,6 +370,21 @@ func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor dom
 	}
 	if len(rows) == 0 {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout to discard", run)}
+	}
+	// Discard removes every checkout, even one without a refusal row.
+	// Commit the selection change first so a restart between removals
+	// cannot restore an earlier disk. The images stay available for export.
+	selected, err := s.selectedParks(ctx, run)
+	if err != nil {
+		return err
+	}
+	if len(selected) != 0 {
+		if s.parks == nil {
+			return errRecoveryOff
+		}
+		if err = s.parks.UnselectParks(ctx, run, slices.Collect(maps.Keys(selected))); err != nil {
+			return err
+		}
 	}
 	if err = s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
 		return fmt.Errorf("scheduler: discard session %s's kept checkout: %w", run, err)
