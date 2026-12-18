@@ -64,8 +64,8 @@ type AwakeSettings struct {
 	MaxWaitingStarts int `json:"max_waiting_starts"`
 	// StartWaitSeconds is how long a start waits before it ends.
 	StartWaitSeconds int64 `json:"start_wait_seconds"`
-	// CPUFloor is the CPUs kept for each awake session, and HostCPUReserve
-	// the CPUs left to the host: a start that would leave the awake
+	// CPUFloor is the physical cores kept for each awake session, and
+	// HostCPUReserve the cores left to the host: a start that would leave the awake
 	// sessions less than the floor each waits for room.
 	CPUFloor       float64 `json:"cpu_floor"`
 	HostCPUReserve float64 `json:"host_cpu_reserve"`
@@ -87,12 +87,15 @@ type ServerAwakeSettingsParams struct {
 
 // ServerAwakeSettings is the result of MethodServerAwakeSettings. Effective
 // is Settings with each 0 that has a default replaced by it. Awake is how
-// many sessions are awake now and CPUs what the floor divides.
+// many sessions are awake now. Cores is what the CPU floor divides: the
+// physical cores the server may run on, or with CoresAreThreads its logical
+// CPUs, where the host's cores could not be counted.
 type ServerAwakeSettings struct {
-	Settings  AwakeSettings `json:"settings"`
-	Effective AwakeSettings `json:"effective"`
-	Awake     int           `json:"awake"`
-	CPUs      int           `json:"cpus"`
+	Settings        AwakeSettings `json:"settings"`
+	Effective       AwakeSettings `json:"effective"`
+	Awake           int           `json:"awake"`
+	Cores           int           `json:"cores"`
+	CoresAreThreads bool          `json:"cores_are_threads,omitempty"`
 }
 
 // MethodServerAwake lists the sessions awake now, for a member whose start

@@ -2874,12 +2874,14 @@ export interface AwakeSettings {
 }
 
 /** server.awake_settings: `effective` has each default filled in, `awake`
- * is the sessions awake now and `cpus` what the CPU floor divides. */
+ * is the sessions awake now and `cores` what the CPU floor divides: the
+ * server's physical cores, or with `cores_are_threads` its logical CPUs. */
 export interface ServerAwakeSettings {
   settings: AwakeSettings
   effective: AwakeSettings
   awake: number
-  cpus: number
+  cores: number
+  cores_are_threads?: boolean
 }
 
 /** server.awake: the awake sessions the caller may read, the one awake

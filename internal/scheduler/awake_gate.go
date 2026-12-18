@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	goruntime "runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -30,16 +29,23 @@ type AwakeRefusal struct {
 	Room bool
 	// Behind says a session is free and a start asked for earlier takes it.
 	Behind bool
-	// CPUs, Floor and Reserve are the figures of a Room refusal.
-	CPUs           int
+	// Cores, Floor and Reserve are the figures of a Room refusal, in
+	// physical cores; Threads says Cores counts logical CPUs, where the
+	// host's cores could not be counted.
+	Cores          int
+	Threads        bool
 	Floor, Reserve float64
 }
 
 func (e *AwakeRefusal) Error() string {
 	switch {
 	case e.Room:
-		return fmt.Sprintf("Waiting for room on the server. %d awake sessions at %s CPUs each leave no CPU for another: the server has %d, %s kept for the host.",
-			e.Awake, strconv.FormatFloat(e.Floor, 'f', -1, 64), e.CPUs, strconv.FormatFloat(e.Reserve, 'f', -1, 64))
+		has := "cores"
+		if e.Threads {
+			has = "CPU threads (its cores could not be counted)"
+		}
+		return fmt.Sprintf("Waiting for room on the server. %d awake sessions at %s cores each leave no core for another: the server has %d %s, %s kept for the host.",
+			e.Awake, strconv.FormatFloat(e.Floor, 'f', -1, 64), e.Cores, has, strconv.FormatFloat(e.Reserve, 'f', -1, 64))
 	case e.Behind && e.Limit == 0:
 		return "Waiting for room on the server. A start asked for earlier goes first."
 	case e.Behind:
@@ -49,9 +55,6 @@ func (e *AwakeRefusal) Error() string {
 }
 
 func (e *AwakeRefusal) Is(target error) bool { return target == ErrAwakeLimit }
-
-// hostCPUs is a variable so tests can set the CPUs the floor divides.
-var hostCPUs = goruntime.NumCPU
 
 // awakeWaitKept is how long a start that waits keeps its place in the order
 // after its last try. Both queues try or name their starts more often.
@@ -229,7 +232,8 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		ask.AskedAt = cmp.Or(waited.ask.AskedAt, now)
 	}
 	awake := s.awakeLocked()
-	refusal := &AwakeRefusal{Awake: len(awake), Limit: limit, CPUs: hostCPUs(), Floor: settings.CPUFloor, Reserve: settings.HostCPUReserve}
+	cores, physical := hostCores()
+	refusal := &AwakeRefusal{Awake: len(awake), Limit: limit, Cores: cores, Threads: !physical, Floor: settings.CPUFloor, Reserve: settings.HostCPUReserve}
 	var over int
 	if braked {
 		// A start a brake holds takes no place in the order: its queue
@@ -249,7 +253,7 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		refusal = nil
 	case limit > 0 && len(awake) >= limit:
 		over = len(awake) - limit + 1
-	case settings.CPUFloor > 0 && float64(len(awake)+1)*settings.CPUFloor > float64(refusal.CPUs)-settings.HostCPUReserve:
+	case settings.CPUFloor > 0 && float64(len(awake)+1)*settings.CPUFloor > float64(cores)-settings.HostCPUReserve:
 		refusal.Room, over = true, 1
 	case g.firstLocked(ask, awake, now, settings.Wait(), brakes) != ask.Run:
 		refusal.Behind = true

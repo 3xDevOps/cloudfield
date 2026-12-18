@@ -535,8 +535,8 @@ before:
 | Setting | What it does | `0` |
 |---|---|---|
 | `max_awake_sessions` | The most sessions awake at once, subsessions included, across all members. | No limit |
-| `cpu_floor` | CPUs each awake session is sure of. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's logical CPUs less `host_cpu_reserve`. | Not checked |
-| `host_cpu_reserve` | CPUs taken off the server's count before `cpu_floor` divides it. | None |
+| `cpu_floor` | Physical cores each awake session is sure of. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's cores less `host_cpu_reserve`. The cores are those the server's CPU affinity allows, two threads of one core counted once; where Linux does not show them, the logical CPUs are counted and the refusal and the settings row say `CPU threads`. | Not checked |
+| `host_cpu_reserve` | Cores taken off the server's count before `cpu_floor` divides it. | None |
 | `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. A weight set stays until the host restarts or another is set; `0` does not put the old one back. A server whose sessions run in no such slice refuses it. | Left as it is |
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
 | `start_wait_seconds` | How long a launch, a subsession or a wake from disk waits before it gives up, at most 30 days. | 24 hours |
@@ -545,8 +545,8 @@ before:
 
 At the limit a start is refused with `Waiting for a free session. 2 of 2
 awake.`, and for want of CPU with `Waiting for room on the server. 4 awake
-sessions at 2 CPUs each leave no CPU for another: the server has 10, 2
-kept for the host.` Either is a refusal for room: a launch that asked to
+sessions at 2 cores each leave no core for another: the server has 10
+cores, 2 kept for the host.` Either is a refusal for room: a launch that asked to
 wait and a subsession wait for it as they do for memory
 ([failure-handling.md](failure-handling.md#a-launch-that-waits-for-room)).
 Before it waits, the start puts to sleep the sessions that are awake only

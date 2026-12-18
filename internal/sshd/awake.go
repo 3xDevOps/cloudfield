@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	goruntime "runtime"
 	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 func init() {
@@ -48,15 +48,16 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 	if perr := s.requireSuperAdmin(ctx, member, method); perr != nil {
 		return nil, perr
 	}
+	cores, physical := scheduler.HostCores()
 	if w := p.Settings; w != nil {
-		cpus := func(v float64) bool { return !math.IsNaN(v) && v >= 0 && v <= float64(goruntime.NumCPU()) }
+		cpus := func(v float64) bool { return !math.IsNaN(v) && v >= 0 && v <= float64(cores) }
 		switch {
 		case w.MaxAwakeSessions < 0 || w.MaxWaitingStarts < 0 || w.StartWaitSeconds < 0 || w.MaxSpares < 0:
 			return nil, invalidParams(method + ": max_awake_sessions, max_waiting_starts, start_wait_seconds and max_spares must be 0 or more")
 		case w.StartWaitSeconds > int64(domain.MaxStartWait/time.Second):
 			return nil, invalidParams(fmt.Sprintf("%s: start_wait_seconds must be at most %d (30 days), not %d", method, int64(domain.MaxStartWait/time.Second), w.StartWaitSeconds))
 		case !cpus(w.CPUFloor) || !cpus(w.HostCPUReserve):
-			return nil, invalidParams(fmt.Sprintf("%s: cpu_floor and host_cpu_reserve must be between 0 and the server's %d CPUs", method, goruntime.NumCPU()))
+			return nil, invalidParams(fmt.Sprintf("%s: cpu_floor and host_cpu_reserve must be between 0 and the server's %d cores", method, cores))
 		case w.SessionSliceWeight != 0 && (w.SessionSliceWeight < 1 || w.SessionSliceWeight > 10000):
 			return nil, invalidParams(fmt.Sprintf("%s: session_slice_weight must be 0 (not set) or 1 to 10000, not %d", method, w.SessionSliceWeight))
 		}
@@ -81,7 +82,7 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 	effective.MaxWaitingStarts, effective.StartWait, effective.MaxSpares = settings.WaitingStarts(), settings.Wait(), settings.Spares()
 	return protocol.ServerAwakeSettings{
 		Settings: wireAwakeSettings(settings), Effective: wireAwakeSettings(effective),
-		Awake: len(s.cfg.Runs.AwakeSessions()), CPUs: goruntime.NumCPU(),
+		Awake: len(s.cfg.Runs.AwakeSessions()), Cores: cores, CoresAreThreads: !physical,
 	}, nil
 }
 

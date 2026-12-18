@@ -142,11 +142,11 @@ func TestOrderStarts(t *testing.T) {
 }
 
 // The CPU floor refuses the start that would leave the awake sessions less
-// than the floor each of the CPUs the host reserve leaves.
+// than the floor each of the physical cores the host reserve leaves.
 func TestTheCPUFloorRefusesAStartForRoom(t *testing.T) {
-	cpus := hostCPUs
-	hostCPUs = func() int { return 4 }
-	t.Cleanup(func() { hostCPUs = cpus })
+	cores := hostCores
+	hostCores = func() (int, bool) { return 4, true }
+	t.Cleanup(func() { hostCores = cores })
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	e.setAwake(t, domain.AwakeSettings{CPUFloor: 1.5, HostCPUReserve: 1})
@@ -156,10 +156,10 @@ func TestTheCPUFloorRefusesAStartForRoom(t *testing.T) {
 	}
 	second, err := e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-b", Member: e.member.ID})
 	if err != nil {
-		t.Fatalf("second start at 1.5 CPUs each of 3 = %v; want it admitted", err)
+		t.Fatalf("second start at 1.5 cores each of 3 = %v; want it admitted", err)
 	}
 	_, err = e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-c", Member: e.member.ID})
-	const want = "Waiting for room on the server. 2 awake sessions at 1.5 CPUs each leave no CPU for another: the server has 4, 1 kept for the host."
+	const want = "Waiting for room on the server. 2 awake sessions at 1.5 cores each leave no core for another: the server has 4 cores, 1 kept for the host."
 	if err == nil || err.Error() != want || !IsCapacityRefusal(err) {
 		t.Fatalf("third start = %v; want %q", err, want)
 	}
