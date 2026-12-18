@@ -86,7 +86,9 @@ type ServerAwakeSettingsParams struct {
 }
 
 // ServerAwakeSettings is the result of MethodServerAwakeSettings. Effective
-// is Settings with each 0 that has a default replaced by it. Awake is how
+// is Settings under the operator's policy, where the server has one, with
+// each 0 that has a default replaced by it. Managed says the operator owns
+// the settings, so a set is refused. Awake is how
 // many sessions are awake now. Cores is what the CPU floor divides: the
 // physical cores the server may run on, or with CoresAreThreads its logical
 // CPUs, where the host's cores could not be counted.
@@ -96,6 +98,7 @@ type ServerAwakeSettings struct {
 	Awake           int           `json:"awake"`
 	Cores           int           `json:"cores"`
 	CoresAreThreads bool          `json:"cores_are_threads,omitempty"`
+	Managed         bool          `json:"managed,omitempty"`
 }
 
 // MethodServerAwake lists the sessions awake now, for a member whose start

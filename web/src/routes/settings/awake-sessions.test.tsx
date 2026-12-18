@@ -13,14 +13,14 @@ const effective = (s: AwakeSettings): AwakeSettings => ({
   ...s, max_waiting_starts: s.max_waiting_starts || 8, start_wait_seconds: s.start_wait_seconds || 86400, max_spares: s.max_spares || 16,
 })
 
-async function open(settings: AwakeSettings) {
+async function open(settings: AwakeSettings, operator?: AwakeSettings) {
   useStore.setState({
     info: { ...serverInfo, features: [...(serverInfo.features ?? []), 'awake-settings'], member: { ...alice, role: 'super_admin' } },
     capabilities: { gateway: 'remote', methods: ['server.awake_settings'], ws: [] },
   })
   const serverAwakeSettings = vi.fn(async (next?: AwakeSettings): Promise<ServerAwakeSettings> => {
     const now = next ?? settings
-    return { settings: now, effective: effective(now), awake: 3, cores: 16 }
+    return { settings: now, effective: effective(operator ?? now), awake: 3, cores: 16, managed: operator !== undefined }
   })
   render(<AwakeSessionsRow client={{ serverAwakeSettings } as unknown as Api} />)
   await act(async () => {})
@@ -51,6 +51,18 @@ describe('Awake sessions row', () => {
 
     expect(call).toHaveBeenLastCalledWith({ ...off, max_awake_sessions: 2, cpu_floor: 0.5, start_wait_seconds: 5400, start_brakes: true })
     expect(screen.getByText(/Now: 3 awake of 2; the server has 16 cores\./)).toBeTruthy()
+  })
+
+  test('shows what the operator set and takes no change when the operator owns the settings', async () => {
+    await open({ ...off, max_awake_sessions: 8 }, { ...off, max_awake_sessions: 2, cpu_floor: 0.5 })
+
+    const limit = screen.getByLabelText('Sessions awake at once') as HTMLInputElement
+    expect(limit.value).toBe('2')
+    expect(limit.disabled).toBe(true)
+    expect((screen.getByLabelText('Cores kept per awake session') as HTMLInputElement).value).toBe('0.5')
+    expect((screen.getByRole('switch', { name: 'Limit how fast sessions start' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(/These are set by your operator\. Now: 3 awake of 2;/)).toBeTruthy()
   })
 
   test('refuses a fraction where a whole number is needed and a weight past 10000', async () => {

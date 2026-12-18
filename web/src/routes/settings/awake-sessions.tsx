@@ -77,10 +77,11 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
       </SettingRow>
     )
   }
-  const shown = draft ?? draftOf(read.settings)
+  const managed = read.managed === true
+  const shown = managed ? draftOf(read.effective) : draft ?? draftOf(read.settings)
   const parsed = parse(shown)
   const defaults = draftOf(read.effective)
-  const limit = read.settings.max_awake_sessions
+  const limit = read.effective.max_awake_sessions
   const save = () => {
     if (!parsed.settings) return
     setSaving(true)
@@ -100,11 +101,13 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
       id="awake-sessions"
       label="Awake sessions"
       help={[
-        'A session is awake while its sandbox runs. Set limits here and a start past one is queued until there is room; a person’s start goes before an unattended one. An empty field keeps what the server does today.',
+        managed
+          ? 'A session is awake while its sandbox runs. A start past a limit is queued until there is room; a person’s start goes before an unattended one. These are set by your operator.'
+          : 'A session is awake while its sandbox runs. Set limits here and a start past one is queued until there is room; a person’s start goes before an unattended one. An empty field keeps what the server does today.',
         `Now: ${read.awake} awake${limit ? ` of ${limit}` : ', no limit'}; the server has ${read.cores} ${read.cores_are_threads ? 'CPU threads (its cores could not be counted)' : 'cores'}.`,
       ].join(' ')}
       control={(
-        <Button size="sm" disabled={draft === null || saving || !parsed.settings} onClick={save}>
+        <Button size="sm" disabled={managed || draft === null || saving || !parsed.settings} onClick={save}>
           {saving ? 'Saving…' : 'Save'}
         </Button>
       )}
@@ -117,7 +120,7 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
               inputMode={f.whole ? 'numeric' : 'decimal'}
               placeholder={f.off || defaults[f.key]}
               value={shown[f.key]}
-              disabled={saving}
+              disabled={saving || managed}
               onChange={(event) => setDraft({ ...shown, [f.key]: event.target.value })}
             />
           </FormField>
@@ -127,7 +130,7 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
             id="awake-start-brakes"
             className="mt-0.5"
             checked={shown.start_brakes}
-            disabled={saving}
+            disabled={saving || managed}
             aria-labelledby="awake-start-brakes-label"
             aria-describedby="awake-start-brakes-help"
             onCheckedChange={(on) => setDraft({ ...shown, start_brakes: on })}

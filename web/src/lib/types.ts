@@ -2882,6 +2882,8 @@ export interface ServerAwakeSettings {
   awake: number
   cores: number
   cores_are_threads?: boolean
+  /** The operator owns the settings: `effective` is what to show, and a set is refused. */
+  managed?: boolean
 }
 
 /** server.awake: the awake sessions the caller may read, the one awake

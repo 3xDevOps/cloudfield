@@ -1070,11 +1070,15 @@ Each limit is optional and takes a positive integer. The server caps
 each new session at `vcpus` and `memory_bytes`, even for a super admin.
 A smaller local limit still applies. The file cannot request more virtual
 CPUs than the machine has. These checks do not limit the combined CPU
-or memory of running sessions. The server accepts and reports
-`awake_sessions` and `disk_bytes` but does not yet enforce them.
+or memory of running sessions. A start past `awake_sessions` waits as
+one past `max_awake_sessions` does
+([awake sessions](environments.md#awake-sessions)), on any server, with
+or without the `awake-settings` option. The server accepts and reports
+`disk_bytes` but does not yet enforce it.
 
 With `operator-owns` true, members including super admins cannot change
-session limits, machine assignments, or the server release or channel.
+session limits, the awake settings, machine assignments, or the server
+release or channel.
 A refused change says `set by your operator`.
 
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`

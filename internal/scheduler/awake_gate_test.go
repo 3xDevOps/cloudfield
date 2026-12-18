@@ -1,16 +1,20 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
-	"strings"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -528,5 +532,73 @@ func TestUnattendedStartsPastTheWaitingLimitAreHeldOutsideTheOrder(t *testing.T)
 	var behind *AwakeRefusal
 	if _, err = e.sched.admitLaunch(ctx, asks[20]); !errors.As(err, &behind) || !behind.Behind || ranked() != 20 {
 		t.Fatalf("the held start once one started = %v, %d ranked; want it in the order behind the earlier ones", err, ranked())
+	}
+}
+
+func operatorPolicy(t *testing.T, file string) *operator.Policy {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), []byte(file), 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := operator.Open(filepath.Join(dir, "missing"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
+
+type sliceWeightRuntime struct {
+	runtime.Runtime
+	weight int
+}
+
+func (r *sliceWeightRuntime) SetSessionSliceWeight(_ context.Context, weight int) error {
+	r.weight = weight
+	return nil
+}
+
+func TestTheOperatorsPolicyCapsTheAwakeLimitAndReplacesTheSettingsItSets(t *testing.T) {
+	t.Parallel()
+	local := domain.AwakeSettings{MaxAwakeSessions: 8, MaxWaitingStarts: 4, StartWait: time.Hour, CPUFloor: 1, HostCPUReserve: 1, SessionSliceWeight: 200, MaxSpares: 5, StartBrakes: true}
+	if got := EffectiveAwake(local, operator.Status{}); got != local {
+		t.Errorf("with no operator = %+v; want the stored settings", got)
+	}
+	set := operator.Status{Limits: operator.Limits{AwakeSessions: 2}}
+	set.Settings = operator.Settings{CPUFloorMillicores: 500, HostReserveMillicores: 2000, SessionSliceWeight: 300, WaitingPerMember: 6, WaitSeconds: 60, Spares: 3}
+	want := domain.AwakeSettings{MaxAwakeSessions: 2, MaxWaitingStarts: 6, StartWait: time.Minute, CPUFloor: 0.5, HostCPUReserve: 2, SessionSliceWeight: 300, MaxSpares: 3, StartBrakes: true}
+	if got := EffectiveAwake(local, set); got != want {
+		t.Errorf("under the operator's policy = %+v; want %+v", got, want)
+	}
+	for stored, limit := range map[int]int{0: 2, 1: 1, 2: 2} {
+		if got := EffectiveAwake(domain.AwakeSettings{MaxAwakeSessions: stored}, set).MaxAwakeSessions; got != limit {
+			t.Errorf("a stored limit of %d under the operator's 2 = %d; want %d", stored, got, limit)
+		}
+	}
+
+	// The operator's limit holds a start on a server with no setting stored.
+	e := newTestEnv(t, func(c *Config) {
+		c.Operator = operatorPolicy(t, `{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{"awake_sessions":2},"settings":{"spares":3,"session_slice_weight":300}}`)
+	})
+	ctx := t.Context()
+	e.launchFake(t, "first")
+	e.launchFake(t, "second")
+	if _, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "third", "fake", domain.LaunchTUI); err == nil || err.Error() != "Waiting for a free session. 2 of 2 awake." {
+		t.Fatalf("third start at the operator's limit of 2 = %v; want it to wait for a free session", err)
+	}
+
+	// A new generation changes the spares and the weight in force, and one
+	// that sets neither puts the stored ones back.
+	slice := &sliceWeightRuntime{Runtime: e.sched.cfg.Runtime}
+	e.sched.cfg.Runtime = slice
+	e.setAwake(t, domain.AwakeSettings{MaxSpares: 5, SessionSliceWeight: 200})
+	e.sched.applyOperator(ctx)
+	if spares := e.sched.maxSpares.Load(); spares != 3 || slice.weight != 300 {
+		t.Fatalf("under the operator's settings: %d spares, weight %d; want 3 and 300", spares, slice.weight)
+	}
+	e.sched.cfg.Operator = operatorPolicy(t, `{"seq":2,"team_id":"tabcdefghijkl","operator-owns":false,"compute":"active","limits":{},"settings":{}}`)
+	e.sched.applyOperator(ctx)
+	if spares := e.sched.maxSpares.Load(); spares != 5 || slice.weight != 200 {
+		t.Fatalf("after the operator set neither: %d spares, weight %d; want the stored 5 and 200", spares, slice.weight)
 	}
 }

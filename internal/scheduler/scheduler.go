@@ -376,6 +376,9 @@ type Scheduler struct {
 	sparesKept atomic.Int32
 	// maxSpares is the setting max_spares or its default, as last applied.
 	maxSpares atomic.Int32
+	// operatorApplied is the digest of the operator's policy whose
+	// settings applyOperator last put into force.
+	operatorApplied string
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
@@ -1389,6 +1392,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		case <-sweep.C:
 			s.checkStalls(ctx)
 			s.sleepIdle(ctx)
+			s.applyOperator(ctx)
 			s.noteAwake("observed")
 			s.sweepSpares()
 			s.refreshActivities(ctx)
