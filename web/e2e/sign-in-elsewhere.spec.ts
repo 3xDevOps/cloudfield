@@ -38,7 +38,7 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: 'Sign in to Claude Code' }).click()
     const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code' })
     await expect(dialog).toContainText('Run this command in your terminal to sign in.')
-    const command = dialog.getByLabel('Sign-in command')
+    const command = dialog.getByLabel('Sign-in command', { exact: true })
     await expect(command).toHaveText(/^\S+ agent login claude$/)
     const typed = (await command.textContent())!
     // One line, whole, at this width: no wrap and nothing scrolled out of view.
@@ -62,7 +62,7 @@ for (const width of [390, 1440]) {
     const refused = page.getByRole('dialog', { name: 'Gemini CLI sign-in is unavailable' })
     await expect(refused.getByRole('alert')).toHaveText(gemini.sign_in_refused)
     await expect(refused.getByRole('alert').locator('.font-code')).toHaveCount(0)
-    await expect(refused.getByLabel('Sign-in command')).toHaveCount(0)
+    await expect(refused.getByLabel('Sign-in command', { exact: true })).toHaveCount(0)
     await expect(refused.getByRole('button', { name: /^Start/ })).toHaveCount(0)
     expect(await refused.evaluate((root) => root.scrollWidth <= root.clientWidth)).toBe(true)
     await refused.getByRole('button', { name: 'Close' }).last().click()
