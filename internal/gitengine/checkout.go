@@ -83,6 +83,9 @@ type runMeta struct {
 	// from, Base when empty. Both stay until the session first starts there.
 	Head string `json:"head,omitempty"`
 	Cut  string `json:"cut,omitempty"`
+	// DiskBase is the ID of the base the VM checkout's disk was created
+	// over, recorded by the server when it created the disk.
+	DiskBase string `json:"disk_base,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
