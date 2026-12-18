@@ -27,7 +27,7 @@ Every signed payload names the worker's enrolment, in this order:
 | Field | Meaning |
 | --- | --- |
 | `operator`, `cell` | From the worker's machine certificate |
-| `worker` | The worker's id, 1 to 63 of `a-z 0-9 -` |
+| `worker` | The worker's id, 1 to 63 of `a-z 0-9 -`, the first not `-` |
 | `certificate` | The SHA-256, in lowercase hex, of the envelope of the worker's current machine certificate |
 
 The service takes all four from what it holds for the worker, and the key

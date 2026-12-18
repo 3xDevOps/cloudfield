@@ -44,14 +44,14 @@ func CertificateDigest(envelope string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-var workerID = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
+var workerID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func (e Enrolment) validate() error {
 	switch {
 	case e.Operator == "" || e.Cell == "":
 		return errors.New("inventory: operator and cell are both set")
 	case !workerID.MatchString(e.Worker):
-		return errors.New("inventory: a worker id is 1 to 63 of a-z, 0-9 and -")
+		return errors.New("inventory: a worker id is 1 to 63 of a-z, 0-9 and -, and does not start with -")
 	case !isDigest(e.Certificate):
 		return errors.New("inventory: certificate is a SHA-256 in lowercase hex")
 	}
