@@ -379,6 +379,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
 			return nil, err
 		}
+		if err = s.checkCPUFloor(ctx, opts.Limits); err != nil {
+			return nil, err
+		}
 		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
 		if awake, err = s.admitLaunch(ctx, ask); err != nil {
 			return nil, err

@@ -93,8 +93,9 @@ func TestALaunchThatFailsBeforeItsSessionExistsCountsNoStart(t *testing.T) {
 	}
 }
 
-// A resume that finds no awake session free keeps no place in the order:
-// nothing tries it again but the person, so it holds up no later start.
+// A resume that finds no awake session free keeps no place of its own in
+// the order: its queue gives it one while it tries it again, so one that
+// nothing tries holds up no later start.
 func TestAResumeRefusedAnAwakeSessionKeepsNoPlace(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -341,5 +342,42 @@ func TestASessionThatStaysAwakeLeavesTheNextToYield(t *testing.T) {
 	}
 	if asleep() != 1 {
 		t.Fatalf("%d sessions sleep for one start that waits; want one", asleep())
+	}
+}
+
+// With a CPU floor set, a new session whose own CPU limit is under it is
+// refused before it is admitted or counted, with what to change, and does
+// not wait. One at the floor starts, and with no floor none is refused.
+// The session's limit is never raised.
+func TestANewSessionWithACPULimitUnderTheFloorIsRefused(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 4, true }
+	t.Cleanup(func() { hostCores = cores })
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	launch := func(cpus float64) (*domain.Run, error) {
+		return e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "task", "fake", domain.LaunchTUI, domain.LaunchOptions{Limits: domain.RunLimits{CPUs: cpus}})
+	}
+	if _, err := launch(0.25); err != nil {
+		t.Fatalf("a session limited to 0.25 cores with no floor = %v; want it started", err)
+	}
+	e.setAwake(t, domain.AwakeSettings{CPUFloor: 0.5, StartBrakes: true})
+	_, err := launch(0.25)
+	const want = "this session's CPU limit of 0.25 cores is under the 0.5 cores this server keeps for each awake session (cpu_floor), so it cannot start; raise the session's CPU limit to 0.5 or more, or have a super admin lower cpu_floor in Settings → Server → Awake sessions"
+	if err == nil || err.Error() != want || IsCapacityRefusal(err) {
+		t.Fatalf("a session limited to 0.25 cores under a floor of 0.5 = %v; want %q, and no refusal for room", err, want)
+	}
+	e.sched.awake.mu.Lock()
+	starts, waiting := len(e.sched.awake.starts), len(e.sched.awake.waiting)
+	e.sched.awake.mu.Unlock()
+	if starts != 0 || waiting != 0 {
+		t.Fatalf("the refused launch counted %d starts and keeps %d places; want none", starts, waiting)
+	}
+	run, err := launch(0.5)
+	if err != nil {
+		t.Fatalf("a session limited to 0.5 cores at a floor of 0.5 = %v; want it started", err)
+	}
+	if stored, getErr := e.db.GetRun(ctx, run.ID); getErr != nil || stored.Limits.CPUs != 0.5 {
+		t.Fatalf("its stored CPU limit = %+v, %v; want 0.5 as asked", stored, getErr)
 	}
 }

@@ -535,7 +535,7 @@ before:
 | Setting | What it does | `0` |
 |---|---|---|
 | `max_awake_sessions` | The most sessions awake at once, subsessions included, across all members. | No limit |
-| `cpu_floor` | Physical cores counted for each awake session when a start is admitted. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's cores less `host_cpu_reserve`, compared in thousandths of a core. It bounds how many sessions are awake and changes no session's own CPU limit: a session whose limit is under the floor still gets no more than its limit. The cores are those the server's CPU affinity allows, two threads of one core counted once; where Linux does not show them, the logical CPUs are counted and the refusal and the settings row say `CPU threads`. | Not checked |
+| `cpu_floor` | Physical cores counted for each awake session when a start is admitted. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's cores less `host_cpu_reserve`, compared in thousandths of a core. It changes no session's own CPU limit. A new session whose CPU limit is under the floor is refused before it starts, with `this session's CPU limit of 0.25 cores is under the 0.5 cores this server keeps for each awake session (cpu_floor), so it cannot start; …`, and does not wait; a session that is open already keeps running and waking. The cores are those the server's CPU affinity allows, two threads of one core counted once; where Linux does not show them, the logical CPUs are counted and the refusal and the settings row say `CPU threads`. | Not checked |
 | `host_cpu_reserve` | Cores taken off the server's count before `cpu_floor` divides it. | None |
 | `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. Before the server first sets one it saves the weight the slice has, and `0` puts that weight back; a weight the host's administrator gave the slice in the meantime shows only after the host restarts. A weight set stays until the host restarts or another is set. A server whose sessions run in no such slice refuses it. | Left as it is |
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
@@ -614,9 +614,17 @@ The launch's page shows those the member may read, each with **Sleep
 now** where they may pause it, and the rest as a count by owner. **Sleep
 now** pauses the session with `run.pause`: it frees its
 awake session once its sandbox is frozen, and its **Resume** takes one
-again. With none free the resume is refused as a start is and keeps no
-place in the order: resume it again when one is free. A session at work
-stops in the middle of its work, so the page asks first.
+again. With none free `run.resume` is refused with `Waiting for a free
+session. 2 of 2 awake. The session resumes by itself when one is free.
+Pause it again to stop waiting.` and the resume waits in the order above,
+from the time it was first asked for, until `start_wait_seconds` pass or
+the server restarts. Each try is the `run.resume` of the member who
+asked, by the device or connector that asked, so it is refused if they
+may no longer resume the session; a pause of the session, or its resume
+by anyone, ends the wait. Only the resume is tried again, not a message
+that was refused while the session was paused. The resume of a session
+that has ended is refused with none free and does not wait. A session at
+work stops in the middle of its work, so the page asks first.
 
 Lowering the limit stops nothing that is awake.
 
