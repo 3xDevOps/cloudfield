@@ -15,11 +15,14 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/hostbare"
 	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
 	"github.com/3xDevOps/cloudfield/internal/hostbare/testprimary"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/wire/conformance"
 	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
@@ -92,15 +95,19 @@ func serveLink(t *testing.T, dir string, opts hostlink.ServeOptions) (stop func(
 	})
 }
 
-// links is a Guard that counts the links it was told were up.
-type links struct{ up atomic.Int64 }
+// links is a Guard that counts the links it was told were up and down,
+// and the answers it was told of.
+type links struct{ up, down, answered atomic.Int64 }
 
 func (g *links) Up() error {
 	g.up.Add(1)
 	return nil
 }
-func (g *links) Answered() error     { return nil }
-func (g *links) Down()               {}
+func (g *links) Answered() error {
+	g.answered.Add(1)
+	return nil
+}
+func (g *links) Down()               { g.down.Add(1) }
 func (g *links) Unconfirmed() string { return "" }
 func (g *links) Link() uint64        { return uint64(g.up.Load()) }
 
@@ -215,6 +222,76 @@ func TestAPinnedHostKeepsTheHighestEpochFromItsJoin(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(dir, "host", "epoch")); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("a host that pinned nothing wrote an epoch down: %v", err)
+		}
+	})
+}
+
+// A join that shows a pinned machine a higher epoch ends its link of a
+// lower one, with no restart of what serves it: a link that was being set
+// up is not brought up, and one that was up goes down, answers no call
+// and sends no more heartbeats.
+func TestAJoinAtAHigherEpochEndsALinkOfALowerOne(t *testing.T) {
+	const limit = 30 * time.Second
+	const seen = "this machine has seen 3"
+	// higher joins the host again, to the same server and key at epoch 3.
+	higher := func(t *testing.T, l *linked) {
+		t.Helper()
+		next := l.primary.Rekeyed(t)
+		next.Key = l.primary.Key
+		next.Show(3)
+		if joined, err := hostlink.Join(t.Context(), l.dir, next.Addr(), next.Code, true); err != nil || joined.HelloErr != nil {
+			t.Fatalf("the join at epoch 3 = %v, hello %v", err, joined.HelloErr)
+		}
+	}
+	t.Run("a link being set up", func(t *testing.T) {
+		l := joinAndServe(t)
+		l.primary.Conn(t, limit)
+		l.stop()
+		beats := l.primary.Beats()
+		held := l.primary.HoldBulk(t)
+		guard := &links{}
+		t.Cleanup(l.serve(t, guard))
+		select {
+		case <-held.Reached:
+		case <-time.After(limit):
+			t.Fatal("the host opened no bulk channel")
+		}
+		higher(t, l)
+		held.Release()
+		guard.refuses(t, l.dir, seen)
+		if got := l.primary.Beats() - beats; got != 0 {
+			t.Errorf("on the link of epoch 2 the host sent %d heartbeats", got)
+		}
+	})
+	t.Run("a link that is up", func(t *testing.T) {
+		l := joinAndServe(t)
+		l.primary.Conn(t, limit)
+		l.stop()
+		guard := &links{}
+		t.Cleanup(l.serve(t, guard))
+		guard.takes(t, 1)
+		old := l.primary.Conn(t, limit)
+		if _, err := workerv1.NewVMsClient(old).List(t.Context(), &workerv1.ListRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		higher(t, l)
+		answered := guard.answered.Load()
+		_, err := workerv1.NewVMsClient(old).List(t.Context(), &workerv1.ListRequest{})
+		// Refused, or cut off by the link's own end.
+		if code := status.Code(err); code != codes.FailedPrecondition && code != codes.Unavailable {
+			t.Errorf("a call on the link of epoch 2 after the join at 3 = %v", err)
+		}
+		guard.refuses(t, l.dir, seen)
+		if guard.down.Load() != 1 {
+			t.Errorf("the link went down %d times, want once", guard.down.Load())
+		}
+		if got := guard.answered.Load() - answered; got > 1 {
+			t.Errorf("after the join the host took %d answers on the link of epoch 2, want at most the one in flight", got)
+		}
+		beats := l.primary.Beats()
+		time.Sleep(3 * hostproto.HeartbeatInterval)
+		if got := l.primary.Beats() - beats; got != 0 {
+			t.Errorf("after its link went down the host sent %d heartbeats at epoch 2", got)
 		}
 	})
 }
@@ -335,9 +412,9 @@ func TestAJoinKeepsARecordItCannotRead(t *testing.T) {
 		"no server":   `{"primary": "192.0.2.1:22", "host_id": "host1"}`,
 		"a short key": `{"primary": "192.0.2.1:22", "server_id": "` + primary.ServerID + `", "team": "tlocal", "placement_key": "AQ=="}`,
 		"a bad team":  `{"primary": "192.0.2.1:22", "server_id": "` + primary.ServerID + `", "team": "T local", "placement_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`,
-		"malformed":  `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal", "placement`,
-		"key alone":  `{"primary": "192.0.2.1:22", "server_id": "srv0", "placement_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`,
-		"team alone": `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal"}`,
+		"malformed":   `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal", "placement`,
+		"key alone":   `{"primary": "192.0.2.1:22", "server_id": "srv0", "placement_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`,
+		"team alone":  `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
