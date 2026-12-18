@@ -29,13 +29,14 @@ func TestHostJoinTeamSessions(t *testing.T) {
 	t.Parallel()
 	first, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
 	var out bytes.Buffer
-	if err := hostJoin(t.Context(), &out, strings.NewReader(first.Code), dir, first.Addr(), true, true, false, false); err != nil {
+	if err := hostJoin(t.Context(), &out, strings.NewReader(first.Code), dir, first.Addr(), true, true, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if link, err := hostlink.ReadLink(dir); err != nil || link.TeamSessions || strings.Contains(out.String(), "team-sessions") || strings.Contains(out.String(), "apart") {
 		t.Fatalf("a join that did not ask: link %+v, %v, printed %q", link, err, out.String())
 	}
-	again := func(ask bool) string {
+	yes, no := true, false
+	again := func(ask *bool, on bool) string {
 		t.Helper()
 		same := first.Rekeyed(t)
 		same.Key = first.Key
@@ -44,17 +45,55 @@ func TestHostJoinTeamSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		link, err := hostlink.ReadLink(dir)
-		if err != nil || !link.TeamSessions || !link.Pinned() {
+		if err != nil || link.TeamSessions != on || !link.Pinned() {
 			t.Fatalf("link = %+v, %v", link, err)
 		}
 		return out.String()
 	}
 	want := "this machine keeps the session VMs of team tlocal apart from any other team's: their files are in " +
 		filepath.Join(dir, "teams", "tlocal") + " and their units in the slice aether-t-tlocal.slice\n"
-	for _, ask := range []bool{true, false} {
-		if got := again(ask); !strings.Contains(got, want) {
-			t.Errorf("a join with --team-sessions=%v after one that asked printed %q", ask, got)
+	for _, ask := range []*bool{&yes, nil} {
+		if got := again(ask, true); !strings.Contains(got, want) {
+			t.Errorf("a join after one that asked printed %q", got)
 		}
+	}
+
+	// It is turned off by a join that says so, and only once the machine
+	// holds none of the team's VMs; turned on, only once it holds no other.
+	held := filepath.Join(dir, "teams", "tlocal", "vm", "run-a")
+	if err := os.MkdirAll(held, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	same := first.Rekeyed(t)
+	same.Key = first.Key
+	err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(same.Code), dir, same.Addr(), true, true, false, &no)
+	if err == nil || !strings.Contains(err.Error(), "still holds session VMs of its teams (tlocal-run-a)") || same.Joined() {
+		t.Fatalf("turned off with a team's VM on the machine: %v, code spent %v", err, same.Joined())
+	}
+	if err := refuseTeamSessionsLeft(dir); err == nil || !strings.Contains(err.Error(), "tlocal-run-a") {
+		t.Errorf("serving a team's VM with teams not kept apart: %v", err)
+	}
+	if err := os.RemoveAll(held); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseTeamSessionsLeft(dir); err != nil {
+		t.Errorf("no team's VM left: %v", err)
+	}
+	off := "--team-sessions=false: this machine no longer keeps teams apart; what it kept of their calls stays in " + filepath.Join(dir, "teams") + "\n"
+	if got := again(&no, false); !strings.Contains(got, off) {
+		t.Errorf("the join that turned it off printed %q", got)
+	}
+	if got := again(nil, false); strings.Contains(got, "team") && strings.Contains(got, "apart") {
+		t.Errorf("a join after it was turned off printed %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "vm", "run-b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	same = first.Rekeyed(t)
+	same.Key = first.Key
+	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(same.Code), dir, same.Addr(), true, true, false, &yes)
+	if err == nil || !strings.Contains(err.Error(), "still holds session VMs of no team (run-b)") || same.Joined() {
+		t.Fatalf("turned on with a VM of no team on the machine: %v, code spent %v", err, same.Joined())
 	}
 }
 
@@ -66,7 +105,8 @@ func TestHostJoinTeamSessionsUnpinned(t *testing.T) {
 	p.Key = nil
 	dir := t.TempDir()
 	var out bytes.Buffer
-	if err := hostJoin(t.Context(), &out, strings.NewReader(p.Code), dir, p.Addr(), true, true, false, true); err != nil {
+	on := true
+	if err := hostJoin(t.Context(), &out, strings.NewReader(p.Code), dir, p.Addr(), true, true, false, &on); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "--team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it") {
@@ -106,7 +146,8 @@ func (l listedVMs) List(context.Context) ([]vm.VM, error) { return l.vms, nil }
 func TestTeamCallsActForThePinnedTeam(t *testing.T) {
 	t.Parallel()
 	p, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
-	if err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(p.Code), dir, p.Addr(), true, true, false, true); err != nil {
+	on := true
+	if err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(p.Code), dir, p.Addr(), true, true, false, &on); err != nil {
 		t.Fatal(err)
 	}
 	link, err := hostlink.ReadLink(dir)

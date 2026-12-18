@@ -43,7 +43,7 @@ type Link struct {
 	// VMs for the primary. It runs none without a pinned placement key.
 	BareVMs bool `json:"bare_vms,omitempty"`
 	// TeamSessions is this machine's own choice to keep each team's
-	// session VMs apart (KeepTeamsApart). A later join keeps it.
+	// session VMs apart (SetTeamSessions). A later join keeps it.
 	TeamSessions bool `json:"team_sessions,omitempty"`
 }
 
