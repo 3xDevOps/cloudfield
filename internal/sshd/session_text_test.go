@@ -189,6 +189,9 @@ func init() {
 			protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
 		},
 		"the caller's own audio and its transcript": {protocol.MethodDictationStream, protocol.MethodDictationTranscribe},
+		"the caller's own Assistant memory as files, for the member in person on a signed-in device; refuses the Assistant and connectors": {
+			protocol.MethodMemoryExportFolder, protocol.MethodMemoryPush,
+		},
 		"refuses the Assistant and connectors, so a person reads every branch name it answers with: the workspace's branches and pull requests to start from, and the session owner's own saved branch tips": {
 			protocol.MethodWorkspaceBranches, protocol.MethodRunSavedBranches, protocol.MethodRunRestoreBranch,
 		},

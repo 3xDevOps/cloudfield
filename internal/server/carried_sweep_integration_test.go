@@ -384,6 +384,8 @@ func init() {
 			protocol.MethodDailyKnowledgePropose, protocol.MethodDailyKnowledgeRead, protocol.MethodDailyRoomMessage,
 			protocol.MethodDailyDrive, protocol.MethodDailyDriveCard,
 		},
+		"exists only while the server's assistant-actions option is on, which the sweep's server leaves off; it names no session " +
+			"and answers with the caller's own Assistant memory as files": {protocol.MethodMemoryExportFolder, protocol.MethodMemoryPush},
 		"names no session: runs in the caller's own terminal (Runs.ExecTerminal takes the caller); sshd TestCarriedSandboxReachesNoOutsider": {
 			protocol.MethodTerminalExec,
 		},
@@ -505,6 +507,8 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodDailyRoomMessage:              protocol.DailyRoomMessageResult{},
 	protocol.MethodDailyDrive:                    protocol.DailyDriveResult{},
 	protocol.MethodDailyDriveCard:                protocol.DailyDriveCardResult{},
+	protocol.MethodMemoryExportFolder:            protocol.MemoryExportResult{},
+	protocol.MethodMemoryPush:                    protocol.MemoryPushResult{},
 }
 
 // sweepSkipUnits name the sshd test that calls each other method in
