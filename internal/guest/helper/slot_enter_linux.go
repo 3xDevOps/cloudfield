@@ -65,19 +65,15 @@ func holderNetwork(address, gateway string) error {
 	if err != nil {
 		return fmt.Errorf("bring up lo: %w", err)
 	}
+	// A new network namespace can hold tunnel devices of its own, so the
+	// link is found by the name linkSlot gives it.
 	var link netlink.Link
-	for deadline := time.Now().Add(startupTimeout); link == nil; time.Sleep(10 * time.Millisecond) {
-		links, listErr := netlink.LinkList()
-		if listErr != nil {
-			return listErr
+	for deadline := time.Now().Add(startupTimeout); ; time.Sleep(10 * time.Millisecond) {
+		if link, err = netlink.LinkByName(slotPeer); err == nil {
+			break
 		}
-		for _, l := range links {
-			if l.Attrs().Flags&net.FlagLoopback == 0 {
-				link = l
-			}
-		}
-		if link == nil && time.Now().After(deadline) {
-			return errors.New("no link to the VM arrived")
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no link to the VM arrived: %w", err)
 		}
 	}
 	addr, err := netlink.ParseAddr(address)

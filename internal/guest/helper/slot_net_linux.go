@@ -33,6 +33,9 @@ func slotAddresses(index int) (host, peer netip.Prefix) {
 
 func slotLink(index int) string { return "helper" + strconv.Itoa(index) }
 
+// slotPeer names the slot's end of its link.
+const slotPeer = "eth0"
+
 var (
 	slotRulesMu   sync.Mutex
 	slotRulesDone bool
@@ -44,7 +47,7 @@ func linkSlot(index, pid int) error {
 	unlinkSlot(index)
 	host, _ := slotAddresses(index)
 	name := slotLink(index)
-	veth := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: name}, PeerName: "eth0", PeerNamespace: netlink.NsPid(pid)}
+	veth := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: name}, PeerName: slotPeer, PeerNamespace: netlink.NsPid(pid)}
 	if err := netlink.LinkAdd(veth); err != nil {
 		return fmt.Errorf("add the link %s: %w", name, err)
 	}
