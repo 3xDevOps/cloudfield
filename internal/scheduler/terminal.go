@@ -347,7 +347,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 	}
 	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
 	if s.cfg.ScopedSessions {
-		prefix, prefixErr := s.scopedTerminalPrefix(ctx, member)
+		prefix, prefixErr := s.memberTerminalPrefix(ctx, member)
 		if prefixErr != nil {
 			s.releaseTerminalCoordination(member)
 			s.releaseTerminalReservation(terminalReservation)
@@ -803,7 +803,7 @@ func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member,
 		return nil, false, fmt.Errorf("scheduler: probe terminal container: %w", waitErr)
 	}
 	if s.cfg.ScopedSessions {
-		prefix, err := s.scopedTerminalPrefix(ctx, member.ID)
+		prefix, err := s.memberTerminalPrefix(ctx, member.ID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -824,22 +824,28 @@ func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member,
 	return s.pendingTerminalAdoption(member, row, cid, terminalUnknownUser), true, nil
 }
 
-// scopedTerminalPrefix starts the fingerprint of member's scoped terminal:
-// scopedTerminalMark, then a hash of every login path agentLogins lists,
-// which the terminal's home hides. A terminal made before one of them was
-// known has another prefix.
-func (s *Scheduler) scopedTerminalPrefix(ctx context.Context, member domain.MemberID) (string, error) {
-	logins, err := s.agentLogins(ctx, member)
-	if err != nil {
-		return "", err
-	}
+// scopedTerminalPrefix starts the fingerprint of a scoped terminal:
+// scopedTerminalMark, then a hash of every login path in logins
+// (agentLogins), which the terminal's home hides. A terminal made before
+// one of them was known has another prefix.
+func scopedTerminalPrefix(logins map[string][]string) string {
 	var paths []string
 	for _, rels := range logins {
 		paths = append(paths, rels...)
 	}
 	slices.Sort(paths)
 	sum := sha256.Sum256([]byte(strings.Join(paths, "\n")))
-	return scopedTerminalMark + hex.EncodeToString(sum[:8]) + "-", nil
+	return scopedTerminalMark + hex.EncodeToString(sum[:8]) + "-"
+}
+
+// memberTerminalPrefix is scopedTerminalPrefix of the login paths known
+// for member now.
+func (s *Scheduler) memberTerminalPrefix(ctx context.Context, member domain.MemberID) (string, error) {
+	logins, err := s.agentLogins(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	return scopedTerminalPrefix(logins), nil
 }
 
 // scopedTerminalCurrent reports whether the registered terminal sup was
@@ -847,7 +853,7 @@ func (s *Scheduler) scopedTerminalPrefix(ctx context.Context, member domain.Memb
 // server kept after a failed probe was never checked, and one made before
 // an agent was registered shows that agent's login.
 func (s *Scheduler) scopedTerminalCurrent(ctx context.Context, sup *terminalSupervision) (bool, error) {
-	prefix, err := s.scopedTerminalPrefix(ctx, sup.member)
+	prefix, err := s.memberTerminalPrefix(ctx, sup.member)
 	if err != nil {
 		return false, err
 	}

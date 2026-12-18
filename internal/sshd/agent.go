@@ -70,7 +70,9 @@ func (s *Server) agentRegister(ctx context.Context, member domain.MemberID, raw 
 		return nil, rpcError(merr)
 	}
 	row := &store.HarnessDefinition{MemberID: member, Name: name, Definition: blob}
-	if serr := s.cfg.Store.UpsertHarnessDefinition(ctx, row); serr != nil {
+	if serr := s.cfg.Runs.DefineAgent(ctx, member, name, def.CredentialPaths, func() error {
+		return s.cfg.Store.UpsertHarnessDefinition(ctx, row)
+	}); serr != nil {
 		return nil, rpcError(serr)
 	}
 	return protocol.AgentRegisterResult(p), nil

@@ -257,7 +257,31 @@ func terminalHidden(homePath, home string, logins map[string][]string) ([]string
 }
 
 // DefineAgent runs store, which saves member's definition of the agent
-// name that keeps its login at credentialPaths.
-func (s *Scheduler) DefineAgent(_ context.Context, _ domain.MemberID, _ string, _ []string, store func() error) error {
+// name that keeps its login at credentialPaths. With scoped sessions, a
+// definition that changes the login paths a terminal hides first stops
+// member's terminal, which was made without them, and no terminal opens
+// until store returns: the next open makes one that hides them. A
+// terminal that cannot be stopped refuses the definition.
+func (s *Scheduler) DefineAgent(ctx context.Context, member domain.MemberID, name string, credentialPaths []string, store func() error) error {
+	if !s.cfg.ScopedSessions {
+		return store()
+	}
+	lock := s.terminalLock(member)
+	lock.Lock()
+	defer lock.Unlock()
+	logins, err := s.agentLogins(ctx, member)
+	if err != nil {
+		return err
+	}
+	before := scopedTerminalPrefix(logins)
+	if logins[name], err = (harness.Profile{Name: name, CredentialPaths: credentialPaths}).LoginPaths(); err != nil {
+		return fmt.Errorf("scheduler: %w", err)
+	}
+	if scopedTerminalPrefix(logins) != before {
+		if err = s.stopTerminalLocked(ctx, member); err != nil {
+			return fmt.Errorf("scheduler: %w cannot define %s while your environment terminal, which would show its login, cannot be stopped: %w", ErrScopedSessions, name, err)
+		}
+		s.touchTerminalCache(member)
+	}
 	return store()
 }
