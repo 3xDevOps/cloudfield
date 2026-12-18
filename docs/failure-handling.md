@@ -2365,6 +2365,34 @@ What applies to both steps:
   arrives while a VM is being saved ends that sleep if the guest has not
   stopped yet, and the session stays awake. A save the server makes
   because the host is short of memory is not ended.
+- With the server option `sleep-waiting-sessions` on
+  (`sudo cfd-server config set sleep-waiting-sessions true`, then restart
+  the server), two kinds of session that only wait fall asleep after
+  `--run-sleep-after` too.
+  - An Enhanced session that is **Disconnected**, its agent having
+    exited or its conversation not restored, sleeps once the check of its
+    CPU use answers; a check that fails keeps it awake. It is saved to
+    disk after `--vm-unload-after` like any sleeping VM, at once when that
+    is `0`. Waking it starts its agent again, which is what **Resume** and
+    **Retry Enhanced** do. **Retry** and **Start a new conversation** wake
+    it and open only the conversation you chose; neither needs **Resume**
+    first, also after a server restart.
+  - An Enhanced session whose agent waits for your answer to a permission
+    request or a question is paused in memory with the request, unless
+    another tool call of the turn still runs. It is not saved to disk
+    after `--vm-unload-after`, and mail does not wake it. Your answer
+    wakes it first and reaches the agent once; an answer whose wake fails
+    gets the wake's error and leaves the request open. A session asleep
+    this way stays so through a server restart, and when the option is
+    turned off or `--vm-unload-after` changes, until its answer. When the
+    host is short of memory, such a VM is the last one saved, and an
+    operator who [pauses compute](install.md#operator-managed-servers)
+    saves it too: the request stays on the session's page with its
+    choices, and your answer wakes the session from disk.
+  - A `sudo` request, a request in a Standard session's terminal and a
+    session in a container keep the session awake as before. So does a
+    request on a server with `--vm-unload-after 0`, which saves each VM as
+    it falls asleep.
 - Closing or killing a sleeping session does not wake its agent: the end
   boots the VM without it to commit its work, then removes the VM
   ([How a session ends](#how-a-session-ends)).
