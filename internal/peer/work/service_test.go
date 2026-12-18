@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/peer"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -43,6 +44,53 @@ func TestEveryWorkReadCommitsBeforeReturn(t *testing.T) {
 	again, err := s.Result(t.Context(), r.Binding, got.ID)
 	if err != nil || again.Answer != nil || again.State != "unavailable" {
 		t.Fatalf("after handoff %+v, %v", again, err)
+	}
+}
+
+func TestPeerWorkUsesCurrentCarriedScope(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		subject peer.Subject
+		source  domain.BranchSource
+		visible bool
+	}{
+		{"path", peer.Subject{Path: "internal/feature"}, domain.BranchLaunch, false},
+		{"session branch", peer.Subject{Branch: "trial"}, domain.BranchByAgent, false},
+		{"fallback branch", peer.Subject{Branch: "trial"}, domain.BranchFallback, false},
+		{"launch branch", peer.Subject{Branch: "trial"}, domain.BranchLaunch, true},
+		{"working on session", peer.Subject{Run: "run-live"}, domain.BranchByAgent, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := setup(t)
+			f.run(t, "run-live", false)
+			if err := f.server.SetRunBranch(ctx, "run-live", "trial", tc.source); err != nil {
+				t.Fatal(err)
+			}
+			f.diff(t, "run-live", `{"files":[{"path":"internal/feature/text"}]}`)
+			s := f.service()
+			s.Carry = carry.NewService(f.server, nil, nil)
+			r := f.request("working_on", tc.subject)
+			first, err := s.Ask(ctx, r.Binding, r.Request)
+			if err != nil || first.Answer == nil {
+				t.Fatalf("initial answer: %s, %v", first.State, err)
+			}
+			if _, err = f.server.AdoptCarriedTrees(ctx, f.owner, []domain.RunID{"run-live"}, "dev-test", f.now); err != nil {
+				t.Fatal(err)
+			}
+			want := "unavailable"
+			if tc.visible {
+				want = "answered"
+			}
+			got, err := s.Result(ctx, r.Binding, first.ID)
+			if err != nil || got.State != want || (got.Answer != nil) != tc.visible {
+				t.Errorf("saved answer: %s, %v, want %s", got.State, err, want)
+			}
+			_, _, err = Lookup(ctx, f.tx(t, true), r, s.Carry, f.now)
+			if tc.visible && err != nil || !tc.visible && !errors.Is(err, peer.ErrUnavailable) {
+				t.Errorf("lookup: %v, want %s", err, want)
+			}
+		})
 	}
 }
 

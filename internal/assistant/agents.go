@@ -11,6 +11,20 @@ import (
 // agentOrder is the assistant's preference among agents.
 var agentOrder = []string{"claude", "codex"}
 
+// HasLogin checks the selected agent, or the available sign-ins while a
+// new conversation has no selected agent.
+func HasLogin(selected string, found func(string) (bool, error)) (bool, error) {
+	if selected != "" {
+		return found(selected)
+	}
+	for _, name := range agentOrder {
+		if ok, err := found(name); err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
+}
+
 // ErrNoAgent means none of the assistant's agents is ready.
 var ErrNoAgent = errors.New("assistant: no agent is ready; sign in to Claude Code or Codex for the assistant")
 

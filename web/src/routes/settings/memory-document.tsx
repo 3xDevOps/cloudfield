@@ -43,13 +43,14 @@ export const byteLength = (text: string) => new TextEncoder().encode(text).lengt
 const kib = (bytes: number) => (bytes / 1024).toFixed(1).replace(/\.0$/, '')
 
 /** The body editor: monospace, grows to 24 lines, counts bytes from 75% of 8 KiB. */
-export function EntryEditor({ initial, phone, onSave, onCancel, onShowNew, nameField }: {
+export function EntryEditor({ initial, phone, onSave, onCancel, onShowNew, nameField, changedByPush = false }: {
   initial: string
   phone: boolean
   onSave: (body: string) => Promise<void>
   onCancel: () => void
   onShowNew?: () => void
   nameField?: ReactNode
+  changedByPush?: boolean
 }) {
   const [body, setBody] = useState(initial)
   const [saving, setSaving] = useState(false)
@@ -58,6 +59,7 @@ export function EntryEditor({ initial, phone, onSave, onCancel, onShowNew, nameF
   const over = bytes > maxBytes
   const id = useId()
   const save = async () => {
+    if (changedByPush) return
     setSaving(true)
     setError(null)
     try {
@@ -71,7 +73,7 @@ export function EntryEditor({ initial, phone, onSave, onCancel, onShowNew, nameF
   const buttons = (
     <>
       <Button size="sm" variant="secondary" className={cn(phone && 'h-11 flex-1')} onClick={onCancel}>Cancel</Button>
-      <Button size="sm" className={cn(phone && 'h-11 flex-1')} disabled={saving || over || body.trim() === ''} onClick={() => void save()}>Save</Button>
+      <Button size="sm" className={cn(phone && 'h-11 flex-1')} disabled={changedByPush || saving || over || body.trim() === ''} onClick={() => void save()}>Save</Button>
     </>
   )
   return (
@@ -81,8 +83,13 @@ export function EntryEditor({ initial, phone, onSave, onCancel, onShowNew, nameF
       <Textarea id={id} value={body} onChange={(event) => setBody(event.target.value)} className="max-h-[calc(24lh+1rem)] min-h-40 font-code field-sizing-content" />
       {bytes >= maxBytes * 0.75 && <p className={cn('text-ui-sm tabular-nums', over ? 'text-state-failed' : 'text-muted')}>{`${kib(bytes)} of 8 KiB`}</p>}
       {over && <p className="text-ui-sm text-state-failed">Entries are at most 8 KiB.</p>}
+      {changedByPush && (
+        <p role="status" className="text-ui-sm text-text">
+          The folder push changed this entry. Copy any draft you want to keep, then choose Cancel and Show the new version.
+        </p>
+      )}
       {error && (
-        <Callout tone="failed" role="alert" actions={onShowNew && stale.test(error) && <Button size="sm" variant="secondary" onClick={onShowNew}>Show the new version</Button>}>
+        <Callout tone="failed" role="alert" actions={!changedByPush && onShowNew && stale.test(error) && <Button size="sm" variant="secondary" onClick={onShowNew}>Show the new version</Button>}>
           {error}
         </Callout>
       )}
@@ -113,12 +120,12 @@ function HeaderFields({ entry, workspace }: { entry: MemoryEntry; workspace: str
   )
 }
 
-export function PathHeading({ entry, heading }: { entry: MemoryEntry; heading: RefObject<HTMLHeadingElement | null> }) {
+export function PathHeading({ entry, heading, showBadges = true }: { entry: MemoryEntry; heading: RefObject<HTMLHeadingElement | null>; showBadges?: boolean }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <h3 ref={heading} tabIndex={-1} data-path-heading className="min-w-0 font-code text-ui font-medium break-all text-text outline-none">{entry.path}</h3>
       <CopyButton text={entry.path} label="Copy path" source={heading} />
-      {entryBadges(entry).map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'needs-you' : 'neutral'}>{b}</Badge>)}
+      {showBadges && entryBadges(entry).map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'needs-you' : 'neutral'}>{b}</Badge>)}
     </div>
   )
 }
@@ -139,15 +146,16 @@ export type DocumentActions = {
 }
 
 /** The open entry: path, caption, actions, who can read it, then the body and its header. */
-export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, lookups, changed, editing, setEditing, heading, actions }: {
+export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, lookups, preview, changed, editing, setEditing, heading, actions }: {
   entry: MemoryEntry
   folder: Folder
   phone: boolean
   assistantOn: boolean
   workspace: string
   lookups: boolean
+  preview: boolean
   /** A newer version was written since this one opened. */
-  changed: boolean
+  changed: 'push' | 'list' | undefined
   editing: boolean
   setEditing: (editing: boolean) => void
   heading: RefObject<HTMLHeadingElement | null>
@@ -161,7 +169,7 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
   const quarantined = entry.state === 'quarantined'
   const current = entry.state === 'active'
   const readOnly = folder.note !== undefined
-  const canEdit = folder.edit && current
+  const canEdit = folder.edit && current && changed !== 'push'
   const hasHistory = entry.version > 1
   const canForget = !readOnly
   const [keepError, setKeepError] = useState<{ id: string; error: string } | null>(null)
@@ -218,13 +226,14 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
         </Callout>
       )}
       <div className="flex flex-col gap-1">
-        <PathHeading entry={entry} heading={heading} />
+        <PathHeading entry={entry} heading={heading} showBadges={changed !== 'push' || entry.share !== 'shareable'} />
         <p className="text-ui-sm text-muted">{caption}</p>
         {phone && source && <Button variant="link" className="self-start text-ui-sm" onClick={() => actions.onOpen(source)}><ExternalLink />Open the source</Button>}
       </div>
       {editing ? (
         <EntryEditor
           initial={entry.body}
+          changedByPush={changed === 'push'}
           phone={phone}
           onShowNew={actions.onShowNew}
           onCancel={() => {
@@ -252,7 +261,17 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
               <Button variant="link" className="text-ui-sm" onClick={actions.onShowNew}>Show the new version</Button>
             </p>
           )}
-          <ShareControl key={`${entry.id}@${entry.version}`} entry={entry} workspace={workspace} lookups={lookups} readOnly={readOnly || !current || entry.kind === 'rule'} onShare={actions.onShare} />
+          {changed !== 'push' && (
+            <ShareControl
+              key={`${entry.id}@${entry.version}`}
+              entry={entry}
+              workspace={workspace}
+              lookups={lookups}
+              preview={preview && !changed}
+              readOnly={readOnly || !current || entry.kind === 'rule'}
+              onShare={actions.onShare}
+            />
+          )}
           <div className="border-t border-seam pt-4">
             <Markdown text={entry.body} overrides={bodyOverrides} />
           </div>

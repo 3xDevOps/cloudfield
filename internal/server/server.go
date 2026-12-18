@@ -178,7 +178,9 @@ type Config struct {
 	// AssistantScreens is -assistant-screens: the Assistant raises screens
 	// beyond the rule chip. It takes effect only while AssistantMemory is
 	// on.
-	AssistantScreens bool
+	AssistantScreens       bool
+	AssistantTeam          bool
+	AssistantTeamResponder bool
 	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
 	// commit cannot hold goes to the session's private archive and comes
 	// back in its next sandbox. Off, its checkout is kept for that work.
@@ -358,6 +360,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = scheduler.ValidateRunBudgets(cfg.RunCPULimit, cfg.RunMemoryBytes, cfg.RunPidsLimit); err != nil {
 		return nil, err
 	}
+	if err = cfg.checkTeamOptions(); err != nil {
+		return nil, err
+	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir
 	}
@@ -419,6 +424,13 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	carryAnswers := cfg.AssistantCarryAnswers && !memoryNeverOn
 	if !carryAnswers {
 		s.db = s.db.WithStepsOn([]int{})
+	}
+	if cfg.AssistantTeam {
+		if err = s.db.EnableAssistantTeam(ctx); err != nil {
+			return nil, err
+		}
+	} else if err = (store.PeerStore{DB: s.db, Now: time.Now}).Drain(ctx); err != nil {
+		return nil, err
 	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
 	s.prefs = preferences
@@ -748,6 +760,13 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
+	}
+	if cfg.AssistantTeam {
+		policy := store.PeerPolicyStore{DB: s.db, Now: time.Now, SignedIn: teamSignIn(s.sched.AssistantLoginFound)}
+		sshCfg.PeerPreview = teamPreview(policy)
+		sshCfg.PeerSuggestions = teamSuggestions(policy)
+		sshCfg.PeerResolveSuggestion = policy.ResolveSuggestion
+		sshCfg.PeerCountFYI = policy.CountFYI
 	}
 	if err = s.db.AssistantOptionsAtStart(ctx, cfg.AssistantSandbox, cfg.AssistantWake); err != nil {
 		return nil, err

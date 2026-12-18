@@ -203,6 +203,8 @@ type AssistantMemoryEditParams struct {
 
 type AssistantMemoryEntryResult struct {
 	Entry AssistantMemoryEntry `json:"entry"`
+	// Refresh marks a committed share receipt with only id, version and share.
+	Refresh bool `json:"refresh,omitempty"`
 }
 
 // AssistantMemoryChangeParams names one entry by id and the version shown.

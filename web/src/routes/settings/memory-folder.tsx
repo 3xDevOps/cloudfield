@@ -154,7 +154,7 @@ export function headerWords(header: PatchLine[]): string | undefined {
 }
 
 /** Settings › Memory › Memory as files: export the memory as a zip of Markdown files, and push a folder or zip back after a preview. */
-export function MemoryFilesSection({ client, phone, onPushed, onReview }: { client: Api; phone: boolean; onPushed: () => void; onReview: (path?: string) => void }) {
+export function MemoryFilesSection({ client, phone, onPushed, onReview }: { client: Api; phone: boolean; onPushed: (items: MemoryPushItem[]) => void; onReview: (path?: string) => void }) {
   const [privateToo, setPrivateToo] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -240,7 +240,7 @@ export function MemoryFilesSection({ client, phone, onPushed, onReview }: { clie
           onPushed={(items) => {
             setFiles(null)
             setDone(items)
-            onPushed()
+            onPushed(items)
           }}
         />
       )}

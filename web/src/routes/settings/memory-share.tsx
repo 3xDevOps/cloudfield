@@ -1,10 +1,14 @@
 import { useId, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import { errorSentence } from '@/lib/format'
 import type { MemoryEntry, MemoryShare } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
+import { PeerPreview } from '@/routes/settings/peer-preview'
+import { useStore } from '@/store'
+import { useCapability } from '@/store/hooks'
 
 const names: Record<MemoryShare, string> = { private: 'Private', mine: 'Mine', shareable: 'Shareable' }
 
@@ -28,24 +32,26 @@ function who(option: MemoryShare, workspace: string, lookups: boolean): string {
 }
 
 /** Who can read the entry: each option says who before anything is chosen; one that cannot be chosen says why. A choice saves at once. */
-export function ShareControl({ entry, workspace, lookups, readOnly, onShare }: {
+export function ShareControl({ entry, workspace, lookups, preview, readOnly, onShare }: {
   entry: MemoryEntry
   workspace: string
   /** A teammate's Assistant can ask (release T's lookups are served). */
   lookups: boolean
+  preview?: boolean
   readOnly: boolean
   onShare: (share: Exclude<MemoryShare, 'private'>) => Promise<void>
 }) {
   const id = useId()
+  const cap = useCapability()
+  const team = useStore((s) => s.info?.features?.includes('assistant-team'))
   const [shown, setShown] = useState<MemoryShare | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const value = shown ?? entry.share
-  if (readOnly) {
-    return (
-      <p className="flex items-center gap-2 text-ui text-text">Who can read it<Badge>{names[entry.share]}</Badge></p>
-    )
-  }
+  const previewWorkspace = preview && !unavailable(entry, 'shareable') && entry.workspace_id
+  const peerPreview = previewWorkspace && !saving && (
+    <PeerPreview key={previewWorkspace} workspaceID={previewWorkspace} workspace={workspace} id={entry.id} version={entry.version} />
+  )
   const choose = async (next: string) => {
     if (next === value || next === 'private') return
     setShown(next as MemoryShare)
@@ -59,6 +65,21 @@ export function ShareControl({ entry, workspace, lookups, readOnly, onShare }: {
       setShown(null)
       setSaving(false)
     }
+  }
+  if (readOnly) {
+    const sharedDecision = entry.kind === 'decision' && entry.state === 'active' && entry.share === 'shareable'
+    return (
+      <>
+        <p className="flex items-center gap-2 text-ui text-text">
+          Who can read it<Badge>{names[entry.share]}</Badge>
+          {sharedDecision && team && cap.hasMethod('assistant.memory.share') && (
+            <Button size="sm" variant="secondary" hint={who('mine', workspace, lookups)} disabled={saving} onClick={() => void choose('mine')}>{names.mine}</Button>
+          )}
+        </p>
+        {sharedDecision && peerPreview}
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+      </>
+    )
   }
   return (
     <div className="flex flex-col gap-1">
@@ -78,6 +99,7 @@ export function ShareControl({ entry, workspace, lookups, readOnly, onShare }: {
           )
         })}
       </RadioGroup>
+      {peerPreview}
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
     </div>
   )

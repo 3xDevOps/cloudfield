@@ -4,8 +4,9 @@
 the server option `assistant-memory`, which is off by default.
 
 With the option on, the [Assistant](assistant.md) keeps a **memory** for
-each member: Markdown documents, called entries, that only that member and
-their own Assistant read. A **rule** is a sentence in your own words that
+each member. These Markdown documents, called entries, belong to you and
+your Assistant. You choose which entries to share in a workspace.
+A **rule** is a sentence in your own words that
 makes the Assistant ask you before it acts, such as "ask me before merging
 anything".
 
@@ -36,11 +37,14 @@ pages stop, and **Settings → Memory** shows your preferences as before.
 
 ## Settings → Memory
 
-The header reads **Assistant memory · only you can read it.** The switch
-**Use my memory in the Assistant** replaces **Use my preferences in the
-assistant**: off, the Assistant neither reads nor writes memory, and your
-rules still apply. A [temporary conversation](assistant.md#preferences)
-works the same until **New conversation**.
+With Team lookups off, the header reads **Assistant memory · only you can
+read it.** With lookups on, the header reads **Assistant memory** and
+explains which notes teammates’ Assistants can receive.
+
+The **Use my memory in the Assistant** switch replaces **Use my preferences
+in the assistant**. When it’s off, the Assistant neither reads nor writes
+memory, and your rules still apply. A [temporary
+conversation](assistant.md#preferences) works the same until **New conversation**.
 
 Entries sit in folders:
 
@@ -71,8 +75,23 @@ not used`. Its buttons:
   **Whole text**. Versions are kept for a year.
 - **Who can read it**: **Private** (only for entries in Private), **Mine**
   (you and your Assistant) or **Shareable** (a teammate's Assistant asking
-  about your work in that workspace). No teammate's Assistant asks yet, so
-  Shareable changes nothing today.
+  about your work in that workspace). With [Team lookups](install.md#server-options)
+  off, teammates’ Assistants receive no entries. With lookups on, share
+  a specific version from a signed-in device. Editing or restoring the
+  entry returns it to **Mine**. Share the new version separately.
+  When Team lookups start, entries without a record that you selected
+  the current version return to **Mine**. To stop sharing a decision,
+  choose **Mine** beside its **Shareable** badge.
+- With lookups on, select **Preview as teammate** from a signed-in device
+  to check the whole quote for this workspace and version. The quote
+  includes the text, source, writer, date and version. A whole quote must
+  fit in a 4 KiB answer. Rules stay personal.
+- Unsharing or forgetting an entry removes saved answers that used it,
+  including reused answers. Words already delivered cannot be recalled.
+- **Review share suggestions** lets you check a proposed quote for a
+  future lookup. Only you see it. **Share it** shares that version in
+  the named workspace. **Not this one** dismisses the suggestion for
+  that version. Neither choice sends a reply to the earlier request.
 - **Forget** is below.
 
 **New entry** in Procedures, Context or Private asks for a name of `a-z`,
@@ -157,6 +176,12 @@ Edits to your entries are saved as new versions. New files are kept apart
 until you keep them. Rules and decisions are changed only on their pages.
 Push never deletes or forgets anything: an entry with no file in the folder
 stays as it is, and a push never retires or shares one.
+
+With Team lookups on, pushing an edit returns a **Shareable** entry to
+**Mine**. The preview shows this change. Share the new version
+separately. If the entry is open, choose **Show the new version** before
+editing it. If you have an unsaved draft, copy it before choosing
+**Cancel**.
 
 With `assistant-memory` off, both answer `the Assistant's memory is not
 switched on on this server`; with `assistant-actions` off, `method not

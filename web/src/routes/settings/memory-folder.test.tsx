@@ -1,12 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { strFromU8, strToU8, unzipSync, Zip, ZipPassThrough, zipSync } from 'fflate'
 import { saveFile } from '@/lib/download'
 import type { MemoryPushItem, MemoryPushParams } from '@/lib/memory-types'
 import { MemorySection } from '@/routes/settings/memory'
 import { pushCounts, pushedWords, refusedWords, zipFiles } from '@/routes/settings/memory-folder'
 import { useStore } from '@/store'
-import { fakeApi, serverInfo } from '@/test/fixtures'
-import { memoryEntry, memoryServer, sampleEntries } from '@/test/memory-fake'
+import { fakeApi, serverInfo, workspace } from '@/test/fixtures'
+import { memoryEntry, memoryServer, sampleEntries, shop } from '@/test/memory-fake'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
@@ -190,6 +190,93 @@ describe('Memory as files', () => {
     fireEvent.click(toggle)
     expect(within(row).getByText('-written_by: assistant')).toBeDefined()
     expect(within(row).getByText('+version: 2')).toBeDefined()
+  })
+
+  it('shows the move from shareable to mine before pushing an edit', async () => {
+    seed(['assistant-memory', 'assistant-actions', 'assistant-team'])
+    const patch = [
+      `diff --git a/${edit.path} b/${edit.path}`, `--- a/${edit.path}`, `+++ b/${edit.path}`, '@@ -3,12 +3,12 @@',
+      ` path: ${edit.path}`, ' kind: lesson', ' scope: all', '-share: shareable', '+share: mine', ' state: active',
+      ' written_by: person', '-source: settings', '+source: import', ' trust: person', ' confirmed: true',
+      '-version: 2', '+version: 3', ' ---', '-retry once', '+retry twice', '',
+    ].join('\n')
+    show([{ ...edit, from_version: 2, patch }])
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ [edit.path]: 'x' })
+    const row = (await screen.findByRole('dialog')).querySelector<HTMLElement>('[data-push-row="lessons/flaky-ci.md"]')!
+    expect(await within(row).findByText(/shareable → mine/)).toBeDefined()
+    fireEvent.click(within(row).getByRole('button', { name: 'Show header lines' }))
+    expect(within(row).getByText('-share: shareable')).toBeDefined()
+    expect(within(row).getByText('+share: mine')).toBeDefined()
+  })
+
+  it.each([true, false])('refreshes a search hit from a different folder after a push with Team %s', async (team) => {
+    atViewport(1440, { pointer: 'fine' })
+    seed(['assistant-memory', 'assistant-actions', ...(team ? ['assistant-team', 'assistant-memory-peer-preview'] : [])], 'lessons/')
+    useStore.setState({ workspaces: { [shop.id]: { ...workspace, ...shop } } })
+    const note = memoryEntry({ path: 'context/tools.md', id: 'mem-tools', workspace_id: shop.id, body: 'retry once', share: 'shareable', version: 2 })
+    const latest = memoryEntry({ ...note, share: 'mine', body: 'retry twice', version: 3 })
+    const item = { ...edit, id: note.id, path: note.path, from_version: note.version, patch: edit.patch!.replaceAll(edit.path, note.path) }
+    const client = show([item], [item], [note])
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ quote: { ...note, source_kind: 'settings' } }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      fireEvent.change(await screen.findByRole('searchbox', { name: 'Search memory' }), { target: { value: 'retry' } })
+      fireEvent.click(await screen.findByRole('button', { name: /context\/tools\.md/ }))
+      await screen.findByRole('radio', { name: 'Shareable', checked: true })
+      if (team) {
+        fireEvent.click(screen.getByRole('button', { name: 'Preview as teammate' }))
+        expect((await screen.findByRole('blockquote')).textContent).toBe(note.body)
+        vi.mocked(client.assistantMemorySearch).mockResolvedValue({ entries: [latest] })
+      }
+      pickZip({ [note.path]: 'retry twice' })
+      const dialog = await screen.findByRole('dialog')
+      const push = await within(dialog).findByRole('button', { name: 'Push' })
+      await act(async () => { fireEvent.click(push) })
+      await screen.findByText('Pushed: 1 edit saved.')
+      if (!team) {
+        expect(screen.getByRole('radio', { name: 'Shareable', checked: true })).toBeDefined()
+        expect(client.assistantMemorySearch).toHaveBeenCalledTimes(1)
+        expect(fetch).not.toHaveBeenCalled()
+        return
+      }
+      expect(screen.queryByRole('blockquote')).toBeNull()
+      expect(screen.queryByRole('radio', { name: 'Shareable' })).toBeNull()
+      expect(within(screen.getByRole('article', { name: note.path })).queryByText('Shareable')).toBeNull()
+      const results = screen.getByRole('region', { name: 'Search results' })
+      await waitFor(() => expect(results.textContent).toContain('retry twice'))
+      expect(within(results).queryByText('Shareable')).toBeNull()
+      const read = Promise.withResolvers<Awaited<ReturnType<typeof client.assistantMemoryRead>>>()
+      vi.mocked(client.assistantMemoryRead).mockReturnValueOnce(read.promise)
+      fireEvent.click(screen.getByRole('button', { name: 'Show the new version' }))
+      expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+      await act(async () => read.resolve({ entry: latest, markdown: latest.body }))
+      expect(await screen.findByRole('radio', { name: 'Mine', checked: true })).toBeDefined()
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      expect(screen.getByLabelText('Body')).toHaveProperty('value', latest.body)
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps an open draft while a Team folder push updates the same entry', async () => {
+    seed(['assistant-memory', 'assistant-actions', 'assistant-team'], edit.path)
+    const client = show([edit], [edit], [memoryEntry({ id: edit.id, path: edit.path, body: 'retry once', share: 'shareable' })])
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Body'), { target: { value: 'My draft' } })
+    pickZip({ [edit.path]: 'retry twice' })
+    const dialog = await screen.findByRole('dialog')
+    const push = await within(dialog).findByRole('button', { name: 'Push' })
+    await act(async () => { fireEvent.click(push) })
+    await screen.findByText('Pushed: 1 edit saved.')
+    expect(screen.getByLabelText('Body')).toHaveProperty('value', 'My draft')
+    expect(screen.getByText(/The folder push changed this entry\. Copy any draft/)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+    fireEvent.submit(screen.getByLabelText('Body').closest('form')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(client.assistantMemoryEdit).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Show the new version' })).toBeDefined()
   })
 
   it('shows the header lines of an edit whose body did not change', async () => {

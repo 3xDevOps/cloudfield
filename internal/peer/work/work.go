@@ -216,9 +216,14 @@ func (p *projection) sessions(ctx context.Context, id domain.RunID, limit int) (
 		query += " AND r.id=?"
 		args = append(args, id)
 	}
+	// The two members are distinct. Only a launch branch can be shared
+	// by both readers once the session has a carried writer.
 	if branch := p.request.Subject.Branch; branch != "" {
-		query += " AND r.branch=?"
-		args = append(args, branch)
+		query += " AND r.branch=? AND (r.carried_writer IS NULL OR r.branch_source=?)"
+		args = append(args, branch, domain.BranchLaunch)
+	}
+	if p.request.Subject.Path != "" {
+		query += " AND r.carried_writer IS NULL"
 	}
 	rows, err := p.tx.QueryContext(ctx, query+" ORDER BY r.id", args...)
 	if err != nil {

@@ -187,6 +187,7 @@ func init() {
 			protocol.MethodAssistantMemoryEdit, protocol.MethodAssistantMemoryForget, protocol.MethodAssistantMemoryShare,
 			protocol.MethodAssistantMemoryQuarantineKeep, protocol.MethodAssistantMemoryQuarantineDrop,
 			protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
+			protocol.MethodAssistantMemoryPeerPreview, protocol.MethodAssistantMemoryPeerSuggestions, protocol.MethodAssistantMemoryPeerResolveSuggestion,
 		},
 		"the caller's own audio and its transcript": {protocol.MethodDictationStream, protocol.MethodDictationTranscribe},
 		"the caller's own Assistant memory as files, for the member in person on a signed-in device; refuses the Assistant and connectors": {

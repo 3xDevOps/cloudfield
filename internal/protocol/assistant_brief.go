@@ -47,7 +47,9 @@ type AssistantBrief struct {
 	AtLimit  int `json:"at_limit"`
 	Handled  int `json:"handled,omitempty"`
 	Prepared int `json:"prepared,omitempty"`
-	// Lists maps each count's name to where it opens.
+	// TeamUpdates counts the member's open FYIs regardless of Since.
+	TeamUpdates int `json:"team_updates,omitempty"`
+	// Lists maps counts with a route to where they open.
 	Lists map[string]AssistantRoute `json:"lists"`
 }
 

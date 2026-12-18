@@ -4789,6 +4789,106 @@ ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';
 UPDATE runs SET continued_branch = working_branch
 	WHERE working_branch <> '' AND (start_pr <> '' OR branch_source = 'launch');`,
+	// v200: revoke saved Team answers in the transaction that changes
+	// their sources, including reads omitted from an answer's citations.
+	`
+CREATE INDEX peer_quote_session ON peer_request(json_extract(subject, '$.run_id'))
+	WHERE effective_kind IN ('decision','preference','why','prefers','doing') AND json_extract(subject, '$.run_id') IS NOT NULL;
+DROP VIEW peer_scope;
+CREATE VIEW peer_scope AS
+	SELECT id AS request_id, workspace_id FROM peer_request
+	UNION ALL
+	SELECT r.request_id, x.workspace_id FROM peer_read r JOIN run_repos x ON x.run_id = r.target
+	WHERE r.method IN ('run.list','run.get','workspace.timeline')
+	UNION ALL
+	SELECT p.id, x.workspace_id FROM peer_request p JOIN run_repos x ON x.run_id = json_extract(p.subject, '$.run_id')
+	WHERE p.effective_kind IN ('decision','preference','why','prefers','doing') AND json_extract(p.subject, '$.run_id') IS NOT NULL
+	UNION ALL
+	SELECT r.request_id, x.workspace_id FROM peer_read r
+	JOIN memory m ON m.id = r.target JOIN run_repos x ON x.run_id = m.run_id
+	WHERE r.method = 'memory.search' AND r.version <> '';
+
+CREATE TRIGGER peer_entry_changed AFTER UPDATE OF version, share ON assistant_memory
+WHEN OLD.share = 'shareable'
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'assistant.memory.shared' AND target = OLD.id
+	);
+END;
+CREATE TRIGGER peer_entry_removed AFTER DELETE ON assistant_memory
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'assistant.memory.shared' AND target = OLD.id
+	);
+END;
+CREATE INDEX peer_entry_end ON assistant_memory(until_event) WHERE share = 'shareable' AND until_event IS NOT NULL;
+CREATE TRIGGER peer_entry_session_end AFTER UPDATE OF status ON runs
+WHEN NEW.status <> OLD.status AND NEW.status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted')
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'assistant.memory.shared' AND target IN (
+			SELECT id FROM assistant_memory WHERE share = 'shareable' AND until_event IN (
+				'session_ended:' || NEW.id, CASE WHEN NEW.status = 'merged' THEN 'session_merged:' || NEW.id END
+			)
+		)
+	);
+END;
+CREATE TRIGGER peer_note_changed AFTER UPDATE ON memory
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'memory.search' AND target = OLD.id
+	);
+END;
+CREATE TRIGGER peer_note_removed AFTER DELETE ON memory
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'memory.search' AND target = OLD.id
+	);
+END;
+CREATE TRIGGER peer_note_session_removed AFTER DELETE ON runs
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT r.request_id FROM memory m JOIN peer_read r ON r.target = m.id
+		WHERE r.method = 'memory.search' AND m.run_id = OLD.id
+	);
+END;
+`,
+	// v201: only the owner's device matches a completed empty search.
+	`
+ALTER TABLE peer_request ADD COLUMN suggestion_id TEXT;
+ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion_version > 0);
+ALTER TABLE peer_request ADD COLUMN suggestion_disposition TEXT CHECK (
+	(suggestion_disposition IS NULL OR suggestion_disposition = 'empty')
+		AND suggestion_id IS NULL AND suggestion_version IS NULL
+	OR suggestion_disposition IS NOT NULL AND suggestion_disposition = 'offered'
+		AND suggestion_id IS NOT NULL AND suggestion_version IS NOT NULL
+);
+CREATE INDEX peer_suggestion_entry ON peer_request(suggestion_id, suggestion_version) WHERE suggestion_id IS NOT NULL;
+CREATE TABLE peer_suggestion_dismissal (
+	entry_id TEXT NOT NULL PRIMARY KEY REFERENCES assistant_memory(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version > 0)
+);
+CREATE TRIGGER peer_suggestion_changed AFTER UPDATE OF version, share, state, workspace_id, member_id, slug ON assistant_memory
+BEGIN
+	DELETE FROM peer_suggestion_dismissal WHERE entry_id=OLD.id;
+	UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
+		WHERE suggestion_id=OLD.id;
+END;
+CREATE TRIGGER peer_suggestion_removed AFTER DELETE ON assistant_memory
+BEGIN
+	UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
+		WHERE suggestion_id=OLD.id;
+END;
+CREATE TRIGGER peer_suggestion_stopped AFTER UPDATE OF revoked, delivery_stopped ON peer_request
+WHEN (NEW.revoked OR NEW.delivery_stopped) AND NEW.suggestion_disposition IS NOT NULL
+BEGIN
+	UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
+		WHERE id=NEW.id;
+END;
+`,
+	// v202: record whether the owner selected the exact version to share.
+	`ALTER TABLE assistant_memory_versions ADD COLUMN share_selected INTEGER NOT NULL DEFAULT 0
+		CHECK (share_selected IN (0,1));`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

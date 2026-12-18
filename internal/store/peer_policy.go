@@ -20,7 +20,7 @@ type PeerPolicyStore struct {
 }
 
 func (s PeerPolicyStore) device(ctx context.Context, d peer.Device, ws domain.WorkspaceID, op func(*sql.Tx, permissions.Actor) error) error {
-	err := s.DB.inTx(ctx, func(tx *sql.Tx) error {
+	err := (PeerStore{DB: s.DB}).inTx(ctx, func(tx *sql.Tx) error {
 		var ok bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM member_devices
 			WHERE id=? AND member_id=? AND status=?)`, d.ID, d.Member, domain.DeviceApproved).Scan(&ok); err != nil {
@@ -33,7 +33,13 @@ func (s PeerPolicyStore) device(ctx context.Context, d peer.Device, ws domain.Wo
 		if err != nil {
 			return err
 		}
-		return op(tx, a)
+		if err = op(tx, a); err != nil {
+			return err
+		}
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+			return peer.ErrUnavailable
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("store: team policy: %w", err)
@@ -319,18 +325,19 @@ func (s PeerPolicyStore) SetMute(ctx context.Context, d peer.Device, ws domain.W
 // separately erases evidence from the participants' history.
 func (s PeerPolicyStore) stopDelivery(ctx context.Context, tx *sql.Tx, scope string, args ...any) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE peer_request SET delivery_stopped=1
-		WHERE state IN ('answered','person_answered') AND delivery_stopped=0 AND `+scope, args...); err != nil {
+		WHERE (state IN ('answered','person_answered') OR (state='unavailable' AND suggestion_disposition IS NOT NULL))
+		AND delivery_stopped=0 AND `+scope, args...); err != nil {
 		return err
 	}
 	at := s.Now()
 	rows, err := tx.QueryContext(ctx, `UPDATE peer_request SET state='unavailable',closed_at=?,expires_at=NULL,delivery_stopped=1
-		WHERE state IN ('pending','passed_to_person') AND `+scope+" RETURNING id,from_member", append([]any{at.UnixNano()}, args...)...)
+		WHERE state IN ('pending','passed_to_person') AND `+scope+" RETURNING id,from_member,effective_kind", append([]any{at.UnixNano()}, args...)...)
 	if err != nil {
 		return err
 	}
 	closed, err := collect(rows, func(row interface{ Scan(...any) error }) (*peer.Record, error) {
 		p := &peer.Record{State: "unavailable"}
-		return p, row.Scan(&p.ID, &p.Binding.Member)
+		return p, row.Scan(&p.ID, &p.Binding.Member, &p.EffectiveKind)
 	})
 	if err != nil {
 		return err

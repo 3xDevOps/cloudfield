@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useAssistantAllowed } from '@/components/assistant/button'
+import { PeerSuggestion, WithShareSuggestions } from '@/components/assistant/peer-suggestion'
 import { Brain, ChevronLeft, CircleHelp } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -8,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { type Api, ApiError } from '@/lib/api'
+import { peerPreviewMethod } from '@/lib/api-peer-preview'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
 import { redirectRoute } from '@/lib/url-state'
@@ -83,7 +85,13 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const assistantOn = assistantAllowed && status?.use_assistant !== false
   const workspaces = useStore((s) => s.workspaces)
   const cap = useCapability()
-  const lookups = cap.hasMethod('lookup.ask')
+  const features = useStore((s) => s.info?.features)
+  const team = features?.includes('assistant-team') === true
+  const selected = useStore((s) => team ? s.workspaces[s.activeWorkspace] : undefined)
+  const live = useStore((s) => s.hydrated && s.identityKey !== null && s.staleSince === null)
+  const preview = features?.includes('assistant-memory-peer-preview') === true && live && cap.hasMethod(peerPreviewMethod) &&
+    status?.preferences_enabled !== false && !status?.temporary
+  const lookups = team || cap.hasMethod('lookup.ask')
   const portable = cap.hasMethod('member.export')
   const asFiles = useAssistantActions()
   const entryParam = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
@@ -97,6 +105,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   // The entry opened from a list: its id, and the list it was opened from, since a path names only its active entry.
   const [opened, setOpened] = useState<{ id: string; path: string; from?: string } | null>(null)
   const [shownVersion, setShownVersion] = useState<{ id: string; version: number } | null>(null)
+  const [pushedFrom, setPushedFrom] = useState<{ id: string; version: number } | null>(null)
+  const [searchRevision, setSearchRevision] = useState(0)
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
   const [enabled, setEnabled] = useState<boolean | null>(null)
@@ -205,6 +215,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const entry = doc.kind === 'ready' && path && doc.value.path === path ? doc.value : undefined
   const listedHere = listed && listed.key === listKey ? listed : undefined
   const newer = entry && listedHere?.entries?.find((e) => e.id === entry.id && e.version > (shownVersion?.version ?? entry.version))
+  const changedByPush = team && entry && pushedFrom?.id === entry.id && entry.version <= pushedFrom.version
   const folderCount = listedHere?.entries?.filter((e) => e.state === 'active').length ?? folder?.count
   const missing = doc.kind === 'failed' && doc.missing && path
 
@@ -275,19 +286,23 @@ export function MemoryBrowser({ client }: { client: Api }) {
 
   const workspaceName = (e: MemoryEntry) => (e.workspace_id ? workspaces[e.workspace_id]?.name ?? e.workspace_id : '')
 
+  const title = team ? 'Assistant memory' : 'Assistant memory · only you can read it.'
+  const privacy = team
+    ? 'Teammates’ Assistants can receive notes you share. Server operators can read the server database.'
+    : 'Teammates and admins cannot read it. Server operators can read the server database.'
   const header = (
     <div className={cn('flex min-w-0 gap-x-3', phone ? 'flex-col' : 'min-h-11 items-center justify-between')}>
       {phone
         ? (
           <div className="flex min-w-0 flex-col gap-0.5 text-ui-sm text-muted">
-            <p>Assistant memory · only you can read it.</p>
-            <p>Teammates and admins cannot read it. Server operators can read the server database.</p>
+            <p>{title}</p>
+            <p>{privacy}</p>
           </div>
         )
         : (
           <p className="flex min-w-0 items-center gap-1 text-ui-sm text-muted">
-            Assistant memory · only you can read it.
-            <Button variant="ghost" size="icon-sm" label="Teammates and admins cannot read it. Server operators can read the server database." className="text-muted"><CircleHelp /></Button>
+            {title}
+            <Button variant="ghost" size="icon-sm" label={privacy} className="text-muted"><CircleHelp /></Button>
           </p>
         )}
       {assistantAllowed && (
@@ -375,6 +390,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
         />
       )
     }
+    const scope = entry.workspace_id && workspaces[entry.workspace_id]
     return (
       <MemoryDocument
         entry={entry}
@@ -383,13 +399,17 @@ export function MemoryBrowser({ client }: { client: Api }) {
         assistantOn={assistantOn}
         workspace={workspaceName(entry)}
         lookups={lookups}
-        changed={!!newer && !editing}
+        preview={preview && !!scope && scope.role !== 'viewer' && !entry.unreached && enabled !== false}
+        changed={changedByPush ? 'push' : newer && !editing ? 'list' : undefined}
         editing={editing}
         setEditing={setEditing}
         heading={heading}
         actions={{
           onEdit: async (body) => replace((await client.assistantMemoryEdit({ id: entry.id, body, expected_version: entry.version })).entry),
-          onShare: async (share) => replace((await client.assistantMemoryShare({ id: entry.id, share, expected_version: entry.version })).entry),
+          onShare: async (share) => {
+            const saved = await client.assistantMemoryShare({ id: entry.id, share, expected_version: entry.version })
+            replace(saved.refresh ? { ...entry, share, version: saved.entry.version } : saved.entry)
+          },
           onKeep: async () => {
             await client.assistantMemoryQuarantineKeep({ id: entry.id, expected_version: entry.version })
             leave(entry)
@@ -407,7 +427,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
 
   const listPane = (() => {
     if (query) {
-      return <div className="p-3"><SearchResults client={client} query={query} onOpen={(e) => open(e)} /></div>
+      return <div className="p-3"><SearchResults key={searchRevision} client={client} query={query} onOpen={(e) => open(e)} /></div>
     }
     if (!folder) return null
     const rows = listedHere?.entries
@@ -441,7 +461,18 @@ export function MemoryBrowser({ client }: { client: Api }) {
     </>
   )
   const search = <MemorySearchBox onQuery={setQuery} />
-  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={reload} onReview={(pushed) => {
+  const suggestions = selected && assistantOn && enabled && !entryParam && !query && !adding && (
+    <WithShareSuggestions workspaceID={selected.id} workspaceName={selected.name}>
+      <PeerSuggestion workspaceID={selected.id} workspaceName={selected.name} onShared={reload} />
+    </WithShareSuggestions>
+  )
+  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={(items) => {
+    reload()
+    if (!team || !items.some((item) => item.outcome === 'edit')) return
+    setSearchRevision((n) => n + 1)
+    const edit = items.find((item) => item.outcome === 'edit' && item.path === path)
+    if (edit?.id && edit.from_version) setPushedFrom({ id: edit.id, version: edit.from_version })
+  }} onReview={(pushed) => {
     go(quarantinedKey)
     if (phone) return
     pendingOpen.current = pushed ?? null
@@ -496,6 +527,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
       <div className="flex min-w-0 flex-col gap-4">
         {header}
         {search}
+        {suggestions}
         {notices}
         {query
           ? <SearchResults client={client} query={query} onOpen={(e) => open(e)} />
@@ -513,6 +545,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
       <div className="flex flex-col gap-3">
         {header}
         {search}
+        {suggestions}
       </div>
       {notices}
       {forgot && <p className="text-ui-sm text-muted">{forgot}</p>}
