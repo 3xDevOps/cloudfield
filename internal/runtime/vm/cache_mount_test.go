@@ -6,6 +6,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 func cacheRunMount(hostPath string) runtime.Mount {
@@ -21,7 +22,7 @@ func TestSetCacheMountSetsTheCacheMount(t *testing.T) {
 	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: "/overlay/run-x/cache"}
 	spec := sessionSpec("run-x")
 	spec.Mounts = []runtime.Mount{home, cache}
-	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
@@ -49,7 +50,7 @@ func TestSetCacheMountSetsTheCacheMount(t *testing.T) {
 	// mount it is given.
 	plain := sessionSpec("run-y")
 	plain.Mounts = []runtime.Mount{home}
-	if _, err = h.engine.create(t.Context(), plain.CreationKey, plain, options{}); err != nil {
+	if _, err = h.engine.create(t.Context(), plain.CreationKey, plain, options{Kind: vmkind.Session}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	added := cacheRunMount("/data/cache/m3/runs")

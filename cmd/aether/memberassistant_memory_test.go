@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -94,7 +95,7 @@ func TestMemoryPullOfNoFilesMakesTheFolder(t *testing.T) {
 	if err := memoryPull(c, dir, false, &out); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Fatalf("destination after an empty pull = %v, %v", info, err)
 	}
 	if want := "wrote 0 files to " + dir + "\n"; out.String() != want {
