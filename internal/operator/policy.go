@@ -20,14 +20,10 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/wire/limits/v1"
 )
 
-type Limits struct {
-	AwakeSessions int   `json:"awake_sessions,omitempty"`
-	VCPUs         int   `json:"vcpus,omitempty"`
-	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
-	DiskBytes     int64 `json:"disk_bytes,omitempty"`
-}
+type Limits = limitsv1.Limits
 
 type SubscriptionLogins struct {
 	Claude string `json:"claude,omitempty"`
@@ -137,10 +133,10 @@ func (p *Policy) Status() Status {
 		doc := p.signed.current
 		p.signed.mu.RUnlock()
 		if doc.Seq != 0 {
-			if doc.Hold != nil && doc.MinReader <= 1 {
+			if doc.Hold != nil && doc.MinReader <= limitsv1.Version {
 				v.Compute, v.ReasonCode = "paused", doc.Hold.ReasonCode
 			}
-			return Status{Snapshot: v, Limits: doc.Limits, SignedSeq: doc.Seq, Stale: doc.Stale(time.Now()), Unsupported: doc.MinReader > 1}
+			return Status{Snapshot: v, Limits: doc.Limits, SignedSeq: doc.Seq, Stale: doc.Stale(time.Now()), Unsupported: doc.MinReader > limitsv1.Version}
 		}
 	}
 	return Status{Snapshot: v, Limits: p.lookup(v, Limits{})}

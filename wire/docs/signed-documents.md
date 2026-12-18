@@ -34,7 +34,7 @@ for it. It never takes either from the document.
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
 
-This module defines the payload of `placement-grant`. The other kinds are
+This module defines [team limits](limits.md) and `placement-grant`. Other kinds are
 named so that no two share a context.
 
 ## Reading one
