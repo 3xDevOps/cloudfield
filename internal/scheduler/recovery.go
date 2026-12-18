@@ -159,6 +159,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
+	s.confirmPauses(ctx)
 	s.refreshActivities(ctx)
 	s.cleanupTerminalSidecars(ctx)
 	s.logDrain(s.cleanupTerminalCreationKeyContainers(ctx))
@@ -1437,6 +1438,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		betweenTurns:       sc.BetweenTurns,
 		paused:             sc.Paused,
 		diskHeld:           sc.DiskHeld,
+		pauseNote:          sc.PauseNote,
+		pausing:            sc.PauseUnconfirmed,
 		memorySaved:        sc.MemorySaved,
 		killRequested:      sc.KillRequested,
 		destroyPending:     sc.DestroyPending,

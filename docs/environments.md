@@ -583,8 +583,9 @@ room comes later. A launch that waits takes its place when it is kept.
 
 A scheduled session that is refused an awake session, or held by a start
 limit, is tried again every 30 seconds until it starts, another error ends
-it or its schedule is next due. The wait is in the server's memory: a
-restart forgets it.
+it, its schedule is next due or `start_wait_seconds` have passed since it
+was due. It keeps its place in the order above while it waits. The wait
+is in the server's memory: a restart forgets it.
 
 A wake from disk that is refused an awake session, or memory or disk
 once it has one, keeps its place in that order, in the server's memory,
@@ -622,6 +623,8 @@ server restarts. The resume of a session that has ended waits the same
 way, with the login and the choices it named. Each try is the call of
 the member who asked, by the device or connector that asked, so it is
 refused if they may no longer resume the session or use that login. A
+resume the Assistant asks for does not wait: it gets the refusal without
+the second sentence. A
 pause of the session with `run.pause`, or its resume by anyone, ends the
 wait, and so does a session that ended, or was reopened, since. The
 dashboard shows the refusal as the notice `Waiting for a free session. 2

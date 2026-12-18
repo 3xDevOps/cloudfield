@@ -333,6 +333,8 @@ type fakeUnits struct {
 	// the stop would.
 	lingers bool
 	pids    int
+	// versionTakes is how long ManagerVersion takes.
+	versionTakes time.Duration
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -348,9 +350,12 @@ type startCall struct {
 	argv       []string
 	properties []string
 	launch     launch
+	// at is when the call came in.
+	at time.Time
 }
 
 func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []string) error {
+	at := time.Now()
 	data, err := os.ReadFile(filepath.Join(argv[len(argv)-1], launchFile))
 	if err != nil {
 		return err
@@ -385,7 +390,7 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.started = append(u.started, startCall{name, argv, properties, l})
+	u.started = append(u.started, startCall{name, argv, properties, l, at})
 	if u.failNext {
 		u.failNext = false
 		for _, p := range properties {
@@ -471,7 +476,10 @@ func (u *fakeUnits) Stop(ctx context.Context, name string) error {
 	return os.RemoveAll(u.cgroup(name))
 }
 
-func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) {
+	time.Sleep(u.versionTakes)
+	return 255, nil
+}
 
 // Property reads the CPUWeight SetProperty wrote, "[not set]" where none.
 func (u *fakeUnits) Property(_ context.Context, name, property string) (string, error) {

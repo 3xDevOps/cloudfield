@@ -28,7 +28,7 @@ fi
 has "$(make -n vet)" 'cd wire && go vet ./...' || fail 'make vet does not vet wire/'
 has "$(make -n lint | grep -F 'cd wire')" 'golangci-lint' || fail 'make lint does not lint wire/'
 proto=$(make -n proto)
-for dir in wire/link/v1 wire/worker/v1; do
+for dir in wire/link/v1 wire/worker/v1 wire/helper/v1; do
 	has "$proto" "\"out\":\"$dir\"" || fail "make proto does not generate $dir"
 done
 echo "wire-make-test: ok"

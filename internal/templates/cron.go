@@ -204,17 +204,26 @@ func (s *Service) fire(ctx context.Context, sc *store.Schedule, at time.Time) {
 	s.mu.Lock()
 	tm := s.timers[sc.ID]
 	waited := tm != nil && tm.waits
+	opts := domain.LaunchOptions{Scheduled: true, AskedAt: at}
+	if waited {
+		opts.ReservedRunID, opts.AskedAt = tm.reserved, tm.asked
+	}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		if s.timers[sc.ID] == tm && tm != nil {
-			tm.waits = waits
+			tm.waits, tm.reserved, tm.asked = waits, opts.ReservedRunID, opts.AskedAt
 		}
 		s.mu.Unlock()
 	}()
 	if !waited {
 		if err := s.store.MarkScheduleFired(ctx, sc.ID, at); err != nil {
 			slog.Warn("templates: record schedule fire", "schedule", sc.ID, "error", err)
+		}
+		var err error
+		if opts.ReservedRunID, err = store.NewRunID(); err != nil {
+			slog.Warn("templates: name the session of a schedule fire", "schedule", sc.ID, "error", err)
+			return
 		}
 	}
 	t, err := s.store.GetTemplate(ctx, sc.WorkspaceID, sc.Template)
@@ -228,7 +237,7 @@ func (s *Service) fire(ctx context.Context, sc *store.Schedule, at time.Time) {
 			fmt.Sprintf("schedule for template %q skipped: %s", t.Name, err))
 		return
 	}
-	launched, err := s.launch(ctx, t, sc.MemberID, nil, nil, true)
+	launched, err := s.launch(ctx, t, sc.MemberID, nil, opts)
 	if waits = errors.Is(err, domain.ErrNoAwakeSession); waits {
 		if !waited {
 			slog.Info("templates: schedule fire waits", "schedule", sc.ID, "template", t.Name, "reason", err)

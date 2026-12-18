@@ -51,7 +51,10 @@ const (
 )
 
 type Config struct {
-	Operator         *operator.Policy
+	Operator *operator.Policy
+	// Holds answers for the operator's holds on single sessions; nil
+	// serves a server that has none.
+	Holds            OperatorHolds
 	ConnectionSignIn *connection.SignIns
 	ConnectionAccess func(context.Context, domain.MemberID) bool
 	Addr             string // default ":2222"

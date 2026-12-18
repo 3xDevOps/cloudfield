@@ -545,8 +545,9 @@ copy of the home, so deleting it removes nothing from the home.
 
 On the VM runtime, Codex's databases, like the other agent databases
 [harnesses.md](harnesses.md#agents-in-session-vms) lists, are on the
-session's own disk, which is kept until the session is deleted
-([security.md](security.md#the-agent-container)).
+[session's own disk](security.md#the-agent-container). Deleting the session
+removes that disk. With both `carry-git-work` and `durable-commits` enabled,
+[recovery copies](#deleting-your-data) can outlast the disk.
 
 A member merge ([teams.md](teams.md#link-or-merge-sign-ins)) copies the
 absorbed member's directories in the table into the surviving home and
@@ -1425,6 +1426,11 @@ slots were busy never reached the server and has no entry.
 
 ## Agent logins
 
+A VM session's recovery copies can include login files stored beside the
+agent's databases, such as GitHub Copilot CLI's `.copilot/config.json`.
+Signing out or removing the login does not erase earlier copies. Treat
+[backups and the recovery key](#deleting-your-data) as credentials.
+
 A [named Codex login](agents.md#named-codex-logins) lives under
 `<data-dir>/logins/<member-id>/codex/<login-id>/`. Its `.codex/`
 directory holds `auth.json`, settings and conversation history.
@@ -1550,6 +1556,12 @@ which no other app can hold and which grants nothing.
   administrator deletes those first; what a session wrote stays in the data
   directory until it is deleted too ([teams.md](teams.md#roles)). The
   publisher holds no copy and cannot delete anything on your behalf.
+- VM recovery copies: with `carry-git-work` and `durable-commits` enabled,
+  deleting a session drops its recovery records. The server removes a
+  block only when it is over 30 days old and two scans at least 24 hours
+  apart find it unused. Other sessions can still use shared blocks.
+  Backups keep their own copies. Anyone with both `artifacts/` and
+  `artifact.key` from the data directory or a backup can read those copies.
 - The server keeps [team usage records](#optional-team-usage-records)
   indefinitely, including session IDs, member IDs and timestamps. Deleting
   a session, removing a member or turning off `usage-metrics` leaves those

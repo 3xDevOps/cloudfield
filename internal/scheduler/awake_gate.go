@@ -101,6 +101,9 @@ type awakeWait struct {
 	// queue names the queue that tries the start again (StartOrder), ""
 	// for a wake.
 	queue string
+	// placed marks a place StartWaits gave that no StartOrder has seen: the
+	// list of a pass under way may be older than it.
+	placed bool
 	// wake marks a sleeping session's wake, which no queue tries again:
 	// the scheduler does, when its turn comes. trying is set while it does.
 	wake, trying bool
@@ -174,13 +177,14 @@ func awakeLimit(settings domain.AwakeSettings) int { return settings.MaxAwakeSes
 // awakeByState lists the sessions whose sandbox is awake: it runs, or its
 // start has registered it. A spare, a frozen or sleeping sandbox and a
 // session with none hold no awake session. One whose pause or sleep is
-// under way is awake until its sandbox has stopped: the stop may fail.
+// under way is awake until its sandbox has stopped: the stop may fail, and
+// one whose stop did fail is awake until its sandbox is seen exited.
 func (s *Scheduler) awakeByState() []domain.AwakeSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []domain.AwakeSession
 	for _, e := range s.runs {
-		stopping := e.pausing || e.sleeping && !e.asleepHalted
+		stopping := e.pausing || e.sleeping && !e.asleepHalted || e.asleepUnstopped && !e.asleepSince.IsZero()
 		stopped := (e.paused || !e.asleepSince.IsZero()) && !stopping
 		if e.spare != nil || e.gone || stopped || e.status.Terminal() {
 			continue
@@ -422,7 +426,9 @@ func (s *Scheduler) checkCPUFloor(ctx context.Context, override domain.RunLimits
 		return err
 	}
 	limits, err := s.runLimits(ctx, override)
-	if err != nil || millicores(limits.CPUs) >= millicores(settings.CPUFloor) {
+	// The limit is compared as it reaches the runtime, not rounded to the
+	// floor's thousandths.
+	if err != nil || limits.CPUs >= settings.CPUFloor {
 		return err
 	}
 	return &CPUFloorRefusal{Limit: limits.CPUs, Floor: settings.CPUFloor}
@@ -670,7 +676,8 @@ func orderStarts(asks []domain.StartAsk, awake map[domain.MemberID]int, people i
 // their sessions in the order free awake sessions go to them, and after
 // them the unattended ones past the start brakes' limit on waiting starts,
 // which take no place in the order. A start of queue that is no longer
-// among asks loses its place: one nothing tries must hold up no other.
+// among asks loses its place: one nothing tries must hold up no other. One
+// placed since queue's last StartOrder keeps it until the next.
 // With no limit, no CPU floor and no start brakes set it returns asks as
 // given.
 func (s *Scheduler) StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error) {
@@ -687,9 +694,15 @@ func (s *Scheduler) StartOrder(ctx context.Context, queue string, asks []domain.
 			members[h.Member]++
 		}
 		for id, w := range g.waiting {
-			if w.queue == queue && !slices.ContainsFunc(asks, func(ask domain.StartAsk) bool { return ask.Run == id }) {
-				delete(g.waiting, id)
+			if w.queue != queue || slices.ContainsFunc(asks, func(ask domain.StartAsk) bool { return ask.Run == id }) {
+				continue
 			}
+			if w.placed {
+				w.placed = false
+				g.waiting[id] = w
+				continue
+			}
+			delete(g.waiting, id)
 		}
 		var ranked, held []domain.StartAsk
 		for _, ask := range asks {
@@ -728,7 +741,7 @@ func (s *Scheduler) StartWaits(ctx context.Context, queue string, ask domain.Sta
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if _, has := g.waiting[ask.Run]; !has && (!settings.StartBrakes || g.waitingCapLocked(ask, limit, now, settings.Wait()) == nil) {
-		g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, queue: queue}
+		g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, queue: queue, placed: true}
 	}
 	return nil
 }
@@ -799,7 +812,7 @@ func (s *Scheduler) yield(c sleepCandidate, now time.Time) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !c.e.asleepSince.IsZero()
+	return !c.e.asleepSince.IsZero() && !c.e.asleepUnstopped
 }
 
 // ApplyAwakeSettings puts the settings that are not read at each
@@ -845,4 +858,36 @@ func (s *Scheduler) ApplyAwakeSettings(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// StartLeft drops the place of run, a start queue no longer tries: one
+// cancelled, refused or over must hold up no other queue's start until
+// queue's next StartOrder.
+func (s *Scheduler) StartLeft(queue string, run domain.RunID) {
+	g := &s.awake
+	g.mu.Lock()
+	w, waits := g.waiting[run]
+	if waits = waits && w.queue == queue; waits {
+		delete(g.waiting, run)
+	}
+	g.mu.Unlock()
+	if waits {
+		s.noteAwake("start left")
+	}
+}
+
+// scheduledInTime refuses ask, a schedule's start, once it was asked for
+// longer ago than starts wait, and drops its place: nothing else ends a
+// start no queue holds.
+func (s *Scheduler) scheduledInTime(ctx context.Context, ask domain.StartAsk) error {
+	settings, err := s.AwakeSettings(ctx)
+	if err != nil {
+		return err
+	}
+	wait := settings.Wait()
+	if ask.AskedAt.IsZero() || time.Since(ask.AskedAt) < wait {
+		return nil
+	}
+	s.StartLeft("", ask.Run)
+	return fmt.Errorf("%w: none in %s", domain.ErrStartWaitOver, domain.WaitText(wait))
 }

@@ -90,6 +90,21 @@ describe('Awake sessions row', () => {
     expect(cleared.map((field) => field.placeholder)).toEqual(previews)
   })
 
+  test('a cleared waiting-launches field shows the sessions awake at once where that is more than its default', async () => {
+    const call = await open({ ...off, max_awake_sessions: 12, max_waiting_starts: 20 })
+    const waiting = screen.getByLabelText('Waiting launches per member') as HTMLInputElement
+    fireEvent.change(waiting, { target: { value: '' } })
+    expect(waiting.placeholder).toBe('Default: 12')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await act(async () => {})
+
+    expect(call).toHaveBeenLastCalledWith({ ...off, max_awake_sessions: 12 })
+    expect(waiting.placeholder).toBe('Default: 12')
+    fireEvent.change(screen.getByLabelText('Sessions awake at once'), { target: { value: '4' } })
+    expect(waiting.placeholder).toBe('Default: 8')
+  })
+
   test('refuses a fraction where a whole number is needed and a weight past 10000', async () => {
     await open({ ...off, max_awake_sessions: 4 })
 

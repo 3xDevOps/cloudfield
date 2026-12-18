@@ -291,6 +291,7 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
+	s.cfg.Runs.StartLeft(launchQueue, in.ID)
 	if member == in.MemberID {
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWaitEnd, Op: waitingLaunchOp, Cause: "cancelled", Run: in.ID, Waited: now.Sub(in.CreatedAt)})
 	} else {
@@ -364,10 +365,18 @@ func (s *Server) DispatchWaitingLaunches(ctx context.Context) {
 				continue
 			}
 			signalled, tried = false, now
-			s.resumeWaiting(ctx, now)
-			s.startWaitingLaunches(ctx, now)
+			s.dispatchWaiting(ctx, now)
 		}
 	}
+}
+
+// dispatchWaiting is one pass at now: the resumes that wait, then the
+// waiting launches. The resumes can take a while, so the launches are
+// judged at their own time.
+func (s *Server) dispatchWaiting(ctx context.Context, now time.Time) {
+	began := time.Now()
+	s.resumeWaiting(ctx, now)
+	s.startWaitingLaunches(ctx, now.Add(time.Since(began)))
 }
 
 // startWaitingLaunches tries the waiting launches, the oldest first or in
@@ -399,6 +408,7 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	expire := func(in *domain.LaunchIntent, at time.Time) {
 		reason := fmt.Sprintf("no room within %s; the last refusal: %s", domain.WaitText(wait), in.Refusal)
 		if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
+			s.cfg.Runs.StartLeft(launchQueue, in.ID)
 			s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
 		} else if !errors.Is(err, store.ErrConflict) {
 			slog.Warn("launch: expire a waiting launch", "launch", in.ID, "error", err)
@@ -468,7 +478,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 		s.endRefused(ctx, in, "the stored request cannot be written: "+err.Error(), now)
 		return true
 	}
-	local, err := s.launchIdentity(ctx, in, now)
+	local, err := s.launchIdentity(ctx, in, false, now)
 	if err != nil {
 		s.unverified(ctx, in, err, now)
 		return true
@@ -477,7 +487,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	// Again once the launch holds the admission lock: a revocation that
 	// finished while it waited for the lock must stop it.
 	attempt.recheck = func(ctx context.Context) error {
-		_, err := s.launchIdentity(ctx, in, time.Now())
+		_, err := s.launchIdentity(ctx, in, false, time.Now())
 		return err
 	}
 	if now.Sub(time.Unix(0, s.launchReclaimed.Load())) >= launchReclaimEvery {
@@ -578,9 +588,9 @@ var errUnverified = errors.New("could not be checked")
 
 // launchIdentity is who starts in: its member, or the connector that asked
 // for it with the grant and scopes it has now, and only while the edge
-// device it was asked from is admitted. What admitted the request must
-// still admit it. An error is a refusal unless it is errUnverified.
-func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, now time.Time) (*Local, error) {
+// device it was asked from is admitted, within its lease when direct is
+// set. What admitted the request must still admit it. An error is a refusal unless it is errUnverified.
+func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, direct bool, now time.Time) (*Local, error) {
 	// A read that failed says nothing about access; a missing row, or a
 	// grant refused for good, does.
 	read := func(what string, err error) error {
@@ -609,7 +619,7 @@ func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, no
 		}
 		return s.ConnectorLocal(grant, c.ID, c.ClientName, c.Scopes), nil
 	case in.Device != "":
-		if err := s.checkConnIdentity(ctx, connIdentity{member: in.MemberID, device: in.Device}); err != nil {
+		if err := s.checkConnIdentity(ctx, connIdentity{member: in.MemberID, device: in.Device, direct: direct}); err != nil {
 			return nil, read("the device that asked for it", err)
 		}
 	}
@@ -647,6 +657,7 @@ func (s *Server) endRefused(ctx context.Context, in *domain.LaunchIntent, reason
 	}
 	switch {
 	case err == nil:
+		s.cfg.Runs.StartLeft(launchQueue, in.ID)
 		s.launchEnded(ctx, in, domain.IntentRefused, reason, now)
 	case errors.Is(err, store.ErrConflict):
 		// A cancel settled it first.

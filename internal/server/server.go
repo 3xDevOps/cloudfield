@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -632,6 +633,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	var statePoints scheduler.StatePointStore
+	var stateObjects *artifact.Folder
+	if cfg.CarryGitWork && cfg.DurableCommits && cfg.SessionRuntime == SessionRuntimeVM {
+		stateObjects, err = artifact.OpenLocal(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
+		}
+		stateObjects.Ledger = ledger
+		statePoints = s.db
+	}
 	openUsage, err := s.db.UsageAwake(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
@@ -654,7 +665,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		AwakeAtStart:   openUsage,
 		Operator:       cfg.Operator,
 		DurableHistory: cfg.DurableCommits,
+		StatePoints:    statePoints,
+		StateObjects:   stateObjects,
 		Store:          s.db.WithSpares(),
+		Holds:          s.db,
 		Runtime:        s.rt,
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
@@ -752,6 +766,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Git:             lazyGit{s.git},
 		PTY:             s.pty,
 		Runs:            s.sched,
+		Holds:           s.sched,
 		Carry:           s.carry,
 		Recovered:       s.sched.RecoveryReady(),
 		Control:         s.control,

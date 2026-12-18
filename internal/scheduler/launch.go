@@ -383,6 +383,11 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
+		if opts.Scheduled {
+			if err = s.scheduledInTime(ctx, ask); err != nil {
+				return nil, err
+			}
+		}
 		if awake, err = s.admitLaunch(ctx, ask); err != nil {
 			return nil, err
 		}
@@ -399,12 +404,18 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if opts, err = s.launchBranch(ctx, run, opts); err != nil {
 			return nil, err
 		}
-		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, opts)
+		// The claim is the member's session from the moment its row is
+		// theirs, whatever fails after: it counts as a start from there.
+		claim := opts
+		claim.Created = func(id domain.RunID) {
+			awake.name(id)
+			if opts.Created != nil {
+				opts.Created(id)
+			}
+		}
+		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, claim)
 		if claimed != nil && !opts.Scheduled {
 			target = &kind
-		}
-		if claimed != nil {
-			awake.name(claimed.ID)
 		}
 		if claimed != nil || claimErr != nil {
 			return claimed, claimErr

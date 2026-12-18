@@ -1976,6 +1976,46 @@ func TestRoomAfterTheStartWaitDoesNotStartASubsession(t *testing.T) {
 	}
 }
 
+// A wait that ends while the subsession's try waits for the admission lock
+// starts it no more: the wait is read again once the try holds the lock.
+func TestAWaitThatEndsBeforeAdmissionDoesNotStartASubsession(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	if err := h.db.SetAwakeSettings(h.ctx, "", domain.AwakeSettings{StartWait: capacityRetryEvery + time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.full = errNoRoom
+	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	h.settle()
+	tried := h.runs.tried()
+	h.runs.mu.Lock()
+	h.runs.full = nil
+	h.runs.mu.Unlock()
+	// The try begins a second before the wait ends, and two seconds pass
+	// between its first look at the wait and the admission lock.
+	var late atomic.Bool
+	h.svc.cfg.Cost = func() Admitter {
+		late.Store(true)
+		return nil
+	}
+	h.svc.cfg.Now = func() time.Time {
+		if late.Load() {
+			return h.now.Add(2 * time.Second)
+		}
+		return h.now
+	}
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
+	if want := "no room within 31 seconds; the last refusal: " + errNoRoom.Error(); err != nil || child.State != domain.ChildRefused || child.Error != want {
+		t.Fatalf("subsession whose wait ended before admission = %+v, %v; want it refused with %q", child, err, want)
+	}
+	if got := h.runs.tried(); got != tried || len(h.runs.launched) != 0 {
+		t.Fatalf("launch attempts after the wait = %d, started %d; want none", got-tried, len(h.runs.launched))
+	}
+}
+
 // After the default start wait a capacity refusal is final, as it was at once
 // before subsessions waited.
 func TestSubsessionWithNoRoomIsRefusedAfterADay(t *testing.T) {
