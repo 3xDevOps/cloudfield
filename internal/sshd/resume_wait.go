@@ -185,7 +185,7 @@ func (s *Server) publishResumeWaiting(ctx context.Context, run domain.RunID, w *
 	}
 }
 
-// endResume ends the wait of run's Resume, only w's when w is set so that
+// endResume ends the wait of run's Resume and its place in the order, only w's when w is set so that
 // a newer one stays, and reports whether one ended. The try of that wait
 // under way, if any, is returned still running.
 func (s *Server) endResume(ctx context.Context, run domain.RunID, w *resumeWait) (ended bool, trying <-chan struct{}) {
@@ -198,6 +198,7 @@ func (s *Server) endResume(ctx context.Context, run domain.RunID, w *resumeWait)
 	trying = s.resumeTrying[run]
 	s.resumeMu.Unlock()
 	if ended {
+		s.cfg.Runs.StartLeft(resumeQueue, run)
 		s.publishResumeWaiting(ctx, run, was, false)
 	}
 	return ended, trying

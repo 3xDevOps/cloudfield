@@ -93,6 +93,8 @@ type RunController interface {
 	// StartWaits gives a start queue has just taken its place in that
 	// order, before the queue's next StartOrder.
 	StartWaits(ctx context.Context, queue string, ask domain.StartAsk) error
+	// StartLeft drops the place of a start queue no longer tries.
+	StartLeft(queue string, run domain.RunID)
 	ApplyAwakeSettings(ctx context.Context) error
 	HomeLockHolders(ctx context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error)
 	// CaptureLaunchBase captures a workspace's base now, for a launch that

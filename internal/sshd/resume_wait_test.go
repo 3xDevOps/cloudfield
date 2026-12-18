@@ -700,3 +700,55 @@ func TestAConnectorThatRunsOutDuringAnEarlierTryStopsItsResume(t *testing.T) {
 		t.Fatalf("the scheduler was called %v and %d resumes wait; want only the first session reopened and none waiting", calls, resumesWaiting(e))
 	}
 }
+
+func (f *fakeRuns) left() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.startLeft)
+}
+
+// A waiting launch that is cancelled, and a resume that waits and is no
+// longer admitted, leave the order of starts at once: neither holds up
+// another queue's start until its own queue's next pass.
+func TestAStartThatNoLongerWaitsLeavesTheOrderAtOnce(t *testing.T) {
+	t.Run("a cancelled launch", func(t *testing.T) {
+		e := newWaitEnv(t)
+		waiting, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "waits", Wait: true})
+		if perr != nil || waiting.Waiting == nil {
+			t.Fatalf("a launch that asks to wait = %+v, %v", waiting, perr)
+		}
+		if _, perr = callJSON(t, e.testEnv, e.member.ID, protocol.MethodLaunchWaitingCancel, protocol.LaunchWaitingCancelParams{ID: waiting.Waiting.ID}); perr != nil {
+			t.Fatal(perr)
+		}
+		if want := []string{launchQueue + " " + waiting.Waiting.ID}; !slices.Equal(e.runs.left(), want) {
+			t.Fatalf("places left after the cancel = %v; want %v", e.runs.left(), want)
+		}
+	})
+	t.Run("a launch whose wait is over", func(t *testing.T) {
+		e := newWaitEnv(t)
+		waiting, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "waits", Wait: true})
+		if perr != nil || waiting.Waiting == nil {
+			t.Fatalf("a launch that asks to wait = %+v, %v", waiting, perr)
+		}
+		e.srv.startWaitingLaunches(t.Context(), time.Now().Add(domain.DefaultStartWait))
+		if want := []string{launchQueue + " " + waiting.Waiting.ID}; !slices.Equal(e.runs.left(), want) {
+			t.Fatalf("places left after the wait ended = %v; want %v", e.runs.left(), want)
+		}
+	})
+	t.Run("a resume no longer admitted", func(t *testing.T) {
+		e, bob, run := pausedForResume(t, false)
+		dev := resumeDevice(t, e, bob)
+		ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: bob.ID, device: dev})
+		if _, perr := e.srv.dispatch(ctx, bob.ID, protocol.MethodRunResume, json.RawMessage(`{"run_id":"`+string(run.ID)+`"}`)); perr == nil || resumesWaiting(e) != 1 {
+			t.Fatalf("resume at the limit = %+v, %d waiting; want it kept", perr, resumesWaiting(e))
+		}
+		if err := identities(t, e).RevokeDevice(t.Context(), dev, domain.DeviceApproved); err != nil {
+			t.Fatal(err)
+		}
+		e.runs.setErr(nil)
+		e.srv.dispatchWaiting(t.Context(), time.Now())
+		if want := []string{resumeQueue + " " + string(run.ID)}; !slices.Equal(e.runs.left(), want) || resumesWaiting(e) != 0 {
+			t.Fatalf("places left after the pass = %v, %d resumes wait; want %v and none waiting", e.runs.left(), resumesWaiting(e), want)
+		}
+	})
+}

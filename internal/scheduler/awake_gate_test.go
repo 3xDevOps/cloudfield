@@ -719,3 +719,80 @@ func TestAStartItsQueueNoLongerTriesHoldsUpNoOther(t *testing.T) {
 	}
 	hold.release()
 }
+
+// A start its queue no longer tries leaves the order at once: the next in
+// line, of another queue, goes at the first free awake session, with no
+// pass of the first queue in between.
+func TestAStartItsQueueGaveUpHoldsUpNoOtherQueue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, gone, next string }{
+		{"a cancelled launch before a resume", "launches", "resumes"},
+		{"a resume no longer admitted before a launch", "resumes", "launches"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t, nil)
+			ctx := t.Context()
+			e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+			holder, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: "run-holder", Member: e.member.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().UTC().Add(-time.Minute)
+			gone := domain.StartAsk{Run: "run-gone", Member: e.member.ID, AskedAt: old}
+			next := domain.StartAsk{Run: "run-next", Member: e.member.ID, AskedAt: old.Add(time.Second)}
+			if err = errors.Join(e.sched.StartWaits(ctx, tc.gone, gone), e.sched.StartWaits(ctx, tc.next, next)); err != nil {
+				t.Fatal(err)
+			}
+			holder.release()
+			if _, err = e.sched.admitAwake(ctx, next); !errors.Is(err, ErrAwakeLimit) {
+				t.Fatalf("the younger start while the older waits = %v; want it to wait its turn", err)
+			}
+			e.sched.StartLeft(tc.next, gone.Run)
+			if _, err = e.sched.admitAwake(ctx, next); !errors.Is(err, ErrAwakeLimit) {
+				t.Fatalf("the younger start after another queue dropped the older = %v; want only its own queue to", err)
+			}
+			e.sched.StartLeft(tc.gone, gone.Run)
+			hold, err := e.sched.admitAwake(ctx, next)
+			if err != nil {
+				t.Fatalf("the younger start once the older left = %v; want it admitted", err)
+			}
+			hold.release()
+		})
+	}
+}
+
+// A place taken while a pass of its queue was listing the queue's starts
+// outlasts that pass, whose list is older than it. The pass after drops a
+// place still not listed.
+func TestAPlaceTakenDuringAPassOutlastsIt(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	holder, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: "run-holder", Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().UTC().Add(-time.Minute)
+	placed := domain.StartAsk{Run: "run-placed", Member: e.member.ID, AskedAt: old}
+	later := domain.StartAsk{Run: "run-later", Member: e.member.ID, Unattended: true, AskedAt: old.Add(time.Second)}
+	// The pass listed its queue, empty, before the place was taken.
+	if err = e.sched.StartWaits(ctx, "launches", placed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.sched.StartOrder(ctx, "launches", nil); err != nil {
+		t.Fatal(err)
+	}
+	holder.release()
+	if _, err = e.sched.admitLaunch(ctx, later); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("a later start of another queue after the older pass = %v; want it behind the place taken during the pass", err)
+	}
+	if _, err = e.sched.StartOrder(ctx, "launches", nil); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := e.sched.admitLaunch(ctx, later)
+	if err != nil {
+		t.Fatalf("the later start once a second pass did not list the place = %v; want it admitted", err)
+	}
+	hold.release()
+}

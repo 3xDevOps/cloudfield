@@ -98,6 +98,9 @@ type awakeWait struct {
 	// queue names the queue that tries the start again (StartOrder), ""
 	// for a wake.
 	queue string
+	// placed marks a place StartWaits gave that no StartOrder has seen: the
+	// list of a pass under way may be older than it.
+	placed bool
 	// wake marks a sleeping session's wake, which no queue tries again:
 	// the scheduler does, when its turn comes. trying is set while it does.
 	wake, trying bool
@@ -637,7 +640,8 @@ func orderStarts(asks []domain.StartAsk, awake map[domain.MemberID]int, people i
 // their sessions in the order free awake sessions go to them, and after
 // them the unattended ones past the start brakes' limit on waiting starts,
 // which take no place in the order. A start of queue that is no longer
-// among asks loses its place: one nothing tries must hold up no other.
+// among asks loses its place: one nothing tries must hold up no other. One
+// placed since queue's last StartOrder keeps it until the next.
 // With no limit, no CPU floor and no start brakes set it returns asks as
 // given.
 func (s *Scheduler) StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error) {
@@ -654,9 +658,15 @@ func (s *Scheduler) StartOrder(ctx context.Context, queue string, asks []domain.
 			members[h.Member]++
 		}
 		for id, w := range g.waiting {
-			if w.queue == queue && !slices.ContainsFunc(asks, func(ask domain.StartAsk) bool { return ask.Run == id }) {
-				delete(g.waiting, id)
+			if w.queue != queue || slices.ContainsFunc(asks, func(ask domain.StartAsk) bool { return ask.Run == id }) {
+				continue
 			}
+			if w.placed {
+				w.placed = false
+				g.waiting[id] = w
+				continue
+			}
+			delete(g.waiting, id)
 		}
 		var ranked, held []domain.StartAsk
 		for _, ask := range asks {
@@ -695,7 +705,7 @@ func (s *Scheduler) StartWaits(ctx context.Context, queue string, ask domain.Sta
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if _, has := g.waiting[ask.Run]; !has && (!settings.StartBrakes || g.waitingCapLocked(ask, limit, now, settings.Wait()) == nil) {
-		g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, queue: queue}
+		g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, queue: queue, placed: true}
 	}
 	return nil
 }
@@ -812,4 +822,20 @@ func (s *Scheduler) ApplyAwakeSettings(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// StartLeft drops the place of run, a start queue no longer tries: one
+// cancelled, refused or over must hold up no other queue's start until
+// queue's next StartOrder.
+func (s *Scheduler) StartLeft(queue string, run domain.RunID) {
+	g := &s.awake
+	g.mu.Lock()
+	w, waits := g.waiting[run]
+	if waits = waits && w.queue == queue; waits {
+		delete(g.waiting, run)
+	}
+	g.mu.Unlock()
+	if waits {
+		s.noteAwake("start left")
+	}
 }

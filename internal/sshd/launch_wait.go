@@ -291,6 +291,7 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
+	s.cfg.Runs.StartLeft(launchQueue, in.ID)
 	if member == in.MemberID {
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWaitEnd, Op: waitingLaunchOp, Cause: "cancelled", Run: in.ID, Waited: now.Sub(in.CreatedAt)})
 	} else {
@@ -407,6 +408,7 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	expire := func(in *domain.LaunchIntent, at time.Time) {
 		reason := fmt.Sprintf("no room within %s; the last refusal: %s", domain.WaitText(wait), in.Refusal)
 		if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
+			s.cfg.Runs.StartLeft(launchQueue, in.ID)
 			s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
 		} else if !errors.Is(err, store.ErrConflict) {
 			slog.Warn("launch: expire a waiting launch", "launch", in.ID, "error", err)
@@ -655,6 +657,7 @@ func (s *Server) endRefused(ctx context.Context, in *domain.LaunchIntent, reason
 	}
 	switch {
 	case err == nil:
+		s.cfg.Runs.StartLeft(launchQueue, in.ID)
 		s.launchEnded(ctx, in, domain.IntentRefused, reason, now)
 	case errors.Is(err, store.ErrConflict):
 		// A cancel settled it first.

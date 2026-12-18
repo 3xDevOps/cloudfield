@@ -377,6 +377,7 @@ type fakeRuns struct {
 	awake         []domain.AwakeSession
 	startOrder    func([]domain.RunID) []domain.RunID
 	startWaits    []string
+	startLeft     []string
 	applyAwakeErr error
 	mu            sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
@@ -908,6 +909,12 @@ func (f *fakeRuns) StartWaits(_ context.Context, queue string, ask domain.StartA
 	defer f.mu.Unlock()
 	f.startWaits = append(f.startWaits, queue+" "+string(ask.Run))
 	return nil
+}
+
+func (f *fakeRuns) StartLeft(queue string, run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startLeft = append(f.startLeft, queue+" "+string(run))
 }
 
 func (f *fakeRuns) StartOrder(_ context.Context, _ string, asks []domain.StartAsk) ([]domain.RunID, error) {
