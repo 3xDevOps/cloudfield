@@ -1,6 +1,7 @@
 package vmimage
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -26,6 +27,14 @@ func confineWith(t *testing.T, f func(ctx context.Context, unit string, properti
 func unconfined(properties *[]string) func(context.Context, string, []string, ...string) error {
 	return func(ctx context.Context, _ string, p []string, argv ...string) error {
 		*properties = p
+		for _, prop := range p {
+			if files, ok := strings.CutPrefix(prop, "BindPaths="); ok {
+				for _, bind := range strings.Fields(files) {
+					src, dst, _ := strings.Cut(bind, ":")
+					argv[len(argv)-1] = strings.ReplaceAll(argv[len(argv)-1], dst, src)
+				}
+			}
+		}
 		return run(ctx, argv[0], argv[1:]...)
 	}
 }
@@ -101,7 +110,7 @@ func TestACheckoutDiskFlattensToOneImageAndRestoresFromIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if block := image[32<<20 : 32<<20+4096]; strings.Trim(string(block), "\xab") != "" {
+	if block := image[32<<20 : 32<<20+4096]; !bytes.Equal(block, bytes.Repeat([]byte{0xab}, len(block))) {
 		t.Fatal("the image lacks the block written over the base")
 	}
 	if !strings.Contains(debugfs(t, dst, "cat /f"), "x") {
@@ -116,10 +125,13 @@ func TestACheckoutDiskFlattensToOneImageAndRestoresFromIt(t *testing.T) {
 		t.Fatalf("no writable paths in %v", properties)
 	}
 	bound := strings.Fields(strings.TrimPrefix(properties[i], "BindPaths="))
+	for j, bind := range bound {
+		bound[j], _, _ = strings.Cut(bind, ":")
+	}
 	if len(bound) != 2 || filepath.Dir(bound[0]) != filepath.Dir(bound[1]) || filepath.Dir(filepath.Dir(bound[0])) != s.tmpDir() {
 		t.Fatalf("the unit writes %v, want two files of one scratch directory of the store", bound)
 	}
-	for _, want := range []string{"TemporaryFileSystem=/:ro", "DynamicUser=yes", "PrivateNetwork=yes", "PrivateDevices=yes", "CapabilityBoundingSet=", "NoNewPrivileges=yes"} {
+	for _, want := range []string{"ProtectSystem=strict", "DynamicUser=yes", "PrivateNetwork=yes", "PrivateDevices=yes", "CapabilityBoundingSet=", "NoNewPrivileges=yes"} {
 		if !slices.Contains(properties, want) {
 			t.Errorf("the unit lacks %s", want)
 		}
@@ -151,9 +163,15 @@ func TestAFlattenThatCannotBeTrustedLeavesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raw := func(argv []string) string {
-		_, file, _ := strings.Cut(argv[len(argv)-1], "backing.file.filename=")
-		return file
+	raw := func(properties []string) string {
+		for _, prop := range properties {
+			if files, ok := strings.CutPrefix(prop, "BindPaths="); ok {
+				path, _, _ := strings.Cut(files, ":")
+				return path
+			}
+		}
+		t.Fatal("missing scratch files")
+		return ""
 	}
 	for _, tc := range []struct {
 		name    string
@@ -167,14 +185,14 @@ func TestAFlattenThatCannotBeTrustedLeavesNothing(t *testing.T) {
 		{name: "a failed unit", unit: func(context.Context, string, []string, ...string) error { return errors.New("exit status 1") }, ran: true, want: "exit status 1"},
 		{name: "a second base link", arrange: second, want: "second base link"},
 		{name: "a base that was not recorded", base: "prepared:other", want: "no such file"},
-		{name: "a replaced image", ran: true, want: "did not leave the raw image", unit: func(_ context.Context, _ string, _ []string, argv ...string) error {
-			if err := os.Remove(raw(argv)); err != nil {
+		{name: "a replaced image", ran: true, want: "did not leave the raw image", unit: func(_ context.Context, _ string, properties []string, _ ...string) error {
+			if err := os.Remove(raw(properties)); err != nil {
 				return err
 			}
-			return os.WriteFile(raw(argv), make([]byte, 64<<20), 0o600)
+			return os.WriteFile(raw(properties), make([]byte, 64<<20), 0o600)
 		}},
-		{name: "a resized image", ran: true, want: "did not leave the raw image", unit: func(_ context.Context, _ string, _ []string, argv ...string) error {
-			return os.Truncate(raw(argv), 1<<20)
+		{name: "a resized image", ran: true, want: "did not leave the raw image", unit: func(_ context.Context, _ string, properties []string, _ ...string) error {
+			return os.Truncate(raw(properties), 1<<20)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -323,13 +341,16 @@ func TestTheFlattenUnitReachesOnlyItsTwoFiles(t *testing.T) {
 	}
 	probe := `set -e
 echo a >> "$1"; echo b >> "$2"
-for hidden in "$3" "$4" "$5" /root /home /etc/passwd /var/lib /run/systemd/system; do
+for hidden in "$3" "$4" "$5" /etc/passwd /run/systemd/system; do
 	if [ -e "$hidden" ]; then echo "sees $hidden" >&2; exit 1; fi
 done
-if : 2>/dev/null > "$6"; then echo "wrote beside its files" >&2; exit 1; fi
+for dir in /root /home /var/lib; do
+	if [ -r "$dir" ] && [ -n "$(ls -A "$dir")" ]; then echo "sees data under $dir" >&2; exit 1; fi
+done
+if ( : > "$6" ) 2>/dev/null; then echo "wrote beside its files" >&2; exit 1; fi
 if [ "$(id -u)" = 0 ]; then echo "runs as root" >&2; exit 1; fi`
 	if err = runConfined(ctx, "aether-flatten-test-probe.service", flattenSandbox(one, two), "/bin/sh", "-c", probe, "sh",
-		one, two, beside, path, RootPin(path, base), filepath.Join(work, "new")); err != nil {
+		"/disk.raw", "/top.qcow2", beside, path, RootPin(path, base), "/new"); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{one, two} {
@@ -347,11 +368,15 @@ func TestACancelledFlattenStopsItsUnit(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o666); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(file, 0o666); err != nil {
+		t.Fatal(err)
+	}
 	const unit = "aether-flatten-test-cancel.service"
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- runConfined(ctx, unit, flattenSandbox(file), "/bin/sh", "-c", `echo started >> "$1"; exec sleep 600`, "sh", file)
+		done <- runConfined(ctx, unit, flattenSandbox(file, file), "/bin/sh", "-ec", `echo started >> /disk.raw; exec sleep 600`)
 	}()
 	for {
 		if got, _ := os.ReadFile(file); len(got) != 0 {

@@ -36,6 +36,13 @@ func (s *Store) PreparedDiskID(key string) string { return preparedPrefix + key 
 // link beside it rather than choose one.
 func checkoutBacking(path, id string) (string, error) {
 	want := RootPin(path, id)
+	info, err := os.Lstat(want)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", want)
+	}
 	entries, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
 		return "", err
@@ -45,13 +52,6 @@ func checkoutBacking(path, id string) (string, error) {
 		if strings.HasPrefix(e.Name(), prefix) && strings.HasSuffix(e.Name(), ".base") && e.Name() != filepath.Base(want) {
 			return "", fmt.Errorf("%s is a second base link beside the disk, and only %s was recorded", e.Name(), filepath.Base(want))
 		}
-	}
-	info, err := os.Lstat(want)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file", want)
 	}
 	return want, nil
 }
@@ -67,11 +67,25 @@ var runConfined = func(ctx context.Context, unit string, properties []string, ar
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNoSandbox, err)
 	}
-	args := []string{"--unit=" + unit, "--wait", "--collect", "--quiet", "--pipe"}
+	root, err := os.MkdirTemp("", "flatten-root-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(root) }()
+	if err = os.Chmod(root, 0o755); err != nil {
+		return err
+	}
+	args := []string{"--property=RootDirectory=" + root, "--unit=" + unit, "--wait", "--collect", "--quiet", "--pipe"}
 	for _, p := range properties {
 		args = append(args, "--property="+p)
 	}
-	err = run(ctx, systemdRun, append(append(args, "--"), argv...)...)
+	cmd := exec.CommandContext(ctx, systemdRun, append(append(args, "--"), argv...)...)
+	// The unit inherits the pipes and may outlive a cancelled systemd-run.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		err = fmt.Errorf("%s: %w: %s", unit, err, strings.TrimSpace(string(out)))
+	}
 	if err != nil && ctx.Err() != nil {
 		// Killing systemd-run leaves the unit it started running.
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -86,18 +100,18 @@ var runConfined = func(ctx context.Context, unit string, properties []string, ar
 // gain. Its root is an empty filesystem holding only the system's programs
 // and libraries, read-only, and files, the two it works on: no data
 // directory, home, credential or other disk is there to open.
-func flattenSandbox(files ...string) []string {
+func flattenSandbox(raw, top string) []string {
 	return []string{
 		"DynamicUser=yes", "NoNewPrivileges=yes", "CapabilityBoundingSet=", "AmbientCapabilities=",
-		"PrivateNetwork=yes", "RestrictAddressFamilies=none", "IPAddressDeny=any",
+		"PrivateNetwork=yes", "IPAddressDeny=any",
 		"PrivateDevices=yes", "DevicePolicy=closed", "PrivateIPC=yes",
-		"TemporaryFileSystem=/:ro", "MountAPIVFS=yes", "ProtectProc=invisible", "ProcSubset=pid",
+		"ProtectSystem=strict", "MountAPIVFS=yes", "ProtectProc=invisible", "ProcSubset=pid",
 		"BindReadOnlyPaths=-/usr -/bin -/lib -/lib64 -/etc/ld.so.cache",
-		"BindPaths=" + strings.Join(files, " "),
+		"BindPaths=" + raw + ":/disk.raw " + top + ":/top.qcow2",
 		"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
 		"ProtectControlGroups=yes", "ProtectClock=yes", "ProtectHostname=yes",
 		"RestrictNamespaces=yes", "RestrictSUIDSGID=yes", "RestrictRealtime=yes", "LockPersonality=yes",
-		"SystemCallArchitectures=native", "SystemCallFilter=@system-service", "SystemCallErrorNumber=EPERM",
+		"SystemCallArchitectures=native", "SystemCallFilter=@system-service", "SystemCallFilter=~@network-io", "SystemCallErrorNumber=EPERM",
 		"UMask=0077",
 	}
 }
@@ -165,7 +179,13 @@ func (s *Store) FlattenCheckoutDisk(ctx context.Context, path, base, dst string)
 			return fail(err)
 		}
 	}
-	made, err := os.Lstat(raw)
+	// Keep the inode allocated until the identity check, even if unlinked.
+	pinned, err := os.Open(raw)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = pinned.Close() }()
+	made, err := pinned.Stat()
 	if err != nil {
 		return fail(err)
 	}
@@ -173,10 +193,8 @@ func (s *Store) FlattenCheckoutDisk(ctx context.Context, path, base, dst string)
 	if err != nil {
 		return fail(err)
 	}
-	escape := strings.NewReplacer(",", ",,").Replace
 	if err = runConfined(ctx, "aether-"+filepath.Base(work)+".service", flattenSandbox(raw, top), qemu, "commit", "-q", "-d", "--image-opts",
-		"driver=qcow2,file.driver=file,file.filename="+escape(top)+
-			",backing.driver=raw,backing.file.driver=file,backing.file.filename="+escape(raw)); err != nil {
+		"driver=qcow2,file.driver=file,file.filename=/top.qcow2,backing.driver=raw,backing.file.driver=file,backing.file.filename=/disk.raw"); err != nil {
 		return fail(err)
 	}
 	after, err := os.Lstat(raw)
