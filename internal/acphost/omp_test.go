@@ -98,6 +98,51 @@ func TestOMPActiveToolAndFollowUp(t *testing.T) {
 	}
 }
 
+func TestOMPReviewerReport(t *testing.T) {
+	var row map[string]any
+	if err := json.Unmarshal([]byte(`{"extractedToolData":{"yield":[
+		{"status":"success","type":["findings"],"data":{"title":"Missing lock"}},
+		{"status":"success","type":["findings"],"data":{"title":"Leaked handle"}},
+		{"status":"success","type":["confidence"],"data":0.85},
+		{"status":"success","type":"result"}
+	]}}`), &row); err != nil {
+		t.Fatal(err)
+	}
+	got := ompOutput(row)
+	if !strings.Contains(got, `"findings":[{"title":"Missing lock"},{"title":"Leaked handle"}]`) || !strings.Contains(got, `"confidence":0.85`) {
+		t.Fatalf("incomplete review: %s", got)
+	}
+}
+
+func TestOMPAdoptedFollowUp(t *testing.T) {
+	path := t.TempDir() + "/session.jsonl"
+	log, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"A", "B"} {
+		call := &ToolCall{ID: ompLaunchID("batch", "", name), Subagent: &Subagent{Description: name}, Status: "completed"}
+		if err := log.Append(&Item{Kind: KindToolCall, Turn: 1, ToolCall: call}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m := newMockAgent(t, fixture{Initialize: json.RawMessage(`{"protocolVersion":1,"agentInfo":{"name":"omp"}}`), SessionNew: json.RawMessage(`{"sessionId":"main"}`)})
+	s, _ := startMock(t, m, Config{LogPath: path, Adopt: &Adoption{Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: "main"}})
+	s.update("", json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"batch","status":"in_progress","rawOutput":{"details":{"async":{"type":"task"},"progress":[{"id":"A","status":"running"},{"id":"B","status":"completed"}]}}}`))
+	var launches []string
+	for _, it := range items(t, s) {
+		if c := it.ToolCall; c != nil && c.Subagent != nil {
+			launches = append(launches, c.Subagent.Description)
+		}
+	}
+	if got := strings.Join(launches, " "); got != "A B A" {
+		t.Fatalf("agents before and after adoption: %s", got)
+	}
+}
+
 func TestOMPNestedTask(t *testing.T) {
 	var its []Item
 	p := newProjector(func(it Item) { its = append(its, it) }, func() {}, func(string, string) {})

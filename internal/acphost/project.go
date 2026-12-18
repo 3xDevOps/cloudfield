@@ -51,6 +51,8 @@ type projector struct {
 	usage  Usage
 	title  string
 	omp    bool
+	// ompSettled holds the recent launch IDs recovered on adoption.
+	ompSettled map[string]bool
 	// framed takes thinking text from claudeFrame, not thought chunks.
 	// chunked holds, by subagent, the message of a thought taken from
 	// chunks whose frame has not come: its chunks keep coming and its frame

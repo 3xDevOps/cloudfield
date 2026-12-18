@@ -45,7 +45,10 @@ func (p *projector) ompBatch(st *toolState, parent string, details map[string]an
 			key := parent + "\x00" + id
 			a, seen := st.ompAgents[key]
 			if a == nil {
-				if seen && status != "running" || !seen && len(st.ompAgents) >= maxKeptTools {
+				if !seen && len(st.ompAgents) >= maxKeptTools {
+					continue
+				}
+				if status != "running" && (seen || len(p.ompSettled) > 0 && p.ompSettled[ompLaunchID(st.call.ID, parent, id)]) {
 					continue
 				}
 				if st.ompAgents == nil {
@@ -73,15 +76,19 @@ func (p *projector) ompBatch(st *toolState, parent string, details map[string]an
 	}
 }
 
+// Provider call IDs can already fill a link. Keep the child's ID stable
+// across snapshots and distinct across calls.
+func ompLaunchID(batch, parent, id string) string {
+	return fmt.Sprintf("omp:%x", sha256.Sum256([]byte(batch+"\x00"+parent+"\x00"+id)))
+}
+
 func newOMPAgent(batch, parent, id string, row map[string]any) *ompAgent {
 	kind, _ := row["agent"].(string)
 	kind, _ = cutTail(kind, maxLinkBytes)
 	assignment, _ := row["assignment"].(string)
 	task, _ := row["task"].(string)
 	input, cut := capRaw(map[string]string{"prompt": cmp.Or(assignment, task)}, maxRawBytes)
-	// Provider call IDs can already fill a link. Keep the child's ID
-	// stable across snapshots and distinct across calls.
-	launch := fmt.Sprintf("omp:%x", sha256.Sum256([]byte(batch+"\x00"+parent+"\x00"+id)))
+	launch := ompLaunchID(batch, parent, id)
 	return &ompAgent{call: ToolCall{ID: launch, ParentID: parent, Title: id, ToolKind: "think",
 		Subagent: &Subagent{Description: id, Type: kind}, RawInput: input, Status: "in_progress"}, truncated: cut}
 }
@@ -136,19 +143,12 @@ func (a *ompAgent) update(row map[string]any, result bool) bool {
 func ompOutput(row map[string]any) string {
 	data, _ := row["extractedToolData"].(map[string]any)
 	yields, _ := data["yield"].([]any)
-	for i := len(yields) - 1; i >= 0; i-- {
-		y, _ := yields[i].(map[string]any)
-		if y["status"] == "aborted" {
-			err, _ := y["error"].(string)
-			return err
+	if answer := ompYield(yields); answer != nil {
+		if text, ok := answer.(string); ok {
+			return text
 		}
-		if y["status"] == "success" && y["data"] != nil {
-			if text, ok := y["data"].(string); ok {
-				return text
-			}
-			raw, _ := capRaw(y["data"], maxContentBytes)
-			return "```json\n" + string(raw) + "\n```"
-		}
+		raw, _ := capRaw(answer, maxContentBytes)
+		return "```json\n" + string(raw) + "\n```"
 	}
 	lines, _ := row["recentOutput"].([]any)
 	var b strings.Builder
@@ -161,6 +161,48 @@ func ompOutput(row map[string]any) string {
 		}
 	}
 	return b.String()
+}
+
+// An array type submits an incremental section (e.g. one review finding).
+// A terminal yield replaces earlier sections only when it supplies data.
+func ompYield(yields []any) any {
+	var answer any
+	var sections map[string]any
+	for _, raw := range yields {
+		y, _ := raw.(map[string]any)
+		if y["status"] == "aborted" {
+			answer, sections = y["error"], nil
+			continue
+		}
+		if y["status"] != "success" || y["data"] == nil {
+			continue
+		}
+		labels, _ := y["type"].([]any)
+		if len(labels) == 0 {
+			answer, sections = y["data"], nil
+			continue
+		}
+		if sections == nil {
+			sections = make(map[string]any)
+			answer = sections
+		}
+		var names []string
+		for _, label := range labels {
+			if name, ok := label.(string); ok {
+				names = append(names, name)
+			}
+		}
+		key := strings.Join(names, ", ")
+		switch prev := sections[key].(type) {
+		case nil:
+			sections[key] = y["data"]
+		case []any:
+			sections[key] = append(prev, y["data"])
+		default:
+			sections[key] = []any{prev, y["data"]}
+		}
+	}
+	return answer
 }
 
 // omp identifies the visible tool by start time, but its rolling list of

@@ -66,6 +66,23 @@ func (s *Session) adopt(openTurn bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.proj.omp = s.conn.Info().Name == "omp"
+	if s.proj.omp {
+		// The keeper can resume a batch with a follow-up to a single child.
+		// Don't re-announce its recently finished siblings after a restart.
+		recent, err := s.log.ReadBefore(s.openSeq+1, maxKeptTools)
+		if err != nil {
+			return fmt.Errorf("acphost: adopt omp subagents: %w", err)
+		}
+		s.proj.ompSettled = make(map[string]bool)
+		for _, it := range recent {
+			if it.Kind == KindReset {
+				clear(s.proj.ompSettled)
+			}
+			if c := it.ToolCall; c != nil && c.Subagent != nil {
+				s.proj.ompSettled[c.ID] = c.Status == "completed" || c.Status == "failed"
+			}
+		}
+	}
 	s.seedOptionsLocked(res)
 	s.restoreStateLocked()
 	s.inputsLocked()
