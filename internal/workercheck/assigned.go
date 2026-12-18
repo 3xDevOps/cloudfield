@@ -1,7 +1,11 @@
 package workercheck
 
 import (
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
@@ -21,4 +25,80 @@ func (w *Worker) AssignedTeams() []teamkey.Key {
 	}
 	slices.Sort(teams)
 	return teams
+}
+
+// ErrTarget refuses a link dialed to anything but its team's current
+// assignment.
+var ErrTarget = errors.New("the dial target is not the team's assignment now")
+
+// DialTarget is one assignment this machine verified and holds: where to
+// dial Team's controller, and what the link is opened under. It is a
+// value, and nothing reads it back but OpenLinkFor, which takes it only
+// while it is still exactly what is held.
+type DialTarget struct {
+	Team    teamkey.Key
+	Address string
+	Epoch   int64
+	Seq     int64
+	// Ref is Reference of the serve order as it was verified.
+	Ref string
+}
+
+// target is the assignment held for team, if this machine may dial it: the
+// stored order assigns the team at its current epoch, was stored with its
+// reference, and neither the team nor this machine is denied.
+func (w *Worker) target(team string) (DialTarget, bool) {
+	o, ok := w.held(team)
+	ref := w.state.ServeRefs[team]
+	d := w.state.Deny
+	if !ok || o.Action != ActionAssign || o.TeamID != team || o.Address == "" || ref == "" || o.Epoch != w.state.Epochs[team] ||
+		slices.Contains(d.Workers, w.cfg.Worker) || slices.Contains(d.Teams, team) {
+		return DialTarget{}, false
+	}
+	return DialTarget{Team: teamkey.Key(team), Address: o.Address, Epoch: o.Epoch, Seq: o.Seq, Ref: ref}, true
+}
+
+// DialTargets is every assignment this machine may dial now, in team
+// order. A team that is withdrawn, removed or denied, whose epoch was
+// raised past its order, or whose order was stored without its reference
+// has none. The slice is the caller's.
+func (w *Worker) DialTargets() []DialTarget {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	targets := []DialTarget{}
+	for id := range w.state.Serve {
+		if t, ok := w.target(id); ok {
+			targets = append(targets, t)
+		}
+	}
+	slices.SortFunc(targets, func(a, b DialTarget) int { return strings.Compare(a.Team.String(), b.Team.String()) })
+	return targets
+}
+
+// OpenLinkFor is OpenLink for a link this machine dialed to target. It
+// opens the link only while target is still, in every member, what
+// DialTargets would return for its team, and the certificate is for that
+// team at that epoch. A refusal changes nothing: no epoch is raised and no
+// link is closed, so cut is always empty.
+func (w *Worker) OpenLinkFor(target DialTarget, certificate string, hostKey []byte, now time.Time) (link *Link, cut []*Link, err error) {
+	l, err := w.certified(certificate, hostKey, now)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	current, ok := w.target(target.Team.String())
+	switch {
+	case !ok || current != target:
+		return nil, nil, fmt.Errorf("%w: serve order %d for %s at epoch %d", ErrTarget, target.Seq, target.Team, target.Epoch)
+	case l.Team != target.Team:
+		return nil, nil, fmt.Errorf("%w: certificate for team %s on a link dialed for %s", ErrTarget, l.Team, target.Team)
+	case l.Epoch != target.Epoch:
+		return nil, nil, fmt.Errorf("%w: certificate at epoch %d, team %s is assigned at %d", ErrStaleEpoch, l.Epoch, target.Team, target.Epoch)
+	case w.denied(l):
+		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
+	}
+	w.links[l] = struct{}{}
+	return l, nil, nil
 }

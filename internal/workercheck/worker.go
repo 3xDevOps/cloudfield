@@ -165,18 +165,17 @@ func (w *Worker) held(team string) (ServeOrder, bool) {
 	return o, ok && !removed
 }
 
-// OpenLink checks the team certificate a controller presents with the host
-// key hostKey, and opens a link for its team. A certificate at a higher
-// epoch than the team's live links closes them: cut holds those. A
-// withdrawn team's controller still gets a link, to what it has here.
-func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (link *Link, cut []*Link, err error) {
+// certified checks the team certificate a controller presents with the
+// host key hostKey and returns the link it would open. It reads nothing
+// this machine stores.
+func (w *Worker) certified(certificate string, hostKey []byte, now time.Time) (*Link, error) {
 	var c TeamCertificate
-	if err = open(certificate, signed.TeamCertificate, w.cfg.Identity(now), &c, func(c *TeamCertificate) int { return c.Version }); err != nil {
-		return nil, nil, err
+	if err := open(certificate, signed.TeamCertificate, w.cfg.Identity(now), &c, func(c *TeamCertificate) int { return c.Version }); err != nil {
+		return nil, err
 	}
 	team, err := teamkey.Parse(c.TeamID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrDocument, err)
+		return nil, fmt.Errorf("%w: %w", ErrDocument, err)
 	}
 	key, err := base64.RawURLEncoding.Strict().DecodeString(c.PublicKey)
 	switch {
@@ -184,36 +183,48 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	// one the encoder writes names a controller.
 	case err != nil || len(key) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != c.PublicKey || c.Epoch < 1 || c.IssuedAt.IsZero() ||
 		!c.NotAfter.After(c.IssuedAt.Time) || c.NotAfter.Sub(c.IssuedAt.Time) > CertificateLife:
-		return nil, nil, fmt.Errorf("%w: a team certificate carries an Ed25519 key and an epoch and lives at most %s", ErrDocument, CertificateLife)
+		return nil, fmt.Errorf("%w: a team certificate carries an Ed25519 key and an epoch and lives at most %s", ErrDocument, CertificateLife)
 	case subtle.ConstantTimeCompare(key, hostKey) != 1:
-		return nil, nil, ErrHostKey
+		return nil, ErrHostKey
 	case now.Before(c.IssuedAt.Add(-signed.ClockTolerance)):
-		return nil, nil, fmt.Errorf("%w: team certificate issued at %s", ErrNotYetValid, c.IssuedAt.Format(time.RFC3339))
+		return nil, fmt.Errorf("%w: team certificate issued at %s", ErrNotYetValid, c.IssuedAt.Format(time.RFC3339))
 	case now.After(c.NotAfter.Add(signed.ClockTolerance)):
-		return nil, nil, fmt.Errorf("%w: team certificate at %s", ErrExpired, c.NotAfter.Format(time.RFC3339))
+		return nil, fmt.Errorf("%w: team certificate at %s", ErrExpired, c.NotAfter.Format(time.RFC3339))
 	}
 	if err = w.here("team certificate", c.Operator, c.CellID); err != nil {
+		return nil, err
+	}
+	return &Link{Team: team, Controller: c.PublicKey, Epoch: c.Epoch, hostKey: key}, nil
+}
+
+// OpenLink checks the team certificate a controller presents with the host
+// key hostKey, and opens a link for its team. A certificate at a higher
+// epoch than the team's live links closes them: cut holds those. A
+// withdrawn team's controller still gets a link, to what it has here.
+func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (link *Link, cut []*Link, err error) {
+	l, err := w.certified(certificate, hostKey, now)
+	if err != nil {
 		return nil, nil, err
 	}
-	l := &Link{Team: team, Controller: c.PublicKey, Epoch: c.Epoch, hostKey: key}
+	id := l.Team.String()
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.denied(l) {
-		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, team, c.PublicKey)
+		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
 	}
-	if _, served := w.held(c.TeamID); !served {
-		return nil, nil, fmt.Errorf("%w: %s", ErrNotServed, team)
+	if _, served := w.held(id); !served {
+		return nil, nil, fmt.Errorf("%w: %s", ErrNotServed, l.Team)
 	}
-	highest := w.state.Epochs[c.TeamID]
-	if c.Epoch < highest {
-		return nil, nil, fmt.Errorf("%w: certificate at epoch %d, team %s is at %d", ErrStaleEpoch, c.Epoch, team, highest)
+	highest := w.state.Epochs[id]
+	if l.Epoch < highest {
+		return nil, nil, fmt.Errorf("%w: certificate at epoch %d, team %s is at %d", ErrStaleEpoch, l.Epoch, l.Team, highest)
 	}
-	if c.Epoch > highest {
-		if err := w.update(func(s *State) { put(&s.Epochs, c.TeamID, c.Epoch) }); err != nil {
+	if l.Epoch > highest {
+		if err := w.update(func(s *State) { put(&s.Epochs, id, l.Epoch) }); err != nil {
 			return nil, nil, err
 		}
-		cut = w.cut(func(o *Link) bool { return o.Team == team })
+		cut = w.cut(func(o *Link) bool { return o.Team == l.Team })
 	}
 	w.links[l] = struct{}{}
 	return l, cut, nil
