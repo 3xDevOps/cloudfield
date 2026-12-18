@@ -45,20 +45,13 @@ func TestIntegrationUsage(t *testing.T) {
 	})
 	defer env.stop(t)
 	socket := filepath.Join(env.data, "usage.sock")
-	info, err := os.Stat(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %s", info.Mode())
-	}
 	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
 	}}
 	defer client.CloseIdleConnections()
-	read := func() (seconds float64, peak int) {
+	read := func() []store.UsageTotal {
 		t.Helper()
 		resp, readErr := client.Get("http://localhost/v1/usage")
 		if readErr != nil {
@@ -72,7 +65,32 @@ func TestIntegrationUsage(t *testing.T) {
 		if readErr = json.NewDecoder(resp.Body).Decode(&report); readErr != nil || report.Version != 1 {
 			t.Fatalf("report %+v: %v", report, readErr)
 		}
-		for _, r := range report.Rows {
+		return report.Rows
+	}
+	waitFor(t, 30*time.Second, "the first daily disk reading", func() bool {
+		info, err := os.Stat(socket)
+		if os.IsNotExist(err) {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("socket mode %s", info.Mode())
+		}
+		rows := read()
+		if len(rows) == 0 {
+			return false
+		}
+		if len(rows) != 1 || rows[0].Period != "day" || rows[0].DiskReadings != 1 || rows[0].ControllerGBDays <= 0 {
+			t.Fatalf("initial usage: %+v", rows)
+		}
+		t.Logf("daily disk reading: %+v", rows[0])
+		return true
+	})
+	awake := func() (seconds float64, peak int) {
+		t.Helper()
+		for _, r := range read() {
 			if r.Period != "day" {
 				t.Fatalf("expected daily row: %+v", r)
 			}
@@ -85,7 +103,7 @@ func TestIntegrationUsage(t *testing.T) {
 	env.call(t, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(env.ws.ID), Harness: "fake", Mode: string(domain.LaunchACP), Task: "say pong"}, &launched)
 	id := launched.Run.ID
 	waitTurns(ctx, t, env.srv, domain.RunID(id), 1)
-	initial, _ := read()
+	initial, _ := awake()
 	start := time.Now()
 	last := start
 	var polled time.Duration
@@ -98,7 +116,7 @@ func TestIntegrationUsage(t *testing.T) {
 		}
 		last = now
 	}
-	final, peak := read()
+	final, peak := awake()
 	delta := final - initial
 	t.Logf("peak %d, poll %.6f session-seconds, report %.6f", peak, polled.Seconds(), delta)
 	if peak != 1 || polled == 0 || math.Abs(delta-polled.Seconds()) > 0.05*polled.Seconds() {
