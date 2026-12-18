@@ -377,8 +377,32 @@ func TestFlushDoesNotWaitForAStuckSink(t *testing.T) {
 	if len(sink.events) != 1 {
 		t.Fatalf("%d events after the second flush, want 1", len(sink.events))
 	}
-	if n := len(sink.flows); n != 2 || sink.flows[0].DstPort != 1 || sink.flows[1].DstPort != 1 || sink.offered[0].ID != sink.offered[1].ID {
+	// The call that hung took the batch when it was let go, and a retry
+	// can end as the sink takes it: the one batch arrives twice or more.
+	if len(sink.flows) < 2 {
 		t.Fatalf("flows = %+v", sink.flows)
+	}
+	for i, r := range sink.flows {
+		if r.DstPort != 1 || sink.offered[i].ID != sink.offered[0].ID {
+			t.Fatalf("flows = %+v", sink.flows)
+		}
+	}
+}
+
+// A flush that finds the sink still in the call before waits for it, as
+// the last flush of Run does when its context ends mid-send.
+func TestFlushWaitsForTheCallBefore(t *testing.T) {
+	o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.SendTimeout = 2 * time.Second })
+	sink.stuck = make(chan struct{})
+	o.Record(flow(teamA, "s1", "203.0.113.1", 1))
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if err := o.Flush(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Flush = %v, want canceled", err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { close(sink.stuck) })
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatalf("Flush behind a call that returns in time = %v", err)
 	}
 }
 

@@ -327,12 +327,12 @@ var errStillSending = errors.New("shared host: the sink has not returned from th
 // ends after ctx counts as refused, so its batch is offered again and the
 // sink may see it twice. While a call has not returned no other is made,
 // so a sink that never returns holds one call and not one for each flush;
-// last is that call.
+// last is that call, and send waits for it as long as ctx allows.
 func send(ctx context.Context, last *chan struct{}, call func() error) error {
 	if *last != nil {
 		select {
 		case <-*last:
-		default:
+		case <-ctx.Done():
 			return errStillSending
 		}
 	}
