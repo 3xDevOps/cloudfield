@@ -188,3 +188,61 @@ snapshot.
 `PartBody.Open`, `Assemble` and `DecodeSnapshot` make those checks.
 `inventory/v1/testdata/snapshot.json` is a snapshot's bytes and
 `vectors.json` its proof.
+
+## Settlement
+
+A snapshot is settled when the service has written, in one step, all that
+it changes: the holdings, the events, the leases seen, and the new
+`applied`, which is the snapshot's `seq`, its digest and its `cursor`.
+Only then does the service answer the last part:
+
+```json
+{"worker":"<id>","applied":{"seq":5,"digest":"<hex>","cursor":94},"staged":{"through":0,"digest":""}}
+```
+
+Storing a part, staging a batch or answering a readiness report settles
+nothing. When the write fails or its result is not known, the service
+gives no such answer.
+
+Before it settles a snapshot the service compares the header with what it
+holds on disk:
+
+| The header | The service |
+| --- | --- |
+| Is signed under another enrolment, such as a certificate since renewed | Refuses it |
+| Has exactly the applied `seq`, digest and `cursor` | Answers as it did then. It applies nothing again and counts nothing as fresh |
+| Has a `seq` below the applied one | Refuses it as stale |
+| Has the applied `seq` and another digest or `cursor` | Refuses it as a conflict |
+| Names another `applied` than the one held | Refuses it: there is a gap or a fork |
+| Names a `staged` chain that is not the one held | Refuses it. A header with no chain is taken whatever chain the service holds |
+| Was captured under another challenge than the one in force, or none is in force | Refuses it |
+
+`Header.Against` makes these checks in this order. The deadline that runs
+from the challenge is the service's own: it is counted on the service's
+clock from the first time the challenge was issued, through the write to
+disk, and no retry or repeated part extends it.
+
+A worker writes the header to disk before it posts the first part, and
+keeps every event until the service names that header's own tuple. With
+the `applied` of a settlement, or of a cursor read after a lost answer or
+a restart on either side:
+
+- exactly the header's `seq`, digest and `cursor`: the snapshot is
+  settled. The worker may forget its events through `cursor`, and no
+  others.
+- exactly the `applied` the header named: nothing was settled. The worker
+  forgets nothing, and sends again or asks for a new challenge.
+- anything else: the worker forgets nothing and starts from a new
+  challenge and the `applied` it was just given.
+
+`Header.Outcome` and `Settlement.Check` are that reading. The `applied`
+tuple belongs to the worker, not to its certificate: it holds across a
+renewal, while a snapshot signed under the old certificate is not taken
+again after it.
+
+The service matches an event to what it holds by the whole identity:
+team, session, generation, kind, class, epoch and source. An event that
+arrives twice has one effect. A refusal or an end of one generation frees
+nothing of another, and a lease a worker reports as seen counts only when
+the service finds that very lease, issued to that team at that epoch with
+this worker named in it.
