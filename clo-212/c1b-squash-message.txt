@@ -26,4 +26,4 @@ the server's super admin can each pause Assistants.
 
 The option is off by default. With it off, and for a member who has not
 set up their Assistant, sessions start, ask and are answered as before.
-Migrations v192 to v197 add the tables.
+Migrations v194 to v199 add the tables.
