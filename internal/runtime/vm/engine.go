@@ -472,10 +472,6 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 			return err
 		}
 	} else if st.Active {
-		rec.CaptureMain = e.flag(e.capture, key)
-		if err = e.store(rec); err != nil {
-			return err
-		}
 		return e.boot(ctx, rec)
 	}
 	// No monitor is left: whatever the record says, a saved state or the
