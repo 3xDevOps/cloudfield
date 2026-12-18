@@ -336,3 +336,68 @@ func TestACommitThatWouldLoseConflictedStagingIsRefused(t *testing.T) {
 		t.Fatalf("cleanup = %v, want the checkout kept", err)
 	}
 }
+
+// A linked worktree's uncommitted files leave as one unsigned commit on its
+// head, beside what it had staged, and no longer keep the checkout.
+func TestALinkedWorktreesUncommittedFilesAreCarriedAsACommit(t *testing.T) {
+	s := newCarriedSession(t)
+	wt := filepath.Join(s.checkout, "wt")
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(wt, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("in-worktree", "staged\n")
+	runCheckoutGit(t, wt, "add", "in-worktree")
+	staged := runCheckoutGit(t, wt, "write-tree")
+	write("in-worktree", "left unstaged\n")
+	write("untracked", "new\n")
+	if err := endCheckout(t, s.e, t.Context()); err != nil {
+		t.Fatalf("cleanup = %v, want the checkout gone", err)
+	}
+	next := s.reopen(t)
+	carried := carriedRefs(t, next)
+	commit := carried["worktrees/wt"]
+	if commit == "" || commit == s.worktree {
+		t.Fatalf("the carried worktree head = %q, want a commit on %s", commit, s.worktree)
+	}
+	if got := runCheckoutGit(t, next, "rev-parse", commit+"^"); got != s.worktree {
+		t.Fatalf("the commit's parent = %s, want the worktree's head %s", got, s.worktree)
+	}
+	for name, want := range map[string]string{"in-worktree": "left unstaged", "untracked": "new"} {
+		if got := runCheckoutGit(t, next, "show", commit+":"+name); got != want {
+			t.Errorf("%s in the commit = %q, want %q", name, got, want)
+		}
+	}
+	if got := runCheckoutGit(t, next, "show", "-s", "--format=%G?", commit); got != "N" {
+		t.Errorf("the commit's signature state = %q, want none", got)
+	}
+	if got := carried["worktree-staged/wt"]; got != staged {
+		t.Errorf("the worktree's carried staging = %q, want %s", got, staged)
+	}
+}
+
+// A linked worktree whose staging git cannot write as a tree keeps the
+// checkout: nothing is carried for a checkout the check could not list.
+func TestALinkedWorktreeWithConflictedStagingKeepsTheCheckout(t *testing.T) {
+	s := newCarriedSession(t)
+	wt := filepath.Join(s.checkout, "wt")
+	runCheckoutGit(t, s.checkout, "branch", "theirs", s.base)
+	other := filepath.Join(s.checkout, "other")
+	runCheckoutGit(t, s.checkout, "worktree", "add", "--quiet", other, "theirs")
+	commitRandom(t, other, "in-worktree", 64)
+	merge := exec.Command("git", "-C", wt, "merge", "--no-edit", "theirs")
+	merge.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	_ = merge.Run()
+	if runCheckoutGit(t, wt, "ls-files", "--unmerged") == "" {
+		t.Fatal("the merge left no conflict to test with")
+	}
+	carries, err := s.e.CheckAndCarry(t.Context(), "run1")
+	if err == nil || !strings.Contains(err.Error(), ErrStagingUnkept.Error()) || len(carries) != 0 {
+		t.Fatalf("CheckAndCarry = %v, %v, want no carry and the staging named", carries, err)
+	}
+	if err = s.e.RemoveRunCheckout(t.Context(), "run1"); !errors.Is(err, ErrCheckoutKept) {
+		t.Fatalf("cleanup = %v, want the checkout kept", err)
+	}
+}

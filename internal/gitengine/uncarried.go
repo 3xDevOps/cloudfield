@@ -522,7 +522,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 		return found, nil, true, nil
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
-		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedOperation}, w.Kind)
+		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedDirtyWorktree, uncarriedOperation}, w.Kind)
 	}), carried, true, nil
 }
 

@@ -42,6 +42,9 @@ type carryManifest struct {
 	Worktrees  []carriedRef `json:"worktrees,omitempty"`
 	Operations []carriedRef `json:"operations,omitempty"`
 	Staged     string       `json:"staged,omitempty"`
+	// WorktreeStaged is, by linked worktree, the tree of its own index
+	// when the commit made of its files holds another.
+	WorktreeStaged []carriedRef `json:"worktree_staged,omitempty"`
 }
 
 const (
@@ -80,7 +83,7 @@ func (m carryManifest) empty() bool {
 // ids are the objects m names, each once, in the manifest's order.
 func (m carryManifest) ids() []string {
 	ids := []string{m.Head.ID}
-	for _, refs := range [][]carriedRef{m.Refs, m.Worktrees, m.Operations} {
+	for _, refs := range [][]carriedRef{m.Refs, m.Worktrees, m.Operations, m.WorktreeStaged} {
 		for _, r := range refs {
 			ids = append(ids, r.ID)
 		}
@@ -128,7 +131,7 @@ type Carry struct {
 // ListCarry reads, as inert data, the git work of key's checkout, a folder
 // on this machine: in a session VM, its git service answers the guest's
 // Carry call with it.
-func (e *Engine) ListCarry(key domain.RunID) (guest.CarryListing, error) {
+func (e *Engine) ListCarry(ctx context.Context, key domain.RunID) (guest.CarryListing, error) {
 	var l guest.CarryListing
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
@@ -174,7 +177,16 @@ func (e *Engine) ListCarry(key domain.RunID) (guest.CarryListing, error) {
 		if headErr != nil {
 			return l, fmt.Errorf("gitengine: read linked worktree %q of session %s: %w", w.name, key, headErr)
 		}
-		l.Worktrees = append(l.Worktrees, guest.CarriedRef{Name: w.name, ID: head})
+		commit, staged := head, ""
+		if w.dir != "" {
+			if commit, staged, err = e.commitLinkedWorktree(ctx, key, checkout, gitDir, admin, w.dir, head); err != nil {
+				return l, fmt.Errorf("gitengine: carry linked worktree %s of session %s: %w", w.dir, key, err)
+			}
+		}
+		l.Worktrees = append(l.Worktrees, guest.CarriedRef{Name: w.name, ID: commit})
+		if staged != "" {
+			l.Staged = append(l.Staged, guest.CarriedRef{Name: w.name, ID: staged})
+		}
 		ops, opsErr := operationHeadsIn(gitDir, admin)
 		if opsErr != nil {
 			return l, opsErr
@@ -182,6 +194,99 @@ func (e *Engine) ListCarry(key domain.RunID) (guest.CarryListing, error) {
 		l.Operations = append(l.Operations, ops...)
 	}
 	return l, nil
+}
+
+// commitLinkedWorktree makes, in key's snapshot store, an unsigned commit on
+// head of the files of the linked worktree in dir of checkout, whose record
+// in gitDir is admin, and returns it, or head when the files are head's.
+// staged is the tree of the worktree's own index when the files' tree is
+// another. An index git cannot write as a tree fails it. The same files
+// make the same commit: it is dated as head is.
+func (e *Engine) commitLinkedWorktree(ctx context.Context, key domain.RunID, checkout string, gitDir *os.Root, admin, dir, head string) (commit, staged string, err error) {
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return "", "", err
+	}
+	if err = e.untilChecked(ctx, key, func() error {
+		_, readerErr := e.scratchObjects(ctx, store, checkout, key)
+		return readerErr
+	}); err != nil {
+		return "", "", err
+	}
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return "", "", err
+	}
+	scratch, err := e.scratchBeside(key, "worktree-commit")
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
+		return "", "", err
+	}
+	if _, err = borrowObjects(scratch, filepath.Join(store, "objects"), key); err != nil {
+		return "", "", err
+	}
+	index := filepath.Join(scratch, "index")
+	call, err := e.worktreeGit(ctx, checkout, scratch, index, filepath.Join(scratch, "objects"))
+	if err != nil {
+		return "", "", err
+	}
+	// The checkout's hardened git, with the worktree, a folder of the
+	// checkout, as its work tree.
+	run := func(limit int, args ...string) (string, error) {
+		out, _, runErr := e.runGitWith(ctx, call, nil, limit, append([]string{"--work-tree", filepath.Join(checkout, dir)}, args...)...)
+		return strings.TrimSpace(out), runErr
+	}
+	data, mtime, err := readIndexFile(gitDir, checkout, admin+"index")
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		_, err = run(0, "read-tree", head)
+	case err == nil:
+		err = writeIndexCopy(checkoutIndex{data: data, mtime: mtime}, index)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if staged, err = run(256, "write-tree"); err != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrStagingUnkept, err)
+	}
+	if _, err = run(0, "add", "-A"); err != nil {
+		return "", "", err
+	}
+	files, err := run(256, "write-tree")
+	if err != nil {
+		return "", "", err
+	}
+	headTree, err := run(256, "rev-parse", "--verify", head+"^{tree}")
+	if err != nil {
+		return "", "", err
+	}
+	commit = head
+	var wants []string
+	if files != headTree {
+		date, dateErr := run(64, "show", "-s", "--format=%ct", head)
+		if dateErr != nil {
+			return "", "", dateErr
+		}
+		env := append(e.gitEnv(),
+			"GIT_AUTHOR_NAME="+committerName, "GIT_AUTHOR_EMAIL="+committerEmail, "GIT_AUTHOR_DATE=@"+date+" +0000",
+			"GIT_COMMITTER_NAME="+committerName, "GIT_COMMITTER_EMAIL="+committerEmail, "GIT_COMMITTER_DATE=@"+date+" +0000",
+		)
+		if commit, err = e.gitInput(ctx, scratch, env, []byte("wip: linked worktree "+dir+"\n"), "commit-tree", files, "-p", head); err != nil {
+			return "", "", err
+		}
+		wants = append(wants, commit)
+	}
+	if staged == files {
+		staged = ""
+	} else {
+		wants = append(wants, staged)
+	}
+	if len(wants) > 0 {
+		err = e.sendObjects(ctx, scratch, store, wants, []string{head})
+	}
+	return commit, staged, err
 }
 
 // carrySkipped are the names below refs/ no carry takes: the stash, which
@@ -249,6 +354,12 @@ func manifestOf(key domain.RunID, base string, held map[string]string, l guest.C
 		}
 		m.Worktrees = append(m.Worktrees, carriedRef{w.Name, w.ID})
 	}
+	for _, w := range l.Staged {
+		if !carriableName(w.Name) || strings.Contains(w.Name, "/") || !validObjectID(w.ID) {
+			return refuse("a linked worktree's staging", w.Name)
+		}
+		m.WorktreeStaged = append(m.WorktreeStaged, carriedRef{w.Name, w.ID})
+	}
 	for _, op := range l.Operations {
 		file := op.Name
 		if rest, inWorktree := strings.CutPrefix(file, "worktrees/"); inWorktree {
@@ -287,7 +398,7 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 			listing, err = g.Carry(ctx, string(key))
 			err = vmErr(err)
 		} else {
-			listing, err = e.ListCarry(key)
+			listing, err = e.ListCarry(ctx, key)
 		}
 		if err != nil {
 			return carryManifest{}, err
@@ -556,6 +667,9 @@ func (e *Engine) restorePlan(ctx context.Context, archive, digest string, m carr
 	}
 	for _, w := range m.Worktrees {
 		set(carried+"worktrees/"+w.Name, w.ID)
+	}
+	for _, w := range m.WorktreeStaged {
+		set(carried+"worktree-staged/"+w.Name, w.ID)
 	}
 	for i, op := range m.Operations {
 		set(carried+"operations/"+strconv.Itoa(i)+"/"+op.Name, op.ID)

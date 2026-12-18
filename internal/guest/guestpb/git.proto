@@ -450,4 +450,7 @@ message CarryReply {
   // operations are the commits an unfinished merge, rebase, cherry-pick or
   // revert names, each by the file that holds it.
   repeated CarriedRef operations = 6;
+  // staged are, by linked worktree, the tree of its own index when the
+  // worktree's entry, a commit made of its files, holds another.
+  repeated CarriedRef staged = 7;
 }

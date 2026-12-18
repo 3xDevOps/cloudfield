@@ -657,6 +657,9 @@ type CarryListing struct {
 	HeadRef, Head               string
 	Refs, Worktrees, Operations []CarriedRef
 	Stashes                     []string
+	// Staged is, by linked worktree, the tree of its own index when the
+	// worktree's entry, a commit made of its files, holds another.
+	Staged []CarriedRef
 }
 
 // Carry lists the checkout's git work that a commit does not hold, read in
@@ -691,6 +694,7 @@ func (g *Git) Carry(ctx context.Context, key string) (CarryListing, error) {
 		add(&l.Refs, reply.GetRefs())
 		add(&l.Worktrees, reply.GetWorktrees())
 		add(&l.Operations, reply.GetOperations())
+		add(&l.Staged, reply.GetStaged())
 		for _, id := range reply.GetStashes() {
 			size += len(id)
 			l.Stashes = append(l.Stashes, id)

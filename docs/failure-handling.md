@@ -3445,7 +3445,11 @@ saved branches:
   any other ref, except the remote-tracking refs of `origin` and
   Cloudfield's own `refs/aether/`;
 - every stash, in order;
-- the head of each linked worktree;
+- the head of each linked worktree. A linked worktree inside the checkout
+  with uncommitted files gets one unsigned commit of them on its head,
+  written by `Cloudfield` and never added to a branch, and that commit is
+  carried instead; what the worktree had staged is carried beside it when
+  the commit holds something else;
 - the commits named by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and
   the `rebase-merge/` and `rebase-apply/` files, in the checkout and in
   each linked worktree;
@@ -3466,8 +3470,9 @@ the workspace repository ever names a carried object. A carry that fails,
 such as over the workspace's
 [push limit](teams.md#push-and-publish-bounds) or over a ref name git would
 not take back, keeps the checkout with `the check for work a commit cannot
-carry did not run: <error>`. A linked worktree with uncommitted files and a
-nested repository with work of its own still keep the checkout.
+carry did not run: <error>`. A linked worktree whose staging git cannot
+write as a tree and a nested repository with work of its own still keep the
+checkout.
 
 When the session's next sandbox starts, the new checkout gets the carry
 back before any process runs in it:

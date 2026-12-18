@@ -764,7 +764,7 @@ func (s *gitService) Carry(req *guestpb.CarryRequest, stream grpc.ServerStreamin
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return err
 	}
-	listing, err := s.engine.ListCarry(domain.RunID(req.GetKey()))
+	listing, err := s.engine.ListCarry(stream.Context(), domain.RunID(req.GetKey()))
 	if err != nil {
 		return gitStatus(err)
 	}
@@ -795,6 +795,9 @@ func (s *gitService) Carry(req *guestpb.CarryRequest, stream grpc.ServerStreamin
 		return err
 	}
 	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Operations }, listing.Operations); err != nil {
+		return err
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Staged }, listing.Staged); err != nil {
 		return err
 	}
 	for _, id := range listing.Stashes {
