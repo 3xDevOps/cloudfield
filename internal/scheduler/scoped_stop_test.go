@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -191,6 +192,135 @@ func TestAFailedWakeLeavesAScopedVMHaltedWithItsRequest(t *testing.T) {
 	}
 	if hr.saveCount() != 0 {
 		t.Fatalf("%d saves of a scoped session's memory, want none", hr.saveCount())
+	}
+}
+
+// holdsTheAwakeSession reports whether run holds the one awake session the
+// settings allow on s: it is listed awake, and another session's start is
+// refused for it.
+func holdsTheAwakeSession(t *testing.T, e *testEnv, s *Scheduler, run domain.RunID) bool {
+	t.Helper()
+	listed := slices.ContainsFunc(s.AwakeSessions(), func(h domain.AwakeSession) bool { return h.Run == run })
+	hold, err := s.admitLaunch(t.Context(), domain.StartAsk{Run: "run-other", Member: e.member.ID})
+	if err == nil {
+		hold.release()
+	}
+	if refused := errors.Is(err, ErrAwakeLimit); refused != listed {
+		t.Fatalf("the session is listed awake %v while another start is answered %v", listed, err)
+	}
+	return listed
+}
+
+func failingHalt() error { return errors.New("halt: made to fail") }
+
+// A scoped VM that sleeps with a request, whose wake failed and which
+// could not be halted again, still runs: it holds an awake session until
+// its answer wakes it, and the request is answered once.
+func TestAScopedVMLeftRunningByAFailedWakeHoldsItsAwakeSession(t *testing.T) {
+	t.Parallel()
+	var git *watchFailGit
+	e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) {
+		cfg.SleepWaiting = true
+		git = &watchFailGit{fakeGit: cfg.Git.(*fakeGit)}
+		cfg.Git = git
+	})
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	ctx := t.Context()
+	run := e.runOf(t, cid)
+	e.prompt(t, e.sched, run, acpmock.PromptAskPermission)
+	waitFor(t, "the agent's request", func() bool { return len(e.sched.PendingInputs(run)) == 1 })
+	request := e.sched.PendingInputs(run)[0]
+	e.sleepRun(t, run)
+	if !hr.Halted(ctx, cid) || holdsTheAwakeSession(t, e, e.sched, run) {
+		t.Fatal("the VM halted in memory holds an awake session, or is not halted")
+	}
+
+	git.fail.Store(true)
+	hr.beforeHalt = failingHalt
+	if err := e.answer(t, run, request.ID, "allow"); err == nil {
+		t.Fatal("an answer was taken while the session could not wake")
+	}
+	if hr.Halted(ctx, cid) || containerState(e.container(t, run)) != "running" {
+		t.Fatalf("the VM is %s after the failed wake and halt; this test wants it left running", containerState(e.container(t, run)))
+	}
+	if !holdsTheAwakeSession(t, e, e.sched, run) {
+		t.Fatal("the VM left running holds no awake session")
+	}
+	if len(e.sched.PendingInputs(run)) != 1 || hr.saveCount() != 0 {
+		t.Fatalf("%d requests pending after %d saves; want the request kept and nothing saved", len(e.sched.PendingInputs(run)), hr.saveCount())
+	}
+
+	git.fail.Store(false)
+	hr.beforeHalt = nil
+	if err := e.answer(t, run, request.ID, "allow"); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	items := waitItems(t, e.sched, run, "the turn that asked", turnEnded("end_turn", 2))
+	if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 {
+		t.Fatalf("the agent got the answer %d times, want once", n)
+	}
+}
+
+// A scoped VM a restart found running, which could not be paused, holds an
+// awake session until it stops.
+func TestAScopedVMRecoveryLeftRunningHoldsItsAwakeSession(t *testing.T) {
+	t.Parallel()
+	e, hr, cid := newScopedStopEnv(t, time.Hour)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	ctx := t.Context()
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	s2 := e.restartAfter(t, func() {
+		if err := hr.Unhalt(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		hr.beforeHalt = failingHalt
+	})
+	waitFor(t, "the running VM to hold an awake session", func() bool {
+		return slices.ContainsFunc(s2.AwakeSessions(), func(h domain.AwakeSession) bool { return h.Run == run })
+	})
+	if hr.Halted(ctx, cid) || containerState(e.container(t, run)) != "running" || !holdsTheAwakeSession(t, e, s2, run) {
+		t.Fatalf("the VM is %s after the restart; want it running and holding the awake session", containerState(e.container(t, run)))
+	}
+
+	hr.beforeHalt = nil
+	s2.mu.Lock()
+	entry := s2.runs[run]
+	s2.mu.Unlock()
+	if err := s2.unloadIdle(ctx, entry); err != nil {
+		t.Fatalf("unloadIdle at the stop mark: %v", err)
+	}
+	if containerState(e.container(t, run)) != "stopped" || holdsTheAwakeSession(t, e, s2, run) {
+		t.Fatalf("the VM is %s after its stop and still holds an awake session, or is not stopped", containerState(e.container(t, run)))
+	}
+}
+
+// A scoped VM whose stop for a reboot failed still runs: it holds an awake
+// session until a stop succeeds.
+func TestAScopedVMWhoseOperatorStopFailedHoldsItsAwakeSession(t *testing.T) {
+	t.Parallel()
+	e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) {
+		cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return false, false }}
+	})
+	recovered(e.sched)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	ctx := t.Context()
+	run := e.runOf(t, cid)
+
+	hr.stopErr = errors.New("stop: made to fail")
+	if err := e.sched.PrepareReboot(ctx); err == nil {
+		t.Fatal("the reboot was prepared over a VM that could not be stopped")
+	}
+	if containerState(e.container(t, run)) != "running" || !holdsTheAwakeSession(t, e, e.sched, run) {
+		t.Fatalf("the VM is %s after the failed stop; want it running and holding the awake session", containerState(e.container(t, run)))
+	}
+
+	hr.stopErr = nil
+	if err := e.sched.PrepareReboot(ctx); err != nil {
+		t.Fatalf("PrepareReboot once the stop works: %v", err)
+	}
+	if containerState(e.container(t, run)) != "stopped" || holdsTheAwakeSession(t, e, e.sched, run) || hr.saveCount() != 0 {
+		t.Fatalf("the VM is %s after %d saves and still holds an awake session, or is not stopped", containerState(e.container(t, run)), hr.saveCount())
 	}
 }
 

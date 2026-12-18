@@ -185,7 +185,14 @@ func (s *Scheduler) stopVMKeepingDisks(ctx context.Context, entry *supervised, w
 	s.mu.Unlock()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeTimeout)
 	defer cancel()
-	if err := s.whileLettingGo(stopCtx, entry, func() error { return s.stopSandbox(stopCtx, entry, cid) }); err != nil {
+	err := s.whileLettingGo(stopCtx, entry, func() error { return s.stopSandbox(stopCtx, entry, cid) })
+	if s.cfg.ScopedSessions {
+		// One whose stop failed holds an awake session until it stops.
+		s.mu.Lock()
+		entry.asleepUnstopped = err != nil
+		s.mu.Unlock()
+	}
+	if err != nil {
 		return fmt.Errorf("stop the idle session's VM, %s: %w", why, err)
 	}
 	if entry.scoped {

@@ -71,6 +71,8 @@ func (s *Scheduler) pauseRecoveredAsleep(ctx context.Context, entry *supervised,
 	}
 	s.mu.Lock()
 	entry.asleepRunning, entry.asleepHalted = true, halted
+	// One left running holds an awake session until it stops.
+	entry.asleepUnstopped = !halted && !frozen
 	s.mu.Unlock()
 	s.publishSleep(entry)
 }
@@ -98,6 +100,8 @@ func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runti
 	}
 	s.mu.Lock()
 	entry.asleepRunning, entry.asleepHalted = true, halted
+	// One left running holds an awake session until it is halted or stops.
+	entry.asleepUnstopped = !halted
 	s.mu.Unlock()
 	if haltErr != nil {
 		haltErr = fmt.Errorf("pause the VM of a session that sleeps with a request, whose wake failed: %w", haltErr)
