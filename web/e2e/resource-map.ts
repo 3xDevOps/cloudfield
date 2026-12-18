@@ -3,7 +3,7 @@
 // reading, so these specs plant the answer of system.resource_map and the
 // feature in server.info: test data, on a real page and a real layout.
 
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, type Aether } from './fixtures'
 import { join, memberID, seedWorkspace } from './harness/setup'
 
@@ -58,13 +58,25 @@ export async function plantResourceMap(page: Page, aether: Aether) {
   await page.goto(`${alice.url}&page=insights&id=system`)
   const section = page.getByRole('region', { name: 'Resource map' })
   await expect(section.getByText('28 GB of 33 GB held · 5.0 GB free')).toBeVisible({ timeout: 30_000 })
-  await section.scrollIntoViewIfNeeded()
   return section
 }
 
-export async function shoot(page: Page, name: string) {
+/**
+ * Saves a dark-mode picture once every finite animation has ended. With top, the section's heading sits under the
+ * page's sticky bar first.
+ */
+export async function shoot(page: Page, name: string, top?: Locator) {
   const dir = process.env.CLOUDFIELD_SCREENSHOT_DIR || process.env.AETHER_SCREENSHOT_DIR
   if (!dir) return
   await expect(page.getByText(/^Saved state from/)).toBeHidden()
-  await page.screenshot({ path: `${dir}/resource-map-${name}-${page.viewportSize()?.width}.png` })
+  await top?.evaluate((node: HTMLElement) => {
+    node.style.scrollMarginTop = '96px'
+    node.scrollIntoView({ block: 'start', behavior: 'instant' })
+  })
+  await page.evaluate(() => Promise.all(
+    document.getAnimations()
+      .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+      .map((a) => a.finished.catch(() => {})),
+  ))
+  await page.screenshot({ path: `${dir}/resource-map-${name}-${page.viewportSize()?.width}.png`, animations: 'disabled' })
 }

@@ -20,7 +20,7 @@ for (const width of [360, 430]) {
         return box.left < 0 || box.right > window.innerWidth
       }).length)
       expect(outside).toBe(0)
-      await shoot(page, 'memory')
+      await shoot(page, 'memory', section)
 
       const rows = section.getByRole('list', { name: 'Session VMs by Memory' }).locator(':scope > li')
       await expect(rows).toHaveCount(8)
@@ -30,8 +30,7 @@ for (const width of [360, 430]) {
 
       await section.getByRole('tab', { name: 'CPU' }).click()
       await expect(section.getByText('8.25 of 10 cores used · 1.75 cores free')).toBeVisible()
-      await section.scrollIntoViewIfNeeded()
-      await shoot(page, 'cpu')
+      await shoot(page, 'cpu', section)
     })
   })
 }
