@@ -408,6 +408,15 @@ func TestProvisionedOwner(t *testing.T) {
 		t.Fatalf("provisioned owner after its account was deleted = %+v, %v; want none", got, err)
 	}
 
+	if err = s.DropOwner(ctx, serverA); err != nil {
+		t.Fatal(err)
+	}
+	if closed, cerr := s.ServerOwned(ctx, serverA); cerr != nil || closed {
+		t.Fatalf("a claimed server without an owner is closed to a claim: %v, %v", closed, cerr)
+	}
+	if closed, cerr := s.ServerOwned(ctx, serverB); cerr != nil || !closed {
+		t.Fatalf("an order's record without an owner is open to a claim: %v, %v", closed, cerr)
+	}
 	if err = s.RecordClaim(ctx, serverB, "beta", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(bob), testEnrollment, testNow, false); !errors.Is(err, ErrHasOwner) {
 		t.Fatalf("claim of an order's ownerless record: %v, want ErrHasOwner", err)
 	}

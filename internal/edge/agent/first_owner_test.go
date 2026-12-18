@@ -156,3 +156,26 @@ func TestFirstOwnerRecordFailureIsNotARefusal(t *testing.T) {
 		t.Fatalf("after the owner was recorded: open %v, %v", open, err)
 	}
 }
+
+// edge leave runs with no FirstOwner. A use that stopped after its owner
+// was written and before it was marked taken stays spent when the leave
+// removes that owner.
+func TestLeaveKeepsAStoppedFirstOwnerUseSpent(t *testing.T) {
+	edge := newFakeEdge(t)
+	dir := t.TempDir()
+	state := OpenState(dir)
+	if err := state.beginFirstOwner(testUse); err != nil {
+		t.Fatal(err)
+	}
+	setOwner(t, state, edge.pub, testOwner)
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	if answer, err := a.Leave(context.Background(), waitFor); err != nil || answer != LeaveApplied {
+		t.Fatalf("leave = %v, %v; want applied", answer, err)
+	}
+	if owner, err := state.Owner(); err != nil || owner != nil {
+		t.Fatalf("owner = %+v, %v; want none", owner, err)
+	}
+	if open, begun := firstOwnerOpen(t, state); open || begun != nil {
+		t.Fatalf("after the leave: open %v, begun %+v", open, begun)
+	}
+}
