@@ -16,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // sessionDir makes a session directory as the server does, a file beside
@@ -99,7 +100,7 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
-	if _, err = h.e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err = h.e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := h.e.load(key)
@@ -125,7 +126,7 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 		padding[i] = '/'
 	}
 	spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: pad, ContainerPath: "/opt/" + string(padding), ReadOnly: true})
-	if _, err = h.e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err = h.e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.e.start(t.Context(), key); err != nil {

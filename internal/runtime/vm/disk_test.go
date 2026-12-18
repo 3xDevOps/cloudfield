@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // launchDisks returns each --disk value of a launch by its serial.
@@ -68,7 +69,7 @@ func TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack(t *testing.T) {
 		{HostPath: t.TempDir(), ContainerPath: "/aether-cache", Kind: runtime.MountCache},
 		{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.codex/vm-sqlite", Kind: runtime.MountState},
 	}
-	if _, err := h.engine.create(ctx, "run-b", spec, options{Browser: true}); err != nil {
+	if _, err := h.engine.create(ctx, "run-b", spec, options{Kind: vmkind.Session, Browser: true}); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := h.engine.load("run-b")
@@ -96,7 +97,7 @@ func TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack(t *testing.T) {
 	if err = r.CheckImage(ctx, "aether/member-m1:a", "1000:1000"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.engine.create(ctx, dictationVM("m1"), runtime.Spec{Image: "aether/dictation:1", Command: []string{"/engine"}, MemoryLimitBytes: 1 << 30}, options{Offline: true}); err != nil {
+	if _, err = h.engine.create(ctx, dictationVM("m1"), runtime.Spec{Image: "aether/dictation:1", Command: []string{"/engine"}, MemoryLimitBytes: 1 << 30}, options{Kind: vmkind.Dictation, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.engine.start(ctx, dictationVM("m1")); err != nil {
