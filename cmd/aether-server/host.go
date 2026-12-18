@@ -131,7 +131,7 @@ func hostCmd(args []string) error {
 	case "status":
 		return hostStatus(os.Stdout, dir, time.Now())
 	case "selftest":
-		return hostSelfTest(context.Background(), os.Stdout, dir, *profile)
+		return hostSelfTest(context.Background(), os.Stdout, fleetMachine(dir), *profile)
 	case "drain":
 		if *cancel {
 			return hostDrainCancel(os.Stdout, dir)
