@@ -452,3 +452,41 @@ func TestASubsessionsWaitingEndFinishesAfterItsSessionsEnd(t *testing.T) {
 		t.Fatalf("the subsession got %d notes on where its work is, want the one of its session's end", notes)
 	}
 }
+
+// An end whose RemoveHelper failed left the guest removing the helper,
+// which refuses a quiesce. The next end makes the removal again and frees
+// the place.
+func TestAnEndFinishesARemovalThatFailedMidway(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	removing := false
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, _ int) error {
+		switch {
+		case call == "remove" && !removing:
+			removing = true
+			return errors.New("guest: remove helper: clear its cgroup")
+		case removing && (call == "quiesce" || call == "thaw"):
+			return status.Error(codes.FailedPrecondition, "helper "+string(child.ID)+" is being removed")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	_ = e.sched.Kill(t.Context(), child.ID, e.member.ID)
+	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding {
+		t.Fatalf("slot after the removal failed = %+v, want ending", slot)
+	}
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := vms.guest.made(); got[len(got)-1] != "remove" {
+		t.Fatalf("guest calls = %v, want the removal made again last", got)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %+v, want removed", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+}

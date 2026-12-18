@@ -305,6 +305,17 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			ended.NoRecord = true
 			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
 		}
+		if errors.Is(err, errQuiesce) && status.Code(err) == codes.FailedPrecondition {
+			// FAILED_PRECONDITION at the quiesce is a helper the guest is
+			// removing: a RemoveHelper did not finish, and the guest began
+			// it only with every tree parked and the conversations copied.
+			// The removal is made again. The guest refuses it for any
+			// other helper it gives this code for, and the end waits.
+			if ender.call(ctx, ender.limits.Remove, func(ctx context.Context) error { return g.RemoveHelper(ctx, ref) }) == nil {
+				hr.UnlinkHelperSockets(slot.Host, ports)
+				err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
+			}
+		}
 	}
 	if err != nil {
 		return ended, up, err
