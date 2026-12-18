@@ -312,7 +312,15 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link
 	if held, ok := w.state.Serve[o.TeamID]; ok {
 		switch {
 		case same(o, held):
-			return nil, nil
+			// A withdrawal is the same only as the envelope that was
+			// verified and stored.
+			switch stored := w.state.ServeRefs[o.TeamID]; {
+			case o.Action != ActionWithdraw || stored == ref:
+				return nil, nil
+			case stored == "":
+				return nil, fmt.Errorf("%w: serve order %d for %s", ErrNoReference, o.Seq, team)
+			}
+			return nil, fmt.Errorf("%w: serve order %d for %s", ErrConflict, o.Seq, team)
 		case o.Seq == held.Seq:
 			return nil, fmt.Errorf("%w: serve order %d for %s", ErrConflict, o.Seq, team)
 		case o.Seq < held.Seq:
