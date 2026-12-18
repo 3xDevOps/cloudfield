@@ -445,7 +445,7 @@ func TestCheckpointLongLineageRemainsWritable(t *testing.T) {
 	// already outgrown the old metadata limit.
 	s.mu.Lock()
 	s.tr.marker(strings.Repeat("x", castSegmentBytes))
-	if err := s.commitOutputLocked([]byte("-rotated"), ""); err != nil {
+	if err = s.commitOutputLocked([]byte("-rotated"), ""); err != nil {
 		t.Error(err)
 	}
 	s.mu.Unlock()

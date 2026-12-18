@@ -71,17 +71,17 @@ func TestCastRotationPreservesHistoryBeyondFormerLimits(t *testing.T) {
 			// The first rotation seals an incomplete UTF-8 prefix. Replay
 			// must join it to the next event without replacing raw bytes.
 			s.tr.marker(marker)
-			if err := s.commitOutputLocked([]byte("split-\xe7"), ""); err != nil {
+			if err = s.commitOutputLocked([]byte("split-\xe7"), ""); err != nil {
 				t.Error(err)
 			}
 		} else {
-			if err := s.commitOutputLocked([]byte("split-\xe7"), ""); err != nil {
+			if err = s.commitOutputLocked([]byte("split-\xe7"), ""); err != nil {
 				t.Error(err)
 			}
 			s.tr.marker(marker)
 		}
 		output := []byte(fmt.Sprintf("\x95\x8c\xff segment-%02d\r\n", i))
-		if err := s.commitOutputLocked(output, ""); err != nil {
+		if err = s.commitOutputLocked(output, ""); err != nil {
 			t.Error(err)
 		}
 		s.mu.Unlock()

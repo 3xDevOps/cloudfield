@@ -54,7 +54,7 @@ func TestDurableRepaintFitsHistoryReader(t *testing.T) {
 	defer func() { _ = w.close() }()
 	w.durable = true
 	want := bytes.Repeat([]byte("\x1b[0m"), maxHistoryEventBytes/4)
-	if err := w.commit(want, ""); err != nil {
+	if err = w.commit(want, ""); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(path)

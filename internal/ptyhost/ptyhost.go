@@ -532,13 +532,13 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	}
 	if fresh && recoveredTranscript {
 		s.mu.Lock()
-		err = s.commitOutputLocked([]byte(freshTerminalReset), "")
+		resetErr := s.commitOutputLocked([]byte(freshTerminalReset), "")
 		s.mu.Unlock()
-		if err != nil {
+		if resetErr != nil {
 			_ = tr.close()
 			screen.dispose()
 			h.unreserve(key)
-			return err
+			return resetErr
 		}
 	}
 	if h.cfg.OnTitle != nil {
