@@ -97,7 +97,7 @@ describe('resource map', () => {
     expect(within(map).queryByText('17.5%')).toBeNull()
   })
 
-  it('shows the real error, async () => {
+  it('shows the real error', async () => {
     renderSystem(['resource-map'], { resourceMap: vi.fn(async () => { throw new Error('system.resource_map: the server was not started with -resource-map') }) })
     const map = await screen.findByRole('region', { name: 'Resource map' })
 
