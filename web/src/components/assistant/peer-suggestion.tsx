@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { previewMemory } from '@/lib/api-peer-preview'
 import {
   listSuggestionsMethod, peerSuggestions, resolvePeerSuggestion, resolveSuggestionMethod,
   type ShareSuggestion, type SuggestionAction,
@@ -14,7 +13,7 @@ import { type RootState, useStore } from '@/store'
 type Workspace = { workspaceID: string; workspaceName: string }
 type Props = Workspace & { onShared?: () => void }
 
-function scope(s: RootState, { workspaceID, workspaceName }: Workspace, decision = false) {
+function scope(s: RootState, { workspaceID, workspaceName }: Workspace) {
   const ws = s.workspaces[workspaceID]
   const status = s.assistantStatus
   if (!s.hydrated || s.staleSince !== null || s.connection !== 'live' || s.unreachable || s.streamDead ||
@@ -23,40 +22,33 @@ function scope(s: RootState, { workspaceID, workspaceName }: Workspace, decision
     !status || s.assistantStatusError || status.temporary || status.preferences_enabled === false || status.use_assistant === false ||
     !workspaceID || !workspaceName || ws?.name !== workspaceName || (ws.role !== 'admin' && ws.role !== 'collaborator')) return null
   const caps = capability(s.capabilities)
-  if (decision) {
-    if (!caps.hasMethod('assistant.memory.share')) return null
-  } else if (!s.info.features.includes('assistant-memory-peer-suggestion') ||
+  if (!s.info.features.includes('assistant-memory-peer-suggestion') ||
     !caps.hasMethod(listSuggestionsMethod) || !caps.hasMethod(resolveSuggestionMethod)) return null
   return JSON.stringify([s.identityKey, s.identityEpoch, s.info.member.id, workspaceID])
 }
 
 /** Device features identify the caller. A matching result confirms participation in this workspace. */
-export function PeerMemoryAction({ decision, children, ...workspace }: Workspace & {
-  decision?: { id: string; version: number }
-  children: ReactNode
-}) {
-  const owner = useStore((s) => scope(s, workspace, !!decision))
+export function WithShareSuggestions({ children, ...workspace }: Workspace & { children: ReactNode }) {
+  const owner = useStore((s) => scope(s, workspace))
   const [confirmed, setConfirmed] = useState<string | null>(null)
   const { workspaceID } = workspace
-  const id = decision?.id
-  const version = decision?.version
   useEffect(() => {
     setConfirmed(null)
     if (!owner) return
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 5000)
-    const check = id !== undefined && version !== undefined
-      ? previewMemory(workspaceID, id, version, controller.signal).then(({ quote }) => quote?.id === id && quote.version === version)
-      : peerSuggestions(workspaceID, controller.signal).then(({ suggestions }) =>
-        suggestions.length > 0 && suggestions.every((item) => item.workspace_id === workspaceID))
-    check.catch(() => false).then((eligible) => {
-      if (eligible && !controller.signal.aborted) setConfirmed(owner)
+    peerSuggestions(workspaceID, controller.signal).then(({ suggestions }) => {
+      if (!controller.signal.aborted && suggestions.length > 0 && suggestions.every((item) => item.workspace_id === workspaceID)) {
+        setConfirmed(owner)
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setConfirmed(null)
     }).finally(() => clearTimeout(timer))
     return () => {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [owner, workspaceID, id, version])
+  }, [owner, workspaceID])
   return owner && owner === confirmed ? children : null
 }
 

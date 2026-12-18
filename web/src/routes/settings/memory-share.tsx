@@ -1,5 +1,4 @@
 import { useId, useState } from 'react'
-import { PeerMemoryAction } from '@/components/assistant/peer-suggestion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -8,6 +7,7 @@ import { errorSentence } from '@/lib/format'
 import type { MemoryEntry, MemoryShare } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
 import { PeerPreview } from '@/routes/settings/peer-preview'
+import { useCapability } from '@/store/hooks'
 
 const names: Record<MemoryShare, string> = { private: 'Private', mine: 'Mine', shareable: 'Shareable' }
 
@@ -41,6 +41,7 @@ export function ShareControl({ entry, workspace, lookups, preview, readOnly, onS
   onShare: (share: Exclude<MemoryShare, 'private'>) => Promise<void>
 }) {
   const id = useId()
+  const cap = useCapability()
   const [shown, setShown] = useState<MemoryShare | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -69,10 +70,8 @@ export function ShareControl({ entry, workspace, lookups, preview, readOnly, onS
       <>
         <p className="flex items-center gap-2 text-ui text-text">
           Who can read it<Badge>{names[entry.share]}</Badge>
-          {sharedDecision && previewWorkspace && (
-            <PeerMemoryAction workspaceID={previewWorkspace} workspaceName={workspace} decision={entry}>
-              <Button size="sm" variant="secondary" hint={who('mine', workspace, lookups)} disabled={saving} onClick={() => void choose('mine')}>{names.mine}</Button>
-            </PeerMemoryAction>
+          {sharedDecision && previewWorkspace && cap.hasMethod('assistant.memory.share') && (
+            <Button size="sm" variant="secondary" hint={who('mine', workspace, lookups)} disabled={saving} onClick={() => void choose('mine')}>{names.mine}</Button>
           )}
         </p>
         {sharedDecision && peerPreview}

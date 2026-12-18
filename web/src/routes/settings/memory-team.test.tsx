@@ -109,13 +109,10 @@ it('keeps Memory personal with Team off and requires both suggestion methods and
 it.each([390, 1440])('returns a shared decision to Mine and preserves its server text at width %i', async (width) => {
   atViewport(width)
   useStore.setState({ activeWorkspace: workspace.id })
-  request.mockResolvedValueOnce(Response.json({ quote }))
   const server = openMemory(decision.path)
   const doc = within(await screen.findByRole('article', { name: decision.path }))
   const mine = await doc.findByRole('button', { name: 'Mine' })
-  expect(request).toHaveBeenCalledExactlyOnceWith('/api/v1/assistant.memory.peer_preview', expect.objectContaining({
-    body: JSON.stringify({ workspace_id: shop.id, id: decision.id, expected_version: decision.version }),
-  }))
+  expect(request).not.toHaveBeenCalled()
   expect(doc.queryByRole('button', { name: 'Edit' })).toBeNull()
   expect(doc.queryByRole('radiogroup')).toBeNull()
   fireEvent.click(mine)
@@ -126,7 +123,7 @@ it.each([390, 1440])('returns a shared decision to Mine and preserves its server
   expect(doc.getByText(decision.body)).toBeDefined()
 })
 
-it('requires Team, share access and a matching quote for the decision action', async () => {
+it('uses the owner’s share access to withdraw a decision without fetching a quote', async () => {
   useStore.setState({ info: { ...serverInfo, features: ['assistant-memory'] } })
   const server = openMemory(decision.path)
   await screen.findByRole('article', { name: decision.path })
@@ -139,9 +136,8 @@ it('requires Team, share access and a matching quote for the decision action', a
   }))
   expect(screen.queryByRole('button', { name: 'Mine' })).toBeNull()
   expect(request).not.toHaveBeenCalled()
-  request.mockResolvedValueOnce(Response.json({}))
   await act(async () => useStore.setState({ capabilities }))
-  expect(request).toHaveBeenCalledTimes(1)
-  expect(screen.queryByRole('button', { name: 'Mine' })).toBeNull()
+  expect(await screen.findByRole('button', { name: 'Mine' })).toBeDefined()
+  expect(request).not.toHaveBeenCalled()
   expect(server.api.assistantMemoryShare).not.toHaveBeenCalled()
 })

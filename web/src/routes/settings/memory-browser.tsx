@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useAssistantAllowed } from '@/components/assistant/button'
-import { PeerMemoryAction, PeerSuggestion } from '@/components/assistant/peer-suggestion'
+import { PeerSuggestion, WithShareSuggestions } from '@/components/assistant/peer-suggestion'
 import { Brain, ChevronLeft, CircleHelp } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -459,9 +459,9 @@ export function MemoryBrowser({ client }: { client: Api }) {
   )
   const search = <MemorySearchBox onQuery={setQuery} />
   const suggestions = selected && assistantOn && enabled && !entryParam && !query && !adding && (
-    <PeerMemoryAction workspaceID={selected.id} workspaceName={selected.name}>
+    <WithShareSuggestions workspaceID={selected.id} workspaceName={selected.name}>
       <PeerSuggestion workspaceID={selected.id} workspaceName={selected.name} onShared={reload} />
-    </PeerMemoryAction>
+    </WithShareSuggestions>
   )
   const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={(items) => {
     reload()
