@@ -92,7 +92,9 @@ type timedFacts struct {
 
 	conversation, isolated bool
 
-	proof bool
+	// remote says the sandbox is on another machine, whose saved work this
+	// server has no proof of.
+	proof, remote bool
 
 	returns bool
 	latch   string
@@ -130,6 +132,8 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 		hold = "F4: an Isolated session's conversation goes with its sandbox"
 	case !f.proof:
 		hold = "F5: this server cannot prove that the work is saved"
+	case f.remote:
+		hold = "F5: the sandbox is on another machine, and this server cannot prove that the work there is saved"
 	case f.latch != "":
 		hold = "F6: " + f.latch
 	case !f.returns:
@@ -298,6 +302,7 @@ type timedRead struct {
 	session  string
 	resumes  bool
 	isolated bool
+	remote   bool
 	card     bool
 }
 
@@ -314,6 +319,7 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 	r := timedRead{
 		rule: timedFinished, after: s.cfg.FinishedReleaseAfter,
 		session: run.HarnessSessionID, resumes: s.resumes(run.Harness), isolated: run.Permission == domain.PermissionIsolated,
+		remote: elsewhere(run),
 	}
 	if run.Mode == domain.LaunchTUI {
 		// A Standard session's agent comes back by its resume command.
@@ -364,6 +370,7 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 		conversation: r.resumes && e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
 		isolated:     r.isolated,
 		proof:        s.cfg.WorkProof != nil,
+		remote:       r.remote,
 		returns:      s.cfg.ReturnProof != nil,
 	}
 	if e.timed.Finished.IsZero() {

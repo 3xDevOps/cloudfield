@@ -46,6 +46,7 @@ func TestATimedReleaseNeedsAllSixConditionsAtOneCheck(t *testing.T) {
 		"F4: no recorded conversation":         func(f *timedFacts) { f.conversation = false },
 		"F4: an Isolated session":              func(f *timedFacts) { f.isolated = true },
 		"F5: this server cannot prove":         func(f *timedFacts) { f.proof = false },
+		"F5: the sandbox is on another machin": func(f *timedFacts) { f.remote = true },
 		"F6: the sandbox's last wake failed":   func(f *timedFacts) { f.latch = "the sandbox's last wake failed" },
 		"F6: this server cannot tell that a r": func(f *timedFacts) { f.returns = false },
 	} {
@@ -1064,5 +1065,42 @@ func TestSandboxesDueTogetherAreReleasedFromOnePass(t *testing.T) {
 	defer p.mu.Unlock()
 	if len(p.proved) != len(runs) || together != 1 {
 		t.Fatalf("proved %d sandboxes with up to %d releases at once; want %d, one at a time", len(p.proved), together, len(runs))
+	}
+}
+
+// A session whose sandbox is on another machine is held at the check: no
+// release is recorded for it, so nothing stops its agent or boots its VM
+// to save work this server could not prove saved.
+func TestASandboxOnAnotherMachineIsHeldBeforeItsReleaseStarts(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := timedEnv(t, p)
+	ctx := t.Context()
+	row := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "task", Harness: "fake",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Machine: "host-a"}
+	if err := e.db.CreateRun(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	entry := &supervised{
+		runID: row.ID, workspaceID: e.ws.ID, memberID: e.member.ID, status: domain.RunNeedsAttention, launchMode: domain.LaunchACP, acp: true,
+		activity: domain.ActivityFinished, containerID: "vm-there", asleepSince: at, lastUsed: at, timed: timedClock{Finished: at},
+		agentSessionID: "conversation-1",
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[row.ID] = entry
+	e.sched.mu.Unlock()
+	defer func() {
+		e.sched.mu.Lock()
+		delete(e.sched.runs, row.ID)
+		e.sched.mu.Unlock()
+	}()
+	started := e.timedSweep(t, entry, time.Now().UTC())
+	e.sched.mu.Lock()
+	recorded := entry.end != nil || entry.endDone != nil || entry.finalizing
+	e.sched.mu.Unlock()
+	if hold := e.timedHold(row.ID); started || recorded || p.asked() != 0 || !strings.HasPrefix(hold, "F5: the sandbox is on another machine") {
+		t.Fatalf("release started %v, recorded %v, proof asked %d times, held by %q; want it held at F5 with no release recorded",
+			started, recorded, p.asked(), hold)
 	}
 }
