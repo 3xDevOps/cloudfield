@@ -5,6 +5,7 @@ package vm
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -467,48 +468,24 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 	// both paused VMs are gone.
 	b.background(t, grower, "n=0; while [ $n -lt 200 ]; do n=$((n+1)); "+strings.Replace(hold(16<<20), "exec ", "", 1)+" >/dev/null 2>&1 & sleep 0.5; done; wait")
 
-	var stopped []string
-	frozen := false
-	var last, peak uint64
+	vms := &teamMemoryVMs{t: t, b: b, grower: grower, pausedSince: pausedSince}
+	guard := &teamlimit.CapGuard{Settings: settings, Slice: b.slice, VMs: vms}
+	var peak uint64
 	deadline := time.Now().Add(4 * time.Minute)
-	for !frozen {
+	for len(vms.frozen) == 0 {
 		if time.Now().After(deadline) {
-			t.Fatalf("the guard froze nothing in 4 minutes: stopped %v, the slice peaked at %d of %d bytes", stopped, peak, limits.MemoryBytes)
+			t.Fatalf("the guard froze nothing in 4 minutes: stopped %v, the slice peaked at %d of %d bytes", vms.stopped, peak, limits.MemoryBytes)
 		}
 		time.Sleep(250 * time.Millisecond)
-		used := b.usage(t).MemoryBytes
-		peak = max(peak, used)
-		now := workingSet(grower)
-		vms := []teamslice.VM{{Team: b.key, ID: grower, State: teamslice.AwakeWorking, MemoryBytes: now, Grew: now > last}}
-		last = now
-		for key, since := range pausedSince {
-			if !slices.Contains(stopped, key) {
-				vms = append(vms, teamslice.VM{Team: b.key, ID: key, State: teamslice.Paused, PausedSince: since})
-			}
-		}
-		d, err := settings.Guard(b.key, limits, used, vms)
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch {
-		case !d.Over:
-		case len(d.Stop) > 0:
-			id := d.Stop[0].ID
-			t.Logf("at %d of %d bytes (line %d): stop %s", used, limits.MemoryBytes, d.LineBytes, id)
-			if err = b.e.stop(t.Context(), id, 2*time.Second); err != nil {
+		peak = max(peak, b.usage(t).MemoryBytes)
+		if err := guard.BeforeCap(t.Context(), b.key, limits.MemoryBytes); err != nil {
+			if !errors.Is(err, teamlimit.ErrPending) {
 				t.Fatal(err)
 			}
-			stopped = append(stopped, id)
-		default:
-			for _, v := range d.Freeze {
-				t.Logf("at %d of %d bytes (line %d): freeze %s", used, limits.MemoryBytes, d.LineBytes, v.ID)
-				if ok, freezeErr := b.e.freeze(v.ID); freezeErr != nil || !ok {
-					t.Fatalf("freeze %s: %v, %v", v.ID, ok, freezeErr)
-				}
-				frozen = true
-			}
+			t.Log(err)
 		}
 	}
+	stopped := vms.stopped
 	// A frozen VM takes no more: the slice stays where the guard left it.
 	time.Sleep(5 * time.Second)
 	held := b.usage(t).MemoryBytes
@@ -516,6 +493,9 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 
 	if !slices.Equal(stopped, []string{paused1, paused2}) {
 		t.Errorf("the guard stopped %v; want %s, paused longest, then %s", stopped, paused1, paused2)
+	}
+	if !slices.Equal(vms.frozen, []string{grower}) {
+		t.Errorf("the guard froze %v; want only %s, the VM that grew", vms.frozen, grower)
 	}
 	if held > uint64(limits.MemoryBytes) {
 		t.Errorf("the slice holds %d bytes, above its cap of %d", held, limits.MemoryBytes)
@@ -545,6 +525,51 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 	if out, code := vmRun(t, b.e, paused1, "cat /var/tmp/marker"); code != 0 || strings.TrimSpace(out) != "kept-"+paused1 {
 		t.Errorf("the VM stopped first came back with %q (%d) on its disk; want kept-%s", out, code, paused1)
 	}
+}
+
+// teamMemoryVMs is the team's VMs as the memory test knows them, acted on
+// through the engine.
+type teamMemoryVMs struct {
+	t           *testing.T
+	b           *teamBench
+	grower      string
+	pausedSince map[string]time.Time
+	stopped     []string
+	frozen      []string
+}
+
+func (v *teamMemoryVMs) List(context.Context, teamkey.Key) ([]teamslice.VM, error) {
+	held, err := sysstats.CgroupWorkingSet(v.b.unitDir(v.grower))
+	if err != nil {
+		return nil, err
+	}
+	vms := []teamslice.VM{{Team: v.b.key, ID: v.grower, State: teamslice.AwakeWorking, MemoryBytes: held}}
+	for key, since := range v.pausedSince {
+		if !slices.Contains(v.stopped, key) {
+			vms = append(vms, teamslice.VM{Team: v.b.key, ID: key, State: teamslice.Paused, PausedSince: since})
+		}
+	}
+	return vms, nil
+}
+
+func (v *teamMemoryVMs) Stop(ctx context.Context, _ teamkey.Key, vm teamslice.VM) error {
+	if err := v.b.e.stop(ctx, vm.ID, 2*time.Second); err != nil {
+		return err
+	}
+	v.stopped = append(v.stopped, vm.ID)
+	return nil
+}
+
+func (v *teamMemoryVMs) Freeze(_ context.Context, _ teamkey.Key, vm teamslice.VM) error {
+	if ok, err := v.b.e.freeze(vm.ID); err != nil || !ok {
+		return fmt.Errorf("freeze %s: %v, %w", vm.ID, ok, err)
+	}
+	v.frozen = append(v.frozen, vm.ID)
+	return nil
+}
+
+func (v *teamMemoryVMs) Thaw(_ context.Context, _ teamkey.Key, id string) error {
+	return v.b.e.thaw(id)
 }
 
 func mustRead(t *testing.T, path string) []byte {
