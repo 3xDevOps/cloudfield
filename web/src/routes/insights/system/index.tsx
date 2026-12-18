@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { Section } from '@/routes/insights/sections'
 import { Kpis } from '@/routes/insights/system/kpis'
+import { ResourceMapSection } from '@/routes/insights/system/map/resource-map'
 import { inRange, ranges, type RangeID } from '@/routes/insights/system/model'
 import { StorageSection } from '@/routes/insights/system/storage'
 import { useSystemStats, type SystemStatsState } from '@/routes/insights/system/use-system-stats'
@@ -36,6 +37,7 @@ function liveLine({ error, paused, intervalMs }: SystemStatsState): string {
 export function SystemTab({ client }: { client: Api }) {
   const connection = useStore((s) => s.connection)
   const disk = useStore((s) => s.info?.disk)
+  const resourceMap = useStore((s) => s.info?.features?.includes('resource-map') === true)
   const state = useSystemStats(client, connection)
   const [range, setRange] = useState<RangeID>('15m')
   const { stats } = state
@@ -68,6 +70,7 @@ export function SystemTab({ client }: { client: Api }) {
           )}
         </>
       )}
+      {resourceMap && <ResourceMapSection client={client} />}
       <StorageSection />
     </div>
   )

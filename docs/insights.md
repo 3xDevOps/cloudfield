@@ -154,6 +154,31 @@ it. The Activity tab is the 7-day history above; System is live.
   there is killed at. A VM session's browser runs inside its VM, so it is
   in both figures.
 - **History.** CPU, memory, load average, pressure, network and disk I/O.
+- **Resource map.** Off by default: an admin of the server turns it on with
+  `sudo cfd-server config set resource-map true` and a restart
+  ([install.md](install.md#server-options)). With `session-runtime docker`
+  CPU and memory read `This server does not measure it`. Each session VM is a tile sized
+  by one resource, chosen with **CPU**, **Memory** or **Disk**: the cores its
+  VM used over about the last minute, what its VM holds of the server's
+  memory, or its sandbox's own files without the base its checkouts share. A
+  session **asleep in memory** still holds its memory; one **asleep on disk**
+  holds none. Where the server limits a resource for all sessions together,
+  the whole map is that limit and one tile is **Free**; with no limit the map
+  shows use alone and says so. A session that runs subsessions in its own VM
+  is split into each subsession, its own **Agent** and **Shared in the VM**,
+  which is what the VM holds that none of them accounts for. A tile opens its
+  session. The list under the map has every tile's amount and share.
+  A session in a workspace you cannot reach shows its size and, if you can
+  see that member, `A session of <name>`; otherwise `A session you cannot
+  open`. Its title, state and subsessions are not sent to your browser.
+  **Other session VMs** sums spare session VMs and VMs whose session is gone;
+  a super admin sees each spare as **Spare session VM**.
+  A reading that is missing is never drawn as zero: the list reads `Not
+  measured yet` (a VM has fewer than two CPU readings, or the disk check has
+  not reached it), `This server does not measure it` (the session runtime
+  reports no host figure) or `The last reading failed`, and the line above
+  it says how many session VMs are left out of the total. The map reads
+  again every 10 seconds while it is on screen.
 - **Storage.** The data filesystem, Cloudfield data by category, Docker storage,
   container writable layers, sessions by size (each sandbox against its
   [disk limit](failure-handling.md#disk-limit-per-session), and the

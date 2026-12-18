@@ -3044,6 +3044,54 @@ export interface SystemOthers {
   memory_bytes: number
 }
 
+/** A reading, or why there is none; a missing reading is never zero. */
+export interface ResourceMapAmount {
+  value?: number
+  unavailable?: 'not_measured' | 'no_reading' | 'read_failed'
+}
+
+/** One resource over every session VM: cores for CPU, bytes for memory and disk. `limit` and `free` are absent when the team has no limit. */
+export interface ResourceMapTotal {
+  limit?: number
+  used: number
+  free?: number
+  unavailable?: number
+}
+
+export interface ResourceMapPart {
+  kind: 'parent' | 'helper' | 'shared'
+  run_id?: string
+  title?: string
+  cpu: ResourceMapAmount
+  memory: ResourceMapAmount
+  disk: ResourceMapAmount
+}
+
+/** Only a `session` carries a run, title, workspace, state, marks and parts. */
+export interface ResourceMapSession {
+  kind: 'session' | 'hidden' | 'spare' | 'other'
+  run_id?: string
+  title?: string
+  workspace_id?: string
+  owner_id?: string
+  state?: 'awake' | 'paused' | 'stopped'
+  held?: boolean
+  frozen?: boolean
+  cpu: ResourceMapAmount
+  memory: ResourceMapAmount
+  disk: ResourceMapAmount
+  parts?: ResourceMapPart[]
+}
+
+export interface ResourceMapResult {
+  at_ms: number
+  interval_ms: number
+  cpu: ResourceMapTotal
+  memory: ResourceMapTotal
+  disk: ResourceMapTotal
+  sessions: ResourceMapSession[]
+}
+
 export interface SystemStatsResult {
   interval_ms: number
   retention_ms: number

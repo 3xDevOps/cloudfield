@@ -24,6 +24,8 @@ import type {
   ServerUpdateStatus,
   SystemContainer,
   SystemStatsResult,
+  ResourceMapResult,
+  ResourceMapSession,
   Template,
   UpdateStatus,
   UsageResult,
@@ -441,6 +443,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     accountList: vi.fn(async () => ({ accounts: [alice], shared_with: [] })),
     insightsGet: vi.fn(async () => insights()),
     systemStats: vi.fn(async () => systemStats()),
+    resourceMap: vi.fn(async () => resourceMap()),
     memorySearch: vi.fn<Api['memorySearch']>(async () => ({ items: [] })),
     memoryShow: vi.fn<Api['memoryShow']>(async () => needsOverride('memoryShow')),
     memoryBrief: vi.fn<Api['memoryBrief']>(async () => ({ text: '' })),
@@ -1062,6 +1065,58 @@ export function systemContainer(over: Partial<SystemContainer> = {}): SystemCont
     memory_limit_bytes: 8 * 1024 ** 3,
     pids: 40,
     pids_limit: 4096,
+    ...over,
+  }
+}
+
+const gib = 1024 ** 3
+
+/** A session VM with two subsessions inside it, each amount split so the parts sum to the VM. */
+export function resourceMapSession(over: Partial<ResourceMapSession> = {}): ResourceMapSession {
+  const part = (kind: 'helper' | 'parent' | 'shared', cpu: number, memory: number, disk: number, named: object = {}) => ({
+    kind, cpu: { value: cpu }, memory: { value: memory * gib }, disk: { value: disk * gib }, ...named,
+  })
+  return {
+    kind: 'session',
+    run_id: 'run_1',
+    title: 'rewrite the checkout flow',
+    workspace_id: workspace.id,
+    owner_id: alice.id,
+    state: 'awake',
+    cpu: { value: 2.5 },
+    memory: { value: 6 * gib },
+    disk: { value: 20 * gib },
+    parts: [
+      part('helper', 1, 2, 3, { run_id: 'run_1a', title: 'port the cart tests' }),
+      part('helper', 0.5, 1, 1, { run_id: 'run_1b', title: 'check the tax tables' }),
+      part('parent', 0.75, 1.5, 0),
+      part('shared', 0.25, 1.5, 16),
+    ],
+    ...over,
+  }
+}
+
+/**
+ * A team under limits of 10 vCPUs, 33 GiB and 250 GiB: three awake session VMs with two subsessions each, one asleep
+ * in memory, a teammate's session the caller may not open, one of a member they do not see, and the sum of the rest.
+ */
+export function resourceMap(over: Partial<ResourceMapResult> = {}): ResourceMapResult {
+  const sessions: ResourceMapSession[] = [
+    resourceMapSession(),
+    resourceMapSession({ run_id: 'run_2', title: 'fix flaky upload spec', owner_id: bob.id, held: true }),
+    resourceMapSession({ run_id: 'run_3', title: 'draft the release notes' }),
+    { kind: 'session', run_id: 'run_4', title: 'profile the importer', workspace_id: workspace.id, owner_id: alice.id, state: 'paused', cpu: { value: 0 }, memory: { value: 4 * gib }, disk: { value: 12 * gib } },
+    { kind: 'hidden', owner_id: bob.id, cpu: { value: 0.5 }, memory: { value: 3 * gib }, disk: { value: 8 * gib } },
+    { kind: 'hidden', cpu: { unavailable: 'not_measured' }, memory: { value: 2 * gib }, disk: { unavailable: 'not_measured' } },
+    { kind: 'other', cpu: { value: 0.25 }, memory: { value: 1 * gib }, disk: { value: 2 * gib } },
+  ]
+  return {
+    at_ms: 1_761_100_010_000,
+    interval_ms: 10_000,
+    cpu: { limit: 10, used: 8.25, free: 1.75, unavailable: 1 },
+    memory: { limit: 33 * gib, used: 28 * gib, free: 5 * gib },
+    disk: { limit: 250 * gib, used: 82 * gib, free: 168 * gib, unavailable: 1 },
+    sessions,
     ...over,
   }
 }

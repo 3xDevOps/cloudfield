@@ -181,6 +181,7 @@ import type {
   WorkspaceVariable,
   SystemStatsParams,
   SystemStatsResult,
+  ResourceMapResult,
   ShownCheckout,
 } from '@/lib/types'
 import type {
@@ -666,6 +667,7 @@ export const api = {
     call<UsageResult>('account.usage', params),
   insightsGet: (params: InsightsParams) => call<InsightsResult>('insights.get', params),
   systemStats: (params: SystemStatsParams, signal?: AbortSignal) => call<SystemStatsResult>('system.stats', params, signal),
+  resourceMap: (signal?: AbortSignal) => call<ResourceMapResult>('system.resource_map', {}, signal),
   memorySearch: (params: MemorySearchParams) => call<MemorySearchResult>('memory.search', params),
   memoryShow: (workspaceID: string, id: string) =>
     call<MemoryShowResult>('memory.show', { workspace_id: workspaceID, id }),
