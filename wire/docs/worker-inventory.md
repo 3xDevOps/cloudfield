@@ -84,3 +84,107 @@ The answer:
 A request sent again byte for byte is the same request. It gets the same
 answer, starts no new deadline and ends no later challenge. A worker that
 wants a new challenge signs a new request with a new nonce.
+
+## The snapshot
+
+A snapshot is everything the worker holds at one moment. The worker takes
+it under one lock, so that no create or end falls between its lists, and
+copies it before it sends anything. It is one JSON value in the signed
+encoding: compact, fields in this order, a list with nothing in it
+written `[]`.
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Format version, 1 |
+| `links` | The worker's link to each team's controller: `team`, `controller`, `epoch` and `state`, `up` or `down`. In ascending order of `team`, one per team |
+| `holdings` | Every generation the worker holds, from the moment its create is in the worker's journal, whatever state it is in. In ascending order of `team`, then `session`, one per pair |
+| `leases` | The highest `seq` of a placement lease the worker has taken for a team at an epoch: `team`, `epoch`, `class`, `seq`. In ascending order of `team`, then `epoch`, one per pair |
+| `events` | Every event after those the service holds, in order |
+
+A holding is an identity and `created_at`. The identity, in order:
+
+| Field | Meaning |
+| --- | --- |
+| `team`, `session`, `generation` | What is held. A session id means nothing without its team: two teams may use the same one |
+| `kind`, `class` | As in the [placement grant](signed-documents.md#the-placement-grant) |
+| `epoch` | The epoch of the controller that asked for the create |
+| `grant_id` | The grant the create was made under, or |
+| `under`, `seq`, `create_id` | the [create statement](signed-documents.md#the-create-statement) it was made under: `placement-lease` or `serve-order`, the `seq` of that document, and the statement's create id |
+
+Exactly one of the two sources is present. Two identities are the same
+only when every field is.
+
+`created_at` is the worker's clock when it first took the create, written
+to its journal with the create, before the worker acts on it. A retry, a
+restart and a stop never change it. A reader that has no such time for a
+holding does not put the time the snapshot arrived in its place.
+
+An event is `n`, `type`, the identity, and `at`:
+
+- `n` numbers the worker's events from 1 without a gap, across restarts.
+- `type` is `create` for a create the worker took, `end` for the confirmed
+  end of one generation, which is gone from the worker and cannot come
+  back, and `refuse` for a create the worker checked and did not take.
+- `at` is the worker's clock at the event. On a `create` it is the
+  holding's `created_at`.
+
+A worker records a `create` for every create under a statement, also one
+that has ended before any snapshot shows it. An event speaks only of its
+exact identity: a refusal or an end of one generation says nothing of a
+later one, nor of another team's session of the same id.
+
+A reader refuses a snapshot whole when it is not in this encoding, when
+its events are not exactly those after what the service holds through the
+header's `cursor`, when a time is after the capture, when a `create` and
+the holding it made disagree in any field or in their time, or when an
+`end` names a generation the snapshot still holds. A snapshot that is
+refused, incomplete or late proves nothing: it frees no place and clears
+no earlier holding.
+
+## Parts and proofs
+
+The snapshot's bytes are cut into parts of 32768 bytes, the last one
+shorter or full: 1 to 32 parts, so at most 1048576 bytes. Each part is
+posted with its own proof:
+
+```json
+{"worker_id":"<id>","proof":"<worker-inventory>","part":"<bytes>"}
+```
+
+`part` is the part's bytes in unpadded base64url. The largest body is
+51983 bytes: an id of 63, a proof of 8192, a part of 43691 and 37 of JSON.
+
+The proof's payload is a header, the same beside every part, then the
+part's own two fields. In order:
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Format version, 1 |
+| `op` | `snapshot` |
+| `operator`, `cell`, `worker`, `certificate` | The enrolment |
+| `challenge` | The challenge the worker captured under |
+| `applied` | The `applied` the service gave with the challenge. The snapshot follows it and nothing else |
+| `staged` | The chain of batches the snapshot follows. Zero and empty when it follows `applied` directly |
+| `seq` | The snapshot's number: `applied.seq` plus one |
+| `cursor` | The number of the worker's last event at the capture |
+| `captured_at` | The worker's clock at the capture |
+| `parts`, `bytes`, `sha256` | The count of parts, the length of the whole and its SHA-256 in lowercase hex |
+| `part` | Which part this is, from 0 |
+| `part_sha256` | The SHA-256 of this part's bytes |
+
+The digest of a snapshot is the SHA-256 of its header in the signed
+encoding, `v` through `sha256`. The same inventory captured under another
+challenge, time or predecessor has another digest and is another
+snapshot.
+
+A reader, for each part: checks the proof under the enrolled worker's key
+before it reads the part, then the id beside it, the part's encoding, its
+length and its hash. For the whole: every part from 0 once and in order,
+one header in all of them, and the length and hash the header names. It
+parses nothing before all of that holds. Parts whose headers differ in any
+field, as after a certificate was renewed between two of them, are no
+snapshot.
+
+`PartBody.Open`, `Assemble` and `DecodeSnapshot` make those checks.
+`inventory/v1/testdata/snapshot.json` is a snapshot's bytes and
+`vectors.json` its proof.
