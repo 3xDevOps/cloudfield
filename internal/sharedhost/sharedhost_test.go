@@ -266,30 +266,6 @@ func TestFlowRecordLineHoldsNoNameAndNoPayload(t *testing.T) {
 	}
 }
 
-func TestFanout(t *testing.T) {
-	now := time.Unix(10000, 0)
-	var records []FlowRecord
-	add := func(team teamkey.Key, session string, age time.Duration, dst string) {
-		records = append(records, FlowRecord{Time: now.Add(-age), Team: team, Session: session, Dst: netip.MustParseAddr(dst)})
-	}
-	for i := range 4 {
-		add(teamA, "s1", time.Second, netip.AddrFrom4([4]byte{203, 0, 113, byte(i)}).String())
-	}
-	for range 10 {
-		add(teamA, "s2", time.Second, "203.0.113.1")
-	}
-	for i := range 3 {
-		add(teamB, "s1", time.Second, netip.AddrFrom4([4]byte{203, 0, 113, byte(i)}).String())
-	}
-	for i := range 9 {
-		add(teamB, "s3", 2*time.Minute, netip.AddrFrom4([4]byte{203, 0, 113, byte(i)}).String())
-	}
-	over := Fanout(records, now, time.Minute, 3)
-	if len(over) != 1 || over[0].Team != teamA || over[0].Session != "s1" {
-		t.Fatalf("over = %+v", over)
-	}
-}
-
 func TestStageDirIsPerTeam(t *testing.T) {
 	a, err := StageDir("/data", teamA)
 	if err != nil || a != "/data/teams/taaaaaaaaaaaa/stage" {

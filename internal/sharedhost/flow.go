@@ -3,7 +3,6 @@ package sharedhost
 import (
 	"encoding/json"
 	"net/netip"
-	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -33,30 +32,4 @@ func (r FlowRecord) Line() ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
-}
-
-// Fanout is the sessions that opened connections to more than limit
-// distinct addresses within window before now, each once, in the order
-// they first appear. It is what EventFanout is raised from.
-func Fanout(records []FlowRecord, now time.Time, window time.Duration, limit int) []FlowRecord {
-	type session struct {
-		team teamkey.Key
-		id   string
-	}
-	seen := make(map[session]map[netip.Addr]bool)
-	var over []FlowRecord
-	for _, r := range records {
-		if r.Time.After(now) || now.Sub(r.Time) > window {
-			continue
-		}
-		key := session{r.Team, r.Session}
-		if seen[key] == nil {
-			seen[key] = make(map[netip.Addr]bool)
-		}
-		seen[key][r.Dst] = true
-		if len(seen[key]) == limit+1 && !slices.ContainsFunc(over, func(o FlowRecord) bool { return o.Team == r.Team && o.Session == r.Session }) {
-			over = append(over, FlowRecord{Team: r.Team, Session: r.Session})
-		}
-	}
-	return over
 }
