@@ -322,6 +322,34 @@ func TestAVMIsListedOnlyWhileItIs(t *testing.T) {
 	wantCode(t, "a repeat of the create of a VM that is gone", err, codes.PermissionDenied)
 }
 
+// What a destroy that stopped half way left of a VM is no VM: after a
+// restart it is not listed, a repeat of its create is refused, and the
+// rest of it is removed, whether or not the journal still holds the id.
+func TestAPartOfAVMIsRemoved(t *testing.T) {
+	w := newWorker(t)
+	req := w.request(1)
+	if _, err := w.vms().Create(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	const unknown = "bare-" + workerv1.TeamLocal + "-vm7"
+	w.stop()
+	for _, key := range []string{vm1, unknown} {
+		if err := w.engine.Destroy(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+		w.engine.Add(vm.VM{Key: key, Partial: true})
+	}
+	w.start()
+	if got := w.listed(); len(got) != 0 {
+		t.Errorf("after a restart that found a part of the VM the list is %v", got)
+	}
+	_, err := w.vms().Create(t.Context(), req)
+	wantCode(t, "a repeat of the create of a VM of which a part is left", err, codes.PermissionDenied)
+	if left, _ := w.engine.List(t.Context()); len(left) != 0 {
+		t.Errorf("the engine still holds %+v", left)
+	}
+}
+
 // A VM's lifetime runs from its boot, however long its image took to
 // make ready, and the VM never outlives the end its grant gave it.
 func TestALifetimeRunsFromTheBoot(t *testing.T) {
