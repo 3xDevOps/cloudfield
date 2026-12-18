@@ -79,7 +79,8 @@ func (s *Scheduler) pauseRecoveredAsleep(ctx context.Context, entry *supervised,
 // which is written to disk: its VM is stopped with its disks kept, as at
 // its stop mark. One whose agent works, or that staysPausedLocked, would
 // lose that to a stop: a compute pause pauses it in memory, and a reboot,
-// which no paused VM outlives, is refused. asleep says the run is marked
+// which no paused VM outlives, is refused. One the operator holds is not
+// stopped either: leaveHeld. asleep says the run is marked
 // asleep, its VM still there. Caller holds e.lifecycleMu.
 func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep bool) error {
 	// A sleeping VM reads as held awake by its own pause.
@@ -92,6 +93,15 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 	if s.runs[e.runID] != e || e.waking != nil || e.sleeping || e.memorySaving > 0 || s.guestsNeeded[cid] > 0 || e.endingLocked() || e.finalizing || s.captureJobRunningLocked(e.runID) {
 		s.mu.Unlock()
 		return errStayAwake
+	}
+	if held := s.heldLocked(e.runID); held != nil {
+		// A stop runs the guest again first, which a hold does not allow.
+		frozen := e.paused && !e.pausing
+		if asleep {
+			frozen = e.asleepRunning && e.asleepHalted
+		}
+		s.mu.Unlock()
+		return s.leaveHeld(ctx, cid, held, frozen)
 	}
 	keep := working || s.staysPausedLocked(e)
 	if keep && (asleep || s.rebooting.Load()) {
@@ -119,6 +129,23 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 		return s.stopVMKeepingDisks(ctx, e, "which the operator paused", stoppedForOperatorNote)
 	}
 	return s.haltForOperator(ctx, e, cid)
+}
+
+// leaveHeld is stopForOperator for a session the operator holds, whose VM
+// is left as it stands. A compute pause passes over one that is frozen and
+// comes back for one the hold has yet to freeze. A reboot, which no paused
+// VM outlives, is refused with the hold unless the VM has stopped already.
+func (s *Scheduler) leaveHeld(ctx context.Context, cid runtime.ID, held *HeldError, frozen bool) error {
+	if !s.rebooting.Load() {
+		if frozen {
+			return nil
+		}
+		return errStayAwake
+	}
+	if info, err := s.cfg.Runtime.Inspect(ctx, cid); errors.Is(err, runtime.ErrNotFound) || err == nil && info.Exited {
+		return nil
+	}
+	return held
 }
 
 // haltForOperator is haltLive for a compute pause, whatever the agent is

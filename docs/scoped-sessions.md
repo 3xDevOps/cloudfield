@@ -194,6 +194,13 @@ stay paused past its stop mark, is not stopped:
   server takes starts again. Let the turn end and answer the request, or
   end the session, then prepare the reboot again.
 
+A session the operator holds
+([Hold one session](install.md#hold-one-session)) is not stopped by its
+stop mark or by a compute pause while the hold lasts: its VM stays paused
+in memory. `prepare-reboot` is refused with the hold's reason; release the
+hold or end the session, then prepare the reboot again. The stop mark
+applies again once the hold is released.
+
 ## GitHub access
 
 A scoped session has no `gh` login and no git credential of its member.

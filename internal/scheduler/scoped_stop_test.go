@@ -423,6 +423,108 @@ func tokenHolders(t *testing.T, e *testEnv, run domain.RunID) int {
 	return len(holders(t, "made-up-token", filepath.Join(e.sched.accountConfigRoot(), string(run), repositoryTokenDir)))
 }
 
+// heldScopedEnv is a scoped session the operator holds, its VM paused in
+// memory with a repository token. stops counts the stops of any VM, each
+// of which runs the guest again first on the VM runtime.
+func heldScopedEnv(t *testing.T, opts ...func(*Config)) (e *testEnv, hr *haltRuntime, run domain.RunID, stops *atomic.Int32) {
+	t.Helper()
+	stops = new(atomic.Int32)
+	e, _ = newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		mr.stopHook = func() { stops.Add(1) }
+		hr = &haltRuntime{memoryRuntime: mr}
+		return scopedVMs{hr}
+	}, append([]func(*Config){withHolds, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter, cfg.ScopedSessions = time.Nanosecond, time.Hour, true
+		cfg.RepositoryTokens = &vmStateTokens{state: func() string { return "" }}
+	}}, opts...)...)
+	recovered(e.sched)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run = e.runOf(t, cid)
+	if err := e.sched.writeRepositoryToken(run, "example/alpha", repotoken.Token{Value: "made-up-token-0", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	e.sleepRun(t, run)
+	if err := e.sched.HoldForOperator(t.Context(), run, store.HoldProvider, "report 2"); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	if !hr.Halted(t.Context(), cid) || tokenHolders(t, e, run) == 0 {
+		t.Fatalf("the held VM is halted %v with %d token files; want it paused in memory with its token", hr.Halted(t.Context(), cid), tokenHolders(t, e, run))
+	}
+	return e, hr, run, stops
+}
+
+// leftAsItStood fails unless run's held VM is still paused in memory with
+// its token, never stopped, run again or saved.
+func leftAsItStood(t *testing.T, e *testEnv, hr *haltRuntime, run domain.RunID, stops *atomic.Int32, tokens int) {
+	t.Helper()
+	cid := e.cid(t, run)
+	if state := e.sched.Sleep(run); !state.InMemory || !hr.Halted(t.Context(), cid) || stops.Load() != 0 || hr.unhalts.Load() != 0 || hr.saveCount() != 0 || tokenHolders(t, e, run) != tokens {
+		t.Fatalf("the held session reads %+v, halted %v after %d stops, %d unhalts and %d saves, with %d token files of %d; want it left paused in memory",
+			state, hr.Halted(t.Context(), cid), stops.Load(), hr.unhalts.Load(), hr.saveCount(), tokenHolders(t, e, run), tokens)
+	}
+}
+
+// A stop of a VM runs its guest again first, which the operator's hold
+// does not allow: a compute pause leaves a held scoped session's VM paused
+// in memory, and a reboot's preparation is refused with the hold. Once the
+// hold is released each stops the VM, and neither saves its memory.
+func TestAnOperatorPauseOrRebootLeavesAHeldScopedVMAsItStands(t *testing.T) {
+	t.Parallel()
+	for _, reboot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reboot %v", reboot), func(t *testing.T) {
+			t.Parallel()
+			var paused atomic.Bool
+			e, hr, run, stops := heldScopedEnv(t, func(cfg *Config) {
+				cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
+			})
+			ctx := t.Context()
+			tokens := tokenHolders(t, e, run)
+			act := func() error {
+				if reboot {
+					return e.sched.PrepareReboot(ctx)
+				}
+				paused.Store(true)
+				return e.sched.SleepForOperator(ctx)
+			}
+			err := act()
+			var held *HeldError
+			if reboot && (!errors.As(err, &held) || held.Hold.Reason != "report 2") || !reboot && err != nil {
+				t.Fatalf("with the session held: %v", err)
+			}
+			leftAsItStood(t, e, hr, run, stops, tokens)
+			if err = e.sched.ReleaseOperatorHold(ctx, run, HoldActor{}, "report 2 closed"); err != nil {
+				t.Fatalf("release: %v", err)
+			}
+			if err = act(); err != nil {
+				t.Fatalf("after the release: %v", err)
+			}
+			if state := e.sched.Sleep(run); state.InMemory || state.Saved || containerState(e.container(t, run)) != "stopped" || hr.saveCount() != 0 || tokenHolders(t, e, run) != 0 {
+				t.Fatalf("after the release the session reads %+v, its VM %s after %d saves, with %d token files; want it stopped with its disks kept",
+					state, containerState(e.container(t, run)), hr.saveCount(), tokenHolders(t, e, run))
+			}
+		})
+	}
+}
+
+// A hold comes before the stop of a scoped VM whose save would pass its
+// disk limit, as it does before the stop at the mark.
+func TestAHeldScopedVMPastItsDiskLimitIsNotStopped(t *testing.T) {
+	t.Parallel()
+	e, hr, run, stops := heldScopedEnv(t, func(cfg *Config) { cfg.RunDiskBytes = 1 << 40 })
+	tokens := tokenHolders(t, e, run)
+	entry := e.entryOf(run)
+	e.sched.mu.Lock()
+	entry.diskAllowance, entry.disk.at = 1, time.Now()
+	e.sched.mu.Unlock()
+	if !e.sched.saveOverLimit(entry, 1<<30) {
+		t.Fatal("the save would not pass the disk limit")
+	}
+	if err := e.sched.unloadIdle(t.Context(), entry); err != errStayAwake {
+		t.Fatalf("unloadIdle of a held VM = %v, want the VM left as it is", err)
+	}
+	leftAsItStood(t, e, hr, run, stops, tokens)
+}
+
 // An operator's compute pause and reboot preparation write no memory of a
 // scoped session to disk: a VM that is awake and one paused in memory are
 // stopped with their disks kept, and neither keeps its repository token.
