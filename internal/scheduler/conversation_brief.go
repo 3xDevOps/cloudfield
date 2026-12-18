@@ -122,6 +122,11 @@ func (s *Scheduler) newSandboxLine(run *domain.Run, reopened gitengine.Reopened,
 			branch, where = cmp.Or(run.Extras[i].WorkingBranch, run.Extras[i].Branch), run.Extras[i].Path
 		}
 		at := c.At[:min(len(c.At), 12)]
+		// A restored disk holds what the session left, wherever its
+		// branch is now.
+		if c.Restored {
+			c.How = gitengine.ReopenReused
+		}
 		switch c.How {
 		case gitengine.ReopenReused:
 			fmt.Fprintf(&b, " %s is the checkout of %s the session had, as it was left.", where, branch)

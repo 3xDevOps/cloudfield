@@ -77,9 +77,9 @@ func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	// Before any transfer starts, both raw images and flatten directories
 	// left by the previous server are disposable.
-	scratch, err := os.ReadDir(s.cfg.StateDir)
-	if err != nil {
-		return fmt.Errorf("scheduler: list checkout scratch: %w", err)
+	scratch, listErr := os.ReadDir(s.cfg.StateDir)
+	if listErr != nil {
+		return fmt.Errorf("scheduler: list checkout scratch: %w", listErr)
 	}
 	for _, f := range scratch {
 		suffix, ok := strings.CutPrefix(f.Name(), ".park-")

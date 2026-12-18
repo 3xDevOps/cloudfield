@@ -207,7 +207,7 @@ func (s *Store) FlattenCheckoutDisk(ctx context.Context, path, base, dst string)
 	if err = os.Chmod(raw, 0o600); err != nil {
 		return fail(err)
 	}
-	if digest, err = fileDigest(raw); err != nil {
+	if digest, err = fileDigest(ctx, raw); err != nil {
 		return fail(err)
 	}
 	if err = os.Rename(raw, dst); err != nil {
@@ -262,7 +262,7 @@ func (s *Store) RestoreCheckoutDisk(ctx context.Context, raw, digest, path strin
 	if err = copyDisk(ctx, raw, copied); err != nil {
 		return undo(err)
 	}
-	got, err := fileDigest(copied)
+	got, err := fileDigest(ctx, copied)
 	if err != nil {
 		return undo(err)
 	}

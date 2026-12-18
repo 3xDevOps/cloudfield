@@ -2792,6 +2792,10 @@ If the server cannot verify a checkout after publication, it tries to
 save a full image of each checkout disk before release. If any save
 fails, it keeps the source disks and retries. On resume, it restores
 missing disks from these images and leaves existing disks in place.
+If a start fails, the next attempt reuses disks already restored.
+If a missing disk needs a saved image, enable both `carry-git-work` and
+`durable-commits` again before resuming. For a failed restore, check
+the server log for `scheduler: restore parked checkouts`.
 Keep the [recovery files](install.md#what-lives-in-the-data-directory)
 with the server database.
 

@@ -84,7 +84,7 @@ func TestAStoppedVMCheckoutFlattensOverItsRecordedBase(t *testing.T) {
 		t.Fatalf("the checkout's disk: %v", err)
 	}
 
-	if err = e.RestoreVMCheckoutDisk(ctx, run, "/raw", "abc"); err != nil {
+	if err = e.RestoreVMCheckoutDisk(ctx, run, "/raw", "abc", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if want := "/raw abc at " + disk; len(disks.restored) != 1 || disks.restored[0] != want {
@@ -102,7 +102,7 @@ func TestACheckoutDiskIsNotFlattenedOrRestoredOnDoubt(t *testing.T) {
 		if _, err := e.FlattenVMCheckout(t.Context(), run, "/dst"); !errors.Is(err, ErrVMRunning) {
 			t.Fatalf("flatten: %v", err)
 		}
-		if err := e.RestoreVMCheckoutDisk(t.Context(), run, "/raw", "abc"); !errors.Is(err, ErrVMRunning) {
+		if err := e.RestoreVMCheckoutDisk(t.Context(), run, "/raw", "abc", "", ""); !errors.Is(err, ErrVMRunning) {
 			t.Fatalf("restore: %v", err)
 		}
 		if len(disks.flattened)+len(disks.restored) != 0 {

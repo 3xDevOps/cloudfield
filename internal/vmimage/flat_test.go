@@ -61,7 +61,7 @@ func sources(t *testing.T, path, base string) [2]string {
 	t.Helper()
 	var got [2]string
 	for i, file := range []string{path, RootPin(path, base)} {
-		sum, err := fileDigest(file)
+		sum, err := fileDigest(t.Context(), file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestACheckoutDiskFlattensToOneImageAndRestoresFromIt(t *testing.T) {
 	if err != nil || info.Size() != 64<<20 || size != info.Size() || info.Mode().Perm() != 0o600 {
 		t.Fatalf("image %v of %d bytes, %v", info, size, err)
 	}
-	if sum, sumErr := fileDigest(dst); sumErr != nil || sum != digest {
+	if sum, sumErr := fileDigest(t.Context(), dst); sumErr != nil || sum != digest {
 		t.Fatalf("digest %s, the image's is %s, %v", digest, sum, sumErr)
 	}
 	image, err := os.ReadFile(dst)
@@ -257,7 +257,7 @@ func TestARestoreOfAnUnverifiedImageLeavesNothing(t *testing.T) {
 	if err := os.WriteFile(raw, make([]byte, 1<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := fileDigest(raw)
+	digest, err := fileDigest(t.Context(), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestARestoreOfAnUnverifiedImageLeavesNothing(t *testing.T) {
 			t.Fatalf("left %v beside the disk", left)
 		}
 	})
-	if got, sumErr := fileDigest(raw); sumErr != nil || got != digest {
+	if got, sumErr := fileDigest(t.Context(), raw); sumErr != nil || got != digest {
 		t.Fatalf("the image changed: %s, %v", got, sumErr)
 	}
 }
@@ -416,5 +416,17 @@ func TestFlatteningForReleaseUsesTheSaveBand(t *testing.T) {
 	free.Store(6 << 30)
 	if _, _, err := s.FlattenCheckoutDisk(t.Context(), path, base, dst); err != nil {
 		t.Fatalf("flatten above the reserve: %v", err)
+	}
+}
+
+func TestCheckoutImageDigestHonorsCancellation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(path, []byte("image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if _, err := fileDigest(ctx, path); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled image verification: %v", err)
 	}
 }

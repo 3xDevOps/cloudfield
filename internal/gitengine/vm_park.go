@@ -82,8 +82,11 @@ func (e *Engine) FlattenVMCheckout(ctx context.Context, key domain.RunID, dst st
 // RestoreVMCheckoutDisk makes the disk of key's checkout in a VM from the
 // raw image raw, whose SHA-256 must be digest, and records the disk's new
 // base. The checkout's directory must be there and hold no disk, and the
-// VM must be known to be stopped. raw is only read.
-func (e *Engine) RestoreVMCheckoutDisk(ctx context.Context, key domain.RunID, raw, digest string) error {
+// VM must be known to be stopped. raw is only read. resetAfter and agent
+// are ReopenRunCheckout's: the image holds the git settings a confined
+// sandbox could write, so the disk's next boot replaces them as it does
+// those of a checkout the reopen kept.
+func (e *Engine) RestoreVMCheckoutDisk(ctx context.Context, key domain.RunID, raw, digest, resetAfter, agent string) error {
 	lock := e.snapshotLock(key)
 	lock.Lock()
 	defer lock.Unlock()
@@ -94,8 +97,14 @@ func (e *Engine) RestoreVMCheckoutDisk(ctx context.Context, key domain.RunID, ra
 	// A restored disk already has its branch, index and local refs. A boot
 	// must not install the branch tip or an earlier carry over them, even
 	// if the server stops just after the overlay becomes visible.
-	if meta.Head != "" {
+	reset := resetAfter != "" && meta.ResetAfter != resetAfter
+	if meta.Head != "" || reset {
 		meta.Head = ""
+		if reset {
+			if err = e.planVMReset(ctx, key, &meta, meta.Origin, resetAfter, agent); err != nil {
+				return err
+			}
+		}
 		if err = e.writeRunMeta(key, meta); err != nil {
 			return err
 		}
@@ -124,7 +133,7 @@ func (e *Engine) RemoveParkedCheckouts(ctx context.Context, run domain.RunID, ke
 	}
 	for _, key := range keys {
 		if _, err := e.existingCheckoutPath(key); err == nil {
-			if err := e.removeRunCheckout(ctx, key, false); err != nil {
+			if err = e.removeRunCheckout(ctx, key, false); err != nil {
 				return err
 			}
 		} else if !errors.Is(err, ErrCheckoutNotFound) {

@@ -9,7 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -19,8 +22,16 @@ import (
 type checkoutImages interface {
 	RemoveParkedCheckouts(context.Context, domain.RunID, []domain.RunID) error
 	FlattenVMCheckout(context.Context, domain.RunID, string) (gitengine.FlatDisk, error)
-	RestoreVMCheckoutDisk(context.Context, domain.RunID, string, string) error
+	RestoreVMCheckoutDisk(ctx context.Context, key domain.RunID, raw, digest, resetAfter, agent string) error
 }
+
+// parkIndex reads the saved checkout images a session's next sandbox
+// takes. The database answers it whether or not recovery storage is on.
+type parkIndex interface {
+	SelectedParks(context.Context, domain.RunID) (map[domain.RunID]artifact.Park, error)
+}
+
+var errRecoveryOff = errors.New("this session's checkout is in a saved image, which the server restores only with carry-git-work and durable-commits enabled")
 
 type checkoutParks interface {
 	ForgetPark(context.Context, domain.RunID, domain.RunID, artifact.Digest) error
@@ -92,15 +103,26 @@ func (s *Scheduler) parkCheckout(ctx context.Context, key domain.RunID, c artifa
 	return receipt, errors.Join(err, f.Close())
 }
 
-func (s *Scheduler) restoreCheckoutParks(ctx context.Context, run *domain.Run, reopened gitengine.Reopened) error {
-	if s.parks == nil || elsewhere(run) {
-		return nil
+// A failed start keeps completed disks. Return their status even when
+// another image fails, without changing the sidecar's copy in place.
+func (s *Scheduler) restoreCheckoutParks(ctx context.Context, run *domain.Run, reopened gitengine.Reopened, resetAfter string) (gitengine.Reopened, error) {
+	index := s.parkIndex
+	if s.parks != nil {
+		index = s.parks
 	}
-	selected, err := s.parks.SelectedParks(ctx, run.ID)
-	if err != nil {
-		return err
+	if index == nil || elsewhere(run) {
+		return reopened, nil
 	}
-	for _, checkout := range reopened {
+	selected, err := index.SelectedParks(ctx, run.ID)
+	if err != nil || len(selected) == 0 {
+		return reopened, err
+	}
+	out := slices.Clone(reopened)
+	var group errgroup.Group
+	// Let a second disk make progress beside a slow one, but keep at most
+	// two full-size temporary images per start.
+	group.SetLimit(2)
+	for i, checkout := range out {
 		p, ok := selected[checkout.Key]
 		if !ok {
 			continue
@@ -109,22 +131,27 @@ func (s *Scheduler) restoreCheckoutParks(ctx context.Context, run *domain.Run, r
 		if checkout.How == gitengine.ReopenReused || !p.Readable {
 			continue
 		}
-		if s.images == nil || p.Generation > run.VMGeneration {
-			return errors.New("scheduler: cannot restore this parked checkout")
+		if s.parks == nil || s.images == nil || s.cfg.StateObjects == nil {
+			// No restore has started: this holds for every checkout or none.
+			return reopened, errRecoveryOff
 		}
-		path, err := s.cfg.StateObjects.RestorePark(ctx, p, s.cfg.StateDir)
-		if err != nil {
-			return err
-		}
-		err = s.images.RestoreVMCheckoutDisk(ctx, checkout.Key, path, hex.EncodeToString(p.Disk[:]))
-		if err = errors.Join(err, os.Remove(path)); err != nil {
-			return err
-		}
+		group.Go(func() error {
+			if p.Generation > run.VMGeneration {
+				return errors.New("scheduler: cannot restore this parked checkout")
+			}
+			path, restoreErr := s.cfg.StateObjects.RestorePark(ctx, p, s.cfg.StateDir)
+			if restoreErr != nil {
+				return restoreErr
+			}
+			restoreErr = s.images.RestoreVMCheckoutDisk(ctx, checkout.Key, path, hex.EncodeToString(p.Disk[:]), resetAfter, run.Harness)
+			out[i].Restored = restoreErr == nil
+			return errors.Join(restoreErr, os.Remove(path))
+		})
 	}
-	if len(selected) != 0 {
-		return errors.New("scheduler: parked checkout missing from session")
+	if err = group.Wait(); err == nil && len(selected) != 0 {
+		err = errors.New("scheduler: parked checkout missing from session")
 	}
-	return nil
+	return out, err
 }
 
 func (s *Scheduler) checkParkSelection(ctx context.Context, id domain.RunID, req parkRequest) error {
