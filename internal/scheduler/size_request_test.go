@@ -3,6 +3,7 @@ package scheduler
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -69,5 +70,133 @@ func TestASizeRequestIsAnsweredOnlyByTheMemberItAsks(t *testing.T) {
 	}
 	if err = e.sched.AnswerSizeRequest(ctx, run.ID, id, owner, true); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("an answer to an ended operation: %v", err)
+	}
+	if _, still := shown(); still {
+		t.Fatal("the request of an ended operation stayed up after its answer was refused")
+	}
+}
+
+func TestACardThatSaysMoreIsAskedAfresh(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "build the app")
+	owner := e.member.ID
+	added := &domain.Member{DisplayName: "Bob", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(ctx, added); err != nil {
+		t.Fatalf("add a member: %v", err)
+	}
+	bob := added.ID
+	op := &store.SizeOp{
+		RunID: run.ID, WorkspaceID: run.WorkspaceID, FromSize: "base", FromMemory: 16 << 30, ToSize: "mem-32", ToMemory: 32 << 30,
+		ByAgent: true, CreatedAt: e.sched.cfg.Now(),
+	}
+	if err := e.db.CreateSizeOp(ctx, op); err != nil {
+		t.Fatalf("record the operation: %v", err)
+	}
+	card := func(terminals ...string) string {
+		return sizeCard(op, "", "8 vCPUs, 16 GiB", "8 vCPUs, 32 GiB", sizeStops{terminals: terminals})
+	}
+	waiting := func() map[domain.MemberID]string {
+		out := map[domain.MemberID]string{}
+		for _, in := range e.sched.PendingInputs(run.ID) {
+			if in.SessionID == domain.SizeSessionID {
+				out[in.For] = in.Body
+			}
+		}
+		return out
+	}
+	both := []domain.MemberID{bob, owner}
+	two := card("build, running", "tab-1, exited")
+	_, twoBody, _ := strings.Cut(two, "\n")
+
+	if err := e.sched.askSize(ctx, op, two, both); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if err := e.sched.AnswerSizeRequest(ctx, run.ID, sizeRequestID(op.ID, owner), owner, true); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	if err := e.sched.askSize(ctx, op, card("build, running"), both); err != nil {
+		t.Fatalf("ask with less to stop: %v", err)
+	}
+	answers, err := e.db.SizeConsents(ctx, op.ID)
+	if got := waiting(); err != nil || !answers[owner].Allow || len(got) != 1 || got[bob] != twoBody {
+		t.Fatalf("a card that says less: answers %v, waiting %v, %v", answers, got, err)
+	}
+
+	three := card("build, running", "tab-1, exited", "deploy, running")
+	_, threeBody, _ := strings.Cut(three, "\n")
+	if err = e.sched.askSize(ctx, op, three, both); err != nil {
+		t.Fatalf("ask with more to stop: %v", err)
+	}
+	answers, err = e.db.SizeConsents(ctx, op.ID)
+	if got := waiting(); err != nil || len(answers) != 0 || len(got) != 2 || got[bob] != threeBody || got[owner] != threeBody {
+		t.Fatalf("a card that says more: answers %v, waiting %v, %v", answers, got, err)
+	}
+
+	if err = e.sched.HideSizeRequests(ctx, run.ID); err != nil {
+		t.Fatalf("take them down: %v", err)
+	}
+	if got := waiting(); len(got) != 0 {
+		t.Fatalf("still waiting after the operation ended: %v", got)
+	}
+}
+
+func TestANotNowEndsTheSizeChangeAndTakesEveryRequestDown(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "build the app")
+	owner := e.member.ID
+	added := &domain.Member{DisplayName: "Bob", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(ctx, added); err != nil {
+		t.Fatalf("add a member: %v", err)
+	}
+	bob := added.ID
+	record := func() *store.SizeOp {
+		op := &store.SizeOp{
+			RunID: run.ID, WorkspaceID: run.WorkspaceID, FromSize: "base", FromMemory: 16 << 30, ToSize: "mem-32", ToMemory: 32 << 30,
+			ByAgent: true, CreatedAt: e.sched.cfg.Now(),
+		}
+		if err := e.db.CreateSizeOp(ctx, op); err != nil {
+			t.Fatalf("record the operation: %v", err)
+		}
+		return op
+	}
+	requests := func() int {
+		return len(slices.DeleteFunc(e.sched.PendingInputs(run.ID), func(in domain.RunInputRequest) bool { return in.SessionID != domain.SizeSessionID }))
+	}
+	both := []domain.MemberID{bob, owner}
+
+	op := record()
+	card := sizeCard(op, "", "8 vCPUs, 16 GiB", "8 vCPUs, 32 GiB", sizeStops{})
+	if state, err := e.sched.settleSizeAsk(ctx, op, card, nil); err != nil || state != sizeConsentReady || requests() != 0 {
+		t.Fatalf("nobody to ask: %v, %v, %d requests", state, err, requests())
+	}
+	if state, err := e.sched.settleSizeAsk(ctx, op, card, both); err != nil || state != sizeConsentWaiting || requests() != 2 {
+		t.Fatalf("asked: %v, %v, %d requests", state, err, requests())
+	}
+	for _, member := range both {
+		if err := e.sched.AnswerSizeRequest(ctx, run.ID, sizeRequestID(op.ID, member), member, true); err != nil {
+			t.Fatalf("%s allows: %v", member, err)
+		}
+	}
+	if state, err := e.sched.settleSizeAsk(ctx, op, card, both); err != nil || state != sizeConsentReady || requests() != 0 {
+		t.Fatalf("both allowed: %v, %v, %d requests", state, err, requests())
+	}
+	if _, err := e.db.AdvanceSizeOp(ctx, op.ID, store.SizeOpPending, store.SizeOpDropped, "", e.sched.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	op = record()
+	if state, err := e.sched.settleSizeAsk(ctx, op, card, both); err != nil || state != sizeConsentWaiting {
+		t.Fatalf("asked again: %v, %v", state, err)
+	}
+	if err := e.sched.AnswerSizeRequest(ctx, run.ID, sizeRequestID(op.ID, bob), bob, false); err != nil {
+		t.Fatalf("not now: %v", err)
+	}
+	if state, err := e.sched.settleSizeAsk(ctx, op, card, both); err != nil || state != sizeConsentDeferred || requests() != 0 {
+		t.Fatalf("after a not now: %v, %v, %d requests", state, err, requests())
+	}
+	if _, err := e.db.OpenSizeOp(ctx, run.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the operation after a not now: %v", err)
 	}
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -42,7 +43,8 @@ func (s SizeOpState) Ended() bool {
 // with both sizes before the sandbox stops. AskedBy is the member who asked,
 // empty when the session's agent did. Detail says, in the server's words,
 // why it ended as it did. ReleasedAt is when the size a done operation gave
-// ended with the sandbox.
+// ended with the sandbox. Card is the text people were last asked to allow,
+// at AskedAt; empty while nobody was asked.
 type SizeOp struct {
 	ID          string
 	RunID       domain.RunID
@@ -56,6 +58,8 @@ type SizeOp struct {
 	Reason      string
 	State       SizeOpState
 	Detail      string
+	Card        string
+	AskedAt     *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	EndedAt     *time.Time
@@ -88,6 +92,10 @@ type SizeOpStore interface {
 	// SetSizeConsent records member's answer to operation op's ask at at,
 	// in place of an earlier one.
 	SetSizeConsent(ctx context.Context, op string, member domain.MemberID, allow bool, at time.Time) error
+	// AskSizeOp records card as what people are asked to allow for pending
+	// operation id from at, and drops every answer to an earlier card.
+	// ErrConflict when the operation is not pending.
+	AskSizeOp(ctx context.Context, id, card string, at time.Time) error
 	// SizeConsents is each member's latest answer to operation op's ask.
 	SizeConsents(ctx context.Context, op string) (map[domain.MemberID]SizeConsent, error)
 }
@@ -100,20 +108,20 @@ type SizeConsent struct {
 }
 
 const sizeOpCols = `id, run_id, workspace_id, from_size, from_memory, to_size, to_memory, by_agent, asked_by, reason,
-	state, detail, created_at, updated_at, ended_at, released_at`
+	state, detail, card, asked_at, created_at, updated_at, ended_at, released_at`
 
 func scanSizeOp(row interface{ Scan(...any) error }) (*SizeOp, error) {
 	var (
-		op               SizeOp
-		created, updated int64
-		ended, released  *int64
+		op                     SizeOp
+		created, updated       int64
+		asked, ended, released *int64
 	)
 	if err := row.Scan(&op.ID, &op.RunID, &op.WorkspaceID, &op.FromSize, &op.FromMemory, &op.ToSize, &op.ToMemory, &op.ByAgent,
-		&op.AskedBy, &op.Reason, &op.State, &op.Detail, &created, &updated, &ended, &released); err != nil {
+		&op.AskedBy, &op.Reason, &op.State, &op.Detail, &op.Card, &asked, &created, &updated, &ended, &released); err != nil {
 		return nil, err
 	}
 	op.CreatedAt, op.UpdatedAt = decodeTime(created), decodeTime(updated)
-	op.EndedAt, op.ReleasedAt = decodeTimePtr(ended), decodeTimePtr(released)
+	op.AskedAt, op.EndedAt, op.ReleasedAt = decodeTimePtr(asked), decodeTimePtr(ended), decodeTimePtr(released)
 	return &op, nil
 }
 
@@ -225,6 +233,29 @@ func (d *DB) SetSizeConsent(ctx context.Context, op string, member domain.Member
 	if _, err = d.db.ExecContext(ctx, `INSERT INTO run_size_consents (op_id, member_id, allow, at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (op_id, member_id) DO UPDATE SET allow = excluded.allow, at = excluded.at`, op, member, allow, stamp); err != nil {
 		return fmt.Errorf("store: record an answer to size operation %s: %w", op, mapConstraint(err, ErrNotFound))
+	}
+	return nil
+}
+
+func (d *DB) AskSizeOp(ctx context.Context, id, card string, at time.Time) error {
+	stamp, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: ask about size operation %s: %w", id, err)
+	}
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE run_size_ops SET card = ?, asked_at = ?, updated_at = ? WHERE id = ? AND state = ?`,
+			card, stamp, stamp, id, SizeOpPending)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return cmp.Or(err, ErrConflict)
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM run_size_consents WHERE op_id = ?`, id)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("store: ask about size operation %s: %w", id, err)
 	}
 	return nil
 }

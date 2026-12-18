@@ -4633,6 +4633,8 @@ CREATE TABLE run_size_ops (
 	reason       TEXT NOT NULL DEFAULT '',
 	state        TEXT NOT NULL CHECK (state IN ('pending', 'stopping', 'starting', 'reverting', 'done', 'undone', 'dropped')),
 	detail       TEXT NOT NULL DEFAULT '',
+	card         TEXT NOT NULL DEFAULT '',
+	asked_at     INTEGER,
 	created_at   INTEGER NOT NULL,
 	updated_at   INTEGER NOT NULL,
 	ended_at     INTEGER,
