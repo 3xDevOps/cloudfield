@@ -1,0 +1,247 @@
+package fleetsession
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+const (
+	testOperator = "operator-1"
+	testCell     = "cell-1"
+	testWorker   = "worker-1"
+	teamA        = "taaaaaaaaaaaa"
+	teamB        = "tbbbbbbbbbbbb"
+)
+
+func testKey(seed byte) ed25519.PrivateKey {
+	return ed25519.NewKeyFromSeed(slices.Repeat([]byte{seed}, ed25519.SeedSize))
+}
+
+func keys(key ed25519.PrivateKey) func(time.Time) []ed25519.PublicKey {
+	return func(time.Time) []ed25519.PublicKey { return []ed25519.PublicKey{key.Public().(ed25519.PublicKey)} }
+}
+
+// machine records what the checks put in force. fail, when set, is what
+// every call returns.
+type machine struct {
+	mu   sync.Mutex
+	acts []string
+	fail error
+}
+
+func (m *machine) act(what string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail != nil {
+		return m.fail
+	}
+	m.acts = append(m.acts, what)
+	return nil
+}
+
+func (m *machine) TeamLimits(_ context.Context, team teamkey.Key, _ operator.Limits) error {
+	return m.act("limits " + team.String())
+}
+func (m *machine) CellSettings(context.Context, workercheck.Settings) error { return m.act("settings") }
+func (m *machine) TeamRemoved(_ context.Context, team teamkey.Key) error {
+	return m.act("removed " + team.String())
+}
+
+func (m *machine) done() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.acts)
+}
+
+type bench struct {
+	t         *testing.T
+	dir       string
+	joined    *fleetlink.Joined
+	identity  ed25519.PrivateKey
+	placement ed25519.PrivateKey
+	machine   *machine
+	now       time.Time
+}
+
+func newBench(t *testing.T) *bench {
+	t.Helper()
+	b := &bench{t: t, dir: t.TempDir(), identity: testKey(1), placement: testKey(2), machine: &machine{}, now: time.Now().UTC().Truncate(time.Second)}
+	if err := os.MkdirAll(filepath.Join(b.dir, "host"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.joined = &fleetlink.Joined{WorkerID: testWorker}
+	b.joined.Operator, b.joined.CellID = testOperator, testCell
+	return b
+}
+
+func (b *bench) parts() Parts {
+	return Parts{Identity: keys(b.identity), Placement: keys(b.placement), Enforcer: b.machine}
+}
+
+func (b *bench) start() *Sessions {
+	b.t.Helper()
+	s, err := Start(b.t.Context(), b.dir, b.joined, b.parts())
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return s
+}
+
+// assign hands the fleet link's hook a serve order for team at epoch.
+func (b *bench) assign(s *Sessions, team string, epoch, seq int64) error {
+	order := checktest.Sign(b.identity, signed.ServeOrder, workercheck.ServeOrder{
+		Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, TeamID: team, Epoch: epoch,
+		Action: workercheck.ActionAssign, Address: "controller.test:2222", Seq: seq, IssuedAt: signed.At(b.now),
+	})
+	return s.Options(fleetlink.Options{}).ApplyAssignment(b.t.Context(), testOperator, testCell, string(signed.ServeOrder), order, keys(b.identity)(b.now), b.now)
+}
+
+// limit hands the fleet link's hook a limits document for team.
+func (b *bench) limit(s *Sessions, team string, seq uint64) error {
+	limitsKey := testKey(3)
+	doc := checktest.Sign(limitsKey, signed.Limits, limitsv1.Document{
+		Version: 1, MinReader: 1, Operator: testOperator, TeamID: team, Seq: seq,
+		IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)), Limits: operator.Limits{VCPUs: 8, MemoryBytes: 16 << 30},
+	})
+	return s.Options(fleetlink.Options{}).ApplyPolicy(b.t.Context(), testOperator, testCell, string(signed.Limits), doc, keys(limitsKey)(b.now), b.now)
+}
+
+// open opens a link for the controller of team that holds host, at epoch.
+func (b *bench) open(s *Sessions, team string, epoch int64, host ed25519.PrivateKey) (*workercheck.Link, error) {
+	public := host.Public().(ed25519.PublicKey)
+	certificate := checktest.Sign(b.identity, signed.TeamCertificate, workercheck.TeamCertificate{
+		Version: 1, Operator: testOperator, CellID: testCell, TeamID: team, Epoch: epoch,
+		PublicKey: base64.RawURLEncoding.EncodeToString(public), IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)),
+	})
+	l, _, err := s.Worker().OpenLink(certificate, public, b.now)
+	return l, err
+}
+
+func TestAMachineThatLacksAPartHasNoSessionPath(t *testing.T) {
+	b := newBench(t)
+	for name, strip := range map[string]func(*Parts){
+		"the identity keys in force":      func(p *Parts) { p.Identity = nil },
+		"the placement keys in force":     func(p *Parts) { p.Placement = nil },
+		"what holds a team to its limits": func(p *Parts) { p.Enforcer = nil },
+	} {
+		parts := b.parts()
+		strip(&parts)
+		if _, err := Start(t.Context(), b.dir, b.joined, parts); err == nil || !strings.Contains(err.Error(), "lacks "+name) {
+			t.Errorf("start without %s = %v", name, err)
+		}
+	}
+	if _, err := Start(t.Context(), b.dir, b.joined, Parts{}); err == nil || strings.Count(err.Error(), ",") != 2 {
+		t.Errorf("start with no part = %v", err)
+	}
+	unnamed := &fleetlink.Joined{WorkerID: testWorker}
+	if _, err := Start(t.Context(), b.dir, unnamed, b.parts()); err == nil || !strings.Contains(err.Error(), "no machine certificate") {
+		t.Errorf("start of a worker no certificate named = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(b.dir, "host", "checks.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused start left state: %v", err)
+	}
+}
+
+// A call acts for the team of the link it came on, while the worker's
+// checks hold that link open, whatever else is on the machine.
+func TestACallActsForTheTeamOfItsLink(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	for _, team := range []string{teamA, teamB} {
+		if err := b.assign(s, team, 3, 1); err != nil {
+			t.Fatalf("assign %s: %v", team, err)
+		}
+		if err := b.limit(s, team, 1); err != nil {
+			t.Fatalf("limits of %s: %v", team, err)
+		}
+	}
+	if got := b.machine.done(); !slices.Equal(got, []string{"limits " + teamA, "limits " + teamB}) {
+		t.Errorf("the assignments put in force %v", got)
+	}
+	a, err := b.open(s, teamA, 3, testKey(11))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := b.open(s, teamB, 3, testKey(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if team, err := s.Team(WithLink(t.Context(), a)); err != nil || team != teamA {
+		t.Errorf("a call on team A's link acts for %q, %v", team, err)
+	}
+	if team, err := s.Team(WithLink(t.Context(), other)); err != nil || team != teamB {
+		t.Errorf("a call on team B's link acts for %q, %v", team, err)
+	}
+	if team, err := s.Team(t.Context()); err == nil {
+		t.Errorf("a call on no link acts for %q", team)
+	}
+	if team, err := s.Team(WithLink(t.Context(), nil)); err == nil {
+		t.Errorf("a call on a nil link acts for %q", team)
+	}
+	// A link the checks did not open names no team, whatever it says.
+	forged := &workercheck.Link{Team: teamA, Controller: a.Controller, Epoch: a.Epoch}
+	if team, err := s.Team(WithLink(t.Context(), forged)); !errors.Is(err, workercheck.ErrLinkClosed) {
+		t.Errorf("a call on a link the checks did not open acts for %q, %v", team, err)
+	}
+
+	// A controller at a higher epoch closes the team's earlier link, and
+	// only that team's.
+	if err = b.assign(s, teamA, 4, 2); err != nil {
+		t.Fatal(err)
+	}
+	if team, err := s.Team(WithLink(t.Context(), a)); !errors.Is(err, workercheck.ErrLinkClosed) {
+		t.Errorf("a call on a link of an earlier epoch acts for %q, %v", team, err)
+	}
+	if team, err := s.Team(WithLink(t.Context(), other)); err != nil || team != teamB {
+		t.Errorf("team B's link after team A's epoch rose: %q, %v", team, err)
+	}
+	s.Worker().CloseLink(other)
+	if team, err := s.Team(WithLink(t.Context(), other)); !errors.Is(err, workercheck.ErrLinkClosed) {
+		t.Errorf("a call on a closed link acts for %q, %v", team, err)
+	}
+}
+
+// What the checks hold outlasts a restart, and a machine that cannot put
+// it back in force has no session path.
+func TestARestartPutsBackWhatTheChecksHold(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	if err := b.assign(s, teamA, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.limit(s, teamA, 1); err != nil {
+		t.Fatal(err)
+	}
+	b.machine = &machine{}
+	again := b.start()
+	if got := b.machine.done(); !slices.Equal(got, []string{"limits " + teamA}) {
+		t.Errorf("a restart put in force %v", got)
+	}
+	if _, err := b.open(again, teamA, 3, testKey(11)); err != nil {
+		t.Errorf("a link for the team held before the restart: %v", err)
+	}
+	if _, err := b.open(again, teamB, 3, testKey(12)); !errors.Is(err, workercheck.ErrNotServed) {
+		t.Errorf("a link for a team this machine does not serve: %v", err)
+	}
+	b.machine = &machine{fail: errors.New("the slice cannot be set")}
+	if _, err := Start(t.Context(), b.dir, b.joined, b.parts()); err == nil || !strings.Contains(err.Error(), "the slice cannot be set") {
+		t.Errorf("a start that cannot hold a team to its limits = %v", err)
+	}
+}
