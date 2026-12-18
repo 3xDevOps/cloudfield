@@ -83,10 +83,16 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 		return nil, rpcError(err)
 	}
 	effective := scheduler.EffectiveAwake(settings, s.cfg.Operator.Status())
+	builders, err := s.cfg.Store.CountBuilders(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	var limits protocol.StartLimits
+	limits.Minute, limits.Hour, limits.Day = scheduler.StartLimits(effective.MaxAwakeSessions, builders)
 	effective.MaxWaitingStarts, effective.StartWait, effective.MaxSpares = effective.WaitingStarts(), effective.Wait(), effective.Spares()
 	return protocol.ServerAwakeSettings{
 		Settings: wireAwakeSettings(settings), Effective: wireAwakeSettings(effective),
-		Awake: len(s.cfg.Runs.AwakeSessions()), Cores: cores, CoresAreThreads: !physical, Managed: managed,
+		Awake: len(s.cfg.Runs.AwakeSessions()), Cores: cores, CoresAreThreads: !physical, Managed: managed, StartLimits: limits,
 	}, nil
 }
 

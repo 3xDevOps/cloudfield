@@ -537,7 +537,7 @@ before:
 | `max_awake_sessions` | The most sessions awake at once, subsessions included, across all members. | No limit |
 | `cpu_floor` | Physical cores each awake session is sure of. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's cores less `host_cpu_reserve`. The cores are those the server's CPU affinity allows, two threads of one core counted once; where Linux does not show them, the logical CPUs are counted and the refusal and the settings row say `CPU threads`. | Not checked |
 | `host_cpu_reserve` | Cores taken off the server's count before `cpu_floor` divides it. | None |
-| `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. Before the server first sets one it saves the weight the slice has, and `0` puts that weight back. A weight set stays until the host restarts or another is set. A server whose sessions run in no such slice refuses it. | Left as it is |
+| `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. Before the server first sets one it saves the weight the slice has, and `0` puts that weight back; a weight the host's administrator gave the slice in the meantime shows only after the host restarts. A weight set stays until the host restarts or another is set. A server whose sessions run in no such slice refuses it. | Left as it is |
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
 | `start_wait_seconds` | How long a launch, a subsession or a wake from disk waits before it gives up, at most 30 days. | 24 hours |
 | `max_spares` | The most spare sessions the server keeps. | 16 |
@@ -594,7 +594,8 @@ The launch's page shows those the member may read, each with **Sleep
 now** where they may pause it, and the rest as a count by owner. **Sleep
 now** pauses the session with `run.pause`: it frees its
 awake session at once, and its **Resume** takes one again, waiting like a
-start when none is free.
+start when none is free. A session at work stops in the middle of its
+work, so the page asks first.
 
 Lowering the limit stops nothing that is awake.
 

@@ -20,7 +20,7 @@ async function open(settings: AwakeSettings, operator?: AwakeSettings) {
   })
   const serverAwakeSettings = vi.fn(async (next?: AwakeSettings): Promise<ServerAwakeSettings> => {
     const now = next ?? settings
-    return { settings: now, effective: effective(operator ?? now), awake: 3, cores: 16, managed: operator !== undefined }
+    return { settings: now, effective: effective(operator ?? now), awake: 3, cores: 16, managed: operator !== undefined, start_limits: { minute: 6, hour: 30, day: 120 } }
   })
   render(<AwakeSessionsRow client={{ serverAwakeSettings } as unknown as Api} />)
   await act(async () => {})
@@ -35,22 +35,28 @@ describe('Awake sessions row', () => {
 
     const limit = screen.getByLabelText('Sessions awake at once') as HTMLInputElement
     expect(limit.value).toBe('')
-    expect(limit.placeholder).toBe('No limit')
-    expect((screen.getByLabelText('Waiting launches per member') as HTMLInputElement).placeholder).toBe('8')
-    expect((screen.getByLabelText('Hours a start waits') as HTMLInputElement).placeholder).toBe('24')
-    expect((screen.getByLabelText('Spare sessions') as HTMLInputElement).placeholder).toBe('16')
-    expect(screen.getByText(/Now: 3 awake, no limit; the server has 16 cores\./)).toBeTruthy()
+    expect(limit.placeholder).toBe('Default: no limit')
+    expect((screen.getByLabelText('Waiting launches per member') as HTMLInputElement).placeholder).toBe('Default: 8')
+    expect((screen.getByLabelText('Hours a start waits') as HTMLInputElement).placeholder).toBe('Default: 24')
+    expect((screen.getByLabelText('Spare sessions') as HTMLInputElement).placeholder).toBe('Default: 16')
+    expect(screen.getByText('Awake now').nextElementSibling?.textContent).toBe('3, no limit')
+    expect(screen.getByText('Server').nextElementSibling?.textContent).toBe('16 cores')
+    expect(screen.getByText(/With 16 cores, 2 kept for the host and a minimum of 0\.5, at most 28 sessions are awake\./)).toBeTruthy()
+    expect(screen.getByText(/With the settings in force: 6 a minute, 30 an hour and 120 a day\./)).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('status').textContent).toBe('Save keeps every field and the switch.')
 
     fireEvent.change(limit, { target: { value: '2' } })
-    fireEvent.change(screen.getByLabelText('Cores kept per awake session'), { target: { value: '0.5' } })
+    expect(screen.getByRole('status').textContent).toBe('Unsaved changes. Save keeps every field and the switch.')
+    fireEvent.change(screen.getByLabelText('Minimum cores per awake session'), { target: { value: '0.5' } })
     fireEvent.change(screen.getByLabelText('Hours a start waits'), { target: { value: '1.5' } })
     fireEvent.click(screen.getByRole('switch', { name: 'Limit how fast sessions start' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await act(async () => {})
 
     expect(call).toHaveBeenLastCalledWith({ ...off, max_awake_sessions: 2, cpu_floor: 0.5, start_wait_seconds: 5400, start_brakes: true })
-    expect(screen.getByText(/Now: 3 awake of 2; the server has 16 cores\./)).toBeTruthy()
+    expect(screen.getByText('Awake now').nextElementSibling?.textContent).toBe('3 of 2')
+    expect(screen.getByRole('status').textContent).toBe('Save keeps every field and the switch.')
   })
 
   test('shows what the operator set and takes no change when the operator owns the settings', async () => {
@@ -59,10 +65,11 @@ describe('Awake sessions row', () => {
     const limit = screen.getByLabelText('Sessions awake at once') as HTMLInputElement
     expect(limit.value).toBe('2')
     expect(limit.disabled).toBe(true)
-    expect((screen.getByLabelText('Cores kept per awake session') as HTMLInputElement).value).toBe('0.5')
+    expect((screen.getByLabelText('Minimum cores per awake session') as HTMLInputElement).value).toBe('0.5')
     expect((screen.getByRole('switch', { name: 'Limit how fast sessions start' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText(/These are set by your operator\. Now: 3 awake of 2;/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(screen.getByText(/These are set by your operator\./)).toBeTruthy()
+    expect(screen.getByText('Awake now').nextElementSibling?.textContent).toBe('3 of 2')
   })
 
   test('refuses a fraction where a whole number is needed and a weight past 10000', async () => {

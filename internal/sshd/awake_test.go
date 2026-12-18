@@ -114,7 +114,8 @@ func TestServerAwakeSettingsUnderAnOperator(t *testing.T) {
 	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, struct{}{})
 	var got protocol.ServerAwakeSettings
 	want := protocol.AwakeSettings{MaxAwakeSessions: 2, CPUFloor: 0.5, MaxWaitingStarts: 8, StartWaitSeconds: 60, MaxSpares: 16}
-	if perr != nil || json.Unmarshal(raw, &got) != nil || !got.Managed || got.Effective != want || got.Settings.MaxAwakeSessions != 8 {
+	if perr != nil || json.Unmarshal(raw, &got) != nil || !got.Managed || got.Effective != want || got.Settings.MaxAwakeSessions != 8 ||
+		got.StartLimits != (protocol.StartLimits{Minute: 6, Hour: 30, Day: 120}) {
 		t.Fatalf("settings under an operator = %s, %v; want %+v in force and the stored 8 kept", raw, perr, want)
 	}
 	var awake protocol.ServerAwake

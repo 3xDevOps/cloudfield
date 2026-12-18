@@ -2884,6 +2884,8 @@ export interface ServerAwakeSettings {
   cores_are_threads?: boolean
   /** The operator owns the settings: `effective` is what to show, and a set is refused. */
   managed?: boolean
+  /** The most new sessions that may begin in each window before `start_brakes` holds an unattended one, on or off. */
+  start_limits: { minute: number; hour: number; day: number }
 }
 
 /** server.awake: the awake sessions the caller may read, the one awake

@@ -50,6 +50,14 @@ func startBrakes(slots, members int) []startBrake {
 	}
 }
 
+// StartLimits are the most new sessions start_brakes lets begin in a
+// minute, an hour and a day on a server whose awake limit is slots and
+// which has builders members who may start a session.
+func StartLimits(slots, builders int) (minute, hour, day int) {
+	b := startBrakes(slots, builders)
+	return b[0].limit, b[1].limit, b[2].limit
+}
+
 // brakes are the start brakes in force, none when the setting is off.
 func (s *Scheduler) brakes(ctx context.Context, settings domain.AwakeSettings) ([]startBrake, error) {
 	if !settings.StartBrakes {
