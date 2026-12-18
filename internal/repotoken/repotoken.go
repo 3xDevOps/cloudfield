@@ -1,0 +1,129 @@
+// Package repotoken asks a token broker for a GitHub token that reaches one
+// repository and lasts at most an hour. The broker takes the caller's team
+// from the connection, so the HTTP client the caller supplies carries the
+// identity; a request names only the repository.
+package repotoken
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/github"
+)
+
+const (
+	// MaxLifetime is the longest a token may still have to live when it
+	// arrives.
+	MaxLifetime = time.Hour
+	// clockSkew is how far the broker's clock may run ahead of this one.
+	clockSkew = 30 * time.Second
+	maxReply  = 64 << 10
+	maxToken  = 4096
+)
+
+// ErrDenied reports that the broker refused the repository: it is not one
+// the caller's team installed.
+var ErrDenied = errors.New("the token broker denied the repository")
+
+// ErrUnavailable reports that the broker could not answer now.
+var ErrUnavailable = errors.New("the token broker is unavailable")
+
+// Token is a credential for one repository.
+type Token struct {
+	Value     string
+	ExpiresAt time.Time
+}
+
+// Client asks one broker. It keeps no token: every Token call is a request.
+type Client struct {
+	endpoint string
+	http     *http.Client
+	now      func() time.Time
+}
+
+// New returns a client of the broker at base, an https URL with no path,
+// query or user. The transport of client authenticates the caller; its
+// redirect policy is replaced, since a redirect would carry the request to
+// a server the caller did not name.
+func New(base string, client *http.Client) (*Client, error) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil, fmt.Errorf("repotoken: broker URL: %w", err)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+		return nil, fmt.Errorf("repotoken: broker URL %q must be https://host[:port]", base)
+	}
+	if client == nil {
+		return nil, errors.New("repotoken: an HTTP client that authenticates the caller is required")
+	}
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{endpoint: "https://" + u.Host + "/v1/repository-token", http: &c, now: time.Now}, nil
+}
+
+// Token returns a token for repository, an owner/name. It refuses a reply
+// that is not a token with a positive lifetime of at most MaxLifetime.
+func (c *Client) Token(ctx context.Context, repository string) (Token, error) {
+	if !github.ValidFullName(repository) {
+		return Token{}, fmt.Errorf("repotoken: %q is not an owner/name repository", repository)
+	}
+	body, _ := json.Marshal(struct {
+		Repository string `json:"repository"`
+	}{repository})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return Token{}, fmt.Errorf("repotoken: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Token{}, fmt.Errorf("repotoken: ask for a token for %s: %w", repository, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if err != nil {
+		return Token{}, fmt.Errorf("repotoken: read the broker's reply for %s: %w", repository, err)
+	}
+	if len(data) > maxReply {
+		return Token{}, fmt.Errorf("repotoken: the broker's reply for %s is over %d bytes", repository, maxReply)
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusForbidden:
+		return Token{}, fmt.Errorf("repotoken: %s: %w", repository, ErrDenied)
+	case http.StatusServiceUnavailable:
+		return Token{}, fmt.Errorf("repotoken: %s: %w", repository, ErrUnavailable)
+	default:
+		return Token{}, fmt.Errorf("repotoken: the broker answered %s for %s", resp.Status, repository)
+	}
+	var reply struct {
+		Token     string `json:"token"`
+		ExpiresAt string `json:"expires_at"`
+	}
+	if err = json.Unmarshal(data, &reply); err != nil {
+		return Token{}, fmt.Errorf("repotoken: the broker's reply for %s: %w", repository, err)
+	}
+	if reply.Token == "" || len(reply.Token) > maxToken || strings.ContainsFunc(reply.Token, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return Token{}, fmt.Errorf("repotoken: the broker's reply for %s holds no usable token", repository)
+	}
+	expires, err := time.Parse(time.RFC3339, reply.ExpiresAt)
+	if err != nil {
+		return Token{}, fmt.Errorf("repotoken: the broker's expiry for %s: %w", repository, err)
+	}
+	now := c.now()
+	if !expires.After(now) {
+		return Token{}, fmt.Errorf("repotoken: the token for %s expired at %s", repository, expires.UTC().Format(time.RFC3339))
+	}
+	if expires.Sub(now) > MaxLifetime+clockSkew {
+		return Token{}, fmt.Errorf("repotoken: the token for %s lasts until %s, over the %s limit", repository, expires.UTC().Format(time.RFC3339), MaxLifetime)
+	}
+	return Token{Value: reply.Token, ExpiresAt: expires.UTC()}, nil
+}
