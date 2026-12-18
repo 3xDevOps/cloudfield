@@ -1947,6 +1947,16 @@ go test -count=1 -v -run 'TestTwoTeams/G11' ./internal/twoteam/
 `make release-binaries` runs it first, so no release is built on a
 failing suite. `make test` runs it too.
 
+Some rows are tests of another package, which `make test-two-team` runs by
+name: what a worker's checks take from the fleet link
+(`TWO_TEAM_LINK_TESTS`, in `internal/fleetlink`), what a server answers
+under an operator's file (`TWO_TEAM_SERVER_TESTS`, in `internal/sshd`, and
+`TWO_TEAM_USAGE_TESTS`, in `internal/quota`) and where giving up a
+team's disk stops (`TWO_TEAM_DISK_TESTS`, in `internal/teamslice`).
+`go test -run` passes when its pattern matches nothing, so the target
+fails unless every test named there ran and passed. Rename one in the
+`Makefile` too.
+
 `required` in `internal/twoteam/rules_test.go` lists every rule and the
 cases its row must hold. The test fails when a rule has no row or a row
 lacks a case. A case that needs a real worker, or code that is not built
