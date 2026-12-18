@@ -101,6 +101,23 @@ func (s *Server) HoldRequest() (func(), bool) {
 	}), true
 }
 
+// EdgeConnOpening counts one connection the edge was told to send as open
+// until the returned func runs, and as one that came when the server is
+// closed to clients. It is no use by a member.
+func (s *Server) EdgeConnOpening() func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.quiet != nil {
+		s.arrived = true
+	}
+	s.localCalls++
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		s.localCalls--
+		s.mu.Unlock()
+	})
+}
+
 // hostLink counts a worker host's connection, which is no client, until
 // the returned func runs.
 func (s *Server) hostLink() func() {

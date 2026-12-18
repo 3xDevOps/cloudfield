@@ -75,8 +75,12 @@ func (a *Agent) open(s *session, m edgeproto.Open) {
 		a.relayed[m.ConnID] = cancel
 	}
 	a.mu.Unlock()
+	opened := func() {}
+	if a.cfg.SSH != nil {
+		opened = a.cfg.SSH.EdgeConnOpening()
+	}
 	a.reply(s, edgeproto.OpenResult{ConnID: m.ConnID})
-	go a.attach(ctx, s, m, grant, slots)
+	go a.attach(ctx, s, m, grant, slots, opened)
 }
 
 func (a *Agent) reply(s *session, m edgeproto.Message) {
@@ -91,13 +95,15 @@ func (a *Agent) reply(s *session, m edgeproto.Message) {
 // until the connection closes; ending ctx closes it. A regional relay
 // that cannot be attached at is left out of s's choice until its next
 // measurement, and the edge told at once that this server has no relay.
-func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant edgeproto.Grant, slots chan struct{}) {
+// opened runs once the connection is handed on or has failed.
+func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant edgeproto.Grant, slots chan struct{}, opened func()) {
 	url, bearer := a.origin+edgeproto.DataPath(m.ConnID), m.Ticket
 	if m.RegionalRelay != "" {
 		url, bearer = m.RegionalRelay+edgeproto.RegionalConnPath(m.ConnID), m.RegionalPass
 	}
 	c, cancel, err := dial(ctx, url, http.Header{"Authorization": {"Bearer " + bearer}}, a.attachDeadline)
 	if err != nil {
+		opened()
 		<-slots
 		slog.Warn("edge: attach data socket", "conn", m.ConnID, "error", err)
 		if m.RegionalRelay != "" && ctx.Err() == nil {
@@ -127,11 +133,13 @@ func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant 
 	if ctx.Err() != nil {
 		// Run returned between the dial and the registration above, so
 		// stop never saw this connection.
+		opened()
 		_ = rc.Close()
 		return
 	}
 	slog.Debug("edge: relayed connection", "conn", m.ConnID, "kind", m.Kind, "client", m.ClientAddr,
 		"provider", grant.Account.Provider, "subject", grant.Account.Subject, "device", grant.DeviceID)
+	opened()
 	switch m.Kind {
 	case edgeproto.KindHTTP:
 		a.serveHTTP(ctx, s, rc)
