@@ -99,7 +99,8 @@ func TestSizeLimitsByKind(t *testing.T) {
 		t.Errorf("Seal of a grant over the limit = %v", err)
 	}
 	for _, kind := range []Kind{Limits, Settings} {
-		large, err := Seal(key, kind, make([]byte, 40_000))
+		var large string
+		large, err = Seal(key, kind, make([]byte, 40_000))
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}

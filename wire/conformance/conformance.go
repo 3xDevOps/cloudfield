@@ -471,7 +471,8 @@ func (s suite) process(t *testing.T) {
 	if string(out) != "typed\n" {
 		t.Errorf("stdout after the write is %q, want %q", out, "typed\n")
 	}
-	if st, err := s.processes(t).Status(within(t, time.Minute), &workerv1.StatusRequest{VmId: vm, ProcessId: "p1"}); err != nil || st.GetExited() {
+	st, err := s.processes(t).Status(within(t, time.Minute), &workerv1.StatusRequest{VmId: vm, ProcessId: "p1"})
+	if err != nil || st.GetExited() {
 		t.Errorf("status of a process that reads its input answered %v, %v", st, err)
 	}
 	if _, err = s.processes(t).Write(within(t, time.Minute), &workerv1.WriteRequest{VmId: vm, ProcessId: "p1", Close: true}); err != nil {
@@ -562,7 +563,8 @@ func (s suite) refusedProcessCalls(t *testing.T) {
 		_, err = p.Start(ctx, &workerv1.StartRequest{VmId: vm, ProcessId: "p3", Argv: []string{"/bin/sh"}, Generation: generation})
 		wantCode(t, "start in another generation of a VM", err, codes.NotFound)
 	}
-	if state, err := p.Status(ctx, &workerv1.StatusRequest{VmId: vm, ProcessId: "p2"}); err != nil || state.GetExited() {
+	state, err := p.Status(ctx, &workerv1.StatusRequest{VmId: vm, ProcessId: "p2"})
+	if err != nil || state.GetExited() {
 		t.Errorf("after signals to other generations, the process is %v, %v", state, err)
 	}
 	_, err = p.Read(ctx, &workerv1.ReadRequest{VmId: vm, ProcessId: "p2"})

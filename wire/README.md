@@ -64,5 +64,6 @@ The image needs `/bin/sh`, `cat` and `sleep`.
 ## Generated code
 
 `*.pb.go` is generated from the `.proto` beside it by buf v1.75.0 with
-protoc-gen-go v1.36.11 and protoc-gen-go-grpc v1.6.2, the tools the
-repository's `make proto` pins.
+protoc-gen-go v1.36.11 and protoc-gen-go-grpc v1.6.2. `make proto` at the
+repository root regenerates it, and `make test-wire` there runs this
+module's tests.
