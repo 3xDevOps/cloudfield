@@ -22,7 +22,7 @@ func TestBackupRestoreConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("aether.db", filepath.Join(src, "cloudfield.db")); err != nil {
+	if err = os.Symlink("aether.db", filepath.Join(src, "cloudfield.db")); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(server.StorePath(src))
@@ -32,18 +32,18 @@ func TestBackupRestoreConversation(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	w := &domain.Workspace{Name: "project"}
 	m := &domain.Member{DisplayName: "Developer", PublicKey: deviceKey(t), Role: domain.RoleCollaborator, Color: "#e6194b"}
-	if err := db.CreateWorkspace(ctx, w); err != nil {
+	if err = db.CreateWorkspace(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateMember(ctx, m); err != nil {
+	if err = db.CreateMember(ctx, m); err != nil {
 		t.Fatal(err)
 	}
 	run := &domain.Run{MemberID: m.ID, WorkspaceID: w.ID, Status: domain.RunRunning,
 		Mode: domain.LaunchTUI, Harness: "claude", Task: "check build"}
-	if err := db.CreateRun(ctx, run); err != nil {
+	if err = db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetRunAgentSession(ctx, run.ID, "conversation-1"); err != nil {
+	if err = db.SetRunAgentSession(ctx, run.ID, "conversation-1"); err != nil {
 		t.Fatal(err)
 	}
 	r := string(run.ID)

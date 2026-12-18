@@ -184,7 +184,7 @@ func snapshotFiles(dir string, out io.Writer) error {
 			return fmt.Errorf("unsupported file in snapshot: %s", name)
 		}
 		var st unix.Statx_t
-		if err := unix.Statx(unix.AT_FDCWD, filepath.Join(dir, name), unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MNT_ID, &st); err != nil {
+		if err = unix.Statx(unix.AT_FDCWD, filepath.Join(dir, name), unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MNT_ID, &st); err != nil {
 			return err
 		}
 		if st.Mnt_id != root.Mnt_id || st.Mask&unix.STATX_MNT_ID == 0 {
@@ -201,7 +201,7 @@ func publishRecovery(temp, dest string) error {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
-	if err := rootfs.RenameNoReplace(parent, filepath.Base(temp), parent, filepath.Base(dest)); err != nil {
+	if err = rootfs.RenameNoReplace(parent, filepath.Base(temp), parent, filepath.Base(dest)); err != nil {
 		return fmt.Errorf("publish %s: %w", dest, err)
 	}
 	dir, err := parent.Open(".")
@@ -219,18 +219,19 @@ func checkRecoveryFiles(dir string) (string, error) {
 	}
 	defer func() { _ = root.Close() }()
 	for _, name := range []string{"cloudfield.db", "aether.db", "cloudfield.db-wal", "aether.db-wal"} {
-		info, err := root.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
+		info, statErr := root.Lstat(name)
+		if errors.Is(statErr, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return "", err
+		if statErr != nil {
+			return "", statErr
 		}
 		if info.Mode().IsRegular() {
 			continue
 		}
-		link, err := root.Readlink(name)
-		if err != nil || !(name == "cloudfield.db" && link == "aether.db" || name == "aether.db" && link == "cloudfield.db") {
+		link, linkErr := root.Readlink(name)
+		alias := name == "cloudfield.db" && link == "aether.db" || name == "aether.db" && link == "cloudfield.db"
+		if linkErr != nil || !alias {
 			return "", fmt.Errorf("expected a regular database file or local database alias: %s", name)
 		}
 	}
@@ -241,7 +242,7 @@ func checkRecoveryFiles(dir string) (string, error) {
 	}
 	defer func() { _ = file.Close() }()
 	var header [16]byte
-	if _, err := io.ReadFull(file, header[:]); err != nil {
+	if _, err = io.ReadFull(file, header[:]); err != nil {
 		return "", fmt.Errorf("read %s: %w", db, err)
 	}
 	if string(header[:]) != "SQLite format 3\x00" {
@@ -269,13 +270,13 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 	}
 	defer func() { _ = f.Close() }()
 	sum := sha256.New()
-	if _, err := io.Copy(sum, f); err != nil {
+	if _, err = io.Copy(sum, f); err != nil {
 		return 0, err
 	}
 	if !bytes.Equal(sum.Sum(nil), want) {
 		return 0, errors.New("backup SHA-256 mismatch")
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return 0, err
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(target), ".restore-*")
@@ -285,8 +286,8 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 	defer func() { _ = os.RemoveAll(stage) }()
 	cmd := exec.Command("tar", "--extract", "--numeric-owner", "--same-permissions", "--file=-")
 	cmd.Stdin, cmd.Dir, cmd.Env = f, stage, []string{"LC_ALL=C"}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return 0, fmt.Errorf("tar: %w: %s", err, out)
+	if out, tarErr := cmd.CombinedOutput(); tarErr != nil {
+		return 0, fmt.Errorf("tar: %w: %s", tarErr, out)
 	}
 	path, err := checkRecoveryFiles(stage)
 	if err != nil {
@@ -311,10 +312,10 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 	if err != nil {
 		return 0, err
 	}
-	if err := errors.Join(db.ReconcileRestore(context.Background()), db.Close()); err != nil {
+	if err = errors.Join(db.ReconcileRestore(context.Background()), db.Close()); err != nil {
 		return 0, err
 	}
-	if err := os.WriteFile(filepath.Join(stage, "controller-epoch"), fmt.Appendf(nil, "%d\n", epoch), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(stage, "controller-epoch"), fmt.Appendf(nil, "%d\n", epoch), 0600); err != nil {
 		return 0, err
 	}
 	dir, err := os.Open(stage)

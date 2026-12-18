@@ -73,3 +73,18 @@ func TestReconcileRestoreWaitsForEnrolledHosts(t *testing.T) {
 		t.Fatalf("host changed: %v, %v", got, err)
 	}
 }
+
+func TestReconcileRestoreWaitsForRemoteSpare(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	spare := &domain.Run{
+		WorkspaceID: mustCreateWorkspace(t, db).ID, MemberID: mustCreateMember(t, db).ID,
+		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true, Machine: "host-a",
+	}
+	if err := db.CreateRun(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReconcileRestore(ctx); err == nil || !strings.Contains(err.Error(), "worker reconciliation") {
+		t.Fatalf("restore with remote spare = %v", err)
+	}
+}

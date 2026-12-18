@@ -55,30 +55,30 @@ func (d *DB) ReconcileRestore(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := checkForeignKeys(tx); err != nil {
+	if err = checkForeignKeys(tx); err != nil {
 		return err
 	}
 	// A missing worker report is not evidence that a VM is gone.
 	var pending bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosts WHERE removed_at IS NULL AND lost_at IS NULL)
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosts WHERE removed_at IS NULL AND lost_at IS NULL)
 		OR EXISTS(SELECT 1 FROM runs WHERE machine != '')`).Scan(&pending); err != nil {
 		return fmt.Errorf("check restored placements: %w", err)
 	}
 	if pending {
 		return errors.New("restore requires worker reconciliation: an enrolled host or a remote session is in this backup")
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM host_join_codes"); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM host_join_codes"); err != nil {
 		return fmt.Errorf("expire host join code: %w", err)
 	}
 	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE host_ops SET state = ?, answered_at = ?, error = 'server restored'
+	if _, err = tx.ExecContext(ctx, `UPDATE host_ops SET state = ?, answered_at = ?, error = 'server restored'
 		WHERE state IN (?, ?)`, HostOpInterrupted, now.UnixNano(), HostOpSent, HostOpUnknown); err != nil {
 		return fmt.Errorf("interrupt pending host calls: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE runs SET sandbox_released_at = ? WHERE sandbox_released_at IS NULL`, now.UnixNano()); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE runs SET sandbox_released_at = ? WHERE sandbox_released_at IS NULL`, now.UnixNano()); err != nil {
 		return fmt.Errorf("release restored sessions: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	runs, err := d.ListActiveRuns(ctx)
