@@ -32,7 +32,11 @@ var _ = func(w *Worker) fleetlink.Options {
 	return fleetlink.Options{ApplyPolicy: w.ApplyPolicy, ApplyAssignment: w.ApplyAssignment, RemoveTeam: w.RemoveTeam}
 }
 
-var _ Enforcer = (*SliceEnforcer)(nil)
+var (
+	_ fleetlink.Check          = (*Worker)(nil).ApplyDenyList
+	_ func(time.Time) []string = (*Worker)(nil).StaleLimits
+	_ Enforcer                 = (*SliceEnforcer)(nil)
+)
 
 type signers struct{ identity, placement ed25519.PrivateKey }
 

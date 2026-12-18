@@ -326,6 +326,12 @@ func (b *bench) assign(envelope string) error {
 	return b.w.ApplyAssignment(context.Background(), operatorName, cell, string(signed.ServeOrder), envelope, public(b.identity)(start), start)
 }
 
+// denied hands the worker a deny list as its fleet link does, with the
+// identity key in force.
+func (b *bench) denied(envelope string) error {
+	return b.w.ApplyDenyList(context.Background(), operatorName, cell, string(signed.DenyList), envelope, public(b.identity)(start), start)
+}
+
 // remove hands the worker a machine order as its fleet link does at now,
 // with the placement key in force.
 func (b *bench) remove(order string, now time.Time) error {

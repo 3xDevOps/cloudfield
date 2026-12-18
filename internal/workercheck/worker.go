@@ -17,16 +17,6 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-// Source is the link a document or a call arrived on.
-type Source int
-
-const (
-	// SourceController is a link to one team's controller.
-	SourceController Source = iota
-	// SourceFleet is the worker's own link to the fleet layer.
-	SourceFleet
-)
-
 // Enforcer puts on the machine what the operator's documents say. Each
 // call may be made again with the same values.
 type Enforcer interface {
@@ -59,7 +49,8 @@ type Config struct {
 	// it no limits document. Nil is no limit.
 	LocalLimits func(team teamkey.Key) operator.Limits
 	// Closed is told each link a document from the fleet link closed, so
-	// its connection ends. Nil leaves them to be refused call by call.
+	// its connection ends, before that document is acknowledged. Nil
+	// leaves them to be refused call by call.
 	Closed func(*Link)
 }
 
@@ -342,19 +333,38 @@ func (w *Worker) closed(l *Link) {
 	}
 }
 
-// DenyList takes a deny list, on the fleet link only, and closes the live
-// links it names: cut holds those, and the caller ends their connections.
-func (w *Worker) DenyList(src Source, token string, now time.Time) (cut []*Link, err error) {
-	if src != SourceFleet {
-		return nil, fmt.Errorf("%w: deny list", ErrNotFleetLink)
+// ApplyDenyList takes a deny list from the fleet link. keys are the
+// identity keys in force for operator at now; cellID is the cell the link
+// is for. It returns nil only once the list is stored and every live link
+// it names is closed. The same list again closes them again.
+func (w *Worker) ApplyDenyList(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
+	if err := w.here(kind, operator, cellID); err != nil {
+		return err
+	}
+	if signed.Kind(kind) != signed.DenyList {
+		return fmt.Errorf("%w: a document of kind %q is no deny list", ErrDocument, kind)
 	}
 	var d DenyList
-	if err := open(token, signed.DenyList, w.cfg.Identity(now), &d, func(d *DenyList) int { return d.Version }); err != nil {
-		return nil, err
+	if err := open(envelope, signed.DenyList, keys, &d, func(d *DenyList) int { return d.Version }); err != nil {
+		return err
+	}
+	switch {
+	case d.Seq < 1 || d.IssuedAt.IsZero():
+		return fmt.Errorf("%w: a deny list has a number from 1 and a date", ErrDocument)
+	case now.Before(d.IssuedAt.Add(-signed.ClockTolerance)):
+		return fmt.Errorf("%w: deny list issued at %s", ErrNotYetValid, d.IssuedAt.Format(time.RFC3339))
 	}
 	if err := w.here("deny list", d.Operator, d.CellID); err != nil {
-		return nil, err
+		return err
 	}
+	cut, err := w.deny(d)
+	for _, l := range cut {
+		w.closed(l)
+	}
+	return err
+}
+
+func (w *Worker) deny(d DenyList) ([]*Link, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch held := w.state.Deny; {
@@ -362,9 +372,10 @@ func (w *Worker) DenyList(src Source, token string, now time.Time) (cut []*Link,
 		return nil, fmt.Errorf("%w: deny list %d, holding %d", ErrStale, d.Seq, held.Seq)
 	case d.Seq == held.Seq && !same(d, held):
 		return nil, fmt.Errorf("%w: deny list %d", ErrConflict, d.Seq)
-	}
-	if err := w.update(func(s *State) { s.Deny = d }); err != nil {
-		return nil, err
+	case d.Seq > held.Seq:
+		if err := w.update(func(s *State) { s.Deny = d }); err != nil {
+			return nil, err
+		}
 	}
 	return w.cut(w.denied), nil
 }

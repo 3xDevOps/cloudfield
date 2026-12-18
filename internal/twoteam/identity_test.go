@@ -17,7 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-func (b *bench) deny(serial int64, change func(*workercheck.DenyList)) string {
+func (b *bench) deny(serial uint64, change func(*workercheck.DenyList)) string {
 	d := workercheck.DenyList{Version: 1, Operator: operatorName, CellID: cell, Seq: serial, IssuedAt: signed.At(start)}
 	change(&d)
 	return checktest.Sign(b.identity, signed.DenyList, d)
@@ -68,7 +68,7 @@ var g1 = []ruleCase{
 			"machine":    func(_ *bench, d *workercheck.DenyList) { d.Workers = []string{worker} },
 		} {
 			b := newBench(t)
-			if _, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { change(b, d) }), start); err != nil {
+			if err := b.denied(b.deny(1, func(d *workercheck.DenyList) { change(b, d) })); err != nil {
 				t.Fatal(err)
 			}
 			if what == "machine" {
@@ -102,11 +102,29 @@ var g1 = []ruleCase{
 	{name: "denial-cuts-a-live-link", run: func(t *testing.T) {
 		b := newBench(t)
 		la, lb := b.link(b.a), b.link(b.b)
-		cut, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { d.Controllers = []string{b.a.name} }), start)
-		if err != nil || len(cut) != 1 || cut[0] != la {
-			t.Fatalf("deny list: cut %v, %v; want team A's link only", cut, err)
+		first := b.deny(1, func(d *workercheck.DenyList) { d.Controllers = []string{b.a.name} })
+		apply := func(operatorName, cellID string, kind signed.Kind, keys ...ed25519.PrivateKey) error {
+			return b.w.ApplyDenyList(context.Background(), operatorName, cellID, string(kind), first, public(keys...)(start), start)
 		}
-		_, err = b.w.List(la)
+		refused(t, "the list handed over for another cell", apply(operatorName, "cell-b", signed.DenyList, b.identity), workercheck.ErrScope)
+		refused(t, "the list handed over for another operator", apply("another", cell, signed.DenyList, b.identity), workercheck.ErrScope)
+		refused(t, "the list handed over as a serve order", apply(operatorName, cell, signed.ServeOrder, b.identity), workercheck.ErrDocument)
+		refused(t, "the list with the placement and limits keys", apply(operatorName, cell, signed.DenyList, b.placement, b.limits), workercheck.ErrDocument)
+		refused(t, "a list of another cell", b.denied(b.deny(1, func(d *workercheck.DenyList) { d.CellID = "cell-b" })), workercheck.ErrScope)
+		refused(t, "a list issued a minute on", b.denied(b.deny(1, func(d *workercheck.DenyList) { d.IssuedAt = signed.At(start.Add(time.Minute)) })), workercheck.ErrNotYetValid)
+		// Nowhere to store it: nothing is acknowledged and nothing closes.
+		b.store.fail = true
+		if err := b.denied(first); err == nil {
+			t.Fatal("a deny list was taken with nowhere to store it")
+		}
+		b.store.fail = false
+		if !b.w.Current(la) || len(b.closed) != 0 {
+			t.Fatal("a deny list that was refused or not stored closed a link")
+		}
+		if err := b.denied(first); err != nil || len(b.closed) != 1 || b.closed[0] != la {
+			t.Fatalf("deny list: closed %v, %v; want team A's link only, before the list is acknowledged", b.closed, err)
+		}
+		_, err := b.w.List(la)
 		refused(t, "a call on the denied link", err, workercheck.ErrLinkClosed)
 		_, err = b.w.Create(la, b.grant(b.a, "s1", nil), req("s1"), start)
 		refused(t, "a create on the denied link", err, workercheck.ErrLinkClosed)
@@ -114,8 +132,27 @@ var g1 = []ruleCase{
 		if _, err = b.w.List(lb); err != nil {
 			t.Errorf("team B's link after team A's denial: %v", err)
 		}
-		_, err = b.w.DenyList(workercheck.SourceFleet, b.deny(0, func(*workercheck.DenyList) {}), start)
-		refused(t, "an older deny list", err, workercheck.ErrStale)
+		refused(t, "a deny list numbered 0", b.denied(b.deny(0, func(*workercheck.DenyList) {})), workercheck.ErrDocument)
+		if err = b.denied(b.deny(2, func(d *workercheck.DenyList) { d.Controllers = []string{b.a.name} })); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, "an older deny list", b.denied(first), workercheck.ErrStale)
+		refused(t, "another list under the number held", b.denied(b.deny(2, func(d *workercheck.DenyList) { d.Teams = []string{b.b.team.String()} })), workercheck.ErrConflict)
+		if !b.w.Current(lb) {
+			t.Error("a refused list closed team B's link")
+		}
+
+		// The agent restarts: the list holds before anything arrives, and
+		// the same list again is taken and changes nothing.
+		b.restart()
+		_, _, err = b.w.OpenLink(b.cert(b.a, nil), b.a.hostKey, start)
+		refused(t, "the denied controller after the agent restarts", err, workercheck.ErrDenied)
+		lb = b.link(b.b)
+		before := b.store.state
+		if err = b.denied(b.deny(2, func(d *workercheck.DenyList) { d.Controllers = []string{b.a.name} })); err != nil || !reflect.DeepEqual(before, b.store.state) || !b.w.Current(lb) {
+			t.Errorf("the list held, sent again after the restart: %v", err)
+		}
+		refused(t, "the older list after the restart", b.denied(first), workercheck.ErrStale)
 	}},
 	{name: "fleet-link-down-live-link-stays", run: func(t *testing.T) {
 		b := newBench(t)
@@ -137,9 +174,8 @@ var g1 = []ruleCase{
 			t.Error("the live link was closed with no deny list and no higher epoch")
 		}
 		// The fleet link is back: the list cuts it.
-		cut, err := b.w.DenyList(workercheck.SourceFleet, b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.a.team.String()} }), start)
-		if err != nil || len(cut) != 1 {
-			t.Errorf("the deny list once the fleet link is back: cut %v, %v", cut, err)
+		if err := b.denied(b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.a.team.String()} })); err != nil || !slices.Contains(b.closed, l) {
+			t.Errorf("the deny list once the fleet link is back: closed %v, %v", b.closed, err)
 		}
 	}},
 	{name: "fleet-link-down-expired-new-link-refused", run: func(t *testing.T) {
@@ -481,8 +517,6 @@ var g5 = []ruleCase{
 			_, err = b.w.CreateUnderLease(la, b.lease(b.a, 9, nil), doc, req("s1"), start)
 			refused(t, what+" sent as a create statement", err, workercheck.ErrDocument)
 		}
-		_, err := b.w.DenyList(workercheck.SourceController, deny, start)
-		refused(t, "a deny list on a controller link", err, workercheck.ErrNotFleetLink)
 
 		// Nor does a controller's own signature make one.
 		own := func(kind signed.Kind, payload any) string { return checktest.Sign(b.a.key, kind, payload) }
@@ -494,6 +528,9 @@ var g5 = []ruleCase{
 			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, OrderID: "remove-b", Action: workercheck.ActionRemoveTeam,
 			TeamID: b.b.team.String(), Epoch: 7, WithdrawalSeq: 2, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
 		}), start), workercheck.ErrDocument)
+		refused(t, "a deny list signed by a controller", b.denied(own(signed.DenyList, workercheck.DenyList{
+			Version: 1, Operator: operatorName, CellID: cell, Seq: 1, IssuedAt: signed.At(start), Teams: []string{b.b.team.String()},
+		})), workercheck.ErrDocument)
 		refused(t, "limits signed by a controller", b.policy(signed.Limits, own(signed.Limits, operator.LimitsDocument{
 			Version: 1, MinReader: 1, Operator: operatorName, TeamID: b.a.team.String(), Seq: 2, IssuedAt: start, NotAfter: start.Add(time.Hour),
 			Limits: operator.Limits{VCPUs: 64},
@@ -520,7 +557,8 @@ var g5 = []ruleCase{
 			t.Fatal("a refused document changed a link or the machine")
 		}
 		b.create(lb, b.b, "still-assigned")
-		if err = b.w.Destroy(lb, "still-assigned"); err != nil {
+		err := b.w.Destroy(lb, "still-assigned")
+		if err != nil {
 			t.Fatal(err)
 		}
 
@@ -539,7 +577,7 @@ var g5 = []ruleCase{
 		if !b.w.Current(la) {
 			t.Error("removing team B closed team A's link")
 		}
-		if _, err = b.w.DenyList(workercheck.SourceFleet, deny, start); err != nil {
+		if err = b.denied(deny); err != nil {
 			t.Errorf("control: the deny list: %v", err)
 		}
 	}},

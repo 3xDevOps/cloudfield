@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"time"
 
+	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -69,16 +70,7 @@ type ServeOrder struct {
 
 // DenyList names what is no longer trusted. The list with the highest Seq
 // replaces the others.
-type DenyList struct {
-	Version     int         `json:"version"`
-	Operator    string      `json:"operator"`
-	CellID      string      `json:"cell_id"`
-	Seq         int64       `json:"seq"`
-	IssuedAt    signed.Time `json:"issued_at"`
-	Controllers []string    `json:"controllers"`
-	Workers     []string    `json:"workers"`
-	Teams       []string    `json:"teams"`
-}
+type DenyList = fleetv1.DenyList
 
 // ActionRemoveTeam is the action of a RemoveTeamOrder.
 const ActionRemoveTeam = "remove-team"
@@ -201,7 +193,6 @@ var (
 	ErrStaleEpoch    = errors.New("the epoch is not the team's current one")
 	ErrNotServed     = errors.New("this machine has no order to serve the team")
 	ErrWithdrawn     = errors.New("the team is withdrawn from this machine: nothing new starts here")
-	ErrNotFleetLink  = errors.New("taken only on the fleet link")
 	ErrStale         = errors.New("a newer document is already held")
 	ErrConflict      = errors.New("another document is held under the same number or id")
 	ErrLinkClosed    = errors.New("the link is closed")
