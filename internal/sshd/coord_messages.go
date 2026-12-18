@@ -21,7 +21,7 @@ func init() {
 
 // runReportGet answers a report of another session exactly as one that
 // does not exist: the one lookup is by session and id together.
-func (s *Server) runReportGet(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runReportGet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunReportGetParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -36,10 +36,12 @@ func (s *Server) runReportGet(ctx context.Context, _ domain.MemberID, raw json.R
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunReportGetResult{Report: protocol.StoredReport{
+	out := protocol.StoredReport{
 		ID: report.ID, RunID: string(report.RunID), Outcome: string(report.Outcome), Summary: report.Summary,
 		NextAction: report.NextAction, Body: report.Body, CreatedAt: report.CreatedAt.UTC().Format(time.RFC3339Nano),
-	}}, nil
+	}
+	s.cfg.Carry.Reads(carryViewer(ctx, member)).WireReport(ctx, &out)
+	return protocol.RunReportGetResult{Report: out}, nil
 }
 
 func coordMessagesTarget(s *Server, ctx context.Context, raw json.RawMessage) (permissions.Target, *protocol.Error) {
@@ -138,7 +140,12 @@ func (s *Server) coordMessagesList(ctx context.Context, member domain.MemberID, 
 	if err := s.redactWaitWakes(ctx, member, page.Items); err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.CoordMessagesPageFromStore(page), nil
+	out := protocol.CoordMessagesPageFromStore(page)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	for i := range out.Messages {
+		reads.WireMessage(ctx, &out.Messages[i])
+	}
+	return out, nil
 }
 
 // waitWake reports whether m is a wait's wake: a session's message to

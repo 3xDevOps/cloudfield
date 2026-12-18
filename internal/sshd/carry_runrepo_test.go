@@ -91,6 +91,10 @@ func (f *carryFake) RequestMerge(_ context.Context, _ domain.Run, _ domain.Works
 	if f.askErr != nil {
 		return "", f.askErr
 	}
+	f.withdrawn = append(f.withdrawn, fmt.Sprintf("%s#%d but %q: %s", shown.Repository, shown.PRNumber, "", carry.MergesReplaced))
+	f.waiting = slices.DeleteFunc(f.waiting, func(r carry.Request) bool {
+		return r.Kind == carry.RequestMerge && r.Repository == shown.Repository && r.PRNumber == shown.PRNumber
+	})
 	f.requests, f.shown = append(f.requests, "merge"), shown
 	f.seq++
 	shown.ID = fmt.Sprintf("carry-merge-%d", f.seq)
@@ -682,7 +686,7 @@ func TestCarryMergeAskedTwiceReusesTheRequest(t *testing.T) {
 	if err != nil || len(waiting) != 1 || waiting[0].ID != third.Requested || waiting[0].Base != "dev" {
 		t.Fatalf("waiting = %+v, %v; want only %s with base dev", waiting, err, third.Requested)
 	}
-	if want := fmt.Sprintf("acme/app#12 but %q: replaced", third.Requested); c.carry.lastWithdrawn() != want {
+	if want := `acme/app#12 but "": replaced`; c.carry.lastWithdrawn() != want {
 		t.Fatalf("withdrawn %q, want %q", c.carry.lastWithdrawn(), want)
 	}
 }

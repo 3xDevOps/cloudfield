@@ -110,7 +110,7 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 		overlay := m.Overlay != ""
 		pinned := m.Kind == runtime.MountPinned && m.Subpath != "" && !m.ReadOnly && !overlay
 		p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(len(p.home)), Target: m.ContainerPath, ReadOnly: m.ReadOnly, Overlay: overlay, Pinned: pinned})
-		p.home = append(p.home, home.Share{Source: m.HostPath, Subpath: m.Subpath, ReadOnly: m.ReadOnly || overlay, Hidden: m.HiddenPaths()})
+		p.home = append(p.home, home.Share{Source: m.HostPath, Subpath: m.Subpath, ReadOnly: m.ReadOnly || overlay, NoSymlinks: m.NoSymlinks})
 	}
 	if len(p.home) > 0 {
 		p.links[vsock+"_"+strconv.Itoa(home.Port)] = filepath.Join(dir, homeSocket)

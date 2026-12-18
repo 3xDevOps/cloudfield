@@ -67,6 +67,7 @@ func (s *Server) systemStats(ctx context.Context, member domain.MemberID, params
 		result.ContainersAtMS = snap.ContainersAt.UnixMilli()
 	}
 	admin := s.superAdmin(ctx, member)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	var others protocol.SystemOtherContainers
 	for _, c := range snap.Containers {
 		// No member is shown a spare session, their own included: only a
@@ -82,7 +83,11 @@ func (s *Server) systemStats(ctx context.Context, member domain.MemberID, params
 			}
 			continue
 		}
-		result.Containers = append(result.Containers, systemContainer(c))
+		out := systemContainer(c)
+		if c.Owner.Kind == "run" {
+			out.Title, out.TitleRedacted = reads.Title(ctx, domain.RunID(c.Owner.ID), out.Title)
+		}
+		result.Containers = append(result.Containers, out)
 	}
 	if others.Containers > 0 {
 		result.Others = &others

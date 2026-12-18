@@ -749,14 +749,14 @@ describe('an agent permission request on Needs you', () => {
 describe("a carried session's requests on Needs you", () => {
   const mergeTitle = 'Merge acme/app#7 at 1a2b3c4 into main (squash, as ada-gh)'
   const forceTitle = 'Force-push fix-login-form to acme/app on GitHub (o1a2b3c..n4d5e6f, 2 commits rewritten)'
-  const carried = (id: string, title: string, allow: string, deny: string): AttentionItem => ({
+  const carried = (id: string, title: string, allow: string, deny: string, kind = 'merge'): AttentionItem => ({
     ...base, kind: 'permission', run_id: 'run_c', title: 'Fix the login form', reason: 'Permission requested',
     request: {
-      id, kind: 'permission', title, carry: true,
+      id, kind: 'permission', title, carry: true, carry_kind: kind,
       options: [{ id: 'allow-once', label: allow, kind: 'allow_once' }, { id: 'deny-once', label: deny, kind: 'reject_once' }],
     },
   })
-  const items = [carried('carry-merge', mergeTitle, 'Merge', 'Not now'), carried('carry-force', forceTitle, 'Force push', 'Keep history')]
+  const items = [carried('carry-merge', mergeTitle, 'Merge', 'Not now'), carried('carry-force', forceTitle, 'Force push', 'Keep history', 'force_push')]
 
   async function show() {
     const cards = await showNeedsYou(items)
@@ -777,6 +777,70 @@ describe("a carried session's requests on Needs you", () => {
     fireEvent.click(force.getByRole('button', { name: 'Keep history' }))
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-force', 'deny-once'))
     expect(await force.findByText('Answered')).toBeDefined()
+  })
+
+  it('labels only a start request as one, in the neutral style, and keeps a merge or force push a permission in the confirm style', async () => {
+    const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
+    const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
+    const card = (title: string) => within(cards.getByText(title).closest('li')!)
+    for (const [title, allow] of [[mergeTitle, 'Merge'], [forceTitle, 'Force push']]) {
+      expect(card(title).getByText('Permission requested')).toBeDefined()
+      expect(card(title).queryByText('Start request')).toBeNull()
+      expect(card(title).getByRole('button', { name: allow }).className).toContain('bg-state-done')
+    }
+    const start = card(startTitle)
+    expect(start.getByText('Start request')).toBeDefined()
+    expect(start.queryByText('Permission requested')).toBeNull()
+    expect(start.getByRole('button', { name: 'Start with my GitHub login' }).className).toContain('bg-action')
+  })
+
+  it('brings a linked start request into view and focus, where it is answered, on each link to it', async () => {
+    const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
+    const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
+    const start = cards.getByText(startTitle).closest('li')!
+    expect(document.activeElement).not.toBe(start)
+    act(() => useStore.getState().navigate('needs-you', { request: 'carry-start' }))
+    await waitFor(() => expect(document.activeElement).toBe(start))
+    expect(within(start).getByRole('button', { name: 'Start with my GitHub login' })).toBeDefined()
+
+    // A second notification for the same request, after focus moved on, brings it back.
+    const elsewhere = within(cards.getByText(mergeTitle).closest('li')!).getByRole('button', { name: 'Merge' })
+    act(() => elsewhere.focus())
+    expect(document.activeElement).toBe(elsewhere)
+    act(() => useStore.getState().navigate('needs-you', { request: 'carry-start' }))
+    await waitFor(() => expect(document.activeElement).toBe(start))
+  })
+
+  it("on the server's own dashboard shows Start disabled, not as the primary answer, with why under it, and answers Keep it stopped", async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
+    const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
+    act(() => useStore.setState({ capabilities: { gateway: 'server', methods: ['*'], ws: ['events'] } }))
+    const start = within(cards.getByText(startTitle).closest('li')!)
+    const allow = start.getByRole('button', { name: 'Start with my GitHub login' }) as HTMLButtonElement
+    expect(allow.disabled).toBe(true)
+    expect(allow.className).not.toContain('bg-action')
+    const why = start.getByText('Starting it needs the Cloudfield app or CLI on a signed-in device.')
+    expect(allow.getAttribute('aria-describedby')).toBe(why.id)
+    expect(why.className).toContain('md:col-start-2')
+    expect(cards.getByText(mergeTitle).closest('li')!.querySelector('button[aria-describedby]')).toBeNull()
+    fireEvent.click(start.getByRole('button', { name: 'Keep it stopped' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-start', 'deny-once'))
+  })
+
+  it("shows a start request's question, why it cannot start carried, and the earlier start's error as text in a block", async () => {
+    const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS. The start you allowed before failed: git checkout: <b>refused</b>.'
+    const start = carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')
+    start.request = { ...start.request!, carry_question: 'Start "Fix the login form" as an ordinary session, with your GitHub login?',
+      carry_reason: 'It cannot start as a carried session: a repository uses Git LFS.', carry_failed: 'git checkout: <b>refused</b>' }
+    const cards = await showNeedsYou([...items, start])
+    const card = within(cards.getByText(start.request.carry_question!).closest('li')!)
+    expect(card.getByText(start.request.carry_reason!)).toBeDefined()
+    const failed = card.getByText('git checkout: <b>refused</b>')
+    expect(failed.tagName).toBe('PRE')
+    expect(failed.querySelector('b')).toBeNull()
+    expect(card.queryByText(startTitle)).toBeNull()
   })
 
   it("shows the server's refusal in its own words", async () => {

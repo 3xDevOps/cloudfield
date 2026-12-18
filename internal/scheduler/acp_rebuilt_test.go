@@ -87,7 +87,7 @@ func TestABuiltIsolatedSandboxStartsANewConversationWithABrief(t *testing.T) {
 	if sess := e.sched.acp.session(run); sess == nil || sess.SessionID() != "second" {
 		t.Fatal("the built sandbox's agent holds no new conversation")
 	}
-	if note := timelineNote(t, sub, run, conversation); !strings.Contains(note, "went with its sandbox") {
+	if note := agentNote(t, sub, run, conversation); !strings.Contains(note, "went with its sandbox") {
 		t.Fatalf("the timeline says %q, want the conversation that went with the sandbox", note)
 	}
 	if state := e.sched.Sleep(run); state.ConversationError != "" {

@@ -74,29 +74,31 @@ func (c carrySessions) Message(ctx context.Context, run domain.RunID, text, key 
 		return fmt.Errorf("scheduler: message session %s: %w", run, err)
 	}
 	inbox, ok := coord.(interface {
-		NotifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string) (bool, error)
+		NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (bool, error)
 	})
 	if !ok {
 		return fmt.Errorf("scheduler: message session %s: coordination cannot deliver a notice", run)
 	}
-	if _, err := inbox.NotifyRun(ctx, run, run, text, "", key); err != nil {
+	if _, err := inbox.NotifyRun(ctx, run, run, "", text, "", key); err != nil {
 		return fmt.Errorf("scheduler: message session %s: %w", run, err)
 	}
 	return nil
 }
 
-func (c carrySessions) Note(ctx context.Context, run domain.RunID, by domain.MemberID, text string) error {
+func (c carrySessions) Note(ctx context.Context, run domain.RunID, by domain.MemberID, text string, agentNamed bool) error {
 	r, err := c.s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return fmt.Errorf("scheduler: note on session %s: %w", run, err)
 	}
-	c.s.publishTimeline(ctx, r.WorkspaceID, run, by, events.TimelineNote, text)
+	c.s.publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, ActorID: by,
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: text, AgentNamed: agentNamed}})
 	return nil
 }
 
 // ShowCarryRequest adds request id, waiting since since, to run's pending
-// inputs for member to, who may allow it, and publishes them. Showing one already shown changes
-// nothing.
+// inputs for member to, who may allow it, and publishes them. Showing one
+// already shown to to changes nothing; showing it to another member moves
+// it to them.
 func (s *Scheduler) ShowCarryRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
 	return s.showRequest(ctx, run, domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to}, since)
 }
@@ -104,8 +106,12 @@ func (s *Scheduler) ShowCarryRequest(ctx context.Context, run domain.RunID, id, 
 func (s *Scheduler) showRequest(ctx context.Context, run domain.RunID, input domain.RunInputRequest, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if slices.ContainsFunc(s.carry[run], func(c carryInput) bool { return c.input.ID == input.ID }) {
-		return nil
+	if i := slices.IndexFunc(s.carry[run], func(c carryInput) bool { return c.input.ID == input.ID }); i >= 0 {
+		if s.carry[run][i].input.For == input.For {
+			return nil
+		}
+		s.carry[run][i].input.For = input.For
+		return s.carryChangedLocked(ctx, run)
 	}
 	if s.carry == nil {
 		s.carry = map[domain.RunID][]carryInput{}

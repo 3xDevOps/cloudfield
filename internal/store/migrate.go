@@ -4596,7 +4596,200 @@ ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
 `,
-	// v194: quiet marks mail that starts no turn in its recipient. A limit
+	// v194: the level a member saved for their Assistant and every change
+	// to it (store/assistant_level.go), the level and rule that wrote a
+	// grant or ceiling version, and the Pauses of a workspace's or the
+	// server's Assistants (store/delegate_scope.go), and the classes each
+	// widening rule lifts (store/member_rule_widen.go).
+	`
+CREATE TABLE assistant_levels (
+	member_id      TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	level          TEXT NOT NULL CHECK (level IN ('ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	accepted_steps TEXT NOT NULL DEFAULT '[]',
+	version        INTEGER NOT NULL CHECK (version >= 1),
+	updated_at     INTEGER NOT NULL
+);
+CREATE TABLE assistant_level_changes (
+	member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	version    INTEGER NOT NULL,
+	from_level TEXT NOT NULL CHECK (from_level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	to_level   TEXT NOT NULL CHECK (to_level IN ('ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	words      TEXT NOT NULL CHECK (length(words) <= 500),
+	source_ref TEXT NOT NULL,
+	via        TEXT NOT NULL,
+	device     TEXT NOT NULL DEFAULT '',
+	at         INTEGER NOT NULL,
+	PRIMARY KEY (member_id, version)
+);
+ALTER TABLE delegate_grant_versions ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry'));
+ALTER TABLE delegate_grant_versions ADD COLUMN level_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE delegate_grant_versions ADD COLUMN rule_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE delegate_ceilings ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry'));
+CREATE TABLE delegate_scope_pauses (
+	scope        TEXT PRIMARY KEY,
+	workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+	paused_at    INTEGER NOT NULL,
+	paused_by    TEXT NOT NULL,
+	via          TEXT NOT NULL,
+	device       TEXT NOT NULL DEFAULT '',
+	CHECK ((scope = 'server' AND workspace_id IS NULL) OR (workspace_id IS NOT NULL AND scope = 'workspace:' || workspace_id))
+);
+CREATE TABLE member_rule_widenings (
+	rule_id TEXT PRIMARY KEY REFERENCES member_rules(id) ON DELETE CASCADE,
+	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
+);
+`,
+	// v195: each member's setup answers and how they were saved
+	// (store/assistant_setup.go).
+	`
+CREATE TABLE assistant_setup (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	form_version INTEGER NOT NULL CHECK (form_version >= 1),
+	path TEXT NOT NULL CHECK (path IN ('new', 'existing')),
+	outcome TEXT NOT NULL CHECK (outcome IN ('shown', 'defaults', 'answered', 'card_shown', 'kept')),
+	merge TEXT NOT NULL DEFAULT 'unasked' CHECK (merge IN ('unasked', 'ask', 'yes')),
+	chips TEXT NOT NULL DEFAULT '[]',
+	rule_ids TEXT NOT NULL DEFAULT '{}',
+	wording TEXT NOT NULL CHECK (length(wording) <= 8192),
+	wording_digest TEXT NOT NULL,
+	offers INTEGER NOT NULL DEFAULT 0,
+	via TEXT NOT NULL,
+	device TEXT NOT NULL DEFAULT '',
+	taken_at INTEGER,
+	shown_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	changed_at INTEGER NOT NULL,
+	CHECK ((outcome IN ('card_shown', 'kept')) = (taken_at IS NULL)),
+	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
+);
+`,
+	// v196: a carried session's owner may be asked to start it as an
+	// ordinary session; the pushes of that request are counted, the
+	// first one a device took is timed, and a start it let through that
+	// failed keeps its error.
+	`
+CREATE TABLE carry_requests_v196 (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish', 'protected', 'unconfined_start')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	pr_number INTEGER NOT NULL DEFAULT 0,
+	repository TEXT NOT NULL DEFAULT '',
+	head TEXT NOT NULL DEFAULT '',
+	base TEXT NOT NULL DEFAULT '',
+	login TEXT NOT NULL DEFAULT '',
+	merge_method TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'denied', 'withdrawn', 'done', 'failed')),
+	created_at INTEGER NOT NULL,
+	decided_at INTEGER,
+	decided_by TEXT,
+	decided_device TEXT,
+	result TEXT NOT NULL DEFAULT '',
+	pushes INTEGER NOT NULL DEFAULT 0,
+	first_pushed_at INTEGER,
+	failed TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO carry_requests_v196 (id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+	merge_method, state, created_at, decided_at, decided_by, decided_device, result) SELECT id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+	merge_method, state, created_at, decided_at, decided_by, decided_device, result FROM carry_requests;
+DROP TABLE carry_requests;
+ALTER TABLE carry_requests_v196 RENAME TO carry_requests;
+CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
+`,
+	// v197: the session trees a member carries, the needs whose push waits
+	// for what the Assistant may answer, the proposals to carry more,
+	// the tree owner each session that wrote while carried wrote for, and
+	// when a start of a session was first held for its owner, and why it
+	// was last held.
+	`
+CREATE TABLE carried_trees (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	root_run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('carried', 'ask_first', 'taken_over')),
+	source TEXT NOT NULL CHECK (source IN ('launch', 'adopt', 'person', 'proposal')),
+	set_by TEXT NOT NULL,
+	set_device TEXT NOT NULL DEFAULT '',
+	set_at INTEGER NOT NULL,
+	grant_id TEXT,
+	grant_version INTEGER,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	PRIMARY KEY (member_id, root_run_id),
+	CHECK ((grant_id IS NULL) = (grant_version IS NULL)),
+	CHECK (source = 'launch' OR set_device <> '')
+);
+CREATE INDEX idx_carried_trees_root ON carried_trees(root_run_id);
+CREATE TABLE carry_holds (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	need_key TEXT NOT NULL,
+	run_id TEXT NOT NULL,
+	tree_root TEXT NOT NULL,
+	item_version INTEGER NOT NULL DEFAULT 0,
+	arose_at INTEGER NOT NULL,
+	claim_by INTEGER NOT NULL,
+	cap_at INTEGER NOT NULL,
+	until_at INTEGER NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('holding', 'released', 'closed')),
+	released_at INTEGER,
+	released_why TEXT NOT NULL DEFAULT '',
+	released_error TEXT NOT NULL DEFAULT '',
+	pushed_at INTEGER,
+	PRIMARY KEY (member_id, need_key),
+	CHECK ((state = 'released') = (released_at IS NOT NULL)),
+	CHECK (until_at <= cap_at AND claim_by <= cap_at)
+);
+CREATE INDEX idx_carry_holds_due ON carry_holds(until_at) WHERE state = 'holding';
+CREATE TABLE carry_proposals (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	key TEXT NOT NULL,
+	effect TEXT NOT NULL CHECK (effect IN ('carry_tree', 'rule_off')),
+	effect_ref TEXT NOT NULL,
+	beside_key TEXT NOT NULL,
+	streak INTEGER NOT NULL CHECK (streak >= 5),
+	state TEXT NOT NULL CHECK (state IN ('shown', 'accepted', 'kept_asking', 'withdrawn')),
+	created_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	answered_device TEXT NOT NULL DEFAULT '',
+	version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX idx_carry_proposals_member ON carry_proposals(member_id, created_at);
+CREATE UNIQUE INDEX idx_carry_proposals_open ON carry_proposals(member_id, key) WHERE state = 'shown';
+ALTER TABLE runs ADD COLUMN carried_writer TEXT;
+ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
+ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
+`,
+	// v198: the run a message relays a notice about, whose tree decides
+	// which agents read it; a watch's relay written before takes its
+	// watched run, or for a pull request the first run that recorded it.
+	// And the carried writer of a deleted parent session, kept for the
+	// task and purpose it gave its subsessions.
+	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;
+ALTER TABLE run_children ADD COLUMN parent_writer TEXT;
+UPDATE run_messages SET source_run = (
+	SELECT COALESCE(w.run_id, (SELECT p.run_id FROM run_pull_requests p
+		WHERE lower(p.repo) = lower(w.repo) AND p.number = w.pr_number ORDER BY p.rowid LIMIT 1))
+	FROM watches w WHERE w.id = run_messages.correlation_id)
+WHERE source_run IS NULL AND from_run = to_run AND idempotency_key LIKE 'relay:%';`,
+	// v199: when a member first saved their setup with its defaults, its
+	// answers or their settings kept; no later save moves or clears it.
+	// Whether a waiting launch was asked for by its member in person. The
+	// existing branch a session was started to continue, as its launch gave
+	// it; for a session started before, its checkout branch where a person
+	// gave its branch at launch (a continued branch or a pull request is
+	// always such a launch), which may be one its agent switched to since.
+	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;
+ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';
+UPDATE runs SET continued_branch = working_branch
+	WHERE working_branch <> '' AND (start_pr <> '' OR branch_source = 'launch');`,
+	// v200: quiet marks mail that starts no turn in its recipient. A limit
 	// episode is a session's time at one limit of one kind: limit_value is
 	// bytes of memory or thousandths of a vCPU, count how often the session
 	// hit it, notice_id the one message that told its agent.
@@ -4614,7 +4807,7 @@ CREATE TABLE limit_episodes (
 	PRIMARY KEY (run_id, kind, limit_value)
 ) WITHOUT ROWID;
 `,
-	// v195: a size operation is one restart of a session's sandbox at
+	// v201: a size operation is one restart of a session's sandbox at
 	// another size, recorded before the sandbox stops. A session has at
 	// most one that has not ended. released_at ends the size a finished
 	// operation gave: the session's next sandbox has the launch size.

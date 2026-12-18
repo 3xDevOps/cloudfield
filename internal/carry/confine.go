@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -19,8 +20,14 @@ type Confinement struct {
 	Confined bool
 	// Reason is set when the run is marked and Confined is false.
 	Reason reason.Reason
+	// Detail is a line naming Reason's cause, such as the file or the
+	// error behind it, or "".
+	Detail string
 	// Sandbox is filled once the runtime created the sandbox.
 	Sandbox runtime.ID
+	// StartedAt is when Sandbox's row was recorded; Confiner.Sandbox sets
+	// it.
+	StartedAt time.Time
 	// Forge is the forge set the proxy refuses.
 	Forge []string
 	// Branches is the one ref a push may update, per repository.
@@ -33,12 +40,9 @@ func (c Confinement) marked() bool { return c.Confined || c.Reason != "" }
 // Facts are what the scheduler knows of a start that carry cannot read.
 type Facts struct {
 	HasProxy bool
-	// DirLogin reports whether Isolated's mount rules would refuse the
-	// run's login; it is called only for a marked run.
-	DirLogin func(context.Context) (bool, error)
 	// Home returns why the run's home cannot be given the confined view, or
-	// ""; it is called only for a marked run.
-	Home func(context.Context) (reason.Reason, error)
+	// "", and a line naming its cause; it is called only for a marked run.
+	Home func(context.Context) (reason.Reason, string, error)
 }
 
 // Workspaces reads sessions and workspaces.
@@ -98,7 +102,7 @@ func (c *Confiner) Confine(ctx context.Context, run *domain.Run, ws *domain.Work
 	if err != nil {
 		return Confinement{}, err
 	}
-	why, err := c.Confinable(ctx, run, wss, f)
+	why, detail, err := c.Confinable(ctx, run, wss, f)
 	if err != nil {
 		return Confinement{}, err
 	}
@@ -113,9 +117,9 @@ func (c *Confiner) Confine(ctx context.Context, run *domain.Run, ws *domain.Work
 			return Confinement{}, err
 		}
 		if by != notHeld {
-			return Confinement{}, &HeldError{Reason: why, Parent: by == heldByParent}
+			return Confinement{}, &HeldError{Reason: why, Detail: detail, Parent: by == heldByParent}
 		}
-		return Confinement{Reason: why}, nil
+		return Confinement{Reason: why, Detail: detail}, nil
 	}
 	return Confinement{Confined: true, Forge: ForgeHosts(wss), Branches: Branches(run)}, nil
 }
@@ -126,9 +130,15 @@ func (c *Confiner) Wanted(ctx context.Context, run *domain.Run) (bool, error) {
 	if by, err := c.held(ctx, run); err != nil || by != notHeld {
 		return by != notHeld, err
 	}
-	marked, err := c.svc.marks.Marked(ctx, run.ID)
+	// A subsession not yet inserted, which has no ID, has no mark of its
+	// own to read: its parent's tree is the tree it joins.
+	of := run.ID
+	if of == "" && run.ParentRunID != "" {
+		of = run.ParentRunID
+	}
+	marked, err := c.svc.marks.Marked(ctx, of)
 	if err != nil {
-		return false, fmt.Errorf("read the carried mark of %s: %w", run.ID, err)
+		return false, fmt.Errorf("read the carried mark of %s: %w", of, err)
 	}
 	return marked, nil
 }
@@ -160,13 +170,14 @@ func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.W
 	return "", nil
 }
 
-// Confinable returns why run cannot be confined, or "".
-func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domain.Workspace, f Facts) (reason.Reason, error) {
+// Confinable returns why run cannot be confined, or "", and a line naming
+// its cause.
+func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domain.Workspace, f Facts) (reason.Reason, string, error) {
 	if run.Machine != "" {
-		return reason.Machine, nil
+		return reason.Machine, "", nil
 	}
 	if !f.HasProxy {
-		return reason.NoProxy, nil
+		return reason.NoProxy, "", nil
 	}
 	for _, repo := range repos(run, wss) {
 		if repo.commit == "" {
@@ -174,10 +185,10 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 		}
 		lfs, err := c.repos.UsesLFS(ctx, repo.ws.ID, repo.commit)
 		if err != nil {
-			return "", fmt.Errorf("read .gitattributes of %s: %w", repo.ws.ID, err)
+			return "", "", fmt.Errorf("read .gitattributes of %s: %w", repo.ws.ID, err)
 		}
 		if lfs {
-			return reason.LFS, nil
+			return reason.LFS, "", nil
 		}
 	}
 	owner, ownerErr := c.svc.Owner(ctx, run.ID)
@@ -186,7 +197,7 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 			continue
 		}
 		if repo.branch == repo.base {
-			return reason.DefaultBranch, nil
+			return reason.DefaultBranch, "", nil
 		}
 		// The endpoint checks the forge's default branch again at each push,
 		// so an unread one does not stop the start.
@@ -194,22 +205,13 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 			continue
 		}
 		if def, err := c.forge.DefaultBranch(ctx, owner, repo.ws.Origin); err == nil && def == repo.branch {
-			return reason.DefaultBranch, nil
-		}
-	}
-	if f.DirLogin != nil {
-		dir, err := f.DirLogin(ctx)
-		if err != nil {
-			return "", err
-		}
-		if dir {
-			return reason.AccountDirLogin, nil
+			return reason.DefaultBranch, "", nil
 		}
 	}
 	if f.Home != nil {
 		return f.Home(ctx)
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // Record keeps the decision of the sandbox d.Sandbox. An unmarked run's
@@ -264,6 +266,10 @@ func (c *Confiner) EverMarked(ctx context.Context, run domain.RunID) (bool, erro
 	return c.everMarked(ctx, run)
 }
 
+// InScope reports whether run, or its tree's root, is carried or started a
+// sandbox confined; it reads the store's memory, never a table.
+func (c *Confiner) InScope(run domain.RunID) bool { return c.svc.store.InCarryScope(run) }
+
 // everMarked reports whether run has a marked sandbox row.
 func (c *Confiner) everMarked(ctx context.Context, run domain.RunID) (bool, error) {
 	ever, _, err := c.markedRun(ctx, run)
@@ -317,6 +323,7 @@ func (c *Confiner) held(ctx context.Context, run *domain.Run) (heldBy, error) {
 // confined and cannot.
 type HeldError struct {
 	Reason reason.Reason
+	Detail string
 	// Parent is set when the run must because the session that created it
 	// runs confined.
 	Parent bool
@@ -324,13 +331,22 @@ type HeldError struct {
 
 func (e *HeldError) Error() string {
 	if !e.Parent {
-		return domain.CarriedOnlyReasonPrefix + " It cannot right now: " + e.Reason.Words() + ". Fix that, or start a new session."
+		return domain.CarriedOnlyReasonPrefix + " It cannot right now: " + e.Reason.Words() + ". Fix that, or start a new session." + DetailLine(e.Detail)
 	}
 	fix := "Fix that, or start a new session."
 	if e.Reason == reason.CIWrite {
 		fix = "Fix that in the repository's settings, or start a new session."
 	}
-	return domain.CarriedParentReasonPrefix + " and it cannot right now: " + e.Reason.Words() + ". " + fix
+	return domain.CarriedParentReasonPrefix + " and it cannot right now: " + e.Reason.Words() + ". " + fix + DetailLine(e.Detail)
+}
+
+// DetailLine is detail on a line of its own after a reason's sentence, or
+// "" for none.
+func DetailLine(detail string) string {
+	if detail == "" {
+		return ""
+	}
+	return "\n" + detail
 }
 
 // Sandbox returns the confinement of run's newest sandbox; ok is false for
@@ -358,7 +374,7 @@ func (c *Confiner) Sandbox(ctx context.Context, id domain.RunID) (Confinement, b
 	if err != nil {
 		return Confinement{}, false, err
 	}
-	return Confinement{Confined: true, Sandbox: runtime.ID(row.Sandbox), Forge: ForgeHosts(wss), Branches: Branches(run)}, true, nil
+	return Confinement{Confined: true, Sandbox: runtime.ID(row.Sandbox), StartedAt: row.StartedAt, Forge: ForgeHosts(wss), Branches: Branches(run)}, true, nil
 }
 
 // Branches is the ref each of run's repositories may push.

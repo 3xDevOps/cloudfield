@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -47,12 +48,12 @@ func TestCloseCheckStartingPRMergeNeedsEvidenceOfLocalWork(t *testing.T) {
 		URL: "https://github.com/acme/api/pull/42", MergedAt: &merged, ObservedAt: merged}); err != nil {
 		t.Fatal(err)
 	}
-	warnings, landed, err := e.srv.workWarnings(ctx, r, "")
+	warnings, landed, err := e.srv.workWarnings(ctx, e.srv.cfg.Carry.Reads(carry.Person(e.member.ID)), r, "")
 	if err != nil || landed || len(warnings) != 1 || warnings[0].Kind != protocol.CloseWarningUnmergedWork {
 		t.Fatalf("PR merged without local fix: warnings=%+v landed=%v err=%v", warnings, landed, err)
 	}
 	e.git.land("fix")
-	warnings, landed, err = e.srv.workWarnings(ctx, r, "")
+	warnings, landed, err = e.srv.workWarnings(ctx, e.srv.cfg.Carry.Reads(carry.Person(e.member.ID)), r, "")
 	if err != nil || !landed || len(warnings) != 0 {
 		t.Fatalf("base now holds local fix: warnings=%+v landed=%v err=%v", warnings, landed, err)
 	}

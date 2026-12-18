@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMAReopenedSessionBootsAtItsBranchTip ends a session whose work is
@@ -59,7 +60,7 @@ func TestKVMAReopenedSessionBootsAtItsBranchTip(t *testing.T) {
 	hostGit(t, upstream, "push", "--quiet", "origin", "HEAD:main")
 	head := hostGit(t, upstream, "rev-parse", "HEAD")
 
-	reopened, err := h.git.ReopenRunCheckout(ctx, &domain.Run{ID: run, WorkspaceID: ws, Branch: branch, BaseBranch: "main", BaseCommit: base}, nil, false, false)
+	reopened, err := h.git.ReopenRunCheckout(ctx, &domain.Run{ID: run, WorkspaceID: ws, Branch: branch, BaseBranch: "main", BaseCommit: base}, nil, false, false, "")
 	if err != nil || len(reopened) != 1 || reopened[0].How != gitengine.ReopenAtTip || reopened[0].At != tip {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want the tip %s", reopened, err, tip)
 	}
@@ -71,7 +72,7 @@ func TestKVMAReopenedSessionBootsAtItsBranchTip(t *testing.T) {
 		Env:         map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 	}
-	if _, err = h.e.create(ctx, key, spec, options{}); err != nil {
+	if _, err = h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+head+"-1000-1000", "disk.raw")); err != nil {
@@ -134,7 +135,7 @@ func TestKVMAReopenedSessionBootsEachRepositoryAtItsTip(t *testing.T) {
 			WorktreeHostPath: checkouts[0], WorktreeMountPath: repos[0].path, WorkingDir: repos[0].path,
 			ExtraWorktrees: []runtime.Mount{{HostPath: checkouts[1], ContainerPath: repos[1].path}},
 		}
-		if _, err := h.e.create(ctx, key, spec, options{}); err != nil {
+		if _, err := h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
 			t.Fatal(err)
 		}
 		if err := h.e.start(ctx, key); err != nil {
@@ -179,7 +180,7 @@ func TestKVMAReopenedSessionBootsEachRepositoryAtItsTip(t *testing.T) {
 	reopened, err := h.git.ReopenRunCheckout(ctx, &domain.Run{
 		ID: run, WorkspaceID: repos[0].ws, Branch: repos[0].branch, BaseBranch: "main", BaseCommit: repos[0].base,
 		Extras: []domain.RunRepo{{WorkspaceID: repos[1].ws, Name: "extra", Path: repos[1].path, Branch: repos[1].branch, BaseBranch: "main", BaseCommit: repos[1].base, Key: repos[1].key}},
-	}, nil, false, false)
+	}, nil, false, false, "")
 	if err != nil || len(reopened) != len(repos) {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want both repositories", reopened, err)
 	}

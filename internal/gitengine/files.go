@@ -841,6 +841,12 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 }
 
 func (e *Engine) gitInput(ctx context.Context, dir string, env []string, input []byte, args ...string) (string, error) {
+	out, err := e.gitInputRaw(ctx, dir, env, input, args...)
+	return strings.TrimSpace(out), err
+}
+
+// gitInputRaw is gitInput with git's output kept byte for byte.
+func (e *Engine) gitInputRaw(ctx context.Context, dir string, env []string, input []byte, args ...string) (string, error) {
 	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
 	if err != nil {
 		return "", err
@@ -853,7 +859,7 @@ func (e *Engine) gitInput(ctx context.Context, dir string, env []string, input [
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("gitengine: git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.String(), nil
 }
 
 // FileDiff renders only path from a run checkout against its recorded base.

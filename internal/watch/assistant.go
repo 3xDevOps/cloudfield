@@ -21,12 +21,16 @@ type AssistantNotice struct {
 	WorkspaceID domain.WorkspaceID
 	TargetKind  string
 	RunID       domain.RunID
-	Condition   string
-	Key         string
-	Title       string
-	Body        string
-	Link        string
-	WatchLink   string
+	// SourceRun is the session whose text the notice holds, by which a
+	// reader reads it: RunID, or the session a pull request reads as
+	// written by (carry PullRequestWriter).
+	SourceRun domain.RunID
+	Condition string
+	Key       string
+	Title     string
+	Body      string
+	Link      string
+	WatchLink string
 }
 
 // ErrNotAnnounced is a notice written into the conversation whose toast
@@ -299,8 +303,12 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 	if st.Off {
 		err = errAssistantOff
 	} else if err = s.allowed(ctx, w); err == nil {
+		var source domain.RunID
+		if source, err = s.relaySource(ctx, w); err != nil {
+			return err
+		}
 		err = s.assistant.Transcribe(ctx, n.MemberID, AssistantNotice{
-			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID,
+			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID, SourceRun: source,
 			Condition: n.Condition, Key: n.Key, Title: w.TargetTitle, Body: n.Body, Link: n.Link, WatchLink: WatchLink(w.ID),
 		})
 	} else if !errors.Is(err, errRevoked) {

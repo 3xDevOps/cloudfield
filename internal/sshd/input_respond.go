@@ -36,6 +36,9 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 		return nil, invalidParams("always does not apply to a sudo request, which is asked every time")
 	}
 	if strings.HasPrefix(p.RequestID, domain.SudoRequestPrefix) {
+		if perr = s.transcriptRefusal(ctx, member, domain.RunID(p.RunID)); perr != nil {
+			return nil, perr
+		}
 		if perr = s.decideSudo(ctx, member, domain.RunID(p.RunID), p.RequestID, p.OptionID); perr != nil {
 			return nil, perr
 		}
@@ -61,6 +64,9 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	}
 	run, perr := s.acpRun(ctx, p.RunID)
 	if perr != nil {
+		return nil, perr
+	}
+	if perr = s.transcriptRefusal(ctx, member, run); perr != nil {
 		return nil, perr
 	}
 	if perr = s.connectorAnswerRefusal(ctx, run, p.RequestID); perr != nil {

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { api } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
+import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { errorSentence } from '@/lib/format'
 import { autoApproveWarning } from '@/routes/settings/assistant'
 import { useStore } from '@/store'
@@ -17,7 +18,9 @@ export function showSettings(identity: string | null, s: AssistantSettings) {
 /** Asks once, after sign-in, whether the assistant asks before acting; either answer is stored as the member's choice. */
 export function ApprovalChoice() {
   // A failed status carries zero settings, not the stored choice.
-  const unasked = useStore((s) => s.assistantStatus?.approval_chosen === false && s.assistantStatus.state !== 'failed')
+  // With carried answers on, the setup questions take this card's place.
+  const unasked = useStore((s) => s.assistantStatus?.approval_chosen === false && s.assistantStatus.state !== 'failed' &&
+    !s.info?.features?.includes(carryAnswersFeature))
   const [sending, setSending] = useState<'ask' | 'act' | null>(null)
   const [error, setError] = useState<string | null>(null)
   if (!unasked) return null

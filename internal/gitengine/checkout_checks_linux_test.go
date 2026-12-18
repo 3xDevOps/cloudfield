@@ -24,7 +24,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/push"
 )
 
 // checkedCheckout is readerRun's checkout of a base holding file.txt
@@ -1252,6 +1251,10 @@ func TestARefusedCheckoutIsKeptAtRemoval(t *testing.T) {
 // push's maxBodyRunes.
 const pushBodyRunes = 240
 
+// RefusedBody and RefusedReason are push's, set by the external test
+// package: push imports this package through carry.
+var RefusedBody, RefusedReason func(reason, reported string) string
+
 // TestEachRefusalFitsAPush has the server refuse a cut-short loose object,
 // loose and packed objects git fsck refuses, among them the longest
 // single error of the checks it makes by default (missingCommitter), and a
@@ -1346,14 +1349,14 @@ func TestEachRefusalFitsAPush(t *testing.T) {
 				t.Fatalf("read = %v, want a refusal", err)
 			}
 			reason := ReasonText(err)
-			if body := push.RefusedBody(worst(reason), ""); !strings.HasPrefix(reason, ErrObjectsRefused.Error()+": ") || body != push.RefusedReason(worst(reason), "") {
+			if body := RefusedBody(worst(reason), ""); !strings.HasPrefix(reason, ErrObjectsRefused.Error()+": ") || body != RefusedReason(worst(reason), "") {
 				t.Fatalf("the reason %q is pushed as %q; want the refusal's own sentence, whole in at most %d characters", reason, body, pushBodyRunes)
 			}
 			if !vmReported[name] {
 				return
 			}
 			reported := sessionText(reportedText(err))
-			if body := push.RefusedBody(vmSnapshotFailed, worst(reported)); strings.Contains(reported, "gitengine:") || body != "Diff not current: Reported by the session: "+worst(reported) {
+			if body := RefusedBody(vmSnapshotFailed, worst(reported)); strings.Contains(reported, "gitengine:") || body != "Diff not current: Reported by the session: "+worst(reported) {
 				t.Fatalf("a VM's report %q is pushed as %q; want it whole, with no prefix of the server's", reported, body)
 			}
 		})

@@ -78,6 +78,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
 
 - Linux on amd64 or arm64 with systemd running and root access for setup.
   A headless server is fine. Windows and macOS run only clients.
+- `/proc` mounted, as systemd mounts it. The server opens directories in
+  checkouts and homes through `/proc/self/fd`; without it those opens fail
+  with `rootfs: retain directory "<name>": ...`.
 - **Developer nightly.** Check `uname -r` for Linux 5.14 or newer.
   Naming which session holds a lock on a home file (`home.locks`,
   [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose
@@ -1007,8 +1010,10 @@ after the key and value of `config set`.
 | `assistant-sandbox` | off | Run each member's Assistant with no shell or file tools and no network but its agent's own hosts ([assistant.md](assistant.md#with-assistant-sandbox-on)). |
 | `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. |
 | `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
+| `assistant-carry-answers` | off | Let each member's Assistant answer their own sessions' routine questions and allow or deny a tool's permission once, after the member's setup. Off, every question comes to the person with the Assistant's pick, the setup questions are not shown, reading or setting a level or a workspace or server Pause is refused, and a grant a level wrote passes nothing. It takes effect only on a server that checks Ask me first rules, where `assistant-memory` is on or was used before: a rule or memory was saved. With `assistant-memory` off and nothing ever saved, it works as off, and the server log at start and `server.info` (`carry_answers_note`) say so. |
 | `assistant-actions` | off | Let each member's assistant offer, each on a card you approve, the actions [What it does on a card](assistant.md#what-it-does-on-a-card) lists. Needs `assistant-access`: with this on and that off, the server refuses to start with `-assistant-actions needs -assistant-access: turn both on, or neither`. With `assistant-memory` also on, members can [edit their memory as files](assistant-memory.md#edit-your-memory-as-files). |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
+| `operator-file` | off | Path to the root-owned JSON file for [operator-managed servers](#operator-managed-servers). |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
@@ -1019,6 +1024,7 @@ after the key and value of `config set`.
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 | `assistant-memory` | off | Let the Assistant keep memory and rules ([assistant-memory.md](assistant-memory.md)). While off, the Assistant's preferences work as before and nothing is written to the memory tables. When on, each start brings every member's preferences into their memory as rules; switching off again shows each member the preferences they last saw. |
 | `assistant-screens` | off | With `assistant-memory` on, let the Assistant also recommend an option on a question, put questions in an order and offer a button that opens a place in the app ([assistant-memory.md](assistant-memory.md#recommendations-orders-and-buttons)). Off, it shows rule chips only. |
+| `durable-commits` | off | Sync database and event writes, terminal output and conversation records to disk before reporting success or sending them to clients. Each write can take longer. If storage fails, terminal output stops or the agent refuses new prompts. Correct the storage error and restart the session. An item that cannot fit in conversation history leaves a warning. Enable with `sudo cfd-server config set durable-commits true` and restart the server. |
 | `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cfd-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cfd-server config path)"`. |
 | `limit-notices` | off | Tell a session's agent, in its inbox, when the kernel kills a process at the session's memory limit, once per limit, and answer `cloudfield-internal size` ([coordination.md](coordination.md#limit-notices-and-the-sessions-size)). |
 | `terminal-waits` | off | Let a session's agent end its turn waiting on the exit of one of the session's terminals, with `report --until terminal:<terminal-id>:<incarnation>:exit` ([watches.md](watches.md#waiting-on-a-terminals-exit)). |
@@ -1030,6 +1036,90 @@ live under `logins/` in the [data directory](#what-lives-in-the-data-directory).
 The unit runs the server as root, since Docker access is root-equivalent
 anyway. Its header comment explains how to run
 unprivileged; then every image needs a root user and self-update is off.
+
+### Operator-managed servers
+
+Use an operator file when the person running the machine sets limits for
+the team. Leave `operator-file` unset to keep the usual server settings.
+
+Save this example as `operator.json`. Choose a permanent team ID starting
+with `t` followed by 12 lowercase letters or digits 2 through 7.
+
+```json
+{
+  "seq": 1,
+  "team_id": "tabcdefghijkl",
+  "operator-owns": true,
+  "compute": "active",
+  "limits": {"vcpus": 2, "memory_bytes": 8589934592}
+}
+```
+
+```sh
+sudo install -o root -m 600 operator.json /etc/aether/operator.json
+sudo cfd-server config set operator-file /etc/aether/operator.json
+sudo systemctl restart cloudfield-server
+sudo curl --unix-socket /var/lib/aether/operator.sock http://localhost/v1/operator
+sha256sum operator.json
+```
+
+Use your server's `data-dir` in place of `/var/lib/aether` if it differs.
+Check that `seq` matches and `digest` equals the SHA-256 of the exact file
+bytes. A zero sequence means no file has been accepted.
+
+Each limit is optional and takes a positive integer. The server caps
+each new session at `vcpus` and `memory_bytes`, even for a super admin.
+A smaller local limit still applies. The file cannot request more virtual
+CPUs than the machine has. These checks do not limit the combined CPU
+or memory of running sessions. The server accepts and reports
+`awake_sessions` and `disk_bytes` but does not yet enforce them.
+
+With `operator-owns` true, members including super admins cannot change
+session limits, machine assignments, or the server release or channel.
+A refused change says `set by your operator`.
+
+Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
+(at least 256 MiB). They can further reduce a new session's CPU and memory
+limits. Set `vm_unload_seconds` to override `vm-unload-after`
+for sleeping VMs. Zero saves a VM as soon as it falls asleep.
+The server accepts and reports the queue, CPU reserve, slice weight and
+spare settings but does not yet apply them.
+
+For Claude Code and Codex, set `account_sharing` or
+`added_logins` to `"keys_only"` to exclude subscription logins from sharing
+or added logins. Use `"subscription_logins": {"codex": "off"}` to exclude
+them for one agent. Set `usage_reads` to `"off"` to stop quota reads.
+
+For each change increase `seq` and replace the whole file. The server
+checks it every 10 seconds. An unknown or duplicate key, a different team
+ID or an invalid value rejects the replacement. A missing or rejected file
+leaves the last accepted copy in force across restarts. Check
+`sudo journalctl -u aether-server` for the reason.
+
+```sh
+sudo install -o root -m 600 operator.json /etc/aether/operator.next
+sudo mv /etc/aether/operator.next /etc/aether/operator.json
+```
+
+To pause compute, set `"compute": "paused"` and include a short
+`"reason_code": "maintenance"` at the top level. The server blocks starts
+and wakes, saves running session VMs and freezes session containers.
+A failed save is retried.
+Reading history and signing in remain available. To resume, send a higher
+sequence with `"compute": "active"`. Session VMs wake on use.
+Use Resume for frozen containers.
+
+Before a planned reboot, ask the server to save session VMs and block
+starts until restart.
+
+```sh
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST http://localhost/v1/prepare-reboot
+```
+
+Reboot only after a successful response. A failed request reopens
+admission. Fix the reported error and retry. A runtime that cannot save
+a session VM prevents preparation.
 
 ### Keep the server reachable under load
 
@@ -2218,7 +2308,8 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
 | `dictation/` | The speech-to-text engine and model `cfd-server dictation install` downloaded. Reinstallable; no backup needed. |
 
-To recover a server, back up the database file (`aether.db`, or
+To [back up a running server](#back-up-a-running-server), use a storage
+snapshot. For a stopped server, back up the database file (`aether.db`, or
 `cloudfield.db` where that name holds the file, with any link from the
 other name), `preference-tombstones`, `ssh/`,
 `edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
@@ -2333,6 +2424,74 @@ Keep the path short: one too deep for Unix sockets under `coord/` (over 107
 bytes) fails the launch with `coord: socket path <path> is <n> bytes, over
 the 107-byte limit: use a shorter state directory`. For agents you do
 not trust, mount the data directory `nosuid,nodev` ([security.md](security.md)).
+
+### Back up a running server
+
+On Linux with GNU tar, set `CLOUDFIELD_BACKUP=1` for each command to enable
+`backup` and `restore`. Both are off by default.
+
+Take an atomic storage snapshot of the entire data directory while the
+server runs. Mount that snapshot read-only. A read-only view of the live
+volume still changes as the server writes. If your storage cannot take a
+snapshot, use the stopped-server procedure above.
+
+With the snapshot's data directory at `/mnt/snapshot` and a private,
+encrypted backup volume at `/mnt/backup`, run
+
+```sh
+sudo env CLOUDFIELD_BACKUP=1 cfd-server backup \
+  --snapshot /mnt/snapshot --output /mnt/backup/server.tar
+```
+
+Keep the printed SHA-256 digest in a trusted place. The tar file contains
+credentials in plain text. Encrypt it before copying it elsewhere. Use a
+new filename each time. Keep the server configuration, environment file
+and any saved Docker images separately as described above.
+
+The archive includes the database and its write-ahead log from the same
+snapshot as the repositories, homes, conversations, VM session state
+disks, artifacts and saved VM environments. It omits running sandboxes,
+live checkouts and work that has yet to reach the server. It skips sockets
+and omits named pipes and device nodes in homes, Assistant data,
+transcripts and login directories. If a kept
+checkout blocks the backup, [resume the session and save its work](failure-handling.md)
+before taking another snapshot.
+
+### Restore into a new directory
+
+Use only an archive you created and kept private. Stop the old server and
+prevent it from restarting before taking over its identity. For a drill,
+isolate the new machine from the network and use `--drill` instead of
+`--source-off`. These flags confirm steps you took. Neither stops a
+server or isolates a machine.
+
+Set `digest` to the saved SHA-256. Set `epoch` to the highest controller
+epoch recorded since the backup, or `0` for the first restore. Each restore
+prints a number one higher than both that value and the archived epoch.
+Keep the number for the next restore, including when using an older backup.
+
+```sh
+sudo env CLOUDFIELD_BACKUP=1 cfd-server restore \
+  --input /mnt/backup/server.tar --sha256 "${digest:?}" \
+  --data-dir /var/lib/recovered --epoch-floor "${epoch:?}" --source-off
+```
+
+The target must not exist. Leave room beside it for the archive and the
+expanded data. Restore checks the digest, host key and database
+before publishing the directory. It stops if a host still needs to report
+or a session has a remote placement. Keep the archive and the original
+data directory intact if a check fails.
+
+Restore starts no services. Before starting the recovered server, restore
+its configuration and the latest `preference-tombstones` file if available.
+Point `data-dir` at the recovered directory. Reapply member removals and
+credential changes made after the snapshot before allowing access.
+Check that a conversation opens and the server ID is unchanged. An open
+session resumes in a new sandbox. A session you paused stays paused.
+If a checkout had no branch yet, the launch stays interrupted. Start a new
+session for that task. A Background session without a resumable conversation
+also returns as interrupted. Check recent work before continuing a turn
+that may already have run.
 
 ### Data under the other name or set aside
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 const testBrowserImage = "ghcr.io/3xdevops/aether-browser:v1"
@@ -49,7 +50,7 @@ func TestSessionVMBootsWithTheBrowsersDiskAndSocket(t *testing.T) {
 	const newer = "ghcr.io/3xdevops/aether-browser:v2"
 	h.engine.cfg.BrowserImage = newer
 	spec := sessionSpec("run-b")
-	if _, err := h.engine.create(t.Context(), "run-b", spec, options{Browser: true}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-b", spec, options{Kind: vmkind.Session, Browser: true}); err != nil {
 		t.Fatal(err)
 	}
 	if rec, _ := h.engine.load("run-b"); rec.Browser.Path != "" {

@@ -1,6 +1,5 @@
-// Package credscan finds forge credentials in a tree of files read without
-// following a symlink: git configuration files that hold one, and paths
-// that cannot be read for one.
+// Package credscan finds forge credentials in a checkout's git
+// configuration, read without following a symlink.
 package credscan
 
 import (
@@ -9,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
@@ -29,89 +28,51 @@ type Unreadable struct {
 
 func (e *Unreadable) Error() string { return fmt.Sprintf("%s: %s", e.Path, e.Why) }
 
-// Tree is a tree of files read without following a symlink: an *os.Root,
-// or the Layers of an overlay.
-type Tree interface {
-	Lstat(name string) (fs.FileInfo, error)
-	Open(name string) (*os.File, error)
-}
-
-// Layers is the tree an overlay shows: a path in Upper, else the one in
-// Lower. A whiteout in Upper, or a non-directory in Upper on the way to the
-// path, leaves the path absent. A path in Lowered, and anything under it,
-// is read in Lower.
-type Layers struct {
-	Upper, Lower *os.Root
-	Lowered      []string
-}
-
-func (l Layers) layer(name string) (*os.Root, error) {
-	clean := path.Clean(name)
-	for _, low := range l.Lowered {
-		if clean == low || strings.HasPrefix(clean, low+"/") {
-			return l.Lower, nil
-		}
-	}
-	info, err := l.Upper.Lstat(name)
-	switch {
-	case err == nil && info.Mode()&fs.ModeCharDevice != 0, errors.Is(err, syscall.ENOTDIR):
-		return nil, &fs.PathError{Op: "lstat", Path: name, Err: fs.ErrNotExist}
-	case err == nil:
-		return l.Upper, nil
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, err
-	}
-	return l.Lower, nil
-}
-
-func (l Layers) Lstat(name string) (fs.FileInfo, error) {
-	root, err := l.layer(name)
-	if err != nil {
-		return nil, err
-	}
-	return root.Lstat(name)
-}
-
-func (l Layers) Open(name string) (*os.File, error) {
-	root, err := l.layer(name)
-	if err != nil {
-		return nil, err
-	}
-	return root.Open(name)
-}
-
-// MaxGitConfigs bounds the git configuration files, includes among them,
-// one scan reads.
+// MaxGitConfigs bounds the git configuration files that are there,
+// includes among them, one scan reads.
 const MaxGitConfigs = 32
 
 // MaxGitConfigSize is the largest git configuration file a scan reads; a
 // larger one is Unreadable.
 const MaxGitConfigSize = 4 << 20
 
-// GitConfigs lists, of the git configuration files start in root and the
-// files in root they include, the ones that hold a credential: a
-// credential helper other than one of git's own, an HTTP extra header, a
-// URL with a password, or anything the secret scanner finds; and the
-// credential stores git's own helpers are told to keep, with --file or
-// --socket, in root. Each file is
-// read whole. tildeIsRoot is true when root is the home an include's "~/"
-// names. An include outside root, past MaxGitConfigs, or larger than
-// MaxGitConfigSize, and a configuration path PlainPath refuses, is an
+// redirectKeys are the keys, by section, that send a push or fetch
+// elsewhere than a remote's URL: a remote's push URL and the URL rewrites.
+var redirectKeys = map[string][]string{"remote": {"pushurl"}, "url": {"insteadof", "pushinsteadof"}}
+
+// RedirectKeys matches the full names of redirectKeys, as git config
+// --name-only --get-regexp prints them.
+var RedirectKeys = func() string {
+	var alts []string
+	for _, section := range slices.Sorted(maps.Keys(redirectKeys)) {
+		alts = append(alts, section+`\..+\.(`+strings.Join(redirectKeys[section], "|")+`)`)
+	}
+	return "^(" + strings.Join(alts, "|") + ")$"
+}()
+
+// maxModuleDirs bounds the directories under .git/modules one scan visits.
+const maxModuleDirs = 1024
+
+// CheckoutConfig lists, of the git configuration files of a checkout in
+// root, the ones that hold a credential: a credential helper other than one
+// of git's own, an HTTP extra header, a URL with a password, or anything
+// the secret scanner finds; and in redirected the ones holding a
+// redirectKeys key. The files are .git/config, .git/config.worktree, the
+// config and config.worktree of each submodule's git directory under
+// .git/modules, and every file they include, with or without a condition.
+// Each file is read whole. An include outside root, past MaxGitConfigs, or
+// larger than MaxGitConfigSize, one of git's own helpers told to keep
+// credentials in a file or socket, a configuration path plainPath refuses,
+// and a .git/modules past maxModuleDirs or holding a symlink, is an
 // *Unreadable error.
-func GitConfigs(root Tree, start []string, tildeIsRoot bool) ([]string, error) {
-	found, _, err := scanGitConfigs(root, start, tildeIsRoot)
-	return found, err
-}
-
-// CheckoutConfig is GitConfigs of a checkout's .git/config in root, and
-// whether those files also send a push or fetch elsewhere than the
-// remote's URL: a remote's push URL, or a URL rewrite.
-func CheckoutConfig(root Tree) (found []string, redirects bool, err error) {
-	return scanGitConfigs(root, []string{".git/config"}, false)
-}
-
-func scanGitConfigs(root Tree, start []string, tildeIsRoot bool) (found []string, redirects bool, err error) {
+func CheckoutConfig(root *os.Root) (found, redirected []string, err error) {
+	start, err := moduleConfigs(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	start = append([]string{".git/config", ".git/config.worktree"}, start...)
 	seen := map[string]bool{}
+	read := 0
 	queue := slices.Clone(start)
 	for len(queue) > 0 {
 		rel := queue[0]
@@ -119,42 +80,88 @@ func scanGitConfigs(root Tree, start []string, tildeIsRoot bool) (found []string
 		if seen[rel] {
 			continue
 		}
-		if len(seen) == MaxGitConfigs {
-			return nil, false, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
-		}
 		seen[rel] = true
-		if err = PlainPath(root, rel); err != nil {
-			return nil, false, err
+		if err = plainPath(root, rel); err != nil {
+			return nil, nil, err
 		}
-		file, scanErr := scanGitConfig(root, rel, tildeIsRoot, !slices.Contains(start, rel))
+		file, scanErr := scanGitConfig(root, rel, !slices.Contains(start, rel))
 		if scanErr != nil {
-			return nil, false, scanErr
+			return nil, nil, scanErr
+		}
+		if !file.present {
+			continue
+		}
+		if read++; read > MaxGitConfigs {
+			return nil, nil, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
 		}
 		if file.secret {
 			found = append(found, rel)
 		}
-		for _, store := range file.stores {
-			if err = PlainPath(root, store); err != nil {
-				return nil, false, err
-			}
-			if !slices.Contains(found, store) {
-				found = append(found, store)
-			}
+		if file.redirects {
+			redirected = append(redirected, rel)
 		}
-		redirects = redirects || file.redirects
 		queue = append(queue, file.includes...)
 	}
-	return found, redirects, nil
+	return found, redirected, nil
+}
+
+// moduleConfigs lists the config and config.worktree of each git directory
+// under .git/modules: a directory holding HEAD, whose modules directory
+// holds those of its own submodules. A module's name may hold slashes, so
+// any other directory is walked on.
+func moduleConfigs(root *os.Root) ([]string, error) {
+	var out []string
+	queue := []string{".git/modules"}
+	for visited := 0; len(queue) > 0; visited++ {
+		dir := queue[0]
+		queue = queue[1:]
+		if visited == maxModuleDirs {
+			return nil, &Unreadable{Path: dir, Why: "it is one submodule directory too many to read"}
+		}
+		if err := plainPath(root, dir+"/HEAD"); err != nil {
+			return nil, err
+		}
+		if _, err := root.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if _, err := root.Lstat(dir + "/HEAD"); err == nil {
+			out = append(out, dir+"/config", dir+"/config.worktree")
+			queue = append(queue, dir+"/modules")
+			continue
+		}
+		f, err := root.Open(dir)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := f.ReadDir(maxModuleDirs + 1)
+		_ = f.Close()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		for _, e := range entries {
+			switch {
+			case e.Type()&fs.ModeSymlink != 0:
+				return nil, &Unreadable{Path: dir + "/" + e.Name(), Why: "it is a symlink"}
+			case e.IsDir():
+				queue = append(queue, dir+"/"+e.Name())
+			}
+		}
+	}
+	return out, nil
 }
 
 type gitConfigFile struct {
-	includes, stores  []string
+	includes []string
+	// present is false for an optional file that is not there.
+	present           bool
 	secret, redirects bool
 }
 
-// ReadWhole reads rel in root, up to MaxGitConfigSize; a larger file is
+// readWhole reads rel in root, up to MaxGitConfigSize; a larger file is
 // Unreadable, and a missing one an fs.ErrNotExist error.
-func ReadWhole(root Tree, rel string) ([]byte, error) {
+func readWhole(root *os.Root, rel string) ([]byte, error) {
 	f, err := root.Open(rel)
 	if err != nil {
 		return nil, err
@@ -170,8 +177,8 @@ func ReadWhole(root Tree, rel string) ([]byte, error) {
 	return data, nil
 }
 
-func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfigFile, error) {
-	data, err := ReadWhole(root, rel)
+func scanGitConfig(root *os.Root, rel string, included bool) (gitConfigFile, error) {
+	data, err := readWhole(root, rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		if included {
 			return gitConfigFile{}, &Unreadable{Path: rel, Why: "it is included and not there"}
@@ -181,7 +188,7 @@ func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfig
 	if err != nil {
 		return gitConfigFile{}, err
 	}
-	var file gitConfigFile
+	file := gitConfigFile{present: true}
 	section := ""
 	lines := bufio.NewScanner(strings.NewReader(string(data)))
 	lines.Buffer(nil, MaxGitConfigSize+1)
@@ -203,25 +210,22 @@ func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfig
 		case key == "helper" && !parsed:
 			file.secret = true
 		case key == "helper":
-			store, own, ok := helperStore(value, tildeIsRoot)
+			own, ok := helperStore(value)
 			switch {
 			case !ok:
 				return gitConfigFile{}, &Unreadable{Path: rel, Why: "it names a credential store that cannot be found"}
 			case !own:
 				file.secret = true
-			case store != "":
-				file.stores = append(file.stores, store)
 			}
 		case key == "extraheader":
 			file.secret = true
-		case key == "pushurl" && strings.HasPrefix(section, "remote"),
-			(key == "insteadof" || key == "pushinsteadof") && strings.HasPrefix(section, "url"):
+		case slices.Contains(redirectKeys[sectionName(section)], key):
 			file.redirects = true
 		case key == "path" && strings.HasPrefix(section, "include"):
 			if !parsed {
 				return gitConfigFile{}, &Unreadable{Path: rel, Why: "it has an include path that cannot be read"}
 			}
-			inc, ok := includedPath(rel, value, tildeIsRoot)
+			inc, ok := includedPath(rel, value)
 			if !ok {
 				return gitConfigFile{}, &Unreadable{Path: rel, Why: fmt.Sprintf("it includes %s, outside the tree", value)}
 			}
@@ -233,6 +237,15 @@ func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfig
 	}
 	file.secret = file.secret || len(secretscan.Scan(rel, data)) > 0
 	return file, nil
+}
+
+// sectionName is the name of section, a header as scanGitConfig lowercases
+// it, without its subsection: "remote" of `remote "origin"` and of the
+// older remote.origin.
+func sectionName(section string) string {
+	name, _, _ := strings.Cut(section, " ")
+	name, _, _ = strings.Cut(name, ".")
+	return strings.TrimSpace(name)
 }
 
 // gitValue reads a configuration value as git does: blanks outside quotes
@@ -284,22 +297,20 @@ func gitValue(raw string) (value string, ok bool) {
 }
 
 // helperStore reads a credential.helper value. own is true for one of
-// git's own helpers, and store is then the file or socket it names with
-// --file or --socket, or "" for its default. ok is false for one of git's
-// own helpers given arguments whose path cannot be found in the tree: a
-// path not written "~/" with tildeIsRoot, one with characters a shell
-// would expand, or an argument other than cache's --timeout.
-func helperStore(value string, tildeIsRoot bool) (store string, own, ok bool) {
+// git's own helpers. ok is false for one of git's own helpers told where to
+// keep credentials, with --file or --socket, or given an argument other
+// than cache's --timeout.
+func helperStore(value string) (own, ok bool) {
 	fields := strings.Fields(value)
 	if len(fields) == 0 {
-		return "", true, true
+		return true, true
 	}
 	if !slices.Contains(gitHelpers, fields[0]) {
-		return "", false, true
+		return false, true
 	}
 	flag := map[string]string{"store": "--file", "cache": "--socket"}[fields[0]]
 	if flag == "" || len(fields) == 1 {
-		return "", true, true
+		return true, true
 	}
 	var args []string
 	for _, f := range fields[1:] {
@@ -309,29 +320,12 @@ func helperStore(value string, tildeIsRoot bool) (store string, own, ok bool) {
 			args = append(args, f)
 		}
 	}
-	named := ""
 	for i := 0; i < len(args); i += 2 {
-		switch {
-		case i+1 == len(args):
-			return "", true, false
-		case args[i] == flag:
-			named = args[i+1]
-		case args[i] != "--timeout" || fields[0] != "cache":
-			return "", true, false
+		if i+1 == len(args) || args[i] != "--timeout" || fields[0] != "cache" {
+			return true, false
 		}
 	}
-	if named == "" {
-		return "", true, true
-	}
-	p, home := strings.CutPrefix(named, "~/")
-	if !home || !tildeIsRoot || strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-") != "" {
-		return "", true, false
-	}
-	p = path.Clean(p)
-	if p == "." || p == ".." || strings.HasPrefix(p, "../") {
-		return "", true, false
-	}
-	return p, true, true
+	return true, true
 }
 
 // gitHelpers are the credential helpers that keep no credential in the
@@ -342,24 +336,18 @@ var userinfoPassword = regexp.MustCompile(`://[^/@\s]*:[^/@\s]*@`)
 
 // includedPath resolves an include.path value of the configuration at rel
 // to a path beneath the root; ok is false for one outside it.
-func includedPath(rel, value string, tildeIsRoot bool) (string, bool) {
-	var p string
-	switch {
-	case strings.HasPrefix(value, "~/") && tildeIsRoot:
-		p = strings.TrimPrefix(value, "~/")
-	case path.IsAbs(value) || strings.HasPrefix(value, "~"):
+func includedPath(rel, value string) (string, bool) {
+	if path.IsAbs(value) || strings.HasPrefix(value, "~") {
 		return "", false
-	default:
-		p = path.Join(path.Dir(rel), value)
 	}
-	p = path.Clean(p)
+	p := path.Clean(path.Join(path.Dir(rel), value))
 	return p, p != "." && !strings.HasPrefix(p, "../") && p != ".."
 }
 
-// PlainPath is an *Unreadable error when a directory on the way to rel is
+// plainPath is an *Unreadable error when a directory on the way to rel is
 // not a plain directory, or rel is there and is not a plain file with one
 // name or a socket.
-func PlainPath(root Tree, rel string) error {
+func plainPath(root *os.Root, rel string) error {
 	dir := ""
 	parts := strings.Split(rel, "/")
 	for _, part := range parts[:len(parts)-1] {
@@ -385,7 +373,7 @@ func PlainPath(root Tree, rel string) error {
 	if !info.Mode().IsRegular() && info.Mode()&fs.ModeSocket == 0 {
 		return &Unreadable{Path: rel, Why: "it is not a plain file"}
 	}
-	if OtherNames(info) {
+	if otherNames(info) {
 		return &Unreadable{Path: rel, Why: "it has another name in the tree"}
 	}
 	return nil
