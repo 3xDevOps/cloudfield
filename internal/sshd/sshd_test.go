@@ -391,6 +391,8 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
+	// asleep are the runs Sleep reports asleep, and since when.
+	asleep map[domain.RunID]time.Time
 	// woken are the runs WakeRun was asked to wake.
 	woken  []domain.RunID
 	opened map[domain.RunID]map[domain.RunInputRequest]time.Time
@@ -935,7 +937,11 @@ func (f *fakeRuns) Paused(run domain.RunID) bool {
 func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	state := scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	if since, ok := f.asleep[run]; ok {
+		state.AsleepSince = &since
+	}
+	return state
 }
 
 func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
