@@ -45,12 +45,10 @@ func (g oneVM) Process(id string) hostbare.Process { return g.Guest.Process(g.vm
 // The service that runs bare VMs on a host passes the worker's conformance
 // suite with a real helper behind it, which it calls with the wire
 // module's messages. The VMs themselves are stand-ins.
-//
-// It starts the helper's reaper, which from then on collects every child
-// of the test binary, os/exec's included. Tests run in the order of their
-// files, so this file's name keeps it after the git tests, which wait for
-// git with os/exec, as helper_linux_test.go's name keeps its own.
 func TestBareVMsPassConformanceOnTheHelper(t *testing.T) {
+	if !apart(t) {
+		return
+	}
 	socket, _ := startHelper(t)
 	engine := baretest.NewEngine()
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
@@ -120,6 +118,9 @@ func TestBareVMsPassConformanceOnTheHelper(t *testing.T) {
 // still used, and the VM takes no id beyond its 128, while a repeat of one
 // it has is answered as a repeat.
 func TestABareVMsHelperKeepsEveryProcessID(t *testing.T) {
+	if !apart(t) {
+		return
+	}
 	socket, _ := startHelper(t)
 	testProcs.mu.Lock()
 	testProcs.bare, testProcs.kept = true, 0

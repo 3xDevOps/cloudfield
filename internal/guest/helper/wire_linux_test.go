@@ -90,6 +90,9 @@ func named(f protoreflect.FieldDescriptor) protoreflect.Name {
 // it runs a program, gives its output from an offset, takes its input and
 // a signal, and says how it ended.
 func TestTheHelperAnswersTheWireMessages(t *testing.T) {
+	if !apart(t) {
+		return
+	}
 	socket, _ := startHelper(t)
 	conn, err := guest.DialConn(socket)
 	if err != nil {
