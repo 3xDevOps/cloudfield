@@ -303,6 +303,49 @@ func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
 	}
 }
 
+// The teams' folder and the folder of the machine's own VMs are reached
+// through folders alone: a link below the data directory may lead one into
+// the other, whatever the two are called.
+func TestATeamLayoutIsNotReachedThroughALink(t *testing.T) {
+	for name, c := range map[string]struct {
+		folders []string
+		// link is a link and the folder it leads to.
+		link [2]string
+		root string
+		ok   bool
+	}{
+		"folders":                   {folders: []string{"vm", "teams"}, root: "teams", ok: true},
+		"a folder above the teams'": {folders: []string{"vm", "a"}, root: "a/teams", ok: true},
+		"nothing there yet":         {root: "a/teams", ok: true},
+		"the teams' folder leads to the machine's VMs":                                {folders: []string{"vm"}, link: [2]string{"teams", "vm"}, root: "teams"},
+		"the machine's VMs' folder leads to the teams'":                               {folders: []string{"teams"}, link: [2]string{"vm", "teams"}, root: "teams"},
+		"a folder above the teams' that are not there yet leads to the machine's VMs": {folders: []string{"vm"}, link: [2]string{"a", "vm"}, root: "a/teams"},
+		"a folder above the teams' leads elsewhere":                                   {folders: []string{"vm", "b"}, link: [2]string{"a", "b"}, root: "a/teams"},
+	} {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		for _, folder := range append([]string{""}, c.folders...) {
+			if err := os.MkdirAll(filepath.Join(dataDir, folder), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.link[0] != "" {
+			if err := os.Symlink(filepath.Join(dataDir, c.link[1]), filepath.Join(dataDir, c.link[0])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		layout := &TeamLayout{
+			Root:           filepath.Join(dataDir, c.root),
+			Slice:          teamSlice,
+			Cgroup:         func(string, teamkey.Key) string { return "" },
+			SameFilesystem: disk.SameFilesystem,
+		}
+		err := layout.check(dataDir)
+		if (err == nil) != c.ok || err != nil && !strings.Contains(err.Error(), "is a symbolic link") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // A team layout is a host's: a server's runtime keeps no teams apart and
 // takes none.
 func TestAServersRuntimeTakesNoTeamLayout(t *testing.T) {
