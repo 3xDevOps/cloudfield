@@ -4781,10 +4781,14 @@ WHERE source_run IS NULL AND from_run = to_run AND idempotency_key LIKE 'relay:%
 	// answers or their settings kept; no later save moves or clears it.
 	// Whether a waiting launch was asked for by its member in person. The
 	// existing branch a session was started to continue, as its launch gave
-	// it.
+	// it; for a session started before, its checkout branch where a person
+	// gave its branch at launch (a continued branch or a pull request is
+	// always such a launch), which may be one its agent switched to since.
 	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;
 ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';`,
+ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';
+UPDATE runs SET continued_branch = working_branch
+	WHERE working_branch <> '' AND (start_pr <> '' OR branch_source = 'launch');`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -454,6 +455,49 @@ func TestAdoptRefusesOnlyASessionStartedToContinueABranch(t *testing.T) {
 	}
 	if rows, err := db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{ownBranch, detached, extra}, "dev-1", at); err != nil || len(rows) != 3 {
 		t.Fatalf("adopt the sessions whose agents switched branches = %d rows, %v; want 3", len(rows), err)
+	}
+}
+
+// TestUpgradeRefusesToCarryASessionStartedToContinueABranch: a session
+// started before the upgrade to continue a branch or from a pull request
+// is refused as one started after it is; a session whose agent switched to
+// a branch of its own is carried.
+func TestUpgradeRefusesToCarryASessionStartedToContinueABranch(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "aether.db")
+	before := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN continued_branch") })
+	raw := openLegacy(t, path, before)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES ('ada', 'Ada', ?, '#e6194b', 'admin', 1);
+		INSERT INTO workspaces (id, name, environment, base_branch, steer_others, origin, created_at) VALUES ('w1', 'app', '{}', 'main', '', '', 1);
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, reason, branch, branch_source,
+		                  working_branch, start_pr, worktree, protected, created_at)
+			VALUES ('continued', 'w1', 'ada', 'ada', 't', 'claude', 'tui', 'running', '', 'backup/a', 'launch', 'release/2.4', '', '', 0, 1),
+			       ('pr', 'w1', 'ada', 'ada', 't', 'claude', 'tui', 'running', '', 'backup/b', 'launch', 'feature/billing',
+			        '{"number":42,"repository":"acme/app","head_branch":"feature/billing","base_branch":"main"}', '', 0, 1),
+			       ('switched', 'w1', 'ada', 'ada', 't', 'claude', 'tui', 'running', '', 'cloudfield/c', 'agent', 'agent/idea', '', '', 0, 1);
+	`, testKey(t, "ada")); err != nil {
+		_ = raw.Close()
+		t.Fatalf("seed: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx, at := context.Background(), time.Unix(1_800_000_000, 0)
+	for run, branch := range map[domain.RunID]string{"continued": "release/2.4", "pr": "feature/billing"} {
+		_, err = db.AdoptCarriedTrees(ctx, "ada", []domain.RunID{run}, "dev-1", at)
+		var continues *CarryContinuesError
+		if !errors.As(err, &continues) || continues.Run != run || continues.Branch != branch {
+			t.Fatalf("adopt %s after the upgrade = %v, want it refused, naming %s", run, err, branch)
+		}
+	}
+	if rows, err := db.AdoptCarriedTrees(ctx, "ada", []domain.RunID{"switched"}, "dev-1", at); err != nil || len(rows) != 1 {
+		t.Fatalf("adopt the session whose agent switched branches = %v, %v; want it carried", rows, err)
 	}
 }
 
