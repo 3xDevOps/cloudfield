@@ -12,40 +12,9 @@ import (
 )
 
 func (d *DB) MemoryVersions(ctx context.Context, member domain.MemberID, id string) ([]memstore.Version, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT v.entry_id, v.version, v.change, v.body, v.reason, v.reason_by, v.state,
-		v.share, v.written_by, v.source_kind, v.source_ref, v.trust, v.touched_private, COALESCE(v.workspace_id, ''),
-		COALESCE(v.until_at, 0), COALESCE(v.until_event, ''), v.changed_by, v.device, v.created_at
-		FROM assistant_memory_versions v JOIN assistant_memory m ON m.id = v.entry_id
-		WHERE m.member_id = ? AND m.id = ? ORDER BY v.version DESC`, member, id)
+	out, err := memoryVersions(ctx, d.db, member, id)
 	if err != nil {
-		return nil, fmt.Errorf("store: memory versions: %w", err)
-	}
-	defer rows.Close() //nolint:errcheck // read-only iteration
-	var out []memstore.Version
-	for rows.Next() {
-		var (
-			v                          memstore.Version
-			state, share, trust, ws, u string
-			until, created             int64
-		)
-		if err = rows.Scan(&v.EntryID, &v.Version, &v.Change, &v.Body, &v.Reason, &v.ReasonBy, &state, &share,
-			&v.WrittenBy, &v.SourceKind, &v.SourceRef, &trust, &v.TouchedPrivate, &ws, &until, &u, &v.ChangedBy,
-			&v.Device, &created); err != nil {
-			return nil, fmt.Errorf("store: memory versions: %w", err)
-		}
-		v.State, v.Share, v.Trust, v.WorkspaceID = memstore.State(state), memstore.Share(share), memstore.Level(trust), domain.WorkspaceID(ws)
-		v.UntilAt, v.CreatedAt = msTime(until), msTime(created)
-		if u != "" {
-			ev, perr := memstore.ParseUntilEvent(u)
-			if perr != nil {
-				return nil, perr
-			}
-			v.UntilEvent = &ev
-		}
-		out = append(out, v)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: memory versions: %w", err)
+		return nil, err
 	}
 	if len(out) == 0 {
 		return nil, entryNotFound(id)
@@ -306,4 +275,54 @@ func supersedeMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.Membe
 	}
 	cur.Supersedes, cur.PrefOrigin, cur.EraseOnEdit = oldID, old.PrefOrigin, old.EraseOnEdit
 	return old, cur, nil
+}
+
+const memoryVersionColumns = `v.entry_id, v.version, v.change, v.body, v.reason, v.reason_by, v.state,
+	v.share, v.written_by, v.source_kind, v.source_ref, v.trust, v.touched_private, COALESCE(v.workspace_id, ''),
+	COALESCE(v.until_at, 0), COALESCE(v.until_event, ''), v.changed_by, v.device, v.created_at`
+
+// memoryVersions are the stored versions of the member's entries ids,
+// newest first.
+func memoryVersions(ctx context.Context, q queryer, member domain.MemberID, ids ...string) ([]memstore.Version, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := []any{member}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := q.QueryContext(ctx, `SELECT `+memoryVersionColumns+`
+		FROM assistant_memory_versions v JOIN assistant_memory m ON m.id = v.entry_id
+		WHERE m.member_id = ? AND m.id IN (`+placeholders(len(ids))+`) ORDER BY v.entry_id, v.version DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: memory versions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []memstore.Version
+	for rows.Next() {
+		var (
+			v                          memstore.Version
+			state, share, trust, ws, u string
+			until, created             int64
+		)
+		if err = rows.Scan(&v.EntryID, &v.Version, &v.Change, &v.Body, &v.Reason, &v.ReasonBy, &state, &share,
+			&v.WrittenBy, &v.SourceKind, &v.SourceRef, &trust, &v.TouchedPrivate, &ws, &until, &u, &v.ChangedBy,
+			&v.Device, &created); err != nil {
+			return nil, fmt.Errorf("store: memory versions: %w", err)
+		}
+		v.State, v.Share, v.Trust, v.WorkspaceID = memstore.State(state), memstore.Share(share), memstore.Level(trust), domain.WorkspaceID(ws)
+		v.UntilAt, v.CreatedAt = msTime(until), msTime(created)
+		if u != "" {
+			ev, perr := memstore.ParseUntilEvent(u)
+			if perr != nil {
+				return nil, perr
+			}
+			v.UntilEvent = &ev
+		}
+		out = append(out, v)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: memory versions: %w", err)
+	}
+	return out, nil
 }

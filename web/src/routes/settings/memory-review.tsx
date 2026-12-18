@@ -6,7 +6,7 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { errorSentence } from '@/lib/format'
 import type { MemoryEntry } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
-import { trustWords } from '@/routes/settings/memory-caption'
+import { sourceOf, trustWords } from '@/routes/settings/memory-caption'
 import { EntryDate, firstLine } from '@/routes/settings/memory-entries'
 import { unusedDays } from '@/routes/settings/memory-folders'
 
@@ -26,7 +26,7 @@ export function QuarantinedList({ entries, count, max, selected, onOpen }: { ent
               <span className="min-w-0 flex-1 truncate font-code text-ui text-text">{e.path}</span>
               <EntryDate at={e.updated_at} />
             </span>
-            <span className="text-ui-sm text-state-needs-you">{trustWords[e.trust]}</span>
+            <span className="text-ui-sm text-state-needs-you">{sourceOf(e.source).kind === 'import' ? 'from a pushed folder' : trustWords[e.trust]}</span>
             <span className={cn('line-clamp-2 text-ui-sm', e.id === selected ? 'text-text' : 'text-muted')}>{firstLine(e.body)}</span>
           </InsetListItem>
         ))}

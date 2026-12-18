@@ -19,12 +19,13 @@ import { EntryList, FolderHeader, nameOf } from '@/routes/settings/memory-entrie
 import { type Folder, FolderColumn, folderOf, FolderStrip, listEntries, memoryFolders, PhoneFolderList, quarantinedKey, reviewKey } from '@/routes/settings/memory-folders'
 import { ForgetDialog, type ForgetTarget } from '@/routes/settings/memory-forget'
 import { EntryHistory } from '@/routes/settings/memory-history'
+import { filesKey, MemoryFilesRow, MemoryFilesSection } from '@/routes/settings/memory-folder'
 import { PortableSection } from '@/routes/settings/memory-portable'
 import { QuarantinedList, ReviewList } from '@/routes/settings/memory-review'
 import { MemorySearchBox, SearchResults } from '@/routes/settings/memory-search'
 import { TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useAssistantActions, useCapability } from '@/store/hooks'
 
 export const memorySwitchLabel = 'Use my memory in the Assistant'
 
@@ -84,6 +85,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const cap = useCapability()
   const lookups = cap.hasMethod('lookup.ask')
   const portable = cap.hasMethod('member.export')
+  const asFiles = useAssistantActions()
   const entryParam = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
   const address = parseAddress(entryParam)
 
@@ -105,6 +107,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const focusHeading = useRef(false)
   const pendingFocus = useRef<string | null>(null)
+  // The pushed entry Review opens once the Quarantined list has loaded.
+  const pendingOpen = useRef<string | null>(null)
   const skeleton = useDelayed(overview.kind === 'loading')
   const helpID = useId()
 
@@ -112,7 +116,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const folders = memoryFolders(overview.kind === 'ready' ? overview.value : null)
   const firstFolder = folders.find((f) => f.folder !== 'rules/' && f.count > 0)?.folder ?? 'procedures/'
   const from = opened && opened.path === path ? opened.from : undefined
-  const listKey = from ?? address.list ?? (phone ? undefined : firstFolder)
+  const list = address.list === filesKey && !(phone && asFiles) ? undefined : address.list
+  const listKey = from ?? list ?? (phone ? undefined : firstFolder)
   const folder: Folder | undefined = folders.find((f) => f.folder === listKey) ?? (listKey ? { folder: listKey, label: listTitles[listKey] ?? listKey, writer: '', Icon: Brain, edit: false, add: false, count: 0 } : undefined)
 
   useEffect(() => {
@@ -136,7 +141,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   }, [client, assistantAllowed])
 
   useEffect(() => {
-    if (!listKey || listKey === 'rules/') return
+    if (!listKey || listKey === 'rules/' || listKey === filesKey) return
     let live = true
     listEntries(client, listKey).then(
       (entries) => live && setListed({ key: listKey, entries }),
@@ -208,6 +213,14 @@ export function MemoryBrowser({ client }: { client: Api }) {
     focusHeading.current = true
     go(e.path)
   }
+
+  useEffect(() => {
+    const want = pendingOpen.current
+    if (!want || listKey !== quarantinedKey || listed?.key !== quarantinedKey || !listed.entries) return
+    pendingOpen.current = null
+    const pushed = listed.entries.find((e) => e.path === want)
+    if (pushed) open(pushed, quarantinedKey)
+  }, [listed, listKey])
 
   const replace = (next: MemoryEntry) => {
     setDoc({ kind: 'ready', value: next })
@@ -428,6 +441,13 @@ export function MemoryBrowser({ client }: { client: Api }) {
     </>
   )
   const search = <MemorySearchBox onQuery={setQuery} />
+  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={reload} onReview={(pushed) => {
+    go(quarantinedKey)
+    if (phone) return
+    pendingOpen.current = pushed ?? null
+    window.document.getElementById('memory-browser')?.scrollIntoView({ block: 'start' })
+    focusSoon(`#memory-browser section[aria-label="${listTitles[quarantinedKey]}"]`)
+  }} />
 
   if (phone) {
     const left = entry && !address.history ? entry.id : undefined
@@ -448,6 +468,14 @@ export function MemoryBrowser({ client }: { client: Api }) {
           {forgot && <p className="text-ui-sm text-muted">{forgot}</p>}
           {document}
           {forgetDialog}
+        </div>
+      )
+    }
+    if (listKey === filesKey && !query) {
+      return (
+        <div className="flex min-w-0 flex-col gap-3">
+          {back('Memory')}
+          {files}
         </div>
       )
     }
@@ -473,6 +501,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
           ? <SearchResults client={client} query={query} onOpen={(e) => open(e)} />
           : skeleton && overview.kind === 'loading' ? <FolderSkeleton /> : overview.kind === 'ready' && <div id="memory-browser"><PhoneFolderList {...folderProps} /></div>}
         {!query && firstUse && document}
+        {!query && asFiles && <MemoryFilesRow onOpen={() => go(filesKey)} />}
         {portable && <PortableSection client={client} onImported={reload} />}
       </div>
     )
@@ -492,10 +521,11 @@ export function MemoryBrowser({ client }: { client: Api }) {
           ? overview.kind === 'ready' && <FolderStrip {...folderProps} />
           : skeleton && overview.kind === 'loading' ? <FolderSkeleton /> : <FolderColumn {...folderProps} />}
         <div className={cn('min-h-0 min-w-0', narrow ? 'grid flex-1 grid-cols-[16.25rem_minmax(0,1fr)] lg:grid-cols-[18rem_minmax(0,1fr)]' : 'contents')}>
-          {!historyOpen && <section aria-label={query ? 'Search' : folder?.label} className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-r border-seam">{listPane}</section>}
+          {!historyOpen && <section aria-label={query ? 'Search' : folder?.label} tabIndex={-1} className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-r border-seam outline-none">{listPane}</section>}
           <div className={cn('min-h-0 min-w-0 overflow-y-auto p-5', historyOpen && 'col-span-2')}>{document}</div>
         </div>
       </div>
+      {files}
       {portable && <PortableSection client={client} onImported={reload} />}
       {forgetDialog}
     </div>
