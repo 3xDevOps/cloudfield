@@ -2,7 +2,9 @@ package hostvm
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,6 +158,35 @@ func (t *Teams) List(ctx context.Context, req *hostpb.ListRequest) (*hostpb.List
 		return nil, err
 	}
 	return s.List(ctx, req)
+}
+
+// Sessions is the VM of each session in generations that the team of
+// ctx's link has here at exactly the generation given, as List gives it,
+// in session order. It reads those VMs alone: no other VM of the machine,
+// and not its group. A session with no VM here, or with one of another
+// generation, is left out.
+func (t *Teams) Sessions(ctx context.Context, generations map[string]int64) ([]*hostpb.VMState, error) {
+	s, sc, err := t.team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var vms []*hostpb.VMState
+	for _, run := range slices.Sorted(maps.Keys(generations)) {
+		if !sc.fits(run) {
+			continue
+		}
+		v, err := s.engine.State(ctx, run)
+		if errors.Is(err, runtime.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("session %s: %w", run, err)
+		}
+		if st := s.listed(v); st.GetGeneration() == generations[run] {
+			vms = append(vms, st)
+		}
+	}
+	return vms, nil
 }
 
 // scope names what one team has on the machine. A team key holds no "-",

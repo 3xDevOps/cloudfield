@@ -192,12 +192,17 @@ func (s *Service) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.List
 		reply.GroupFrozen, reply.Fenced = group.GetFrozen(), group.GetFenced()
 	}
 	for _, v := range vms {
-		st := s.vmState(v)
-		st.Generation, st.Seq = s.position(v.Key)
-		st.User, st.Env, st.WorkingDir, st.Sudo = v.User, v.Env, v.WorkingDir, v.Sudo
-		reply.Vms = append(reply.Vms, st)
+		reply.Vms = append(reply.Vms, s.listed(v))
 	}
 	return reply, nil
+}
+
+// listed is v as List gives it.
+func (s *Service) listed(v vm.VM) *hostpb.VMState {
+	st := s.vmState(v)
+	st.Generation, st.Seq = s.position(v.Key)
+	st.User, st.Env, st.WorkingDir, st.Sudo = v.User, v.Env, v.WorkingDir, v.Sudo
+	return st
 }
 
 // do carries out one call the runner wrote down. The VM's state goes with

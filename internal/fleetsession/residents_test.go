@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +33,9 @@ type engine struct {
 	vms   []vm.VM
 	lists int
 	calls []string
+	// listErr, when set, fails List; unreadable fails State of its keys.
+	listErr    error
+	unreadable map[string]error
 }
 
 func (e *engine) did(call, key string) error {
@@ -60,6 +65,9 @@ func (e *engine) MemoryMiB(string) (int64, error)             { return 0, nil }
 func (e *engine) State(_ context.Context, key string) (vm.VM, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.unreadable[key]; err != nil {
+		return vm.VM{}, err
+	}
 	for _, v := range e.vms {
 		if v.Key == key {
 			return v, nil
@@ -72,7 +80,7 @@ func (e *engine) List(context.Context) ([]vm.VM, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.lists++
-	return slices.Clone(e.vms), nil
+	return slices.Clone(e.vms), e.listErr
 }
 
 // reached is how often the machine's VMs were listed, and every other
@@ -164,6 +172,7 @@ func newHouse(t *testing.T) *house {
 	residents := []resident{
 		{teamA, "run-1", firstOfA, 2, 2},
 		{teamA, "run-4", firstOfA, 2, 3},
+		{teamA, "Run/5", firstOfA, 1, 1},
 		{teamA, "run-2", secondOfA, 5, 5},
 		{teamB, "run-1", onlyOfB, 2, 2},
 		{teamB, "run-3", onlyOfB, 1, 1},
@@ -348,7 +357,7 @@ func TestNoControllerChangesAVMOrTheGroup(t *testing.T) {
 	}
 	asked := h.group.actions()
 
-	for _, op := range []string{"admit", "create", "start", "stop", "end", "save", "restore", "pause", "resume", "hold", "release", "destroy", ""} {
+	for _, op := range []string{"admit", "create", "boot", "stop", "end", "save", "restore", "pause", "resume", "hold", "release", "destroy", ""} {
 		reply, err := h.service.Call(first, &hostpb.CallRequest{OpId: "op-" + op, RunId: "run-1", Generation: 2, Seq: 1, Op: op})
 		if err != nil || reply.GetStatus() != hostcall.StatusRefused || reply.GetOpId() != "op-"+op || reply.GetState() != nil {
 			t.Errorf("the call %q on a controller's own VM: %v, %v", op, reply, err)
@@ -412,4 +421,35 @@ func TestACallOnNoOpenLinkReachesNothing(t *testing.T) {
 	}
 	h.s.Close()
 	nothing("a link after the shutdown", second)
+}
+
+// A list reads a controller's own VMs and nothing else of the machine:
+// not its other VMs, whose folders it may be unable to read, and not its
+// group. What it cannot read of a controller's own VM it says without the
+// machine's reason.
+func TestAListReadsOnlyAControllersOwnVMs(t *testing.T) {
+	h := newHouse(t)
+	first, _ := h.on(teamA, firstOfA)
+	other, _ := h.on(teamB, onlyOfB)
+	h.engine.mu.Lock()
+	h.engine.listErr = fmt.Errorf("vm runtime: list VMs: %w", &os.PathError{Op: "open", Path: "/data/teams/" + teamB + "/vm", Err: os.ErrPermission})
+	h.engine.unreadable = map[string]error{
+		teamA + "-Run/5": errors.New("the machine was asked for a VM it cannot name"),
+		teamB + "-run-3": fmt.Errorf("vm runtime: %w", &os.PathError{Op: "open", Path: "/data/teams/" + teamB + "/vm/run-3/vm.json", Err: os.ErrPermission}),
+	}
+	h.engine.mu.Unlock()
+
+	reply, err := h.service.List(first, &hostpb.ListRequest{})
+	if err != nil || !slices.Equal(listed(reply), []string{"run-1@2"}) {
+		t.Errorf("team A's controller lists %v, %v", listed(reply), err)
+	}
+	if reply, err = h.service.List(other, &hostpb.ListRequest{}); err == nil || strings.Contains(err.Error(), "/data") || strings.Contains(err.Error(), "permission") {
+		t.Errorf("team B's controller, one of whose VMs cannot be read, lists %v, %v", listed(reply), err)
+	}
+	if lists, _ := h.engine.reached(); lists != 0 {
+		t.Errorf("the lists read the machine's VMs %d times", lists)
+	}
+	if asked := h.group.actions(); len(asked) != 0 {
+		t.Errorf("the lists asked the machine's group %v", asked)
+	}
 }

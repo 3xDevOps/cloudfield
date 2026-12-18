@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
@@ -19,19 +20,19 @@ import (
 //
 // An egress list is set for the generation the checks record and no
 // other, and a list gives the controller's VMs of the recorded generation
-// and nothing of the machine. A session of another team, of the team's
+// and reads nothing else of the machine. A session of another team, of the team's
 // other controller and one nobody has are refused alike. The machine's
 // group is not one controller's to freeze, thaw or read, and no call that
 // makes, starts or changes a VM is taken yet.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
-	teams    hostpb.HostServer
+	teams    *hostvm.Teams
 }
 
 // Residents is the Host service over teams, which is hostvm.NewTeams with
 // s.Team as its identity.
-func (s *Sessions) Residents(teams hostpb.HostServer) *Residents {
+func (s *Sessions) Residents(teams *hostvm.Teams) *Residents {
 	return &Residents{sessions: s, teams: teams}
 }
 
@@ -67,7 +68,7 @@ func (r *Residents) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hos
 	return r.teams.Egress(ctx, req)
 }
 
-func (r *Residents) List(ctx context.Context, req *hostpb.ListRequest) (*hostpb.ListReply, error) {
+func (r *Residents) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.ListReply, error) {
 	l, err := r.sessions.link(ctx)
 	if err != nil {
 		return nil, refused(err)
@@ -76,21 +77,17 @@ func (r *Residents) List(ctx context.Context, req *hostpb.ListRequest) (*hostpb.
 	if err != nil {
 		return nil, refused(err)
 	}
-	all, err := r.teams.List(ctx, req)
-	if err != nil {
-		return nil, err
-	}
 	generations := map[string]int64{}
 	for _, record := range records {
 		generations[record.Session] = record.Generation
 	}
-	own := &hostpb.ListReply{}
-	for _, v := range all.GetVms() {
-		if generation, ok := generations[v.GetRunId()]; ok && generation == v.GetGeneration() {
-			own.Vms = append(own.Vms, v)
-		}
+	vms, err := r.teams.Sessions(ctx, generations)
+	if err != nil {
+		// The machine's reason names its own paths, which are no
+		// controller's to read.
+		return nil, status.Error(codes.Unavailable, "this machine cannot read one of the controller's VMs")
 	}
-	return own, nil
+	return &hostpb.ListReply{Vms: vms}, nil
 }
 
 func (r *Residents) Group(ctx context.Context, _ *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
