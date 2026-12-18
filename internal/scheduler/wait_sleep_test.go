@@ -39,10 +39,10 @@ func (e *testEnv) launchAsking(t *testing.T, hr *haltRuntime) (domain.RunID, run
 	return run, cid, e.sched.PendingInputs(run)[0]
 }
 
-// sweeps runs the sleep sweep n times and waits for the sleeps it started.
-func (e *testEnv) sweeps(t *testing.T, run domain.RunID, n int) {
+// sweeps runs the sleep sweep three times and waits for the sleeps it started.
+func (e *testEnv) sweeps(t *testing.T, run domain.RunID) {
 	t.Helper()
-	for range n {
+	for range 3 {
 		e.sched.sleepIdle(t.Context())
 		waitFor(t, "the sweep's sleep to settle", func() bool {
 			e.sched.mu.Lock()
@@ -172,7 +172,7 @@ func TestWithoutTheSettingASessionWaitingOnARequestStaysAwake(t *testing.T) {
 	t.Parallel()
 	e, hr := newWaitEnv(t, time.Hour, false)
 	run, cid, request := e.launchAsking(t, hr)
-	e.sweeps(t, run, 3)
+	e.sweeps(t, run)
 	if e.asleep(run) || hr.Halted(t.Context(), cid) {
 		t.Fatal("a session that waits on a request fell asleep with the setting off")
 	}
@@ -212,7 +212,7 @@ func TestARequestNoSleepKeepsHoldsItsSessionAwake(t *testing.T) {
 	// A VM saved as it falls asleep, with no time halted in memory.
 	saved, shr := newWaitEnv(t, 0, true)
 	srun, scid, _ := saved.launchAsking(t, shr)
-	saved.sweeps(t, srun, 3)
+	saved.sweeps(t, srun)
 	if saved.asleep(srun) || shr.isSaved(scid) {
 		t.Fatal("a VM with no unload delay was saved with a request waiting")
 	}
@@ -231,7 +231,7 @@ func TestADisconnectedSessionSleepsAndOpeningItsConversationWakesIt(t *testing.T
 		killAgent(t, hr.all()[0])
 		waitFor(t, "the agent disconnected", func() bool { return e.sched.acp.openError(run) != nil })
 		if !on {
-			e.sweeps(t, run, 3)
+			e.sweeps(t, run)
 			if e.asleep(run) {
 				t.Fatal("a disconnected session fell asleep with the setting off")
 			}
@@ -247,7 +247,7 @@ func TestADisconnectedSessionSleepsAndOpeningItsConversationWakesIt(t *testing.T
 			return 0, "", nil
 		}
 		e.rt.mu.Unlock()
-		e.sweeps(t, run, 3)
+		e.sweeps(t, run)
 		if e.asleep(run) {
 			t.Fatal("a disconnected session fell asleep with its guest's work unread")
 		}
@@ -289,7 +289,7 @@ func TestOnlyResumeLiftsAPersonsPause(t *testing.T) {
 	if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.sweeps(t, run, 3)
+	e.sweeps(t, run)
 	if e.sched.Wakeable(run) || e.sched.IdleEnhanced(run) {
 		t.Fatal("a session a person paused takes the server's prompt")
 	}
