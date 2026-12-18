@@ -99,6 +99,7 @@ var sweepParams = map[string]any{
 	protocol.MethodConnectorList:            sweepIDs{},
 	protocol.MethodCoordMessagesList:        protocol.CoordMessagesListParams{},
 	protocol.MethodCostReport:               protocol.CostReportParams{},
+	protocol.MethodDailyDriveStop:           protocol.DailyDriveStopParams{CardID: "zebu-card"},
 	protocol.MethodDelegatePause:            sweepIDs{},
 	protocol.MethodDelegateResume:           sweepIDs{},
 	protocol.MethodDictationStream:          protocol.DictationStreamParams{},
@@ -238,6 +239,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunReportGet:            protocol.RunReportGetParams{},
 	protocol.MethodRunRepublish:            sweepIDs{},
 	protocol.MethodRunResume:               sweepIDs{},
+	protocol.MethodRunRestoreBranch:        protocol.RunRestoreBranchParams{Branch: "zebu-saved", Commit: "0000000000000000000000000000000000000000", Name: "zebu-restored"},
 	protocol.MethodRunReview:               protocol.RunReviewParams{Action: protocol.RunReviewLater},
 	protocol.MethodRunRoomDecide:           protocol.RunRoomDecideParams{Decision: "deny"},
 	protocol.MethodRunRoomList:             protocol.RunRoomListParams{},
@@ -245,6 +247,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunRoomResolve:          protocol.RunRoomResolveParams{Outcome: protocol.RoomResolutionDone},
 	protocol.MethodRunRoomStatus:           protocol.RunRoomStatusParams{},
 	protocol.MethodRunRoomTakeBack:         protocol.RunRoomTakeBackParams{},
+	protocol.MethodRunSavedBranches:        protocol.RunSavedBranchesParams{},
 	protocol.MethodRunSeen:                 protocol.RunSeenParams{},
 	protocol.MethodRunSideAsk:              protocol.RunSideAskParams{Question: "zebu: what changed?"},
 	protocol.MethodRunSideList:             protocol.RunIDParams{},
@@ -300,6 +303,7 @@ var sweepParams = map[string]any{
 	protocol.MethodWatchList:               protocol.WatchListParams{},
 	protocol.MethodWatchUpdate:             protocol.WatchUpdateParams{Paused: new(true)},
 	protocol.MethodWorkspaceAccessList:     protocol.WorkspaceAccessParams{},
+	protocol.MethodWorkspaceBranches:       protocol.WorkspaceBranchesParams{},
 	protocol.MethodWorkspaceChildLimits:    protocol.WorkspaceChildLimitsParams{},
 	protocol.MethodWorkspaceEnvironmentGet: protocol.WorkspaceEnvironmentGetParams{},
 	protocol.MethodWorkspaceEnvironmentSet: protocol.WorkspaceEnvironmentSetParams{},
@@ -378,6 +382,7 @@ func init() {
 			protocol.MethodDailyAdminCard, protocol.MethodDailyCheckoutCard, protocol.MethodDailyCheckoutChange,
 			protocol.MethodDailyEnvironment, protocol.MethodDailyEnvironmentCard, protocol.MethodDailyKnowledgeCard,
 			protocol.MethodDailyKnowledgePropose, protocol.MethodDailyKnowledgeRead, protocol.MethodDailyRoomMessage,
+			protocol.MethodDailyDrive, protocol.MethodDailyDriveCard,
 		},
 		"names no session: runs in the caller's own terminal (Runs.ExecTerminal takes the caller); sshd TestCarriedSandboxReachesNoOutsider": {
 			protocol.MethodTerminalExec,
@@ -498,6 +503,8 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodDailyKnowledgePropose:         protocol.KnowledgeItemResult{},
 	protocol.MethodDailyKnowledgeRead:            protocol.DailyKnowledgeReadResult{},
 	protocol.MethodDailyRoomMessage:              protocol.DailyRoomMessageResult{},
+	protocol.MethodDailyDrive:                    protocol.DailyDriveResult{},
+	protocol.MethodDailyDriveCard:                protocol.DailyDriveCardResult{},
 }
 
 // sweepSkipUnits name the sshd test that calls each other method in
@@ -537,7 +544,7 @@ var sweepWrites = map[string]string{
 	protocol.MethodFilesWrite: "files", protocol.MethodFilesUpload: "files", protocol.MethodFilesRemove: "files",
 	protocol.MethodFilesRename: "files", protocol.MethodRunGitCommit: "files", protocol.MethodTerminalImage: "files",
 	protocol.MethodRunGitPush: "branches", protocol.MethodRunPull: "branches", protocol.MethodRunRepublish: "branches",
-	protocol.MethodMemoryAdd: "knowledge", protocol.MethodKnowledgeWrite: "knowledge", protocol.MethodKnowledgePropose: "knowledge",
+	protocol.MethodRunRestoreBranch: "branches", protocol.MethodMemoryAdd: "knowledge", protocol.MethodKnowledgeWrite: "knowledge", protocol.MethodKnowledgePropose: "knowledge",
 }
 
 // sweepCheckout are the methods that read or write a session's checkout,
