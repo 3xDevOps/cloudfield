@@ -118,8 +118,8 @@ func (h homeScope) exports(homePath, home string) ([]runtime.Mount, error) {
 		if slices.Contains(h.covered, rel) {
 			for _, w := range h.write {
 				if under(w, rel) {
-					if err := walk(w); err != nil {
-						return err
+					if walkErr := walk(w); walkErr != nil {
+						return walkErr
 					}
 				}
 			}
@@ -145,8 +145,8 @@ func (h homeScope) exports(homePath, home string) ([]runtime.Mount, error) {
 		}
 		slices.Sort(names)
 		for _, name := range names {
-			if err := walk(path.Join(rel, name)); err != nil {
-				return err
+			if walkErr := walk(path.Join(rel, name)); walkErr != nil {
+				return walkErr
 			}
 		}
 		return nil
@@ -155,7 +155,7 @@ func (h homeScope) exports(homePath, home string) ([]runtime.Mount, error) {
 		if slices.ContainsFunc(h.write, func(w string) bool { return under(rel, w) }) {
 			continue
 		}
-		if err := walk(rel); err != nil {
+		if err = walk(rel); err != nil {
 			return nil, err
 		}
 	}

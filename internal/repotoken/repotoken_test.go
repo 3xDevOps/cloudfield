@@ -2,11 +2,21 @@ package repotoken
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -225,5 +235,72 @@ func TestNewRefusesOtherURLs(t *testing.T) {
 	}
 	if _, err := New("https://broker.example", nil); err == nil {
 		t.Error("New without a client succeeded")
+	}
+}
+
+// writePair writes a made-up self-signed certificate and its key in dir.
+func writePair(t *testing.T, dir, name string) (certFile, keyFile string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile = filepath.Join(dir, name+".pem"), filepath.Join(dir, name+".key")
+	if err = os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certFile, keyFile
+}
+
+func TestNewTLSPresentsItsCertificateAndTrustsOnlyItsAuthorities(t *testing.T) {
+	dir := t.TempDir()
+	var presented string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		presented = r.TLS.PeerCertificates[0].Subject.CommonName
+		_, _ = fmt.Fprintf(w, `{"token":"test-token","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	})
+	server := httptest.NewUnstartedServer(handler)
+	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	ca := filepath.Join(dir, "broker-ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile := writePair(t, dir, "controller")
+	c, err := NewTLS(server.URL, ca, certFile, keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Token(context.Background(), "example/alpha"); err != nil || presented != "controller" {
+		t.Fatalf("the broker saw %q: %v", presented, err)
+	}
+	// Pinned to another authority, the same broker is not trusted.
+	if c, err = NewTLS(server.URL, certFile, certFile, keyFile); err != nil {
+		t.Fatal(err)
+	}
+	presented = ""
+	if _, err = c.Token(context.Background(), "example/alpha"); err == nil || presented != "" || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("a broker its authorities did not sign: %v, want the connection refused", err)
+	}
+	if _, err = NewTLS(server.URL, certFile+".missing", certFile, keyFile); err == nil {
+		t.Error("NewTLS without certificate authorities succeeded")
+	}
+	if _, err = NewTLS(server.URL, ca, certFile, certFile); err == nil {
+		t.Error("NewTLS without a key succeeded")
 	}
 }

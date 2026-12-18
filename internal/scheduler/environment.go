@@ -480,8 +480,8 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		applyCacheEnvironment(env)
 		applyInstallEnvironment(env, home)
 		if layered {
-			if err := scope.check(plan.Mounts, s.cfg.Homes.Root(), homePath); err != nil {
-				return nil, err
+			if checkErr := scope.check(plan.Mounts, s.cfg.Homes.Root(), homePath); checkErr != nil {
+				return nil, checkErr
 			}
 		}
 	}

@@ -7,12 +7,15 @@ package repotoken
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -67,6 +70,32 @@ func New(base string, client *http.Client) (*Client, error) {
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{endpoint: "https://" + u.Host + "/v1/repository-token", http: &c, now: time.Now}, nil
+}
+
+// NewTLS returns a client of the broker at base that trusts only the
+// certificate authorities in caFile to sign the broker's certificate, and
+// presents the certificate in certFile with the key in keyFile. The pair
+// is read at each connection, so a renewed one is used without a restart.
+func NewTLS(base, caFile, certFile, keyFile string) (*Client, error) {
+	authorities, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("repotoken: read the broker's certificate authorities: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(authorities) {
+		return nil, fmt.Errorf("repotoken: %s holds no PEM certificate", caFile)
+	}
+	if _, err = tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+		return nil, fmt.Errorf("repotoken: read the certificate presented to the broker: %w", err)
+	}
+	return New(base, &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+		ForceAttemptHTTP2: true,
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool,
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				pair, pairErr := tls.LoadX509KeyPair(certFile, keyFile)
+				return &pair, pairErr
+			}},
+	}})
 }
 
 // Token returns a token for repository, an owner/name. It refuses a reply

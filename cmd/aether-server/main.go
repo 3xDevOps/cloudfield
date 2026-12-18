@@ -377,6 +377,11 @@ type serveOptions struct {
 	pollInterval         *time.Duration
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
+	scopedSessions       *bool
+	tokenBroker          *string
+	tokenBrokerCA        *string
+	tokenBrokerCert      *string
+	tokenBrokerKey       *string
 	runReleaseAfter      *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
@@ -445,6 +450,14 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
 		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
 			"the server saves it sooner when the host runs short of memory")
+	o.scopedSessions = fs.Bool("scoped-sessions", false,
+		"give each session VM a home of its own with only its agent's login, conversations, settings and program from the member's home, "+
+			"stop it with its disks kept after -vm-unload-after instead of saving its memory to disk, and keep the member's own GitHub login out of it")
+	o.tokenBroker = fs.String("repository-token-broker", "",
+		"https://host[:port] of a token broker that gives each scoped session a GitHub token for its workspace's repository; needs -scoped-sessions and the three -repository-token flags")
+	o.tokenBrokerCA = fs.String("repository-token-ca", "", "PEM file of the only certificate authorities trusted to sign the token broker's certificate")
+	o.tokenBrokerCert = fs.String("repository-token-cert", "", "PEM file of the certificate this server presents to the token broker")
+	o.tokenBrokerKey = fs.String("repository-token-key", "", "PEM file of the private key of -repository-token-cert")
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
@@ -560,6 +573,10 @@ func serve(args []string) error {
 		drainMu.Unlock()
 		stopServe(errors.New("restarting for a server update"))
 	}
+	tokens, err := repositoryTokens(o)
+	if err != nil {
+		return err
+	}
 	srv, err := server.New(ctx, server.Config{
 		DataDir:         *o.dataDir,
 		Addr:            *o.addr,
@@ -599,6 +616,8 @@ func serve(args []string) error {
 		RunSleepAfter:    *o.runSleepAfter,
 		VMSleepAfter:     vmSleepAfter,
 		VMUnloadAfter:    *o.vmUnloadAfter,
+		ScopedSessions:   *o.scopedSessions,
+		RepositoryTokens: tokens,
 		RunReleaseAfter:  *o.runReleaseAfter,
 		MinFreeDiskBytes: *o.minFreeDisk,
 		RunCPULimit:      float64(*o.runCPUs),
