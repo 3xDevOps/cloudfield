@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/teamlimit"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -194,7 +195,11 @@ func (w *Worker) admit(l *Link, doc string, g placementv1.Grant, r Request, resi
 		return Created{}, err
 	}
 	// A limit of zero is none. The team's vCPU limit is in whole CPUs.
-	if over(g.Shape.CPUMillis, int64(limits.VCPUs)*1000) || over(g.Shape.MemoryBytes, limits.MemoryBytes) {
+	cpu, err := teamlimit.MilliCores(int64(limits.VCPUs))
+	if err != nil {
+		return Created{}, fmt.Errorf("%w: %w", ErrOverLimits, err)
+	}
+	if over(g.Shape.CPUMillis, cpu) || over(g.Shape.MemoryBytes, limits.MemoryBytes) || limits.MemoryBytes < 0 {
 		return Created{}, ErrOverLimits
 	}
 	if residents > 0 {

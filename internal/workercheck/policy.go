@@ -13,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/teamlimit"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -78,6 +79,7 @@ func (w *Worker) applyLimits(ctx context.Context, envelope string, keys []ed2551
 		return fmt.Errorf("%w: limits: %w", ErrDocument, err)
 	}
 
+	_, cpuErr := teamlimit.MilliCores(int64(doc.Limits.VCPUs))
 	w.mu.Lock()
 	held, has := w.state.Limits[doc.TeamID]
 	_, removed := w.state.Removed[doc.TeamID]
@@ -90,6 +92,8 @@ func (w *Worker) applyLimits(ctx context.Context, envelope string, keys []ed2551
 		}
 	case doc.Stale(now):
 		err = fmt.Errorf("%w: limits of %s at %s", ErrExpired, doc.TeamID, doc.NotAfter.Format(time.RFC3339))
+	case cpuErr != nil:
+		err = fmt.Errorf("%w: limits of %s: %w", ErrDocument, doc.TeamID, cpuErr)
 	default:
 		err = w.update(func(s *State) { put(&s.Limits, doc.TeamID, doc) })
 	}
@@ -109,12 +113,16 @@ func (w *Worker) enforce(ctx context.Context, team string) error {
 	if !ok || doc.MinReader > Version {
 		return nil
 	}
-	if err := w.cfg.Enforcer.TeamLimits(ctx, teamkey.Key(team), doc.Limits); err != nil {
+	// A document that was in force and is not taken again is not known
+	// to be in force any more.
+	err := w.cfg.Enforcer.TeamLimits(ctx, teamkey.Key(team), doc.Limits)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err != nil {
+		delete(w.inForce, team)
 		return err
 	}
-	w.mu.Lock()
 	w.inForce[team] = doc.Seq
-	w.mu.Unlock()
 	return nil
 }
 
@@ -302,7 +310,6 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 	})
 	var cut []*Link
 	if err == nil {
-		delete(w.inForce, o.TeamID)
 		cut = w.cut(func(l *Link) bool { return l.Team == team })
 	}
 	w.mu.Unlock()

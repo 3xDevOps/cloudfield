@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/teamlimit"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
@@ -177,10 +180,124 @@ var orderCases = []ruleCase{
 	}},
 }
 
+var capCases = []ruleCase{
+	{name: "memory-cap-is-checked-first", run: func(t *testing.T) {
+		b := newBench(t)
+		var fails error
+		u, on := slicesOn(t, b, &fails)
+		b.restart()
+		unitA, unitB := u.unit(t, b.a.team), u.unit(t, b.b.team)
+		// first is where call first shows among the unit calls after from.
+		first := func(from int, call string) int {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			for i := from; i < len(u.calls); i++ {
+				if strings.HasPrefix(u.calls[i], call) {
+					return i
+				}
+			}
+			return -1
+		}
+		calls := func() int {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			return len(u.calls)
+		}
+		checkedFirst := func(what string, from int, team teamkey.Key, unit string, capBytes int64) {
+			t.Helper()
+			check, start := first(from, fmt.Sprintf("check %s %d", team, capBytes)), first(from, "start "+unit)
+			if check < 0 || start < 0 || check > start {
+				t.Errorf("%s: the cap of %s was checked at call %d and its slice started at %d; want the check first", what, team, check, start)
+			}
+		}
+		// A start puts what was stored in force again: each cap is checked
+		// again, also far under it.
+		checkedFirst("at a start", 0, b.a.team, unitA, 16*gib)
+		checkedFirst("at a start", 0, b.b.team, unitB, 16*gib)
+
+		lower := b.limitsOf(b.a.team, 2, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 4 * gib })
+		fails = errors.New("the team's memory is not ready for the cap")
+		before := calls()
+		refused(t, "limits whose cap the check refuses", b.policy(signed.Limits, lower), fails)
+		if calls() != before {
+			t.Errorf("a refused cap reached the slice: %v", u.calls[before:])
+		}
+		refused(t, "a create while the cap is refused", b.checked(b.a, "a1", 0, 1000, start), workercheck.ErrLimitsPending)
+		if err := b.checked(b.b, "b1", 0, 1000, start); err != nil {
+			t.Errorf("control: team B's create meanwhile: %v", err)
+		}
+		fails = nil
+		if err := b.policy(signed.Limits, lower); err != nil {
+			t.Fatalf("the same limits once the check passes: %v", err)
+		}
+		checkedFirst("the same limits again", before, b.a.team, unitA, 4*gib)
+		if err := b.checked(b.a, "a1", 0, 1000, start); err != nil {
+			t.Errorf("control: a create once the cap is set: %v", err)
+		}
+
+		// The limits in force, sent again, are checked again: a refusal
+		// now closes the team's creates until a check passes.
+		fails = errors.New("the team's memory is not ready for the cap")
+		before = calls()
+		refused(t, "the limits in force, sent again, with the check refusing", b.policy(signed.Limits, lower), fails)
+		refused(t, "a create after the check refused limits that were in force", b.checked(b.a, "a2", 0, 1000, start), workercheck.ErrLimitsPending)
+		if calls() != before {
+			t.Errorf("a refused cap reached the slice: %v", u.calls[before:])
+		}
+
+		// The agent restarts with the check still refusing.
+		b.boot()
+		if err := b.w.Reconcile(context.Background()); !errors.Is(err, fails) {
+			t.Fatalf("a start with the check refusing: %v, want its refusal", err)
+		}
+		refused(t, "a create after such a start", b.checked(b.a, "a2", 0, 1000, start), workercheck.ErrLimitsPending)
+		if calls() != before {
+			t.Errorf("a refused cap reached the slice at a start: %v", u.calls[before:])
+		}
+		fails = nil
+		if err := b.w.Reconcile(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		checkedFirst("at the next start", before, b.a.team, unitA, 4*gib)
+		if err := b.checked(b.a, "a2", 0, 1000, start); err != nil {
+			t.Errorf("control: a create once a check passed: %v", err)
+		}
+
+		// A machine that sets caps and has nothing to check them with
+		// sets none.
+		check := on.BeforeCap
+		on.BeforeCap = nil
+		before = calls()
+		if err := b.policy(signed.Limits, lower); err == nil || calls() != before {
+			t.Errorf("a cap was set with nothing to check it: %v", err)
+		}
+		refused(t, "a create with nothing to check the cap", b.checked(b.a, "a3", 0, 1000, start), workercheck.ErrLimitsPending)
+		on.BeforeCap = check
+
+		// No cap, no check: a limit of 0, and a machine with the cap
+		// switched off.
+		none := b.limitsOf(b.a.team, 3, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 0 })
+		fails = errors.New("not asked")
+		if err := b.policy(signed.Limits, none); err != nil || !slices.Contains(u.last(unitA), "MemoryMax=infinity") {
+			t.Errorf("limits with no memory limit: %v, slice set to %v", err, u.last(unitA))
+		}
+		on.Limit = teamlimit.Settings{}
+		if err := b.policy(signed.Limits, b.limitsOf(b.a.team, 4, nil)); err != nil ||
+			!slices.Contains(u.last(unitA), "MemoryMax=infinity") || !slices.Contains(u.last(unitA), "CPUQuota=") {
+			t.Errorf("limits on a machine with the quota and the cap off: %v, slice set to %v", err, u.last(unitA))
+		}
+		if err := b.checked(b.a, "a3", 0, 8000, start); err != nil {
+			t.Errorf("control: a create at the limits there: %v", err)
+		}
+		refused(t, "a create over the limits there", b.checked(b.a, "a4", 0, 9000, start), workercheck.ErrOverLimits)
+	}},
+}
+
 var limitsOrderCases = []ruleCase{
 	{name: "limits-a-grant-was-checked-against", run: func(t *testing.T) {
 		b := newBench(t)
-		b.local = func(teamkey.Key) operator.Limits { return operator.Limits{VCPUs: 2} }
+		local := operator.Limits{VCPUs: 2}
+		b.local = func(teamkey.Key) operator.Limits { return local }
 		b.restart()
 		c := newController(t, teamC, 1)
 		if err := b.assign(b.serve(teamC, 1, 1)); err != nil {
@@ -194,6 +311,16 @@ var limitsOrderCases = []ruleCase{
 		refused(t, "a create over the local limits", b.checked(c, "s1", 0, 3000, start), workercheck.ErrOverLimits)
 		if err := b.checked(c, "s1", 0, 2000, start); err != nil {
 			t.Errorf("control: a create at the local limits: %v", err)
+		}
+
+		// A limit too large to count in is no limit to admit under, local
+		// or signed, and a signed one is not kept.
+		local.VCPUs = math.MaxInt64/1000 + 1
+		refused(t, "a create under a local limit too large to count in", b.checked(c, "s2", 0, 1000, start), workercheck.ErrOverLimits)
+		local.VCPUs = 2
+		refused(t, "signed limits too large to count in", b.policy(signed.Limits, limits(1, math.MaxInt64/1000+1)), workercheck.ErrDocument)
+		if _, kept := b.store.state.Limits[teamC.String()]; kept {
+			t.Error("limits too large to count in were stored")
 		}
 
 		// The grant arrives before the limits it was checked against.
@@ -265,9 +392,11 @@ var limitsOrderCases = []ruleCase{
 		var lifecycle []workercheck.Settings
 		var lifecycleFails error
 		b.slices = &workercheck.SliceEnforcer{
-			Manager: teamslice.NewAt(u, u.root),
-			DataDir: data,
-			Base:    teamslice.Settings{SlotFloorMilliCores: 250, WakeAllowance: 500},
+			Manager:   teamslice.NewAt(u, u.root),
+			DataDir:   data,
+			Base:      teamslice.Settings{SlotFloorMilliCores: 250, WakeAllowance: 500},
+			Limit:     teamlimit.Settings{CPUQuota: true, MemoryCap: true, GuardPercent: 90},
+			BeforeCap: func(context.Context, teamkey.Key, int64) error { return nil },
 			// Two sessions awake and two asleep of a part of four.
 			Team: func(key teamkey.Key) teamslice.Team {
 				return teamslice.Team{Key: key, PartMilli: 4000, Awake: 2, Paused: 2}
@@ -402,6 +531,32 @@ type units struct {
 	root  string
 	mu    sync.Mutex
 	calls []string
+}
+
+// slicesOn puts b's worker on team slices in a control group tree of the
+// test's own, with the quota and the cap switched on. Each check before a
+// cap is recorded among the unit calls, and fails with *fails when set.
+func slicesOn(t *testing.T, b *bench, fails *error) (*units, *workercheck.SliceEnforcer) {
+	t.Helper()
+	u := &units{root: t.TempDir()}
+	on := &workercheck.SliceEnforcer{
+		Manager:   teamslice.NewAt(u, u.root),
+		DataDir:   t.TempDir(),
+		Base:      teamslice.Settings{SlotFloorMilliCores: 250},
+		Limit:     teamlimit.Settings{CPUQuota: true, MemoryCap: true, GuardPercent: 90},
+		Team:      func(key teamkey.Key) teamslice.Team { return teamslice.Team{Key: key, PartMilli: 1000, Awake: 1} },
+		Receipt:   func(teamkey.Key, string) bool { return false },
+		Lifecycle: func(context.Context, workercheck.Settings) error { return nil },
+		BeforeCap: func(_ context.Context, team teamkey.Key, capBytes int64) error {
+			if *fails != nil {
+				return *fails
+			}
+			u.record(fmt.Sprintf("check %s %d", team, capBytes))
+			return nil
+		},
+	}
+	b.slices = on
+	return u, on
 }
 
 func (u *units) record(call string) {
