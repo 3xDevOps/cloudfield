@@ -3,6 +3,8 @@ package scheduler
 import (
 	"errors"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -373,11 +375,218 @@ func TestANewSessionWithACPULimitUnderTheFloorIsRefused(t *testing.T) {
 	if starts != 0 || waiting != 0 {
 		t.Fatalf("the refused launch counted %d starts and keeps %d places; want none", starts, waiting)
 	}
+	// A limit a container takes to the nanosecond is under the floor by
+	// less than a thousandth of a core.
+	if _, err = launch(0.4996); err == nil || !errors.Is(err, ErrInvalidTransition) || IsCapacityRefusal(err) {
+		t.Fatalf("a session limited to 0.4996 cores under a floor of 0.5 = %v; want it refused for good", err)
+	}
+	e.sched.awake.mu.Lock()
+	starts, waiting = len(e.sched.awake.starts), len(e.sched.awake.waiting)
+	e.sched.awake.mu.Unlock()
+	if starts != 0 || waiting != 0 {
+		t.Fatalf("the launch refused at 0.4996 cores counted %d starts and keeps %d places; want none", starts, waiting)
+	}
 	run, err := launch(0.5)
 	if err != nil {
 		t.Fatalf("a session limited to 0.5 cores at a floor of 0.5 = %v; want it started", err)
 	}
 	if stored, getErr := e.db.GetRun(ctx, run.ID); getErr != nil || stored.Limits.CPUs != 0.5 {
 		t.Fatalf("its stored CPU limit = %+v, %v; want 0.5 as asked", stored, getErr)
+	}
+}
+
+// A launch that claimed a spare session counts as a start even when the
+// claimed session then fails: the session is the member's and shows as
+// theirs, unlike a launch that failed before any session existed.
+func TestAClaimedSpareThatThenFailsCountsItsStart(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	e.setAwake(t, domain.AwakeSettings{StartBrakes: true})
+	counted := func() (int, int) {
+		e.sched.awake.mu.Lock()
+		defer e.sched.awake.mu.Unlock()
+		return len(e.sched.awake.starts), e.sched.awake.people
+	}
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	if starts, people := counted(); starts != 1 || people != 1 {
+		t.Fatalf("after the first launch: %d starts, %d people counted; want 1 and 1", starts, people)
+	}
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if argv[0] == "git" {
+			return 128, "", nil
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
+	if err == nil || !strings.Contains(err.Error(), "session "+string(spare)+" failed") {
+		t.Fatalf("the launch = %v; want the claimed session's failure", err)
+	}
+	if starts, people := counted(); starts != 2 || people != 2 {
+		t.Fatalf("after a claimed session that failed: %d starts, %d people counted; want 2 and 2, the claimed session counted", starts, people)
+	}
+}
+
+// A session put to sleep whose sandbox did not stop still holds its awake
+// session: its processes may run on, so no start takes its place until the
+// sandbox is seen stopped.
+func TestASessionWhoseSandboxDidNotStopKeepsItsAwakeSession(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Hour
+		cfg.sleepAnyAgent = true
+	})
+	ctx := t.Context()
+	lingering := e.launchACP(t, "lingers")
+	waitItems(t, e.sched, lingering.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	rt.mu.Lock()
+	rt.stopErr = errors.New("fake runtime: the stop timed out")
+	rt.mu.Unlock()
+	waitFor(t, "the lingering session to be put to sleep", func() bool {
+		if e.sched.Sleep(lingering.ID).AsleepSince != nil {
+			return true
+		}
+		e.sched.yieldAwake(1)
+		return false
+	})
+	if hold, err := e.sched.admitLaunch(ctx, domain.StartAsk{Member: e.member.ID}); !errors.Is(err, ErrAwakeLimit) {
+		hold.release()
+		t.Fatalf("a start while the sleeping session's sandbox still runs = %v; want it to wait", err)
+	}
+	e.sched.settleUnstopped(ctx)
+	if hold, err := e.sched.admitLaunch(ctx, domain.StartAsk{Member: e.member.ID}); !errors.Is(err, ErrAwakeLimit) {
+		hold.release()
+		t.Fatalf("a start after a look at the sandbox that still runs = %v; want it to wait", err)
+	}
+	e.sched.mu.Lock()
+	cid := e.sched.runs[lingering.ID].containerID
+	e.sched.mu.Unlock()
+	c, err := rt.get(cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.endProcess(137)
+	e.sched.settleUnstopped(ctx)
+	hold, err := e.sched.admitLaunch(ctx, domain.StartAsk{Member: e.member.ID})
+	if err != nil {
+		t.Fatalf("a start once the sandbox is seen exited = %v; want it admitted", err)
+	}
+	hold.release()
+}
+
+// A VM woken from the memory a restart left it in holds its awake session
+// through its next sleep too, until its CPUs have stopped: a start that
+// comes while it is being halted waits, and waits on when the halt fails.
+func TestAVMWokenFromMemoryHoldsItsAwakeSessionThroughItsNextHalt(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	ctx := t.Context()
+	run := e.runOf(t, e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30))
+	e.sleepRun(t, run)
+	e.sched.mu.Lock()
+	e.sched.runs[run].asleepHeld = false
+	e.sched.mu.Unlock()
+	if err := e.sched.WakeRun(ctx, run, e.member.ID); err != nil || e.asleep(run) {
+		t.Fatalf("wake of a VM halted in memory = %v, asleep %t; want it awake", err, e.asleep(run))
+	}
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	waits := func(when string) {
+		t.Helper()
+		hold, err := e.sched.admitLaunch(ctx, domain.StartAsk{Member: e.member.ID})
+		if !errors.Is(err, ErrAwakeLimit) {
+			hold.release()
+			t.Fatalf("a start %s = %v; want it to wait for the VM's awake session", when, err)
+		}
+	}
+	halting, fail := make(chan struct{}), make(chan struct{})
+	failHalt := sync.OnceFunc(func() { close(fail) })
+	defer failHalt()
+	var once sync.Once
+	hr.beforeHalt = func() error {
+		once.Do(func() { close(halting) })
+		<-fail
+		return errors.New("fake runtime: the halt failed")
+	}
+	sweeps := make(chan struct{})
+	go func() {
+		defer close(sweeps)
+		for {
+			select {
+			case <-halting:
+				return
+			default:
+				e.sched.sleepIdle(ctx)
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}()
+	select {
+	case <-halting:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the VM's next sleep never reached its halt")
+	}
+	waits("while the VM is being halted")
+	failHalt()
+	<-sweeps
+	waitFor(t, "the failed sleep to settle", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return !e.sched.runs[run].sleeping
+	})
+	waits("after its halt failed")
+}
+
+// A VM a restart left in memory that stopped before its wake reached it
+// starts from its disk as any sleeping session does: in its turn, with
+// none started while every awake session is taken.
+func TestAVMThatLeftMemoryBeforeItsWakeStartsFromItsDiskInItsTurn(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	ctx := t.Context()
+	run := e.runOf(t, e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30))
+	e.sleepRun(t, run)
+	e.sched.mu.Lock()
+	e.sched.runs[run].asleepHeld = false
+	e.sched.mu.Unlock()
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	other, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: "run-other", Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.release()
+	vm := e.container(t, run)
+	var once sync.Once
+	hr.onRestore = func(runtime.ID) { once.Do(func() { vm.endProcess(137) }) }
+	if err = e.sched.WakeRun(ctx, run, e.member.ID); !errors.Is(err, ErrAwakeLimit) || containerState(vm) != "stopped" {
+		t.Fatalf("wake of a VM that left memory at 1 of 1 awake = %v in a %s VM; want it to wait, with nothing started", err, containerState(vm))
+	}
+	other.release()
+	if err = e.sched.WakeRun(ctx, run, e.member.ID); err != nil || e.asleep(run) || containerState(e.container(t, run)) != "running" {
+		t.Fatalf("its wake with an awake session free = %v, asleep %t in a %s VM; want it started from its disk", err, e.asleep(run), containerState(e.container(t, run)))
+	}
+}
+
+// A VM a restart left in memory holds its memory already: its wake takes
+// none of a start's, and one short of memory keeps no place to wait in.
+func TestAWakeOfAVMInMemoryNeedsNoMemoryOfAStart(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	ctx := t.Context()
+	run := e.runOf(t, e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30))
+	e.sleepRun(t, run)
+	e.sched.mu.Lock()
+	e.sched.runs[run].asleepHeld = false
+	e.sched.mu.Unlock()
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
+	hr.setAvailable(100 << 20)
+	err := e.sched.WakeRun(ctx, run, e.member.ID)
+	e.sched.awake.mu.Lock()
+	waiting := len(e.sched.awake.waiting)
+	e.sched.awake.mu.Unlock()
+	if err != nil || e.asleep(run) || waiting != 0 {
+		t.Fatalf("wake of a VM halted in memory with 100 MiB available = %v, asleep %t, %d waiting; want it awake and none waiting", err, e.asleep(run), waiting)
 	}
 }

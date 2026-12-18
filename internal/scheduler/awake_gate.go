@@ -171,13 +171,14 @@ func awakeLimit(settings domain.AwakeSettings) int { return settings.MaxAwakeSes
 // awakeByState lists the sessions whose sandbox is awake: it runs, or its
 // start has registered it. A spare, a frozen or sleeping sandbox and a
 // session with none hold no awake session. One whose pause or sleep is
-// under way is awake until its sandbox has stopped: the stop may fail.
+// under way is awake until its sandbox has stopped: the stop may fail, and
+// one whose stop did fail is awake until its sandbox is seen exited.
 func (s *Scheduler) awakeByState() []domain.AwakeSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []domain.AwakeSession
 	for _, e := range s.runs {
-		stopping := e.pausing || e.sleeping && !e.asleepHalted
+		stopping := e.pausing || e.sleeping && !e.asleepHalted || e.asleepUnstopped && !e.asleepSince.IsZero()
 		stopped := (e.paused || !e.asleepSince.IsZero()) && !stopping
 		if e.spare != nil || e.gone || stopped || e.status.Terminal() {
 			continue
@@ -418,7 +419,9 @@ func (s *Scheduler) checkCPUFloor(ctx context.Context, override domain.RunLimits
 		return err
 	}
 	limits, err := s.runLimits(ctx, override)
-	if err != nil || millicores(limits.CPUs) >= millicores(settings.CPUFloor) {
+	// The limit is compared as it reaches the runtime, not rounded to the
+	// floor's thousandths.
+	if err != nil || limits.CPUs >= settings.CPUFloor {
 		return err
 	}
 	return &CPUFloorRefusal{Limit: limits.CPUs, Floor: settings.CPUFloor}
@@ -763,7 +766,7 @@ func (s *Scheduler) yield(c sleepCandidate, now time.Time) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !c.e.asleepSince.IsZero()
+	return !c.e.asleepSince.IsZero() && !c.e.asleepUnstopped
 }
 
 // ApplyAwakeSettings puts the settings that are not read at each
