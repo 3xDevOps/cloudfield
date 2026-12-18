@@ -416,7 +416,7 @@ var errACPBusy = errors.New("scheduler: the Enhanced agent is busy")
 func (s *Scheduler) Wakeable(run domain.RunID) bool {
 	s.mu.Lock()
 	entry := s.runs[run]
-	stored := entry != nil && (entry.shellLocked() || entry.personPaused || entry.gone && entry.startErr != "")
+	stored := entry != nil && (entry.shellLocked() || entry.personPaused || entry.gone && entry.startErr != "" || s.heldLocked(run) != nil)
 	rebuilt := entry != nil && entry.gone && entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
 	switch {
@@ -578,7 +578,7 @@ func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	entry := s.runs[run]
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
-	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "")
+	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "" || s.heldLocked(run) != nil)
 	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone) && !holdsCardLocked(entry)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()

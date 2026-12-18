@@ -203,6 +203,12 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		defer s.publishSleep(entry)
 		return s.stopOverLimit(ctx, entry)
 	}
+	// The save runs the guest again first, which a hold set since this
+	// VM was chosen does not allow.
+	if s.heldLocked(entry.runID) != nil {
+		s.mu.Unlock()
+		return errStayAwake
+	}
 	if held {
 		entry.sleeping = true
 		entry.sleepDone = make(chan struct{})

@@ -471,6 +471,14 @@ func (s *Scheduler) stopDevelopmentProcesses(ctx context.Context, id domain.RunI
 	s.mu.Lock()
 	entry := s.runs[id]
 	paused := entry != nil && entry.paused
+	// A held sandbox is not run again, even to stop its terminals: they
+	// end with it.
+	held := s.heldLocked(id) != nil
+	var person bool
+	var note string
+	if entry != nil {
+		person, note = entry.personPaused, entry.pauseNote
+	}
 	s.mu.Unlock()
 	lock := s.lockForShell(id)
 	lock.Lock()
@@ -488,7 +496,7 @@ func (s *Scheduler) stopDevelopmentProcesses(ctx context.Context, id domain.RunI
 	if err != nil {
 		return err
 	}
-	if paused && needStop {
+	if paused && needStop && !held {
 		if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
 			return err
 		}
@@ -496,6 +504,10 @@ func (s *Scheduler) stopDevelopmentProcesses(ctx context.Context, id domain.RunI
 		stopErr := s.stopDevelopmentTerminals(ctx, id)
 		pauseErr := s.cfg.Runtime.Pause(context.WithoutCancel(ctx), cid)
 		if pauseErr == nil {
+			// The pause is still whose it was.
+			s.mu.Lock()
+			entry.personPaused, entry.pauseNote = person, note
+			s.mu.Unlock()
 			s.setPaused(entry, true)
 		}
 		return errors.Join(stopErr, pauseErr)
@@ -530,7 +542,7 @@ func (s *Scheduler) destroyDevelopmentContainer(ctx context.Context, id domain.R
 	if err = s.pauseDevelopmentBrowser(ctx, id, cid); err != nil {
 		return err
 	}
-	err = s.cfg.Runtime.Destroy(ctx, cid)
+	err = s.destroyWithState(ctx, id, cid)
 	s.spareVMEnded(id)
 	if err != nil && !errors.Is(err, containerruntime.ErrNotFound) {
 		return err
