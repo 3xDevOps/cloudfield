@@ -143,11 +143,16 @@ func TestRestoreProof(t *testing.T) {
 		check func(t *testing.T, next string, carried, want map[string]string)
 	}
 	for name, f := range map[string]fixture{
-		"nothing to carry": {
-			build: func(*testing.T, carriedSession) map[string]string { return nil },
-			check: func(t *testing.T, next string, carried, _ map[string]string) {
-				if len(carried) != 0 || runCheckoutGit(t, next, "stash", "list") != "" {
-					t.Fatalf("a checkout with nothing to carry got %v", carried)
+		"commits alone": {
+			build: func(t *testing.T, s carriedSession) map[string]string {
+				return map[string]string{"HEAD": runCheckoutGit(t, s.checkout, "rev-parse", "HEAD")}
+			},
+			check: func(t *testing.T, next string, carried, want map[string]string) {
+				if len(carried) != 1 || carried["HEAD"] != want["HEAD"] {
+					t.Fatalf("the carried refs = %v, want the session's last commit %s alone", carried, want["HEAD"])
+				}
+				if got := runCheckoutGit(t, next, "show", carried["HEAD"]+":work"); got == "" {
+					t.Fatal("the last commit came back without its file")
 				}
 			},
 		},
@@ -256,12 +261,32 @@ func TestRestoreProof(t *testing.T) {
 			s := newProofSession(t)
 			want := f.build(t, s)
 			carry, m := releaseProven(t, s)
-			if (carry == nil) != (name == "nothing to carry") {
-				t.Fatalf("the carry = %+v", carry)
+			if carry == nil {
+				t.Fatal("a session with a commit of its own got no carry")
 			}
 			next := reopenProven(t, s, m)
 			f.check(t, next, carriedRefs(t, next), want)
 		})
+	}
+}
+
+// A checkout still at its fork point, with no git work, is proven to have
+// nothing to carry: the check says so and takes no carry.
+func TestACheckoutAtItsForkPointHasNothingToCarry(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	e.cfg.CarryGitWork = true
+	if _, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", ""); err != nil {
+		t.Fatal(err)
+	}
+	carries, err := e.CheckAndCarry(t.Context(), "run1")
+	if err != nil || len(carries) != 1 || carries[0].Key != "run1" || carries[0].Carry != nil {
+		t.Fatalf("CheckAndCarry = %+v, %v, want one entry with no carry", carries, err)
+	}
+	if _, err = os.Stat(filepath.Join(savedRepo(repo, "run1"), "carry")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a carry was written for a checkout with nothing to carry: %v", err)
+	}
+	if err = e.RemoveRunCheckout(t.Context(), "run1"); err != nil {
+		t.Fatalf("cleanup = %v, want the checkout gone", err)
 	}
 }
 

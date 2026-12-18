@@ -76,8 +76,11 @@ var operationHeads = []string{
 	"rebase-apply/orig-head", "rebase-apply/onto", "rebase-apply/original-commit",
 }
 
+// empty reports a checkout at its fork point with nothing else: a HEAD the
+// session moved is carried even alone, since its branch in the workspace
+// repository can be deleted.
 func (m carryManifest) empty() bool {
-	return len(m.Refs)+len(m.Stashes)+len(m.Worktrees)+len(m.Operations) == 0 && m.Staged == ""
+	return len(m.Refs)+len(m.Stashes)+len(m.Worktrees)+len(m.Operations) == 0 && m.Staged == "" && m.Head.ID == m.Base
 }
 
 // ids are the objects m names, each once, in the manifest's order.
@@ -381,7 +384,8 @@ func manifestOf(key domain.RunID, base string, held map[string]string, l guest.C
 // not hold into the session's private archive beside repo, and makes it
 // the checkout's carry once a reader that borrows only the archive resolves
 // every object it names. A checkout in a VM is listed by its guest. A
-// checkout with no such work forgets its carry, and nil is returned.
+// checkout with no such work, still at its fork point, forgets its carry,
+// and nil is returned.
 // Nothing a carry holds enters repo under any ref.
 func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMeta, repo string) (*Carry, error) {
 	run, _ := domain.ParentRun(key)

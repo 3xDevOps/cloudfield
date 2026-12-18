@@ -3458,6 +3458,11 @@ saved branches:
   commit holds something else. The next checkout has that tree at
   `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
 
+A session with a commit of its own always has a carry, even with nothing
+else to take: if its branch is later deleted from the workspace, the next
+checkout still has the session's last commit, at
+`refs/carried/<carry>/HEAD`.
+
 With the option on, Cloudfield does not commit over staging git cannot
 write as a tree, such as a merge with unresolved conflicts. The commit is
 refused with `the checkout's index cannot be written as a tree`, and the
