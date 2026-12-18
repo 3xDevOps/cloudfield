@@ -87,13 +87,17 @@ type Config struct {
 	// marks it, so a VM made before the mark gets it with no guest handle of
 	// the file alive.
 	PinnedLogin func(runtime.Mount) bool
-	// Teams, when set, keeps each team's VMs on a host apart.
+	// Teams, when set, keeps each team's VMs on a host apart. Only NewHost
+	// takes one.
 	Teams *TeamLayout
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
 // building the browser's disk.
 func New(cfg Config) (*Runtime, error) {
+	if cfg.Teams != nil {
+		return nil, errors.New("vm runtime: a team layout is a host's (NewHost); a server's runtime keeps no teams apart")
+	}
 	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
 		return nil, errors.New("vm runtime: Docker, the image store, the monitor command, the helper binary and the host check are required")
 	}

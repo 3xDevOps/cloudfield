@@ -31,9 +31,9 @@ type TeamLayout struct {
 	SameFilesystem func(a, b string) (bool, error)
 }
 
-// check refuses a layout whose folders a VM's unit would see, and one on a
-// machine whose VMs' folders are not all on the data directory's
-// filesystem.
+// check refuses a layout whose folders a VM's unit would see, one among
+// the machine's own VMs, and one on a machine whose VMs' folders are not
+// all on the data directory's filesystem.
 func (l *TeamLayout) check(dataDir string) error {
 	if l == nil {
 		return nil
@@ -42,10 +42,14 @@ func (l *TeamLayout) check(dataDir string) error {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return fmt.Errorf("vm runtime: the teams' folder %s is not under the data directory %s", l.Root, dataDir)
 	}
+	vms := filepath.Join(dataDir, "vm")
+	if rel, err = filepath.Rel(vms, l.Root); err != nil || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("vm runtime: the teams' folder %s is among the machine's own VMs in %s", l.Root, vms)
+	}
 	if l.Slice == nil || l.Cgroup == nil || l.SameFilesystem == nil {
 		return fmt.Errorf("vm runtime: a team layout names each team's slice and control group, and tells one filesystem from another")
 	}
-	return l.oneFilesystem(dataDir, filepath.Join(dataDir, "vm"), l.Root)
+	return l.oneFilesystem(dataDir, vms, l.Root)
 }
 
 // oneFilesystem is an error unless each of dirs, or what is there of it,
