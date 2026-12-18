@@ -1,0 +1,322 @@
+package hostvm
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+)
+
+// Identity is the team of the link a call came on, as the link's own check
+// established it. It never reads the request. An error, or a key that is
+// not valid, refuses the call.
+type Identity func(ctx context.Context) (teamkey.Key, error)
+
+// maxKey is the longest creation key the VM engine takes.
+const maxKey = 63
+
+// Teams answers the Host calls of a machine that keeps each team's session
+// VMs apart. A call reaches only what its link's team has here: the VM of
+// session S of team K is the engine's K-S, so its unit is
+// aether-vm-K-S.service, and K's calls, answers and generations are in
+// <data-dir>/teams/K/host. Two teams may use one session ID, one call ID
+// and one generation. The machine's room is one admission, which every
+// team's starts and every other VM share.
+//
+// A call acts on the VM of the generation it names and on no other: an
+// end, a destroy or an egress list for another generation changes
+// nothing. A list gives each secret variable as its name, with no "=" and
+// no value.
+type Teams struct {
+	hostpb.UnimplementedHostServer
+	identity Identity
+	engine   Engine
+	egress   Egress
+	holds    Holds
+	budget   *admission
+	gate     func(key string) (leave func(), err error)
+	dataDir  string
+	now      func() time.Time
+
+	mu     sync.Mutex
+	closed bool
+	of     map[teamkey.Key]*Service
+}
+
+// NewTeams returns the service over engine, with dataDir the machine's
+// data directory; holds may be nil. A team's journal is opened at its
+// first call, so one team's unreadable journal refuses that team alone.
+// gate is New's, shut for every team at once, and is given the engine's
+// key of the VM.
+func NewTeams(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, dataDir string, identity Identity, gate func(key string) (leave func(), err error)) *Teams {
+	return &Teams{
+		identity: identity, engine: engine, egress: egress, holds: holds, budget: newAdmission(measure, time.Now), gate: gate,
+		dataDir: dataDir, now: time.Now, of: map[teamkey.Key]*Service{},
+	}
+}
+
+// Reserve is Service.Reserve, in the room every team shares.
+func (t *Teams) Reserve(memoryBytes int64) (release func(), err error) {
+	return t.budget.reserve(uint64(memoryBytes))
+}
+
+// Close closes every team's journal; later calls are refused.
+func (t *Teams) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.closed = true
+	var first error
+	for _, s := range t.of {
+		if err := s.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// team is the Service of the team ctx's link speaks for.
+func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
+	key, err := t.identity(ctx)
+	if err != nil {
+		return nil, scope{}, status.Errorf(codes.PermissionDenied, "this link speaks for no team: %v", err)
+	}
+	if !key.Valid() {
+		return nil, scope{}, status.Errorf(codes.PermissionDenied, "this link speaks for no team: team key %q is not valid", key)
+	}
+	sc := scope{key}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, scope{}, status.Error(codes.Unavailable, "this machine's call service is closed")
+	}
+	if s := t.of[key]; s != nil {
+		return s, sc, nil
+	}
+	var holds Holds
+	if t.holds != nil {
+		holds = scopedHolds{sc, t.holds}
+	}
+	journal := filepath.Join(t.dataDir, "teams", key.String(), "host", "journal.jsonl")
+	s, err := newService(scopedEngine{sc, t.engine}, scopedEgress{sc, t.egress}, holds, scopedRoom{sc, t.budget}, t.budget, journal, t.now(),
+		func(run string) (func(), error) { return t.gate(sc.key(run)) }, true)
+	if err != nil {
+		return nil, scope{}, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
+	}
+	t.of[key] = s
+	return s, sc, nil
+}
+
+func (t *Teams) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	s, sc, err := t.team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !sc.fits(req.GetRunId()) {
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: fmt.Sprintf("no session %q", req.GetRunId())}, nil
+	}
+	return s.Call(ctx, req)
+}
+
+func (t *Teams) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
+	s, sc, err := t.team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !sc.fits(req.GetRunId()) {
+		return nil, fmt.Errorf("no session %q", req.GetRunId())
+	}
+	return s.Egress(ctx, req)
+}
+
+func (t *Teams) Group(ctx context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
+	s, _, err := t.team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Group(ctx, req)
+}
+
+func (t *Teams) List(ctx context.Context, req *hostpb.ListRequest) (*hostpb.ListReply, error) {
+	s, _, err := t.team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.List(ctx, req)
+}
+
+// scope names what one team has on the machine. A team key holds no "-",
+// so no team's names start with another's, and none starts with "run-" as
+// the names of a machine that keeps no teams apart do.
+type scope struct{ team teamkey.Key }
+
+func (s scope) key(run string) string { return s.team.String() + "-" + run }
+
+// run is the session of the team's VM key, and false for any other key.
+func (s scope) run(key string) (string, bool) {
+	run, ok := strings.CutPrefix(key, s.team.String()+"-")
+	return run, ok && runPattern.MatchString(run)
+}
+
+// fits reports whether run is a session ID whose VM the engine can name
+// for this team.
+func (s scope) fits(run string) bool {
+	return runPattern.MatchString(run) && len(s.key(run)) <= maxKey
+}
+
+// scopedEngine is the engine as one team's Service drives it: every key it
+// passes on is the team's, and it lists no other VM.
+type scopedEngine struct {
+	scope
+	engine Engine
+}
+
+func (e scopedEngine) Create(ctx context.Context, spec runtime.Spec) error {
+	spec.CreationKey = e.key(spec.CreationKey)
+	return e.engine.Create(ctx, spec)
+}
+
+func (e scopedEngine) Start(ctx context.Context, run string) error {
+	return e.engine.Start(ctx, e.key(run))
+}
+
+func (e scopedEngine) Stop(ctx context.Context, run string, grace time.Duration) error {
+	return e.engine.Stop(ctx, e.key(run), grace)
+}
+
+func (e scopedEngine) End(ctx context.Context, run string) error {
+	return e.engine.End(ctx, e.key(run))
+}
+
+func (e scopedEngine) Save(ctx context.Context, run string) error {
+	return e.engine.Save(ctx, e.key(run))
+}
+
+func (e scopedEngine) Restore(ctx context.Context, run string) error {
+	return e.engine.Restore(ctx, e.key(run))
+}
+
+func (e scopedEngine) Pause(ctx context.Context, run string) error {
+	return e.engine.Pause(ctx, e.key(run))
+}
+
+func (e scopedEngine) Resume(ctx context.Context, run string) error {
+	return e.engine.Resume(ctx, e.key(run))
+}
+
+func (e scopedEngine) Destroy(ctx context.Context, run string) error {
+	return e.engine.Destroy(ctx, e.key(run))
+}
+
+func (e scopedEngine) State(ctx context.Context, run string) (vm.VM, error) {
+	v, err := e.engine.State(ctx, e.key(run))
+	if err != nil {
+		return vm.VM{}, err
+	}
+	return e.own(v, run), nil
+}
+
+// own is the team's VM as its controller may read it: under its session
+// ID, with the name alone of each secret variable.
+func (e scopedEngine) own(v vm.VM, run string) vm.VM {
+	v.Key = run
+	env := make([]string, len(v.Env))
+	for i, kv := range v.Env {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.Contains(v.SecretEnv, name) {
+			kv = name
+		}
+		env[i] = kv
+	}
+	v.Env = env
+	return v
+}
+
+func (e scopedEngine) List(ctx context.Context) ([]vm.VM, error) {
+	all, err := e.engine.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var vms []vm.VM
+	for _, v := range all {
+		if run, ok := e.run(v.Key); ok {
+			vms = append(vms, e.own(v, run))
+		}
+	}
+	return vms, nil
+}
+
+func (e scopedEngine) Freeze(run string) (bool, error) { return e.engine.Freeze(e.key(run)) }
+func (e scopedEngine) Thaw(run string) error           { return e.engine.Thaw(e.key(run)) }
+
+func (e scopedEngine) MemoryMiB(run string) (int64, error) { return e.engine.MemoryMiB(e.key(run)) }
+
+// scopedEgress keeps a team's lists under its own names for its sessions
+// and its workspaces: a list is also its workspace's, and two teams may
+// use one workspace ID.
+type scopedEgress struct {
+	scope
+	egress Egress
+}
+
+func (e scopedEgress) Set(req *hostpb.EgressRequest) (int64, error) {
+	req = proto.CloneOf(req)
+	req.RunId, req.WorkspaceId = e.key(req.GetRunId()), e.key(req.GetWorkspaceId())
+	return e.egress.Set(req)
+}
+
+func (e scopedEgress) Remove(run string) { e.egress.Remove(e.key(run)) }
+
+// scopedHolds keeps a team's holds under its own names. The group is the
+// machine's: the one team of a self-hosted server freezes and thaws it,
+// and any other team only reads it.
+type scopedHolds struct {
+	scope
+	holds Holds
+}
+
+func (h scopedHolds) Group(ctx context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
+	if h.team != teamkey.Local && req.GetAction() != "state" {
+		return nil, status.Errorf(codes.Unimplemented, "this machine does not %s one team's VMs as a group yet", req.GetAction())
+	}
+	return h.holds.Group(ctx, req)
+}
+
+func (h scopedHolds) Hold(run string, generation int64, reason string) error {
+	return h.holds.Hold(h.key(run), generation, reason)
+}
+
+func (h scopedHolds) Release(run string, generation int64, reason string) error {
+	return h.holds.Release(h.key(run), generation, reason)
+}
+
+func (h scopedHolds) Of(run string) (int64, []string) { return h.holds.Of(h.key(run)) }
+
+func (h scopedHolds) Operation(kind string, bound time.Duration) (func(), error) {
+	return h.holds.Operation(kind, bound)
+}
+
+// scopedRoom spends the machine's one admission under a team's names, so
+// one team's start never spends or releases another's reservation.
+type scopedRoom struct {
+	scope
+	budget *admission
+}
+
+func (r scopedRoom) admit(run string) ([]byte, time.Time, error) { return r.budget.admit(r.key(run)) }
+func (r scopedRoom) spend(run string, token []byte) error        { return r.budget.spend(r.key(run), token) }
+func (r scopedRoom) created(run string)                          { r.budget.created(r.key(run)) }
+func (r scopedRoom) release(run string)                          { r.budget.release(r.key(run)) }

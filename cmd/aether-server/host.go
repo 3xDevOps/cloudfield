@@ -44,6 +44,7 @@ const workerPreviewEnv = "CLOUDFIELD_WORKER_PREVIEW"
 
 const hostPreviewUsage = `
        cloudfield-server host join --fleet <file> [--token-file <file>] [--data-dir <dir>] [--no-service]
+       cloudfield-server host join <server host:port> --team-sessions [--data-dir <dir>] [--yes] [--no-service] [--bare-vms]
        cloudfield-server host selftest [--data-dir <dir>] [--profile shared|control|own]
        cloudfield-server host drain [--data-dir <dir>] [--cancel]`
 
@@ -86,6 +87,7 @@ func hostCmd(args []string) error {
 		return unknownHostCommand(sub)
 	}
 	var yes, noService, cancel, bareVMs *bool
+	teamSessions := new(bool)
 	fleet, tokenFile, profile := new(string), new(string), new(string)
 	switch sub {
 	case "join":
@@ -95,6 +97,7 @@ func hostCmd(args []string) error {
 		if preview {
 			fset.StringVar(fleet, "fleet", "", "join the fleet service this JSON file names (url, pin, identity) instead of one server")
 			fset.StringVar(tokenFile, "token-file", "", "with --fleet: the file that holds the join token; without it the token is read from stdin")
+			fset.BoolVar(teamSessions, "team-sessions", false, "keep the session VMs of the server's team in that team's own folder and slice, and answer the server's calls for that team only; this machine keeps the choice through later joins, and --team-sessions=false at a join ends it once the machine holds none of those VMs")
 		}
 	case "drain":
 		cancel = fset.Bool("cancel", false, "end a drain that this command started")
@@ -113,13 +116,20 @@ func hostCmd(args []string) error {
 	}
 	switch sub {
 	case "join":
-		if (primary == "") == (*fleet == "") || (*fleet == "" && *tokenFile != "") || (*fleet != "" && *bareVMs) {
+		if (primary == "") == (*fleet == "") || (*fleet == "" && *tokenFile != "") || (*fleet != "" && (*bareVMs || *teamSessions)) {
 			return errors.New(hostUsageText())
 		}
 		if *fleet != "" {
 			return hostFleetJoin(context.Background(), os.Stdout, os.Stdin, dir, *fleet, *tokenFile, *noService)
 		}
-		return hostJoin(context.Background(), os.Stdout, os.Stdin, dir, primary, *yes, *noService, *bareVMs)
+		// Left out, the flag keeps what an earlier join chose.
+		var apart *bool
+		fset.Visit(func(f *flag.Flag) {
+			if f.Name == "team-sessions" {
+				apart = teamSessions
+			}
+		})
+		return hostJoin(context.Background(), os.Stdout, os.Stdin, dir, primary, *yes, *noService, *bareVMs, apart)
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -257,7 +267,7 @@ func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now
 // hostJoin joins this machine to the primary at addr with a code read
 // from the terminal, input hidden, or from stdin: never an argument, which
 // would leave it in the shell's history and the process list.
-func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr string, yes, noService, bareVMs bool) error {
+func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr string, yes, noService, bareVMs bool, teamSessions *bool) error {
 	if _, _, err := hostproto.ParseJoinCode(addr); err == nil {
 		return errors.New("that is the join code, not the server's address: give the host:port `cloudfield-server host join-code` printed, and paste the code when asked")
 	}
@@ -271,6 +281,9 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 		return fmt.Errorf("this machine is worker %s of the fleet at %s and cannot also be a host of one Cloudfield server: use another machine", joined.WorkerID, joined.URL)
 	} else if !errors.Is(err, fleetlink.ErrNotJoined) {
 		return fmt.Errorf("cannot tell whether this machine is a worker of a fleet, so it does not join a server: %w", err)
+	}
+	if err := teamSessionsMayChange(dataDir, teamSessions); err != nil {
+		return err
 	}
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
@@ -319,6 +332,9 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 		_, _ = fmt.Fprintf(w, "this machine also runs bare VMs for the server, for team %s: each needs a placement grant signed with the key the server showed, which this machine keeps in %s and takes from no later connection\n", joined.Team, hostlink.LinkPath(dataDir))
 	case bareVMs:
 		_, _ = fmt.Fprintln(w, "--bare-vms: the server showed no placement key, so this machine runs no bare VMs for it")
+	}
+	if err := hostTeamSessions(w, dataDir, joined, teamSessions); err != nil {
+		return err
 	}
 	if joined.HelloErr != nil {
 		_, _ = fmt.Fprintf(w, "joined, but the first hello failed: %v\nthe code is spent and the server holds this machine's key; host serve says hello again\n", joined.HelloErr)

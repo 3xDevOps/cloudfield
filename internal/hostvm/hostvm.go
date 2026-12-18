@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,9 +76,23 @@ type Service struct {
 	egress Egress
 	holds  Holds
 	gens   *generations
-	admit  *admission
+	admit  room
+	budget *admission
 	gate   func(run string) (leave func(), err error)
 	runner *hostcall.Runner
+	// exact is set where every call acts only on the VM of the generation
+	// it names: an end, a destroy or an egress list of another generation
+	// changes nothing.
+	exact bool
+}
+
+// room is the admission as one Service spends it, under its own names for
+// its runs.
+type room interface {
+	admit(run string) ([]byte, time.Time, error)
+	spend(run string, token []byte) error
+	created(run string)
+	release(run string)
 }
 
 // opTimeout bounds one engine call, which runs on after its caller has
@@ -91,8 +106,17 @@ const opTimeout = 30 * time.Minute
 // it returns until it has ended, so whoever shut the gate can tell a VM
 // that is still being made from none.
 func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time, gate func(run string) (leave func(), err error)) (*Service, error) {
-	s := &Service{engine: engine, egress: egress, holds: holds, admit: newAdmission(measure, time.Now), gate: gate}
-	runner, err := hostcall.Open(journal, s.do, now)
+	budget := newAdmission(measure, time.Now)
+	return newService(engine, egress, holds, budget, budget, journal, now, gate, false)
+}
+
+func newService(engine Engine, egress Egress, holds Holds, admit room, budget *admission, journal string, now time.Time, gate func(run string) (leave func(), err error), exact bool) (*Service, error) {
+	s := &Service{engine: engine, egress: egress, holds: holds, admit: admit, budget: budget, gate: gate, exact: exact}
+	openJournal := hostcall.Open
+	if exact {
+		openJournal = hostcall.OpenApart
+	}
+	runner, err := openJournal(journal, s.do, now)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +131,7 @@ func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.Mac
 // admission the sessions' starts share, until release is called. It
 // refuses a VM the machine has no room for.
 func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
-	return s.admit.reserve(uint64(memoryBytes))
+	return s.budget.reserve(uint64(memoryBytes))
 }
 
 // Close closes the journal; later calls are refused.
@@ -123,6 +147,9 @@ func (s *Service) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 func (s *Service) Egress(_ context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
 	if !runPattern.MatchString(req.GetRunId()) {
 		return nil, fmt.Errorf("no session %q", req.GetRunId())
+	}
+	if generation := s.gens.get(req.GetRunId()); s.exact && req.GetGeneration() != generation {
+		return nil, fmt.Errorf("session %s has a VM of generation %d on this machine, not %d", req.GetRunId(), generation, req.GetGeneration())
 	}
 	version, err := s.egress.Set(req)
 	if err != nil {
@@ -189,7 +216,7 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 		defer leave()
 	}
 	if req.GetOp() == "admit" {
-		token, expires, err := s.admit.admit(run)
+		token, expires, err := s.admit.admit(s.start(req))
 		if err != nil {
 			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
 		}
@@ -201,6 +228,8 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 	reply := &hostpb.CallReply{Status: hostcall.StatusDone}
 	var refused refusal
 	switch {
+	case errors.Is(err, errOtherGeneration):
+		return reply
 	case errors.As(err, &refused), errors.Is(err, vm.ErrGroupFrozen):
 		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
 	case err != nil:
@@ -220,6 +249,9 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 // which is the VM's only when that call is of the VM's generation.
 func (s *Service) position(run string) (generation, seq int64) {
 	generation = s.gens.get(run)
+	if s.exact {
+		return generation, s.runner.LastOf(run, generation)
+	}
 	if lastGeneration, lastSeq := s.runner.Last(run); lastGeneration == generation {
 		seq = lastSeq
 	}
@@ -234,7 +266,12 @@ func (s *Service) declared(ctx context.Context, req *hostpb.CallRequest) error {
 	// ends and destroys the VM of the older one; any other call of another
 	// generation would run, freeze or thaw the wrong VM.
 	switch kind {
-	case "create", "end", "destroy":
+	case "create":
+	case "end", "destroy":
+		if s.exact && req.GetGeneration() != s.gens.get(run) {
+			s.admit.release(s.start(req))
+			return errOtherGeneration
+		}
 	default:
 		if generation := s.gens.get(run); generation != 0 && req.GetGeneration() != generation {
 			return refusal{fmt.Errorf("session %s has a VM of generation %d on this machine, not %d", run, generation, req.GetGeneration())}
@@ -301,11 +338,25 @@ func (s *Service) heldRefusal(run, op string) error {
 	return nil
 }
 
+// start names the start a call is about in the admission: its run, and
+// its generation too where calls are exact, so that an end of one
+// generation never gives up the room another was admitted.
+func (s *Service) start(req *hostpb.CallRequest) string {
+	if s.exact {
+		return req.GetRunId() + "/" + strconv.FormatInt(req.GetGeneration(), 10)
+	}
+	return req.GetRunId()
+}
+
+// errOtherGeneration answers an end or a destroy that names a generation
+// this machine has no VM of: it is done, and nothing was there.
+var errOtherGeneration = errors.New("no VM of that generation")
+
 // refusal is a call the host does not carry out at all.
 type refusal struct{ error }
 
 func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
-	run := req.GetRunId()
+	run, start := req.GetRunId(), s.start(req)
 	switch req.GetOp() {
 	case "create":
 		spec, err := sessionSpec(run, req.GetSpec())
@@ -324,7 +375,7 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		} else if !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
-		if err = s.admit.spend(run, req.GetReservation()); err != nil {
+		if err = s.admit.spend(start, req.GetReservation()); err != nil {
 			return refusal{err}
 		}
 		// The generation is recorded first, so a VM the agent stops in the
@@ -333,16 +384,16 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 			err = s.engine.Create(ctx, spec)
 		}
 		if err != nil {
-			s.admit.release(run)
+			s.admit.release(start)
 			return err
 		}
-		s.admit.created(run)
+		s.admit.created(start)
 		if list != nil {
 			_, err = s.egress.Set(list)
 		}
 		return err
 	case "boot":
-		defer s.admit.release(run)
+		defer s.admit.release(start)
 		return s.engine.Start(ctx, run)
 	case "stop":
 		return s.engine.Stop(ctx, run, -1)
@@ -360,14 +411,14 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	case "resume":
 		return s.engine.Resume(ctx, run)
 	case "end":
-		s.admit.release(run)
+		s.admit.release(start)
 		err := s.engine.End(ctx, run)
 		if err == nil {
 			s.egress.Remove(run)
 		}
 		return err
 	case "destroy":
-		s.admit.release(run)
+		s.admit.release(start)
 		// A destroy thaws the VM to stop it; a held one is killed first.
 		if len(s.held(run)) > 0 {
 			if err := s.engine.End(ctx, run); err != nil {

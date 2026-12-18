@@ -81,7 +81,7 @@ func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joine
 	}
 	defer client.Close() //nolint:errcheck // the join is over either way
 	j := &Joined{
-		Link:        Link{Primary: addr, ServerID: serverID, Team: pinned.Team, PlacementKey: pinned.PlacementKey, BareVMs: bareVMs},
+		Link:        Link{Primary: addr, ServerID: serverID, Team: pinned.Team, PlacementKey: pinned.PlacementKey, BareVMs: bareVMs, TeamSessions: pinned.TeamSessions},
 		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
 	}
 	// A status left by an earlier join would describe that join's host.

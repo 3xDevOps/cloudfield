@@ -42,6 +42,9 @@ type Link struct {
 	// BareVMs is this machine's own choice, made at its join, to run bare
 	// VMs for the primary. It runs none without a pinned placement key.
 	BareVMs bool `json:"bare_vms,omitempty"`
+	// TeamSessions is this machine's own choice to keep each team's
+	// session VMs apart (SetTeamSessions). A later join keeps it.
+	TeamSessions bool `json:"team_sessions,omitempty"`
 }
 
 func epochPath(dataDir string) string { return filepath.Join(dataDir, "host", "epoch") }

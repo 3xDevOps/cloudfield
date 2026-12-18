@@ -62,7 +62,8 @@ func (f *fakeEngine) Create(_ context.Context, spec runtime.Spec) error {
 	for k, v := range spec.Env {
 		env = append(env, k+"="+v)
 	}
-	f.vms[spec.CreationKey] = &vm.VM{Key: spec.CreationKey, Image: spec.Image, User: spec.User, Env: env}
+	slices.Sort(env)
+	f.vms[spec.CreationKey] = &vm.VM{Key: spec.CreationKey, Image: spec.Image, User: spec.User, Env: env, SecretEnv: spec.SecretEnv}
 	return nil
 }
 

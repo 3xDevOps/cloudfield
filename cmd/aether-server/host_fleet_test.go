@@ -150,7 +150,7 @@ func TestAnOrderedDrainIsNotCancelledOnTheMachine(t *testing.T) {
 func TestOneMachineJoinsOneThing(t *testing.T) {
 	t.Parallel()
 	worker := fleetWorker(t)
-	err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), worker, "server.example:2222", true, true, false)
+	err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), worker, "server.example:2222", true, true, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "is worker worker-1 of the fleet at https://fleet.example:8443") {
 		t.Fatalf("host join on a fleet worker = %v", err)
 	}
@@ -179,7 +179,7 @@ func TestOneMachineJoinsOneThing(t *testing.T) {
 	}
 	damagedFleet := t.TempDir()
 	writeHostFile(t, damagedFleet, "fleet.json", "not a join")
-	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedFleet, "server.example:2222", true, true, false)
+	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedFleet, "server.example:2222", true, true, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "cannot tell whether this machine is a worker of a fleet") || !strings.Contains(err.Error(), "fleet.json") {
 		t.Fatalf("host join beside a fleet join that cannot be read = %v", err)
 	}

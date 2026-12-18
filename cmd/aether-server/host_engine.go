@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
@@ -51,10 +52,25 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if err != nil {
 		return opts, closeCalls, fmt.Errorf("host serve: open the VM image store: %w", err)
 	}
-	engine, err := vm.NewHost(vm.Config{
+	link, err := hostlink.ReadLink(dir)
+	if err != nil {
+		return opts, closeCalls, err
+	}
+	cfg := vm.Config{
 		DataDir: dir, Images: images, Monitor: []string{exe, vm.MonitorCommand}, Helper: exe,
 		HostCheck: func() error { return serversetup.CheckReflink(dir) },
-	})
+	}
+	var identity hostvm.Identity
+	var team teamkey.Key
+	if link.TeamSessions {
+		if identity, team, err = pinnedIdentity(dir, link); err != nil {
+			return opts, closeCalls, err
+		}
+		cfg.Teams = teamLayout(dir)
+	} else if err = refuseTeamSessionsLeft(dir); err != nil {
+		return opts, closeCalls, err
+	}
+	engine, err := vm.NewHost(cfg)
 	if err != nil {
 		return opts, closeCalls, err
 	}
@@ -80,9 +96,14 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if err = fleetlink.ClearStarting(dir); err != nil {
 		return opts, closeCalls, err
 	}
-	svc, err := hostvm.New(sessionVMs{engine}, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now(),
-		func(run string) (func(), error) { return fleetlink.Admit(dir, run) })
-	if err != nil {
+	gate := func(key string) (func(), error) { return fleetlink.Admit(dir, key) }
+	var svc hostCalls
+	if identity != nil {
+		if err = refuseSessionsOfNoTeam(ctx, sessionVMs{engine}, team); err != nil {
+			return opts, closeCalls, err
+		}
+		svc = hostvm.NewTeams(sessionVMs{engine}, pushedEgress{pushed}, freezerHolds{f}, measure, dir, identity, gate)
+	} else if svc, err = hostvm.New(sessionVMs{engine}, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now(), gate); err != nil {
 		return opts, closeCalls, err
 	}
 	bare, err := hostBare(ctx, dir, engine, f, svc.Reserve)

@@ -48,20 +48,46 @@ type Do func(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallReply
 type Runner struct {
 	do Do
 
+	// apart keeps the generations of one run apart: see OpenApart.
+	apart bool
+
 	mu      sync.Mutex
 	journal *os.File
 	broken  error
 	calls   map[string]*call
-	last    map[string]position
+	last    map[lane]position
+	// top is the highest generation an admit or a create named for each
+	// run, kept when apart. No other call raises it: an end of a
+	// generation this machine never made refuses no later create.
+	top map[string]int64
 	// tail is the done channel of each run's last call taken: the calls of
 	// one run are carried out one at a time, in the order they were taken.
 	tail map[string]chan struct{}
-	// ended is the position of each run's last end taken: a call taken
+	// ended is the position of each lane's last end taken: a call taken
 	// before it and not yet started is refused.
-	ended map[string]position
-	// running cancels the context of each run's call being carried out,
-	// for an end to cut it short.
-	running map[string]context.CancelFunc
+	ended map[lane]position
+	// running is each run's call being carried out, for an end to cut it
+	// short.
+	running map[string]running
+}
+
+// lane is what one sequence of calls is about: a run, or, when the
+// runner keeps generations apart, one generation of a run.
+type lane struct {
+	run        string
+	generation int64
+}
+
+type running struct {
+	cancel     context.CancelFunc
+	generation int64
+}
+
+func (r *Runner) lane(req *hostpb.CallRequest) lane {
+	if r.apart {
+		return lane{req.GetRunId(), req.GetGeneration()}
+	}
+	return lane{run: req.GetRunId()}
 }
 
 type call struct {
@@ -79,6 +105,20 @@ func (p position) before(q position) bool {
 // not finish as interrupted, keeps the calls the compaction rule keeps
 // (see compact), and returns a Runner that carries out calls with do.
 func Open(path string, do Do, now time.Time) (*Runner, error) {
+	return open(path, do, now, false)
+}
+
+// OpenApart is Open for a host that names the generation of every VM it
+// acts on. A call is after the last one of its own generation, not of its
+// run, so the VM of an older generation still takes its calls once a
+// newer one was named. An end cuts short and overtakes the calls of its
+// own generation only. An admit or a create below the highest generation
+// an admit or a create named for its run is refused.
+func OpenApart(path string, do Do, now time.Time) (*Runner, error) {
+	return open(path, do, now, true)
+}
+
+func open(path string, do Do, now time.Time, apart bool) (*Runner, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("hostcall: make the journal's directory: %w", err)
 	}
@@ -86,7 +126,7 @@ func Open(path string, do Do, now time.Time) (*Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries = compact(entries, now)
+	entries = compact(entries, now, apart)
 	if err = rewriteJournal(path, entries); err != nil {
 		return nil, err
 	}
@@ -94,7 +134,8 @@ func Open(path string, do Do, now time.Time) (*Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hostcall: open the journal: %w", err)
 	}
-	r := &Runner{do: do, journal: f, calls: map[string]*call{}, last: map[string]position{}, tail: map[string]chan struct{}{}, ended: map[string]position{}, running: map[string]context.CancelFunc{}}
+	r := &Runner{do: do, apart: apart, journal: f, calls: map[string]*call{}, last: map[lane]position{}, top: map[string]int64{},
+		tail: map[string]chan struct{}{}, ended: map[lane]position{}, running: map[string]running{}}
 	for _, e := range entries {
 		done := make(chan struct{})
 		close(done)
@@ -104,11 +145,20 @@ func Open(path string, do Do, now time.Time) (*Runner, error) {
 	return r, nil
 }
 
+// makes reports whether req asks this machine for the VM of its
+// generation: an admit or a create.
+func makes(req *hostpb.CallRequest) bool {
+	return req.GetOp() == "admit" || req.GetOp() == "create"
+}
+
 // advance moves the run's last position to the call's, if it is later.
 func (r *Runner) advance(req *hostpb.CallRequest) {
 	p := position{req.GetGeneration(), req.GetSeq()}
-	if r.last[req.GetRunId()].before(p) {
-		r.last[req.GetRunId()] = p
+	if l := r.lane(req); r.last[l].before(p) {
+		r.last[l] = p
+	}
+	if r.apart && makes(req) && r.top[req.GetRunId()] < req.GetGeneration() {
+		r.top[req.GetRunId()] = req.GetGeneration()
 	}
 }
 
@@ -147,12 +197,13 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	r.calls[req.GetOpId()] = c
 	r.advance(req)
 	run, at := req.GetRunId(), position{req.GetGeneration(), req.GetSeq()}
+	l := r.lane(req)
 	prev := r.tail[run]
 	r.tail[run] = c.done
 	if req.GetOp() == "end" {
-		r.ended[run] = at
-		if cancel := r.running[run]; cancel != nil {
-			cancel()
+		r.ended[l] = at
+		if now, ok := r.running[run]; ok && (!r.apart || now.generation == req.GetGeneration()) {
+			now.cancel()
 		}
 		if prev != nil {
 			// An end cuts a stuck VM: it starts at once, and what comes
@@ -171,10 +222,10 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	r.mu.Lock()
-	end, ended := r.ended[run]
+	end, ended := r.ended[l]
 	overtaken := ended && at.before(end)
 	if !overtaken && req.GetOp() != "end" {
-		r.running[run] = cancel
+		r.running[run] = running{cancel, req.GetGeneration()}
 	}
 	r.mu.Unlock()
 	var reply *hostpb.CallReply
@@ -231,7 +282,7 @@ func (r *Runner) joined(run string, a, b chan struct{}) chan struct{} {
 // its way on a dead connection, is refused if it arrives. Nothing is
 // written: after a restart no such call can arrive. Called with mu held.
 func (r *Runner) unseen(req *hostpb.CallRequest) *hostpb.CallReply {
-	last := r.last[req.GetRunId()]
+	last := r.last[r.lane(req)]
 	if req.GetRunId() != "" && !last.before(position{req.GetGeneration(), req.GetSeq()}) {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: StatusInterrupted,
 			Error: fmt.Sprintf("the host has no record of op %s any more; it may have run", req.GetOpId())}
@@ -254,9 +305,12 @@ func (r *Runner) admit(req *hostpb.CallRequest) error {
 	case req.GetGeneration() < 1 || req.GetSeq() < 1:
 		return fmt.Errorf("hostcall: generation %d sequence %d: both start at 1", req.GetGeneration(), req.GetSeq())
 	}
-	last := r.last[req.GetRunId()]
+	last := r.last[r.lane(req)]
 	if !last.before(position{req.GetGeneration(), req.GetSeq()}) {
 		return fmt.Errorf("generation %d sequence %d is not after %d/%d", req.GetGeneration(), req.GetSeq(), last.generation, last.seq)
+	}
+	if top := r.top[req.GetRunId()]; makes(req) && req.GetGeneration() < top {
+		return fmt.Errorf("generation %d is below %d, which this machine was already asked to make", req.GetGeneration(), top)
 	}
 	return nil
 }
