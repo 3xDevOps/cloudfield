@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,26 @@ func TestVectors(t *testing.T) {
 		}
 		if _, verifyErr := Verify(pub, "example", team, token, now); verifyErr == nil {
 			t.Errorf("accepted %s", payload)
+		}
+	}
+}
+
+// A timer must stay in settings even when its zero value would disappear
+// from both vectors. Pin the schema independently of the encoded examples.
+func TestLimitFields(t *testing.T) {
+	for typ, count := range map[reflect.Type]int{
+		reflect.TypeFor[Document](): 9,
+		reflect.TypeFor[Limits]():   4,
+		reflect.TypeFor[Hold]():     1,
+	} {
+		if typ.NumField() != count {
+			t.Errorf("%s has %d fields, want %d", typ, typ.NumField(), count)
+		}
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			if f.Type == reflect.TypeFor[time.Duration]() {
+				t.Errorf("%s.%s is a timer", typ, f.Name)
+			}
 		}
 	}
 }
