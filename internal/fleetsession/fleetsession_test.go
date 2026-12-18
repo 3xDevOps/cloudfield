@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -195,7 +197,7 @@ func (b *bench) open(s *Sessions, team string, host ed25519.PrivateKey) (*worker
 
 // openUnder is open with a team certificate that identity signed.
 func (b *bench) openUnder(identity ed25519.PrivateKey, s *Sessions, team string, host ed25519.PrivateKey) (*workercheck.Link, error) {
-	return s.OpenLink(b.certificate(identity, team, 3, host), host.Public().(ed25519.PublicKey), b.now, func() {})
+	return dialed(s, team, host.Public().(ed25519.PublicKey), b.certificate(identity, team, 3, host), b.now, func() {})
 }
 
 // certificate is the team certificate, signed by identity, of the
@@ -205,6 +207,32 @@ func (b *bench) certificate(identity ed25519.PrivateKey, team string, epoch int6
 		Version: 1, Operator: testOperator, CellID: testCell, TeamID: team, Epoch: epoch,
 		PublicKey: encodeKey(host.Public().(ed25519.PublicKey)), IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)),
 	})
+}
+
+// dialed opens a link on a connection this machine dialed under the order
+// it holds for team now, on which the controller proved it holds host and
+// presents certificate.
+func dialed(s *Sessions, team string, host ed25519.PublicKey, certificate string, now time.Time, shut func()) (*workercheck.Link, error) {
+	target := workercheck.DialTarget{Team: teamkey.Key(team)}
+	for _, held := range s.Targets() {
+		if held.Team == target.Team {
+			target = held
+		}
+	}
+	return open(s.Dial(target), host, certificate, now, shut)
+}
+
+// open opens the link of the connection d, on which the controller proved
+// it holds host and presents certificate.
+func open(d *Dialed, host ed25519.PublicKey, certificate string, now time.Time, shut func()) (*workercheck.Link, error) {
+	key, err := ssh.NewPublicKey(host)
+	if err != nil {
+		return nil, err
+	}
+	if err = d.HostKey("", nil, key); err != nil {
+		return nil, err
+	}
+	return d.Open(certificate, now, shut)
 }
 
 func encodeKey(key ed25519.PublicKey) string { return base64.RawURLEncoding.EncodeToString(key) }
@@ -313,7 +341,7 @@ func TestARestartPutsBackWhatTheChecksHold(t *testing.T) {
 	if _, err := b.open(again, teamA, testKey(11)); err != nil {
 		t.Errorf("a link for the team held before the restart: %v", err)
 	}
-	if _, err := b.open(again, teamB, testKey(12)); !errors.Is(err, workercheck.ErrNotServed) {
+	if _, err := b.open(again, teamB, testKey(12)); !errors.Is(err, workercheck.ErrTarget) {
 		t.Errorf("a link for a team this machine does not serve: %v", err)
 	}
 	b.machine = &machine{fail: errors.New("the slice cannot be set")}
@@ -644,6 +672,9 @@ func TestADenyListBeingStoredHoldsTheSessionPath(t *testing.T) {
 		Version: 1, Operator: testOperator, CellID: testCell, Seq: 1, IssuedAt: signed.At(b.now),
 		Controllers: []string{encodeKey(denied.Public().(ed25519.PublicKey))}, Workers: []string{}, Teams: []string{},
 	})
+	// A connection dialed before the list came: the checks answer nothing
+	// while they store it.
+	dialing := s.Dial(s.Targets()[0])
 	store.mu.Lock()
 	store.held = true
 	store.mu.Unlock()
@@ -659,7 +690,7 @@ func TestADenyListBeingStoredHoldsTheSessionPath(t *testing.T) {
 
 	before := asked.Load()
 	within(t, "a link while the deny list is being stored", func() {
-		if _, openErr := s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now, func() {}); openErr == nil || !strings.Contains(openErr.Error(), "deny list") {
+		if _, openErr := open(dialing, denied.Public().(ed25519.PublicKey), b.certificate(b.identity, teamA, 3, denied), b.now, func() {}); openErr == nil || !strings.Contains(openErr.Error(), "deny list") {
 			t.Errorf("the denied controller's link while the deny list is being stored: %v", openErr)
 		}
 	})
@@ -696,7 +727,7 @@ func TestADenyListBeingStoredHoldsTheSessionPath(t *testing.T) {
 	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
 		t.Errorf("once the deny list is in force a call on the link it does not name acts for %q, %v", team, teamErr)
 	}
-	if _, err = s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now, func() {}); !errors.Is(err, workercheck.ErrDenied) {
+	if _, err = dialed(s, teamA, denied.Public().(ed25519.PublicKey), b.certificate(b.identity, teamA, 3, denied), b.now, func() {}); !errors.Is(err, workercheck.ErrDenied) {
 		t.Errorf("the denied controller's link once the list is in force: %v", err)
 	}
 }

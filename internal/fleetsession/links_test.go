@@ -35,7 +35,7 @@ func (w *wire) shut() {
 // holds host, with a certificate at epoch.
 func (b *bench) connect(s *Sessions, team string, epoch int64, host ed25519.PrivateKey) (*workercheck.Link, *wire, error) {
 	w := &wire{}
-	l, err := s.OpenLink(b.certificate(b.identity, team, epoch, host), host.Public().(ed25519.PublicKey), b.now, w.shut)
+	l, err := dialed(s, team, host.Public().(ed25519.PublicKey), b.certificate(b.identity, team, epoch, host), b.now, w.shut)
 	return l, w, err
 }
 
@@ -139,10 +139,10 @@ func TestADenyListShutsTheConnectionsItNames(t *testing.T) {
 	}
 }
 
-// A higher epoch of a team, from a serve order or from a certificate,
-// shuts the connections of that team's earlier links. A withdrawal at the
-// same epoch shuts none: the controller goes on with what it has here
-// until the team is removed.
+// A serve order at a higher epoch of a team shuts the connections of that
+// team's earlier links; a certificate at one is refused and shuts none. A
+// withdrawal at the same epoch shuts none: the controller goes on with
+// what it has here until the team is removed.
 func TestAHigherEpochAndARemovalShutATeamsConnections(t *testing.T) {
 	b := newBench(t)
 	s := b.start()
@@ -164,21 +164,29 @@ func TestAHigherEpochAndARemovalShutATeamsConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, refused, openErr := b.connect(s, teamA, 5, testKey(12)); !errors.Is(openErr, workercheck.ErrStaleEpoch) {
+		t.Fatalf("a link with a certificate at epoch 5 for a team assigned at 4: %v", openErr)
+	} else {
+		shuts(t, "the connection a certificate at 5 came on", refused, 0)
+	}
+	shuts(t, "a connection at epoch 4 after a certificate at 5", fourth, 0)
+	if err = b.assign(s, teamA, 5, 3); err != nil {
+		t.Fatal(err)
+	}
+	shuts(t, "a connection at epoch 4 after a serve order at 5", fourth, 1)
 	fifthLink, fifth, err := b.connect(s, teamA, 5, testKey(12))
 	if err != nil {
 		t.Fatal(err)
 	}
-	shuts(t, "a connection at epoch 4 after a certificate at 5", fourth, 1)
-	shuts(t, "the connection the certificate at 5 came on", fifth, 0)
 
-	if err = b.order(s, teamA, workercheck.ActionWithdraw, 5, 3); err != nil {
+	if err = b.order(s, teamA, workercheck.ActionWithdraw, 5, 4); err != nil {
 		t.Fatal(err)
 	}
 	shuts(t, "a withdrawn team's connection at its epoch", fifth, 0)
 	if team, teamErr := s.Team(WithLink(t.Context(), fifthLink)); teamErr != nil || team != teamA {
 		t.Errorf("a call of a withdrawn team's controller acts for %q, %v", team, teamErr)
 	}
-	if err = b.remove(s, teamA, 5, 3); err != nil {
+	if err = b.remove(s, teamA, 5, 4); err != nil {
 		t.Fatal(err)
 	}
 	shuts(t, "a removed team's connection", fifth, 1)
@@ -273,7 +281,7 @@ func TestAConnectionsShutMayCallTheSessionPath(t *testing.T) {
 		w := &wire{}
 		var l *workercheck.Link
 		back(w, &l)
-		if l, err = s.OpenLink(b.certificate(b.identity, teamA, 3, host), host.Public().(ed25519.PublicKey), b.now, w.shut); err != nil {
+		if l, err = dialed(s, teamA, host.Public().(ed25519.PublicKey), b.certificate(b.identity, teamA, 3, host), b.now, w.shut); err != nil {
 			t.Fatal(err)
 		}
 		return w
@@ -443,61 +451,14 @@ func TestLinksOpeningAndClosingAtOnce(t *testing.T) {
 			t.Fatalf("a call of another team acts for %q, %v", team, called)
 		case opened == nil && w.shuts.Load() != 1:
 			t.Fatalf("a connection at epoch %d was shut %d times after a serve order at %d", epoch, w.shuts.Load(), epoch+1)
-		case opened != nil && (!errors.Is(opened, workercheck.ErrStaleEpoch) || w.shuts.Load() != 0):
+		case opened != nil && (!errors.Is(opened, workercheck.ErrTarget) && !errors.Is(opened, workercheck.ErrStaleEpoch) || w.shuts.Load() != 0):
 			t.Fatalf("a link at epoch %d after a serve order at %d: %v, its connection shut %d times", epoch, epoch+1, opened, w.shuts.Load())
 		}
 	}
 	shuts(t, "another team's connection", apart, 0)
 }
 
-// A serve order that raises a team's epoch as a link of the team opens
-// finds the link's connection, and shuts it.
-func TestALinkCutAsItOpensShutsItsConnection(t *testing.T) {
-	b := newBench(t)
-	store := &heldStore{saving: make(chan struct{}), release: make(chan struct{})}
-	t.Cleanup(sync.OnceFunc(func() { close(store.release) }))
-	s := b.startOn(store)
-	b.twoTeams(s)
-	store.mu.Lock()
-	store.held = true
-	store.mu.Unlock()
-
-	var (
-		wg     sync.WaitGroup
-		l      *workercheck.Link
-		w      *wire
-		opened error
-		raised error
-	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		l, w, opened = b.connect(s, teamA, 4, testKey(11))
-	}()
-	within(t, "the checks writing the link's epoch", func() { <-store.saving })
-	store.mu.Lock()
-	store.held = false
-	store.mu.Unlock()
-	go func() {
-		defer wg.Done()
-		raised = b.assign(s, teamA, 5, 2)
-	}()
-	// The serve order now waits for the checks, or will find the link open.
-	time.Sleep(20 * time.Millisecond)
-	store.release <- struct{}{}
-	within(t, "the link and the serve order", wg.Wait)
-	if opened != nil || raised != nil {
-		t.Fatalf("the link: %v, the serve order: %v", opened, raised)
-	}
-	shuts(t, "the connection of a link cut as it opened", w, 1)
-	if team, err := s.Team(WithLink(t.Context(), l)); !errors.Is(err, workercheck.ErrLinkClosed) {
-		t.Errorf("a call on a link cut as it opened acts for %q, %v", team, err)
-	}
-	keeps(t, s, 0)
-}
-
-// A link with nothing to shut its connection is refused before the checks
-// hear of its certificate: it raises no epoch and closes no link.
+// A link with nothing to shut its connection is refused.
 func TestALinkWithNothingToShutItsConnectionIsRefused(t *testing.T) {
 	b := newBench(t)
 	s := b.start()
@@ -507,15 +468,15 @@ func TestALinkWithNothingToShutItsConnectionIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := testKey(12)
-	if _, err = s.OpenLink(b.certificate(b.identity, teamA, 4, host), host.Public().(ed25519.PublicKey), b.now, nil); err == nil {
+	if _, err = dialed(s, teamA, host.Public().(ed25519.PublicKey), b.certificate(b.identity, teamA, 3, host), b.now, nil); err == nil {
 		t.Fatal("a link opened with nothing to shut its connection")
 	}
-	shuts(t, "the connection of the team's link at the epoch before", w, 0)
+	shuts(t, "the connection of the team's open link", w, 0)
 	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
-		t.Errorf("a call on the team's link at the epoch before acts for %q, %v", team, teamErr)
+		t.Errorf("a call on the team's open link acts for %q, %v", team, teamErr)
 	}
 	if _, _, err = b.connect(s, teamA, 3, testKey(13)); err != nil {
-		t.Errorf("a link at the epoch before: %v", err)
+		t.Errorf("the team's next link: %v", err)
 	}
 }
 

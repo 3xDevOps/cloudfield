@@ -2,8 +2,8 @@
 // fleet: it puts the worker's checks behind the fleet link's hooks, and
 // names the team a controller's call acts for from the link the call came
 // on. It opens no connection and listens for none: whatever carries a
-// controller's calls opens a link with OpenLink and hands it over with
-// WithLink.
+// controller's calls dials one of Targets, opens a link with Dialed.Open
+// and hands it over with WithLink.
 package fleetsession
 
 import (
@@ -12,11 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/operator"
@@ -327,29 +330,80 @@ func (s *Sessions) Close() {
 	s.shutCut(true)
 }
 
-// OpenLink opens a link for the controller that presents certificate with
-// the host key hostKey, as the worker's checks do. It asks them only while
-// no deny list is owed or pending, which one is until the fleet link's
-// Serve holds its keys and after it returned: a certificate refused here
-// raises no team's epoch and closes no link.
-//
-// shut shuts the connection the certificate came on, and a link with none
-// is refused. It runs once, with no lock of the session path held, when
-// the link OpenLink returns ends: the checks closed it, for a deny list, a
-// higher epoch of its team or its team's removal, or CloseLink or Close
-// did. It does not run for a link that was refused. It may call CloseLink,
-// Team and MayStart; it does not call Close, and hands the session path no
-// document of the fleet link: those wait for it to return.
-func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time, shut func()) (*workercheck.Link, error) {
-	if shut == nil {
-		return nil, errors.New("fleet sessions: a link needs what shuts its connection")
+// Targets is every order this machine may dial a team's controller under
+// now, as the worker's checks hold them.
+func (s *Sessions) Targets() []workercheck.DialTarget { return s.worker.DialTargets() }
+
+// Dialed is one connection this machine makes to the controller of a
+// target. The connection's own handshake names the controller's key, and
+// nothing else does.
+type Dialed struct {
+	sessions *Sessions
+	target   workercheck.DialTarget
+
+	mu   sync.Mutex
+	seen bool
+	key  ed25519.PublicKey
+}
+
+// Dial is a connection to make to target, one of Targets.
+func (s *Sessions) Dial(target workercheck.DialTarget) *Dialed {
+	return &Dialed{sessions: s, target: target}
+}
+
+// HostKey is the ssh.HostKeyCallback of the one connection d is: it keeps
+// the key the controller proved it holds in the handshake. It accepts any
+// Ed25519 key, once, so the connection says nothing of a team and carries
+// no call until Open returned a link.
+func (d *Dialed) HostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.seen {
+		return errors.New("fleet sessions: this connection showed its host key before")
 	}
-	l, err := s.openLink(certificate, hostKey, now, shut)
-	s.shutCut(false)
+	d.seen = true
+	held, ok := key.(ssh.CryptoPublicKey)
+	if !ok {
+		return fmt.Errorf("fleet sessions: a controller's host key is an Ed25519 key, not %s", key.Type())
+	}
+	if d.key, ok = held.CryptoPublicKey().(ed25519.PublicKey); !ok {
+		return fmt.Errorf("fleet sessions: a controller's host key is an Ed25519 key, not %s", key.Type())
+	}
+	return nil
+}
+
+// Open opens the link of d's connection for the controller that presents
+// certificate there, as the worker's checks do for a link dialed to d's
+// target: only while the target is still what they hold for its team, for
+// a certificate of that team at that epoch that names the key HostKey
+// kept. It asks them only while no deny list is owed or pending, which one
+// is until the fleet link's Serve holds its keys and after it returned. A
+// link that is refused changes nothing: no epoch, and no other link.
+//
+// shut shuts the connection, and a link with none is refused. It runs
+// once, with no lock of the session path held, when the link Open returns
+// ends: the checks closed it, for a deny list, a higher epoch of its team,
+// its team's removal or, for a link dialed under a withdrawal, the team's
+// next assignment, or CloseLink or Close did. It does not run for a link
+// that was refused. It may call CloseLink, Team and MayStart; it does not
+// call Close, and hands the session path no document of the fleet link:
+// those wait for it to return.
+func (d *Dialed) Open(certificate string, now time.Time, shut func()) (*workercheck.Link, error) {
+	d.mu.Lock()
+	key := d.key
+	d.mu.Unlock()
+	switch {
+	case shut == nil:
+		return nil, errors.New("fleet sessions: a link needs what shuts its connection")
+	case key == nil:
+		return nil, errors.New("fleet sessions: the connection proved no host key")
+	}
+	l, err := d.sessions.openLink(d.target, certificate, key, now, shut)
+	d.sessions.shutCut(false)
 	return l, err
 }
 
-func (s *Sessions) openLink(certificate string, hostKey []byte, now time.Time, shut func()) (*workercheck.Link, error) {
+func (s *Sessions) openLink(target workercheck.DialTarget, certificate string, hostKey []byte, now time.Time, shut func()) (*workercheck.Link, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch err := s.open(now); {
@@ -360,13 +414,10 @@ func (s *Sessions) openLink(certificate string, hostKey []byte, now time.Time, s
 	}
 	// Held from before the checks know the link until its connection is
 	// kept, so cutLink waits and finds it. The checks call cutLink with
-	// none of the locks their OpenLink takes.
+	// none of the locks their OpenLinkFor takes.
 	s.linksMu.Lock()
 	defer s.linksMu.Unlock()
-	l, cut, err := s.worker.OpenLink(certificate, hostKey, now)
-	for _, o := range cut {
-		s.cutLocked(o)
-	}
+	l, _, err := s.worker.OpenLinkFor(target, certificate, hostKey, now)
 	if err != nil {
 		return nil, err
 	}
