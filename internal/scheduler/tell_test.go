@@ -150,6 +150,8 @@ func TestAKillBeforeTheFirstCheckIsToldInASessionThisServerStarted(t *testing.T)
 				e.sched.checkOOMKill(t.Context(), oomTarget{e.cid(t, run), e.ws.ID, run})
 			}
 			started := e.idleSession(t).ID
+			// A check before the container runs finds no counter to read.
+			e.sched.checkOOMKill(t.Context(), oomTarget{e.cid(t, started), e.ws.ID, started})
 			check(started, 1)
 			if got := c.noticesOf(started); len(got) != 1 {
 				t.Fatalf("a kill before the first check told the agent %q, want once", got)
