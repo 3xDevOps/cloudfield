@@ -154,6 +154,8 @@ func (o *Outbox) Record(r FlowRecord) {
 		o.records = o.records[1:]
 		o.lostRecords++
 	}
+	// A record leaves in UTC whatever zone its times were made in.
+	r.Time, r.End = r.Time.UTC(), r.End.UTC()
 	o.records = append(o.records, r)
 
 	key := sessionKey{r.Team, r.Session}
@@ -193,7 +195,7 @@ func (o *Outbox) raise(kind string, key sessionKey) {
 		o.events = o.events[1:]
 		o.lostEvents++
 	}
-	o.events = append(o.events, Event{Kind: kind, Team: key.team, Session: key.session, At: now})
+	o.events = append(o.events, Event{Kind: kind, Team: key.team, Session: key.session, At: now.UTC()})
 }
 
 // Forget drops what is remembered of a session that has ended. What it

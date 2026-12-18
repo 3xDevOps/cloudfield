@@ -440,6 +440,14 @@ func TestCollectorRequestIsTheVector(t *testing.T) {
 		if err != nil || string(got) != b.Request {
 			t.Fatalf("%s: the request is\n%s\nwant\n%s\n%v", b.Route, got, b.Request, err)
 		}
+		// These are the digests of bodies made and signed apart from
+		// this code, from the same values.
+		if want := map[string]string{
+			FlowsPath:  "49fad70edac4abc6ce6f9c8c9cbb91aafd8ac8dd221288fca5ae42c3808a5a6d",
+			EventsPath: "8e555c89a721d2ed0f5c6f89ba6fda238f6f8a7a242be2593afa6311ecd97dfa",
+		}[b.Route]; sha256Hex(got) != want {
+			t.Fatalf("%s: the request's SHA-256 is %s, want %s", b.Route, sha256Hex(got), want)
+		}
 		routes[b.Route] = true
 	}
 	if !routes[FlowsPath] || !routes[EventsPath] || len(routes) != 2 {

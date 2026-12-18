@@ -221,6 +221,7 @@ func TestWorkerBatchVector(t *testing.T) {
 			Payload            string `json:"payload"`
 			Batch              string `json:"batch"`
 			Request            string `json:"request"`
+			RequestSHA256      string `json:"request_sha256"`
 		} `json:"batches"`
 	}
 	if err = json.Unmarshal(raw, &v); err != nil {
@@ -265,6 +266,9 @@ func TestWorkerBatchVector(t *testing.T) {
 		}
 		if want := `{"machine_certificate":"` + b.MachineCertificate + `","batch":"` + b.Batch + `","records":` + b.Records + `}`; b.Request != want {
 			t.Errorf("%s: the request is not its three parts in order", b.Route)
+		}
+		if got := sum(b.Request); got != b.RequestSHA256 {
+			t.Errorf("%s: the request's SHA-256 is %s", b.Route, got)
 		}
 	}
 }

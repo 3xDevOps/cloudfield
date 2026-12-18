@@ -37,6 +37,32 @@ func ListConns() ([]Conn, error) {
 	return conns, nil
 }
 
+// StampConn reads from the machine's table the entry of the addresses and
+// ports of c, which has its start. It says no when there is none.
+func StampConn(c Conn) (Conn, bool) {
+	req := nl.NewNetlinkRequest(connGet, 0)
+	req.AddData(&nl.Nfgenmsg{NfgenFamily: unix.AF_INET, Version: nl.NFNETLINK_V0})
+	req.AddData(tupleAttr(nl.CTA_TUPLE_ORIG, c.Protocol, c.Src, c.Dst, c.SrcPort, c.DstPort))
+	entries, err := req.Execute(unix.NETLINK_NETFILTER, 0)
+	if err != nil || len(entries) != 1 {
+		return Conn{}, false
+	}
+	return parseConn(entries[0])
+}
+
+// tupleAttr is one direction of a connection as the table takes it.
+func tupleAttr(kind int, protocol uint8, src, dst netip.Addr, srcPort, dstPort uint16) *nl.RtAttr {
+	tuple := nl.NewRtAttr(unix.NLA_F_NESTED|kind, nil)
+	ip := tuple.AddRtAttr(unix.NLA_F_NESTED|nl.CTA_TUPLE_IP, nil)
+	ip.AddRtAttr(nl.CTA_IP_V4_SRC, src.AsSlice())
+	ip.AddRtAttr(nl.CTA_IP_V4_DST, dst.AsSlice())
+	proto := tuple.AddRtAttr(unix.NLA_F_NESTED|nl.CTA_TUPLE_PROTO, nil)
+	proto.AddRtAttr(nl.CTA_PROTO_NUM, []byte{protocol})
+	proto.AddRtAttr(nl.CTA_PROTO_SRC_PORT, binary.BigEndian.AppendUint16(nil, srcPort))
+	proto.AddRtAttr(nl.CTA_PROTO_DST_PORT, binary.BigEndian.AppendUint16(nil, dstPort))
+	return tuple
+}
+
 // WatchConns gives t the notice of each IPv4 connection the machine
 // opens or drops, until ctx ends. It needs CAP_NET_ADMIN. The kernel
 // drops notices it cannot queue; lost is told, and the next Reconcile

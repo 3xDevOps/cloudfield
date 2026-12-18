@@ -11,7 +11,7 @@ import (
 // no payload and no name the VM resolved. A connection has two: one when
 // it opens, with no End, and one when it is gone, with the same FlowID.
 type FlowRecord struct {
-	// FlowID is 32 lowercase hex digits, random.
+	// FlowID is 32 lowercase hex digits that name the connection.
 	FlowID  string      `json:"flow_id"`
 	Time    time.Time   `json:"time"`
 	Team    teamkey.Key `json:"team"`

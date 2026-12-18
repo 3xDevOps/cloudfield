@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 type fakeSink struct {
@@ -415,6 +416,83 @@ func TestFlushCutsBatchesAtTheirLimits(t *testing.T) {
 		if len(b.Body) > BatchBytes || len(b.Body) < BatchBytes-4096 && b.Count == sink.offered[0].Count {
 			t.Fatalf("a batch of %d records in %d bytes", b.Count, len(b.Body))
 		}
+	}
+}
+
+// A refused batch that was cut at a limit comes back as the same bytes
+// under the same ID, with the rest, and what came in since, behind it.
+func TestFlushOffersACutBatchAgainUnchanged(t *testing.T) {
+	for name, session := range map[string]string{"at the count": "s", "at the size": strings.Repeat("s", 2000)} {
+		t.Run(name, func(t *testing.T) {
+			o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.MaxRecords, cfg.SendTimeout = 4000, time.Minute })
+			sink.down = true
+			for port := range uint16(1500) {
+				o.Record(flow(teamA, fmt.Sprint(session, port%500), "203.0.113.1", port))
+			}
+			if err := o.Flush(context.Background()); err == nil {
+				t.Fatal("Flush with the sink down: no error")
+			}
+			o.Record(flow(teamA, "late", "203.0.113.1", 1500))
+			sink.down = false
+			if err := o.Flush(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			first, again := sink.offered[0], sink.offered[1]
+			if again.ID != first.ID || !bytes.Equal(again.Body, first.Body) || first.Count >= 1500 || first.Count > BatchRecords || len(first.Body) > BatchBytes {
+				t.Fatalf("offered again as %q with %d records in %d bytes, first %q with %d in %d", again.ID, again.Count, len(again.Body), first.ID, first.Count, len(first.Body))
+			}
+			if name == "at the count" && first.Count != BatchRecords {
+				t.Fatalf("the first batch holds %d records", first.Count)
+			}
+			if name == "at the size" && len(first.Body) < BatchBytes-4096 {
+				t.Fatalf("the first batch is %d bytes", len(first.Body))
+			}
+			ids := map[string]bool{}
+			for _, b := range sink.offered {
+				ids[b.ID] = true
+			}
+			if len(ids) != len(sink.offered)-1 || len(sink.flows) != 1501 {
+				t.Fatalf("%d IDs in %d offers, %d records", len(ids), len(sink.offered), len(sink.flows))
+			}
+			for i, r := range sink.flows {
+				if r.DstPort != uint16(i) {
+					t.Fatalf("record %d has port %d", i, r.DstPort)
+				}
+			}
+		})
+	}
+}
+
+// A request holds the largest batch whatever its two signed parts weigh.
+func TestALargestBatchFitsARequest(t *testing.T) {
+	wrapper := len(`{"machine_certificate":"","batch":"","records":}`)
+	if most := wrapper + 2*signed.MaxBytes + BatchBytes; most > MaxBatchRequest {
+		t.Fatalf("a request can be %d bytes, limit %d", most, MaxBatchRequest)
+	}
+}
+
+// Times leave in UTC whatever zone they were made in.
+func TestRecordsLeaveInUTC(t *testing.T) {
+	o, sink, c := testOutbox(t, nil)
+	zone := time.FixedZone("east", 5*3600+1800)
+	at := time.Date(2026, 1, 2, 8, 34, 5, 0, zone)
+	c.at = at
+	r := flow(teamA, "s1", "203.0.113.1", 1)
+	r.Time, r.End = at, at.Add(time.Second)
+	o.Record(r)
+	r.End = time.Time{}
+	o.Record(r)
+	o.Dropped("aether-vm net.flood ", "aethervm1")
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	body := string(sink.offered[0].Body)
+	if strings.Count(body, `"time":"2026-01-02T03:04:05Z"`) != 2 || !strings.Contains(body, `"end":"2026-01-02T03:04:06Z"`) ||
+		!strings.Contains(body, `"end":"0001-01-01T00:00:00Z"`) || strings.Contains(body, "+05:30") {
+		t.Fatalf("records = %s", body)
+	}
+	if got := string(sink.notices[0].Body); !strings.Contains(got, `"at":"2026-01-02T03:04:05Z"`) {
+		t.Fatalf("events = %s", got)
 	}
 }
 

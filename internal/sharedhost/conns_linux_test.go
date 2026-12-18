@@ -16,18 +16,6 @@ func be(size int, v uint64) []byte {
 	return b[8-size:]
 }
 
-func tupleAttr(kind int, src, dst string, srcPort, dstPort uint16) *nl.RtAttr {
-	tuple := nl.NewRtAttr(unix.NLA_F_NESTED|kind, nil)
-	ip := tuple.AddRtAttr(unix.NLA_F_NESTED|nl.CTA_TUPLE_IP, nil)
-	ip.AddRtAttr(nl.CTA_IP_V4_SRC, netip.MustParseAddr(src).AsSlice())
-	ip.AddRtAttr(nl.CTA_IP_V4_DST, netip.MustParseAddr(dst).AsSlice())
-	proto := tuple.AddRtAttr(unix.NLA_F_NESTED|nl.CTA_TUPLE_PROTO, nil)
-	proto.AddRtAttr(nl.CTA_PROTO_NUM, []byte{6})
-	proto.AddRtAttr(nl.CTA_PROTO_SRC_PORT, be(2, uint64(srcPort)))
-	proto.AddRtAttr(nl.CTA_PROTO_DST_PORT, be(2, uint64(dstPort)))
-	return tuple
-}
-
 // entry is one entry of the connection table as the kernel sends it:
 // the family, then its attributes.
 func entry(family uint8, attrs ...*nl.RtAttr) []byte {
@@ -50,8 +38,8 @@ func TestParseConn(t *testing.T) {
 	stamp := nl.NewRtAttr(unix.NLA_F_NESTED|nl.CTA_TIMESTAMP, nil)
 	stamp.AddRtAttr(nl.CTA_TIMESTAMP_START, be(8, uint64(start.UnixNano())))
 	stamp.AddRtAttr(nl.CTA_TIMESTAMP_STOP, be(8, uint64(start.Add(time.Second).UnixNano())))
-	orig := tupleAttr(nl.CTA_TUPLE_ORIG, "10.200.0.6", "203.0.113.9", 51000, 443)
-	reply := tupleAttr(nl.CTA_TUPLE_REPLY, "203.0.113.9", "198.51.100.4", 443, 40001)
+	orig := tupleAttr(nl.CTA_TUPLE_ORIG, 6, netip.MustParseAddr("10.200.0.6"), farSide, 51000, 443)
+	reply := tupleAttr(nl.CTA_TUPLE_REPLY, 6, farSide, netip.MustParseAddr("198.51.100.4"), 443, 40001)
 	got, ok := parseConn(entry(unix.AF_INET,
 		orig, reply, nl.NewRtAttr(nl.CTA_STATUS, be(4, 0x18e)),
 		counters(nl.CTA_COUNTERS_ORIG, 700), counters(nl.CTA_COUNTERS_REPLY, 9000),
@@ -83,8 +71,8 @@ func TestParseConn(t *testing.T) {
 
 func TestNoticeOpensAndCloses(t *testing.T) {
 	tr, _, flush := testTracker(t)
-	orig := tupleAttr(nl.CTA_TUPLE_ORIG, "10.200.0.6", "203.0.113.9", 51000, 443)
-	reply := tupleAttr(nl.CTA_TUPLE_REPLY, "203.0.113.9", "198.51.100.4", 443, 40001)
+	orig := tupleAttr(nl.CTA_TUPLE_ORIG, 6, netip.MustParseAddr("10.200.0.6"), farSide, 51000, 443)
+	reply := tupleAttr(nl.CTA_TUPLE_REPLY, 6, farSide, netip.MustParseAddr("198.51.100.4"), 443, 40001)
 	id := nl.NewRtAttr(nl.CTA_ID, be(4, 7))
 	tr.notice(connNew, entry(unix.AF_INET, orig, reply, id), trackStart)
 	tr.notice(connGet, entry(unix.AF_INET, orig, reply, id), trackStart)

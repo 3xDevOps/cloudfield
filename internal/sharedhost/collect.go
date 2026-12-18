@@ -2,6 +2,9 @@ package sharedhost
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/netip"
@@ -51,6 +54,23 @@ type Conn struct {
 	Start time.Time
 }
 
+// flowID names a connection by what the table holds of it for as long as
+// it lives, so that a Tracker started anew gives a connection the ID the
+// one before it did, and its end finds its start. The start tells two
+// connections of the same addresses and ports apart.
+func (c Conn) flowID() string {
+	b := make([]byte, 0, 45)
+	src, dst := c.Src.As16(), c.Dst.As16()
+	b = append(b, c.Protocol)
+	b = append(b, src[:]...)
+	b = append(b, dst[:]...)
+	b = binary.BigEndian.AppendUint16(b, c.SrcPort)
+	b = binary.BigEndian.AppendUint16(b, c.DstPort)
+	b = binary.BigEndian.AppendUint64(b, uint64(c.Start.UnixNano()))
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
+}
+
 type connKey struct {
 	protocol         uint8
 	src, dst         netip.Addr
@@ -61,7 +81,7 @@ func (c Conn) key() connKey { return connKey{c.Protocol, c.Src, c.Dst, c.SrcPort
 
 type openConn struct {
 	id uint32
-	// stamp is the start the table gave, zero until it gave one.
+	// stamp is the start the table gave.
 	stamp time.Time
 	// seen is when the Tracker first had the connection.
 	seen   time.Time
@@ -71,7 +91,7 @@ type openConn struct {
 // is tells whether c is this connection and not a later one of the same
 // addresses and ports.
 func (o openConn) is(c Conn) bool {
-	return o.id == c.ID && (o.stamp.IsZero() || c.Start.IsZero() || o.stamp.Equal(c.Start))
+	return o.id == c.ID && (c.Start.IsZero() || o.stamp.Equal(c.Start))
 }
 
 type closedConn struct {
@@ -85,11 +105,15 @@ type closedConn struct {
 // is gone. Opened and Closed take the table's notices as they come, so a
 // connection shorter than the time between two readings is recorded;
 // Reconcile takes a whole reading and mends what a lost notice left
-// wrong. It is safe for use by several goroutines.
+// wrong. It keeps nothing on disk: one started anew learns the open
+// connections from its first reading and records their start again, under
+// the IDs they had. It is safe for use by several goroutines.
 type Tracker struct {
 	out *Outbox
 	// owner names the VM that has an address now and had it at a time.
 	owner func(addr netip.Addr, at time.Time) (VMRef, bool)
+	// stamp reads a connection's start from the table.
+	stamp func(Conn) (Conn, bool)
 
 	mu   sync.Mutex
 	open map[connKey]openConn
@@ -101,26 +125,38 @@ type Tracker struct {
 
 // NewTracker makes a Tracker. owner must say no for an address at a time
 // before its VM was given it: the table can still hold a connection of
-// the VM that had the address before.
-func NewTracker(out *Outbox, owner func(addr netip.Addr, at time.Time) (VMRef, bool)) *Tracker {
-	return &Tracker{out: out, owner: owner, open: make(map[connKey]openConn), closed: make(map[closedConn]time.Time)}
+// the VM that had the address before. stamp reads from the table the
+// entry of a connection whose notice had no start, and says no when the
+// entry is gone; StampConn is the one for the machine's own table.
+func NewTracker(out *Outbox, owner func(addr netip.Addr, at time.Time) (VMRef, bool), stamp func(Conn) (Conn, bool)) *Tracker {
+	return &Tracker{out: out, owner: owner, stamp: stamp, open: make(map[connKey]openConn), closed: make(map[closedConn]time.Time)}
 }
 
-// Opened takes the notice of a new connection, which came at now.
+// Opened takes the notice of a new connection, which came at now. Such
+// a notice has no start, so the table is asked for it. A connection that
+// is gone by then, or replaced by another, is left to its own notices:
+// the one of its end has its start.
 func (t *Tracker) Opened(c Conn, now time.Time) {
+	if c.Start.IsZero() {
+		if _, ok := t.owner(c.Src, now); !ok {
+			return
+		}
+		stamped, ok := t.stamp(c)
+		if !ok || stamped.ID != c.ID || stamped.Start.IsZero() {
+			return
+		}
+		c.Start = stamped.Start
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	start := c.Start
-	if start.IsZero() {
-		start = now
-	}
-	t.start(c, start, now)
+	t.start(c, now)
 }
 
-// start records a connection that is not known yet. One of the same
-// addresses and ports that is known was ended and its notice lost. The
-// caller holds mu.
-func (t *Tracker) start(c Conn, start, now time.Time) {
+// start records a connection that is not known yet and has a start. One
+// of the same addresses and ports that is known was ended and its notice
+// lost. The caller holds mu.
+func (t *Tracker) start(c Conn, now time.Time) {
+	start := c.Start
 	key := c.key()
 	if was, ok := t.open[key]; ok {
 		if was.is(c) {
@@ -133,7 +169,7 @@ func (t *Tracker) start(c Conn, start, now time.Time) {
 		return
 	}
 	r := FlowRecord{
-		FlowID: newID(), Time: start, Team: vm.Team, Session: vm.Session, Protocol: protocolName(c.Protocol),
+		FlowID: c.flowID(), Time: start, Team: vm.Team, Session: vm.Session, Protocol: protocolName(c.Protocol),
 		SourcePort: c.NATPort, Dst: c.Dst, DstPort: c.DstPort, Bytes: c.Bytes,
 	}
 	t.open[key] = openConn{id: c.ID, stamp: c.Start, seen: now, record: r}
@@ -149,9 +185,9 @@ func (t *Tracker) end(key connKey, o openConn, bytes uint64, at time.Time) {
 }
 
 // Closed takes the notice of a connection that is gone, which came at
-// now. One the Tracker never saw open, because it was shorter than a
-// reading and its first notice was lost, is recorded whole, when the
-// table stamped its start.
+// now. One the Tracker does not hold open, because its first notice was
+// lost or another Tracker took it, is recorded whole, when the table
+// stamped its start: its start record may then leave twice.
 func (t *Tracker) Closed(c Conn, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -170,7 +206,7 @@ func (t *Tracker) Closed(c Conn, now time.Time) {
 		return
 	}
 	r := FlowRecord{
-		FlowID: newID(), Time: c.Start, Team: vm.Team, Session: vm.Session, Protocol: protocolName(c.Protocol),
+		FlowID: c.flowID(), Time: c.Start, Team: vm.Team, Session: vm.Session, Protocol: protocolName(c.Protocol),
 		SourcePort: c.NATPort, Dst: c.Dst, DstPort: c.DstPort,
 	}
 	t.out.Record(r)
@@ -193,13 +229,10 @@ func (t *Tracker) Reconcile(conns []Conn, taken time.Time) {
 		listed[key] = true
 		if o, ok := t.open[key]; ok && o.is(c) {
 			o.record.Bytes = max(c.Bytes, o.record.Bytes)
-			if o.stamp.IsZero() {
-				o.stamp = c.Start
-			}
 			t.open[key] = o
 			continue
 		}
-		if _, ended := t.closed[closedConn{key, c.ID}]; ended {
+		if at, ended := t.closed[closedConn{key, c.ID}]; ended && !at.Before(taken) {
 			continue
 		}
 		if o, ok := t.open[key]; ok && !o.seen.Before(taken) {
@@ -209,7 +242,7 @@ func (t *Tracker) Reconcile(conns []Conn, taken time.Time) {
 			t.unstamped++
 			continue
 		}
-		t.start(c, c.Start, taken)
+		t.start(c, taken)
 	}
 	for key, o := range t.open {
 		if !listed[key] && o.seen.Before(taken) {

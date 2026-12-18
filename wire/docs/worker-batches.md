@@ -50,7 +50,7 @@ A flow record, in order:
 
 | Field | Meaning |
 | --- | --- |
-| `flow_id` | 32 lowercase hex digits, random, made once for the connection |
+| `flow_id` | 32 lowercase hex digits that name the connection, the same after the worker's agent starts anew |
 | `time` | When the connection began |
 | `team`, `session` | The VM that made it |
 | `protocol` | `tcp`, `udp`, `icmp`, or `ip-<number>` |
@@ -60,8 +60,9 @@ A flow record, in order:
 | `end` | When the connection was gone. `0001-01-01T00:00:00Z` while it is open |
 
 A connection has two records with one `flow_id`: one when it opens, with
-no end, and one when it is gone. A record holds no payload and no name the
-VM resolved.
+no end, and one when it is gone. The first may arrive more than once, after
+the worker's agent starts anew. Times are UTC. A record holds no payload
+and no name the VM resolved.
 
 An event, in order: `kind`, `team`, `session`, `at`. `kind` is `net.scan`,
 `net.fanout`, `net.smtp`, `net.flood` or `net.rate`.
@@ -98,7 +99,7 @@ lost therefore sees it again and stores nothing twice.
 ## Vector
 
 `signed/testdata/worker-batch.json` holds one request for each path, signed
-at a fixed time with the Ed25519 key of the seed in the file. `context` is
-the bytes signed before the payload, in hex. A collector that accepts both
+at a fixed time with the Ed25519 key of the seed in the file, and the
+SHA-256 of each. `context` is the bytes signed before the payload, in hex. A collector that accepts both
 requests, and refuses each after any byte of its route, certificate or
 records is changed, reads this version.
