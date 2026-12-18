@@ -505,6 +505,9 @@ retry:
 		err = fmt.Errorf("its container could not be removed, so nothing was added; the server removes it at its next start: %w", err)
 	} else {
 		s.releaseTerminalReservation(sign.holder)
+		if s.cfg.ScopedSessions {
+			s.removeScratch(signInScratchTag + string(sign.id))
+		}
 		if err = s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
 			err = fmt.Errorf("its terminal transcript could not be removed, so nothing was added; the server removes it at its next start: %w", err)
 		}

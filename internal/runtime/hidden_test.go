@@ -33,7 +33,7 @@ func TestDockerHiddenPathsAreUpperPlaceholders(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Mount{HostPath: home, ContainerPath: "/root", Overlay: overlay, Hidden: ".config/gh/hosts.yml\n.git-credentials\n.ssh/id_ed25519"}
-	if err := validateHidden(m); err != nil {
+	if err := validateHidden(m, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteHidden(m); err != nil {
@@ -119,7 +119,7 @@ func TestHiddenNeedsACleanPathUnderAnOverlay(t *testing.T) {
 		{HostPath: "/h", Overlay: "/o", Hidden: ".config//gh/hosts.yml"},
 		{HostPath: "/h", Overlay: "/o", Hidden: ".netrc\n\n.git-credentials"},
 	} {
-		if err := validateHidden(m); err == nil || !strings.Contains(err.Error(), "hidden") {
+		if err := validateHidden(m, false); err == nil || !strings.Contains(err.Error(), "hidden") {
 			t.Errorf("validateHidden(%v) = %v, want a refusal", m.Hidden, err)
 		}
 	}

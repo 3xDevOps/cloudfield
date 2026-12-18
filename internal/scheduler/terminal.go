@@ -269,6 +269,15 @@ type terminalStart struct {
 	image       string
 }
 
+// terminalShell is the command of a terminal's shell. With scoped sessions
+// the shell first prints scopedTerminalNotice, at each start.
+func (s *Scheduler) terminalShell() []string {
+	if !s.cfg.ScopedSessions {
+		return []string{"/bin/sh", "-c", terminalLogin}
+	}
+	return []string{"/bin/sh", "-c", "printf '%s\\n' \"$1\"\n" + terminalLogin, "sh", scopedTerminalNotice}
+}
+
 // startTerminalContainer starts m's terminal container from planned's
 // image. On failure it releases what it reserved, except a container it
 // could not destroy, which it retains and returns.
@@ -312,7 +321,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		Env:        plan.Env,
 		WorkingDir: plan.Home,
 		// Init hides child exec failures from Start, so select the shell inside the container.
-		Command:          []string{"/bin/sh", "-c", terminalLogin},
+		Command:          s.terminalShell(),
 		TTY:              true,
 		Mounts:           plan.Mounts,
 		User:             plan.User,
@@ -972,6 +981,9 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 		return fmt.Errorf("scheduler: build terminal tab environment: %w", err)
 	}
 	argv := []string{"/bin/bash", "-l"}
+	if s.cfg.ScopedSessions {
+		argv = s.terminalShell()
+	}
 	att, err := s.cfg.Runtime.ExecTTY(ctx, runtime.ID(terminal.ContainerID), argv, plan.Home, cols, rows)
 	if err != nil {
 		var exitErr *runtime.ExecExitError

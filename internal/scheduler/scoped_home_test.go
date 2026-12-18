@@ -1,0 +1,453 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+)
+
+// scopedScheduler is a scheduler with scoped sessions on and a member home
+// holding files, each with made-up content. A name ending in "/" is an
+// empty directory.
+func scopedScheduler(t *testing.T, files ...string) (s *Scheduler, member *domain.Member, homePath string) {
+	t.Helper()
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), filepath.Join(t.TempDir(), "home-caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, Store: db, Bus: bus, StateDir: t.TempDir(), Runtime: vmRuntime{}, ScopedSessions: true, VMUnloadAfter: time.Hour,
+		RemoveAll: func(_ context.Context, name string) error { return os.RemoveAll(name) }}}
+	member = &domain.Member{ID: "member"}
+	if homePath, err = homes.Path(member.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		full := filepath.Join(homePath, name)
+		if strings.HasSuffix(name, "/") {
+			err = os.MkdirAll(full, 0o700)
+		} else if err = os.MkdirAll(filepath.Dir(full), 0o700); err == nil {
+			err = os.WriteFile(full, []byte("made-up "+name+"\n"), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s, member, homePath
+}
+
+// fromHome maps each path of the member home a plan mounts to whether the
+// mount is read-only.
+func fromHome(t *testing.T, plan *EnvironmentPlan, homes string) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, m := range plan.Mounts {
+		if strings.HasPrefix(m.HostPath, homes) {
+			if m.ContainerPath != filepath.Join(plan.Home, m.Subpath) {
+				t.Errorf("~/%s is mounted at %s", m.Subpath, m.ContainerPath)
+			}
+			out[m.Subpath] = m.ReadOnly
+		}
+	}
+	return out
+}
+
+func TestAScopedSessionSeesOnlyItsAgentOfTheHome(t *testing.T) {
+	t.Parallel()
+	s, member, homePath := scopedScheduler(t,
+		".claude/.credentials.json", ".claude/settings.json", ".claude/skills/review/SKILL.md", ".claude/projects/p/c.jsonl",
+		".claude/.config.json", ".claude.json", ".claude/backups/.claude.json.backup.1", ".codex/auth.json", ".codex/config.toml", ".ssh/id_ed25519", ".gnupg/key", ".config/gh/hosts.yml",
+		".netrc", ".bashrc", ".local/bin/claude", ".local/bin/tool", ".local/share/claude/versions/1", ".local/share/opencode/auth.json")
+	if err := os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte("[user]\n\tname = Test Member\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homePath, ".claude", ".config.json"), []byte(`{"oauthAccount":{"emailAddress":"member@example.com"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(homePath, ".ssh"), filepath.Join(homePath, ".claude", "keys")); err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := harness.Lookup("claude")
+	run := &domain.Run{ID: "run-1", MemberID: member.ID}
+	plan, err := s.BuildEnvironmentPlan(context.Background(), run, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := plan.Mounts[0]
+	if layer.ContainerPath != "/root" || layer.Kind != "" || layer.Subpath != "" || layer.HostPath != filepath.Join(s.scratchRoot(), "run-1", "home") {
+		t.Fatalf("the session's home is %+v, want a directory of its own", layer)
+	}
+	info, err := os.Stat(layer.HostPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := info.Sys().(*syscall.Stat_t); info.Mode().Perm() != 0o700 || fmt.Sprintf("%d:%d", owner.Uid, owner.Gid) != plan.User {
+		t.Fatalf("the session's home is %s of %d:%d, want 0700 of the session's user %s", info.Mode().Perm(), owner.Uid, owner.Gid, plan.User)
+	}
+	got := fromHome(t, plan, s.cfg.Homes.Root())
+	want := map[string]bool{
+		".claude/.credentials.json": false, ".claude/projects": false, ".claude/file-history": false,
+		".claude/settings.json": true, ".claude/skills": true, ".gitconfig": true,
+		".local/bin": true, ".local/share/claude": true,
+	}
+	for rel, readOnly := range want {
+		if ro, ok := got[rel]; !ok || ro != readOnly {
+			t.Errorf("~/%s: mounted %v read-only %v, want read-only %v", rel, ok, ro, readOnly)
+		}
+	}
+	for rel := range got {
+		if _, ok := want[rel]; !ok {
+			t.Errorf("~/%s is in the session, outside its scope", rel)
+		}
+	}
+	if !slices.ContainsFunc(plan.Mounts, func(m runtime.Mount) bool {
+		return m.Subpath == ".claude/.credentials.json" && m.Kind == runtime.MountPinned
+	}) {
+		t.Error("the agent's login file is not pinned")
+	}
+	config := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.claude/.claude.json" })
+	if config < 0 || !strings.HasPrefix(plan.Mounts[config].HostPath, s.accountConfigRoot()) || plan.Env["CLAUDE_CONFIG_DIR"] != "/root/.claude" {
+		t.Errorf("the session has no account file of its own: mount %d, CLAUDE_CONFIG_DIR %q", config, plan.Env["CLAUDE_CONFIG_DIR"])
+	}
+}
+
+// A .gitconfig that could carry or lead to a credential is left out whole:
+// what it includes or names is not in the session either.
+func TestAScopedSessionLeavesOutAGitConfigThatCouldWidenIt(t *testing.T) {
+	t.Parallel()
+	claude, _ := harness.Lookup("claude")
+	for name, config := range map[string]string{
+		"a URL with a password":  "[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n",
+		"a helper of its own":    "[credential]\n\thelper = !cat ~/.config/gh/hosts.yml\n",
+		"an extra header":        "[http]\n\textraheader = Authorization: Basic bWFkZS11cA==\n",
+		"an include that has it": "[include]\n\tpath = ~/.gitconfig-more\n",
+		"an unreadable include":  "[include]\n\tpath = /etc/gitconfig-elsewhere\n",
+		"a symlink":              "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, member, homePath := scopedScheduler(t, ".claude/.credentials.json", ".ssh/config")
+			more := "[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n"
+			err := os.WriteFile(filepath.Join(homePath, ".gitconfig-more"), []byte(more), 0o600)
+			if err == nil && config == "" {
+				err = os.Symlink(filepath.Join(homePath, ".ssh", "config"), filepath.Join(homePath, ".gitconfig"))
+			} else if err == nil {
+				err = os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte(config), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rel := range fromHome(t, plan, s.cfg.Homes.Root()) {
+				if strings.Contains(rel, "gitconfig") || strings.Contains(rel, ".ssh") {
+					t.Errorf("~/%s is in the session", rel)
+				}
+			}
+		})
+	}
+}
+
+// Two agents may keep their logins under one folder, which is then one
+// agent's settings folder: the other's login stays out.
+func TestAScopedSessionNeverSeesAnotherAgentsLoginInItsSettings(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".gemini/oauth_creds.json", ".gemini/settings.json",
+		".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-cli/state.json")
+	profile := harness.Profile{Name: "agent", CredentialPaths: []string{".gemini/oauth_creds.json"}, LocalRoot: ".gemini", Conversations: []string{".gemini/sessions"}}
+	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, &domain.Workspace{ID: "ws"}, member, profile, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fromHome(t, plan, s.cfg.Homes.Root())
+	want := map[string]bool{".gemini/oauth_creds.json": false, ".gemini/sessions": false, ".gemini/settings.json": true, ".gemini/antigravity-cli/state.json": true}
+	if len(got) != len(want) {
+		t.Fatalf("mounted %v, want %v", got, want)
+	}
+	for rel, readOnly := range want {
+		if ro, ok := got[rel]; !ok || ro != readOnly {
+			t.Errorf("~/%s: mounted %v read-only %v, want read-only %v", rel, ok, ro, readOnly)
+		}
+	}
+	inside := harness.Profile{Name: "agent", CredentialPaths: []string{".gemini"}}
+	_, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-2"}, &domain.Workspace{ID: "ws"}, member, inside, EnvironmentPurposeRun)
+	if !errors.Is(err, ErrScopedSessions) {
+		t.Fatalf("a login folder that holds another agent's login: %v, want a refusal", err)
+	}
+}
+
+func TestAScopedSignInGetsTheProgramAndTheLoginItMakes(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".gitconfig", ".local/bin/claude", ".local/lib/node/x")
+	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.Logins = logins
+	const sign = domain.LoginID("lgn-sign000000")
+	if _, err = logins.Add(member.ID, "claude", sign); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := logins.Path(member.ID, "claude", sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := harness.Lookup("claude")
+	run := &domain.Run{MemberID: member.ID, AccountMemberID: member.ID, AccountLogin: sign, Harness: "claude"}
+	plan, err := s.BuildEnvironmentPlan(context.Background(), run, nil, member, claude, EnvironmentPurposeLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := plan.Mounts[0]
+	if layer.ContainerPath != "/root" || layer.Kind != "" || layer.HostPath != filepath.Join(s.scratchRoot(), "sign-in-"+string(sign)) {
+		t.Fatalf("the sign-in's home is %+v, want a layer of its own", layer)
+	}
+	// The next sign-in of the login finds nothing this one left.
+	if err = os.WriteFile(filepath.Join(layer.HostPath, "left-behind"), []byte("made-up\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BuildEnvironmentPlan(context.Background(), run, nil, member, claude, EnvironmentPurposeLogin); err != nil {
+		t.Fatal(err)
+	}
+	if left, readErr := os.ReadDir(layer.HostPath); readErr != nil || len(left) != 0 {
+		t.Fatalf("a second sign-in's home holds %v, %v; want it empty", left, readErr)
+	}
+	got := fromHome(t, plan, s.cfg.Homes.Root())
+	if want := map[string]bool{".local/bin": true, ".local/lib": true}; !maps.Equal(got, want) {
+		t.Fatalf("a sign-in mounts %v of the home, want %v read-only", got, want)
+	}
+	if !slices.ContainsFunc(plan.Mounts, func(m runtime.Mount) bool {
+		return m.HostPath == dir && m.Subpath == memberhome.LoginCredentials && m.ContainerPath == "/root/.claude/.credentials.json" && !m.ReadOnly
+	}) {
+		t.Errorf("the sign-in does not write the login it makes: %+v", plan.Mounts)
+	}
+	if _, set := plan.Env["GH_CONFIG_DIR"]; set {
+		t.Error("a sign-in has a GitHub token")
+	}
+}
+
+// A session moved to another login gets a new sandbox, whose plan holds
+// the new login and no longer the first.
+func TestAScopedSessionMovedToAnotherLoginLeavesTheFirstBehind(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json", ".claude/skills/review/SKILL.md")
+	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.Logins = logins
+	const added = domain.LoginID("lgn-work000000")
+	dir, err := logins.Add(member.ID, "claude", added)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(workLogin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = logins.Settle(member.ID, "claude", added, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}); err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := harness.Lookup("claude")
+	run := &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: member.ID, Harness: "claude"}
+	credentials := func() (fromHome, fromLogin bool) {
+		t.Helper()
+		plan, planErr := s.BuildEnvironmentPlan(context.Background(), run, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+		if planErr != nil {
+			t.Fatal(planErr)
+		}
+		for _, m := range plan.Mounts {
+			if m.ContainerPath == "/root/.claude/.credentials.json" {
+				fromHome, fromLogin = fromHome || strings.HasPrefix(m.HostPath, s.cfg.Homes.Root()), fromLogin || m.HostPath == dir
+			}
+		}
+		return fromHome, fromLogin
+	}
+	if home, login := credentials(); !home || login {
+		t.Fatalf("on the member's default login: from the home %v, from the added login %v", home, login)
+	}
+	run.AccountLogin = added
+	if home, login := credentials(); home || !login {
+		t.Fatalf("moved to the added login: from the home %v, from the added login %v", home, login)
+	}
+}
+
+// Each agent a member runs has a sandbox of its own, and the login of the
+// other is in neither.
+func TestTwoScopedAgentsOfAMemberShareNoLogin(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".codex/config.toml")
+	layers := map[string]bool{}
+	for agent, login := range map[string]string{"claude": ".claude/.credentials.json", "codex": ".codex/auth.json"} {
+		profile, _ := harness.Lookup(agent)
+		run := &domain.Run{ID: domain.RunID("run-" + agent), MemberID: member.ID, ParentRunID: "run-parent", Harness: agent}
+		plan, err := s.BuildEnvironmentPlan(context.Background(), run, &domain.Workspace{ID: "ws"}, member, profile, EnvironmentPurposeRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		layers[plan.Mounts[0].HostPath] = true
+		for rel, readOnly := range fromHome(t, plan, s.cfg.Homes.Root()) {
+			if own := strings.HasPrefix(rel, "."+agent+"/"); !own && !strings.HasPrefix(rel, ".local/") || rel == login && readOnly {
+				t.Errorf("the %s session mounts ~/%s, read-only %v", agent, rel, readOnly)
+			}
+		}
+	}
+	if len(layers) != 2 {
+		t.Fatalf("the two sessions have %d homes, want one each", len(layers))
+	}
+}
+
+func TestAScopedTerminalHidesEveryCredential(t *testing.T) {
+	t.Parallel()
+	s, member, homePath := scopedScheduler(t, ".claude/.credentials.json", ".claude.json", ".claude/backups/.claude.json.backup.1",
+		".codex/auth.json", ".ssh/id_ed25519", ".config/gh/hosts.yml", ".git-credentials", ".bashrc")
+	plan, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := plan.Mounts[0]
+	if home.HostPath != homePath || home.Overlay != "" || home.ReadOnly {
+		t.Fatalf("the terminal's home is %+v, want the member home, writable", home)
+	}
+	hidden := home.HiddenPaths()
+	for _, rel := range []string{".claude/.credentials.json", ".claude.json", ".claude/.config.json", ".claude/backups", ".codex/auth.json", ".ssh",
+		".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials", ".netrc", ".local/share/opencode/auth.json"} {
+		if !slices.Contains(hidden, rel) {
+			t.Errorf("~/%s is not hidden from the terminal", rel)
+		}
+	}
+	if slices.Contains(hidden, ".bashrc") {
+		t.Error("~/.bashrc is hidden from the terminal")
+	}
+	for _, m := range plan.Mounts[1:] {
+		if strings.HasPrefix(m.HostPath, s.cfg.Homes.Root()) {
+			t.Errorf("the terminal mounts ~/%s over its hidden paths", m.Subpath)
+		}
+	}
+	for name := range plan.Env {
+		if slices.Contains(carry.ForgeTokenVariables, name) {
+			t.Errorf("the terminal has %s set", name)
+		}
+	}
+}
+
+// A git configuration that holds a credential is hidden from the terminal,
+// and one that cannot be read for one refuses the terminal.
+func TestAScopedTerminalHidesAGitConfigThatHoldsACredential(t *testing.T) {
+	t.Parallel()
+	s, member, homePath := scopedScheduler(t)
+	config := filepath.Join(homePath, ".gitconfig")
+	if err := os.WriteFile(config, []byte("[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(plan.Mounts[0].HiddenPaths(), ".gitconfig") {
+		t.Error("~/.gitconfig, which holds a password, is not hidden from the terminal")
+	}
+	if err = os.WriteFile(config, []byte("[include]\n\tpath = /etc/gitconfig-elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal); err == nil {
+		t.Error("a terminal opened on a git configuration that cannot be read for a credential")
+	}
+}
+
+func TestAScopedTerminalSaysWhatItReaches(t *testing.T) {
+	t.Parallel()
+	s := &Scheduler{}
+	if got := s.terminalShell(); !slices.Equal(got, []string{"/bin/sh", "-c", terminalLogin}) {
+		t.Fatalf("without scoped sessions the terminal's shell is %q", got)
+	}
+	s.cfg.ScopedSessions = true
+	shell := s.terminalShell()
+	script, rest, _ := strings.Cut(shell[2], "\n")
+	if rest != terminalLogin {
+		t.Fatalf("the shell after the notice is %q", rest)
+	}
+	out, err := exec.Command(shell[0], append([]string{shell[1], script}, shell[3:]...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and credential files are hidden from it.\n"
+	if string(out) != want {
+		t.Fatalf("the terminal starts with %q, want %q", out, want)
+	}
+}
+
+func TestScopedSessionsRefuseWhatTheyDoNotOffer(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json")
+	claude, _ := harness.Lookup("claude")
+	ws := &domain.Workspace{ID: "ws"}
+	other := &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "owner"}
+	if _, err := s.BuildEnvironmentPlan(context.Background(), other, ws, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+		t.Errorf("another member's account: %v, want a refusal", err)
+	}
+	s.cfg.VMUnloadAfter = 0
+	if _, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-3"}, ws, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+		t.Errorf("without a stop mark: %v, want a refusal", err)
+	}
+	s.cfg.Runtime = nil
+	if _, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-2"}, ws, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+		t.Errorf("without the VM runtime: %v, want a refusal", err)
+	}
+}
+
+func TestScopeCheckRefusesAStrayHomeMount(t *testing.T) {
+	t.Parallel()
+	claude, _ := harness.Lookup("claude")
+	scope, err := scopeFor(claude, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes, homePath := "/data/homes", "/data/homes/member"
+	allowed := []runtime.Mount{
+		{HostPath: "/data/scratch/run-1/home", ContainerPath: "/root"},
+		{HostPath: homePath, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"},
+		{HostPath: homePath, Subpath: ".claude/settings.json", ContainerPath: "/root/.claude/settings.json", ReadOnly: true},
+	}
+	if err = scope.check(allowed, homes, homePath); err != nil {
+		t.Fatal(err)
+	}
+	for _, stray := range []runtime.Mount{
+		{HostPath: homePath, ContainerPath: "/root"},
+		{HostPath: homePath, Subpath: ".codex/auth.json", ContainerPath: "/root/.codex/auth.json", ReadOnly: true},
+		{HostPath: homePath, Subpath: ".codex", ContainerPath: "/root/.codex", ReadOnly: true},
+		{HostPath: homePath, Subpath: ".claude/settings.json", ContainerPath: "/root/.claude/settings.json"},
+		{HostPath: homePath, Subpath: ".ssh", ContainerPath: "/root/.ssh", ReadOnly: true},
+		{HostPath: "/data/homes/other", Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"},
+	} {
+		if err = scope.check(append(slices.Clone(allowed), stray), homes, homePath); !errors.Is(err, ErrScopedSessions) {
+			t.Errorf("%+v: %v, want a refusal", stray, err)
+		}
+	}
+}
