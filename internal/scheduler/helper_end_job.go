@@ -3,13 +3,62 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+// endHelpersBeside ends the helpers in the VM of entry's session, which
+// runs. A pause of the session holds its helpers still with it, and a
+// helper's work is committed by a process in it: a paused VM that holds a
+// helper is resumed for as long as their ends take, and paused again for
+// the session's own.
+func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, paused bool) bool {
+	if paused && cid != "" {
+		slots, err := s.helpersOf(ctx, entry.runID)
+		if err != nil {
+			s.retryEnd(entry, err)
+			return false
+		}
+		if len(slots) == 0 {
+			return true
+		}
+		if err = s.cfg.Runtime.Resume(ctx, cid); err != nil {
+			s.retryEnd(entry, fmt.Errorf("resume the paused sandbox to end the subsessions beside the session: %w", err))
+			return false
+		}
+		defer func() {
+			if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
+				slog.Warn("scheduler: pause the sandbox again after the ends of the subsessions beside its session", "run", entry.runID, "error", err)
+			}
+		}()
+	}
+	return s.endHelpersOf(ctx, entry, intent, false)
+}
+
+// helperEndsDue makes the ends of the helpers beside host that wait to try
+// again due now: what they waited on, a host that was paused, has changed.
+func (s *Scheduler) helperEndsDue(ctx context.Context, host domain.RunID) {
+	slots, err := s.helpersOf(ctx, host)
+	if err != nil {
+		slog.Warn("scheduler: read the subsessions beside a resumed session", "run", host, "error", err)
+		return
+	}
+	for _, slot := range slots {
+		s.mu.Lock()
+		helper := s.runs[slot.Run]
+		s.mu.Unlock()
+		if helper != nil {
+			s.updateEnd(helper, func(i *endIntent) { i.RetryAt = time.Time{} })
+		}
+	}
+}
 
 // endHelperSandbox is, for a run that runs beside its session, what saving
 // its work and removing its sandbox is for any other: it ends the helper,
@@ -44,6 +93,8 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 	switch {
 	case !up:
 		lines = append(lines, fmt.Sprintf("Session %s, which this subsession ran beside, had no sandbox any more when it ended: what it had not committed and parked went with that sandbox.", host))
+	case ended.NoRecord:
+		lines = append(lines, fmt.Sprintf("The VM of session %s held no record of this subsession's helper, so nothing of it was committed or parked. Files its tree held stay on that session's checkout disk.", host))
 	case len(ended.Dropped) > 0:
 		lines = append(lines, fmt.Sprintf("The checkout of session %s could not take this subsession's work, which was left behind.", host))
 	case ended.KeptRef != "":

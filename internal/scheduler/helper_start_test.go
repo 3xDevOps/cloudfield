@@ -281,7 +281,7 @@ func TestASubsessionThatDoesNotStartBesideItsSessionLeavesNoPlace(t *testing.T) 
 // holds the helper still and ends the run as interrupted.
 func TestAServerRestartInterruptsASubsessionBesideItsSession(t *testing.T) {
 	t.Parallel()
-	e, _, vms := newHelperEnv(t)
+	e, rt, vms := newHelperEnv(t)
 	parent := e.launchACP(t, "lead the work")
 	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
 	if err != nil {
@@ -291,6 +291,9 @@ func TestAServerRestartInterruptsASubsessionBesideItsSession(t *testing.T) {
 	if err = e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	rt.mu.Lock()
+	execs := len(rt.execRunCalls)
+	rt.mu.Unlock()
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
@@ -322,6 +325,12 @@ func TestAServerRestartInterruptsASubsessionBesideItsSession(t *testing.T) {
 	}
 	if got, want := vms.guest.made(), []string{"quiesce", "quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
 		t.Fatalf("guest calls = %v, want the session's end to park and remove the helper the restart left", got)
+	}
+	rt.mu.Lock()
+	ran := slices.ContainsFunc(rt.execRunCalls[execs:], func(c fakeExecCall) bool { return slices.Contains(c.argv, helperCommitScript) })
+	rt.mu.Unlock()
+	if ran {
+		t.Fatal("a commit was started in a helper an earlier server left, whose environment this server does not hold")
 	}
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the session's end = %s, want removed", slot.State)

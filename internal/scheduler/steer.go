@@ -1002,6 +1002,7 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	entry.resuming = acp
 	s.mu.Unlock()
 	s.setPaused(entry, false)
+	s.helperEndsDue(ctx, run)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
 	var packErr error
 	if acp {

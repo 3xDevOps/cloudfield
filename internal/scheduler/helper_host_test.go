@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -173,18 +174,31 @@ func TestASessionWithASubsessionBesideItStartsNoNewSandbox(t *testing.T) {
 // so the end does not wait on it.
 func TestASessionsEndFreesThePlaceOfAHelperTheGuestDoesNotHold(t *testing.T) {
 	t.Parallel()
-	e, _, vms, parent, child := withHelper(t)
+	e, rt, vms, parent, child := withHelper(t)
+	unknown := status.Error(codes.NotFound, "helper "+string(child.ID))
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, helperCommitScript) {
+			return 0, "", unknown
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "quiesce" || call == "thaw" {
-			return status.Error(codes.NotFound, "helper "+string(child.ID))
+			return unknown
 		}
 		return nil
 	}
 	vms.guest.mu.Unlock()
+	sub := e.subscribe(t)
 
 	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
 		t.Fatal(err)
+	}
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "held no record of this subsession's helper") {
+		t.Errorf("note on the subsession = %q, want it to say the VM held no record of its helper", note)
 	}
 	if got := vms.guest.made(); slices.Contains(got, "remove") || slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "park") }) {
 		t.Fatalf("guest calls = %v, want nothing parked or removed for a helper the guest does not hold", got)
@@ -226,5 +240,215 @@ func TestASessionsEndDoesNotWaitOnAHelperWhoseStartDidNotFinish(t *testing.T) {
 	}
 	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+}
+
+// A saving end, the session's or the subsession's own, that finds the
+// helper held still by an end that did not finish thaws it and commits
+// what its tree holds now before the order runs again: files written
+// since the first commit do not keep the end waiting.
+func TestASavingEndThawsAHelperAnEarlierEndHeldStill(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		ends func(parent, child *domain.Run) domain.RunID
+	}{
+		{name: "the session's end", ends: func(parent, _ *domain.Run) domain.RunID { return parent.ID }},
+		{name: "the subsession's own end", ends: func(_, child *domain.Run) domain.RunID { return child.ID }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, vms, parent, child := withHelper(t)
+			slot := e.slot(t, child.ID)
+			if err := e.db.MoveHelperSlot(t.Context(), child.ID, slot.Incarnation, store.HelperEnding, time.Now().UTC(), store.HelperPlaced); err != nil {
+				t.Fatal(err)
+			}
+			id := vms.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID), Generation: slot.Generation, Incarnation: slot.Incarnation})
+			var atCommit []string
+			rt.mu.Lock()
+			rt.execHandler = func(got runtime.ID, argv []string) (int, string, error) {
+				if got == id && slices.Contains(argv, helperCommitScript) {
+					atCommit = vms.guest.made()[2:]
+				}
+				return 0, "", nil
+			}
+			rt.mu.Unlock()
+
+			if err := e.sched.Kill(t.Context(), tc.ends(parent, child), e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(atCommit, []string{"thaw"}) {
+				t.Fatalf("guest calls before the commit in the helper = %v, want only its thaw", atCommit)
+			}
+			tree := string(child.ID)
+			if got, want := vms.guest.made()[2:], []string{"thaw", "quiesce", "park " + tree, "copy", "remove"}; !slices.Equal(got, want) {
+				t.Fatalf("guest calls of the end = %v, want %v", got, want)
+			}
+			if got := e.slot(t, child.ID); got.State != store.HelperRemoved {
+				t.Fatalf("slot after the end = %+v, want removed", got)
+			}
+		})
+	}
+}
+
+// A saving end whose commit the guest refuses, also after a thaw, ends the
+// helper without one and leaves behind what the checkout cannot take: the
+// helper's tree was never cut, so nothing ran in it.
+func TestASavingEndDoesNotWaitOnAHelperThatTakesNoProcess(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	commits := 0
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, helperCommitScript) {
+			commits++
+			return 0, "", status.Error(codes.FailedPrecondition, "tree of helper "+string(child.ID)+" is not cut")
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "park "+string(child.ID) {
+			return errors.New("guest: the checkout cannot take the branch")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	tree := string(child.ID)
+	if got, want := vms.guest.made()[2:], []string{"thaw", "quiesce", "park " + tree, "park-discard " + tree, "copy", "remove"}; !slices.Equal(got, want) || commits != 2 {
+		t.Fatalf("guest calls of the end = %v after %d tries of the commit; want %v after one try before the thaw and one after", got, commits, want)
+	}
+	if got := e.slot(t, child.ID); got.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %+v, want removed", got)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+}
+
+// pausedHostsAnswerNothing makes the fake guest of a session whose sandbox
+// is paused refuse a helper call, as the VM runtime does.
+func pausedHostsAnswerNothing(rt *acpRuntime, vms *fakeHelperVMs) {
+	vms.down = func(host domain.RunID) bool {
+		c := rt.byName(string(host))
+		if c == nil {
+			return false
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.state == "paused"
+	}
+}
+
+// The end of a paused session with a subsession beside it resumes its
+// sandbox for the helper's end, whose commit is a process in the helper,
+// and pauses it again for its own.
+func TestAPausedSessionsEndResumesItsSandboxToEndItsSubsession(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	pausedHostsAnswerNothing(rt, vms)
+	if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	pauses := 0
+	rt.mu.Lock()
+	rt.pauseHook = func() { pauses++ }
+	rt.mu.Unlock()
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	tree := string(child.ID)
+	if got, want := vms.guest.made()[2:], []string{"quiesce", "park " + tree, "copy", "remove"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the paused session's end = %v, want %v", got, want)
+	}
+	if pauses != 1 {
+		t.Fatalf("the sandbox was paused %d times after its helper's end, want once", pauses)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %+v, want removed", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+}
+
+// The end of a subsession beside a paused session waits, and runs as soon
+// as the session is resumed.
+func TestASubsessionsEndBesideAPausedSessionRunsWhenItIsResumed(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	pausedHostsAnswerNothing(rt, vms)
+	if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.sched.Kill(t.Context(), child.ID, e.member.ID)
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced {
+		t.Fatalf("slot while the session is paused = %+v, want it placed still", slot)
+	}
+
+	if err := e.sched.Resume(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the subsession to end once its session was resumed", func() bool {
+		e.sched.drainOne(t.Context())
+		got, err := e.db.GetRun(t.Context(), child.ID)
+		return err == nil && got.Status.Terminal()
+	})
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the subsession's end = %+v, want removed", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want it open", got, err)
+	}
+}
+
+// A subsession's own end that waited, and whose helper its session's end
+// then removed, ends at the next poll without a second note.
+func TestASubsessionsWaitingEndFinishesAfterItsSessionsEnd(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, n int) error {
+		if call == "quiesce" && n == 0 {
+			return errors.New("guest: the helper does not hold still")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	_ = e.sched.Kill(t.Context(), child.ID, e.member.ID)
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after its end failed = %+v, %v; want it waiting", got, err)
+	}
+	sub := e.subscribe(t)
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the subsession to end after its session's end", func() bool {
+		e.sched.drainOne(t.Context())
+		got, err := e.db.GetRun(t.Context(), child.ID)
+		return err == nil && got.Status.Terminal()
+	})
+	notes := 0
+	for quiet := time.After(500 * time.Millisecond); ; {
+		select {
+		case ev := <-sub.Events():
+			if tl, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == child.ID && tl.Kind == events.TimelineNote && strings.Contains(tl.Message, "subsession's work") {
+				notes++
+			}
+			continue
+		case <-quiet:
+		}
+		break
+	}
+	if notes != 1 {
+		t.Fatalf("the subsession got %d notes on where its work is, want the one of its session's end", notes)
 	}
 }
