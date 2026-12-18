@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,14 +36,21 @@ func unitName(key string) string { return "aether-vm-" + key + ".service" }
 type SystemdUnits struct{}
 
 // Start uses --collect so a unit that failed does not keep its name from
-// the next Start.
+// the next Start. A unit whose properties name no slice runs in the
+// sessions' slice.
 func (SystemdUnits) Start(ctx context.Context, name string, argv, properties []string) error {
-	args := []string{"--unit=" + name, "--slice=" + runtime.SessionSlice, "--collect", "--quiet"}
+	return systemctl(ctx, "systemd-run", runArgs(name, argv, properties)...)
+}
+
+func runArgs(name string, argv, properties []string) []string {
+	args := []string{"--unit=" + name, "--collect", "--quiet"}
+	if !slices.ContainsFunc(properties, func(p string) bool { return strings.HasPrefix(p, "Slice=") }) {
+		args = append(args, "--slice="+runtime.SessionSlice)
+	}
 	for _, p := range properties {
 		args = append(args, "--property="+p)
 	}
-	args = append(append(args, "--"), argv...)
-	return systemctl(ctx, "systemd-run", args...)
+	return append(append(args, "--"), argv...)
 }
 
 // Stop treats a unit systemd no longer knows as stopped.

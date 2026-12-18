@@ -155,18 +155,24 @@ func parseLine(data []byte) (*entry, string, error) {
 }
 
 // compact keeps every call younger than keepAnswers and the last call of
-// each run.
-func compact(entries []*entry, now time.Time) []*entry {
-	newest := map[string]*entry{}
+// each run, or of each generation of each run when apart.
+func compact(entries []*entry, now time.Time, apart bool) []*entry {
+	of := func(e *entry) lane {
+		if apart {
+			return lane{e.call.GetRunId(), e.call.GetGeneration()}
+		}
+		return lane{run: e.call.GetRunId()}
+	}
+	newest := map[lane]*entry{}
 	for _, e := range entries {
-		n := newest[e.call.GetRunId()]
+		n := newest[of(e)]
 		if n == nil || (position{n.call.GetGeneration(), n.call.GetSeq()}).before(position{e.call.GetGeneration(), e.call.GetSeq()}) {
-			newest[e.call.GetRunId()] = e
+			newest[of(e)] = e
 		}
 	}
 	var kept []*entry
 	for _, e := range entries {
-		if newest[e.call.GetRunId()] == e || now.Sub(e.at) < keepAnswers {
+		if newest[of(e)] == e || now.Sub(e.at) < keepAnswers {
 			kept = append(kept, e)
 		}
 	}
