@@ -975,7 +975,9 @@ type supervised struct {
 	// this server is still attached to the agent of a VM it halted, so a
 	// wake reattaches nothing. asleepHalted, read only with asleepRunning,
 	// is set while that VM's CPUs are known to be stopped, so the memory
-	// brake leaves it thawed. saveFailedAt is the last failed save, which the sleep sweep waits
+	// brake leaves it thawed. asleepCard, read only with asleepRunning and
+	// written wherever that is set, is for a VM halted with a request its
+	// agent waits on, whatever the settings say since. saveFailedAt is the last failed save, which the sleep sweep waits
 	// a full sleep delay after. saveRefusedAt is the last save bookSave did
 	// not let start, which the sleep sweep waits saveRefusedRetry after and
 	// the memory guard does not wait for.
@@ -986,6 +988,7 @@ type supervised struct {
 	asleepRunning bool
 	asleepHeld    bool
 	asleepHalted  bool
+	asleepCard    bool
 	saveFailedAt  time.Time
 	saveRefusedAt time.Time
 	memorySaving  int

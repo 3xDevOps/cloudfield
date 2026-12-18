@@ -51,8 +51,10 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 		s.mu.Unlock()
 		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), entry), s.unmarkAsleep(entry))
 	}
+	card := len(s.ACPPending(entry.runID)) > 0
 	s.mu.Lock()
 	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, true
+	entry.asleepCard = card || len(entry.pendingInputs) > 0
 	s.mu.Unlock()
 	s.endSleep(entry, true)
 	return detachErr
@@ -166,7 +168,7 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	s.mu.Unlock()
 	saver, saves := s.saver(cid)
 	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
-	if !saves || !halts || s.vmFrozen(cid) || s.cardWaits(entry.runID) {
+	if !saves || !halts || s.vmFrozen(cid) {
 		return errStayAwake
 	}
 	if info, inspectErr := s.cfg.Runtime.Inspect(ctx, cid); errors.Is(inspectErr, runtime.ErrNotFound) || inspectErr == nil && info.Exited {
@@ -191,7 +193,7 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	}
 	s.mu.Lock()
 	held := entry.asleepHeld
-	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
+	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.asleepCard || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
 		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
 		s.mu.Unlock()
 		return errStayAwake

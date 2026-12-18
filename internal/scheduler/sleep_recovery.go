@@ -31,6 +31,8 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 	if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
 		entry = s.entryFromSidecar(r, sc)
 		entry.paused, entry.asleepRunning, entry.asleepHalted = true, halted, halted
+		// Only a sleep that keeps requests halts a session that has one.
+		entry.asleepCard = halted && len(entry.pendingInputs) > 0
 		s.runs[r.ID] = entry
 		s.syncRunUserReservationsLocked()
 	}

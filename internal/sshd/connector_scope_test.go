@@ -175,6 +175,41 @@ func TestConnectorAnswerNeedsTheRequestsScope(t *testing.T) {
 	}
 }
 
+// A session that sleeps holds its request on an agent the server may not be
+// attached to: the scope an answer needs is read once the session is settled.
+func TestConnectorAnswerToASleepingSessionNeedsTheRequestsScope(t *testing.T) {
+	e, run := newACPEnv(t)
+	e.runs.onSettle = func() {
+		e.runs.mu.Lock()
+		defer e.runs.mu.Unlock()
+		e.runs.acpPending = map[domain.RunID][]acphost.Request{run.ID: {{ID: "perm", Kind: acphost.RequestPermission, Status: acphost.RequestPending}}}
+	}
+	params, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "perm", OptionID: "allow"})
+	answers := func() (n int) {
+		e.runs.mu.Lock()
+		defer e.runs.mu.Unlock()
+		for _, call := range e.runs.calls {
+			if strings.HasPrefix(call, "acp.answer:") {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		scope   string
+		answers int
+	}{{ConnectorScopeWrite, 0}, {ConnectorScopeControl, 1}} {
+		e.runs.mu.Lock()
+		e.runs.acpPending = nil
+		e.runs.mu.Unlock()
+		caller := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, tc.scope})
+		_, perr := caller.Call(t.Context(), protocol.MethodRunInputRespond, params)
+		if denied := perr != nil && perr.Code == protocol.CodeDenied; denied != (tc.answers == 0) || answers() != tc.answers {
+			t.Fatalf("a %s connector's answer to the sleeping session's permission request: %v, %d delivered; want %d", tc.scope, perr, answers(), tc.answers)
+		}
+	}
+}
+
 func TestAuditRecordsConnectorWritesForTheirMemberAndAdmins(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)

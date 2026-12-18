@@ -198,17 +198,28 @@ func (s *Scheduler) SettleSleep(ctx context.Context, run domain.RunID) error {
 		}
 	}
 	s.mu.Lock()
-	asleep := entry != nil && s.runs[run] == entry && !entry.asleepSince.IsZero()
+	card := entry != nil && s.runs[run] == entry && !entry.asleepSince.IsZero() && holdsCardLocked(entry)
 	s.mu.Unlock()
-	if !asleep || !s.cardWaits(run) {
+	if !card {
 		return nil
 	}
 	release, err := s.holdAwake(ctx, run)
 	if err != nil {
 		return err
 	}
-	release()
-	return nil
+	defer release()
+	// After a restart the request is the agent's again, and of the kind it
+	// was, only once its keeper has sent it again.
+	sess, err := s.acp.liveStarted(ctx, run)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-sess.Replayed():
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("wait for the agent's unanswered requests: %w", ctx.Err())
+	}
 }
 
 var (
@@ -889,7 +900,7 @@ func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idle
 		} else {
 			st := sess.State()
 			// A turn that only waits for a kept request's answer is not work.
-			waits := len(st.Pending) > 0 && s.keepsCard(run)
+			waits := sess.WaitsOnRequests() && s.keepsCard(run)
 			switch {
 			case st.Background || st.SubagentWorking || !saving && len(st.Tasks) > 0 || st.Queued > 0 || st.Compacting,
 				!waits && (st.TurnInFlight || len(st.Pending) > 0 || st.ToolsOpen):

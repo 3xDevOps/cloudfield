@@ -185,6 +185,9 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 	waking := entry.waking != nil
 	d.s.mu.Unlock()
 	if waking {
+		if ctx.Value(shellWake{}) != nil {
+			return nil
+		}
 		defer d.lockOp(entry.runID)()
 		err := d.open(ctx, entry, openWake)
 		// The sandbox woke. Its conversation waits for a person's choice,

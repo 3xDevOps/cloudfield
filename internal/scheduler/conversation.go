@@ -108,15 +108,16 @@ func (s *Scheduler) forgetConversation(ctx context.Context, entry *supervised, a
 // when the session records none; neither touches the sandbox. A Standard
 // session, woken first when it sleeps, starts its agent in place of the
 // shell its terminal runs: on the conversation it records, or, anew, on a
-// new one. An Enhanced session that sleeps with no agent session is woken
-// first too. It reports whether the recorded one was restored, or why no
-// conversation opened.
+// new one. An Enhanced session that sleeps while its conversation waits for
+// this choice is woken first too. It reports whether the recorded one was
+// restored, or why no conversation opened.
 func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, actor domain.MemberID, anew bool) (restored bool, err error) {
 	began := time.Now()
 	s.mu.Lock()
 	entry := s.runs[run]
 	asleep := entry != nil && entry.spare == nil && !entry.asleepSince.IsZero()
 	terminal := entry != nil && entry.launchMode == domain.LaunchTUI
+	waits := entry != nil && entry.acp && entry.launchMode == domain.LaunchACP && entry.conversationErr != ""
 	var refusal error
 	if entry != nil {
 		refusal = entry.noSandboxRefusal()
@@ -129,11 +130,12 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	if refusal != nil {
 		return false, refusal
 	}
-	if asleep && (terminal || s.sleepsDisconnected(run)) {
+	if asleep && (terminal || waits) {
 		wakeCtx := ctx
-		if anew {
+		if anew || waits {
 			// A start from the sandbox's disk would reopen the recorded
-			// conversation, which the start below then refuses to replace.
+			// conversation, which the start below then refuses to replace,
+			// or, for an Enhanced session, to open again.
 			wakeCtx = context.WithValue(ctx, shellWake{}, true)
 		}
 		if err = s.WakeRun(wakeCtx, run, actor); err != nil {

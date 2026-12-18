@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -267,7 +268,9 @@ func TestADisconnectedSessionSleepsAndOpeningItsConversationWakesIt(t *testing.T
 	}
 }
 
-func TestTheMemoryGuardTakesASessionWaitingOnARequestLast(t *testing.T) {
+// A save would end the connection the request is pending on, so the memory
+// guard leaves the session halted, as it leaves an awake one that asks.
+func TestTheMemoryGuardLeavesASessionWaitingOnARequest(t *testing.T) {
 	t.Parallel()
 	e, hr := newWaitEnv(t, time.Hour, true)
 	waiting, _, _ := e.launchAsking(t, hr)
@@ -275,9 +278,8 @@ func TestTheMemoryGuardTakesASessionWaitingOnARequestLast(t *testing.T) {
 	quiet := e.runOf(t, e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30))
 	e.sleepRun(t, quiet)
 
-	candidates := e.sched.memoryCandidates(t.Context())
-	if len(candidates) != 2 || candidates[0].e.runID != quiet || !candidates[0].idle || candidates[1].e.runID != waiting || candidates[1].idle {
-		t.Fatalf("the guard's order is %+v, want the quiet session first and the waiting one last, not as idle", candidates)
+	if candidates := e.sched.memoryCandidates(t.Context()); len(candidates) != 1 || candidates[0].e.runID != quiet {
+		t.Fatalf("the guard may save %+v, want the quiet session alone", candidates)
 	}
 }
 
@@ -408,25 +410,51 @@ func TestARestartLeavesAWaitingSessionAsleepWithItsRequestAndTheAnswerArrivesOnc
 	run, cid, request := e.launchAsking(t, hr)
 	e.sleepRun(t, run)
 
+	// The next server runs with the setting off and no unload delay: the
+	// request was kept under the settings the session fell asleep with.
+	e.cfg.SleepWaiting, e.cfg.VMUnloadAfter = false, 0
+	reattach := make(chan struct{})
+	release := sync.OnceFunc(func() { close(reattach) })
+	defer release()
+	hr.onUnhalt = func() { <-reattach }
 	s2 := e.restartACP(t)
+	// Before the take-up has reattached to the agent, nothing holds the
+	// request but the session's record.
+	if candidates := s2.memoryCandidates(t.Context()); len(candidates) != 0 {
+		t.Fatalf("before the take-up the guard may save %+v, want the waiting session left out", candidates)
+	}
+	if err := s2.WakeEnhanced(t.Context(), run, "mail"); !errors.Is(err, errACPBusy) {
+		t.Fatalf("mail before the take-up: %v, want it refused as busy", err)
+	}
+	release()
 	takenUp(t, s2, run)
 	if state := s2.Sleep(run); !state.InMemory || hr.isSaved(cid) || !hr.Halted(t.Context(), cid) {
 		t.Fatalf("after the restart the waiting session is %+v, saved %v, halted %v; want it asleep in memory", state, hr.isSaved(cid), hr.Halted(t.Context(), cid))
 	}
-	// The agent's session holds the request from the take-up on, the run's
-	// record a moment later.
-	if !s2.cardWaits(run) {
-		t.Fatal("after the restart the agent's session holds no request")
+	if pending := s2.ACPPending(run); len(pending) != 1 || pending[0].ID != request.ID {
+		t.Fatalf("the take-up halted the VM with %v pending on its agent, want %s sent again first", pending, request.ID)
+	}
+	if busy := s2.sessionFacts(run, true, true, idleFacts{}).busy; busy != "" {
+		t.Fatalf("the take-up reads the waiting session as working (%s), which wakes it", busy)
 	}
 	s2.mu.Lock()
 	entry := s2.runs[run]
 	s2.mu.Unlock()
-	if err := s2.unloadIdle(t.Context(), entry); !errors.Is(err, errStayAwake) || hr.isSaved(cid) {
-		t.Fatalf("an unload after the restart: %v, saved %v; want the waiting session left halted", err, hr.isSaved(cid))
+	if err := s2.unloadIdle(t.Context(), entry); !errors.Is(err, errStayAwake) || hr.isSaved(cid) || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("with no unload delay the unload of the waiting session: %v, saved %v, halted %v; want it left halted", err, hr.isSaved(cid), hr.Halted(t.Context(), cid))
+	}
+	if err := s2.WakeEnhanced(t.Context(), run, "mail"); !errors.Is(err, errACPBusy) {
+		t.Fatalf("mail after the take-up: %v, want it refused as busy", err)
 	}
 	unhalts := hr.unhalts.Load()
+	if unhalts != 1 {
+		t.Fatalf("%d unhalts before the answer, want the take-up's alone", unhalts)
+	}
 	if err := s2.SettleSleep(t.Context(), run); err != nil {
 		t.Fatal(err)
+	}
+	if pending := s2.ACPPending(run); len(pending) != 1 || pending[0].Kind != acphost.RequestPermission {
+		t.Fatalf("once settled the agent's requests are %+v, want the permission request to answer", pending)
 	}
 	if err := s2.ACPAnswer(run, request.ID, "allow", nil); err != nil {
 		t.Fatalf("the answer after the restart: %v", err)
@@ -437,5 +465,179 @@ func TestARestartLeavesAWaitingSessionAsleepWithItsRequestAndTheAnswerArrivesOnc
 	items := waitItems(t, s2, run, "the turn that asked", turnEnded("end_turn", 2))
 	if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 {
 		t.Fatalf("the agent got the answer %d times, want once", n)
+	}
+}
+
+// A wake that arrives before the take-up reattaches itself, and its answer
+// waits for the agent to send the request again.
+func TestAnAnswerBeforeTheTakeUpWaitsForTheRequestSentAgain(t *testing.T) {
+	t.Parallel()
+	e, hr := newWaitEnv(t, time.Hour, true)
+	run, _, request := e.launchAsking(t, hr)
+	e.sleepRun(t, run)
+
+	reattach := make(chan struct{})
+	release := sync.OnceFunc(func() { close(reattach) })
+	defer release()
+	hr.onUnhalt = func() { <-reattach }
+	s2 := e.restartACP(t)
+	if pending := s2.ACPPending(run); len(pending) != 0 {
+		t.Fatalf("before any reattach the agent's requests are %+v", pending)
+	}
+	settled := make(chan error, 1)
+	go func() { settled <- s2.SettleSleep(t.Context(), run) }()
+	release()
+	if err := <-settled; err != nil {
+		t.Fatal(err)
+	}
+	if pending := s2.ACPPending(run); len(pending) != 1 || pending[0].ID != request.ID || pending[0].Kind != acphost.RequestPermission {
+		t.Fatalf("once settled the agent's requests are %+v, want the permission request %s", pending, request.ID)
+	}
+	if err := s2.ACPAnswer(run, request.ID, "allow", nil); err != nil {
+		t.Fatal(err)
+	}
+	items := waitItems(t, s2, run, "the turn that asked", turnEnded("end_turn", 2))
+	if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 {
+		t.Fatalf("the agent got the answer %d times, want once", n)
+	}
+}
+
+// A tool call that runs beside the one the request asks about is work the
+// halt would stop.
+func TestAToolRunningBesideTheRequestKeepsTheSessionAwake(t *testing.T) {
+	t.Parallel()
+	e, hr := newWaitEnv(t, time.Hour, true)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.prompt(t, e.sched, run, acpmock.PromptAskBesideTool)
+	waitFor(t, "the agent's request", func() bool { return len(e.sched.PendingInputs(run)) == 1 })
+	e.sweeps(t, run)
+	if e.asleep(run) || hr.Halted(t.Context(), cid) {
+		t.Fatal("a session whose agent runs a tool beside its request fell asleep")
+	}
+	if err := e.answer(t, run, e.sched.PendingInputs(run)[0].ID, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run, "the turn that asked", turnEnded("end_turn", 2))
+}
+
+// sleepDisconnected launches a session VM, loses its agent's conversation,
+// and returns it asleep with a message parked for the conversation a person
+// opens next: halted in memory for an unload delay of an hour, saved once a
+// shorter one has passed.
+func sleepDisconnected(t *testing.T, unload time.Duration) (e *testEnv, hr *haltRuntime, run domain.RunID, lose *atomic.Bool) {
+	t.Helper()
+	e, hr = newWaitEnv(t, unload, true)
+	lose = new(atomic.Bool)
+	hr.fixture.LoseSessions, hr.fixture.RefuseNext = lose, new(atomic.Int32)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run = e.runOf(t, cid)
+	waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+	lose.Store(true)
+	killAgent(t, hr.all()[0])
+	waitFor(t, "the conversation to wait for a choice", func() bool { return e.sched.conversationWaits(run) })
+	e.prompt(t, e.sched, run, "after the choice")
+	e.sleepRun(t, run)
+	if unload < time.Hour {
+		waitFor(t, "the VM saved", func() bool {
+			e.sched.sleepIdle(t.Context())
+			return hr.isSaved(cid)
+		})
+	}
+	return e, hr, run, lose
+}
+
+// Retry and Start a new conversation need no Resume first, from memory or
+// from disk, under the server that put the session to sleep or the next
+// one: the wake opens nothing, and the one open that follows takes the
+// parked message to the conversation the person chose.
+func TestOpeningASleepingDisconnectedSessionsConversationOpensItOnce(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		unload        time.Duration
+		restart, anew bool
+	}{
+		{"retry from disk", 50 * time.Millisecond, false, false},
+		{"new from disk", 50 * time.Millisecond, false, true},
+		{"new with no unload delay", 0, false, true},
+		{"retry after a restart", time.Hour, true, false},
+		{"new after a restart", time.Hour, true, true},
+		{"retry from disk after a restart", 50 * time.Millisecond, true, false},
+		{"new from disk after a restart", 50 * time.Millisecond, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, hr, run, lose := sleepDisconnected(t, tc.unload)
+			s := e.sched
+			if tc.restart {
+				unhalts := hr.unhalts.Load()
+				s = e.restartACP(t)
+				if tc.unload == time.Hour {
+					// The take-up's own try to restore the conversation fails.
+					waitFor(t, "the take-up to run the VM", func() bool { return hr.unhalts.Load() > unhalts })
+					s.mu.Lock()
+					entry := s.runs[run]
+					s.mu.Unlock()
+					if err := entry.lockLifecycle(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					entry.lifecycleMu.Unlock()
+				}
+			}
+			agents, anew := len(hr.all()), startedAnew(hr.acpRuntime)
+			lose.Store(false)
+			restored, err := s.OpenConversation(t.Context(), run, e.member.ID, tc.anew)
+			if err != nil || restored == tc.anew {
+				t.Fatalf("OpenConversation = restored %t, %v; want restored %t", restored, err, !tc.anew)
+			}
+			sess := s.acp.session(run)
+			if e.asleep(run) && !tc.restart || sess == nil || s.Sleep(run).AsleepSince != nil {
+				t.Fatalf("the session is %+v with a conversation open %t, want it awake with one", s.Sleep(run), sess != nil)
+			}
+			if started, asked := len(hr.all())-agents, startedAnew(hr.acpRuntime)-anew; started != 1 || (asked == 1) != tc.anew {
+				t.Fatalf("%d agents started, %d of them on a new conversation; want one, new %t", started, asked, tc.anew)
+			}
+			// A restart keeps no parked message.
+			if tc.restart {
+				return
+			}
+			items := waitItems(t, s, run, "the parked message's turn", func(items []acphost.Item) bool {
+				return strings.Contains(spoken(items, "user"), "after the choice")
+			})
+			if n := strings.Count(spoken(items, "user"), "after the choice"); n != 1 {
+				t.Fatalf("the parked message reached the agent %d times, want once", n)
+			}
+		})
+	}
+}
+
+// An agent that failed with no conversation waiting for a choice shows Retry
+// Enhanced, which pauses and resumes the session: it stays awake for that.
+func TestADisconnectedSessionWithNoConversationToChooseStaysAwake(t *testing.T) {
+	t.Parallel()
+	e, hr := newWaitEnv(t, time.Hour, true)
+	lose := new(atomic.Bool)
+	hr.fixture.LoseSessions, hr.fixture.RefuseNext = lose, new(atomic.Int32)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+	lose.Store(true)
+	killAgent(t, hr.all()[0])
+	waitFor(t, "the conversation to wait for a choice", func() bool { return e.sched.conversationWaits(run) })
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	e.sched.setConversationError(entry, "", false)
+	e.sweeps(t, run)
+	if e.asleep(run) || hr.Halted(t.Context(), cid) {
+		t.Fatal("a session whose agent failed with no conversation to choose fell asleep")
+	}
+	lose.Store(false)
+	if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Retry Enhanced's pause: %v", err)
+	}
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Retry Enhanced's resume: %v", err)
 	}
 }

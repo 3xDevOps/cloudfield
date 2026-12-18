@@ -376,6 +376,8 @@ type fakeRuns struct {
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
 	onHold func(domain.RunID) (func(), bool)
+	// onSettle, when set, runs in SettleSleep.
+	onSettle func()
 	// onRevoke, when set, answers RevokeHandedOffPack.
 	onRevoke func(domain.RunID) error
 	// cleared lists the workspaces ClearWithdrawnPacks swept.
@@ -943,7 +945,12 @@ func (f *fakeRuns) WakeRun(_ context.Context, run domain.RunID, _ domain.MemberI
 	f.build()
 	return f.releasing(run)
 }
-func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error { return nil }
+func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error {
+	if f.onSettle != nil {
+		f.onSettle()
+	}
+	return nil
+}
 
 func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), error) {
 	f.mu.Lock()

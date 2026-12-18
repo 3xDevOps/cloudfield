@@ -2342,18 +2342,29 @@ What applies to both steps:
 - With the server option `sleep-waiting-sessions` on
   (`sudo cfd-server config set sleep-waiting-sessions true`, then restart
   the server), two kinds of session that only wait fall asleep after
-  `--run-sleep-after` too. An Enhanced session that is **Disconnected**
-  sleeps once the check of its CPU use answers; a check that fails keeps
-  it awake. **Resume**, **Retry** or **Start a new conversation** wakes
-  it, as it slept: with no conversation open until one opens. An Enhanced
-  session whose agent waits for your answer to a permission request or a
-  question is paused in memory with the request. It is not saved to disk
-  after `--vm-unload-after`, and mail does not wake it. Your answer wakes
-  it first and reaches the agent once; an answer whose wake fails gets the
-  wake's error and leaves the request open. When the host is short of
-  memory, such a VM is the last one saved. A `sudo` request, a request in
-  a Standard session's terminal, a session in a container and a server
-  with `--vm-unload-after 0` keep the session awake as before.
+  `--run-sleep-after` too.
+  - An Enhanced session that is **Disconnected** because its conversation
+    was not restored, and so waits for **Retry** or **Start a new
+    conversation**, sleeps once the check of its CPU use answers; a check
+    that fails keeps it awake. It is saved to disk after
+    `--vm-unload-after` like any sleeping VM, at once when that is `0`.
+    **Retry** and **Start a new conversation** wake it and open only the
+    conversation you chose; neither needs **Resume** first, also after a
+    server restart. An agent that failed any other way, which shows
+    **Retry Enhanced**, keeps its session awake.
+  - An Enhanced session whose agent waits for your answer to a permission
+    request or a question is paused in memory with the request, unless
+    another tool call of the turn still runs. It is not saved to disk,
+    neither after `--vm-unload-after` nor when the host is short of
+    memory, and mail does not wake it. Your answer wakes it first and
+    reaches the agent once; an answer whose wake fails gets the wake's
+    error and leaves the request open. A session asleep this way stays so
+    through a server restart, and when the option is turned off or
+    `--vm-unload-after` changes, until its answer.
+  - A `sudo` request, a request in a Standard session's terminal and a
+    session in a container keep the session awake as before. So does a
+    request on a server with `--vm-unload-after 0`, which saves each VM as
+    it falls asleep.
 - Closing or killing a sleeping session does not wake its agent: the end
   boots the VM without it to commit its work, then removes the VM
   ([How a session ends](#how-a-session-ends)).
