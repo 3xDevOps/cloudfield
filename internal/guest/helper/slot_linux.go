@@ -46,6 +46,7 @@ const (
 	slotDrained  = 10 * time.Second
 	slotSampled  = time.Minute
 	maxRetired   = 1024
+	maxPrivate   = 16
 )
 
 type slotState string
@@ -70,6 +71,8 @@ type slotRecord struct {
 	Trees       []slotTree     `json:"trees"`
 	Sockets     []guest.Socket `json:"sockets,omitempty"`
 	Files       []slotFile     `json:"files,omitempty"`
+	// Private are the directories the slot gets one of its own over.
+	Private []string `json:"private,omitempty"`
 }
 
 // slotTree is one tree of a slot: a linked worktree on Branch, cut from
@@ -193,6 +196,11 @@ type slot struct {
 func (s *slot) dir() string  { return filepath.Join(slotRunDir, s.rec.Run) }
 func (s *slot) view() string { return filepath.Join(s.dir(), "view.json") }
 func (s *slot) tmp() string  { return filepath.Join(slotRecordsDir, s.rec.Run+".tmp") }
+
+// private is the slot's own directory for the i-th of its record's.
+func (s *slot) private(i int) string {
+	return filepath.Join(slotRecordsDir, s.rec.Run+".private", strconv.Itoa(i))
+}
 
 // slotSystem is what a slot needs of the VM, which tests replace.
 type slotSystem struct {
@@ -338,6 +346,13 @@ func (t *slots) record(req *guestpb.StartHelperRequest) (slotRecord, error) {
 			return rec, fmt.Errorf("%w: the helper's files are over %d bytes", errInvalid, slotFilesMax)
 		}
 		rec.Files = append(rec.Files, slotFile{Path: f.GetPath(), Data: f.GetData()})
+	}
+	for _, dir := range req.GetPrivate() {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" || len(rec.Private) == maxPrivate ||
+			strings.HasPrefix(dir+"/", privateDir+"/") || strings.HasPrefix(dir+"/", slotTreesDir+"/") {
+			return rec, fmt.Errorf("%w: private directory %q", errInvalid, dir)
+		}
+		rec.Private = append(rec.Private, dir)
 	}
 	return rec, nil
 }
@@ -666,9 +681,10 @@ func (t *slots) socketDirs(rec slotRecord) []string {
 }
 
 // slotView is what a process of a slot mounts in its own mount namespace
-// before it runs: masks, which hide a directory under an empty one and a
-// file under /dev/null, then binds, whose sources it takes before the
-// masks hide them.
+// before it runs. Everything it has of the VM turns read-only; then come
+// masks, which hide a directory under an empty one and a file under
+// /dev/null, and binds, whose sources it takes before the masks hide them
+// and which it may write unless they say otherwise.
 type slotView struct {
 	// Holder is the process whose namespaces the slot's processes join.
 	Holder int        `json:"holder"`
@@ -711,10 +727,14 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool) slotView {
 			targets = append(targets, coordtransport.CloudfieldMountDir)
 		}
 		for _, target := range targets {
-			if exists(target) {
+			// The slot makes a directory the VM lacks in its own view.
+			if target == dir || exists(target) {
 				view.Binds = append(view.Binds, viewBind{Source: source, Target: target, ReadOnly: true})
 			}
 		}
+	}
+	for i, dir := range s.rec.Private {
+		view.Binds = append(view.Binds, viewBind{Source: s.private(i), Target: dir})
 	}
 	// The keeper and its command wrapper name the session's cgroup by
 	// path: here that path is the slot's own.

@@ -42,6 +42,17 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 			return fmt.Errorf("tree %s: %w", tree.Key, err)
 		}
 	}
+	for i, dir := range s.rec.Private {
+		if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+			return fmt.Errorf("private directory %s: the VM has no such directory", dir)
+		}
+		if err = os.MkdirAll(s.private(i), 0o755); err == nil {
+			err = os.Chown(s.private(i), s.rec.UID, s.rec.GID)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if err = os.MkdirAll(s.tmp(), 0o755); err == nil {
 		err = os.Chmod(s.tmp(), 0o1777)
 	}
@@ -142,10 +153,10 @@ func (t *slots) startHolder(ctx context.Context, s *slot) error {
 	}
 	s.holder = p
 	if err = linkSlot(s.rec.Index, p.pid); err == nil {
-		ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+		ready, cancel := context.WithTimeout(ctx, startupTimeout)
 		defer cancel()
 		var said []byte
-		_, said, _, err = p.stdout.readAt(ctx, 0, 64)
+		_, said, _, err = p.stdout.readAt(ready, 0, 64)
 		if err == nil && !strings.HasPrefix(string(said), holderReady) {
 			err = fmt.Errorf("the holder said %q", said)
 		}
@@ -243,7 +254,7 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 			return err
 		}
 	}
-	remove := []string{s.dir(), s.tmp()}
+	remove := []string{s.dir(), s.tmp(), filepath.Dir(s.private(0))}
 	for _, tree := range s.rec.Trees {
 		remove = append(remove, tree.disk(disksDir))
 	}

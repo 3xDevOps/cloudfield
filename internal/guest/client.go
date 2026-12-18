@@ -95,8 +95,11 @@ type Info struct {
 	BootID string
 	// BootError is the first PID 1 duty that failed, empty when none did.
 	BootError string
-	// Helpers reports a guest that answers the Helper calls.
-	Helpers bool
+	// Helpers reports a guest that answers the Helper calls, and
+	// HelperLacks what a helper does not get from it (HelperLacksHome and
+	// the constants beside it).
+	Helpers     bool
+	HelperLacks []string
 }
 
 // Size is a terminal's geometry.
@@ -318,6 +321,9 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 		BootID:    truncate(reply.GetBootId()),
 		BootError: truncate(reply.GetBootError()),
 		Helpers:   slices.Contains(reply.GetCapabilities(), HelpersCapability),
+	}
+	for _, lack := range reply.GetHelperLacks() {
+		info.HelperLacks = append(info.HelperLacks, truncate(lack))
 	}
 	if info.Protocol != Protocol {
 		return info, fmt.Errorf("%w: helper %s speaks protocol %d, this server %d", ErrIncompatible, info.Version, info.Protocol, Protocol)

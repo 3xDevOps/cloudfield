@@ -212,7 +212,9 @@ func TestStartHelperRefusesWhatTheVMDoesNotHold(t *testing.T) {
 		"a socket on a session port": func(r *guestpb.StartHelperRequest) {
 			r.Sockets = []*guestpb.HelperSocket{{Port: 1025, Path: "/run/aether/coord.sock"}}
 		},
-		"a file in the guest's own": func(r *guestpb.StartHelperRequest) { r.Files = []*guestpb.HelperFile{{Path: privateDir + "/x"}} },
+		"a private directory of the guest's own": func(r *guestpb.StartHelperRequest) { r.Private = []string{privateDir + "/data"} },
+		"the root as a private directory":        func(r *guestpb.StartHelperRequest) { r.Private = []string{"/"} },
+		"a file in the guest's own":              func(r *guestpb.StartHelperRequest) { r.Files = []*guestpb.HelperFile{{Path: privateDir + "/x"}} },
 	} {
 		req := helperStart("a", "one")
 		change(req)
@@ -235,6 +237,7 @@ func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 	for _, run := range []string{"a", "b"} {
 		req := helperStart(run, "one")
 		req.Sockets = []*guestpb.HelperSocket{{Port: guest.HelperPortBase, Path: "/run/aether/coord.sock"}}
+		req.Private = []string{"/home/dev/.agent"}
 		if err = table.start(t.Context(), req); err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +255,7 @@ func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 			}
 			sources[b.Source] = run
 		}
-		for _, own := range []string{"/workspace", "/tmp", "/dev/shm", "/run/aether", "/run/cloudfield", "/run/aether-signing", "/sys/fs/cgroup/session"} {
+		for _, own := range []string{"/workspace", "/tmp", "/dev/shm", "/home/dev/.agent", "/run/aether", "/run/cloudfield", "/run/aether-signing", "/sys/fs/cgroup/session"} {
 			if _, ok := targets[own]; !ok {
 				t.Errorf("helper %s has no %s of its own", run, own)
 			}
@@ -334,10 +337,39 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The copy is the checkout's own object files under names only the
+	// guest makes: nothing of them changed, and the copy takes no writes
+	// from the helper's user where the guest runs as root.
+	objects := filepath.Join(h.parent, ".git", "objects")
+	copied := 0
+	err := filepath.WalkDir(objects, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		rel, _ := filepath.Rel(objects, path)
+		theirs, statErr := os.Stat(path)
+		if statErr != nil {
+			return statErr
+		}
+		for _, run := range []string{"a", "b"} {
+			ours, copyErr := os.Stat(filepath.Join(h.recs[run].Trees[0].disk(h.svc.slots.disks), treeObjects, rel))
+			if copyErr != nil || !os.SameFile(theirs, ours) {
+				t.Errorf("object %s of the checkout is not in the copy of %s: %v", rel, run, copyErr)
+			}
+		}
+		if theirs.Mode().Perm()&0o222 != 0 {
+			t.Errorf("object %s of the checkout takes writes: %v", rel, theirs.Mode())
+		}
+		copied++
+		return nil
+	})
+	if err != nil || copied == 0 {
+		t.Fatalf("walked %d objects: %v", copied, err)
+	}
 	var wg sync.WaitGroup
 	for _, run := range []string{"a", "b"} {
-		if info, err := os.Lstat(filepath.Join(h.files(run), ".git")); err != nil || !info.Mode().IsRegular() {
-			t.Fatalf("the tree of %s is no linked worktree: %v", run, err)
+		if info, statErr := os.Lstat(filepath.Join(h.files(run), ".git")); statErr != nil || !info.Mode().IsRegular() {
+			t.Fatalf("the tree of %s is no linked worktree: %v", run, statErr)
 		}
 		if branch := runGit(t, h.files(run), "symbolic-ref", "--short", "HEAD"); branch != "task/"+run {
 			t.Fatalf("the tree of %s is on %s", run, branch)
@@ -347,8 +379,8 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 		}
 		wg.Go(func() {
 			for i := range 5 {
-				if err := os.WriteFile(filepath.Join(h.files(run), "same.txt"), []byte(run+strings.Repeat("!", i)+"\n"), 0o644); err != nil {
-					t.Error(err)
+				if writeErr := os.WriteFile(filepath.Join(h.files(run), "same.txt"), []byte(run+strings.Repeat("!", i)+"\n"), 0o644); writeErr != nil {
+					t.Error(writeErr)
 				}
 				runGit(t, h.files(run), "add", "-A")
 				runGit(t, h.files(run), "commit", "--quiet", "-m", run)
@@ -359,6 +391,7 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 	// The checkout repacks and drops what it does not reach; the trees
 	// read their own copy.
 	runGit(t, h.parent, "commit", "--quiet", "--allow-empty", "-m", "the session goes on")
+	runGit(t, h.parent, "repack", "-a", "-d", "--quiet")
 	runGit(t, h.parent, "gc", "--quiet", "--prune=now")
 	for _, run := range []string{"a", "b"} {
 		runGit(t, h.files(run), "fsck", "--no-dangling")
@@ -376,7 +409,7 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	_, err := h.svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree"})
+	_, err = h.svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree"})
 	refused("parking a helper that runs", err)
 	h.state(t, "a", slotQuiesced)
 	h.state(t, "b", slotQuiesced)

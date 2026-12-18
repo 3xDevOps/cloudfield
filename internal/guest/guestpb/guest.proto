@@ -89,6 +89,13 @@ message InfoReply {
   // capabilities names what this helper does beyond its protocol number.
   // "helpers": it answers the Helper calls.
   repeated string capabilities = 5;
+  // helper_lacks names what a helper beside the session does not get from
+  // this guest, each a reason to give a helper that needs it a VM of its
+  // own: "home" (it writes nothing of the session's home; its private
+  // directories start empty), "login-broker" (it reaches no loopback relay
+  // of the VM), "docker" (the nested Docker socket is hidden) and
+  // "live-diff" (the git service does not watch its trees).
+  repeated string helper_lacks = 6;
 }
 
 message Size {
@@ -359,6 +366,10 @@ message StartHelperRequest {
   // uid and gid own the trees.
   uint32 uid = 5;
   uint32 gid = 6;
+  // private are directories of the VM the helper gets an empty one of its
+  // own over, which it may write. Everything else it sees of the VM,
+  // beyond its trees, /tmp and /dev/shm, is read-only to it.
+  repeated string private = 7;
 }
 
 message StartHelperReply {}

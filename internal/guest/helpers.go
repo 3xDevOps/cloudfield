@@ -12,6 +12,22 @@ import (
 // session's helpers beside it (engineering/vm-guest.md#helpers).
 const HelpersCapability = "helpers"
 
+// What a helper beside its session does not get, as Info.HelperLacks
+// lists it. A helper that needs one of them gets a VM of its own.
+const (
+	// HelperLacksHome: the helper writes nothing of the session's home, and
+	// the directories HelperSpec.Private gives it start empty.
+	HelperLacksHome = "home"
+	// HelperLacksLoginBroker: the helper reaches no loopback relay of the
+	// VM, such as an agent's login broker.
+	HelperLacksLoginBroker = "login-broker"
+	// HelperLacksDocker: the nested Docker socket is hidden from the helper.
+	HelperLacksDocker = "docker"
+	// HelperLacksLiveDiff: the git service does not watch the helper's
+	// trees; the server gets its work as the branch Git.Park publishes.
+	HelperLacksLiveDiff = "live-diff"
+)
+
 // HelperPortBase is the first vsock port a helper's socket may take: the
 // ports below are the session's.
 const HelperPortBase = 1 << 16
@@ -45,12 +61,15 @@ type HelperFile struct {
 }
 
 // HelperSpec is a helper to start: its trees, the sockets only it reaches,
-// each on a vsock port of its own, and the user who owns the trees.
+// each on a vsock port of its own, and the user who owns the trees. Private
+// are directories of the VM the helper gets an empty one of its own over;
+// beyond them, its trees, /tmp and /dev/shm, it writes nothing of the VM.
 type HelperSpec struct {
 	Ref      HelperRef
 	Trees    []HelperTree
 	Sockets  []Socket
 	Files    []HelperFile
+	Private  []string
 	UID, GID int
 }
 
@@ -72,7 +91,7 @@ type HelperSample struct {
 // StartHelper makes the helper's place in the VM. A repeat for the same
 // incarnation changes nothing.
 func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
-	req := &guestpb.StartHelperRequest{Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID)}
+	req := &guestpb.StartHelperRequest{Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID), Private: spec.Private}
 	for _, t := range spec.Trees {
 		req.Trees = append(req.Trees, &guestpb.HelperTree{Key: t.Key, ParentKey: t.ParentKey, Commit: t.Commit, Branch: t.Branch})
 	}

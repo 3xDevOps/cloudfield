@@ -50,7 +50,7 @@ func holdSlot(address, gateway string) int {
 		}
 	}()
 	if err := holderNetwork(address, gateway); err != nil {
-		fmt.Fprintln(os.Stdout, err)
+		_, _ = fmt.Fprintln(os.Stdout, err)
 		return 1
 	}
 	_, _ = os.Stdout.WriteString(holderReady)
@@ -285,6 +285,12 @@ func (v slotView) mount() error {
 			return fmt.Errorf("take %s: %w", b.Source, err)
 		}
 		sources[i] = fd
+		// A target the VM lacks is made while its filesystem takes writes;
+		// one under a mask is made there below.
+		_ = os.MkdirAll(b.Target, 0o755)
+	}
+	if err := unix.MountSetattr(unix.AT_FDCWD, "/", unix.AT_RECURSIVE, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+		return fmt.Errorf("make the VM read-only to the helper: %w", err)
 	}
 	for _, mask := range v.Masks {
 		info, err := os.Lstat(mask)

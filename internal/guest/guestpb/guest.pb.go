@@ -172,7 +172,14 @@ type InfoReply struct {
 	BootError string `protobuf:"bytes,4,opt,name=boot_error,json=bootError,proto3" json:"boot_error,omitempty"`
 	// capabilities names what this helper does beyond its protocol number.
 	// "helpers": it answers the Helper calls.
-	Capabilities  []string `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	Capabilities []string `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// helper_lacks names what a helper beside the session does not get from
+	// this guest, each a reason to give a helper that needs it a VM of its
+	// own: "home" (it writes nothing of the session's home; its private
+	// directories start empty), "login-broker" (it reaches no loopback relay
+	// of the VM), "docker" (the nested Docker socket is hidden) and
+	// "live-diff" (the git service does not watch its trees).
+	HelperLacks   []string `protobuf:"bytes,6,rep,name=helper_lacks,json=helperLacks,proto3" json:"helper_lacks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -238,6 +245,13 @@ func (x *InfoReply) GetBootError() string {
 func (x *InfoReply) GetCapabilities() []string {
 	if x != nil {
 		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *InfoReply) GetHelperLacks() []string {
+	if x != nil {
+		return x.HelperLacks
 	}
 	return nil
 }
@@ -2515,8 +2529,12 @@ type StartHelperRequest struct {
 	Sockets []*HelperSocket        `protobuf:"bytes,3,rep,name=sockets,proto3" json:"sockets,omitempty"`
 	Files   []*HelperFile          `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
 	// uid and gid own the trees.
-	Uid           uint32 `protobuf:"varint,5,opt,name=uid,proto3" json:"uid,omitempty"`
-	Gid           uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
+	Uid uint32 `protobuf:"varint,5,opt,name=uid,proto3" json:"uid,omitempty"`
+	Gid uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
+	// private are directories of the VM the helper gets an empty one of its
+	// own over, which it may write. Everything else it sees of the VM,
+	// beyond its trees, /tmp and /dev/shm, is read-only to it.
+	Private       []string `protobuf:"bytes,7,rep,name=private,proto3" json:"private,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2591,6 +2609,13 @@ func (x *StartHelperRequest) GetGid() uint32 {
 		return x.Gid
 	}
 	return 0
+}
+
+func (x *StartHelperRequest) GetPrivate() []string {
+	if x != nil {
+		return x.Private
+	}
+	return nil
 }
 
 type StartHelperReply struct {
@@ -3069,14 +3094,15 @@ var File_guest_proto protoreflect.FileDescriptor
 const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"\vguest.proto\x12\x0faether.guest.v1\"\r\n" +
-	"\vInfoRequest\"\x9d\x01\n" +
+	"\vInfoRequest\"\xc0\x01\n" +
 	"\tInfoReply\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x17\n" +
 	"\aboot_id\x18\x03 \x01(\tR\x06bootId\x12\x1d\n" +
 	"\n" +
 	"boot_error\x18\x04 \x01(\tR\tbootError\x12\"\n" +
-	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\".\n" +
+	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\x12!\n" +
+	"\fhelper_lacks\x18\x06 \x03(\tR\vhelperLacks\".\n" +
 	"\x04Size\x12\x12\n" +
 	"\x04cols\x18\x01 \x01(\rR\x04cols\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\rR\x04rows\"\xf8\x01\n" +
@@ -3224,14 +3250,15 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"HelperFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\x8b\x02\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xa5\x02\n" +
 	"\x12StartHelperRequest\x122\n" +
 	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x121\n" +
 	"\x05trees\x18\x02 \x03(\v2\x1b.aether.guest.v1.HelperTreeR\x05trees\x127\n" +
 	"\asockets\x18\x03 \x03(\v2\x1d.aether.guest.v1.HelperSocketR\asockets\x121\n" +
 	"\x05files\x18\x04 \x03(\v2\x1b.aether.guest.v1.HelperFileR\x05files\x12\x10\n" +
 	"\x03uid\x18\x05 \x01(\rR\x03uid\x12\x10\n" +
-	"\x03gid\x18\x06 \x01(\rR\x03gid\"\x12\n" +
+	"\x03gid\x18\x06 \x01(\rR\x03gid\x12\x18\n" +
+	"\aprivate\x18\a \x03(\tR\aprivate\"\x12\n" +
 	"\x10StartHelperReply\"a\n" +
 	"\x13FreezeHelperRequest\x122\n" +
 	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x12\x16\n" +
