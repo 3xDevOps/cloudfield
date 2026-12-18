@@ -176,7 +176,9 @@ stays as it is, and a push never retires or shares one.
 
 With Team lookups on, pushing an edit returns a **Shareable** entry to
 **Mine**. The preview shows this change. Share the new version
-separately.
+separately. If the entry is open, choose **Show the new version** before
+editing it. If you have an unsaved draft, copy it before choosing
+**Cancel**.
 
 With `assistant-memory` off, both answer `the Assistant's memory is not
 switched on on this server`; with `assistant-actions` off, `method not

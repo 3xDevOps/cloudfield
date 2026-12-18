@@ -215,6 +215,7 @@ describe('Memory as files', () => {
     seed(['assistant-memory', 'assistant-actions', ...(team ? ['assistant-team', 'assistant-memory-peer-preview'] : [])], 'lessons/')
     useStore.setState({ workspaces: { [shop.id]: { ...workspace, ...shop } } })
     const note = memoryEntry({ path: 'context/tools.md', id: 'mem-tools', workspace_id: shop.id, body: 'retry once', share: 'shareable', version: 2 })
+    const latest = memoryEntry({ ...note, share: 'mine', body: 'retry twice', version: 3 })
     const item = { ...edit, id: note.id, path: note.path, from_version: note.version, patch: edit.patch!.replaceAll(edit.path, note.path) }
     const client = show([item], [item], [note])
     const fetch = vi.fn().mockResolvedValueOnce(Response.json({ quote: { ...note, source_kind: 'settings' } }))
@@ -226,9 +227,7 @@ describe('Memory as files', () => {
       if (team) {
         fireEvent.click(screen.getByRole('button', { name: 'Preview as teammate' }))
         expect((await screen.findByRole('blockquote')).textContent).toBe(note.body)
-        const next = memoryEntry({ ...note, share: 'mine', body: 'retry twice', version: 3 })
-        vi.mocked(client.assistantMemorySearch).mockResolvedValue({ entries: [next] })
-        vi.mocked(client.assistantMemoryRead).mockResolvedValue({ entry: next, markdown: next.body })
+        vi.mocked(client.assistantMemorySearch).mockResolvedValue({ entries: [latest] })
       }
       pickZip({ [note.path]: 'retry twice' })
       const dialog = await screen.findByRole('dialog')
@@ -247,8 +246,14 @@ describe('Memory as files', () => {
       const results = screen.getByRole('region', { name: 'Search results' })
       await waitFor(() => expect(results.textContent).toContain('retry twice'))
       expect(within(results).queryByText('Shareable')).toBeNull()
+      const read = Promise.withResolvers<Awaited<ReturnType<typeof client.assistantMemoryRead>>>()
+      vi.mocked(client.assistantMemoryRead).mockReturnValueOnce(read.promise)
       fireEvent.click(screen.getByRole('button', { name: 'Show the new version' }))
+      expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+      await act(async () => read.resolve({ entry: latest, markdown: latest.body }))
       expect(await screen.findByRole('radio', { name: 'Mine', checked: true })).toBeDefined()
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      expect(screen.getByLabelText('Body')).toHaveProperty('value', latest.body)
       expect(fetch).toHaveBeenCalledTimes(1)
     } finally {
       vi.unstubAllGlobals()
@@ -257,10 +262,8 @@ describe('Memory as files', () => {
 
   it('keeps an open draft while a Team folder push updates the same entry', async () => {
     seed(['assistant-memory', 'assistant-actions', 'assistant-team'], edit.path)
-    await act(async () => {
-      show([edit], [edit], [memoryEntry({ id: edit.id, path: edit.path, body: 'retry once', share: 'shareable' })])
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const client = show([edit], [edit], [memoryEntry({ id: edit.id, path: edit.path, body: 'retry once', share: 'shareable' })])
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     fireEvent.change(screen.getByLabelText('Body'), { target: { value: 'My draft' } })
     pickZip({ [edit.path]: 'retry twice' })
     const dialog = await screen.findByRole('dialog')
@@ -268,7 +271,11 @@ describe('Memory as files', () => {
     await act(async () => { fireEvent.click(push) })
     await screen.findByText('Pushed: 1 edit saved.')
     expect(screen.getByLabelText('Body')).toHaveProperty('value', 'My draft')
+    expect(screen.getByText(/The folder push changed this entry\. Copy any draft/)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+    fireEvent.submit(screen.getByLabelText('Body').closest('form')!)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(client.assistantMemoryEdit).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Show the new version' })).toBeDefined()
   })
 
