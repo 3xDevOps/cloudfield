@@ -204,7 +204,7 @@ func (s *Sampler) Observe(ctx context.Context) (Sample, []Gap, error) {
 			if errors.Is(readErr, ErrStale) {
 				continue
 			}
-			vm := VM{VMID: session.ID, State: session.State}
+			vm := VM{VMID: session.ID, State: string(session.State)}
 			if readErr == nil {
 				vm.Helpers = use.Helpers
 				vm.Use.MemoryBytes, vm.Use.DiskBytes = use.MemoryBytes, use.DiskBytes

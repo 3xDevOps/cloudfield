@@ -63,8 +63,9 @@ type Team struct {
 
 // VM is one session VM. Its id is unique within its team only.
 type VM struct {
-	VMID  string `json:"vm_id"`
-	State State  `json:"state"`
+	VMID string `json:"vm_id"`
+	// State is one of Awake, Paused and Stopped.
+	State string `json:"state"`
 	// Helpers counts the sessions in the VM beside its first.
 	Helpers *uint64 `json:"helpers,omitempty"`
 	Use     Amount  `json:"use"`
