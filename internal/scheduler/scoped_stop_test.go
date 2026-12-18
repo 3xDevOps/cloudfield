@@ -465,12 +465,35 @@ func TestAnOperatorPausesInMemoryAScopedVMAStopWouldLoseFrom(t *testing.T) {
 	}
 
 	paused.Store(true)
-	if err := e.sched.SleepForOperator(t.Context()); err != nil {
+	// A pass leaves a session whose lifecycle something else holds for the
+	// next pass, as the operator's loop runs it: only that is tried again.
+	var err error
+	waitFor(t, "a compute pause pass that leaves no session for the next", func() bool {
+		err = e.sched.SleepForOperator(t.Context())
+		var joined interface{ Unwrap() []error }
+		if errors.As(err, &joined) {
+			for _, failure := range joined.Unwrap() {
+				if !errors.Is(failure, errStayAwake) {
+					t.Fatalf("SleepForOperator: %v", err)
+				}
+			}
+			t.Logf("SleepForOperator, tried again: %v", err)
+			return false
+		}
+		return true
+	})
+	if err != nil {
 		t.Fatalf("SleepForOperator: %v", err)
 	}
 	for name, run := range map[string]domain.RunID{"works": working, "waits for an answer": asleep} {
-		if state := e.sched.Sleep(run); state.AsleepSince == nil || state.Saved || !state.InMemory || containerState(e.container(t, run)) == "stopped" {
-			t.Errorf("the session that %s reads %+v with its VM %s; want it paused in memory", name, state, containerState(e.container(t, run)))
+		// Sleep reads a VM paused in memory as saved: the entry says
+		// whether its memory is on disk.
+		state := e.sched.Sleep(run)
+		e.sched.mu.Lock()
+		onDisk := e.sched.runs[run].asleepSaved
+		e.sched.mu.Unlock()
+		if state.AsleepSince == nil || onDisk || !state.InMemory || containerState(e.container(t, run)) == "stopped" {
+			t.Errorf("the session that %s reads %+v, its memory on disk %v, with its VM %s; want it paused in memory and nothing on disk", name, state, onDisk, containerState(e.container(t, run)))
 		}
 	}
 	if state := e.sched.Sleep(awake); state.AsleepSince == nil || state.Saved || state.InMemory {
