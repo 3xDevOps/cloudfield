@@ -155,7 +155,7 @@ func (s *Sampler) Observe(ctx context.Context) (Sample, []Gap, error) {
 	defer s.mu.Unlock()
 
 	start := s.now()
-	if start.Before(s.last) || start.Sub(s.last) > maxGap {
+	if start.Sub(s.last) > maxGap {
 		clear(s.series)
 	}
 	s.last = start

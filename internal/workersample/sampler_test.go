@@ -234,6 +234,9 @@ func TestSamplerReadsOnlyInsideObserve(t *testing.T) {
 		t.Errorf("%d reads in one Observe, want %d", w.reads, perObserve)
 	}
 	s.Reset()
+	if len(s.series) != 0 {
+		t.Errorf("%d counters kept after Reset", len(s.series))
+	}
 	w.step(time.Hour)
 	if w.reads != perObserve {
 		t.Errorf("%d reads after an hour with no Observe, want %d", w.reads, perObserve)
@@ -271,8 +274,12 @@ func TestCPUStartsOver(t *testing.T) {
 			disturb: func(w *fakeWorker, _ *Sampler) { w.slices[teamA].CPUUsec = 0 },
 			lost:    1,
 		},
-		"the machine's counter went back": {
-			disturb: func(w *fakeWorker, _ *Sampler) { w.machine.CPUTime = &CPUTime{} },
+		"the machine's idle time went back": {
+			disturb: func(w *fakeWorker, _ *Sampler) { w.machine.CPUTime.Idle = 0 },
+			lost:    1,
+		},
+		"the machine's time in all went back": {
+			disturb: func(w *fakeWorker, _ *Sampler) { w.machine.CPUTime.Total = w.machine.CPUTime.Idle },
 			lost:    1,
 		},
 	} {
@@ -318,11 +325,15 @@ func TestStaleVMLeavesTheSampleAndItsCPUStartsOver(t *testing.T) {
 	observe(t, s)
 	watch(t, w, s, Window)
 
-	w.vms[2].err = ErrStale
+	w.vms[0].err, w.vms[2].err = ErrStale, ErrStale
 	w.step(Interval)
 	sample, gaps := observe(t, s)
-	if got := encode(t, sample); strings.Contains(got, `"a1"`) || !strings.Contains(got, `"a2"`) {
+	got := encode(t, sample)
+	if strings.Contains(got, `"a1"`) || !strings.Contains(got, `"a2"`) {
 		t.Errorf("sample with a1 stale = %s, want a2 without a1", got)
+	}
+	if !strings.Contains(got, `"team_id":"tbbbbbbbbbbbb","slice":{"cpu_millicores":250,"memory_bytes":536870912,"disk_bytes":2147483648},"vms":[]}`) {
+		t.Errorf("sample with team B's one VM stale = %s, want its slice with an empty list", got)
 	}
 	want := Gap{Source: SourceVM, Team: teamA, VM: "a1", Err: ErrStale}
 	if !slices.Contains(gaps, want) {

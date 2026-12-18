@@ -57,7 +57,7 @@ func TestMachineKeepsWhatItCouldRead(t *testing.T) {
 	proc := t.TempDir()
 	writeFiles(t, proc, map[string]string{"stat": "cpu  1 2 3\ncpu0 1 2 3\n", "meminfo": procMeminfo})
 	m, err := Machine(proc, filepath.Join(proc, "missing"))()
-	if err == nil || !strings.Contains(err.Error(), "stat") || !strings.Contains(err.Error(), "missing") {
+	if err == nil || !strings.Contains(err.Error(), "cpu line") || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("error = %v, want it to name the CPU and the disk", err)
 	}
 	if m.CPUMillicores != nil || m.CPUTime != nil || m.DiskBytes != nil || m.DiskFreeBytes != nil {
