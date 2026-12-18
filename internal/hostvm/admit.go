@@ -21,7 +21,8 @@ const (
 // admission is the host's own: the machine as the scheduler measures it,
 // less what admitted starts have yet to take. A reservation holds room
 // from admit until its run's boot ends, the run's VM is destroyed or
-// ended, or it expires unspent, or startHold after its create.
+// ended, or it expires unspent, or startHold after its create. A VM that
+// is no session's holds the memory it was made with while it is made.
 type admission struct {
 	measure func() scheduler.MachineStatus
 	now     func() time.Time
@@ -29,6 +30,10 @@ type admission struct {
 	mu    sync.Mutex
 	held  map[string]*reservation // by token
 	byRun map[string]*reservation // spent, until the run's boot ends
+	// others is the memory of each VM reserve holds room for, by the
+	// number reserve gave it.
+	others map[uint64]uint64
+	last   uint64
 }
 
 type reservation struct {
@@ -40,16 +45,12 @@ type reservation struct {
 }
 
 func newAdmission(measure func() scheduler.MachineStatus, now func() time.Time) *admission {
-	return &admission{measure: measure, now: now, held: map[string]*reservation{}, byRun: map[string]*reservation{}}
+	return &admission{measure: measure, now: now, held: map[string]*reservation{}, byRun: map[string]*reservation{}, others: map[uint64]uint64{}}
 }
 
-// admit refuses a start the machine has no room for, in the scheduler's
-// words, and otherwise returns a token for run's create.
-func (a *admission) admit(run string) ([]byte, time.Time, error) {
-	// Measured under the lock: a boot that ends between a measure and the
-	// lock leaves the measure without its VM and the count without its hold.
-	a.mu.Lock()
-	defer a.mu.Unlock()
+// room refuses, in the scheduler's words, that many more starts and a VM
+// of that much memory that is no session's. Callers hold mu.
+func (a *admission) room(starts, memory uint64) error {
 	m := a.measure()
 	now := a.now()
 	for token, r := range a.held {
@@ -60,22 +61,67 @@ func (a *admission) admit(run string) ([]byte, time.Time, error) {
 			}
 		}
 	}
-	inFlight := uint64(len(a.held))
+	starts += uint64(len(a.held))
+	other := memory
+	for _, bytes := range a.others {
+		other += bytes
+	}
+	also := ""
+	if other > 0 {
+		also = fmt.Sprintf(", and VMs that are no session's need %d", other)
+	}
 	switch {
 	case m.MemoryError != "":
-		return nil, time.Time{}, fmt.Errorf("this machine cannot measure its memory: %s", m.MemoryError)
+		return fmt.Errorf("this machine cannot measure its memory: %s", m.MemoryError)
 	case m.DiskError != "":
-		return nil, time.Time{}, fmt.Errorf("this machine cannot measure its disk: %s", m.DiskError)
-	case m.MemoryAvailableBytes < m.MemoryFloorBytes+m.StartMemoryBytes*(inFlight+1):
-		return nil, time.Time{}, fmt.Errorf("this machine has %d bytes of memory available; it keeps %d, and %d starts need %d each",
-			m.MemoryAvailableBytes, m.MemoryFloorBytes, inFlight+1, m.StartMemoryBytes)
+		return fmt.Errorf("this machine cannot measure its disk: %s", m.DiskError)
+	case m.MemoryAvailableBytes < m.MemoryFloorBytes+m.StartMemoryBytes*starts+other:
+		return fmt.Errorf("this machine has %d bytes of memory available; it keeps %d, and %d starts need %d each%s",
+			m.MemoryAvailableBytes, m.MemoryFloorBytes, starts, m.StartMemoryBytes, also)
+	}
+	vms := starts + uint64(len(a.others))
+	if memory > 0 {
+		vms++
 	}
 	for _, fs := range m.Filesystems {
-		if fs.FreeBytes < fs.ReserveBytes+m.StartDiskBytes*(inFlight+1) {
-			return nil, time.Time{}, fmt.Errorf("this machine's %s has %d bytes free; it keeps %d, and %d starts need %d each",
-				fs.Name, fs.FreeBytes, fs.ReserveBytes, inFlight+1, m.StartDiskBytes)
+		if fs.FreeBytes < fs.ReserveBytes+m.StartDiskBytes*vms {
+			return fmt.Errorf("this machine's %s has %d bytes free; it keeps %d, and %d starts need %d each",
+				fs.Name, fs.FreeBytes, fs.ReserveBytes, vms, m.StartDiskBytes)
 		}
 	}
+	return nil
+}
+
+// reserve refuses a VM of memory bytes that is no session's when the
+// machine has no room for it beside what is held, and otherwise holds its
+// room until release.
+func (a *admission) reserve(memory uint64) (release func(), err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err = a.room(0, memory); err != nil {
+		return nil, err
+	}
+	a.last++
+	key := a.last
+	a.others[key] = memory
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		delete(a.others, key)
+	}, nil
+}
+
+// admit refuses a start the machine has no room for, in the scheduler's
+// words, and otherwise returns a token for run's create.
+func (a *admission) admit(run string) ([]byte, time.Time, error) {
+	// Measured under the lock: a boot that ends between a measure and the
+	// lock leaves the measure without its VM and the count without its hold.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.room(1, 0); err != nil {
+		return nil, time.Time{}, err
+	}
+	now := a.now()
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, time.Time{}, fmt.Errorf("make a reservation: %w", err)
