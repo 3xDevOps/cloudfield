@@ -128,6 +128,9 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
   const shown = managed ? draftOf(read.effective) : draft ?? draftOf(read.settings)
   const parsed = parse(shown)
   const defaults = draftOf(read.defaults)
+  // Save leaves an empty waiting-launches field at no fewer than the sessions awake at once, as typed here.
+  const awakeAtOnce = parsed.settings?.max_awake_sessions || read.defaults.max_awake_sessions
+  defaults.max_waiting_starts = String(Math.max(read.defaults.max_waiting_starts, awakeAtOnce))
   const limit = read.effective.max_awake_sessions
   const dirty = !managed && draft !== null
   const save = () => {
