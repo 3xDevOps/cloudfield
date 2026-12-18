@@ -10,6 +10,7 @@ import (
 	"time"
 
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 )
 
 // State is everything a worker must still know after a restart.
@@ -20,6 +21,10 @@ type State struct {
 	// or a withdrawal. It stays when the team is removed, so its number
 	// and epoch still refuse what is older.
 	Serve map[string]ServeOrder `json:"serve,omitempty"`
+	// ServeRefs is the reference of each order in Serve: Reference of
+	// the signed order as it was verified. A team whose order was stored
+	// before references were has none, and none is made up for it.
+	ServeRefs map[string]string `json:"serve_refs,omitempty"`
 	// Removed is each team whose removal is complete, with the id of
 	// the machine order that removed it, until it is assigned again.
 	Removed map[string]string `json:"removed,omitempty"`
@@ -31,18 +36,54 @@ type State struct {
 	// of the signed order.
 	Orders map[string][32]byte `json:"orders,omitempty"`
 	VMs    []VMRecord          `json:"vms,omitempty"`
-	// Leases is the lease with the highest seq seen for each team.
-	Leases map[string]PlacementLease `json:"leases,omitempty"`
+	// Leases is the lease with the highest seq seen for each team, of
+	// whatever class.
+	Leases map[string]HeldLease `json:"placement_leases,omitempty"`
+	// Ended is each VM generation that was replaced or destroyed, with
+	// what it was admitted under, until Settle drops it.
+	Ended []VMRecord `json:"ended,omitempty"`
 	// Limits is the limits document with the highest seq taken for each
 	// team, and Settings the cell's.
 	Limits   map[string]limitsv1.Document `json:"limits,omitempty"`
 	Settings *SettingsDocument            `json:"settings,omitempty"`
 }
 
-// UsedGrant is a journal entry. Digest is of the whole signed grant.
+// UsedGrant is a journal entry. Digest is of the whole signed grant and
+// the request, so it tells a repeat from another use of the id and names
+// nothing in usage: Admission does.
 type UsedGrant struct {
-	Digest   [32]byte  `json:"digest"`
-	CreateBy time.Time `json:"create_by"`
+	Digest    [32]byte  `json:"digest"`
+	CreateBy  time.Time `json:"create_by"`
+	Admission Admission `json:"admission"`
+}
+
+// HeldLease is a verified lease and Reference of its signed envelope.
+type HeldLease struct {
+	Lease placementv1.Lease `json:"lease"`
+	Ref   string            `json:"ref"`
+}
+
+// Admission is the authority one VM generation was created under, written
+// with the generation's journal entry before anything starts and never
+// rewritten: a repeat, a later document, a key change and a restart all
+// leave it. Usage names the generation by GrantID or LeaseID, never by
+// CreateID.
+type Admission struct {
+	// Under is the kind of the authority: signed.PlacementGrant,
+	// UnderLease or UnderOrder.
+	Under string `json:"under"`
+	// GrantID is a placement grant's own id or, under a serve order,
+	// Reference of the order. LeaseID is Reference of the lease. Exactly
+	// one is set.
+	GrantID string `json:"grant_id,omitempty"`
+	LeaseID string `json:"lease_id,omitempty"`
+	// Epoch is the controller epoch of the authority, and Seq the number
+	// of the lease or the serve order; a grant has none.
+	Epoch int64 `json:"epoch"`
+	Seq   int64 `json:"seq,omitempty"`
+	// CreateID is the id of the create statement: it tells one create
+	// from its repeat and is no authority. A grant has none.
+	CreateID string `json:"create_id,omitempty"`
 }
 
 // VMRecord is who a VM belongs to.
@@ -55,7 +96,8 @@ type VMRecord struct {
 	Generation int64  `json:"generation"`
 	// Grant is the id of the grant or the create statement it was made
 	// under.
-	Grant string `json:"grant"`
+	Grant     string    `json:"grant"`
+	Admission Admission `json:"admission"`
 }
 
 // Store keeps a State. Save returns only once the state would survive a

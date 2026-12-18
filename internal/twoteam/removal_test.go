@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -49,7 +50,7 @@ var removalCases = []ruleCase{
 			t.Helper()
 			_, err := b.w.Create(la, b.grant(b.a, "s2", nil), req("s2"), start)
 			refused(t, what+": a create for the withdrawn team", err, workercheck.ErrWithdrawn)
-			_, err = b.w.CreateUnderLease(la, b.lease(b.a, 9, func(p *workercheck.PlacementLease) { p.Residents = 4 }),
+			_, err = b.w.CreateUnderLease(la, b.lease(b.a, 9, func(p *placementv1.Lease) { p.Workers[0].Residents = 4 }),
 				b.statement(b.a, "s2", workercheck.UnderLease, 9, nil), req("s2"), start)
 			refused(t, what+": a create under a lease for the withdrawn team", err, workercheck.ErrWithdrawn)
 			if made, err := b.w.Create(la, grant, req("s1"), start); err != nil || !made.Repeat {

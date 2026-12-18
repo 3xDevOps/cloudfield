@@ -101,18 +101,11 @@ func New(cfg Config) (*Worker, error) {
 // update applies change to a copy of the state and keeps it only once it
 // is stored.
 func (w *Worker) update(change func(*State)) error {
-	next := State{
-		Epochs:   maps.Clone(w.state.Epochs),
-		Serve:    maps.Clone(w.state.Serve),
-		Removed:  maps.Clone(w.state.Removed),
-		Deny:     w.state.Deny,
-		Grants:   maps.Clone(w.state.Grants),
-		Orders:   maps.Clone(w.state.Orders),
-		VMs:      slices.Clone(w.state.VMs),
-		Leases:   maps.Clone(w.state.Leases),
-		Limits:   maps.Clone(w.state.Limits),
-		Settings: w.state.Settings,
-	}
+	next := w.state
+	next.Epochs, next.Serve, next.ServeRefs = maps.Clone(next.Epochs), maps.Clone(next.Serve), maps.Clone(next.ServeRefs)
+	next.Removed, next.Grants, next.Orders = maps.Clone(next.Removed), maps.Clone(next.Grants), maps.Clone(next.Orders)
+	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
+	next.Leases, next.Limits = maps.Clone(next.Leases), maps.Clone(next.Limits)
 	change(&next)
 	if err := w.cfg.Store.Save(next); err != nil {
 		return err
@@ -285,7 +278,7 @@ func (w *Worker) ApplyAssignment(ctx context.Context, operator, cellID, kind, en
 	}
 	w.policy.Lock()
 	defer w.policy.Unlock()
-	cut, err := w.assign(o, team)
+	cut, err := w.assign(o, team, Reference(envelope))
 	for _, l := range cut {
 		w.closed(l)
 	}
@@ -295,7 +288,7 @@ func (w *Worker) ApplyAssignment(ctx context.Context, operator, cellID, kind, en
 	return w.enforce(ctx, o.TeamID)
 }
 
-func (w *Worker) assign(o ServeOrder, team teamkey.Key) (cut []*Link, err error) {
+func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	highest := w.state.Epochs[o.TeamID]
@@ -314,6 +307,7 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key) (cut []*Link, err error)
 	}
 	if err := w.update(func(s *State) {
 		put(&s.Serve, o.TeamID, o)
+		put(&s.ServeRefs, o.TeamID, ref)
 		put(&s.Epochs, o.TeamID, o.Epoch)
 		if o.Action == ActionAssign {
 			delete(s.Removed, o.TeamID)

@@ -6,17 +6,20 @@
 // Nothing here starts a VM or opens a connection.
 //
 // Signed documents travel in the envelope of the wire module's signed
-// package. The placement grant is that module's and the limits document
-// is package operator's. The payloads below are the kinds neither defines.
+// package. The placement grant, the placement lease and the create statement are
+// that module's and the limits document is package operator's. The payloads below are the kinds neither defines.
 package workercheck
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -27,7 +30,6 @@ const Version = 1
 // Longest lives of the documents that have one.
 const (
 	CertificateLife = 24 * time.Hour
-	LeaseLife       = 12 * time.Hour
 	PolicyLife      = 24 * time.Hour
 )
 
@@ -115,51 +117,20 @@ type SettingsDocument struct {
 	Settings  Settings    `json:"settings"`
 }
 
-// PlacementLease lets Team at Epoch hold up to Residents sandboxes of
-// Class on each of Workers while its controller cannot reach whoever
-// grants placements. The lease with the highest Seq for a team is the one
-// a worker counts against.
-type PlacementLease struct {
-	Version   int         `json:"v"`
-	Cell      string      `json:"cell"`
-	Team      string      `json:"team"`
-	Epoch     int64       `json:"epoch"`
-	Class     string      `json:"class"`
-	Workers   []string    `json:"workers"`
-	Residents int64       `json:"residents"`
-	Seq       int64       `json:"seq"`
-	IssuedAt  signed.Time `json:"issued_at"`
-	NotAfter  signed.Time `json:"not_after"`
-}
-
 // What a create statement is made under.
 const (
-	UnderLease = "placement-lease"
-	UnderOrder = "serve-order"
+	UnderLease = placementv1.UnderLease
+	UnderOrder = placementv1.UnderOrder
 )
 
-// CreateStatement is a controller's own signed word, under the key of its
-// team certificate, that it creates one thing on Worker under the lease or
-// the serve order numbered Seq. Its other fields mean what a placement
-// grant's do.
-type CreateStatement struct {
-	Version    int         `json:"v"`
-	Cell       string      `json:"cell"`
-	Worker     string      `json:"worker"`
-	Team       string      `json:"team"`
-	Controller string      `json:"controller"`
-	Epoch      int64       `json:"epoch"`
-	Under      string      `json:"under"`
-	Seq        int64       `json:"seq"`
-	Session    string      `json:"session"`
-	Kind       string      `json:"kind"`
-	Class      string      `json:"class"`
-	Generation int64       `json:"generation"`
-	Shape      Shape       `json:"shape"`
-	EndBy      signed.Time `json:"end_by"`
-	CreateID   string      `json:"create_id"`
-	IssuedAt   signed.Time `json:"issued_at"`
-	CreateBy   signed.Time `json:"create_by"`
+// Reference names a standing document in a usage record: the SHA-256, in
+// lowercase hex, of the signed envelope exactly as it arrived and
+// verified, signature included. It is taken only from an envelope this
+// machine verified, never from a request or from a payload written out
+// again, so the same payload signed again has another reference.
+func Reference(envelope string) string {
+	sum := sha256.Sum256([]byte(envelope))
+	return hex.EncodeToString(sum[:])
 }
 
 // open checks doc's signature as kind under one of keys, then reads its
@@ -207,4 +178,5 @@ var (
 	ErrNoSuchSession = errors.New("no such session")
 	ErrGeneration    = errors.New("the session's record is of another generation")
 	ErrNoStatements  = errors.New("this machine takes a create only with a placement grant")
+	ErrNoReference   = errors.New("this machine stored it without what it was admitted under, and nothing is made up in its place")
 )

@@ -341,7 +341,7 @@ var g2 = []ruleCase{
 	{name: "statement-under-a-serve-order", run: func(t *testing.T) {
 		b := newBench(t)
 		l := b.link(b.a)
-		under := func(c controller, session string, seq int64, change func(*workercheck.CreateStatement)) string {
+		under := func(c controller, session string, seq int64, change func(*placementv1.Statement)) string {
 			return b.statement(c, session, workercheck.UnderOrder, seq, change)
 		}
 		_, err := b.w.CreateUnderOrder(l, under(b.a, "s1", 1, nil), req("s1"), start)
@@ -350,7 +350,7 @@ var g2 = []ruleCase{
 		b.statements = true
 		b.restart()
 		la, lb := b.link(b.a), b.link(b.b)
-		id := func(s *workercheck.CreateStatement) { s.CreateID = "firstcreate00001" }
+		id := func(s *placementv1.Statement) { s.CreateID = "firstcreate00001" }
 		first := under(b.a, "s1", 1, id)
 		for _, c := range []struct{ session, token string }{{"s1", first}, {"s2", under(b.a, "s2", 1, nil)}} {
 			if made, mErr := b.w.CreateUnderOrder(la, c.token, req(c.session), start); mErr != nil || made.Repeat {
@@ -360,23 +360,23 @@ var g2 = []ruleCase{
 		if made, mErr := b.w.CreateUnderOrder(la, first, req("s1"), start); mErr != nil || !made.Repeat {
 			t.Errorf("the same statement again: repeat %v, %v; want a repeat that starts nothing", made.Repeat, mErr)
 		}
-		edit := func(change func(*workercheck.CreateStatement)) error {
+		edit := func(change func(*placementv1.Statement)) error {
 			_, editErr := b.w.CreateUnderOrder(la, under(b.a, "s3", 1, change), req("s3"), start)
 			return editErr
 		}
-		refusedFor(t, "a statement for another machine", edit(func(s *workercheck.CreateStatement) { s.Worker = "w2" }), "another machine")
-		refusedFor(t, "a statement for another team", edit(func(s *workercheck.CreateStatement) { s.Team = b.b.team.String() }), "another team")
-		refused(t, "a statement at another epoch", edit(func(s *workercheck.CreateStatement) { s.Epoch = 6 }), workercheck.ErrStaleEpoch)
-		refused(t, "a statement over the limits", edit(func(s *workercheck.CreateStatement) { s.Shape.CPUMillis = limits.CPUMillis + 1 }), workercheck.ErrOverLimits)
-		refused(t, "a statement under another serve order", edit(func(s *workercheck.CreateStatement) { s.Seq = 2 }), workercheck.ErrStale)
-		refused(t, "a statement under a lease", edit(func(s *workercheck.CreateStatement) { s.Under = workercheck.UnderLease }), workercheck.ErrStale)
+		refusedFor(t, "a statement for another machine", edit(func(s *placementv1.Statement) { s.Worker = "w2" }), "another machine")
+		refusedFor(t, "a statement for another team", edit(func(s *placementv1.Statement) { s.Team = b.b.team.String() }), "another team")
+		refused(t, "a statement at another epoch", edit(func(s *placementv1.Statement) { s.Epoch = 6 }), workercheck.ErrStaleEpoch)
+		refused(t, "a statement over the limits", edit(func(s *placementv1.Statement) { s.Shape.CPUMillis = limits.CPUMillis + 1 }), workercheck.ErrOverLimits)
+		refused(t, "a statement under another serve order", edit(func(s *placementv1.Statement) { s.Seq = 2 }), workercheck.ErrStale)
+		refused(t, "a statement under a lease", edit(func(s *placementv1.Statement) { s.Under = workercheck.UnderLease }), workercheck.ErrStale)
 		refused(t, "a used id with another body", edit(id), workercheck.ErrGrantUsed)
-		refused(t, "a statement that gives an hour to start", edit(func(s *workercheck.CreateStatement) { s.CreateBy = signed.At(start.Add(time.Hour)) }), workercheck.ErrDocument)
-		refused(t, "a statement with no id", edit(func(s *workercheck.CreateStatement) { s.CreateID = "" }), workercheck.ErrDocument)
-		refused(t, "a statement of another version", edit(func(s *workercheck.CreateStatement) { s.Version = 2 }), workercheck.ErrDocument)
+		refused(t, "a statement that gives an hour to start", edit(func(s *placementv1.Statement) { s.CreateBy = signed.At(start.Add(time.Hour)) }), workercheck.ErrDocument)
+		refused(t, "a statement with no id", edit(func(s *placementv1.Statement) { s.CreateID = "" }), workercheck.ErrDocument)
+		refused(t, "a statement of another version", edit(func(s *placementv1.Statement) { s.Version = 2 }), workercheck.ErrDocument)
 		_, err = b.w.CreateUnderOrder(la, under(b.a, "s3", 1, nil), req("s3"), start.Add(91*time.Second))
 		refusedFor(t, "a statement 91 s after it was issued", err, "expired")
-		_, err = b.w.CreateUnderOrder(la, under(b.b, "s3", 1, func(s *workercheck.CreateStatement) { s.Team, s.Controller = b.a.team.String(), b.a.name }), req("s3"), start)
+		_, err = b.w.CreateUnderOrder(la, under(b.b, "s3", 1, func(s *placementv1.Statement) { s.Team, s.Controller = b.a.team.String(), b.a.name }), req("s3"), start)
 		refused(t, "a statement for team A signed by team B's controller", err, workercheck.ErrDocument)
 		_, err = b.w.CreateUnderOrder(lb, under(b.a, "s3", 1, nil), req("s3"), start)
 		refused(t, "team A's statement on team B's link", err, workercheck.ErrDocument)

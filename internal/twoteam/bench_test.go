@@ -408,8 +408,8 @@ func (b *bench) grantBy(key ed25519.PrivateKey, c controller, session string, ch
 // statement is c's own create statement for generation 1 of session
 // under the serve order or lease numbered seq, issued at start, after
 // change.
-func (b *bench) statement(c controller, session, under string, seq int64, change func(*workercheck.CreateStatement)) string {
-	s := workercheck.CreateStatement{
+func (b *bench) statement(c controller, session, under string, seq int64, change func(*placementv1.Statement)) string {
+	s := placementv1.Statement{
 		Version: 1, Cell: cell, Worker: worker, Team: c.team.String(), Controller: c.name, Epoch: c.epoch, Under: under, Seq: seq,
 		Session: session, Kind: "session", Class: "std", Generation: 1,
 		Shape: workercheck.Shape{CPUMillis: 4000, MemoryBytes: 8 * gib}, EndBy: signed.At(start.Add(2 * time.Hour)),
@@ -423,9 +423,10 @@ func (b *bench) statement(c controller, session, under string, seq int64, change
 
 // lease is a 12-hour lease numbered seq for c: one resident of class std
 // on each of this worker and w2, after change.
-func (b *bench) lease(c controller, seq int64, change func(*workercheck.PlacementLease)) string {
-	p := workercheck.PlacementLease{
-		Version: 1, Cell: cell, Team: c.team.String(), Epoch: c.epoch, Class: "std", Workers: []string{worker, "w2"}, Residents: 1, Seq: seq,
+func (b *bench) lease(c controller, seq int64, change func(*placementv1.Lease)) string {
+	p := placementv1.Lease{
+		Version: 1, Cell: cell, Team: c.team.String(), Epoch: c.epoch, Class: "std", Seq: seq,
+		KeyID: placementv1.KeyID(b.placement.Public().(ed25519.PublicKey)), Workers: []placementv1.LeaseWorker{{Worker: worker, Residents: 1}, {Worker: "w2", Residents: 1}},
 		IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(12 * time.Hour)),
 	}
 	if change != nil {
