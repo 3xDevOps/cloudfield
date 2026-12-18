@@ -202,17 +202,16 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		s.mu.Unlock()
 		return errStayAwake
 	}
-	// The save runs the guest again first, which a hold set since this
-	// VM was chosen does not allow. Nor does a scoped session's stop.
-	operatorHeld := s.heldLocked(entry.runID) != nil
-	if over && !(scoped && operatorHeld) {
+	// The save runs the guest again first, as does the stop, which a hold
+	// set since this VM was chosen does not allow.
+	if s.heldLocked(entry.runID) != nil {
+		s.mu.Unlock()
+		return errStayAwake
+	}
+	if over {
 		s.mu.Unlock()
 		defer s.publishSleep(entry)
 		return s.stopOverLimit(ctx, entry)
-	}
-	if operatorHeld {
-		s.mu.Unlock()
-		return errStayAwake
 	}
 	if scoped {
 		s.mu.Unlock()
