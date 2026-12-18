@@ -646,7 +646,8 @@ func TestEndedGenerationDoesNotComeBack(t *testing.T) {
 			_, err = w.CreateUnderLease(l, vectors(t)["lease"].Envelope, under, r, vectorNow)
 			wantRefusal(t, "a new create at generation 3 under a lease", err, ErrGrant)
 			if !settled {
-				kept, err := w.Admitted(l, "s1", 3)
+				var kept Admission
+				kept, err = w.Admitted(l, "s1", 3)
 				wantAdmission(t, "the ended generation after the refusals", kept, err, first)
 			}
 
