@@ -977,7 +977,7 @@ describe('sign-in dialog: switching the default login', () => {
 })
 
 describe('sign-in dialog: a sign-in of the default login the CLI started', () => {
-  const sentence = 'Sign in from the CLI with cloudfield agent login claude. This server runs sign-in in a separate sandbox.'
+  const sentence = 'Run this command in your terminal to sign in.cloudfield agent login claude'
   const ends_at = new Date(Date.now() + 5 * 60_000).toISOString()
   const pending = { login_id: 'lgn-run00000011', name: 'default', replaces: 'default', ends_at }
 
@@ -1020,7 +1020,7 @@ describe('sign-in dialog: a sign-in of the default login the CLI started', () =>
 })
 
 describe('sign-in dialog: default login the server signs in outside the dashboard', () => {
-  const sentence = (agent: string) => `Sign in from the CLI with cloudfield agent login ${agent}. This server runs sign-in in a separate sandbox.`
+  const sentence = (agent: string) => `Run this command in your terminal to sign in.cloudfield agent login ${agent}`
   const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: false, sign_in_sandbox: true })
   const started = /^Start (device )?sign-in$|^Save API key$/
 
@@ -1047,14 +1047,39 @@ describe('sign-in dialog: default login the server signs in outside the dashboar
     expect(client.agentLoginAdd).not.toHaveBeenCalled()
   })
 
+  it('keeps the command on a line of its own that does not wrap, and copies exactly it', async () => {
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'first' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code' })
+    const command = await within(dialog).findByLabelText('Sign-in command')
+    expect(command.textContent).toBe('cloudfield agent login claude')
+    expect(command.className).toContain('whitespace-pre')
+    expect(command.className).toContain('overflow-x-auto')
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy sign-in command' }))
+    await waitFor(() => expect(copy).toHaveBeenCalledWith('cloudfield agent login claude'))
+    expect(await within(dialog).findByRole('button', { name: 'Copied' })).toBeDefined()
+  })
+
   it("shows the server's reason verbatim for an agent it signs in nowhere", async () => {
     const gemini = agentInfo({ name: 'gemini', display_name: 'Gemini CLI', login_command: 'NO_BROWSER=true gemini', login_found: false, sign_in_refused: 'test: this server signs gemini in nowhere' })
     const client = show({ agentList: vi.fn(async () => [gemini]) })
     act(() => openSignIn({ agent: 'gemini', mode: 'first' }))
-    const dialog = await screen.findByRole('dialog')
-    expect((await within(dialog).findByRole('alert')).textContent).toContain('test: this server signs gemini in nowhere')
+    const dialog = await screen.findByRole('dialog', { name: 'Gemini CLI sign-in is unavailable' })
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toBe('test: this server signs gemini in nowhere')
+    expect(alert.dataset.tone).toBe('needs-you')
+    expect(alert.querySelector('.font-code')).toBeNull()
+    expect(dialog.textContent).not.toContain('Sign in to Gemini CLI')
+    expect(within(dialog).queryByLabelText('Sign-in command')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Copy sign-in command' })).toBeNull()
     expect(within(dialog).queryByRole('button', { name: started })).toBeNull()
+    expect(within(dialog).getByText('Close', { selector: 'button' })).toBeDefined()
+    expect(tabSockets()).toHaveLength(0)
     expect(client.terminalSocket).not.toHaveBeenCalled()
+    expect(client.agentLoginAdd).not.toHaveBeenCalled()
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
   })
 
   it('stays so for the open dialog when a later read of the agents no longer says it', async () => {
@@ -1073,6 +1098,6 @@ describe('sign-in dialog: default login the server signs in outside the dashboar
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
     expect(within(dialog).getByRole('textbox', { name: 'Name' })).toBeDefined()
-    expect(dialog.textContent).not.toContain('This server runs sign-in in a separate sandbox.')
+    expect(dialog.textContent).not.toContain('Run this command in your terminal to sign in.')
   })
 })

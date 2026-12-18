@@ -2,7 +2,8 @@ import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, LoginPerUseBadge } from '@/components/agents/agent-logins'
 import { SignInTerminal } from '@/components/assistant/sign-in'
-import { Code } from '@/components/ui/code'
+import { Code, CodeBlock } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Input } from '@/components/ui/input'
 import { maxLoginNameLength } from '@/lib/login-name'
 import { Button } from '@/components/ui/button'
@@ -173,16 +174,22 @@ export function signsInElsewhere(agent: ElsewhereSignIn): boolean {
   return !!(agent.sign_in_refused || agent.sign_in_sandbox)
 }
 
-/** What stands in for a default sign-in where signsInElsewhere: the server's refusal verbatim, else the command that signs in. */
+/** What stands in for a default sign-in where signsInElsewhere: the server's refusal verbatim, else the command that signs in, on a line of its own. */
 export function SignInElsewhere({ agent }: { agent: ElsewhereSignIn }) {
   const cli = useCommandName()
+  const source = useRef<HTMLPreElement>(null)
   if (agent.sign_in_refused) {
-    return <Callout tone="failed" role="alert"><span className="font-code"><ServerText text={agent.sign_in_refused} /></span></Callout>
+    return <Callout tone="needs-you" role="alert"><ServerText text={agent.sign_in_refused} /></Callout>
   }
+  const command = `${cli} agent login ${agent.name}`
   return (
-    <Callout tone="needs-you">
-      Sign in from the CLI with <Code className="select-all">{cli} agent login {agent.name}</Code>. This server runs sign-in in a separate sandbox.
-    </Callout>
+    <div className="flex min-w-0 flex-col gap-2">
+      <p>Run this command in your terminal to sign in.</p>
+      <div className="flex min-w-0 items-center gap-1">
+        <CodeBlock ref={source} aria-label="Sign-in command" className="min-w-0 flex-1 p-2 select-all">{command}</CodeBlock>
+        <CopyButton text={command} label="Copy sign-in command" source={source} />
+      </div>
+    </div>
   )
 }
 

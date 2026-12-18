@@ -194,7 +194,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   }
   const header = (
     <DialogHeader>
-      <DialogTitle>{switching ? `Switch ${name} account` : <>Sign in to {name}{target.mode === 'again' && ' again'}</>}</DialogTitle>
+      <DialogTitle>{elsewhere?.sign_in_refused ? `${name} sign-in is unavailable` : switching ? `Switch ${name} account` : <>Sign in to {name}{target.mode === 'again' && ' again'}</>}</DialogTitle>
       {command && !ended && agent?.installed !== false && !codex && !elsewhere && (
         <DialogDescription>
           Runs <span className="font-code">{command}</span> in a new tab of your Environment terminal. The login it saves is your default login, in your home.

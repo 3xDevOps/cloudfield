@@ -94,18 +94,15 @@ func (s *Scheduler) DefaultSignIn(ctx context.Context, member domain.MemberID, a
 // other agent signs in from a terminal, and a scoped terminal holds no
 // login.
 func (s *Scheduler) defaultSignInProfile(ctx context.Context, member domain.MemberID, agent string) (harness.Profile, error) {
-	refuse := func(why string) (harness.Profile, error) {
-		return harness.Profile{}, &loginError{store.ErrConflict, fmt.Sprintf("this server runs scoped sessions, which cannot sign %s in: %s", agent, why)}
-	}
 	if agent != "claude" && agent != "codex" {
-		return refuse("its sign-in would run in your terminal, which holds no agent login on this server; only Claude Code and Codex sign in here")
+		return harness.Profile{}, &loginError{store.ErrConflict, "scoped_sign_in: This server supports sign-in only for Claude Code and Codex."}
 	}
 	profile, _, err := s.launchProfile(ctx, member, member, agent)
 	if err != nil {
 		return harness.Profile{}, err
 	}
 	if _, overridden := s.harnesses[agent]; overridden || profile.LoginCommand == "" {
-		return refuse("the server runs it from its --agent-definitions entry, which has no sign-in Cloudfield can run in a sandbox")
+		return harness.Profile{}, &loginError{store.ErrConflict, fmt.Sprintf("this server runs scoped sessions, which cannot sign %s in: the server runs it from its --agent-definitions entry, which has no sign-in Cloudfield can run in a sandbox", agent)}
 	}
 	return profile, nil
 }

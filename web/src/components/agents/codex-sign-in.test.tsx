@@ -555,7 +555,7 @@ describe('named Codex sign-in', () => {
     })
     act(() => openSignIn(target))
     const dialog = await screen.findByRole('dialog')
-    await waitFor(() => expect(dialog.textContent).toContain('Sign in from the CLI with cloudfield agent login codex. This server runs sign-in in a separate sandbox.'))
+    await waitFor(() => expect(dialog.textContent).toContain('Run this command in your terminal to sign in.cloudfield agent login codex'))
     expect(screen.queryByRole('button', { name: /Return to the sign-in|Start|Save API key|Cancel sign-in/ })).toBeNull()
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(client.agentLoginSocket).not.toHaveBeenCalled()

@@ -433,7 +433,7 @@ describe('copying setup commands', () => {
 })
 
 describe('setup on a server that signs default logins in outside the dashboard', () => {
-  const sentence = (agent: string) => `Sign in from the CLI with cloudfield agent login ${agent}. This server runs sign-in in a separate sandbox.`
+  const sentence = (agent: string) => `Run this command in your terminal to sign in.cloudfield agent login ${agent}`
 
   beforeEach(() => useStore.setState({ capabilities: { ...caps, ws: ['terminal'] }, info: serverInfo, hydrated: true }))
 

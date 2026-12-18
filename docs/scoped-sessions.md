@@ -113,15 +113,18 @@ that saved nothing leaves the login unchanged.
   sign-in as a login of its own:
   `cloudfield agent login claude --as <name> --console`.
 - Every other agent's sign-in runs in the terminal, which holds no login
-  here, so `cloudfield agent login <name>` is refused for it with that
-  reason. So is Claude Code or Codex run from a `--agent-definitions`
-  entry.
+  here, so `cloudfield agent login <name>` is refused for it:
+  `scoped_sign_in: This server supports sign-in only for Claude Code and
+  Codex.` Claude Code or Codex run from a `--agent-definitions` entry is
+  refused with that reason.
 - `cloudfield agent login codex --with-api-key` is refused: the key would
   pass through the terminal.
 - The dashboard starts no sign-in of a default login and sends no default
-  API key. It shows the CLI command, or the reason the agent is refused.
-  It shows the command too, and attaches to nothing, while a sign-in of
-  the default login that the CLI started is running.
+  API key. It shows the CLI command with a copy button, or the reason
+  the agent is refused. On **Agents**, an agent that is refused has **See
+  why** in place of **Sign in**, and is counted as needing attention, not
+  sign-in. The dashboard shows the command too, and attaches to nothing,
+  while a sign-in of the default login that the CLI started is running.
 
 The environment terminal keeps the home writable, so installs and dotfile
 edits persist. These paths are hidden from it:

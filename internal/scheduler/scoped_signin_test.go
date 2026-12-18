@@ -158,7 +158,7 @@ func TestAScopedDefaultSignInIsRefusedWhereItCannotRunInASandbox(t *testing.T) {
 			t.Fatalf("%s signs in in a sandbox: %v, refused with %q; want a sandbox", agent, sandbox, refusal)
 		}
 	}
-	const terminal = "this server runs scoped sessions, which cannot sign gemini in: its sign-in would run in your terminal, which holds no agent login on this server; only Claude Code and Codex sign in here"
+	const terminal = "scoped_sign_in: This server supports sign-in only for Claude Code and Codex."
 	if sandbox, refusal := e.sched.DefaultSignIn(ctx, e.member.ID, "gemini"); sandbox || refusal != terminal {
 		t.Fatalf("gemini signs in in a sandbox: %v, refused with %q; want %q", sandbox, refusal, terminal)
 	}
