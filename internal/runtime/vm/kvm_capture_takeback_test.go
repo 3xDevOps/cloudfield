@@ -85,3 +85,36 @@ func TestKVMACaptureTakenBackHaltsTheSessionInMemory(t *testing.T) {
 		})
 	}
 }
+
+// TestKVMStopColdPowersOffACaptureFromTheDisks boots a stopped session VM
+// for capture, which starts it from its disks with captureMain, and stops
+// it as a taken-back release does: the VM does not linger for its
+// checkout, so its unit and the memory it holds are gone at once.
+func TestKVMStopColdPowersOffACaptureFromTheDisks(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wstakecold")
+	base := h.workspace(t, ws, 10)
+	key := fmt.Sprintf("run-vmtbc-%x", time.Now().Unix())
+	h.session(t, ws, key, base)
+	ctx := t.Context()
+	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
+	if err := h.e.stop(ctx, key, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.BootForCapture(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	rt.EndCapture(id)
+	if !rt.CaptureCold(id) {
+		t.Fatal("a stopped VM booted for capture reads not cold")
+	}
+	if err := rt.StopCold(ctx, id, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if up, err := h.e.running(ctx, key); err != nil || up {
+		t.Fatalf("the unit of a VM StopCold stopped runs %v, %v; want it down", up, err)
+	}
+	if info, err := rt.Inspect(ctx, id); err != nil || !info.Exited || rt.CaptureCold(id) {
+		t.Fatalf("inspect = %+v, %v, cold %v; want it exited and not cold", info, err, rt.CaptureCold(id))
+	}
+}

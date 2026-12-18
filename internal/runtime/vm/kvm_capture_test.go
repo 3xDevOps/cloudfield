@@ -84,17 +84,27 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 		t.Errorf("the boot for capture ran the command or setup script: ran is %q", got)
 	}
 	rt.EndCapture(id)
-	if rt.CaptureCold(id) {
-		t.Error("a VM still reads cold after EndCapture")
+	restarted := &Runtime{vms: newEngine(h.e.cfg, h.e.units, h.e.dial)}
+	if !rt.CaptureCold(id) || !restarted.CaptureCold(id) {
+		t.Errorf("after EndCapture a VM that runs captureMain reads cold %v, and to a restarted server %v; want both", rt.CaptureCold(id), restarted.CaptureCold(id))
+	}
+	if err = rt.Save(ctx, id); err == nil {
+		t.Error("a VM that runs captureMain was saved")
 	}
 	if err = h.e.stop(ctx, key, time.Second); err != nil {
 		t.Fatal(err)
+	}
+	if rt.CaptureCold(id) {
+		t.Error("a stopped VM reads cold")
 	}
 
 	if err = h.e.start(ctx, key); err != nil {
 		t.Fatal(err)
 	}
 	waitRan("setup\nmain\nmain")
+	if rt.CaptureCold(id) {
+		t.Error("a VM started with its own command reads cold")
+	}
 }
 
 // TestKVMTheEndOfAHaltedVMFreezesItsSession halts a session VM whose writer

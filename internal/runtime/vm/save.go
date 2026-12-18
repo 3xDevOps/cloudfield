@@ -63,6 +63,9 @@ func (e *engine) save(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	if rec.CaptureMain {
+		return fmt.Errorf("vm runtime: save VM %s: it runs a capture's stand-in for its command, nothing of its session", key)
+	}
 	// A guest back from a restart holds none of the session's processes;
 	// a restore of it takes the event log as the proof.
 	if e.rebooted(key) {

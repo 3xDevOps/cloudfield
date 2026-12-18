@@ -220,6 +220,25 @@ func (e *engine) shutDown(ctx context.Context, rec *record, retire bool) error {
 	return nil
 }
 
+// powerOffExited powers key's VM off if it lingers with its main process
+// exited.
+func (e *engine) powerOffExited(ctx context.Context, key string) error {
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	up, err := e.running(ctx, key)
+	if err != nil || !up || !rec.Exited {
+		return err
+	}
+	return e.shutDown(ctx, rec, true)
+}
+
 // endLinger powers the VM off after d unless a new boot started.
 func (e *engine) endLinger(key string, boot int, d time.Duration) {
 	time.AfterFunc(d, func() {
