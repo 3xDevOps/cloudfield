@@ -47,7 +47,7 @@ func TestTheProtocolVectors(t *testing.T) {
 	}
 	if payload, action, err := tr.machineOrder(v.Documents["machine_order_remove_team"], now); err != nil || action != fleet.ActionRemoveTeam {
 		t.Errorf("the order to remove a team: action %q, %v", action, err)
-	} else if err = tr.removeTeamOrder(payload, testWorker); err != nil {
+	} else if _, err = tr.removeTeamOrder(payload, testWorker); err != nil {
 		t.Error(err)
 	} else if _, err = tr.drainOrder(payload, testWorker); err == nil {
 		t.Error("an order to remove a team was read as a drain")
@@ -64,7 +64,7 @@ func TestTheProtocolVectors(t *testing.T) {
 	if err := drainAt(&tr, v.Documents["machine_order_drain"], v.Time.Add(-31*time.Second)); err == nil {
 		t.Error("the order was accepted 31 s before it was issued")
 	}
-	if err := tr.addDenyList(v.Documents["deny_list"], now); err != nil || tr.DenyList == nil || len(tr.DenyList.Workers) != 1 {
+	if fresh, err := tr.addDenyList(v.Documents["deny_list"], now); err != nil || !fresh || tr.DenyList == nil || len(tr.DenyList.Workers) != 1 {
 		t.Errorf("deny list = %+v, %v", tr.DenyList, err)
 	}
 	if err := tr.addFloor(v.Documents["floor_placement"]); err != nil {

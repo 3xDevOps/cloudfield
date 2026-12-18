@@ -50,15 +50,18 @@ keys; those keys sign the rest.
 `purpose` is `identity`, `placement` or `limits`. A key certificate's `seq`
 numbers the keys of one purpose in one cell, from 1; a floor revokes every
 key of that purpose below `min_seq`, and never goes down. A `limits` key
-whose `cell_id` is empty serves every cell of its operator, with a floor
-and numbers of its own; no other purpose may have an empty `cell_id`. A deny list is the
+serves every cell of its operator: its certificate and its floor have an
+empty `cell_id`, and those of every other purpose name a cell. A deny list is the
 whole of what the cell no longer trusts, and a higher `seq` replaces a
-lower one.
+lower one. A worker refuses a list with a lower `seq` than the one it
+holds, and one with the same `seq` that is not the same signed list.
 
 A worker takes a document signed by a certified key only when the key's
 certificate is signed by the root it holds, is inside its dates, is at or
-above the floor for its purpose, and is for the worker's own operator and
-its cell or, for `limits`, every cell.
+above the floor for its purpose, and is for the worker's own operator
+and, unless it is a `limits` key, its cell. A worker refuses a join or a
+reply that carries a key certificate or floor of any other scope, and
+refuses to start from stored state that holds one.
 
 ## Join
 
@@ -137,6 +140,7 @@ report with before it reads it. The payload, in order:
 | `vms` | How many VMs the machine holds |
 | `order_id` | The drain order being served, or empty |
 | `ack_seq` | The `seq` of the last report whose whole reply the worker checked, applied and wrote to disk. 0 before the first |
+| `stale_limits` | The ids, sorted and each once, of the teams the worker serves under limits that are out of date. Left out when there are none; a report without it clears the one before. It changes nothing about the worker's state |
 
 A worker reports when it starts, when its state or reason changes, and
 every 15 seconds.
@@ -227,6 +231,15 @@ A removal is carried out only in a reply whose every document was
 applied, and acknowledged with that reply. The same order sent again
 after it was carried out is answered as the first time and removes
 nothing more.
+
+### Order ids
+
+An `order_id` names one signed order for as long as the worker is in the
+fleet, whatever its `action`. Before an order does anything, the worker
+writes its id to disk with the SHA-256 of the signed order as it was sent.
+The same signed order may come again at any time, also after a restart. A
+different signed order under an id the worker has taken, a drain or a
+removal, is refused and its reply is not acknowledged.
 
 ## Vectors
 

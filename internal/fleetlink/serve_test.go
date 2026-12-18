@@ -3,7 +3,10 @@ package fleetlink
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -472,40 +475,220 @@ func TestTheDenyList(t *testing.T) {
 		return fleet.Document{Kind: signed.DenyList, Envelope: mustSign(t, key, signed.DenyList, fleet.DenyList{Version: 1, Operator: testOperator, CellID: cell, Seq: seq,
 			IssuedAt: signed.At(time.Now()), Controllers: []string{}, Workers: workers, Teams: []string{}})}
 	}
-	second, first := list(f.identity, 2, testCell, "worker-a", "worker-b"), list(f.identity, 1, testCell, "worker-a")
-	f.answer = func(r fleet.Report) (int, any) {
-		if r.Seq == 1 {
-			return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{second}}
-		}
-		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{first}}
+	second := list(f.identity, 2, testCell, "worker-a", "worker-b")
+	f.answer = func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{second}}
 	}
 	dir := joinTest(t, f)
 	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
-	waitReport(t, f, "the older list to be acknowledged", func(r fleet.Report) bool { return r.AckSeq >= 2 })
+	// The list held comes with every reply and is acknowledged each time.
+	waitReport(t, f, "the list sent again to be acknowledged", func(r fleet.Report) bool { return r.AckSeq >= 2 })
 	joined, err := ReadJoined(dir)
-	if err != nil || joined.DenyList == nil || joined.DenyList.Seq != 2 || len(joined.DenyList.Workers) != 2 {
-		t.Fatalf("deny list = %+v, %v; want number 2 kept over the older one", joined.DenyList, err)
+	if err != nil || joined.DenyList == nil || joined.DenyList.Seq != 2 || len(joined.DenyList.Workers) != 2 || joined.DenyListEnvelope != second.Envelope {
+		t.Fatalf("deny list = %+v, %v; want number 2 as it was signed", joined.DenyList, err)
 	}
 	for name, bad := range map[string]fleet.Document{
-		"signed by a placement key": list(f.placement, 3, testCell),
-		"for another cell":          list(f.identity, 3, "cell-other"),
+		"signed by a placement key":          list(f.placement, 3, testCell),
+		"for another cell":                   list(f.identity, 3, "cell-other"),
+		"older than the one held":            list(f.identity, 1, testCell, "worker-a"),
+		"another list under the same number": list(f.identity, 2, testCell, "worker-c"),
 	} {
 		f.answerWith(func(fleet.Report) (int, any) {
 			return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{bad}}
 		})
-		acked := joined.AckSeq
 		waitFor(t, name+": the refusal in the status file", func() bool {
 			s, statusErr := ReadStatus(dir)
 			return statusErr == nil && s.Error != ""
 		})
+		refused, readErr := ReadJoined(dir)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
 		f.answerWith(func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{} })
 		waitFor(t, name+": a clean reply", func() bool {
 			s, statusErr := ReadStatus(dir)
 			return statusErr == nil && s.Error == ""
 		})
-		if joined, err = ReadJoined(dir); err != nil || joined.DenyList.Seq != 2 || joined.AckSeq <= acked {
-			t.Fatalf("%s: deny list number %d, ack %d (was %d), %v", name, joined.DenyList.Seq, joined.AckSeq, acked, err)
+		if joined, err = ReadJoined(dir); err != nil || joined.DenyListEnvelope != second.Envelope || joined.AckSeq <= refused.AckSeq {
+			t.Fatalf("%s: deny list number %d, ack %d (was %d while refused), %v", name, joined.DenyList.Seq, joined.AckSeq, refused.AckSeq, err)
 		}
+	}
+}
+
+// What takes deny lists gets each newer one once the worker holds it on
+// disk, and the one held again at each start. Nothing is acknowledged
+// while it has not taken the list held.
+func TestTheDenyListIsHandedOnAndAgainAfterARestart(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	list := func(seq uint64) string {
+		return mustSign(t, f.identity, signed.DenyList, fleet.DenyList{Version: 1, Operator: testOperator, CellID: testCell, Seq: seq,
+			IssuedAt: signed.At(time.Now()), Controllers: []string{}, Workers: []string{}, Teams: []string{"tabcdefghijkl"}})
+	}
+	first, second := list(1), list(2)
+	var handed, onDisk []string
+	var fail error
+	options := Options{ApplyDenyList: func(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, _ time.Time) error {
+		if operator != testOperator || cellID != testCell || kind != string(signed.DenyList) || len(keys) != 1 || encodeKey(keys[0]) != pub(f.identity) {
+			t.Errorf("called for operator %q, cell %q, kind %q with %d keys; want this worker's and its identity key", operator, cellID, kind, len(keys))
+		}
+		stored, err := ReadJoined(dir)
+		if err != nil {
+			return err
+		}
+		handed, onDisk = append(handed, envelope), append(onDisk, stored.DenyListEnvelope)
+		return fail
+	}}
+	start := func() *worker {
+		t.Helper()
+		joined, err := ReadJoined(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := loadKey(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &worker{dataDir: dir, joined: joined, key: key, opts: options}
+		w.denyListOwed = joined.DenyListEnvelope != ""
+		return w
+	}
+	take := func(w *worker, lists ...string) error {
+		t.Helper()
+		var reply fleet.ReportReply
+		for _, l := range lists {
+			reply.Documents = append(reply.Documents, fleet.Document{Kind: signed.DenyList, Envelope: l})
+		}
+		_, err := w.apply(context.Background(), reply, time.Now())
+		return err
+	}
+
+	w := start()
+	if err := take(w); err != nil || len(handed) != 0 {
+		t.Fatalf("with no list held: %v, handed on %d", err, len(handed))
+	}
+	if err := take(w, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := take(w, first); err != nil {
+		t.Fatalf("the list held, sent again = %v", err)
+	}
+	if !slices.Equal(handed, []string{first}) || !slices.Equal(onDisk, []string{first}) {
+		t.Fatalf("handed on %d lists, want the first once, on disk by then", len(handed))
+	}
+
+	// The newer list is not taken: it is held, owed, and no reply is
+	// acknowledged, the next one with no list in it included.
+	fail = errors.New("the links are still open")
+	if err := take(w, second); !errors.Is(err, fail) {
+		t.Fatalf("a list that was not taken = %v", err)
+	}
+	if err := take(w); !errors.Is(err, fail) {
+		t.Fatalf("a reply while the list is owed = %v", err)
+	}
+	if err := take(w, first); err == nil || !strings.Contains(err.Error(), "older than number 2") {
+		t.Fatalf("the older list = %v", err)
+	}
+
+	// After a restart the list held is handed on before anything is
+	// acknowledged, and the older one cannot come back.
+	handed, onDisk = nil, nil
+	w = start()
+	if err := take(w); !errors.Is(err, fail) {
+		t.Fatalf("the first reply after a restart, list still not taken = %v", err)
+	}
+	fail = nil
+	if err := take(w); err != nil {
+		t.Fatal(err)
+	}
+	if err := take(w, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := take(w, first); err == nil {
+		t.Fatal("the older list was taken after a restart")
+	}
+	if want := []string{second, second}; !slices.Equal(handed, want) || !slices.Equal(onDisk, want) {
+		t.Fatalf("after the restart handed on %d lists, want the second twice and never the first", len(handed))
+	}
+}
+
+// Serve hands the list held on when it starts, before its first report.
+func TestServeHandsTheDenyListOnAtTheStart(t *testing.T) {
+	shortIntervals(t)
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	held := mustSign(t, f.identity, signed.DenyList, fleet.DenyList{Version: 1, Operator: testOperator, CellID: testCell, Seq: 4,
+		IssuedAt: signed.At(time.Now()), Controllers: []string{}, Workers: []string{}, Teams: []string{}})
+	joined, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = joined.addDenyList(held, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = joined.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got string
+	reportsThen := -1
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, dir, Options{
+			Machine: testMachine(t, dir, time.Millisecond), Released: func() error { return nil },
+			VMs:      func(context.Context) (int, error) { return 0, nil },
+			Capacity: func() (int, uint64, uint64) { return 1, 1, 1 },
+			ApplyDenyList: func(_ context.Context, _, _, _, envelope string, _ []ed25519.PublicKey, _ time.Time) error {
+				mu.Lock()
+				defer mu.Unlock()
+				got, reportsThen = envelope, len(f.seen())
+				return nil
+			},
+			StaleLimits: func(time.Time) []string { return []string{"tzyxwvutsrqpo", "tabcdefghijkl", "tzyxwvutsrqpo"} },
+		})
+	}()
+	report := waitReport(t, f, "a report", func(fleet.Report) bool { return true })
+	cancel()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got != held || reportsThen != 0 {
+		t.Errorf("handed on before report %d: the list held = %v; want it before the first report", reportsThen, got == held)
+	}
+	if want := []string{"tabcdefghijkl", "tzyxwvutsrqpo"}; !slices.Equal(report.StaleLimits, want) {
+		t.Errorf("stale limits in the report = %q, want %q", report.StaleLimits, want)
+	}
+}
+
+// More teams than a report holds: the report still goes, with fewer.
+func TestStaleLimitsThatDoNotFitAReport(t *testing.T) {
+	shortIntervals(t)
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	var teams []string
+	for i := range 2000 {
+		teams = append(teams, fmt.Sprintf("t%012d", i))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, dir, Options{
+			Machine: testMachine(t, dir, time.Millisecond), Released: func() error { return nil },
+			VMs:         func(context.Context) (int, error) { return 0, nil },
+			Capacity:    func() (int, uint64, uint64) { return 1, 1, 1 },
+			StaleLimits: func(time.Time) []string { return teams },
+		})
+	}()
+	report := waitReport(t, f, "a report", func(fleet.Report) bool { return true })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := len(report.StaleLimits); n == 0 || n >= len(teams) || !slices.Equal(report.StaleLimits, teams[:n]) {
+		t.Fatalf("the report names %d of %d teams; want the first of them, as many as fit", n, len(teams))
 	}
 }
 
@@ -632,7 +815,7 @@ func TestACertificateIsRenewedFromAReply(t *testing.T) {
 
 func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
 	f := newFakeFleet(t)
-	everyCell, thisCell, revoked := testKey(11), testKey(12), testKey(13)
+	everyCell, revoked := testKey(11), testKey(13)
 	certify := func(cell string, seq uint64, key ed25519.PrivateKey) fleet.Document {
 		now := time.Now()
 		return fleet.Document{Kind: signed.KeyCertificate, Envelope: mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator,
@@ -683,7 +866,7 @@ func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
 	mu.Unlock()
 	f.answerWith(func(fleet.Report) (int, any) {
 		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{
-			limits, certify("", 1, revoked), certify("", 2, everyCell), certify(testCell, 1, thisCell), floor, settings,
+			limits, certify("", 1, revoked), certify("", 2, everyCell), floor, settings,
 		}}
 	})
 	waitFor(t, "the check's refusal in the status file", func() bool {
@@ -701,10 +884,10 @@ func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
 	waitReport(t, f, "an acknowledged reply", func(r fleet.Report) bool { return r.AckSeq > 0 })
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{pub(everyCell), pub(thisCell)}
+	want := []string{pub(everyCell)}
 	for _, c := range calls[:2] {
 		if c.operator != testOperator || c.cell != testCell || !slices.Equal(c.keys, want) {
-			t.Errorf("policy check called with %+v; want this operator and cell, and the two keys at or above their floors", c)
+			t.Errorf("policy check called with %+v; want this operator and cell, and the one key at or above the floor", c)
 		}
 	}
 	if calls[0].kind != "settings" || calls[0].envelope != "settings-envelope" || calls[1].kind != "limits" || calls[1].envelope != "limits-envelope" {
@@ -712,29 +895,87 @@ func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
 	}
 }
 
-func TestOnlyALimitsKeyServesEveryCell(t *testing.T) {
-	f := newFakeFleet(t)
+// A limits key or floor names no cell, one of any other purpose names the
+// worker's, and all are the worker's operator's: anything else is refused
+// when a join returns it, when a reply carries it and when it is read back
+// from disk.
+func TestKeyCertificatesAndFloorsOutOfScopeAreRefused(t *testing.T) {
 	now := time.Now()
-	tr := trust{Anchor: pub(f.root)}
-	for _, purpose := range []string{fleet.PurposeIdentity, fleet.PurposePlacement} {
-		token := mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator, Purpose: purpose, CellID: "", Seq: 1,
-			PublicKey: pub(testKey(11)), IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Hour))})
-		if err := tr.addKeyCertificate(token); err == nil {
-			t.Errorf("a %s key for every cell was kept", purpose)
-		}
+	certificate := func(f *fakeFleet, purpose, operator, cell string) string {
+		return mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: operator, Purpose: purpose, CellID: cell, Seq: 5,
+			PublicKey: pub(testKey(11)), IssuedAt: signed.At(now.Add(-time.Minute)), NotAfter: signed.At(now.Add(time.Hour))})
 	}
-	tr.Operator, tr.CellID = testOperator, testCell
-	other := mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: "another-operator", Purpose: fleet.PurposeLimits, CellID: "", Seq: 1,
-		PublicKey: pub(testKey(11)), IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Hour))})
-	if err := tr.addKeyCertificate(other); err != nil {
+	for name, c := range map[string]struct {
+		purpose, operator, cell string
+		ok                      bool
+	}{
+		"limits, no cell":                   {fleet.PurposeLimits, testOperator, "", true},
+		"limits, this cell":                 {fleet.PurposeLimits, testOperator, testCell, false},
+		"limits, another operator":          {fleet.PurposeLimits, "another-operator", "", false},
+		"identity, this cell":               {fleet.PurposeIdentity, testOperator, testCell, true},
+		"identity, no cell":                 {fleet.PurposeIdentity, testOperator, "", false},
+		"identity, another cell":            {fleet.PurposeIdentity, testOperator, "cell-other", false},
+		"placement, no cell":                {fleet.PurposePlacement, testOperator, "", false},
+		"placement, another cell":           {fleet.PurposePlacement, testOperator, "cell-other", false},
+		"placement, another operator":       {fleet.PurposePlacement, "another-operator", testCell, false},
+		"a purpose this machine cannot use": {"audit", testOperator, testCell, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// At the join.
+			f := newFakeFleet(t)
+			token := certificate(f, c.purpose, c.operator, c.cell)
+			f.joinReply = func(r *fleet.JoinReply) { r.KeyCertificates = append(r.KeyCertificates, token) }
+			dir := t.TempDir()
+			_, err := Join(context.Background(), dir, f.endpoint(), Credential{Token: "token"}, now)
+			if c.ok != (err == nil) {
+				t.Fatalf("join = %v", err)
+			}
+			if _, readErr := ReadJoined(dir); !c.ok && !errors.Is(readErr, ErrNotJoined) {
+				t.Fatalf("a refused join left state behind: %v", readErr)
+			}
+
+			// In a reply, and a floor of the same scope with it.
+			f = newFakeFleet(t)
+			token = certificate(f, c.purpose, c.operator, c.cell)
+			floor := mustSign(t, f.root, signed.Floor, fleet.Floor{Version: 1, Operator: c.operator, Purpose: c.purpose, CellID: c.cell, MinSeq: 2})
+			dir = joinTest(t, f)
+			joined, err := ReadJoined(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = joined.addKeyCertificate(token); c.ok != (err == nil) {
+				t.Errorf("the certificate in a reply = %v", err)
+			}
+			if err = joined.addFloor(floor); c.ok != (err == nil) {
+				t.Errorf("the floor in a reply = %v", err)
+			}
+
+			// Read back from disk.
+			joined, _ = ReadJoined(dir)
+			joined.KeyCertificates = append(joined.KeyCertificates, token)
+			if err = joined.save(dir); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = ReadJoined(dir); c.ok != (err == nil) {
+				t.Errorf("state that holds the certificate = %v", err)
+			}
+		})
+	}
+}
+
+func TestStoredStateWithAFloorOfAnUnknownPurposeIsRefused(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	joined, err := ReadJoined(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if keys := tr.keys(fleet.PurposeLimits, now); len(keys) != 0 {
-		t.Errorf("another operator's limits key is in force: %+v", keys)
+	joined.Floors = map[string]uint64{"limits/every-cell": 2}
+	if err = joined.save(dir); err != nil {
+		t.Fatal(err)
 	}
-	floor := mustSign(t, f.root, signed.Floor, fleet.Floor{Version: 1, Operator: testOperator, Purpose: fleet.PurposeIdentity, CellID: "", MinSeq: 9})
-	if err := tr.addFloor(floor); err == nil {
-		t.Error("an identity floor for every cell was taken")
+	if _, err = ReadJoined(dir); err == nil || !strings.Contains(err.Error(), "floor for purpose") {
+		t.Fatalf("ReadJoined = %v", err)
 	}
 }
 
@@ -744,7 +985,7 @@ func TestAssignmentsLimitsAndRemovalsAreAppliedInOrderAndAgainAfterARestart(t *t
 	limitsKey := testKey(12)
 	now := time.Now()
 	certificate := fleet.Document{Kind: signed.KeyCertificate, Envelope: mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator,
-		Purpose: fleet.PurposeLimits, CellID: testCell, Seq: 1, PublicKey: pub(limitsKey), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(time.Hour))})}
+		Purpose: fleet.PurposeLimits, CellID: "", Seq: 1, PublicKey: pub(limitsKey), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(time.Hour))})}
 	remove := f.removeTeamOrder(nil)
 	// The reply lists them in another order than the one they are applied in.
 	f.answer = func(fleet.Report) (int, any) {
@@ -846,5 +1087,139 @@ func TestAssignmentsLimitsAndRemovalsAreAppliedInOrderAndAgainAfterARestart(t *t
 	defer mu.Unlock()
 	if len(calls) < 4 || !slices.Equal(calls[:4], want) {
 		t.Fatalf("after the restart applied %q, want %q", calls, want)
+	}
+}
+
+// An order id names one signed order, whatever the order asks for, and
+// keeps doing so across a restart: the same order again is taken as it
+// was, and another one under its id does nothing and is not acknowledged.
+func TestAnOrderIDNamesOneSignedOrder(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	var removed []string
+	restart := func() *worker {
+		t.Helper()
+		joined, err := ReadJoined(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := loadKey(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &worker{dataDir: dir, joined: joined, key: key, opts: Options{
+			RemoveTeam: func(_ context.Context, _, _, _, envelope string, _ []ed25519.PublicKey, _ time.Time) error {
+				removed = append(removed, envelope)
+				return nil
+			},
+		}}
+	}
+	take := func(w *worker, order string) error {
+		t.Helper()
+		_, err := w.apply(context.Background(), fleet.ReportReply{Orders: []string{order}}, time.Now())
+		return err
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "came before as another signed order") {
+			t.Fatalf("%s = %v, want it refused as another order under a known id", what, err)
+		}
+	}
+	deadline := func(d time.Duration) func(*fleet.MachineOrder) {
+		return func(o *fleet.MachineOrder) { o.Deadline = signed.At(time.Now().Add(d)) }
+	}
+	remove := f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.OrderID = "order-1" })
+	otherRemove := f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.OrderID, o.TeamID = "order-1", "tzyxwvutsrqpo" })
+	drain := f.drainOrder(f.placement, "order-2", deadline(4*time.Hour))
+	otherDrain := f.drainOrder(f.placement, "order-2", deadline(time.Hour))
+
+	w := restart()
+	if err := take(w, remove); err != nil {
+		t.Fatal(err)
+	}
+	if err := take(w, remove); err != nil {
+		t.Fatalf("the same removal again = %v", err)
+	}
+	refused("another removal under the id", take(w, otherRemove))
+	refused("a drain under a removal's id", take(w, f.drainOrder(f.placement, "order-1", nil)))
+	if mark, err := ReadDrain(dir); err != nil || mark != nil {
+		t.Fatalf("a refused drain order left the mark %+v, %v", mark, err)
+	}
+
+	if err := take(w, drain); err != nil {
+		t.Fatal(err)
+	}
+	refused("another drain under the id", take(w, otherDrain))
+	refused("a removal under a drain's id", take(w, f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.OrderID = "order-2" })))
+
+	w = restart()
+	refused("another removal under the id, after a restart", take(w, otherRemove))
+	refused("another drain under the id, after a restart", take(w, otherDrain))
+	// The mark is gone, as after a crash, and the id is still the first
+	// order's.
+	if err := os.Remove(drainPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	refused("another drain under the id, with no mark", take(w, otherDrain))
+	if mark, err := ReadDrain(dir); err != nil || mark != nil {
+		t.Fatalf("a refused drain order left the mark %+v, %v", mark, err)
+	}
+	if err := take(w, drain); err != nil {
+		t.Fatalf("the same drain order after a restart = %v", err)
+	}
+	if err := take(w, remove); err != nil {
+		t.Fatalf("the same removal after a restart = %v", err)
+	}
+	mark, err := ReadDrain(dir)
+	if err != nil || mark == nil || mark.OrderID != "order-2" || time.Until(mark.Deadline) < 3*time.Hour {
+		t.Fatalf("drain mark = %+v, %v; want the first order's", mark, err)
+	}
+	if want := []string{remove, remove, remove}; !slices.Equal(removed, want) {
+		t.Fatalf("removals handed on: %d, want the first order three times and no other", len(removed))
+	}
+}
+
+// The id is on disk before the order is handed on, so an order that came
+// before a crash is still the only one its id names.
+func TestAnOrderIDIsRecordedBeforeTheOrderIsHandedOn(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	joined, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := loadKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove := f.removeTeamOrder(nil)
+	var onDisk string
+	w := &worker{dataDir: dir, joined: joined, key: key, opts: Options{
+		RemoveTeam: func(context.Context, string, string, string, string, []ed25519.PublicKey, time.Time) error {
+			stored, readErr := ReadJoined(dir)
+			if readErr != nil {
+				return readErr
+			}
+			onDisk = stored.Orders["remove-1"]
+			return errors.New("the machine stopped here")
+		},
+	}}
+	if _, err = w.apply(context.Background(), fleet.ReportReply{Orders: []string{remove}}, time.Now()); err == nil {
+		t.Fatal("apply passed a removal that failed")
+	}
+	sum := sha256.Sum256([]byte(remove))
+	if onDisk != hex.EncodeToString(sum[:]) {
+		t.Fatalf("on disk when the order was handed on: %q, want the SHA-256 of the signed order", onDisk)
+	}
+}
+
+func TestOneProcessServesAMachine(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitReport(t, f, "a report", func(fleet.Report) bool { return true })
+	err := Serve(context.Background(), dir, Options{})
+	if err == nil || !strings.Contains(err.Error(), "another process serves this machine") {
+		t.Fatalf("a second Serve = %v", err)
 	}
 }

@@ -192,9 +192,8 @@ func hostFleetServe(ctx context.Context, dir string) error {
 // hostSelfTest prints every check of this machine and what it read. A
 // machine that joined a fleet is held to the fleet's settings, the round
 // trip included; any other to profile.
-func hostSelfTest(ctx context.Context, w io.Writer, dataDir, profile string) error {
-	m := fleetMachine(dataDir)
-	joined, err := fleetlink.ReadJoined(dataDir)
+func hostSelfTest(ctx context.Context, w io.Writer, m fleetlink.Machine, profile string) error {
+	joined, err := fleetlink.ReadJoined(m.DataDir)
 	if err != nil && !errors.Is(err, fleetlink.ErrNotJoined) {
 		return err
 	}
@@ -220,7 +219,7 @@ func hostSelfTest(ctx context.Context, w io.Writer, dataDir, profile string) err
 		case !pass:
 			mark = "warn"
 		}
-		_, _ = fmt.Fprintf(w, "%s  %-22s %s\n", mark, name, detail)
+		_, _ = fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%s  %-22s %s", mark, name, detail), " "))
 	}
 	for _, f := range m.Probe(settings) {
 		line(string(f.Check), f.Pass, f.Enforced, f.Detail)
