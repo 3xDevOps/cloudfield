@@ -31,6 +31,8 @@ versions before following instructions for a different release.
 - **The server is short of resources** - Ask the operator to check
   [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
   before retrying.
+- **`Paused by the operator`** - The person who runs the server paused
+  this one session: see [A session paused by the operator](#a-session-paused-by-the-operator).
 
 ## Getting help
 
@@ -1227,6 +1229,22 @@ restart it tells of a VM it finds frozen, and of no earlier freeze or save.
 The session's own agent reads the same lines as `vm_held_back` in `aether-internal
 status` and `aether_status` ([coordination.md](coordination.md)), as
 evidence, not proof, that a timeout was the machine's and not its work's.
+
+## A session paused by the operator
+
+On an [operator-managed server](install.md#operator-managed-servers) the
+operator can pause one session. It shows as paused with
+`Paused by the operator: <reason>`, and no message, watch or schedule
+wakes it. Mail sent to it is kept. Your other sessions keep running.
+
+A session that shows `Paused by the operator: <reason>. Resume the
+session to continue.` is yours to resume with `cfd resume <session>`.
+Otherwise `cfd resume <session>` answers one of two lines:
+
+- `Paused by the operator: <reason>. An admin can resume it.` - A member
+  with the admin or super admin role runs `cfd resume <session>`.
+- `Paused by the operator: <reason>. Only the operator can resume it.` -
+  Ask the operator. Nobody on the server can resume it.
 
 ## Capture an unresponsive host
 

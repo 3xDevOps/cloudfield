@@ -354,7 +354,11 @@ func (s *Scheduler) Stalled(run domain.RunID, activity domain.RunActivity) domai
 func (s *Scheduler) Warning(run domain.RunID, activity domain.RunActivity) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entry := s.runs[run]; entry != nil && entry.activity == activity {
+	entry := s.runs[run]
+	if note := s.operatorNoteLocked(run, entry); note != "" {
+		return note
+	}
+	if entry != nil && entry.activity == activity {
 		return entry.warned
 	}
 	return ""

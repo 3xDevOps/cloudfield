@@ -1121,6 +1121,78 @@ Reboot only after a successful response. A failed request reopens
 admission. Fix the reported error and retry. A runtime that cannot save
 a session VM prevents preparation.
 
+#### Hold one session
+
+A hold pauses one session and leaves every other session running. Only
+this socket sets or releases one. Holds are stored: unsetting
+`operator-file` removes the socket and leaves every existing hold in
+force, so release them first.
+
+Set `run_id` to the session's id, such as `run_id=run-1a2b3c4d5e`.
+
+```sh
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST -d '{"source":"provider","reason":"Held for review, ticket 1234"}' \
+  "http://localhost/v1/sessions/${run_id:?}/hold"
+```
+
+`source` is `provider` or `detector`. `reason` is one line of 1 to 200
+bytes that the session's members read. The session's sandbox is frozen in
+memory as [`cfd pause`](teams.md) freezes it. A session that is asleep,
+has no sandbox or has ended is held as it is. While the hold lasts no
+message, watch, schedule or member wakes, resumes or reopens the session,
+across server restarts too. Mail sent to it is kept. The session shows as
+paused with `Paused by the operator: <reason>`, also after it has ended.
+A held session's sandbox is not released while it is unused, and a
+`cfd free` of it is refused. Ending a held session whose VM does not
+run keeps its checkout as it is: the VM is not started to save it.
+
+`503` means the hold is recorded and already refuses every wake, but the
+sandbox is not proved frozen yet: the session was launching, starting,
+waking or busy with another operation, or the runtime has not answered
+the freeze. Send the same request again. The server also tries again
+about once a minute, and freezes the sandbox once the session runs and
+the runtime answers. After a restart a request waits until the server
+has recovered its sessions. `404` is an unknown session. `409` is a
+refused value, with the reason in the body.
+
+| Source | Who ends the hold |
+| -- | -- |
+| `provider` | You, with a release. A member's resume answers `Paused by the operator: <reason>. Only the operator can resume it.` |
+| `detector` | You, or a member with the admin or super admin role who resumes the session: the hold ends when that resume works, and stays when it is refused. Other members read `Paused by the operator: <reason>. An admin can resume it.` |
+
+A second hold on a held session replaces its source and reason, except
+that `detector` never replaces `provider`.
+
+```sh
+sudo curl --unix-socket /var/lib/aether/operator.sock \
+  http://localhost/v1/sessions/holds
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST -d '{"reason":"Review closed, ticket 1234"}' \
+  "http://localhost/v1/sessions/${run_id:?}/release"
+```
+
+A release needs a reason. It resumes a sandbox the hold froze. A session
+its member had paused before the hold stays paused, and a sleeping one
+wakes on its next use. Each hold, release and admin resume is written to
+the audit log as `operator.hold` or `operator.release` with the session,
+source and reason.
+
+To pause a session that any member who steers it may resume, post a
+reason to `pause-unattended` instead:
+
+```sh
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST -d '{"reason":"no one has used it for 12 hours"}' \
+  "http://localhost/v1/sessions/${run_id:?}/pause-unattended"
+```
+
+The session shows as paused with `Paused by the operator: <reason>.
+Resume the session to continue.` until `cfd resume <session>`. The
+request is refused with `409` for a session that is held, already
+paused, asleep, starting or without a sandbox. It is written to the
+audit log as `operator.pause`.
+
 ### Keep the server reachable under load
 
 The server creates every container it starts, for sessions, terminals, the
