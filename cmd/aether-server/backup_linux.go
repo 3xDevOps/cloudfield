@@ -19,7 +19,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -105,10 +104,8 @@ func archiveSnapshot(dir, output string) (string, error) {
 	if err = errors.Join(err, db.Close()); err != nil {
 		return "", err
 	}
-	for _, refusal := range refusals {
-		if refusal.Outcome == domain.PublishCheckoutKept || refusal.Outcome.Failed() {
-			return "", fmt.Errorf("%s: park the kept checkout before taking a backup", refusal.Key)
-		}
+	if len(refusals) != 0 {
+		return "", fmt.Errorf("%s: park the kept checkout before taking a backup", refusals[0].Key)
 	}
 	f, err := os.CreateTemp(filepath.Dir(output), ".backup-*")
 	if err != nil {
@@ -261,13 +258,23 @@ func portableState(dir, overlay, name string, pause bool) error {
 		if err != nil {
 			return err
 		}
-	} else if path := strings.TrimSuffix(string(data), "\n"); filepath.IsAbs(path) {
-		store := strings.Split(name, "/")[1]
+	} else {
+		path := strings.TrimSuffix(string(data), "\n")
+		history := strings.Split(name, "/")[1]
 		reader := filepath.Base(filepath.Dir(path))
-		if (reader != "checked-objects" && reader != "checkout-reader") || !strings.HasSuffix(path, "/"+store+"/"+reader+"/objects") {
+		local := "../" + reader + "/objects"
+		repo := "../../../repos/" + reader + "/objects"
+		switch {
+		case strings.ContainsAny(path, "\n\r\x00") || filepath.Clean(path) != path:
+			return fmt.Errorf("unsupported file in snapshot: %s", name)
+		case (reader == "checked-objects" || reader == "checkout-reader") &&
+			(path == local || filepath.IsAbs(path) && strings.HasSuffix(path, "/"+history+"/"+reader+"/objects")):
+			data = []byte(local + "\n")
+		case strings.HasSuffix(reader, ".git") && (path == repo || filepath.IsAbs(path) && strings.HasSuffix(path, "/repos/"+reader+"/objects")):
+			data = []byte(repo + "\n")
+		default:
 			return fmt.Errorf("unsupported file in snapshot: %s", name)
 		}
-		data = []byte("../" + reader + "/objects\n")
 	}
 	path := filepath.Join(overlay, name)
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {

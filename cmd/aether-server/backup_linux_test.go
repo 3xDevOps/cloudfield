@@ -163,12 +163,17 @@ func TestBackupRestoreConversation(t *testing.T) {
 	if err = copyDB.ClaimRunSandbox(ctx, got); err != nil {
 		t.Fatal(err)
 	}
-	// The last VM watch can leave only a kept-checkout record.
-	if err = db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: run.ID, Key: run.ID, Workspace: w.ID, Outcome: domain.PublishCheckoutKept, UpdatedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = archiveSnapshot(src, archive+".kept"); err == nil || !strings.Contains(err.Error(), "park") {
-		t.Fatalf("unparked VM: %v", err)
+	// A kept checkout can retain an earlier refusal instead of checkout-kept.
+	for _, outcome := range []domain.PublishOutcome{
+		domain.PublishCheckoutKept, domain.PublishRefused, domain.PublishBranchMoved,
+		domain.PublishBranchDeleted, domain.PublishCommitFailed, domain.PublishFailed,
+	} {
+		if err = db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: run.ID, Key: run.ID, Workspace: w.ID, Outcome: outcome, Bound: 1024, UpdatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = archiveSnapshot(src, archive+".kept"); err == nil || !strings.Contains(err.Error(), "park") {
+			t.Fatalf("unparked %s: %v", outcome, err)
+		}
 	}
 }
 
@@ -200,6 +205,34 @@ func TestBackupOptIn(t *testing.T) {
 			if strings.Contains(out.String(), "\n  "+command+" ") != (enabled == "1") {
 				t.Fatalf("unexpected %s visibility with CLOUDFIELD_BACKUP=%q", command, enabled)
 			}
+		}
+	}
+}
+
+func TestVMLiveAlternate(t *testing.T) {
+	d, overlay := t.TempDir(), t.TempDir()
+	file := "checkouts/run-live.diffsnap/objects/info/alternates"
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(d, file)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const relative = "../../../repos/ws-demo.git/objects\n"
+	for _, path := range []string{"/old/repos/ws-demo.git/objects\n", relative, "/old/repos/ws-demo.git/objects\n/outside\n", "../../../../repos/ws-demo.git/objects\n"} {
+		if err := os.WriteFile(filepath.Join(d, file), []byte(path), 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := snapshotFiles(d, overlay, io.Discard)
+		if strings.Contains(path, "outside") || strings.HasPrefix(path, "../../../../") {
+			if err == nil {
+				t.Fatalf("accepted alternate %q", path)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := os.ReadFile(filepath.Join(overlay, file))
+		if err != nil || string(p) != relative {
+			t.Fatalf("expected portable workspace alternate, got %q, %v", p, err)
 		}
 	}
 }

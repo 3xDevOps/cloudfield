@@ -2394,9 +2394,10 @@ Point `data-dir` at the recovered directory. Reapply member removals and
 credential changes made after the snapshot before allowing access.
 Check that a conversation opens and the server ID is unchanged. An open
 session resumes in a new sandbox. A session you paused stays paused.
-A launch that had no branch and a Background session without a resumable
-conversation return as interrupted. Check recent work before continuing
-a turn that may already have run.
+If a checkout had no branch yet, the launch stays interrupted. Start a new
+session for that task. A Background session without a resumable conversation
+also returns as interrupted. Check recent work before continuing a turn
+that may already have run.
 
 ### Data under the other name or set aside
 

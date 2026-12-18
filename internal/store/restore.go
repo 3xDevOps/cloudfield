@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ func ControllerEpoch(dataDir string) (uint64, error) {
 	}
 	return epoch, nil
 }
+
+// RestoreBeforeCheckout marks a launch with no branch to reopen.
+const RestoreBeforeCheckout = "the backup was taken before checkout finished. Start a new session."
 
 // ReconcileRestore runs on an unpublished copy. A failure discards the
 // whole copy, including any committed changes to individual sessions.
@@ -100,13 +104,17 @@ func (d *DB) ReconcileRestore(ctx context.Context, target string) error {
 		var finished *time.Time
 		// A launch without a checkout cannot resume. Background sessions
 		// without ACP need the mode conversion performed on reopening.
-		if run.Branch == "" || run.Mode == domain.LaunchHeadless && !run.ACP {
+		reason := "server restored from backup; check recent work before resuming"
+		incomplete := run.Branch == "" || slices.ContainsFunc(run.Extras, func(repo domain.RunRepo) bool { return repo.Branch == "" })
+		if incomplete {
+			reason = RestoreBeforeCheckout
+		}
+		if incomplete || run.Mode == domain.LaunchHeadless && !run.ACP {
 			status, activity, finished = domain.RunInterrupted, "", &now
 		} else if run.Status == status {
 			continue
 		}
-		if _, err := d.UpdateRunStatus(ctx, run.ID, status,
-			"server restored from backup; check recent work before resuming", activity, run.StartedAt, finished); err != nil {
+		if _, err := d.UpdateRunStatus(ctx, run.ID, status, reason, activity, run.StartedAt, finished); err != nil {
 			return fmt.Errorf("restore session %s: %w", run.ID, err)
 		}
 	}

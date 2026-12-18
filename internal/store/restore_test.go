@@ -100,19 +100,20 @@ func TestRestoreLaunchState(t *testing.T) {
 	extra := mustCreateWorkspace(t, db)
 	target := t.TempDir()
 	for _, tc := range []struct {
-		mode   domain.LaunchMode
-		branch string
-		want   domain.RunStatus
+		mode                domain.LaunchMode
+		branch, extraBranch string
+		want                domain.RunStatus
 	}{
-		{domain.LaunchTUI, "", domain.RunInterrupted},
-		{domain.LaunchHeadless, "background", domain.RunInterrupted},
-		{domain.LaunchTUI, "live", domain.RunNeedsAttention},
+		{domain.LaunchTUI, "", "lib", domain.RunInterrupted},
+		{domain.LaunchTUI, "partial", "", domain.RunInterrupted},
+		{domain.LaunchHeadless, "background", "lib", domain.RunInterrupted},
+		{domain.LaunchTUI, "live", "lib", domain.RunNeedsAttention},
 	} {
 		run := &domain.Run{WorkspaceID: w.ID, MemberID: m.ID, Status: domain.RunRunning, Mode: tc.mode, Harness: "claude", Branch: tc.branch, Worktree: "/old/checkout"}
 		if err := db.CreateRun(ctx, run); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.SetRunRepos(ctx, run.ID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "lib", Path: "/repos/lib", Worktree: "/old/lib", Branch: "lib"}}); err != nil {
+		if err := db.SetRunRepos(ctx, run.ID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "lib", Path: "/repos/lib", Worktree: "/old/lib", Branch: tc.extraBranch}}); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.ReconcileRestore(ctx, target); err != nil {
