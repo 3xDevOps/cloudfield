@@ -33,7 +33,7 @@ for it. It never takes either from the document.
 | Limits | `limits`, `settings` |
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
-| A certified worker | [`usage-record`](#the-usage-record) |
+| A certified worker | [`usage-record`](#the-usage-record), [`worker-inventory`, `worker-inventory-request`](worker-inventory.md) |
 
 This module defines the payloads of `placement-grant`,
 [`placement-lease`](#the-placement-lease),

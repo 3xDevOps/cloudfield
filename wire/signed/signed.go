@@ -46,6 +46,9 @@ const (
 	LeaseCreate Kind = "lease-create"
 
 	UsageRecord Kind = "usage-record"
+
+	WorkerInventory        Kind = "worker-inventory"
+	WorkerInventoryRequest Kind = "worker-inventory-request"
 )
 
 // MaxBytes is the longest envelope a reader takes, and MaxLargeBytes the
@@ -68,7 +71,8 @@ func limit(kind Kind) int {
 	case Limits, Settings:
 		return MaxLargeBytes
 	case KeyCertificate, Floor, TeamCertificate, MachineCertificate, DenyList, OwnerStatement, ServeOrder,
-		PlacementGrant, PlacementLease, MachineOrder, LeaseCreate, UsageRecord:
+		PlacementGrant, PlacementLease, MachineOrder, LeaseCreate, UsageRecord,
+		WorkerInventory, WorkerInventoryRequest:
 		return MaxBytes
 	}
 	return 0

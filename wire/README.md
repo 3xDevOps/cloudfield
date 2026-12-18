@@ -14,6 +14,7 @@ when it gains a dependency outside the list in that file.
 | `signed` | The envelope every signed document travels in | [docs/signed-documents.md](docs/signed-documents.md) |
 | `placement/v1` | The placement grant, which lets a worker create one thing, and the placement lease and create statement that stand in for it | [docs/signed-documents.md](docs/signed-documents.md#the-placement-grant) |
 | `usage/v1` | A worker's signed state interval for one session attempt | [docs/signed-documents.md](docs/signed-documents.md#the-usage-record) |
+| `inventory/v1` | What a worker tells its fleet service it holds | [docs/worker-inventory.md](docs/worker-inventory.md) |
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
 | `helper/v1` | The calls the reference worker makes to the helper in a VM to run a program | [docs/helper-calls.md](docs/helper-calls.md) |
@@ -48,6 +49,8 @@ same:
   under a lease and under a serve order: each payload, its envelope and the
   envelope's SHA-256. The placement key has a seed of 32 bytes of `0x01`
   and the controller's key one of 32 bytes of `0x02`.
+- `inventory/v1/testdata/vectors.json`: each signed payload, its envelope and
+  the envelope's SHA-256. The worker's key has a seed of 32 bytes of `0x03`.
 - `signed/signed_test.go` and `placement/v1/grant_test.go`: an envelope and
   a grant signed with the Ed25519 key whose seed is 32 bytes of `0x01`.
 
