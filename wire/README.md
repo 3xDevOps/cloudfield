@@ -44,7 +44,7 @@ same:
 - `worker/v1/testdata/vectors.json`: every message as JSON and as its
   encoding.
 - `link/v1/link_test.go`: every message and its encoding.
-- `placement/v1/testdata/lease.json` holds a lease and a create statement
+- `placement/v1/testdata/lease.json` holds two leases and a create statement
   under a lease and under a serve order: each payload, its envelope and the
   envelope's SHA-256. The placement key has a seed of 32 bytes of `0x01`
   and the controller's key one of 32 bytes of `0x02`.

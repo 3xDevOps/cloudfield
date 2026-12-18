@@ -85,6 +85,28 @@ func TestLeaseVector(t *testing.T) {
 	}
 }
 
+// One cap for every machine is the same cap written beside each.
+func TestLeaseVectorWithOneCap(t *testing.T) {
+	uniform := testLease()
+	uniform.Workers, uniform.Seq = []LeaseWorker{{"w1", 4}, {"w2", 4}, {"w3", 4}}, 13
+	doc, err := SignLease(testKey(1), uniform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkVector(t, vectors(t)["lease_one_cap"], doc)
+	l, err := OpenLease(doc, pub(testKey(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, worker := range []string{"w1", "w2", "w3"} {
+		h := testHolder()
+		h.Worker = worker
+		if got, err := l.Check(h, issued.Add(time.Hour)); err != nil || got != 4 {
+			t.Errorf("Check on %s = %d, %v, want 4", worker, got, err)
+		}
+	}
+}
+
 func TestOpenLeaseRefuses(t *testing.T) {
 	key := testKey(1)
 	payload := vectors(t)["lease"].Payload
