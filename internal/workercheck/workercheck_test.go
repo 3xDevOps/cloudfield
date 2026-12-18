@@ -27,16 +27,15 @@ var t0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 // team certificate writes it.
 var controller = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
 
-// A worker's three readers are the fleet link's hooks for a document.
+// A worker's readers are the fleet link's hooks.
 var _ = func(w *Worker) fleetlink.Options {
-	return fleetlink.Options{ApplyPolicy: w.ApplyPolicy, ApplyAssignment: w.ApplyAssignment, RemoveTeam: w.RemoveTeam}
+	return fleetlink.Options{
+		ApplyPolicy: w.ApplyPolicy, ApplyAssignment: w.ApplyAssignment, RemoveTeam: w.RemoveTeam,
+		ApplyDenyList: w.ApplyDenyList, StaleLimits: w.StaleLimits,
+	}
 }
 
-var (
-	_ fleetlink.Check          = (*Worker)(nil).ApplyDenyList
-	_ func(time.Time) []string = (*Worker)(nil).StaleLimits
-	_ Enforcer                 = (*SliceEnforcer)(nil)
-)
+var _ Enforcer = (*SliceEnforcer)(nil)
 
 type signers struct{ identity, placement ed25519.PrivateKey }
 

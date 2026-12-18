@@ -187,22 +187,7 @@ var capCases = []ruleCase{
 		u, on := slicesOn(t, b, &fails)
 		b.restart()
 		unitA, unitB := u.unit(t, b.a.team), u.unit(t, b.b.team)
-		// first is where call first shows among the unit calls after from.
-		first := func(from int, call string) int {
-			u.mu.Lock()
-			defer u.mu.Unlock()
-			for i := from; i < len(u.calls); i++ {
-				if strings.HasPrefix(u.calls[i], call) {
-					return i
-				}
-			}
-			return -1
-		}
-		calls := func() int {
-			u.mu.Lock()
-			defer u.mu.Unlock()
-			return len(u.calls)
-		}
+		first, calls := u.first, u.n
 		checkedFirst := func(what string, from int, team teamkey.Key, unit string, capBytes int64) {
 			t.Helper()
 			check, start := first(from, fmt.Sprintf("check %s %d", team, capBytes)), first(from, "start "+unit)
@@ -290,6 +275,141 @@ var capCases = []ruleCase{
 			t.Errorf("control: a create at the limits there: %v", err)
 		}
 		refused(t, "a create over the limits there", b.checked(b.a, "a4", 0, 9000, start), workercheck.ErrOverLimits)
+	}},
+}
+
+var afterCapCases = []ruleCase{
+	{name: "cap-is-reported-once-the-slice-has-it", run: func(t *testing.T) {
+		b := newBench(t)
+		var fails error
+		u, on := slicesOn(t, b, &fails)
+		b.restart()
+		unitA := u.unit(t, b.a.team)
+		// inOrder wants the check, the slice's setting and the report of
+		// capBytes for team A, in that order, among the calls from from.
+		inOrder := func(what string, from int, capBytes int64) {
+			t.Helper()
+			check := u.first(from, fmt.Sprintf("check %s %d", b.a.team, capBytes))
+			set := u.first(from, "set "+unitA+" ")
+			after := u.first(from, fmt.Sprintf("after %s %d", b.a.team, capBytes))
+			if capBytes == 0 {
+				check = 0
+			}
+			if check < 0 || set < check || after < set {
+				t.Errorf("%s: check at %d, slice set at %d, cap of %d reported at %d; want that order", what, check, set, capBytes, after)
+			}
+		}
+		limits := func(seq uint64, memory int64) string {
+			return b.limitsOf(b.a.team, seq, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = memory })
+		}
+		inOrder("at a start", 0, 16*gib)
+
+		from := u.n()
+		if err := b.policy(signed.Limits, limits(2, 4*gib)); err != nil {
+			t.Fatal(err)
+		}
+		inOrder("a lower cap", from, 4*gib)
+
+		// The slice does not take the cap: nothing is reported.
+		dir, err := teamslice.Path(u.root, b.a.team)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, "memory.current"), "3221225472\n")
+		from = u.n()
+		refused(t, "a cap under what the slice holds", b.policy(signed.Limits, limits(3, 2*gib)), teamslice.ErrOverCap)
+		if at := u.first(from, "after "); at >= 0 {
+			t.Errorf("a cap the slice did not take was reported: %s", u.calls[at])
+		}
+		write(t, filepath.Join(dir, "memory.current"), "1073741824\n")
+		from = u.n()
+		if err = b.policy(signed.Limits, limits(3, 2*gib)); err != nil {
+			t.Fatal(err)
+		}
+		inOrder("the same cap once the slice holds less", from, 2*gib)
+
+		// The report fails: the limits are not acknowledged, the team
+		// starts nothing, and the same limits again go the whole way.
+		report := on.AfterCap
+		failed := errors.New("the report was not taken")
+		on.AfterCap = func(context.Context, teamkey.Key, int64) error { return failed }
+		refused(t, "limits whose report fails", b.policy(signed.Limits, limits(4, 8*gib)), failed)
+		refused(t, "a create after the failed report", b.checked(b.a, "a1", 0, 1000, start), workercheck.ErrLimitsPending)
+		on.AfterCap = report
+		from = u.n()
+		if err = b.policy(signed.Limits, limits(4, 8*gib)); err != nil {
+			t.Fatal(err)
+		}
+		inOrder("the same limits after the failed report", from, 8*gib)
+		if err = b.checked(b.a, "a1", 0, 1000, start); err != nil {
+			t.Errorf("control: a create once the report was taken: %v", err)
+		}
+
+		// No cap any more is reported as 0, and so is the slice's removal,
+		// after the slice stopped.
+		from = u.n()
+		if err = b.policy(signed.Limits, limits(5, 0)); err != nil {
+			t.Fatal(err)
+		}
+		inOrder("limits with no memory limit", from, 0)
+		if err = b.w.Destroy(b.link(b.a), "a1"); err != nil {
+			t.Fatal(err)
+		}
+		b.withdraw(b.a.team, 2)
+		from = u.n()
+		if err = b.remove(b.removal("rm-1", b.a.team, 7, 2), start); err != nil {
+			t.Fatal(err)
+		}
+		stop, after := u.first(from, "stop "+unitA), u.first(from, fmt.Sprintf("after %s 0", b.a.team))
+		if stop < 0 || after < stop {
+			t.Errorf("the removal: slice stopped at %d, reported at %d; want the report after the stop", stop, after)
+		}
+		if at := u.first(from, fmt.Sprintf("after %s", b.b.team)); at >= 0 {
+			t.Errorf("team A's removal reported on team B: %s", u.calls[at])
+		}
+	}},
+	{name: "settings-keep-a-cap-that-waits", run: func(t *testing.T) {
+		b := newBench(t)
+		var fails error
+		u, _ := slicesOn(t, b, &fails)
+		b.restart()
+		unitA := u.unit(t, b.a.team)
+		lower := b.limitsOf(b.a.team, 2, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 4 * gib })
+		settings := seal(t, b, signed.Settings, signedSettings)
+
+		// Team A's lower cap waits for its check. Settings arrive, and
+		// every slice is set again.
+		fails = errors.New("the team's memory is not ready for the cap")
+		refused(t, "limits whose cap the check refuses", b.policy(signed.Limits, lower), fails)
+		from := u.n()
+		refused(t, "settings while the check refuses the cap that waits", b.policy(signed.Settings, settings), fails)
+		if u.n() != from {
+			t.Errorf("settings reached a slice past the check: %v", u.calls[from:])
+		}
+		fails = nil
+		if err := b.policy(signed.Settings, settings); err != nil {
+			t.Fatalf("the same settings once the check passes: %v", err)
+		}
+		// The slice got the cap that waited, through its check, and never
+		// the one from before.
+		check, set := u.first(from, fmt.Sprintf("check %s %d", b.a.team, 4*gib)), u.first(from, "set "+unitA+" ")
+		if check < 0 || set < check || !slices.Contains(u.last(unitA), "MemoryMax=4294967296") {
+			t.Errorf("after the settings: check at %d, slice set at %d to %v; want the cap of 4 GiB, checked first", check, set, u.last(unitA))
+		}
+		for _, old := range []string{fmt.Sprintf("check %s %d", b.a.team, 16*gib), fmt.Sprintf("after %s %d", b.a.team, 16*gib)} {
+			if at := u.first(from, old); at >= 0 {
+				t.Errorf("the settings went back to team A's cap from before: %s", u.calls[at])
+			}
+		}
+		// The limits themselves are still not acknowledged: the team
+		// starts nothing until they are sent again and taken.
+		refused(t, "a create before the limits are taken", b.checked(b.a, "a1", 0, 1000, start), workercheck.ErrLimitsPending)
+		if err := b.policy(signed.Limits, lower); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.checked(b.a, "a1", 0, 1000, start); err != nil {
+			t.Errorf("control: a create once the limits are taken: %v", err)
+		}
 	}},
 }
 
@@ -554,6 +674,10 @@ func slicesOn(t *testing.T, b *bench, fails *error) (*units, *workercheck.SliceE
 			u.record(fmt.Sprintf("check %s %d", team, capBytes))
 			return nil
 		},
+		AfterCap: func(_ context.Context, team teamkey.Key, capBytes int64) error {
+			u.record(fmt.Sprintf("after %s %d", team, capBytes))
+			return nil
+		},
 	}
 	b.slices = on
 	return u, on
@@ -587,6 +711,26 @@ func (u *units) unit(t *testing.T, key teamkey.Key) string {
 		t.Fatal(err)
 	}
 	return name
+}
+
+// first is where a call that starts with prefix first shows at or after
+// from, or -1.
+func (u *units) first(from int, prefix string) int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for i := from; i < len(u.calls); i++ {
+		if strings.HasPrefix(u.calls[i], prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+// n counts the calls so far.
+func (u *units) n() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.calls)
 }
 
 // last is the properties unit was last set to.

@@ -30,6 +30,10 @@ type SliceEnforcer struct {
 	// before the cap is set on its slice, and refuses a cap the team's
 	// memory is not ready for. A machine that sets caps needs it.
 	BeforeCap func(ctx context.Context, team teamkey.Key, capBytes int64) error
+	// AfterCap, when set, is called each time a team's slice was set,
+	// with the cap it now has, 0 for none, and with 0 once the slice is
+	// removed.
+	AfterCap func(ctx context.Context, team teamkey.Key, capBytes int64) error
 	// Team is what a team has on this machine now.
 	Team func(teamkey.Key) teamslice.Team
 	// Receipt reports whether team's server has confirmed that the bytes
@@ -41,7 +45,10 @@ type SliceEnforcer struct {
 
 	mu       sync.Mutex
 	settings Settings
-	limits   map[teamkey.Key]operator.Limits
+	// limits is what each team was last asked to be held to, set on its
+	// slice yet or not: setting every slice again never goes back to a
+	// limit from before.
+	limits map[teamkey.Key]operator.Limits
 }
 
 func (s *SliceEnforcer) apply(ctx context.Context, team teamkey.Key, l operator.Limits, set Settings) error {
@@ -68,20 +75,27 @@ func (s *SliceEnforcer) apply(ctx context.Context, team teamkey.Key, l operator.
 			return err
 		}
 	}
-	return s.Manager.Apply(ctx, team, shape)
+	if err := s.Manager.Apply(ctx, team, shape); err != nil {
+		return err
+	}
+	return s.after(ctx, team, shape.MemoryMaxBytes)
+}
+
+func (s *SliceEnforcer) after(ctx context.Context, team teamkey.Key, capBytes int64) error {
+	if s.AfterCap == nil {
+		return nil
+	}
+	return s.AfterCap(ctx, team, capBytes)
 }
 
 func (s *SliceEnforcer) TeamLimits(ctx context.Context, team teamkey.Key, l operator.Limits) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.apply(ctx, team, l, s.settings); err != nil {
-		return err
-	}
 	if s.limits == nil {
 		s.limits = map[teamkey.Key]operator.Limits{}
 	}
 	s.limits[team] = l
-	return nil
+	return s.apply(ctx, team, l, s.settings)
 }
 
 // CellSettings sets every slice again: a slice's weight follows the
@@ -110,6 +124,9 @@ func (s *SliceEnforcer) TeamRemoved(ctx context.Context, team teamkey.Key) error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.Manager.Remove(ctx, team); err != nil {
+		return err
+	}
+	if err := s.after(ctx, team, 0); err != nil {
 		return err
 	}
 	if _, err := teamslice.RemoveTeam(s.DataDir, team, func(entry string) bool { return s.Receipt(team, entry) }); err != nil {
