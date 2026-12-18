@@ -16,7 +16,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/sharedhost"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
@@ -86,7 +85,7 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 	own := []string{filepath.Join("teams", string(team), "vm", run, rootDisk), filepath.Join("teams", string(team), "vm", run, dataDisk)}
 	rests := func(when string) {
 		t.Helper()
-		found, err := sharedhost.FindSecret(dataDir, [][]byte{[]byte(value)}, func(string) bool { return false })
+		found, err := disk.FilesHolding(dataDir, [][]byte{[]byte(value)}, func(string) bool { return false })
 		if err != nil {
 			t.Fatalf("%s: search the data directory: %v", when, err)
 		}
