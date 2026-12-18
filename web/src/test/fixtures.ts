@@ -609,6 +609,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     devArtifactDownload: vi.fn<Api['devArtifactDownload']>(async () => needsOverride('devArtifactDownload')),
     runDelete: vi.fn(async () => ({})),
     runPause: vi.fn(async () => ({})),
+    runStopWaiting: vi.fn(async () => ({})),
     runResume: vi.fn(async () => ({})),
     runWake: vi.fn(async () => ({})),
     runInterrupt: vi.fn(async () => ({})),
@@ -1007,6 +1008,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     hostMemberSet: vi.fn<Api['hostMemberSet']>(async () => needsOverride('hostMemberSet')),
     serverRunLimits: vi.fn<Api['serverRunLimits']>(async () => ({ limits: {}, default: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 }, effective: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 } })),
     serverLiveSessionLimit: vi.fn<Api['serverLiveSessionLimit']>(async () => ({ max_live_sessions_per_member: 0, most_live: 0 })),
+    serverAwakeSettings: vi.fn<Api['serverAwakeSettings']>(async () => needsOverride('serverAwakeSettings')),
+    serverAwake: vi.fn<Api['serverAwake']>(async () => ({ awake: 0, limit: 0, holding: [], others: [] })),
     serverReleaseChannelSet: vi.fn<Api['serverReleaseChannelSet']>(async (channel) => ({
       channel,
       previous: 'beta' as const,

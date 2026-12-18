@@ -719,6 +719,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 			s.mu.Unlock()
 		}()
 	}
+	defer s.noteAwake("paused")
 	s.mu.Lock()
 	var refused error
 	switch {
@@ -966,7 +967,15 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	}
 	workspace, cid, acp, appServer := entry.workspaceID, entry.containerID, entry.acp, entry.appServer
 	named, home := entry.harness == "codex" && entry.account.Login.Added(), entry.home
+	member := entry.memberID
 	s.mu.Unlock()
+	// A frozen sandbox holds no awake session, so its thaw takes one.
+	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: member, Unattended: actor == ""})
+	if err != nil {
+		return err
+	}
+	defer s.noteAwake("resumed")
+	defer awake.release()
 	var selected *domain.Run
 	if named {
 		var err error

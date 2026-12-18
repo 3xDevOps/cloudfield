@@ -63,6 +63,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.AssistantActions {
 		features = append(features, protocol.FeatureAssistantActions)
 	}
+	if s.cfg.AwakeSettings {
+		features = append(features, protocol.FeatureAwakeSettings)
+	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
 		if s.cfg.AssistantScreens {
@@ -429,7 +432,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	if waiting != nil {
-		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}
+		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting, s.awakeSettings(ctx).Wait())}
 		if waiting.Limits != nil {
 			res.Limits, res.LimitsAsked = limitsReceipt(*waiting.Limits, p.Limits)
 		}
@@ -563,6 +566,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	if attempt != nil {
 		in := attempt.intent
 		opts.ReservedRunID, opts.Intent, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, true, attempt.reclaim, false, ""
+		opts.AskedAt = in.CreatedAt
 	}
 	run, err := launchWithOptions(ctx, s.cfg.Runs, domain.WorkspaceID(p.WorkspaceID), member, account, p.Task, p.Harness, mode, opts)
 	if err != nil {
@@ -639,6 +643,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 			}
 		}
 	}
+	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		sandbox := s.cfg.Runs.Sandbox(run.ID)
@@ -764,8 +769,39 @@ func (s *Server) runSeen(ctx context.Context, member domain.MemberID, params jso
 	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
+// runPause pauses a session, and ends the wait of a resume of it: a pause
+// of a session that is paused already and whose resume waited only does
+// that.
 func (s *Server) runPause(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	return s.runAct(ctx, member, params, s.cfg.Runs.Pause)
+	p, perr := decodeParams[protocol.RunPauseParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.RunID == "" {
+		return nil, invalidParams("run_id is required")
+	}
+	run := domain.RunID(p.RunID)
+	waited, err := s.stopResume(ctx, run)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	// A stop of the wait alone never pauses, so one sent after the
+	// session resumed leaves it at work.
+	if p.StopWaiting {
+		return struct{}{}, nil
+	}
+	err = s.cfg.Runs.Pause(ctx, run, member)
+	// The pause of a session that cannot be paused again, as it is paused
+	// or ended, was the stop of its resume that waited.
+	if waited && err != nil {
+		if row, rerr := s.cfg.Store.GetRun(ctx, run); s.cfg.Runs.Paused(run) || rerr == nil && row.Status.Terminal() {
+			return struct{}{}, nil
+		}
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return struct{}{}, nil
 }
 
 const agentStartTheirs = "the shell in its agent's terminal is theirs to end"

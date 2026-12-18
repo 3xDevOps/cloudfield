@@ -514,6 +514,11 @@ type LaunchOptions struct {
 	// Queue refuses the launch without an admission of its own while
 	// launches wait for room, so it waits behind them.
 	Queue bool
+	// Unattended says no person waits for the launch, as a helper's start,
+	// and AskedAt is when a launch that waited was first asked for: a free
+	// awake session goes to a person's start first, then the oldest.
+	Unattended bool
+	AskedAt    time.Time
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
 	// Branch is the name a person gave the session's branch; empty lets

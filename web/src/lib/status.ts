@@ -204,7 +204,7 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: 'header'): Ru
     const next = closedWork(run)
     return { state: outcomeState(run.status)!, reason: finishedReason(run), ...(next && { next }) }
   }
-  if (isPaused(run, ctx)) return { state: 'paused', reason: 'Paused' }
+  if (isPaused(run, ctx)) return { state: 'paused', reason: run.resume_waiting ? 'Paused, waiting for a free session' : 'Paused' }
   return liveState(run, ctx)
 }
 

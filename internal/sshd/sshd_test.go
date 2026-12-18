@@ -372,7 +372,14 @@ func (p *fakePTY) setErr(err error) {
 
 type fakeRuns struct {
 	handoffOps map[string]bool
-	mu         sync.Mutex
+	// awake answers AwakeSessions, startOrder reorders StartOrder's
+	// answer and applyAwakeErr answers ApplyAwakeSettings.
+	awake         []domain.AwakeSession
+	startOrder    func([]domain.RunID) []domain.RunID
+	startWaits    []string
+	startLeft     []string
+	applyAwakeErr error
+	mu            sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
 	onHold func(domain.RunID) (func(), bool)
@@ -902,6 +909,34 @@ func (f *fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return scheduler.MachineStatus{} }
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
+
+func (f *fakeRuns) AwakeSessions() []domain.AwakeSession { return f.awake }
+
+func (f *fakeRuns) StartWaits(_ context.Context, queue string, ask domain.StartAsk) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startWaits = append(f.startWaits, queue+" "+string(ask.Run))
+	return nil
+}
+
+func (f *fakeRuns) StartLeft(queue string, run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startLeft = append(f.startLeft, queue+" "+string(run))
+}
+
+func (f *fakeRuns) StartOrder(_ context.Context, _ string, asks []domain.StartAsk) ([]domain.RunID, error) {
+	ids := make([]domain.RunID, len(asks))
+	for i, ask := range asks {
+		ids[i] = ask.Run
+	}
+	if f.startOrder != nil {
+		return f.startOrder(ids), nil
+	}
+	return ids, nil
+}
+
+func (f *fakeRuns) ApplyAwakeSettings(context.Context) error { return f.applyAwakeErr }
 
 func (f *fakeRuns) FinalizeBranch(_ context.Context, run domain.RunID) error {
 	f.mu.Lock()

@@ -381,6 +381,7 @@ type serveOptions struct {
 	assistantAccess      *bool
 	assistantCarry       *bool
 	assistantActions     *bool
+	awakeSettings        *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
@@ -447,6 +448,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once")
 	o.assistantActions = fs.Bool("assistant-actions", false,
 		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
+	o.awakeSettings = fs.Bool("awake-settings", false,
+		"let a super admin bound the sessions awake at once, in Settings → Server → Awake sessions (docs/environments.md#awake-sessions)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
@@ -613,6 +616,7 @@ func serve(args []string) error {
 		AssistantAccess:       *o.assistantAccess,
 		AssistantCarryAnswers: *o.assistantCarry,
 		AssistantActions:      *o.assistantActions,
+		AwakeSettings:         *o.awakeSettings,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 

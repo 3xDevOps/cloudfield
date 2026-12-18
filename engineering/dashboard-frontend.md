@@ -7751,7 +7751,16 @@ holds the launch: **Waiting for room on the
 server**, the task, that no session exists yet, when the server gives up,
 how long ago it was asked, how often it was tried and how many launches
 started while it waited, the server's last refusal verbatim, and **Cancel
-launch** (`launch.waiting.cancel`) beside **Back to board** (**Back to
+launch** (`launch.waiting.cancel`). On a server with the `awake-settings`
+feature, while it is at its limit of awake sessions (`server.awake`, read every 5 seconds while the launch
+waits) it lists them under the refusal, after **Awake now on this server ·
+2 of 2** and a line that says sessions in every workspace count: the ones
+the member may read with a status dot, **Working** or **Idle**, their
+owner, and **Sleep now** (`run.pause`) where they may pause it, then the
+rest as a count by owner. For a session at work the button reads **Sleep
+now…** and asks first, naming the session and its owner and saying it
+stops in the middle of its work until someone presses Resume; **Keep it
+working** leaves it. A failed read keeps the last list. **Cancel launch** sits beside **Back to board** (**Back to
 sessions** on a phone). A launch that ended without a session reads
 **Launch gave up waiting**, **Launch refused** or **Launch cancelled** with
 why and when, in the failed colour, and has no Cancel. Once the session
@@ -10255,7 +10264,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
-| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`) |
+| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Awake sessions (`awake-sessions`), Docker inside sessions (`docker`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
@@ -10681,6 +10690,25 @@ Categories:
   value, the most live sessions any member owns now. The help line says the
   saved limit and the suggestion. A failed read shows the error and **Try
   again**; a failed save shows the server's error under the row.
+- **Awake sessions**, a row in **Server › Admin**, for super admins when the
+  server lists the `awake-settings` feature and answers
+  `server.awake_settings`: **Awake now** and **Server** (its physical
+  cores) on their own lines, then seven number fields in two columns (one
+  on a phone) under **Limits on awake sessions**, **Starts that wait** and
+  **Fast starts**, each with its help line, and the **Limit how fast
+  sessions start** switch, whose help gives the limits a minute, an hour
+  and a day from `start_limits`. An empty field is `0`; its placeholder
+  reads **Default:** and what that means (**no limit**, **off**,
+  **unchanged**) or the number in force. **Hours a start waits** is sent as
+  seconds. The example under **Cores kept for the host** uses the server's
+  own core count. **Save** is under the fields, beside a line that says
+  it keeps every field and the switch and, with a change not yet saved,
+  **Unsaved changes**. A field that is no number the setting takes names
+  itself under the row and disables **Save**, which sends all eight
+  settings at once. Where the operator owns the settings (`managed`) the
+  fields show what is in force, nothing can be changed and there is no
+  **Save**. A failed read shows the error and
+  **Try again**; a failed save shows the server's error under the row.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. Memory is

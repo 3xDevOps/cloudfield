@@ -55,6 +55,12 @@ type Runs interface {
 	// CapacityRefused reports whether a launch failed only because the
 	// server had no room for it.
 	CapacityRefused(err error) bool
+	// AwakeSettings are the awake settings in force.
+	AwakeSettings(ctx context.Context) (domain.AwakeSettings, error)
+	// StartOrder notes that asks are the starts queue can try now, drops
+	// the place of each it named before and not now, and returns their sessions in
+	// the order free awake sessions go to them.
+	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
 	// RunCLI is the name of the coordination command in run's container,
 	// for text the server sends that run.
 	RunCLI(ctx context.Context, run domain.RunID) string
