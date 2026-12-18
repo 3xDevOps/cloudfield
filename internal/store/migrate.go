@@ -4807,6 +4807,17 @@ CREATE TABLE limit_episodes (
 	PRIMARY KEY (run_id, kind, limit_value)
 ) WITHOUT ROWID;
 `,
+	// v201: sessions the server's operator holds (store/run_holds.go).
+	`
+CREATE TABLE run_holds (
+	run_id   TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	source   TEXT NOT NULL CHECK (source IN ('provider', 'detector')),
+	reason   TEXT NOT NULL,
+	held_at  INTEGER NOT NULL,
+	froze    INTEGER NOT NULL,
+	revision INTEGER NOT NULL
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
