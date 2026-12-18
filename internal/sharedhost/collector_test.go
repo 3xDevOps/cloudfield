@@ -47,6 +47,8 @@ type receiver struct {
 
 	mu  sync.Mutex
 	now time.Time
+	// certificate is the one the worker holds now.
+	certificate string
 	// answer, when not 0, is the status of every reply, before anything
 	// is read.
 	answer int
@@ -63,7 +65,7 @@ type receiver struct {
 
 func newReceiver(t *testing.T) (*receiver, fleetlink.Endpoint) {
 	t.Helper()
-	r := &receiver{now: testBatchTime, batches: make(map[string]stored)}
+	r := &receiver{now: testBatchTime, certificate: testCertificate, batches: make(map[string]stored)}
 	r.srv = httptest.NewTLSServer(r)
 	t.Cleanup(r.srv.Close)
 	sum := sha256.Sum256(r.srv.Certificate().RawSubjectPublicKeyInfo)
@@ -112,7 +114,7 @@ func (r *receiver) take(req *http.Request) int {
 	if dec.Decode(&msg) != nil {
 		return http.StatusBadRequest
 	}
-	if msg.MachineCertificate != testCertificate {
+	if msg.MachineCertificate != r.certificate {
 		return http.StatusForbidden
 	}
 	payload, err := signed.Open(msg.Batch, signed.WorkerBatch, batchKey(7).Public().(ed25519.PublicKey))
@@ -153,7 +155,7 @@ func (r *receiver) set(change func(*receiver)) {
 func testCollector(t *testing.T) (*Collector, *receiver) {
 	t.Helper()
 	r, endpoint := newReceiver(t)
-	c, err := NewCollector(endpoint, func() (Identity, error) {
+	c, err := NewCollector(endpoint, testWorkerID, func() (Identity, error) {
 		return Identity{WorkerID: testWorkerID, MachineCertificate: testCertificate, Key: batchKey(7)}, nil
 	})
 	if err != nil {
@@ -235,6 +237,78 @@ func TestCollectorRetryAfterALostReplyHasOneEffect(t *testing.T) {
 	}
 }
 
+// identities makes a Collector for the test worker whose identity the
+// test changes, with an Outbox of its own.
+func identities(t *testing.T) (*Outbox, *receiver, *Identity) {
+	t.Helper()
+	r, endpoint := newReceiver(t)
+	id := &Identity{WorkerID: testWorkerID, MachineCertificate: testCertificate, Key: batchKey(7)}
+	c, err := NewCollector(endpoint, testWorkerID, func() (Identity, error) { return *id, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.now = func() time.Time { return testBatchTime }
+	o, _, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.Sink = c })
+	return o, r, id
+}
+
+// What one worker queued does not leave under the name of the worker the
+// machine became, from the first send on.
+func TestCollectorRefusesAnotherWorkersName(t *testing.T) {
+	o, r, id := identities(t)
+	o.Record(flow(teamA, "s1", "203.0.113.1", 1))
+	id.WorkerID = "worker-test-2"
+	err := o.Flush(context.Background())
+	if err == nil || errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), `worker "worker-test-2" now`) {
+		t.Fatalf("Flush as another worker = %v", err)
+	}
+	if r.hits != 0 {
+		t.Fatalf("%d requests as another worker", r.hits)
+	}
+	if records, _ := o.Lost(); records != 0 {
+		t.Fatalf("%d records counted lost", records)
+	}
+}
+
+// A batch whose reply was lost is not sent again once the machine is
+// another worker: the collector would store it a second time under the
+// new name.
+func TestCollectorSendsNoRetryAsANewWorker(t *testing.T) {
+	o, r, id := identities(t)
+	r.loseReply = true
+	o.Record(flow(teamA, "s1", "203.0.113.1", 1))
+	if err := o.Flush(context.Background()); err == nil {
+		t.Fatal("a lost reply: no error")
+	}
+	id.WorkerID = "worker-test-2"
+	if err := o.Flush(context.Background()); err == nil {
+		t.Fatal("a retry as another worker: no error")
+	}
+	if r.hits != 1 || len(r.order) != 1 {
+		t.Fatalf("%d requests, %d batches stored", r.hits, len(r.order))
+	}
+}
+
+// A renewed certificate under the same worker ID carries the retry: the
+// same batch ID, stored once.
+func TestCollectorRetriesAcrossARenewal(t *testing.T) {
+	o, r, id := identities(t)
+	r.loseReply = true
+	o.Record(flow(teamA, "s1", "203.0.113.1", 1))
+	if err := o.Flush(context.Background()); err == nil {
+		t.Fatal("a lost reply: no error")
+	}
+	const renewed = "cmVuZXdlZA.c2lnbmF0dXJl"
+	id.MachineCertificate = renewed
+	r.set(func(r *receiver) { r.certificate = renewed })
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.hits != 2 || len(r.order) != 1 || !strings.Contains(string(r.last), renewed) {
+		t.Fatalf("%d requests, %d batches stored, last %s", r.hits, len(r.order), r.last)
+	}
+}
+
 // A request is good for its own route, certificate and records only.
 func TestCollectorBindsRouteCertificateAndRecords(t *testing.T) {
 	c, r := testCollector(t)
@@ -273,7 +347,7 @@ func TestCollectorBindsRouteCertificateAndRecords(t *testing.T) {
 			t.Errorf("%s: HTTP %d, want %d", name, got, tc.want)
 		}
 	}
-	other, err := NewCollector(fleetlink.Endpoint{URL: c.origin, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, 32))}, func() (Identity, error) {
+	other, err := NewCollector(fleetlink.Endpoint{URL: c.origin, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, 32))}, testWorkerID, func() (Identity, error) {
 		return Identity{WorkerID: testWorkerID, MachineCertificate: testCertificate, Key: batchKey(8)}, nil
 	})
 	if err != nil {
@@ -370,12 +444,15 @@ func TestCollectorReachesOnlyItsPinnedOrigin(t *testing.T) {
 		"a bad pin":  {URL: endpoint.URL, Pin: "sha256:AAAA"},
 		"no address": {Pin: endpoint.Pin},
 	} {
-		if _, err := NewCollector(e, identity); err == nil {
+		if _, err := NewCollector(e, testWorkerID, identity); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
+	if _, err := NewCollector(endpoint, "", identity); err == nil {
+		t.Error("no worker ID: no error")
+	}
 	wrong := sha256.Sum256([]byte("another key"))
-	c, err := NewCollector(fleetlink.Endpoint{URL: endpoint.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(wrong[:])}, identity)
+	c, err := NewCollector(fleetlink.Endpoint{URL: endpoint.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(wrong[:])}, testWorkerID, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,6 +508,7 @@ func TestCollectorRequestIsTheVector(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Collector{
+			workerID: p.WorkerID,
 			identity: func() (Identity, error) {
 				return Identity{WorkerID: p.WorkerID, MachineCertificate: b.MachineCertificate, Key: ed25519.NewKeyFromSeed(seed)}, nil
 			},

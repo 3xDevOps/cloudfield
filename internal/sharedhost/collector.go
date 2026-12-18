@@ -49,23 +49,32 @@ type batchPayload struct {
 	RecordsSHA256     string      `json:"records_sha256"`
 }
 
-// Collector is the Sink that posts batches to a collector service.
+// Collector is the Sink that posts batches to a collector service, for
+// one worker. A machine that joins again is another worker to the
+// collector, which tells a batch sent twice by its worker and its ID: what
+// the worker before queued must not leave under the new one's name. Each
+// join has a Collector and an Outbox of its own.
 type Collector struct {
 	client   *http.Client
 	origin   string
+	workerID string
 	identity func() (Identity, error)
 	now      func() time.Time
 }
 
 // NewCollector reaches the collector at endpoint, by its pinned key, and
-// nowhere else. identity is asked at each send, so a renewed certificate
-// is used from the next one.
-func NewCollector(endpoint fleetlink.Endpoint, identity func() (Identity, error)) (*Collector, error) {
+// nowhere else, as the worker workerID. identity is asked at each send,
+// so a renewed certificate is used from the next one; a send under
+// another worker's ID is refused before anything is sent.
+func NewCollector(endpoint fleetlink.Endpoint, workerID string, identity func() (Identity, error)) (*Collector, error) {
+	if workerID == "" {
+		return nil, errors.New("shared host: the collector: no worker ID")
+	}
 	client, err := endpoint.Client()
 	if err != nil {
 		return nil, fmt.Errorf("shared host: the collector: %w", err)
 	}
-	return &Collector{client: client, origin: strings.TrimRight(endpoint.URL, "/"), identity: identity, now: time.Now}, nil
+	return &Collector{client: client, origin: strings.TrimRight(endpoint.URL, "/"), workerID: workerID, identity: identity, now: time.Now}, nil
 }
 
 func (c *Collector) Flows(ctx context.Context, b Batch) error  { return c.post(ctx, FlowsPath, b) }
@@ -83,6 +92,9 @@ func (c *Collector) request(route string, b Batch) ([]byte, error) {
 	id, err := c.identity()
 	if err != nil {
 		return nil, err
+	}
+	if id.WorkerID != c.workerID {
+		return nil, fmt.Errorf("the machine is worker %q now, and this batch is worker %q's", id.WorkerID, c.workerID)
 	}
 	payload, err := json.Marshal(batchPayload{
 		Version: 1, WorkerID: id.WorkerID, CertificateSHA256: sha256Hex([]byte(id.MachineCertificate)),
