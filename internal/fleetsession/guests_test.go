@@ -766,6 +766,21 @@ func TestAVMsStreamSkipsAConnectionThatEnded(t *testing.T) {
 		t.Errorf("a connection that had ended was opened %d streams", len(far)-1)
 	}
 
+	// The route of a connection that ended, before it is dropped.
+	g.service.mu.Lock()
+	g.service.outlets[l] = outlet{ctx: ctx, open: alone.open}
+	g.service.mu.Unlock()
+	if ch, _, openErr := g.service.Streams(teamkey.Key(teamA)).(hosttunnel.Router).OpenStream("run-1", 2, extra); openErr == nil {
+		_ = ch.Close()
+		t.Error("a VM's stream was opened on a connection that had ended")
+	}
+	if far, _ = alone.opened(); len(far) != 1 {
+		t.Errorf("a connection that had ended, its route not yet dropped, was opened %d streams", len(far)-1)
+	}
+	g.service.mu.Lock()
+	delete(g.service.outlets, l)
+	g.service.mu.Unlock()
+
 	_, working := g.outbound(teamA, firstOfA)
 	vm, controller, ok := g.carried(ofA, next(working))
 	if !ok {
