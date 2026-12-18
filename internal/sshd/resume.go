@@ -78,11 +78,11 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 			// A paused session's resume waits for the awake session it
 			// was refused; a sleeping one's wake waits in the scheduler.
 			if s.cfg.Runs.Paused(id) && s.keepResume(ctx, run, member, method, p, err) {
-				perr = &protocol.Error{Code: perr.Code, Message: perr.Message + resumeWaitsNote, Data: perr.Data}
+				perr = waitingRefusal(perr)
 			}
 			return nil, perr
 		}
-		s.dropResume(id)
+		s.endResume(ctx, id, nil)
 	}
 	if run, err = s.cfg.Store.GetRun(ctx, id); err != nil {
 		return nil, rpcError(err)
@@ -113,11 +113,11 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 	if err != nil {
 		perr := rpcError(err)
 		if s.keepResume(ctx, run, member, method, p, err) {
-			perr = &protocol.Error{Code: perr.Code, Message: perr.Message + resumeWaitsNote, Data: perr.Data}
+			perr = waitingRefusal(perr)
 		}
 		return nil, perr
 	}
-	s.dropResume(run.ID)
+	s.endResume(ctx, run.ID, nil)
 	return protocol.RunResult{Run: s.runSnapshot(ctx, member, reopened)}, nil
 }
 

@@ -20,6 +20,8 @@ export type Outcome<T> =
   | {
       ok: false
       error: string
+      /** What the server refused with, on an answered outcome. */
+      cause?: unknown
       unanswered: boolean
       retry: () => Promise<Outcome<T>>
       /** On an unanswered outcome: resolves with the server's refusal if that request is refused later. */
@@ -83,7 +85,7 @@ export function optimistic<T>(mutation: Mutation<T>): Promise<Outcome<T>> {
         const answer = answered()
         if (answer) return resolve({ ok: true, result: answer.result })
         mutation.revert()
-        resolve({ ok: false, error: errorSentence(cause), unanswered: !refused, retry })
+        resolve({ ok: false, error: errorSentence(cause), cause, unanswered: !refused, retry })
       },
     )
   })

@@ -1,10 +1,10 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, ApiError, codeUnavailable } from '@/lib/api'
 import { canResume, resumeLabel, useResumeRun } from '@/lib/resume'
 import type { Run } from '@/lib/types'
-import { ResumeChoice } from '@/routes/run/resume-action'
+import { ResumeChoice, useResumeAction } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
@@ -57,6 +57,11 @@ describe('canResume', () => {
     expect(can({ ...open, asleep_since: '2026-08-14T10:30:00Z', sandbox: { state: 'asleep' } })).toBe(false)
     expect(can({ status: 'running', state: 'working', sandbox: { state: 'awake' } })).toBe(false)
     expect(can({ status: 'merged', sandbox: { state: 'ending', step: 'Saving work' } })).toBe(false)
+  })
+
+  it('does not hold while the session\'s Resume already waits for a free session', () => {
+    expect(can({ status: 'merged', sandbox: { state: 'none' }, resume_waiting: true })).toBe(false)
+    expect(can({ ...open, sandbox: { state: 'none' }, resume_waiting: true })).toBe(false)
   })
 
   it('holds for a Standard session whose agent is not running only where Cloudfield can reopen its conversation', () => {
@@ -140,6 +145,47 @@ describe('useResumeRun', () => {
     await act(() => result.current(paused))
     expect(onFailed).toHaveBeenCalledWith('Resume failed: docker unpause failed')
     expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('shows a Resume the server kept to wait as a notice in its words, never as a failure', async () => {
+    const words = 'Waiting for a free session. 1 of 1 awake. The session resumes by itself when one is free; pausing it stops the wait.'
+    const kept = () => new ApiError(200, `run.resume: ${words}`, codeUnavailable, { resume_waits: true })
+    const failed = vi.spyOn(toast, 'error')
+    const noticed = vi.spyOn(toast, 'info')
+    const onFailed = vi.fn()
+    const then = vi.fn(async () => {})
+    const paused = toRecord(run({ status: 'running', state: 'working', sandbox: { state: 'awake' } }))
+    for (const [session, opts] of [[ended, undefined], [ended, { onFailed }], [paused, { onFailed }], [paused, undefined]] as const) {
+      useStore.setState({ runs: { run_1: session }, pausedRuns: { run_1: session === paused } })
+      noticed.mockClear()
+      vi.mocked(api.runResume).mockRejectedValueOnce(kept())
+      const { result } = renderHook(() => useResumeRun(opts))
+      await act(() => result.current(session, then))
+      expect(noticed).toHaveBeenCalledWith(words)
+    }
+    expect(failed).not.toHaveBeenCalled()
+    expect(onFailed).not.toHaveBeenCalled()
+    expect(then).not.toHaveBeenCalled()
+    // The same refusal without the mark is the failure it was.
+    vi.mocked(api.runResume).mockRejectedValueOnce(new ApiError(200, `run.resume: ${words}`, codeUnavailable))
+    const { result } = renderHook(() => useResumeRun())
+    await act(() => result.current(ended))
+    expect(failed).toHaveBeenCalledWith(`Resume failed: ${words}`)
+  })
+
+  it('turns the session\'s Resume into Stop waiting, which pauses, while its Resume waits', async () => {
+    const stopped = vi.spyOn(toast, 'success')
+    const paused = toRecord(run({ status: 'running', state: 'working', sandbox: { state: 'awake' } }))
+    for (const session of [ended, paused]) {
+      useStore.setState({ pausedRuns: { run_1: session === paused } })
+      vi.mocked(api.runPause).mockClear()
+      const { result } = renderHook(() => useResumeAction({ ...session, resume_waiting: true }))
+      expect(result.current.action).toMatchObject({ label: 'Stop waiting', disabled: false })
+      act(() => result.current.action!.act())
+      await waitFor(() => expect(stopped).toHaveBeenCalledWith('Stopped waiting', undefined))
+      expect(api.runPause).toHaveBeenCalledWith('run_1')
+      expect(api.runResume).not.toHaveBeenCalled()
+    }
   })
 
   it('asks first for a subsession whose parent ended, and resumes nothing on Cancel', async () => {

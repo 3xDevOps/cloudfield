@@ -615,15 +615,19 @@ now** where they may pause it, and the rest as a count by owner. **Sleep
 now** pauses the session with `run.pause`: it frees its
 awake session once its sandbox is frozen, and its **Resume** takes one
 again. With none free `run.resume` is refused with `Waiting for a free
-session. 2 of 2 awake. The session resumes by itself when one is free.
-Pause it to stop waiting.` and the resume waits in the order above, from
+session. 2 of 2 awake. The session resumes by itself when one is free;
+pausing it stops the wait.` and the resume waits in the order above, from
 the time it was first asked for, until `start_wait_seconds` pass or the
 server restarts. The resume of a session that has ended waits the same
 way, with the login and the choices it named. Each try is the call of
 the member who asked, by the device or connector that asked, so it is
 refused if they may no longer resume the session or use that login. A
 pause of the session with `run.pause`, or its resume by anyone, ends the
-wait, and so does a session that ended, or was reopened, since. When the
+wait, and so does a session that ended, or was reopened, since. The
+dashboard shows the refusal as a notice, not a failure, reads `Paused,
+waiting for a free session` on a paused session, and offers **Stop
+waiting** where it offered **Resume**: that is the pause, for a paused
+and for an ended session. When the
 wait runs out or a try is refused for anything but room, the member who
 asked gets the notification **A waiting resume did not start** with the
 reason, such as `no awake session came free within 24 hours, so session

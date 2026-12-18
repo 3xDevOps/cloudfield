@@ -2,12 +2,14 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
@@ -283,5 +285,68 @@ func TestAPauseDuringATryOfAResumeThatWaitsComesAfterIt(t *testing.T) {
 	<-tried
 	if perr := <-paused; perr != nil || !slices.Contains(e.runs.Calls(), pause) {
 		t.Fatalf("pause after the try = %+v, calls %v; want the session paused", perr, e.runs.Calls())
+	}
+}
+
+// A client can tell a Resume that was kept from one that failed, sees on
+// the session that its resume waits, and is told when that begins and
+// ends, here by the pause that stops it.
+func TestAResumeThatWaitsIsMarkedForClients(t *testing.T) {
+	for name, ended := range map[string]bool{"paused": false, "ended": true} {
+		t.Run(name, func(t *testing.T) {
+			e, bob, run := pausedForResume(t, ended)
+			sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunResumeWaiting}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sub.Close() //nolint:errcheck // test cleanup
+			told := func(want bool) {
+				t.Helper()
+				select {
+				case ev := <-sub.Events():
+					if p, ok := ev.Payload.(events.RunResumeWaitingPayload); !ok || p.Waiting != want {
+						t.Fatalf("event = %+v; want waiting %t", ev.Payload, want)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("no event that the resume waits: %t", want)
+				}
+			}
+			shown := func() bool {
+				t.Helper()
+				raw, perr := callJSON(t, e, bob.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run.ID)})
+				if perr != nil {
+					t.Fatal(perr)
+				}
+				var got protocol.RunResult
+				if err := json.Unmarshal(raw, &got); err != nil {
+					t.Fatal(err)
+				}
+				return got.Run.ResumeWaiting
+			}
+
+			_, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)})
+			var data struct {
+				ResumeWaits bool `json:"resume_waits"`
+			}
+			if perr == nil || json.Unmarshal(perr.Data, &data) != nil || !data.ResumeWaits {
+				t.Fatalf("resume at the limit = %+v; want its data to mark that it waits", perr)
+			}
+			told(true)
+			if !shown() {
+				t.Fatal("the session does not show that its resume waits")
+			}
+			e.runs.setErr(scheduler.ErrInvalidTransition)
+			if _, perr = callJSON(t, e, bob.ID, protocol.MethodRunPause, protocol.RunIDParams{RunID: string(run.ID)}); perr != nil {
+				t.Fatalf("pause to stop the wait = %+v", perr)
+			}
+			told(false)
+			if shown() {
+				t.Fatal("the session still shows a resume that waits after the pause")
+			}
+			// With no resume waiting, the same pause is the refusal it was.
+			if _, perr = callJSON(t, e, bob.ID, protocol.MethodRunPause, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil {
+				t.Fatal("pause with no resume waiting = nil; want the scheduler's refusal")
+			}
+		})
 	}
 }

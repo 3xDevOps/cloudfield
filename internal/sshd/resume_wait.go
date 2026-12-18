@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
@@ -17,7 +18,24 @@ import (
 const resumeQueue = "resumes"
 
 // resumeWaitsNote ends the refusal of a Resume that was kept to wait.
-const resumeWaitsNote = " The session resumes by itself when one is free. Pause it to stop waiting."
+const resumeWaitsNote = " The session resumes by itself when one is free; pausing it stops the wait."
+
+// waitingRefusal is perr as the refusal of a Resume that was kept to wait:
+// it says so, and its data marks it for a client with resume_waits.
+func waitingRefusal(perr *protocol.Error) *protocol.Error {
+	data := map[string]json.RawMessage{}
+	if len(perr.Data) > 0 {
+		if err := json.Unmarshal(perr.Data, &data); err != nil {
+			data = map[string]json.RawMessage{}
+		}
+	}
+	data["resume_waits"] = json.RawMessage("true")
+	out := &protocol.Error{Code: perr.Code, Message: perr.Message + resumeWaitsNote, Data: perr.Data}
+	if raw, err := json.Marshal(data); err == nil {
+		out.Data = raw
+	}
+	return out
+}
 
 // resumeWait is a person's Resume of a paused or an ended session that
 // found no awake session free. It is tried again as that person, by what
@@ -27,6 +45,7 @@ const resumeWaitsNote = " The session resumes by itself when one is free. Pause 
 // It is kept in memory and holds the names of the choices, never a login's
 // secrets.
 type resumeWait struct {
+	workspace domain.WorkspaceID
 	member    domain.MemberID
 	via       string
 	connector string
@@ -101,38 +120,64 @@ func (s *Server) keepResume(ctx context.Context, run *domain.Run, member domain.
 		return false
 	}
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
-	w := &resumeWait{member: member, via: domain.ViaFrom(ctx), connector: id.connector, device: id.device, inPerson: domain.InPersonFrom(ctx), askedAt: time.Now().UTC(), method: method}
+	w := &resumeWait{workspace: run.WorkspaceID, member: member, via: domain.ViaFrom(ctx), connector: id.connector, device: id.device, inPerson: domain.InPersonFrom(ctx), askedAt: time.Now().UTC(), method: method}
 	if run.Status.Terminal() {
 		w.reopen, w.endedAt, w.account, w.login, w.detach = true, endedAt(run), p.AccountMemberID, p.Login, p.Detach
 	}
 	s.resumeMu.Lock()
-	if was := s.resumeWaits[run.ID]; was != nil {
+	was := s.resumeWaits[run.ID]
+	if was != nil {
 		w.askedAt = was.askedAt
 	}
 	s.resumeWaits[run.ID] = w
 	s.resumeMu.Unlock()
+	if was == nil {
+		s.publishResumeWaiting(ctx, run.ID, w, true)
+	}
 	if err := s.cfg.Runs.StartWaits(ctx, resumeQueue, domain.StartAsk{Run: run.ID, Member: member, AskedAt: w.askedAt}); err != nil {
 		slog.Warn("resume: give a resume that waits its place in the order", "run", run.ID, "error", err)
 	}
 	return true
 }
 
-// dropResume ends the wait of run's Resume.
-func (s *Server) dropResume(run domain.RunID) {
+// resumeWaitsFor reports whether a Resume of run waits.
+func (s *Server) resumeWaitsFor(run domain.RunID) bool {
 	s.resumeMu.Lock()
 	defer s.resumeMu.Unlock()
-	delete(s.resumeWaits, run)
+	return s.resumeWaits[run] != nil
+}
+
+// publishResumeWaiting tells clients that w, a Resume of run, waits or
+// waits no more.
+func (s *Server) publishResumeWaiting(ctx context.Context, run domain.RunID, w *resumeWait, waiting bool) {
+	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: w.workspace, RunID: run, Payload: events.RunResumeWaitingPayload{Waiting: waiting}}); err != nil {
+		slog.Warn("resume: publish that a resume waits or no longer does", "run", run, "error", err)
+	}
+}
+
+// endResume ends the wait of run's Resume, only w's when w is set so that
+// a newer one stays, and reports whether one ended. The try of that wait
+// under way, if any, is returned still running.
+func (s *Server) endResume(ctx context.Context, run domain.RunID, w *resumeWait) (ended bool, trying <-chan struct{}) {
+	s.resumeMu.Lock()
+	was := s.resumeWaits[run]
+	if was != nil && (w == nil || w == was) {
+		delete(s.resumeWaits, run)
+		ended = true
+	}
+	trying = s.resumeTrying[run]
+	s.resumeMu.Unlock()
+	if ended {
+		s.publishResumeWaiting(ctx, run, was, false)
+	}
+	return ended, trying
 }
 
 // stopResume ends the wait of run's Resume for a pause of the session, and
 // reports whether one waited. A try of that wait under way is over when it
 // returns, so the pause that follows stands.
 func (s *Server) stopResume(ctx context.Context, run domain.RunID) (bool, error) {
-	s.resumeMu.Lock()
-	_, waited := s.resumeWaits[run]
-	delete(s.resumeWaits, run)
-	trying := s.resumeTrying[run]
-	s.resumeMu.Unlock()
+	waited, trying := s.endResume(ctx, run, nil)
 	if trying == nil {
 		return waited, nil
 	}
@@ -142,18 +187,6 @@ func (s *Server) stopResume(ctx context.Context, run domain.RunID) (bool, error)
 	case <-ctx.Done():
 		return true, ctx.Err()
 	}
-}
-
-// endResume ends the wait w of run's Resume unless a newer one took its
-// place, and reports whether it did.
-func (s *Server) endResume(run domain.RunID, w *resumeWait) bool {
-	s.resumeMu.Lock()
-	defer s.resumeMu.Unlock()
-	if s.resumeWaits[run] != w {
-		return false
-	}
-	delete(s.resumeWaits, run)
-	return true
 }
 
 // resumeEnded tells the member of a resume that waited why it was not made.
@@ -190,9 +223,9 @@ func (s *Server) resumeWaiting(ctx context.Context, now time.Time) {
 		row, err := s.cfg.Store.GetRun(ctx, run)
 		switch {
 		case err != nil || !w.asFound(row, s.cfg.Runs.Paused(run)):
-			s.endResume(run, w)
+			s.endResume(ctx, run, w)
 		case now.Sub(w.askedAt) >= wait:
-			if s.endResume(run, w) {
+			if ended, _ := s.endResume(ctx, run, w); ended {
 				s.resumeEnded(ctx, run, w, fmt.Sprintf("no awake session came free within %s, so session %s was not resumed; resume it again to wait again", domain.WaitText(wait), run))
 			}
 		default:
@@ -222,7 +255,10 @@ func (s *Server) resumeWaiting(ctx context.Context, now time.Time) {
 		if room {
 			return
 		}
-		if !stays && s.endResume(run, w) && reason != "" {
+		if stays {
+			continue
+		}
+		if ended, _ := s.endResume(ctx, run, w); ended && reason != "" {
 			s.resumeEnded(ctx, run, w, reason)
 		}
 	}

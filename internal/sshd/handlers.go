@@ -643,6 +643,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 			}
 		}
 	}
+	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		sandbox := s.cfg.Runs.Sandbox(run.ID)

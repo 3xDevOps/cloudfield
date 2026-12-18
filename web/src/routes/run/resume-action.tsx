@@ -9,7 +9,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { runCommands, type Command } from '@/lib/commands'
+import { runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { useReturnFocus } from '@/lib/hooks'
 import { resumeLabel, useResumeRun } from '@/lib/resume'
 import { focusRingShown } from '@/lib/utils'
@@ -29,7 +29,7 @@ export interface ResumeAction {
 /**
  * Resume for an ended session or an open one with no sandbox or one being released. A refusal stays above the message
  * box, or in the Terminal view's row, until the next press or Dismiss; where neither is on screen (`inline` false) it is
- * a toast.
+ * a toast. While the session's Resume waits for a free awake session, the action stops that wait.
  */
 export function useResumeAction(run: RunRecord, inline = true): { action: ResumeAction | null } {
   const paused = useStore((s) => s.pausedRuns[run.id])
@@ -43,9 +43,19 @@ export function useResumeAction(run: RunRecord, inline = true): { action: Resume
   // runCommands reads the parent and the server's features outside React, and the choices it offers change with them.
   useStore((s) => (run.parent_run_id ? s.runs[run.parent_run_id] : undefined))
   useSandboxServer()
+  const perform = useCommandRunner()
   const [busy, setBusy] = useState(false)
+  const commands = runCommands({ run, paused, cap, members, self, steerOthers, predicting, stale })
+  const stop = commands.find((command) => command.id === 'stop-waiting')
+  if (stop) {
+    const act = () => {
+      setBusy(true)
+      void perform(stop).finally(() => setBusy(false))
+    }
+    return { action: { label: 'Stop waiting', act, disabled: busy || stale } }
+  }
   if (!isTerminal(run.status) && run.sandbox?.state !== 'none' && run.sandbox?.state !== 'releasing') return { action: null }
-  if (!runCommands({ run, paused, cap, members, self, steerOthers, predicting, stale }).some((command) => resumeIDs.has(command.id))) return { action: null }
+  if (!commands.some((command) => resumeIDs.has(command.id))) return { action: null }
   const act = () => {
     setBusy(true)
     saveComposerDraft(run.id, { error: undefined })

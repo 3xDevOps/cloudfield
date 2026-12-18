@@ -1498,6 +1498,15 @@ describe('applyEvent', () => {
     expect(flags()).toEqual({ outcome_unseen: false, finish_unopened: false })
   })
 
+  it('shows and clears that a Resume waits from run.resume.waiting events', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, protectedEvent({ id: 'evt_waits', type: 'run.resume.waiting', payload: { waiting: true } }), fakeApi())
+    expect(store.getState().runs.run_1.resume_waiting).toBe(true)
+    await applyEvent(store, protectedEvent({ id: 'evt_waits_no_more', seq: 8, type: 'run.resume.waiting', payload: { waiting: false } }), fakeApi())
+    expect(store.getState().runs.run_1.resume_waiting).toBe(false)
+  })
+
   it('updates a run protection flag from run.protected events', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

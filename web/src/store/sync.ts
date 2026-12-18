@@ -28,6 +28,7 @@ import type {
   RunPRPayload,
   RunModelPayload,
   RunProtectedPayload,
+  RunResumeWaitingPayload,
   RunRetentionPayload,
   RunReviewPayload,
   RunStatusPayload,
@@ -667,6 +668,9 @@ export async function applyEvent(
       if (refusalsMove && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
+    case 'run.resume.waiting':
+      store.getState().patchRun(ev.run_id, { resume_waiting: (ev.payload as RunResumeWaitingPayload).waiting })
+      break
     case 'run.protected': {
       const p = ev.payload as RunProtectedPayload
       if (!(await readRun(store, client, ev.run_id, signal))) return false
