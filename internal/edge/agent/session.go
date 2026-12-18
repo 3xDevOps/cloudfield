@@ -474,15 +474,20 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 	noticeNonce := make([]byte, edgeproto.NonceSize)
 	_, _ = crand.Read(noticeNonce) // crypto/rand.Read never returns an error.
 	protocol := min(edgeproto.Version, ch.Version)
+	provisioned, err := a.provisionedOwner()
+	if err != nil {
+		return enrollment{}, err
+	}
 	hello, err := edgeproto.EncodeControl(edgeproto.Hello{
-		Version:      protocol,
-		HostKey:      a.cfg.HostKey.PublicKey().Marshal(),
-		Signature:    sig,
-		AgentVersion: version.Version,
-		Name:         a.name,
-		AccessPolicy: edgeproto.PolicyAccount,
-		NoticeNonce:  noticeNonce,
-		SignFrames:   true,
+		Version:          protocol,
+		HostKey:          a.cfg.HostKey.PublicKey().Marshal(),
+		Signature:        sig,
+		AgentVersion:     version.Version,
+		Name:             a.name,
+		AccessPolicy:     edgeproto.PolicyAccount,
+		NoticeNonce:      noticeNonce,
+		SignFrames:       true,
+		ProvisionedOwner: provisioned,
 	})
 	if err != nil {
 		return enrollment{}, err
@@ -599,7 +604,14 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 				" (with the service's --config <file>, if it has one) if edge-url there still names "+a.origin), "edge", a.origin, "replacement", n.Replacement, "date", n.Date, "first_use", e.pinned)
 		}
 	}
-	if err = a.reconcileOwner(s, ready.State); err != nil {
+	if provisioned, perr := a.provisionedOwner(); perr != nil {
+		return time.Since(start), perr
+	} else if provisioned {
+		err = a.takeFirstOwner(ctx, s, ready)
+	} else {
+		err = a.reconcileOwner(s, ready.State)
+	}
+	if err != nil {
 		return time.Since(start), err
 	}
 	// Live only now: a transfer's report must follow the owner reported
@@ -715,7 +727,11 @@ func (a *Agent) connected(s *session, heartbeat time.Time) Status {
 	s.mu.Lock()
 	regional := s.regional
 	s.mu.Unlock()
-	return Status{Edge: a.origin, Connected: true, Since: s.since, PID: os.Getpid(), Heartbeat: heartbeat, Protocol: s.protocol, Regional: regional}
+	a.mu.Lock()
+	refusal := a.firstOwnerRefusal
+	a.mu.Unlock()
+	return Status{Edge: a.origin, Connected: true, Since: s.since, PID: os.Getpid(), Heartbeat: heartbeat, Protocol: s.protocol, Regional: regional,
+		FirstOwnerRefusal: refusal}
 }
 
 // answered queues the heartbeat at now for recordBeats, replacing one it

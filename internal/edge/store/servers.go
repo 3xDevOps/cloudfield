@@ -306,6 +306,52 @@ func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgepro
 	return nil
 }
 
+// ProvisionServer records server id, which has no record here, as a hosted
+// server owner, an existing account, owns, before the server first
+// enrolls. It fails, recording nothing, with ErrServerBlocked,
+// ErrNoAccount, ErrAccountBlocked, or ErrHasOwner when the server has a
+// record that is not this one. Repeating it for the same owner succeeds.
+func (s *Store) ProvisionServer(ctx context.Context, id string, owner edgeproto.Principal, now time.Time) error {
+	tx, end, err := s.begin(ctx, wProvisionServer)
+	if err != nil {
+		return fmt.Errorf("edgestore: provision server: %w", err)
+	}
+	defer end()
+	var blocked bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blocked_servers WHERE id = ?)`, id).
+		Scan(&blocked); err != nil {
+		return fmt.Errorf("edgestore: provision server: %w", err)
+	}
+	if blocked {
+		return ErrServerBlocked
+	}
+	ownerID, err := ownerAccount(ctx, tx, owner)
+	if err != nil {
+		return fmt.Errorf("edgestore: provision server: %w", err)
+	}
+	err = oneRow(tx.ExecContext(ctx, `INSERT INTO servers (id, name, kind, access_policy, owner_type, owner_account_id, claimed_at)
+		VALUES (?, '', ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		id, edgeproto.ServerHosted, edgeproto.PolicyApprovedDevices, owner.Type, ownerID, unix(now)))
+	if errors.Is(err, ErrNotFound) {
+		var same bool
+		if err = tx.QueryRowContext(ctx, `SELECT kind = ? AND owner_type IS ? AND owner_account_id IS ? FROM servers WHERE id = ?`,
+			edgeproto.ServerHosted, owner.Type, ownerID, id).Scan(&same); err != nil {
+			return fmt.Errorf("edgestore: provision server: %w", err)
+		}
+		if !same {
+			return ErrHasOwner
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("edgestore: provision server: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("edgestore: provision server: %w", err)
+	}
+	return nil
+}
+
 // TransferOwner records owner, an existing account, as the owner of the
 // claimed server id. It fails with ErrNotFound for a server that is not
 // claimed, ErrNoAccount or ErrAccountBlocked. A server whose owner is

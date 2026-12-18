@@ -362,6 +362,7 @@ type serveOptions struct {
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
+	provisioningFile     *string
 	assistantSandbox     *bool
 	assistantWake        *bool
 	assistantAccess      *bool
@@ -418,6 +419,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
+	o.provisioningFile = fs.String("provisioning-file", "",
+		"provisioning file of a server a program made: the server takes its first owner from the signed owner statement in it, "+
+			"and has no claim codes (empty = off; docs/edge.md)")
 	o.assistantSandbox = fs.Bool("assistant-sandbox", false, "run every Assistant turn in its sandbox")
 	o.assistantWake = fs.Bool("assistant-wake", false,
 		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
@@ -569,9 +573,10 @@ func serve(args []string) error {
 		Harnesses:       harnesses,
 		NoTailnetSignIn: !*o.tailnetSignIn,
 
-		EdgeURL:      string(*o.edgeURL),
-		EdgeReviewer: *o.edgeReviewer,
-		ConfigPath:   *configPath,
+		EdgeURL:          string(*o.edgeURL),
+		EdgeReviewer:     *o.edgeReviewer,
+		ProvisioningFile: *o.provisioningFile,
+		ConfigPath:       *configPath,
 
 		AssistantSandbox: *o.assistantSandbox,
 		AssistantWake:    *o.assistantWake,

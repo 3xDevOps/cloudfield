@@ -57,7 +57,9 @@ type Challenge struct {
 // another size, signs none. SignFrames asks the edge to send the Ready and
 // every later message in a SignFrame envelope, numbered from 0, signed for
 // NoticeNonce and Version; an edge that does not know it, or gets a
-// NoticeNonce of another size, sends them plain.
+// NoticeNonce of another size, sends them plain. ProvisionedOwner, set
+// by a server that holds an owner statement and has no owner, asks the
+// edge to name in Ready.Owner the owner it records for the server.
 type Hello struct {
 	Version      int           `json:"version"`
 	HostKey      []byte        `json:"host_key"`
@@ -67,6 +69,8 @@ type Hello struct {
 	AccessPolicy AccessPolicy  `json:"access_policy"`
 	NoticeNonce  OptionalBytes `json:"notice_nonce,omitempty"`
 	SignFrames   bool          `json:"sign_frames,omitempty"`
+	// ProvisionedOwner is described above.
+	ProvisionedOwner bool `json:"provisioned_owner,omitempty"`
 }
 
 // PublicKey parses HostKey.
@@ -92,7 +96,9 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // it. SignFrames asks the server to send every later message in a
 // SignServerFrame envelope, numbered from 0, signed for the Challenge's
 // nonce, the transcript of this connection and the hello's Version; a
-// server that does not know it sends them plain.
+// server that does not know it sends them plain. Owner is the account the
+// edge records as the owner of a claimed server, sent only to a server
+// whose hello set ProvisionedOwner.
 type Ready struct {
 	ServerID         string            `json:"server_id"`
 	State            string            `json:"state"`
@@ -103,6 +109,7 @@ type Ready struct {
 	RegionalRelays   []string          `json:"regional_relays,omitempty"`
 	ConfirmsClaims   bool              `json:"confirms_claims,omitempty"`
 	SignFrames       bool              `json:"sign_frames,omitempty"`
+	Owner            *Account          `json:"owner,omitempty"`
 }
 
 // MaxRelayOrigins bounds the relay origins an edge serves, and the
@@ -354,6 +361,9 @@ func (m Ready) validate() error {
 		return fmt.Errorf("unknown server state %q", m.State)
 	case len(m.EdgeKey) != ed25519.PublicKeySize:
 		return fmt.Errorf("edge key is %d bytes, want %d", len(m.EdgeKey), ed25519.PublicKeySize)
+	}
+	if m.Owner != nil {
+		return m.Owner.Validate()
 	}
 	return nil
 }

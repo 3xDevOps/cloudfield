@@ -59,6 +59,9 @@ type Directory interface {
 	// edgeproto.RefusalServerBlocked for a server id the operator
 	// blocked.
 	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (claimed bool, signsSince time.Time, err error)
+	// Owner returns the account recorded as the owner of serverID, nil
+	// when it has none or is not claimed.
+	Owner(ctx context.Context, serverID string) (*edgeproto.Account, error)
 	// RecordSigning records that the claimed server serverID signs its
 	// control messages to this edge, and reports whether serverID is
 	// claimed and whether it wrote that: it writes nothing for a server

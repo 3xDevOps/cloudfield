@@ -370,7 +370,11 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	last := "Print a claim code here, then use it on your computer.\n" +
 		"     The first GitHub account to claim the server owns it:" + cmd(newCode) + cmd("cloudfield link --claim <code>"+edge)
 	claimFor := "\n     That admin signs in with GitHub and runs the " + c.Cmd("cloudfield link --claim <code>"+edge) + " it prints."
+	provisioned := options.Lookup("provisioning-file").Value.String() != ""
 	switch {
+	case provisioned:
+		last = "The server takes its first owner from its provisioning file when it connects to the edge. Check it:" +
+			cmd(server+" edge status"+configFlag(configPath))
 	case unknown:
 		last = "Once the server has restarted, claim it for one of its admins; " + c.Cmd("cloudfield member list") + " gives their ids:" +
 			cmd(newCode+" --admin <member-id>") + claimFor
@@ -390,7 +394,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 			return err
 		case owner != nil:
 			last = "Link it on your computer, signed in as " + describeAccount(*owner) + ":" + cmd("cloudfield link "+id+edge)
-		case claim && len(members) == 0 && !unknown:
+		case claim && len(members) == 0 && !unknown && !provisioned:
 			now := time.Now()
 			code, link, expires, err := issueClaimCode(w, state, edgeURL, id, "", now)
 			if err != nil {

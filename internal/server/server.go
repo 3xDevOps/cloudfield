@@ -148,6 +148,9 @@ type Config struct {
 	// EdgeReviewer lets a connector authorized by the edge's reviewer
 	// account act as the member an admin bound it to.
 	EdgeReviewer bool
+	// ProvisioningFile is the provisioning file of a server a program
+	// made (docs/edge.md); empty is a server its administrator claims.
+	ProvisioningFile string
 	// AssistantAccess lets each member's assistant reach the reads behind
 	// the assistant-access option (docs/assistant.md#what-it-reads).
 	AssistantAccess bool
@@ -1101,8 +1104,12 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	}
 	// NewHostNames turns true when an update's trial start commits, and is
 	// true at once for a start known not to be one.
-	return edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames})
+	agentCfg := edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
+		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames}
+	if cfg.ProvisioningFile != "" {
+		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile)
+	}
+	return edgeagent.New(agentCfg)
 }
 
 // Store is the server's persistence layer.

@@ -93,6 +93,9 @@ type Status struct {
 	// Regional is the connection's latest measurement of the edge and the
 	// regional relays it listed, nil while it listed none.
 	Regional *Regional `json:"regional,omitempty"`
+	// FirstOwnerRefusal is why a server a program made took no owner
+	// from its owner statement at this connection's enrollment.
+	FirstOwnerRefusal string `json:"first_owner_refusal,omitempty"`
 }
 
 // HeartbeatMaxAge is how old the heartbeat of a live control connection
@@ -602,6 +605,23 @@ func (s *State) writeOwner(owner edgeproto.Account) error {
 		return errors.New("edgeagent: no edge key is pinned, so no owner can be recorded")
 	}
 	return s.write(name, owner)
+}
+
+// setFirstOwner records owner on a server that has none.
+func (s *State) setFirstOwner(owner edgeproto.Account) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	cur, err := s.Owner()
+	if err != nil {
+		return err
+	}
+	if cur != nil {
+		return fmt.Errorf("edgeagent: this server already has the owner %s %s", cur.Provider, cur.Subject)
+	}
+	return s.writeOwner(owner)
 }
 
 // ClaimCode returns the current claim code's record, false when there is

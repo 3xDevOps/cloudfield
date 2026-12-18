@@ -862,6 +862,8 @@ type serverNode struct {
 	// edge is the server's edge-url, the harness's relay origin when
 	// empty.
 	edge string
+	// provisioning is the server's provisioning-file option.
+	provisioning string
 }
 
 func (h *harness) newServer() *serverNode {
@@ -942,7 +944,11 @@ func (s *serverNode) start() {
 			t.Fatal(err)
 		}
 	}
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp})
+	agentCfg := edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp}
+	if s.provisioning != "" {
+		agentCfg.FirstOwner = srv.FirstOwner(s.provisioning)
+	}
+	agent, err := edgeagent.New(agentCfg)
 	if err != nil {
 		t.Fatal(err)
 	}

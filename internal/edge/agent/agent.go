@@ -74,6 +74,12 @@ type Config struct {
 	// RemoteAddr is not the client's: edgeproto.HeaderClientAddr carries
 	// the address the edge saw. Nil refuses those connections.
 	HTTP http.Handler
+	// FirstOwner is set on a server a program made. It checks the server's
+	// owner statement against edgeOwner, the account the edge records as
+	// this server's owner, makes that account the server's first super
+	// admin and returns it. With it set the server takes its owner no
+	// other way: it issues no claim code and refuses every claim.
+	FirstOwner func(ctx context.Context, edgeOwner edgeproto.Account) (edgeproto.Account, error)
 }
 
 const (
@@ -126,6 +132,9 @@ type Agent struct {
 	// edgeReports counts the states recorded, so a claim records its own
 	// only when none followed the session it reported on.
 	edgeReports uint64
+	// firstOwnerRefusal is why the last enrollment took no owner from
+	// the owner statement, empty when it did or had none to take.
+	firstOwnerRefusal string
 	// edgeStateMu orders the records of edgeState in the state directory.
 	// It is taken before mu and the state lock, never under either.
 	edgeStateMu sync.Mutex

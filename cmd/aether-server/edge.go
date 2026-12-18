@@ -122,6 +122,10 @@ func edgeCmd(args []string) error {
 		_, statErr := os.Stat(reachability.DefaultTailscaledSocket)
 		return errors.Join(err, printWithoutSignIn(os.Stdout, *o.dataDir, *o.tailnetSignIn && statErr == nil))
 	case "claim-code":
+		if *o.provisioningFile != "" {
+			return fmt.Errorf("this server takes its owner from the owner statement in %s (provisioning-file in %s), so it has no claim codes; see why it has no owner with:\n  %s%s edge status%s",
+				*o.provisioningFile, configPath, sudoPrefix(), selfupdate.ServerCommand(), configFlag(configPath))
+		}
 		return edgeClaimCode(os.Stdout, *o.dataDir, edgeURL, domain.MemberID(*admin))
 	case "trust":
 		return edgeTrust(os.Stdout, os.Stdin, *o.dataDir, edgeURL)
@@ -266,6 +270,8 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time)
 	switch {
 	case owner != nil:
 		_, _ = fmt.Fprintf(tw, "owner\t%s\n", describeAccount(*owner))
+	case status.FirstOwnerRefusal != "":
+		_, _ = fmt.Fprintf(tw, "owner\tnone; the owner statement in provisioning-file was not taken: %s\n", status.FirstOwnerRefusal)
 	case hasClaim && claim.Usable(now):
 		_, _ = fmt.Fprintf(tw, "owner\tnone; claim code %s, %d attempts left\n", validFor(claim.ExpiresAt, now), claim.AttemptsLeft)
 	default:
