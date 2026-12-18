@@ -19,7 +19,10 @@ import (
 )
 
 // vmSlots is how PID 1 places, freezes and clears a slot.
-var vmSlots = slotSystem{place: placeSlot, freeze: freezeSlot, clear: clearSlot}
+var vmSlots = slotSystem{
+	place: placeSlot, freeze: freezeSlot, clear: clearSlot, check: checkSlot,
+	upper: func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
+}
 
 // holderID names a slot's holder in the process table.
 func holderID(run string) string { return "helper-holder-" + run }
@@ -53,6 +56,15 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 			return err
 		}
 	}
+	if err = s.placeOverlays(); err != nil {
+		return err
+	}
+	if err = s.placeThrough(); err != nil {
+		return err
+	}
+	if err = seedPrivate(s.rec, s.private); err != nil {
+		return err
+	}
 	if err = os.MkdirAll(s.tmp(), 0o755); err == nil {
 		err = os.Chmod(s.tmp(), 0o1777)
 	}
@@ -66,16 +78,33 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 		if err = t.startHolder(ctx, s); err != nil {
 			return fmt.Errorf("start the holder: %w", err)
 		}
+		// A new holder has a network namespace of its own.
+		s.closeLoopbacks()
+	}
+	if len(s.loopbacks) < len(s.rec.Loopbacks) {
+		if err = t.listenLoopbacks(s); err != nil {
+			return err
+		}
 	}
 	if s.forwards == nil {
 		if err = t.listenSlot(s); err != nil {
 			return err
 		}
 	}
+	mounts, err := mountPoints("/proc/self/mountinfo")
+	if err != nil {
+		return err
+	}
 	view := t.viewOf(s, s.holder.pid, func(path string) bool {
 		_, statErr := os.Lstat(path)
 		return statErr == nil
+	}, mounts, func(path string) bool {
+		info, statErr := os.Lstat(path)
+		return statErr == nil && info.Mode().IsRegular()
 	})
+	if err = s.placeFiles(view.Binds); err != nil {
+		return err
+	}
 	data, err := json.Marshal(view)
 	if err == nil {
 		err = replaceAtomically(s.view(), data)
@@ -171,11 +200,8 @@ func (t *slots) startHolder(ctx context.Context, s *slot) error {
 // listenSlot writes the slot's files and listens on its sockets, each in
 // the directory the slot finds over the one its path names.
 func (t *slots) listenSlot(s *slot) error {
-	dirs := t.socketDirs(s.rec)
-	local := func(path string) string {
-		return filepath.Join(s.dir(), "sock", strconv.Itoa(slices.Index(dirs, filepath.Dir(path))), filepath.Base(path))
-	}
-	for i := range dirs {
+	local := func(path string) string { return t.localSocket(s, path) }
+	for i := range t.socketDirs(s.rec) {
 		if err := os.MkdirAll(filepath.Join(s.dir(), "sock", strconv.Itoa(i)), 0o755); err != nil {
 			return err
 		}
@@ -235,8 +261,15 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 		f.stop()
 	}
 	s.forwards = nil
+	s.closeLoopbacks()
 	unlinkSlot(s.rec.Index)
 	targets := []string{filepath.Join(s.dir(), "shm")}
+	for i := range s.rec.Overlay {
+		targets = append(targets, s.overlay(i))
+	}
+	for i := range s.rec.Through {
+		targets = append(targets, s.through(i))
+	}
 	for _, tree := range s.rec.Trees {
 		targets = append(targets, tree.shown(slotTreesDir))
 	}
@@ -254,7 +287,7 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 			return err
 		}
 	}
-	remove := []string{s.dir(), s.tmp(), filepath.Dir(s.private(0))}
+	remove := []string{s.dir(), s.tmp(), filepath.Dir(s.private(0)), filepath.Join(dataRoot, filepath.Dir(s.layers(0))), filepath.Dir(s.file(""))}
 	for _, tree := range s.rec.Trees {
 		remove = append(remove, tree.disk(disksDir))
 	}

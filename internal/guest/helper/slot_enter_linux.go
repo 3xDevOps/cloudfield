@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -280,16 +281,22 @@ func (v slotView) mount() error {
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return err
 	}
-	sources := make([]int, len(v.Binds))
+	sources, dirs := make([]int, len(v.Binds)), make([]bool, len(v.Binds))
 	for i, b := range v.Binds {
 		fd, err := unix.OpenTree(unix.AT_FDCWD, b.Source, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
 		if err != nil {
 			return fmt.Errorf("take %s: %w", b.Source, err)
 		}
-		sources[i] = fd
+		var st unix.Stat_t
+		if err = unix.Fstat(fd, &st); err != nil {
+			return fmt.Errorf("take %s: %w", b.Source, err)
+		}
+		sources[i], dirs[i] = fd, st.Mode&unix.S_IFMT == unix.S_IFDIR
 		// A target the VM lacks is made while its filesystem takes writes;
-		// one under a mask is made there below.
-		_ = os.MkdirAll(b.Target, 0o755)
+		// one under a mask, or in another bind, is made there below.
+		if !slices.ContainsFunc(v.Binds, func(o viewBind) bool { return strings.HasPrefix(b.Target, o.Target+"/") }) {
+			_ = ensureTarget(b.Target, dirs[i])
+		}
 	}
 	if err := unix.MountSetattr(unix.AT_FDCWD, "/", unix.AT_RECURSIVE, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
 		return fmt.Errorf("make the VM read-only to the helper: %w", err)
@@ -309,9 +316,8 @@ func (v slotView) mount() error {
 		}
 	}
 	for i, b := range v.Binds {
-		// A target under a mask is made there.
-		if err := os.MkdirAll(b.Target, 0o755); err != nil {
-			return err
+		if err := ensureTarget(b.Target, dirs[i]); err != nil {
+			return fmt.Errorf("make %s: %w", b.Target, err)
 		}
 		if err := unix.MoveMount(sources[i], "", unix.AT_FDCWD, b.Target, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
 			return fmt.Errorf("mount %s at %s: %w", b.Source, b.Target, err)

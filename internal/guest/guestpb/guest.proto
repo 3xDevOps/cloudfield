@@ -69,10 +69,18 @@ service Guest {
   // QuiesceHelper refuses the helper new processes and freezes it, so its
   // trees hold still while they are preserved.
   rpc QuiesceHelper(QuiesceHelperRequest) returns (QuiesceHelperReply);
+  // CopyHelperHome copies the regular files of a quiesced helper's
+  // conversation directories from its layer into the VM's own
+  // directories, following no link on either side. A file goes where the
+  // VM has none, or where an earlier copy of this helper put one; a file
+  // the VM holds from anyone else is kept. A repeat with nothing changed
+  // writes nothing.
+  rpc CopyHelperHome(CopyHelperHomeRequest) returns (CopyHelperHomeReply);
   // RemoveHelper kills every process of a quiesced helper, closes its
   // sockets and removes its mounts and trees. It refuses while the git
-  // service has not parked every tree. A failure keeps the record and the
-  // trees for a repeat.
+  // service has not parked every tree, and while a helper with
+  // conversation directories has no copy for its quiesce. A failure keeps
+  // the record and the trees for a repeat.
   rpc RemoveHelper(RemoveHelperRequest) returns (RemoveHelperReply);
   rpc HelperStats(HelperStatsRequest) returns (HelperStatsReply);
 }
@@ -91,10 +99,8 @@ message InfoReply {
   repeated string capabilities = 5;
   // helper_lacks names what a helper beside the session does not get from
   // this guest, each a reason to give a helper that needs it a VM of its
-  // own: "home" (it writes nothing of the session's home; its private
-  // directories start empty), "login-broker" (it reaches no loopback relay
-  // of the VM), "docker" (the nested Docker socket is hidden) and
-  // "live-diff" (the git service does not watch its trees).
+  // own: "docker" (the nested Docker socket is hidden) and "live-diff" (the
+  // git service does not watch its trees).
   repeated string helper_lacks = 6;
 }
 
@@ -371,6 +377,35 @@ message StartHelperRequest {
   // own over, which it may write. Everything else it sees of the VM,
   // beyond its trees, /tmp and /dev/shm, is read-only to it.
   repeated string private = 7;
+  // overlay are directories of the VM, such as the home, that the helper
+  // sees through a layer of its own: it reads what the VM has there and
+  // its writes stay in the layer, which goes with the helper. What the VM
+  // has mounted beneath one the helper sees read-only.
+  repeated string overlay = 8;
+  // seed are files, each inside a private directory, copied once from
+  // what the VM shows at that path into the helper's own directory.
+  repeated string seed = 9;
+  // loopbacks are ports of the helper's own 127.0.0.1, each relayed to
+  // one of the helper's sockets.
+  repeated HelperLoopback loopbacks = 10;
+  // through are files beneath an overlay directory that the helper writes
+  // as the session does, not into its layer: an agent's login files. Each
+  // is a regular file the VM has, reached without a link beneath the
+  // overlay directory; the guest refuses a start that names anything else
+  // and binds the file as it opened it.
+  repeated string through = 11;
+  // conversations are directories beneath an overlay directory that the
+  // helper's agent keeps its conversations in. The helper writes them in
+  // its layer; CopyHelperHome copies their files into the VM's own.
+  repeated string conversations = 12;
+}
+
+// HelperLoopback makes the guest listen on 127.0.0.1:port inside the
+// helper's network namespace and relay each connection to the helper's
+// socket at path, which must be one of StartHelperRequest.sockets.
+message HelperLoopback {
+  uint32 port = 1;
+  string path = 2;
 }
 
 message StartHelperReply {}
@@ -387,6 +422,29 @@ message QuiesceHelperRequest {
 }
 
 message QuiesceHelperReply {}
+
+message CopyHelperHomeRequest {
+  HelperRef helper = 1;
+  // discard lets the copy stand for the helper's quiesce though something
+  // was refused or failed, so the helper can be removed without it.
+  bool discard = 2;
+}
+
+// CopyHelperHomeReply lists, by path in the VM, the files the VM's
+// directories hold from this helper, the files they held from someone
+// else and kept, and what was refused. A copy with a refusal does not
+// stand for the quiesce unless dropped says it was left behind.
+message CopyHelperHomeReply {
+  repeated string copied = 1;
+  repeated string kept = 2;
+  repeated HelperRefusedFile refused = 3;
+  bool dropped = 4;
+}
+
+message HelperRefusedFile {
+  string path = 1;
+  string reason = 2;
+}
 
 message RemoveHelperRequest {
   HelperRef helper = 1;

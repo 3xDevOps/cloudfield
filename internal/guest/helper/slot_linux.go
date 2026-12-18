@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -73,6 +74,18 @@ type slotRecord struct {
 	Files       []slotFile     `json:"files,omitempty"`
 	// Private are the directories the slot gets one of its own over.
 	Private []string `json:"private,omitempty"`
+	// Overlay are the directories the slot sees through a layer of its
+	// own, Seed the files copied once into its private directories, and
+	// Loopbacks the ports of its own loopback relayed to its sockets.
+	Overlay   []string         `json:"overlay,omitempty"`
+	Seed      []string         `json:"seed,omitempty"`
+	Loopbacks []guest.Loopback `json:"loopbacks,omitempty"`
+	// Through are the files beneath Overlay the slot writes as the session
+	// does.
+	Through []string `json:"through,omitempty"`
+	// Conversations are the directories beneath Overlay whose files a copy
+	// brings from the slot's layer into the VM's own.
+	Conversations []string `json:"conversations,omitempty"`
 	// Quiesces counts the times the slot went from active to quiesced. A
 	// parked marker names the one it was made in and stands for no other:
 	// the slot may have run in between.
@@ -243,7 +256,9 @@ type slot struct {
 	procs    *os.File
 	holder   *process
 	forwards []*forward
-	stop     context.CancelFunc
+	// loopbacks listen in the holder's network namespace.
+	loopbacks []net.Listener
+	stop      context.CancelFunc
 	// treeBytes and treeAt are the last measurement of the trees.
 	treeBytes atomic.Uint64
 	treeAt    atomic.Int64
@@ -273,6 +288,12 @@ type slotSystem struct {
 	freeze func(ctx context.Context, s *slot, frozen bool) error
 	// clear ends the slot's processes and removes what place made.
 	clear func(ctx context.Context, t *slots, s *slot) error
+	// check refuses a new slot whose record names what the VM does not
+	// have, before anything of it is recorded.
+	check func(rec slotRecord) error
+	// upper is the upper directory of the slot's layer over the i-th of its
+	// record's Overlay.
+	upper func(s *slot, i int) string
 }
 
 // slots are the helpers of the VM's session.
@@ -433,7 +454,7 @@ func (t *slots) record(req *guestpb.StartHelperRequest) (slotRecord, error) {
 		}
 		rec.Private = append(rec.Private, dir)
 	}
-	return rec, nil
+	return rec, recordState(&rec, req)
 }
 
 // slotPath accepts the path of a socket or file of a slot: absolute, clean
@@ -513,12 +534,20 @@ func (t *slots) startHeld(ctx context.Context, s *slot, repeat bool) error {
 		if s.ready {
 			return nil
 		}
-	} else if err := t.recordNew(s); err != nil {
-		s.gone = true
-		t.mu.Lock()
-		delete(t.byRun, s.rec.Run)
-		t.mu.Unlock()
-		return fmt.Errorf("record helper %s: %w", s.rec.Run, err)
+	} else {
+		err := t.system.check(s.rec)
+		if err == nil {
+			if err = t.recordNew(s); err != nil {
+				err = fmt.Errorf("record helper %s: %w", s.rec.Run, err)
+			}
+		}
+		if err != nil {
+			s.gone = true
+			t.mu.Lock()
+			delete(t.byRun, s.rec.Run)
+			t.mu.Unlock()
+			return err
+		}
 	}
 	if err := t.place(ctx, s); err != nil {
 		return fmt.Errorf("place helper %s: %w", s.rec.Run, err)
@@ -528,13 +557,16 @@ func (t *slots) startHeld(ctx context.Context, s *slot, repeat bool) error {
 
 // recordNew writes the record of a life that starts. A call of the git
 // service for an earlier life of the run may have ended after that life's
-// removal, and what it left of a tree says nothing of this life's.
+// removal, and what it left of a tree says nothing of this life's; neither
+// does what an earlier life's copies left.
 func (t *slots) recordNew(s *slot) error {
+	left := []string{copiedPath(t.records, s.rec.Run), copyingPath(t.records, s.rec.Run)}
 	for _, tree := range s.rec.Trees {
-		for _, note := range treeNotes(t.records, s.rec.Run, tree.Key) {
-			if err := os.Remove(note); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
+		left = append(left, treeNotes(t.records, s.rec.Run, tree.Key)...)
+	}
+	for _, note := range left {
+		if err := os.Remove(note); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 	}
 	return writeSlotRecord(t.records, s.recorded(slotActive))
@@ -584,79 +616,6 @@ func (t *slots) admit(ref *guestpb.HelperRef) (spawnSpec, func(), error) {
 	return spawnSpec{cgroup: s.procs, slot: s.view()}, s.op.RUnlock, nil
 }
 
-// A slot is recorded quiesced only while it is frozen by a freeze that was
-// confirmed, or has no process: not placed, or placed by a boot. s.frozen
-// is true only after a confirmed freeze and false from the moment a thaw
-// is tried, whatever the thaw returns. The record changes before the
-// memory does.
-
-func (t *slots) setFrozen(ctx context.Context, ref *guestpb.HelperRef, frozen bool) error {
-	s, err := t.lock(ref)
-	if err != nil {
-		return err
-	}
-	defer s.op.Unlock()
-	if !s.ready || s.state == slotRemoving {
-		return fmt.Errorf("%w: helper %s is not running", errPaused, s.rec.Run)
-	}
-	if frozen && s.frozen {
-		return nil
-	}
-	if !frozen && s.state == slotQuiesced {
-		// The trees may change again, so what was parked no longer
-		// stands for them.
-		for _, tree := range s.rec.Trees {
-			if err = os.Remove(parkedPath(t.records, s.rec.Run, tree.Key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		if err = writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
-			return err
-		}
-		s.state = slotActive
-	}
-	// A freeze that fails thaws the slot again.
-	s.frozen = false
-	if err = t.system.freeze(ctx, s, frozen); err != nil {
-		return err
-	}
-	s.frozen = frozen
-	return nil
-}
-
-// quiesce freezes the slot, then records that it takes no more processes
-// and counts the quiesce, so the git service, which reads the record, finds
-// trees that hold still: the caller's hold on s.op keeps new processes out
-// meanwhile. A slot that is not placed has no process and is only recorded.
-// A record that cannot be written leaves the slot frozen and active, for a
-// repeat or a thaw.
-func (t *slots) quiesce(ctx context.Context, ref *guestpb.HelperRef) error {
-	s, err := t.lock(ref)
-	if err != nil {
-		return err
-	}
-	defer s.op.Unlock()
-	if s.state == slotRemoving {
-		return fmt.Errorf("%w: helper %s is being removed", errPaused, s.rec.Run)
-	}
-	if s.ready && !s.frozen {
-		if err = t.system.freeze(ctx, s, true); err != nil {
-			return err
-		}
-		s.frozen = true
-	}
-	if s.state != slotActive {
-		return nil
-	}
-	rec := s.recorded(slotQuiesced)
-	rec.Quiesces++
-	if err = writeSlotRecord(t.records, rec); err != nil {
-		return err
-	}
-	s.state, s.quiesces = slotQuiesced, rec.Quiesces
-	return nil
-}
-
 // remove ends a quiesced slot whose every tree is parked. The record says
 // removing before anything goes, so a repeat, also after a boot, ends the
 // same removal and never revives the slot.
@@ -681,6 +640,11 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 			// quiesce.
 			if parked, readErr := readParked(parkedPath(t.records, s.rec.Run, tree.Key)); readErr != nil || parked.Incarnation != s.rec.Incarnation || parked.Quiesces != s.quiesces {
 				return fmt.Errorf("%w: tree %s of helper %s is not parked since the helper was quiesced: %v", errPaused, tree.Key, s.rec.Run, readErr)
+			}
+		}
+		if len(s.rec.Conversations) > 0 {
+			if mark, readErr := readCopied(copiedPath(t.records, s.rec.Run)); readErr != nil || mark.Quiesces != s.quiesces {
+				return fmt.Errorf("%w: the conversations of helper %s are not copied since the helper was quiesced: %v", errPaused, s.rec.Run, readErr)
 			}
 		}
 		if err = writeSlotRecord(t.records, s.recorded(slotRemoving)); err != nil {
@@ -716,6 +680,8 @@ func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 			_ = os.Remove(note)
 		}
 	}
+	_ = os.Remove(copiedPath(t.records, s.rec.Run))
+	_ = os.Remove(copyingPath(t.records, s.rec.Run))
 	if err = os.Remove(slotRecordPath(t.records, s.rec.Run)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -847,10 +813,17 @@ type viewBind struct {
 	ReadOnly bool   `json:"read_only,omitempty"`
 }
 
-// viewOf lists the slot's mounts. exists reports whether a path of the VM
-// is there to mount over.
-func (t *slots) viewOf(s *slot, holder int, exists func(string) bool) slotView {
+// viewOf lists the slot's mounts, each after the one it lies in. exists
+// reports whether a path of the VM is there to mount over, and mounts is
+// what the VM has mounted.
+func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map[string]bool, isFile func(string) bool) slotView {
 	view := slotView{Holder: holder}
+	for i, dir := range s.rec.Overlay {
+		view.Binds = append(view.Binds, viewBind{Source: s.overlay(i), Target: dir})
+	}
+	for i, path := range s.rec.Through {
+		view.Binds = append(view.Binds, viewBind{Source: s.through(i), Target: path})
+	}
 	for _, m := range t.checkouts {
 		i := slices.IndexFunc(s.rec.Trees, func(tree slotTree) bool { return tree.ParentKey == m.Key })
 		if i >= 0 {
@@ -888,6 +861,15 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool) slotView {
 	// The keeper and its command wrapper name the session's cgroup by
 	// path: here that path is the slot's own.
 	view.Binds = append(view.Binds, viewBind{Source: s.cgroup, Target: "/sys/fs/cgroup" + sessionCgroupParent})
+	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts, func(point string) string {
+		// The copy at a quiesce reads the layer, not a file of the slot's
+		// own, so a file in a conversation directory stays the VM's.
+		if isFile(point) && !slices.ContainsFunc(s.rec.Conversations, func(dir string) bool { return beneath(point, dir) }) {
+			return s.file(point)
+		}
+		return ""
+	})...)
+	shallowFirst(view.Binds)
 	for _, mask := range []string{privateDir, slotTreesDir, dockerSocket} {
 		if exists(mask) {
 			view.Masks = append(view.Masks, mask)
