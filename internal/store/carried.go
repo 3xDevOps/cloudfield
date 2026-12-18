@@ -51,8 +51,8 @@ func (e *CarryAdoptError) Error() string {
 }
 
 // CarryContinuesError names a session AdoptCarriedTrees does not carry
-// because it continues an existing branch or pull request, which a carried
-// session cannot push.
+// because its launch continued an existing branch or pull request, which a
+// carried session cannot push.
 type CarryContinuesError struct {
 	Run    domain.RunID
 	Branch string
@@ -715,8 +715,7 @@ func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, root
 				return fmt.Errorf("store: read session %s: %w", root, err)
 			}
 			var continued string
-			err = tx.QueryRowContext(ctx, `SELECT working_branch FROM runs WHERE id = ?1 AND working_branch <> ''
-				UNION ALL SELECT working_branch FROM run_repos WHERE run_id = ?1 AND working_branch <> '' LIMIT 1`, root).Scan(&continued)
+			err = tx.QueryRowContext(ctx, `SELECT continued_branch FROM runs WHERE id = ? AND continued_branch <> ''`, root).Scan(&continued)
 			switch {
 			case err == nil:
 				return &CarryContinuesError{Run: root, Branch: continued}
@@ -751,8 +750,7 @@ func (d *DB) UncarriedLiveRoots(ctx context.Context, member domain.MemberID) (in
 		AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
 		AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = r.id)
 		AND NOT EXISTS (SELECT 1 FROM carried_trees WHERE member_id = ?1 AND root_run_id = r.id)
-		AND NOT EXISTS (SELECT 1 FROM runs w WHERE w.id = r.id AND w.working_branch <> '')
-		AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND rr.working_branch <> '')`, member).Scan(&n)
+		AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = r.id AND c.continued_branch <> '')`, member).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: count uncarried sessions: %w", err)
 	}

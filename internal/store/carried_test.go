@@ -409,28 +409,51 @@ func TestAdoptCarriesOnlyLiveOwnRootsAllOrNothing(t *testing.T) {
 	}
 }
 
-func TestAdoptRefusesASessionThatContinuesABranch(t *testing.T) {
+func TestAdoptRefusesOnlyASessionStartedToContinueABranch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openTestDB(t)
-	ws := mustCreateWorkspace(t, db)
+	ws, extraWS := mustCreateWorkspace(t, db), mustCreateWorkspace(t, db)
 	ada := mustCreateMember(t, db)
-	fresh := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
-	continued := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
-	if err := db.RecordWorkingBranch(ctx, continued.ID, "", "release/2.4"); err != nil {
-		t.Fatal(err)
+	at := time.Unix(1_800_000_000, 0)
+	create := func(r domain.Run) domain.RunID {
+		t.Helper()
+		r.WorkspaceID, r.MemberID, r.Task, r.Harness, r.Mode, r.Status = ws.ID, ada.ID, "t", "claude", domain.LaunchTUI, domain.RunRunning
+		if err := db.CreateRun(ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
 	}
-	if n, err := db.UncarriedLiveRoots(ctx, ada.ID); err != nil || n != 1 {
-		t.Fatalf("uncarried live roots = %d, %v; want 1, the session on its own branch", n, err)
+	continued := create(domain.Run{Branch: "backup/a", WorkingBranch: "release/2.4"})
+	prStart := create(domain.Run{Branch: "backup/b", WorkingBranch: "feature/billing", BaseCheckedAt: at,
+		StartPR: &domain.BranchPR{Repository: "acme/app", Number: 42, HeadBranch: "feature/billing", BaseBranch: "main"}})
+	ownBranch, detached := create(domain.Run{Branch: "cloudfield/c"}), create(domain.Run{Branch: "cloudfield/d"})
+	extra := create(domain.Run{Branch: "cloudfield/e", Extras: []domain.RunRepo{{WorkspaceID: extraWS.ID, Name: "lib", Path: "/repos/lib", Branch: "cloudfield/e"}}})
+	for _, switched := range []struct {
+		run    domain.RunID
+		repo   domain.WorkspaceID
+		branch string
+	}{{ownBranch, "", "agent/idea"}, {detached, "", "HEAD"}, {extra, extraWS.ID, "agent/lib-idea"}} {
+		if err := db.RecordWorkingBranch(ctx, switched.run, switched.repo, switched.branch); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_, err := db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{fresh.ID, continued.ID}, "dev-1", time.Unix(1_800_000_000, 0))
-	var continues *CarryContinuesError
-	if !errors.As(err, &continues) || continues.Run != continued.ID || continues.Branch != "release/2.4" ||
-		!strings.Contains(err.Error(), "this session continues release/2.4") {
-		t.Fatalf("adopt = %v, want the continuing session refused with its branch", err)
+	if n, err := db.UncarriedLiveRoots(ctx, ada.ID); err != nil || n != 3 {
+		t.Fatalf("uncarried live roots = %d, %v; want 3, the sessions on their own branches", n, err)
 	}
-	if n := carriedRows(t, db); n != 0 {
-		t.Fatalf("a refused adopt wrote %d rows", n)
+	for run, branch := range map[domain.RunID]string{continued: "release/2.4", prStart: "feature/billing"} {
+		_, err := db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{ownBranch, run}, "dev-1", at)
+		var continues *CarryContinuesError
+		if !errors.As(err, &continues) || continues.Run != run || continues.Branch != branch ||
+			!strings.Contains(err.Error(), "this session continues "+branch) {
+			t.Fatalf("adopt %s = %v, want it refused, naming %s", run, err, branch)
+		}
+		if n := carriedRows(t, db); n != 0 {
+			t.Fatalf("a refused adopt wrote %d rows", n)
+		}
+	}
+	if rows, err := db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{ownBranch, detached, extra}, "dev-1", at); err != nil || len(rows) != 3 {
+		t.Fatalf("adopt the sessions whose agents switched branches = %d rows, %v; want 3", len(rows), err)
 	}
 }
 

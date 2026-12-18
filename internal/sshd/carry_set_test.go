@@ -378,8 +378,9 @@ func TestCarryAdoptCarriesOnlyTheListedTrees(t *testing.T) {
 	wantNoMark(t, e, ada, unlisted.ID)
 	wantNoMark(t, e, ada, controlled.ID)
 
-	continued := newCarryRun(t, e, ada)
-	if err := e.db.RecordWorkingBranch(t.Context(), continued.ID, "", "release/2.4"); err != nil {
+	continued := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+		Branch: "backup/release", WorkingBranch: "release/2.4"}
+	if err := e.db.CreateRun(t.Context(), continued); err != nil {
 		t.Fatal(err)
 	}
 	_, perr = adopt(unlisted.ID, continued.ID)
@@ -397,8 +398,13 @@ func TestCarryMethodsUnavailableWhileSwitchedOff(t *testing.T) {
 		_, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
 			protocol.CarrySetParams{RunID: string(e.run.ID), State: store.CarriedCarried})
 		wantCarryError(t, name+": set", perr, protocol.CodeUnavailable, off)
+		continued := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+			Branch: "backup/release", WorkingBranch: "release/2.4"}
+		if err := e.db.CreateRun(t.Context(), continued); err != nil {
+			t.Fatal(err)
+		}
 		_, perr = carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarryAdopt,
-			protocol.CarryAdoptParams{RunIDs: []string{string(e.run.ID)}})
+			protocol.CarryAdoptParams{RunIDs: []string{string(e.run.ID), string(continued.ID)}})
 		wantCarryError(t, name+": adopt", perr, protocol.CodeUnavailable, off)
 		wantNoMark(t, e, ada, e.run.ID)
 	}

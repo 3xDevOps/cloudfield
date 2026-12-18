@@ -488,12 +488,11 @@ line covers too. Only you see it.
   next start it runs in a restricted sandbox and cannot merge until you
   allow it.` A session that continues a branch or pull request cannot be
   carried usefully: it can push only its backup branch. Take it over to
-  push the branch. **Carry this one** is refused for such a session
-  (`--continue-branch`, or a checkout its agent switched to another
-  branch), as a carried launch that continues a branch is, with `a carried
-  session can push only its own new branch; this session continues
-  <branch>: finish it here, or start a new session on a new branch to
-  carry`.
+  push the branch. **Carry this one** is refused for a session started
+  with `--continue-branch` or from a pull request, as a carried launch
+  that continues a branch is, with `a carried session can push only its
+  own new branch; this session continues <branch>: finish it here, or
+  start a new session on a new branch to carry`.
 
 With the option off, a session that started as a carried session keeps
 running as one. Its line reads `This session started as a carried session
