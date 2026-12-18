@@ -58,10 +58,6 @@ func (h kvmHelperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.I
 	return vm.HelperID(host, ref)
 }
 
-func (h kvmHelperVMs) HelperMainRan(ctx context.Context, id runtime.ID) (bool, error) {
-	return h.vms.HelperMainRan(ctx, id)
-}
-
 func (h kvmHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.HelperEnvKept(id) }
 
 func (h kvmHelperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
@@ -483,6 +479,47 @@ func TestKVMHelperVMKilled(t *testing.T) {
 	t.Logf("note on the subsession: %s", note)
 	if !strings.Contains(note, slot.Head) {
 		t.Errorf("the note on the subsession does not name the parked commit %s", slot.Head)
+	}
+	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("the session's VM after its end: %v, want it gone", err)
+	}
+}
+
+// TestKVMHelperRestartVMKilled kills the VM of a session under a live
+// helper with an uncommitted file while no server runs. The server that
+// starts ends the session as one whose sandbox was lost, through the end
+// that boots the VM from its disks: the helper's work is committed and
+// parked there, which the slot shows from the park's reply, before the VM
+// is removed, and the subsession ends as interrupted.
+func TestKVMHelperRestartVMKilled(t *testing.T) {
+	e, vms, parent, child, cid, hid := kvmHelperPair(t)
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && sync")
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "aether-"+string(cid)+".service").CombinedOutput(); err != nil {
+		t.Fatalf("kill the session's VM: %v: %s", err, out)
+	}
+	waitFor(t, "the killed VM to be seen as exited", func() bool {
+		info, err := vms.Inspect(t.Context(), cid)
+		return err == nil && info.Exited
+	})
+	next := e.startNextACP(t)
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
+		next.drainOne(t.Context())
+		p, pErr := e.db.GetRun(t.Context(), parent.ID)
+		c, cErr := e.db.GetRun(t.Context(), child.ID)
+		if pErr == nil && cErr == nil && p.Status == domain.RunInterrupted && c.Status == domain.RunInterrupted {
+			t.Logf("session after the restart: %s; subsession: %s", p.Reason, c.Reason)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after the restart the session = %+v, %v and the subsession = %+v, %v; want both interrupted", p, pErr, c, cErr)
+		}
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
+		t.Fatalf("slot after the restart = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)

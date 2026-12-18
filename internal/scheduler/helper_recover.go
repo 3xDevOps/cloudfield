@@ -160,10 +160,9 @@ func (s *Scheduler) attachHelper(ctx context.Context, entry *supervised, sc side
 }
 
 // endLeftHelper ends the helper of run, whose launch the last server did
-// not finish, so that its place is free. It leaves the helper's tree behind
-// only when the guest says the helper's main process never started: no
-// process of it ran then. A helper it cannot end keeps its place until its
-// session ends.
+// not finish, so that its place is free. No subsession worked in its tree,
+// which is left behind where the checkout cannot take it. A helper it
+// cannot end keeps its place until its session ends.
 func (s *Scheduler) endLeftHelper(ctx context.Context, run domain.RunID) {
 	if s.cfg.HelperSlots == nil {
 		return
@@ -173,17 +172,7 @@ func (s *Scheduler) endLeftHelper(ctx context.Context, run domain.RunID) {
 		return
 	}
 	if err == nil {
-		commit := commitPrefix(domain.RunInterrupted) + "subsession " + string(run)
-		if hr := s.cfg.Helpers; hr != nil {
-			ref := guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation}
-			bounded, cancel := context.WithTimeout(ctx, defaultHelperLimits.Quiesce)
-			ran, ranErr := hr.HelperMainRan(bounded, hr.HelperID(slot.Host, ref))
-			cancel()
-			if ranErr == nil && !ran {
-				commit = ""
-			}
-		}
-		_, _, err = s.endHelper(ctx, run, commit)
+		_, _, err = s.endHelper(ctx, run, "")
 	}
 	if err != nil {
 		slog.Warn("scheduler: recovery: end a subsession that did not start beside its session", "run", run, "error", err)

@@ -2357,10 +2357,16 @@ until the host ends without saving.
 
 A launch the last server did not finish left a row and no record of a
 sandbox. The starting server ends that helper at once
-(`endLeftHelper`). It asks the guest for the status of the helper's main
-process: only when the guest does not know it, so no process of the
-helper ran, is a tree the checkout cannot take left behind. Otherwise a
-refused park keeps the row `ending` until the host ends.
+(`endLeftHelper`) as a failed start is ended: no subsession worked in
+its tree, so nothing is committed and a tree the checkout cannot take is
+left behind.
+
+A server that starts over a VM that stopped gives its session, where it
+has a row that is not `removed`, the end that boots the VM, with the
+outcome and reason of a lost sandbox, and does not remove the VM
+unbooted (`finishRecoveredExit`). An end of the helper's own that waited
+on the stopped VM is due as soon as the session's end has removed the
+helper.
 
 ## Versions
 

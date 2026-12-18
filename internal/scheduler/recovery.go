@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -862,6 +863,20 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 // an older server armed on an interactive run.
 func (s *Scheduler) finishRecoveredExit(ctx context.Context, r *domain.Run, sc sidecar) {
 	if sc.ExitCode > 128 && !sc.KillRequested && sc.UsageLimit == "" && s.entryFromSidecar(r, sc).reported == "" {
+		// Removed without a boot, the VM would take the work of the helpers
+		// beside its session with it: the end boots it and parks theirs.
+		if slots, err := s.helpersOf(ctx, r.ID); err != nil || len(slots) > 0 {
+			sc.Ending = &endIntent{
+				Kind: endKindEnding, Outcome: domain.RunInterrupted, Reason: fmt.Sprintf("server restarted: container exited %d", sc.ExitCode),
+				Prefix: commitPrefix(domain.RunInterrupted), Step: protocol.SandboxStepSave,
+			}
+			s.mu.Lock()
+			if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
+				s.adoptEnding(r, sc)
+			}
+			s.mu.Unlock()
+			return
+		}
 		s.didNotSurvive(ctx, r, runtime.ID(sc.ContainerID))
 		return
 	}

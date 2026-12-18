@@ -82,11 +82,6 @@ func (f *fakeHelperVMs) StartHelperMain(_ context.Context, id runtime.ID, spec r
 	f.rt.containers[id] = &fakeContainer{id: id, spec: runtime.Spec{Name: string(id), User: "1000:1000"}, state: "running", done: make(chan struct{})}
 	return nil
 }
-func (f *fakeHelperVMs) HelperMainRan(_ context.Context, id runtime.ID) (bool, error) {
-	f.rt.mu.Lock()
-	defer f.rt.mu.Unlock()
-	return f.rt.containers[id] != nil, nil
-}
 func (f *fakeHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -530,18 +525,17 @@ func TestAServerRestartEndsAHelperAnEarlierServerPlaced(t *testing.T) {
 }
 
 // A helper whose launch the last server did not finish has no record. The
-// starting server frees its place, and leaves its tree behind only when
-// the guest says no process of it ever ran.
+// starting server frees its place and leaves behind a tree the checkout
+// cannot take, whether or not its main process had started: no subsession
+// worked in it.
 func TestAServerRestartEndsAHelperWhoseLaunchDidNotFinish(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		ran  bool
-		want string
-		last []string
 	}{
-		{name: "no process ran", want: store.HelperRemoved, last: []string{"quiesce", "park run", "park-discard run", "copy", "remove"}},
-		{name: "its main process ran", ran: true, want: store.HelperEnding, last: []string{"quiesce", "park run"}},
+		{name: "no process ran"},
+		{name: "its main process ran", ran: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -580,15 +574,12 @@ func TestAServerRestartEndsAHelperWhoseLaunchDidNotFinish(t *testing.T) {
 			if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status != domain.RunInterrupted {
 				t.Fatalf("subsession after the restart = %+v, %v; want interrupted", got, getErr)
 			}
-			last := make([]string, len(tc.last))
-			for i, call := range tc.last {
-				last[i] = strings.Replace(call, "run", string(child.ID), 1)
+			tree := string(child.ID)
+			if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + tree, "park-discard " + tree, "copy", "remove"}; !slices.Equal(got, want) {
+				t.Fatalf("guest calls after the restart = %v, want %v", got, want)
 			}
-			if got := vms.guest.made(); !slices.Equal(got[calls:], last) {
-				t.Fatalf("guest calls after the restart = %v, want %v", got[calls:], last)
-			}
-			if got := e.slot(t, child.ID); got.State != tc.want {
-				t.Fatalf("slot after the restart = %s, want %s", got.State, tc.want)
+			if got := e.slot(t, child.ID); got.State != store.HelperRemoved {
+				t.Fatalf("slot after the restart = %s, want removed", got.State)
 			}
 		})
 	}

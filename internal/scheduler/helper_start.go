@@ -321,6 +321,8 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 		if helper == nil {
 			continue
 		}
+		// An end of the helper's own that waits to try again is due now.
+		s.updateEnd(helper, func(i *endIntent) { i.RetryAt = time.Time{} })
 		note := helperEndNote(slot.Host, ended, up)
 		if lost {
 			note = fmt.Sprintf(helperKeptNote, slot.Host)
