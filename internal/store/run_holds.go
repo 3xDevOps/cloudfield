@@ -54,7 +54,7 @@ func (d *DB) HoldRun(ctx context.Context, h RunHold, audit *AuditEntry) error {
 	}
 	return d.changeHold(ctx, h.Run, audit, func(tx *sql.Tx) error {
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?)`, h.Run).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ?)`, h.Run).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {
