@@ -626,6 +626,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 	s.mu.Lock()
 	delete(s.captureBoots, run)
 	delete(s.captureFailed, run)
+	if deleteRows != nil {
+		delete(s.operatorHolds, run)
+		s.holdEvictions++
+	}
 	s.mu.Unlock()
 	return workspace, nil
 }
@@ -705,6 +709,16 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if entry == nil {
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	}
+	if actor != "" {
+		s.mu.Lock()
+		entry.memberPausing++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			entry.memberPausing--
+			s.mu.Unlock()
+		}()
+	}
 	s.mu.Lock()
 	var refused error
 	switch {
@@ -728,7 +742,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 			s.mu.Unlock()
 			return fmt.Errorf("%w: session is already paused", ErrInvalidTransition)
 		}
-		entry.personPaused = true
+		entry.personPaused, entry.pauseNote = true, ""
 		err := s.writeSidecar(entry.sidecar())
 		if err != nil {
 			entry.personPaused = false
@@ -764,11 +778,11 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		}
 	}
 	if s.cfg.Control != nil {
-		if _, err := s.cfg.Control.RevokeRunSurfaces(string(run), func() error { s.setPaused(entry, true); return nil }); err != nil {
+		if _, err := s.cfg.Control.RevokeRunSurfaces(string(run), func() error { s.markPausing(entry); return nil }); err != nil {
 			return err
 		}
 	} else {
-		s.setPaused(entry, true)
+		s.markPausing(entry)
 	}
 	if err := s.pauseDevelopmentBrowser(ctx, run, cid); err != nil {
 		s.setPaused(entry, false)
@@ -780,10 +794,69 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	}
 	// The disk guard pauses with no actor, and thaws on its own.
 	s.mu.Lock()
-	entry.personPaused = actor != ""
+	entry.personPaused, entry.pauseNote, entry.pausing = actor != "", "", false
 	s.mu.Unlock()
 	s.setPaused(entry, true)
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelinePause, "")
+	return nil
+}
+
+// markPausing records entry as paused before the runtime freezes its
+// sandbox, so nothing uses it meanwhile, and as not yet confirmed.
+func (s *Scheduler) markPausing(entry *supervised) {
+	s.mu.Lock()
+	entry.pausing = true
+	s.mu.Unlock()
+	s.setPaused(entry, true)
+}
+
+// confirmPauses proves frozen each sandbox whose record says paused
+// without the runtime's answer, as a restart inside a pause leaves it. One
+// another operation works on is left to that operation.
+func (s *Scheduler) confirmPauses(ctx context.Context) {
+	s.mu.Lock()
+	var unproved []*supervised
+	for _, e := range s.runs {
+		if e.pausing {
+			unproved = append(unproved, e)
+		}
+	}
+	s.mu.Unlock()
+	for _, e := range unproved {
+		if !e.lifecycleMu.TryLock() {
+			continue
+		}
+		bounded, stop := context.WithTimeout(ctx, holdRuntimeWait)
+		err := s.confirmPause(bounded, e)
+		stop()
+		e.lifecycleMu.Unlock()
+		if err != nil {
+			slog.Warn("scheduler: the pause of a sandbox is not proved; trying again", "run", e.runID, "error", err)
+		}
+	}
+}
+
+// confirmPause proves entry's sandbox frozen when its record says paused
+// without the runtime's answer: the runtime reports it frozen, or freezes
+// it now. It never runs the sandbox to find out, so a pause that is
+// refused stays unproved for the next try. The caller holds entry's
+// lifecycle lock.
+func (s *Scheduler) confirmPause(ctx context.Context, entry *supervised) error {
+	s.mu.Lock()
+	cid, unproved := entry.containerID, s.runs[entry.runID] == entry && entry.pausing
+	s.mu.Unlock()
+	if !unproved {
+		return nil
+	}
+	if info, err := s.cfg.Runtime.Inspect(ctx, cid); err != nil || !info.Paused {
+		if err = s.cfg.Runtime.Pause(ctx, cid); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	entry.pausing = false
+	s.mu.Unlock()
+	s.setPaused(entry, true)
 	return nil
 }
 
@@ -878,6 +951,10 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 		return s.WakeRun(ctx, run, actor)
 	}
 	defer entry.lifecycleMu.Unlock()
+	if held := s.heldForLocked(ctx, run); held != nil {
+		s.mu.Unlock()
+		return held
+	}
 	if s.runs[run] != entry || entry.containerID == "" ||
 		entry.status.Terminal() || entry.destroyPending || entry.finalizing {
 		s.mu.Unlock()
@@ -936,7 +1013,11 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	if appServer {
 		s.appServer.resumeAfterPause(entry)
 	}
-	s.publishTimeline(ctx, workspace, run, actor, events.TimelineResume, "")
+	// An admin's resume of a held session shows as resumed once it has
+	// ended the hold.
+	if _, held := s.OperatorHold(run); !held {
+		s.publishTimeline(ctx, workspace, run, actor, events.TimelineResume, "")
+	}
 	if terminalsErr != nil {
 		terminalsErr = fmt.Errorf("the session resumed, but its terminals were not recovered: %w", terminalsErr)
 	}
@@ -951,7 +1032,7 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	defer s.mu.Unlock()
 	entry.paused = paused
 	if !paused {
-		entry.personPaused = false
+		entry.personPaused, entry.pausing = false, false
 		entry.quietFrom = time.Now().UTC()
 		entry.diskHeld = false
 		// The resume retries the wake its mail is owed.
@@ -974,6 +1055,9 @@ func (s *Scheduler) Paused(run domain.RunID) bool {
 	entry := s.runs[run]
 	if entry == nil {
 		return false
+	}
+	if _, held := s.operatorHolds[run]; held {
+		return true
 	}
 	if entry.gone || entry.releasingLocked() {
 		return entry.personPaused

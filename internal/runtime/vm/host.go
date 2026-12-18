@@ -197,6 +197,7 @@ type VM struct {
 	Booted      bool
 	Booting     bool
 	Boots       int
+	WakeCount   uint64
 	Exited      bool
 	ExitCode    int
 	Saved       bool
@@ -248,6 +249,7 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	vm.Snapshot = err == nil
 	vm.Kind, vm.EndsAt = rec.Kind, rec.EndsAt
 	vm.Booted, vm.Booting, vm.Boots = rec.Booted, h.e.flag(h.e.booting, key), rec.Boots
+	vm.WakeCount = rec.WakeCount
 	// A frozen monitor takes the API's connection and never answers.
 	halted := up && !vm.Frozen && !h.groupFrozen() && h.e.halted(ctx, key)
 	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted

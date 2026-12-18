@@ -329,6 +329,12 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			refused := entry.endingErrLocked()
 			s.mu.Unlock()
 			return refused
+		// A build let in before the hold goes on: the hold freezes the
+		// sandbox it starts.
+		case entry.starting == nil && s.heldForLocked(ctx, entry.runID) != nil:
+			refused := s.heldForLocked(ctx, entry.runID)
+			s.mu.Unlock()
+			return refused
 		case entry.sleeping:
 			done := entry.sleepDone
 			// The wait for the save is the wake's first step.
@@ -931,7 +937,8 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 			after = s.cfg.VMSleepAfter
 		}
 		// One the memory guard marked to wake is the guard's.
-		if e.asleepRunning && !e.asleepSince.IsZero() && !e.sleeping && e.waking == nil && e.memorySaving == 0 && e.memorySaved == 0 && now.Sub(e.asleepSince) >= s.vmUnloadAfter() &&
+		// A save runs the guest again first, which a hold does not allow.
+		if e.asleepRunning && !e.asleepSince.IsZero() && !e.sleeping && e.waking == nil && e.memorySaving == 0 && e.memorySaved == 0 && now.Sub(e.asleepSince) >= s.vmUnloadAfter() && s.heldLocked(e.runID) == nil &&
 			now.Sub(e.saveFailedAt) >= after && now.Sub(e.saveRefusedAt) >= min(after, saveRefusedRetry) {
 			unload = append(unload, e)
 		}
