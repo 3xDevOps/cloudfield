@@ -41,12 +41,12 @@ describe('resource map', () => {
     renderSystem(['resource-map'])
     const map = await screen.findByRole('region', { name: 'Resource map' })
 
-    expect(await within(map).findByText('28 GB of 33 GB held · 5.0 GB free')).toBeTruthy()
+    expect(await within(map).findByText('28.0 GB of 33.0 GB held · 5.0 GB free')).toBeTruthy()
     const list = rows('Session VMs by Memory').map((li) => li.textContent)
     expect(list[0]).toContain('rewrite the checkout flow')
     expect(list[0]).toContain('Alice')
     expect(list[0]).toContain('6.0 GB')
-    expect(list[0]).toContain('18%')
+    expect(list[0]).toContain('18.2%')
     expect(rows('Inside rewrite the checkout flow').map((li) => li.textContent)).toEqual([
       'port the cart tests2.0 GB6.1%',
       'check the tax tables1.0 GB3.0%',
@@ -54,8 +54,8 @@ describe('resource map', () => {
       'Shared in the VM1.5 GB4.5%',
     ])
     expect(list.some((text) => text?.startsWith('fix flaky upload specBob · Held back'))).toBe(true)
-    expect(list.some((text) => text?.startsWith('profile the importerAlice · Asleep in memory4.0 GB12%'))).toBe(true)
-    expect(list.at(-1)).toBe('Free5.0 GB15%')
+    expect(list.some((text) => text?.startsWith('profile the importerAlice · Asleep in memory4.0 GB12.1%'))).toBe(true)
+    expect(list.at(-1)).toBe('Free5.0 GB15.2%')
   })
 
   it('names a session the caller may not open by its owner at most, and a missing reading by its reason', async () => {
@@ -66,13 +66,27 @@ describe('resource map', () => {
     const list = rows('Session VMs by CPU').map((li) => li.textContent)
     expect(list).toContain('A session of Bob0.50 cores5.0%')
     expect(list).toContain('Other session VMs0.25 cores2.5%')
-    expect(list).toContain('profile the importerAlice · Asleep in memory0.00 cores0.0%')
+    expect(list).toContain('profile the importerAlice · Asleep in memory0 cores0%')
     expect(list).toContain('A session you cannot openNot measured yet')
     expect(within(map).getByText('1 session VM has no reading and is left out of the total.')).toBeTruthy()
-    expect(within(map).getByText('8.25 of 10 cores used · 1.75 cores free')).toBeTruthy()
+    expect(within(map).getByText('At least 8.25 of 10 cores used · at most 1.75 cores free')).toBeTruthy()
   })
 
-  it('shows the real error', async () => {
+  it('shows a pressed tile in full under the map, and explains the key', async () => {
+    renderSystem(['resource-map'])
+    const map = await screen.findByRole('region', { name: 'Resource map' })
+
+    expect(within(await within(map).findByRole('list', { name: 'Key' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Session VM', 'Asleep', 'Not open to you', 'Subsession', 'Agent', 'Shared in the VM', 'Free',
+    ])
+    expect(within(map).getByText('Shared in the VM is what a session VM uses beyond its agent and its subsessions.')).toBeTruthy()
+    expect(within(map).getByText("Held back: the VM reached its CPU limit or waited for CPU over the last minute. The session's Details say which.")).toBeTruthy()
+    expect(within(map).getByText('Select a tile for its figures.')).toBeTruthy()
+    await userEvent.click(within(map).getByRole('button', { name: 'Free, 5.0 GB, 15.2%' }))
+    expect(within(map).getByRole('group', { name: 'Selected tile' }).textContent).toBe('Free5.0 GB15.2%')
+  })
+
+  it('shows the real error, async () => {
     renderSystem(['resource-map'], { resourceMap: vi.fn(async () => { throw new Error('system.resource_map: the server was not started with -resource-map') }) })
     const map = await screen.findByRole('region', { name: 'Resource map' })
 

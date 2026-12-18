@@ -1,4 +1,5 @@
-import { useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -29,20 +30,29 @@ import { useResourceMap } from '@/routes/insights/system/map/use-resource-map'
 import { useNames } from '@/routes/insights/system/names'
 import { useStore } from '@/store'
 
-const freeTone = 'border-dashed border-control text-muted'
-const partTone: Record<ResourceMapPart['kind'], string> = { helper: 'bg-accent-soft', parent: 'bg-raised', shared: 'bg-canvas' }
+const freeTone = 'border border-dashed border-control text-muted'
+const closedTone = 'border border-control text-muted'
+const awakeTone = 'bg-hover-chrome'
+const asleepTone = `${awakeTone} [background-image:repeating-linear-gradient(135deg,color-mix(in_srgb,var(--text-muted)_22%,transparent)_0_2px,transparent_2px_7px)]`
+const partTone: Record<ResourceMapPart['kind'], string> = { helper: 'bg-accent/30', parent: 'bg-state-working/30', shared: 'bg-series-rest' }
 
 function tone(session: ResourceMapSession): string {
-  if (session.kind !== 'session') return 'bg-hover-chrome text-muted'
-  return session.state === 'awake' ? 'bg-chrome' : 'bg-state-paused-soft'
+  if (session.kind !== 'session') return closedTone
+  return session.state === 'awake' ? awakeTone : asleepTone
 }
 
-/** What an entry is called. A session the caller may not open is named by its owner at most, never by its title. */
+/**
+ * What an entry is called. A session the caller may not open is named by its owner at most, never by its title. `short`
+ * is the name on its tile.
+ */
 function useEntryNames() {
   const names = useNames()
   return {
-    name: (session: ResourceMapSession): string => {
-      if (session.kind === 'hidden') return session.owner_id ? `A session of ${names.member(session.owner_id)}` : 'A session you cannot open'
+    name: (session: ResourceMapSession, short = false): string => {
+      if (session.kind === 'hidden') {
+        if (session.owner_id) return `${short ? 'Session' : 'A session'} of ${names.member(session.owner_id)}`
+        return short ? 'Cannot open' : 'A session you cannot open'
+      }
       if (session.kind === 'spare') return 'Spare session VM'
       if (session.kind === 'other') return 'Other session VMs'
       const run = session.run_id ? names.runs[session.run_id] : undefined
@@ -57,73 +67,142 @@ function place(rect: Rect): CSSProperties {
   return { left: rect.x + 1, top: rect.y + 1, width: Math.max(0, rect.w - 2), height: Math.max(0, rect.h - 2) }
 }
 
-function Labels({ rect, name, detail, amount }: { rect: Rect; name: string; detail?: string; amount: string }) {
-  if (rect.w < 64 || rect.h < 28) return null
+// A figure is drawn whole or not at all: 7px a character is the widest a tabular digit gets at this size.
+const fits = (text: string, width: number) => text.length * 7 + 14 <= width
+const named = (rect: Rect) => rect.w >= 48 && rect.h >= 22
+
+function Marks({ session }: { session: ResourceMapSession }) {
+  return (
+    <>
+      {session.state && session.state !== 'awake' && <Badge tone="paused">Asleep</Badge>}
+      {session.frozen && <Badge tone="paused">Frozen</Badge>}
+      {session.held && <Badge tone="needs-you">Held back</Badge>}
+    </>
+  )
+}
+
+function Labels({ rect, name, amount, share, detail, marks }: { rect: Rect; name: string; amount: string; share?: string; detail?: string; marks?: ReactNode }) {
+  if (!named(rect)) return null
+  const whole = share ? `${amount} · ${share}` : amount
+  const figure = rect.h < 40 ? '' : fits(whole, rect.w) ? whole : fits(amount, rect.w) ? amount : ''
   return (
     <span className="flex min-w-0 flex-col px-1.5 py-1 text-left">
-      <span className="truncate text-ui-sm font-medium">{name}</span>
-      {rect.h >= 46 && <span className="truncate text-ui-xs text-muted tabular-nums">{amount}</span>}
-      {detail && rect.h >= 64 && rect.w >= 96 && <span className="truncate text-ui-xs text-muted">{detail}</span>}
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate text-ui-sm font-medium">{name}</span>
+        {rect.w >= 200 && marks}
+      </span>
+      {figure && <span className="text-ui-xs whitespace-nowrap text-muted tabular-nums">{figure}</span>}
+      {detail && figure && rect.h >= 64 && rect.w >= 96 && <span className="truncate text-ui-xs text-muted">{detail}</span>}
     </span>
   )
 }
 
-const partsHead = 52
+const partsHead = 48
+const mapHeight = (width: number) => (width > 0 && width < 480 ? 420 : 340)
 
-function Treemap({ view, metric }: { view: MapView; metric: MapMetric }) {
+/** A session's parts inside its tile, or none where the map is narrow or a part would be too small to name. */
+function partTiles(session: ResourceMapSession, metric: MapMetric, rect: Rect, width: number) {
+  if (width < 600 || rect.w < 160 || rect.h < 120) return []
+  const inner = squarify(mapParts(session, metric).map((p) => ({ item: p, value: p.value })), { x: 3, y: partsHead, w: rect.w - 8, h: rect.h - partsHead - 5 })
+  return inner.every((p) => named(p.rect)) ? inner : []
+}
+
+function Treemap({ view, metric, selected, onSelect }: { view: MapView; metric: MapMetric; selected: string; onSelect: (key: string) => void }) {
   const [ref, size] = useElementSize<HTMLDivElement>()
   const names = useEntryNames()
-  const navigate = useStore((s) => s.navigate)
-  const height = size.width > 0 && size.width < 480 ? 420 : 340
+  const label = mapMetrics.find((m) => m.id === metric)!.label
+  const height = mapHeight(size.width)
   const free = view.over ? 0 : (view.total.free ?? 0)
-  const items: { item: MapEntry | 'free'; value: number }[] = view.drawn.map((entry) => ({ item: entry, value: entry.amount.value! }))
-  if (free > 0) items.push({ item: 'free', value: free })
-  const placed = squarify(items, { x: 0, y: 0, w: size.width, h: height })
+  // Free keeps its share of the box and one place: the trailing strip along the map's longer side.
+  const wide = size.width >= height
+  const strip = view.box > 0 ? (free / view.box) * (wide ? size.width : height) : 0
+  const freeRect: Rect = wide ? { x: size.width - strip, y: 0, w: strip, h: height } : { x: 0, y: height - strip, w: size.width, h: strip }
+  const placed = squarify(
+    view.drawn.map((entry) => ({ item: entry, value: entry.amount.value! })),
+    wide ? { x: 0, y: 0, w: size.width - strip, h: height } : { x: 0, y: 0, w: size.width, h: height - strip },
+  )
+  const tile = 'absolute flex flex-col overflow-hidden rounded-control text-text outline-none ring-inset hover:ring-1 hover:ring-control focus-visible:ring-2 focus-visible:ring-focus aria-pressed:ring-2 aria-pressed:ring-accent'
   return (
-    <div ref={ref} aria-hidden className="relative w-full overflow-hidden" style={{ height }}>
+    <div ref={ref} role="group" aria-label={`Map of session VMs by ${label}`} className="relative w-full overflow-hidden" style={{ height }}>
       {placed.map(({ item, rect }) => {
-        if (item === 'free') {
-          const amount = `${amountText(metric, free)} · ${shareText(free, view.box)}`
-          return (
-            <Tooltip key="free" content={`Free · ${amount}`}>
-              <div className={cn('absolute overflow-hidden rounded-control border', freeTone)} style={place(rect)}>
-                <Labels rect={rect} name="Free" amount={amount} />
-              </div>
-            </Tooltip>
-          )
-        }
         const { session } = item
         const value = item.amount.value!
-        const name = names.name(session)
         const detail = names.detail(session)
-        const amount = `${amountText(metric, value)} · ${shareText(value, view.box)}`
-        const parts = rect.w >= 140 && rect.h >= 110 ? mapParts(session, metric) : []
-        const inner = squarify(parts.map((p) => ({ item: p, value: p.value })), { x: 3, y: partsHead, w: rect.w - 8, h: rect.h - partsHead - 5 })
-        const open = session.run_id ? () => navigate('run', { runId: session.run_id! }) : undefined
+        const amount = amountText(metric, value)
+        const share = shareText(value, view.box)
+        const parts = partTiles(session, metric, rect, size.width)
         return (
-          <Tooltip key={item.key} content={[name, detail, amount].filter(Boolean).join(' · ')}>
-            <div
+          <Tooltip key={item.key} content={[names.name(session), detail, amount, share].filter(Boolean).join(' · ')}>
+            <button
+              type="button"
               data-kind={session.kind}
-              onClick={open}
-              className={cn('absolute overflow-hidden rounded-control border border-seam', tone(session), open && 'cursor-pointer hover:border-control')}
+              aria-label={[names.name(session), detail, amount, share].filter(Boolean).join(', ')}
+              aria-pressed={selected === item.key}
+              onClick={() => onSelect(item.key)}
+              className={cn(tile, tone(session))}
               style={place(rect)}
             >
-              <Labels rect={parts.length > 0 ? { ...rect, h: partsHead } : rect} name={name} detail={detail} amount={amount} />
-              {inner.map(({ item: p, rect: r }) => (
-                <div key={`${p.part.kind}-${p.part.run_id ?? partName(p.part)}`} className={cn('absolute overflow-hidden rounded-chip border border-seam', partTone[p.part.kind])} style={place(r)}>
+              <Labels
+                rect={parts.length > 0 ? { ...rect, h: partsHead } : rect}
+                name={names.name(session, true)}
+                amount={amount}
+                share={share}
+                detail={detail}
+                marks={<Marks session={session} />}
+              />
+              {parts.map(({ item: p, rect: r }) => (
+                <span key={`${p.part.kind}-${p.part.run_id ?? partName(p.part)}`} className={cn('absolute overflow-hidden rounded-chip', partTone[p.part.kind])} style={place(r)}>
                   <Labels rect={r} name={partName(p.part)} amount={amountText(metric, p.value)} />
-                </div>
+                </span>
               ))}
-            </div>
+            </button>
           </Tooltip>
         )
       })}
+      {free > 0 && (
+        <Tooltip content={`Free · ${amountText(metric, free)} · ${shareText(free, view.box)}`}>
+          <button
+            type="button"
+            aria-label={`Free, ${amountText(metric, free)}, ${shareText(free, view.box)}`}
+            aria-pressed={selected === 'free'}
+            onClick={() => onSelect('free')}
+            className={cn(tile, freeTone)}
+            style={place(freeRect)}
+          >
+            <Labels rect={freeRect} name="Free" amount={amountText(metric, free)} share={shareText(free, view.box)} />
+          </button>
+        </Tooltip>
+      )}
     </div>
   )
 }
 
 function Swatch({ className }: { className: string }) {
-  return <span aria-hidden className={cn('size-2.5 shrink-0 rounded-[3px] border border-seam', className)} />
+  return <span aria-hidden className={cn('size-2.5 shrink-0 rounded-[2px]', className)} />
+}
+
+function Key({ sessions, free }: { sessions: ResourceMapSession[]; free: boolean }) {
+  const split = sessions.some((s) => (s.parts ?? []).length > 0)
+  const items: [string, string][] = []
+  if (sessions.some((s) => s.kind === 'session' && s.state === 'awake')) items.push(['Session VM', awakeTone])
+  if (sessions.some((s) => s.kind === 'session' && s.state !== 'awake')) items.push(['Asleep', asleepTone])
+  if (sessions.some((s) => s.kind !== 'session')) items.push(['Not open to you', closedTone])
+  if (split) items.push(['Subsession', partTone.helper], ['Agent', partTone.parent], ['Shared in the VM', partTone.shared])
+  if (free) items.push(['Free', freeTone])
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
+      <ul aria-label="Key" className="flex flex-wrap gap-x-3 gap-y-1">
+        {items.map(([name, swatch]) => (
+          <li key={name} className="flex items-center gap-1.5">
+            <Swatch className={swatch} />
+            {name}
+          </li>
+        ))}
+      </ul>
+      {split && <p>Shared in the VM is what a session VM uses beyond its agent and its subsessions.</p>}
+      {sessions.some((s) => s.held) && <p>Held back: the VM reached its CPU limit or waited for CPU over the last minute. The session's Details say which.</p>}
+    </div>
+  )
 }
 
 function Row({ swatch, name, detail, amount, share, open }: { swatch: string; name: string; detail?: string; amount: string; share?: string; open?: () => void }) {
@@ -146,30 +225,51 @@ function Row({ swatch, name, detail, amount, share, open }: { swatch: string; na
   )
 }
 
-function Rows({ view, metric }: { view: MapView; metric: MapMetric }) {
+function EntryRow({ entry, view, metric }: { entry: MapEntry; view: MapView; metric: MapMetric }) {
   const names = useEntryNames()
   const navigate = useStore((s) => s.navigate)
+  const { session } = entry
+  const value = entry.amount.value
+  return (
+    <Row
+      swatch={tone(session)}
+      name={names.name(session)}
+      detail={names.detail(session)}
+      amount={value === undefined ? reasonText(entry.amount) : amountText(metric, value)}
+      share={value === undefined ? undefined : shareText(value, view.box)}
+      open={session.run_id ? () => navigate('run', { runId: session.run_id! }) : undefined}
+    />
+  )
+}
+
+function FreeRow({ view, metric }: { view: MapView; metric: MapMetric }) {
+  const free = view.total.free ?? 0
+  return <Row swatch={freeTone} name="Free" amount={amountText(metric, free)} share={shareText(free, view.box)} />
+}
+
+/** The tile last pressed, with nothing cut short: a tile too small for its words still has them here. */
+function Selected({ view, metric, selected }: { view: MapView; metric: MapMetric; selected: string }) {
+  const entry = [...view.drawn, ...view.idle, ...view.missing].find((e) => e.key === selected)
+  if (!entry && (selected !== 'free' || view.over || view.total.free === undefined)) return <p className="text-ui-sm text-muted">Select a tile for its figures.</p>
+  return (
+    <div aria-label="Selected tile" role="group" className="min-w-0 rounded-control bg-chrome px-2">
+      {entry ? <EntryRow entry={entry} view={view} metric={metric} /> : <FreeRow view={view} metric={metric} />}
+    </div>
+  )
+}
+
+function Rows({ view, metric }: { view: MapView; metric: MapMetric }) {
+  const names = useEntryNames()
   const label = mapMetrics.find((m) => m.id === metric)!.label
-  const free = view.over ? undefined : view.total.free
   return (
     <ul aria-label={`Session VMs by ${label}`} className="flex min-w-0 flex-col divide-y divide-seam">
       {[...view.drawn, ...view.idle, ...view.missing].map((entry) => {
-        const { session } = entry
-        const value = entry.amount.value
-        const name = names.name(session)
-        const parts = mapParts(session, metric)
+        const parts = mapParts(entry.session, metric)
         return (
           <li key={entry.key} className="min-w-0">
-            <Row
-              swatch={tone(session)}
-              name={name}
-              detail={names.detail(session)}
-              amount={value === undefined ? reasonText(entry.amount) : amountText(metric, value)}
-              share={value === undefined ? undefined : shareText(value, view.box)}
-              open={session.run_id ? () => navigate('run', { runId: session.run_id! }) : undefined}
-            />
+            <EntryRow entry={entry} view={view} metric={metric} />
             {parts.length > 0 && (
-              <ul aria-label={`Inside ${name}`} className="flex min-w-0 flex-col pb-1 pl-4.5">
+              <ul aria-label={`Inside ${names.name(entry.session)}`} className="flex min-w-0 flex-col pb-1 pl-4.5">
                 {parts.map(({ part, value: used }) => (
                   <li key={`${part.kind}-${part.run_id ?? partName(part)}`} className="min-w-0">
                     <Row swatch={partTone[part.kind]} name={partName(part)} amount={amountText(metric, used)} share={shareText(used, view.box)} />
@@ -180,9 +280,9 @@ function Rows({ view, metric }: { view: MapView; metric: MapMetric }) {
           </li>
         )
       })}
-      {free !== undefined && (
+      {!view.over && view.total.free !== undefined && (
         <li className="min-w-0">
-          <Row swatch={freeTone} name="Free" amount={amountText(metric, free)} share={shareText(free, view.box)} />
+          <FreeRow view={view} metric={metric} />
         </li>
       )}
     </ul>
@@ -193,6 +293,7 @@ export function ResourceMapSection({ client }: { client: Api }) {
   const connection = useStore((s) => s.connection)
   const { result, error } = useResourceMap(client, connection)
   const [metric, setMetric] = useState<MapMetric>('memory')
+  const [selected, setSelected] = useState('')
   const reading = useDelayed(!result && !error)
   const view = result && mapView(result, metric)
   return (
@@ -204,8 +305,9 @@ export function ResourceMapSection({ client }: { client: Api }) {
               {mapMetrics.map((m) => <TabsTrigger key={m.id} value={m.id}>{m.label}</TabsTrigger>)}
             </TabsList>
           </Tabs>
-          {view && <p role="status" className="min-w-0 text-ui-sm tabular-nums">{summaryText(view, metric)}</p>}
+          {view && <p role="status" className="min-w-0 text-ui font-medium tabular-nums">{summaryText(view, metric)}</p>}
         </div>
+        <p className="text-ui-sm text-muted">{mapMetrics.find((m) => m.id === metric)!.caption}</p>
         {error && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{error}</p>}
         {reading && (
           <>
@@ -216,11 +318,18 @@ export function ResourceMapSection({ client }: { client: Api }) {
         {result && view && (
           <div className={cn('flex min-w-0 flex-col gap-3', error && 'opacity-60')}>
             {result.sessions.length === 0 ? (
-              <p className="text-ui text-muted">No session has a sandbox.</p>
+              <p className="text-ui text-muted">This server has no session VMs.</p>
             ) : (
               <>
-                {view.drawn.length > 0 ? <Treemap view={view} metric={metric} /> : <p className="text-ui text-muted">No session VM has an amount to draw.</p>}
-                <p className="text-ui-sm text-muted">{mapMetrics.find((m) => m.id === metric)!.caption}</p>
+                <Key sessions={result.sessions} free={!view.over && (view.total.free ?? 0) > 0} />
+                {view.drawn.length > 0 ? (
+                  <>
+                    <Treemap view={view} metric={metric} selected={selected} onSelect={setSelected} />
+                    <Selected view={view} metric={metric} selected={selected} />
+                  </>
+                ) : (
+                  <p className="text-ui text-muted">No session VM has an amount to draw.</p>
+                )}
                 {view.missing.length > 0 && <p className="text-ui-sm text-muted">{missingText(view.missing.length)}</p>}
                 <Rows view={view} metric={metric} />
               </>

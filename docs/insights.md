@@ -160,14 +160,22 @@ it. The Activity tab is the 7-day history above; System is live.
   CPU and memory read `This server does not measure it`. Each session VM is a tile sized
   by one resource, chosen with **CPU**, **Memory** or **Disk**: the cores its
   VM used over about the last minute, what its VM holds of the server's
-  memory, or its sandbox's own files without the base its checkouts share. A
+  memory, or its own files and saved memory on disk. Disk leaves out the base
+  its checkout disks share and everything outside session VMs, so its total
+  is smaller than the filesystem's under **Storage**. A
   session **asleep in memory** still holds its memory; one **asleep on disk**
   holds none. Where the server limits a resource for all sessions together,
-  the whole map is that limit and one tile is **Free**; with no limit the map
+  the whole map is that limit and **Free** is the strip at its right edge, or
+  its bottom edge on a narrow screen; with no limit, or over it, the map
   shows use alone and says so. A session that runs subsessions in its own VM
   is split into each subsession, its own **Agent** and **Shared in the VM**,
-  which is what the VM holds that none of them accounts for. A tile opens its
-  session. The list under the map has every tile's amount and share.
+  which is what the VM uses beyond those. The split is drawn where every part
+  has room for its name, and never on a screen narrower than 600 px; the list
+  under the map always has it. A tile marked **Held back** reached its CPU
+  limit or waited for CPU over the last minute
+  ([failure-handling.md](failure-handling.md#a-session-held-back-for-cpu-or-memory)).
+  Press a tile for its name and figures in full under the map, where the name
+  opens the session. The list under the map has every tile's amount and share.
   A session in a workspace you cannot reach shows its size and, if you can
   see that member, `A session of <name>`; otherwise `A session you cannot
   open`. Its title, state and subsessions are not sent to your browser.
@@ -176,9 +184,9 @@ it. The Activity tab is the 7-day history above; System is live.
   A reading that is missing is never drawn as zero: the list reads `Not
   measured yet` (a VM has fewer than two CPU readings, or the disk check has
   not reached it), `This server does not measure it` (the session runtime
-  reports no host figure) or `The last reading failed`, and the line above
-  it says how many session VMs are left out of the total. The map reads
-  again every 10 seconds while it is on screen.
+  reports no host figure) or `The last reading failed`, a line says how many
+  session VMs are left out of the total, and the total reads `At least` and
+  `at most`. The map reads again every 10 seconds while it is on screen.
 - **Storage.** The data filesystem, Cloudfield data by category, Docker storage,
   container writable layers, sessions by size (each sandbox against its
   [disk limit](failure-handling.md#disk-limit-per-session), and the

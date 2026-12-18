@@ -1,5 +1,5 @@
 import { squarify } from '@/routes/insights/system/map/layout'
-import { amountText, mapParts, mapView, partName, reasonText, stateText, summaryText } from '@/routes/insights/system/map/model'
+import { amountText, mapParts, mapView, partName, reasonText, shareText, stateText, summaryText } from '@/routes/insights/system/map/model'
 import { resourceMap, resourceMapSession } from '@/test/fixtures'
 
 const gib = 1024 ** 3
@@ -41,14 +41,14 @@ describe('mapView', () => {
     expect(view.drawn.map((e) => e.amount.value)).toEqual([2.5, 2.5, 2.5, 0.5, 0.25])
     expect(view.idle.map((e) => e.session.run_id)).toEqual(['run_4'])
     expect(view.missing.map((e) => e.session.kind)).toEqual(['hidden'])
-    expect(summaryText(view, 'cpu')).toBe('8.25 of 10 cores used · 1.75 cores free')
+    expect(summaryText(view, 'cpu')).toBe('At least 8.25 of 10 cores used · at most 1.75 cores free')
   })
 
   it('sizes the box by the use when there is no limit, and says so', () => {
     const view = mapView(resourceMap({ memory: { used: 28 * gib } }), 'memory')
 
     expect(view.box).toBe(28 * gib)
-    expect(summaryText(view, 'memory')).toBe('28 GB held. This team has no memory limit, so the map shows use alone.')
+    expect(summaryText(view, 'memory')).toBe('28.0 GB held. This team has no memory limit, so the map shows use alone.')
   })
 
   it('sizes the box by the use when it is over the limit', () => {
@@ -56,7 +56,7 @@ describe('mapView', () => {
 
     expect(view.over).toBe(true)
     expect(view.box).toBe(82 * gib)
-    expect(summaryText(view, 'disk')).toBe('82 GB taken, over the limit of 80 GB.')
+    expect(summaryText(view, 'disk')).toBe('82.0 GB used, over the limit of 80.0 GB.')
   })
 })
 
@@ -80,5 +80,10 @@ describe('map words', () => {
     expect(reasonText({ unavailable: 'no_reading' })).toBe('This server does not measure it')
     expect(reasonText({ unavailable: 'read_failed' })).toBe('The last reading failed')
     expect(amountText('cpu', 0.5)).toBe('0.50 cores')
+    expect(amountText('cpu', 0)).toBe('0 cores')
+    expect(amountText('memory', 0)).toBe('0 GB')
+    expect(amountText('disk', 168 * gib)).toBe('168.0 GB')
+    expect(shareText(0, 10)).toBe('0%')
+    expect(shareText(6, 33)).toBe('18.2%')
   })
 })

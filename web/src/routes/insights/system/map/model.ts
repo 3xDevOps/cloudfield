@@ -1,13 +1,21 @@
 import { formatBytes } from '@/lib/format'
 import type { ResourceMapAmount, ResourceMapPart, ResourceMapResult, ResourceMapSession, ResourceMapTotal } from '@/lib/types'
-import { coresText, percentText } from '@/routes/insights/system/model'
 
 export type MapMetric = 'cpu' | 'memory' | 'disk'
 
 export const mapMetrics: { id: MapMetric; label: string; caption: string }[] = [
-  { id: 'cpu', label: 'CPU', caption: 'Cores each session VM used over about the last minute.' },
-  { id: 'memory', label: 'Memory', caption: "What each session VM holds of the server's memory. A session asleep in memory still holds it; one asleep on disk holds none." },
-  { id: 'disk', label: 'Disk', caption: "Each sandbox's own files, without the base its checkouts share." },
+  { id: 'cpu', label: 'CPU', caption: 'Every session VM on this server, sized by the cores it used over about the last minute.' },
+  {
+    id: 'memory',
+    label: 'Memory',
+    caption: 'Every session VM on this server, sized by the server memory it holds. A session asleep in memory still holds it; one asleep on disk holds none.',
+  },
+  {
+    id: 'disk',
+    label: 'Disk',
+    caption:
+      'Every session VM on this server, sized by its own files and saved memory on disk. The base its checkout disks share is not counted, and nothing outside session VMs is, so the total is smaller than the filesystem under Storage.',
+  },
 ]
 
 export interface MapEntry {
@@ -52,12 +60,20 @@ export function mapParts(session: ResourceMapSession, metric: MapMetric): { part
   return parts.map((part) => ({ part, value: part[metric].value! }))
 }
 
+/** One decimal of a GB, so every figure on the map reads to the same precision. Zero stays a plain zero. */
+function bytesText(value: number): string {
+  if (value === 0) return '0 GB'
+  return value < 0.05 * 1024 ** 3 ? formatBytes(value) : formatBytes(value, true)
+}
+
 export function amountText(metric: MapMetric, value: number): string {
-  return metric === 'cpu' ? `${coresText(value)} cores` : formatBytes(value)
+  if (metric !== 'cpu') return bytesText(value)
+  return value === 0 ? '0 cores' : `${value.toFixed(2)} cores`
 }
 
 export function shareText(value: number, box: number): string {
-  return box > 0 ? percentText((value / box) * 100) : ''
+  if (box <= 0) return ''
+  return value === 0 ? '0%' : `${((value / box) * 100).toFixed(1)}%`
 }
 
 const reasons: Record<NonNullable<ResourceMapAmount['unavailable']>, string> = {
@@ -82,17 +98,19 @@ export function partName(part: ResourceMapPart): string {
 }
 
 function limitText(metric: MapMetric, limit: number): string {
-  if (metric !== 'cpu') return formatBytes(limit)
-  return `${Number.isInteger(limit) ? limit : coresText(limit)} cores`
+  if (metric !== 'cpu') return bytesText(limit)
+  return `${Number.isInteger(limit) ? limit : limit.toFixed(2)} cores`
 }
 
+/** The totals in words. Where a session VM has no reading the sum is a floor, and says so. */
 export function summaryText(view: MapView, metric: MapMetric): string {
   const { total } = view
-  const verb = metric === 'cpu' ? 'used' : metric === 'memory' ? 'held' : 'taken'
-  if (total.limit === undefined) return `${amountText(metric, total.used)} ${verb}. This team has no ${metric === 'cpu' ? 'CPU' : metric} limit, so the map shows use alone.`
-  if (view.over) return `${amountText(metric, total.used)} ${verb}, over the limit of ${limitText(metric, total.limit)}.`
-  const used = metric === 'cpu' ? coresText(total.used) : formatBytes(total.used)
-  return `${used} of ${limitText(metric, total.limit)} ${verb} · ${amountText(metric, total.free ?? 0)} free`
+  const verb = metric === 'memory' ? 'held' : 'used'
+  const partial = (total.unavailable ?? 0) > 0
+  const used = `${partial ? 'At least ' : ''}${amountText(metric, total.used)}`
+  if (total.limit === undefined) return `${used} ${verb}. This team has no ${metric === 'cpu' ? 'CPU' : metric} limit, so the map shows use alone.`
+  if (view.over) return `${used} ${verb}, over the limit of ${limitText(metric, total.limit)}.`
+  return `${metric === 'cpu' ? used.replace(' cores', '') : used} of ${limitText(metric, total.limit)} ${verb} · ${partial ? 'at most ' : ''}${amountText(metric, total.free ?? 0)} free`
 }
 
 export function missingText(count: number): string {
