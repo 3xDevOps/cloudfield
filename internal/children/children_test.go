@@ -205,7 +205,7 @@ func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _ domai
 	return f.spare
 }
 
-func (f *fakeRuns) HelperPlacement(_ context.Context, _ *domain.Run, _ domain.MemberID, account domain.Account, _ string, _ domain.LaunchMode, _ int) string {
+func (f *fakeRuns) HelperPlacement(_ context.Context, _ *domain.Run, _ domain.MemberID, account domain.Account, _ string, _ domain.LaunchMode, _ domain.Permission, _ int) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.beside > 0 {

@@ -183,7 +183,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 	// Decided with the account the launch fell back to and the parent as
 	// read under the lock a handoff takes, so the answer holds until the
 	// launch has recorded where the subsession runs.
-	if ownVM := s.cfg.Runs.HelperPlacement(ctx, lead, c.OwnerID, domain.Account{Member: account, Login: opts.AccountLogin}, c.Harness, c.Mode, p.limits.MaxLive); ownVM == "" {
+	if ownVM := s.cfg.Runs.HelperPlacement(ctx, lead, c.OwnerID, domain.Account{Member: account, Login: opts.AccountLogin}, c.Harness, c.Mode, opts.Permission, p.limits.MaxLive); ownVM == "" {
 		opts.HelperHost = lead.ID
 	} else if ownVM != domain.HelpersOff {
 		slog.Info("subsessions: subsession takes a VM of its own", "run", c.RunID, "session", c.ParentRunID, "reason", ownVM)

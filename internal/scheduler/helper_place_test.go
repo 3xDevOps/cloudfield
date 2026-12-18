@@ -18,7 +18,7 @@ func sharedPlacing() helperPlacing {
 			ID: "run-parent", MemberID: "mem-owner", AccountMemberID: "mem-account", AccountLogin: "work", HomeMemberID: "mem-owner",
 			Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
 		},
-		Owner: "mem-owner", Account: domain.Account{Member: "mem-account", Login: "work"}, Harness: "claude", Mode: domain.LaunchACP,
+		Owner: "mem-owner", Account: domain.Account{Member: "mem-account", Login: "work"}, Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
 		Guest:  guestSays(guest.Info{Helpers: true, HelperKeepers: true, HelperLacks: []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}}, nil),
 		Placed: 1, Room: 4, MaxLive: 8,
 	}
@@ -48,13 +48,16 @@ func TestPlaceHelper(t *testing.T) {
 		{"another agent", func(p *helperPlacing) { p.Harness = "codex" }, "another agent"},
 		{"a Standard subsession", func(p *helperPlacing) { p.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
 		{"a Standard parent", func(p *helperPlacing) { p.Parent.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
+		{"another permission", func(p *helperPlacing) { p.Permission = domain.PermissionDefault }, "another permission"},
 		{"a carried parent", func(p *helperPlacing) { p.Carried = true }, "carried session"},
 		{"a parent with extra repositories", func(p *helperPlacing) { p.Parent.Extras = []domain.RunRepo{{}} }, "extra repositories"},
 		{"an agent not for a shared VM", func(p *helperPlacing) { p.AgentErr = errors.New("not for a shared VM: its login") }, "not for a shared VM"},
 		{"a guest that cannot be asked", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, errors.New("the VM is asleep")) }, "the VM is asleep"},
 		{"a guest without the capability", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, nil) }, "runs no helpers"},
 		{"a guest without a directory for the keeper", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{Helpers: true}, nil) }, "no directory that only root writes"},
-		{"a guest that gives a helper no Docker, under a parent with Docker", func(p *helperPlacing) { p.Parent.Permission = domain.PermissionDefault }, "gives a helper no docker"},
+		{"a guest that gives a helper no Docker, under a parent with Docker", func(p *helperPlacing) {
+			p.Permission, p.Parent.Permission = domain.PermissionDefault, domain.PermissionDefault
+		}, "gives a helper no docker"},
 		{"no room", func(p *helperPlacing) { p.Placed = 4 }, "no room"},
 		{"the live-helper limit", func(p *helperPlacing) { p.Room, p.Placed = 64, 8 }, "may have live"},
 	} {
@@ -77,7 +80,7 @@ func TestNoHelperBesideASessionThatCanBecomeRoot(t *testing.T) {
 	for _, permission := range []domain.Permission{domain.PermissionRoot, domain.PermissionDefault} {
 		p := sharedPlacing()
 		p.Guest = guestSays(guest.Info{Helpers: true, HelperKeepers: true}, nil)
-		p.Parent.Permission = permission
+		p.Permission, p.Parent.Permission = permission, permission
 		if reason := placeHelper(p); !strings.Contains(reason, "can become root") {
 			t.Fatalf("placeHelper beside a %s session = %q, want a VM of its own for root", permission, reason)
 		}

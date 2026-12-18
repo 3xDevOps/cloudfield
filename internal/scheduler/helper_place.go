@@ -12,13 +12,14 @@ import (
 )
 
 // HelperPlacement reports why a subsession of parent, launched for owner
-// on account with the agent harnessName in mode, takes a VM of its own, or
+// on account with the agent harnessName in mode under permission, takes a
+// VM of its own, or
 // the empty string when it runs beside parent as a helper in parent's VM.
 // maxLive is the parent's live-helper limit. A caller that needs the answer
 // to hold reads parent, and asks, under the authorization lock.
-func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, maxLive int) string {
+func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission, maxLive int) string {
 	p := helperPlacing{
-		Enabled: s.cfg.Helpers != nil, Parent: parent, Owner: owner, Account: account, Harness: harnessName, Mode: mode,
+		Enabled: s.cfg.Helpers != nil, Parent: parent, Owner: owner, Account: account, Harness: harnessName, Mode: mode, Permission: permission,
 		Room: s.cfg.HelperRoom, MaxLive: maxLive,
 	}
 	p.Carried = p.Enabled && s.sandboxConfined(parent.ID)
@@ -66,12 +67,13 @@ type helperPlacing struct {
 	// Enabled is the server's switch.
 	Enabled bool
 	Parent  *domain.Run
-	// Owner, Account, Harness and Mode are the subsession's, as its launch
-	// chose them: the account is the one a fallback ended on.
-	Owner   domain.MemberID
-	Account domain.Account
-	Harness string
-	Mode    domain.LaunchMode
+	// Owner, Account, Harness, Mode and Permission are the subsession's, as
+	// its launch chose them: the account is the one a fallback ended on.
+	Owner      domain.MemberID
+	Account    domain.Account
+	Harness    string
+	Mode       domain.LaunchMode
+	Permission domain.Permission
 	// Carried is whether the parent runs as a carried session, whose home
 	// and network are not an ordinary session's.
 	Carried bool
@@ -114,6 +116,10 @@ func placeHelper(p helperPlacing) string {
 		return "another agent than the parent's, whose VM holds the parent's agent only"
 	case p.Mode != domain.LaunchACP || parent.Mode != domain.LaunchACP:
 		return "only an Enhanced subsession of an Enhanced session runs beside it"
+	case p.Permission != parent.Permission:
+		// The host checks what leaves the VM as the parent's, and the VM's
+		// user and gates are the parent's.
+		return "another permission than the parent's"
 	case p.Carried:
 		return "the parent runs as a carried session"
 	case len(parent.Extras) > 0:

@@ -188,7 +188,7 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	// A subsession that runs beside its parent, in the parent's VM, takes
 	// no spare: it needs no VM. Its launch decides again, with the account
 	// it ends on.
-	beside := s.cfg.Runs.HelperPlacement(ctx, p.parent, c.OwnerID, domain.Account{Member: c.AccountID, Login: c.AccountLogin}, c.Harness, c.Mode, p.limits.MaxLive) == ""
+	beside := s.cfg.Runs.HelperPlacement(ctx, p.parent, c.OwnerID, domain.Account{Member: c.AccountID, Login: c.AccountLogin}, c.Harness, c.Mode, p.parent.Permission, p.limits.MaxLive) == ""
 	var spare domain.RunID
 	if !beside && counts.Busy+counts.Queued < p.limits.MaxLive {
 		spare = s.cfg.Runs.ReserveSpare(ctx, c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {

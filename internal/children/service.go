@@ -24,9 +24,9 @@ type Runs interface {
 	LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error)
 	WakeRefusal(agent string, mode domain.LaunchMode) error
 	// HelperPlacement reports why a subsession of parent, launched for
-	// owner on account, takes a VM of its own, or the empty string when it
+	// owner on account under permission, takes a VM of its own, or the empty string when it
 	// runs beside parent in parent's VM.
-	HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, maxLive int) string
+	HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, permission domain.Permission, maxLive int) string
 	StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error
 	// CloseForParent closes a child as its closed parent's outcome, a
 	// completed one accepted; attached is asked where the close commits,

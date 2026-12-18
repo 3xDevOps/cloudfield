@@ -150,7 +150,7 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 	if parent, err = e.db.GetRun(ctx, parent.ID); err != nil {
 		t.Fatal(err)
 	}
-	if reason := e.sched.HelperPlacement(ctx, parent, e.member.ID, parent.Account(), "claude", domain.LaunchACP, 4); reason != "" {
+	if reason := e.sched.HelperPlacement(ctx, parent, e.member.ID, parent.Account(), "claude", domain.LaunchACP, domain.PermissionIsolated, 4); reason != "" {
 		t.Fatalf("the subsession takes a VM of its own: %s", reason)
 	}
 	isolated.HelperHost = parent.ID
@@ -229,8 +229,10 @@ kill $fwd`
 	if got, want := kvmSh(t, vms, cid, "/", call), string(parent.ID)+" answered"; got != want {
 		t.Errorf("the session's call over its session directory's socket was answered %q, want %q", got, want)
 	}
-	kvmEgress(t, e, vms, parent.ID, hid, "helper")
-	kvmEgress(t, e, vms, parent.ID, cid, "session")
+	inHelper := kvmEgress(t, e, vms, parent.ID, child.ID, hid, "helper")
+	if inSession := kvmEgress(t, e, vms, parent.ID, child.ID, cid, "session"); inHelper != inSession {
+		t.Errorf("a name lookup in the helper: %s; in the session: %s; want the same", inHelper, inSession)
+	}
 	if said, ended := kvmTurn(t, e, child.ID, 2, "a second prompt"); !ended {
 		t.Fatalf("the subsession's second turn did not end: %s", said)
 	}
@@ -274,9 +276,9 @@ kill $fwd`
 // egress proxy fails. The proxy answers for a host on an Isolated
 // session's list without refusing it, whether or not that host can be
 // reached from here, and refuses a host that is not on the list, which it
-// notes on the session: it knows a helper's request only by the VM's
-// address.
-func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, session domain.RunID, id runtime.ID, from string) {
+// notes on the session and not on the subsession: the proxy names a run by
+// its VM's address. It returns how a name lookup ended there.
+func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, session, subsession domain.RunID, id runtime.ID, from string) string {
 	t.Helper()
 	env, err := e.cfg.Egress.Prepare(t.Context())
 	if err != nil {
@@ -299,9 +301,23 @@ func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, session domain.RunI
 	if answer := connect(refused); !strings.Contains(answer, " 403") {
 		t.Errorf("from the %s the proxy answered %q for %s, want it refused", from, answer, refused)
 	}
-	if note := waitTimelineEvent(t, sub, session, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "egress to "+refused+" denied") {
+	if note := waitTimelineEvent(t, sub, session, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "egress to "+refused+" denied; an isolated session reaches only the agents' own hosts") {
 		t.Errorf("the note on the session for the %s's refused host reads %q", from, note)
 	}
+	for quiet := time.After(2 * time.Second); ; {
+		select {
+		case ev := <-sub.Events():
+			if tl, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == subsession && strings.Contains(tl.Message, refused) {
+				t.Errorf("the subsession has a note for the %s's refused host: %q", from, tl.Message)
+			}
+			continue
+		case <-quiet:
+		}
+		break
+	}
+	lookup := kvmSh(t, rt, id, "/", `timeout 10 getent hosts `+egress.AgentHosts[0]+` >/dev/null 2>&1; echo "exit $?"`)
+	t.Logf("from the %s a lookup of %s: %s", from, egress.AgentHosts[0], lookup)
+	return lookup
 }
 
 // TestKVMHelperParentEnds ends a session whose VM holds
