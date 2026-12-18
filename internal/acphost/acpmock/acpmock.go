@@ -36,6 +36,9 @@ const (
 	// PromptAskPermissionTwice is PromptAskPermission twice in one turn:
 	// the second request opens once the first is answered.
 	PromptAskPermissionTwice = "ask permission twice"
+	// PromptAskBesideTool is PromptAskPermission while another tool call
+	// runs, which completes once the request is answered.
+	PromptAskBesideTool = "ask permission beside a tool"
 	// PromptWait makes the turn run until session/cancel arrives, also
 	// with run instructions appended after a blank line.
 	PromptWait = "wait"
@@ -687,6 +690,13 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 				return nil, rerr
 			}
 		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptAskBesideTool:
+		a.update(ctx, demoTool("long-tool", "execute", "make build", "in_progress", nil))
+		if rerr := a.askPermission(ctx); rerr != nil {
+			return nil, rerr
+		}
+		a.update(ctx, demoTool("long-tool", "execute", "make build", "completed", nil))
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptSetTimers:
 		if rerr := a.setTimers(ctx); rerr != nil {
