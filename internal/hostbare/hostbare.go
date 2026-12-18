@@ -220,10 +220,13 @@ func (s *Service) Sweep(ctx context.Context) error {
 	}
 	ids := map[string]bool{}
 	for _, v := range vms {
-		if v.Kind != vmkind.Bare {
+		id, ours := strings.CutPrefix(v.Key, s.key(""))
+		// What a destroy that stopped half way left has no kind, and is
+		// known by its name.
+		if v.Kind != vmkind.Bare && (!v.Partial || !ours) {
 			continue
 		}
-		if id, ours := strings.CutPrefix(v.Key, s.key("")); ours {
+		if ours {
 			ids[id] = true
 			continue
 		}
@@ -266,8 +269,9 @@ func (s *Service) settle(ctx context.Context, id string) error {
 	s.mu.Lock()
 	e := s.journal.VMs[id]
 	held := e != nil && e.State != stateEnded
-	// A VM that stopped by itself, or that systemd ended, is over.
-	over := held && (e.State != stateCreated || !s.cfg.Now().Before(e.EndsAt) || gone || v.Booted && (!v.UnitActive || v.Exited))
+	// A VM that stopped by itself, that systemd ended, or of which a
+	// destroy left only a part, is over.
+	over := held && (e.State != stateCreated || !s.cfg.Now().Before(e.EndsAt) || gone || v.Partial || v.Booted && (!v.UnitActive || v.Exited))
 	s.mu.Unlock()
 	switch {
 	case over:
