@@ -93,8 +93,8 @@ type Item struct {
 	// Autonomous marks the turn_start and turn_end of a turn the agent ran
 	// with no prompt from the host.
 	Autonomous bool `json:"autonomous,omitempty"`
-	// Origin is what the agent reported started an autonomous turn, such as
-	// Claude Code's "task-notification".
+	// Origin marks a mail prompt at turn start, or reports what started
+	// an autonomous turn at turn end, such as Claude's "task-notification".
 	Origin string `json:"origin,omitempty"`
 	// Tasks is a background item's full set of live background tasks; an
 	// empty set is written when the last one ends.

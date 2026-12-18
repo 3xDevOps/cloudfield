@@ -555,10 +555,10 @@ repository does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is
-refused, its page shows a **Branch not published** box under its header
-for each repository not published, with a copy button on the command; the
-session's status and reason stay what its end set, and its timeline gets
-the same words:
+refused, its page shows one **Branch not published** row under the header
+(**N unpublished branches** if several failed). Expand it to see each repository,
+copy the command and check for any other work kept in a checkout. The
+session's status and reason stay what its end set. Its timeline reads:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are 584 MiB (612368384 bytes), over this workspace's 512 MiB bound. To publish them, an operator raises the bound on the server, setting it to at least 612368384 bytes:
@@ -623,10 +623,10 @@ the publish's own refusal or error. A failed publish's error goes with
 the next publish that succeeds.
 
 The session's page shows each failed commit or publish in the same
-**Branch not published** box, with git's error as it was and **Copy error** beside it, and
+expandable row, with git's error as it was and **Copy error** beside it, and
 `cloudfield sessions <session-id>` lists each unpublished branch on an
 `unpublished` line, git's error below the table, and in
-`publish_refusals` with `--json`. **Publish again** on a box, or
+`publish_refusals` with `--json`. **Publish again** on the row, or
 `cloudfield republish <session-id>`, runs the hourly try now for every
 unpublished branch of the session that try covers and shows what is still
 not published; the command exits non-zero while any is. Whoever may close the
@@ -635,7 +635,8 @@ card ([assistant-actions.md](assistant-actions.md#sessions)); a connector may
 not. The try runs for at most 5 minutes. A VM's failed
 commit, and a checkout the server keeps because it holds work its branch
 lacks ([A kept checkout](failure-handling.md#a-kept-checkout)), are not in that try:
-their box has no **Publish again** and says why, as does the CLI.
+the details say why, as does the CLI. **Publish again** only appears if
+there is a branch to retry.
 
 A parent's `aether-internal subsession fetch` of an ended subsession
 publishes the checkout of the branch it fetches as cleanup does, without

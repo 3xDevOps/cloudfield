@@ -64,7 +64,13 @@ test('a merged session keeps one pair of checkout actions in reach across many r
   const { url } = await plantEnded(page, aether, true, { status: 'merged', finish_unopened: false, publish_refusals: refusals })
   await page.goto(`${url}&run=run-ended-1&view=session`)
   const details = page.getByRole('button', { name: /Checkout kept.*8 repositories/ })
-  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(details).toBeVisible()
+  const row = (await details.boundingBox())!
+  const action = (await page.getByRole('button', { name: 'Discard…', exact: true }).boundingBox())!
+  expect(action.y).toBeLessThan(row.y + row.height)
+  expect(action.x).toBeGreaterThanOrEqual(row.x + row.width)
+  await expect(resume).toBeInViewport()
   await expect(page.getByRole('button', { name: 'Discard…', exact: true })).toBeInViewport()
   await expect(filledButtons(page)).toHaveText(['Resume'])
   await details.tap()
