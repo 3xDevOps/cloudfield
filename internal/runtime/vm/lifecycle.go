@@ -575,6 +575,10 @@ func (e *engine) lost(ctx context.Context, key string) (int, error) {
 // read through; a missing VM is not an error. The key's lock stays: a caller
 // may be waiting on it.
 func (e *engine) destroy(ctx context.Context, key string) error {
+	return e.destroyWithState(ctx, key, nil)
+}
+
+func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*os.File, uint64, bool) error) error {
 	if checkKey(key) != nil {
 		return nil
 	}
@@ -590,6 +594,9 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 		return err
 	}
 	rec, loadErr := e.load(key)
+	if visit != nil && loadErr != nil && !errors.Is(loadErr, runtime.ErrNotFound) {
+		return loadErr
+	}
 	_ = e.thaw(key)
 	// A lingering VM stops for good here: if it powers off clean, its cache
 	// is promoted below as a stopped VM's is.
@@ -615,6 +622,17 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 	// The record goes only once no process holds its unit id.
 	if err = e.stopUnit(ctx, key); err != nil {
 		return err
+	}
+	if visit != nil && loadErr == nil && rec.State.Path != "" && rec.Booted {
+		if rec.WakeCount == 0 {
+			return errors.New("vm runtime: cannot capture a state disk without its wake count")
+		}
+		if up {
+			rec.CacheSynced = false
+		}
+		if err = visitState(rec, visit); err != nil {
+			return fmt.Errorf("vm runtime: capture state before removing VM %s: %w", key, err)
+		}
 	}
 	if loadErr == nil && !up {
 		e.retireCache(rec)

@@ -39,7 +39,36 @@ func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, c
 	if !ok {
 		return errors.New("scheduler: runtime cannot capture state disks")
 	}
-	return vm.WithStoppedState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
+	return vm.WithStoppedState(ctx, cid, s.stateCapture(ctx, r))
+}
+
+type stateDestroyer interface {
+	DestroyWithState(context.Context, runtime.ID, func(*os.File, uint64, bool) error) error
+}
+
+func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid runtime.ID) error {
+	if s.cfg.StateObjects == nil {
+		return s.cfg.Runtime.Destroy(ctx, cid)
+	}
+	vm, ok := s.cfg.Runtime.(stateDestroyer)
+	if !ok {
+		return errors.New("scheduler: runtime cannot capture state disks on removal")
+	}
+	return vm.DestroyWithState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
+		r, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			return err
+		}
+		if elsewhere(r) {
+			return errors.New("scheduler: cannot capture local state for a session on another machine")
+		}
+		return s.stateCapture(ctx, r)(disk, wake, clean)
+	})
+}
+
+func (s *Scheduler) stateCapture(ctx context.Context, r *domain.Run) func(*os.File, uint64, bool) error {
+	return func(disk *os.File, wake uint64, clean bool) error {
+		run := r.ID
 		dir := filepath.Join(s.vmDatabasesRoot(), string(run))
 		if disk.Name() != filepath.Join(dir, "disk.img") {
 			return errors.New("scheduler: state disk does not belong to session")
@@ -51,7 +80,7 @@ func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, c
 		c := artifact.Capture{Run: run, Generation: r.VMGeneration, Wake: wake, At: time.Now().UTC(), Clean: clean}
 		_, err = s.cfg.StatePoints.CaptureState(ctx, s.cfg.StateObjects, c, dirs, disk)
 		return err
-	})
+	}
 }
 
 // Restore only into a missing session directory. The current disk can have

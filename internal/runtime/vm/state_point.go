@@ -38,6 +38,22 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 	if up || !rec.Exited || rec.WakeCount == 0 {
 		return errors.New("vm runtime: state disk is not ready to capture")
 	}
+	return visitState(rec, visit)
+}
+
+// DestroyWithState holds the VM lock from power-off through capture and
+// removal. Only sessions with a local state disk have a capture here.
+func (r *Runtime) DestroyWithState(ctx context.Context, id runtime.ID, visit func(*os.File, uint64, bool) error) error {
+	key, local := vmKey(id)
+	_, remote := r.onHost(id)
+	_, stopped := r.stopped.Load(id)
+	if !local || remote || stopped {
+		return r.Destroy(ctx, id)
+	}
+	return r.vms.destroyWithState(ctx, key, visit)
+}
+
+func visitState(rec *record, visit func(*os.File, uint64, bool) error) error {
 	info, err := os.Lstat(rec.State.Path)
 	if err != nil {
 		return err
@@ -45,7 +61,7 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 	if !info.Mode().IsRegular() {
 		return errors.New("vm runtime: expected a regular state disk")
 	}
-	f, err := os.Open(rec.State.Path)
+	f, err := os.OpenFile(rec.State.Path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}

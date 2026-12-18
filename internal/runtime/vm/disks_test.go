@@ -501,3 +501,39 @@ func TestLiveStateCloneLeavesNoFile(t *testing.T) {
 		t.Fatalf("temporary disks %v: %v", left, err)
 	}
 }
+
+func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
+	h := newHarness(t)
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
+	h.createStarted("run-a", spec)
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	failure := errors.New("store unavailable")
+	visits := 0
+	visit := func(disk *os.File, wake uint64, clean bool) error {
+		visits++
+		up, err := h.engine.running(t.Context(), "run-a")
+		if err != nil || up || wake != 1 || disk.Name() != filepath.Join(spec.Mounts[0].HostPath, stateDiskFile) {
+			t.Fatalf("capture before removal: up %v, wake %d, disk %s, err %v", up, wake, disk.Name(), err)
+		}
+		if visits == 1 {
+			return failure
+		}
+		return nil
+	}
+	if err := rt.DestroyWithState(t.Context(), id, visit); !errors.Is(err, failure) {
+		t.Fatalf("first removal: %v", err)
+	}
+	if _, err := h.engine.load("run-a"); err != nil {
+		t.Fatalf("lost record after failed capture: %v", err)
+	}
+	for range 2 {
+		if err := rt.DestroyWithState(t.Context(), id, visit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) || visits != 2 {
+		t.Fatalf("record after removal: %v, visits %d", err, visits)
+	}
+}
