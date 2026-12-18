@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -849,5 +850,47 @@ func TestAHelpersTreeBytesLeaveOutWhatItBorrows(t *testing.T) {
 	}
 	if got := slotTreeBytes(t.Context(), disks, trees); got != own {
 		t.Fatalf("two helpers' trees take %d bytes, want the %d of their own files", got, own)
+	}
+}
+
+func TestTheProcessLimitLeavesTheAgentRoomBesideFullHelpers(t *testing.T) {
+	read := func(dir, name string) string {
+		data, _ := os.ReadFile(filepath.Join(dir, name))
+		return string(data)
+	}
+	for _, helpers := range []bool{true, false} {
+		dir := t.TempDir()
+		for _, sub := range []string{"procs", "helpers"} {
+			if err := os.Mkdir(filepath.Join(dir, sub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// As in a cgroup, the files are there to write.
+		for _, name := range []string{"pids.max", "procs/pids.max", "helpers/pids.max"} {
+			if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cgroup := &sessionCgroup{dir: dir, helpers: helpers}
+		// The limit, a lower one as an update sets it, and none.
+		for _, limit := range []int64{128, 64, 0} {
+			if err := cgroup.setLimit(limit); err != nil {
+				t.Fatal(err)
+			}
+			work, all, session := read(dir, "procs/pids.max"), read(dir, "helpers/pids.max"), read(dir, "pids.max")
+			want := []string{strconv.FormatInt(limit, 10), "", strconv.FormatInt(limit+agentPids, 10)}
+			if helpers {
+				want[1], want[2] = want[0], strconv.FormatInt(2*limit+agentPids, 10)
+			}
+			if limit == 0 {
+				want[0], want[2] = "max", "max"
+				if helpers {
+					want[1] = "max"
+				}
+			}
+			if got := []string{work, all, session}; !slices.Equal(got, want) {
+				t.Errorf("helpers %v, limit %d: work, helpers and session are capped at %q, want %q", helpers, limit, got, want)
+			}
+		}
 	}
 }

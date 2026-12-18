@@ -1241,7 +1241,11 @@ answer, which a frozen guest never gives.
 
 The session's process limit from `Boot` is the `pids.max` of
 `/sys/fs/cgroup/session/procs`; the session cgroup's own is 256 above it,
-which only the agent's cgroup can use (see below).
+which only the agent's cgroup can use (see below). A guest that runs
+[helpers](#helpers) gives `session/helpers` the same limit again, for all
+helpers together with their agents, and the session cgroup the sum of both
+plus the 256: with `procs` and the helpers both full, the session's agent
+still starts. Unlimited stays unlimited for all three.
 Its `memory.max` is the session's memory limit from `aether.memory`, as a
 container's: the server boots the guest with that limit plus a 32nd of it
 plus 432 MiB, so what the kernel and the helper hold, the free memory the
@@ -1871,7 +1875,7 @@ read, then makes:
 | Part | What the helper gets |
 | --- | --- |
 | Tree | Per tree, a directory on the disk of the checkout it is cut from, beside that checkout: `tree`, the worktree; `git`, the repository the worktree is linked to; `objects`, a copy of the checkout's objects. PID 1 binds it at `/run/cloudfield-helpers/<key>`. |
-| Cgroup | `/sys/fs/cgroup/session/helpers/<n>` with the `procs` and `agent` leaves a session has, inside the session's cgroup: the session's memory limit, process limit and pause cover it. |
+| Cgroup | `/sys/fs/cgroup/session/helpers/<n>` with the `procs` and `agent` leaves a session has, inside the session's cgroup: the session's memory limit and pause cover it, and all helpers together hold as many processes as the session's own limit allows its work ([limits](#limits-stats-and-the-clock)). A helper's agent has no reserve of its own within that. |
 | Namespaces | A holder process, the helper binary as `helper-holder`, in new PID, network and IPC namespaces. Killing it ends every process of the helper, also one that left its session or its cgroup. |
 | Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, masquerades what leaves and drops what one helper sends another. |
 | `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |

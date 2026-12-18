@@ -27,6 +27,9 @@ type sessionCgroup struct {
 	procs     *os.File
 	limit     atomic.Int64
 	memoryMax uint64
+	// helpers is set in a guest that runs helpers beside the session, in
+	// the helpers child.
+	helpers bool
 }
 
 // sessionCgroupParent is the cgroup dockerd puts nested containers under.
@@ -46,8 +49,10 @@ const gitReserve = 96 << 20
 
 // newSessionCgroup gives the session the memory limit the server sized the
 // VM for, but never the helper's reserve, nor with git the git service's,
-// beyond what was in use or held free; 0 means all the rest.
-func newSessionCgroup(root string, git bool, limit uint64) (*sessionCgroup, error) {
+// beyond what was in use or held free; 0 means all the rest. With helpers
+// it makes their cgroup too, so the process limit finds it whenever it is
+// set.
+func newSessionCgroup(root string, git bool, limit uint64, helpers bool) (*sessionCgroup, error) {
 	if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+pids +memory"), 0); err != nil {
 		return nil, fmt.Errorf("enable the pids and memory controllers: %w", err)
 	}
@@ -78,11 +83,16 @@ func newSessionCgroup(root string, git bool, limit uint64) (*sessionCgroup, erro
 	if err = newAgentCgroup(dir, procs); err != nil {
 		return nil, fmt.Errorf("create the agent's cgroup: %w", err)
 	}
+	if helpers {
+		if err = os.Mkdir(filepath.Join(dir, "helpers"), 0o755); err != nil {
+			return nil, fmt.Errorf("create the helpers' cgroup: %w", err)
+		}
+	}
 	f, err := os.Open(procs)
 	if err != nil {
 		return nil, err
 	}
-	return &sessionCgroup{dir: dir, procs: f, memoryMax: memoryMax}, nil
+	return &sessionCgroup{dir: dir, procs: f, memoryMax: memoryMax, helpers: helpers}, nil
 }
 
 // agentMemoryMin is the memory of the agent's cgroup that the session's own
@@ -137,14 +147,24 @@ func newGitCgroup(root string) (*os.File, error) {
 }
 
 // setLimit sets the session's process limit; 0 is unlimited. The limit is
-// procs's, and the session's is agentPids above it, so processes that fill
-// procs leave the agent room to start one.
+// procs's, and all helpers together get the same again, their agents
+// included. The session's is the sum of both and agentPids, so processes
+// that fill procs and the helpers leave the agent room to start one.
 func (c *sessionCgroup) setLimit(limit int64) error {
 	work, session := "max", "max"
+	caps := map[string]string{}
 	if limit > 0 {
-		work, session = strconv.FormatInt(limit, 10), strconv.FormatInt(limit+agentPids, 10)
+		total := limit + agentPids
+		if c.helpers {
+			total += limit
+		}
+		work, session = strconv.FormatInt(limit, 10), strconv.FormatInt(total, 10)
 	}
-	for name, value := range map[string]string{"pids.max": session, "procs/pids.max": work} {
+	caps["pids.max"], caps["procs/pids.max"] = session, work
+	if c.helpers {
+		caps["helpers/pids.max"] = work
+	}
+	for name, value := range caps {
 		if err := os.WriteFile(filepath.Join(c.dir, name), []byte(value), 0); err != nil {
 			return fmt.Errorf("set the process limit: %w", err)
 		}

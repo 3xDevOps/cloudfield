@@ -242,7 +242,7 @@ func serve() error {
 	at = boot.end("checkouts", at)
 	record("configure the network", configureNetwork(cfg))
 	at = boot.end("network", at)
-	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0, cfg.MemoryLimit)
+	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0, cfg.MemoryLimit, cfg.Helpers)
 	record("create the session cgroup", err)
 	var procsDir *os.File
 	if cgroup != nil {
