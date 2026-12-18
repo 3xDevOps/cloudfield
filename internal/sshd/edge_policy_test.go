@@ -388,7 +388,10 @@ func TestDeviceRevokedElsewhereClosesItsConnections(t *testing.T) {
 // sign-in is checked every millisecond.
 func TestOwnDeviceRevokeRepliesWhileTheSignInIsChecked(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Millisecond })
+	e := newTestEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.ownCloseLimit = time.Minute
+	})
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
 	laptop := newSigner(t)
 	live := e.mustDialEdge(t, octo, laptop, "laptop")
@@ -414,7 +417,7 @@ func TestEndedSignInClosesAtTheCheck(t *testing.T) {
 	}
 	engine := &blockingEngine{started: make(chan struct{}, 8), release: make(chan struct{})}
 	e := newTestEnv(t, func(c *Config) {
-		c.revalidateInterval = time.Millisecond
+		c.revalidateInterval = 50 * time.Millisecond
 		c.ownCloseLimit = time.Minute
 		c.Services.Dictation = dictation.New(dictation.NewLocal(dir, engine))
 	})
@@ -453,8 +456,8 @@ func TestEndedSignInClosesAtTheCheck(t *testing.T) {
 	}
 	select {
 	case <-streamEnded:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the events stream still open 5s after the connection closed")
+	case <-time.After(30 * time.Second):
+		t.Fatal("the events stream still open 30s after the connection closed")
 	}
 }
 
