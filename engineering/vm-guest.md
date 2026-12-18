@@ -1954,8 +1954,8 @@ whose name ends with that name is not taken for it:
   another, and a carry of the checkout takes it with the other refs.
   `ParkReply.kept` names that ref. The write is
   `git update-ref --no-deref`: a symbolic ref of that name is replaced
-  and what it pointed at stays. A kept ref that already is a plain ref
-  at the commit is left as it is.
+  and what it pointed at stays. After the fetch, a kept ref that already
+  is a plain ref at the commit is left as it is, with no write.
 
 Either way it leaves the marker `helpers/<run>.parked.<key>` with the
 helper's incarnation, the quiesce it parked in, the commit and the kept
@@ -1968,7 +1968,7 @@ the objects nor that ref does the park end with no commit in the marker
 and `ParkReply.dropped` set, so `RemoveHelper` can free the tree.
 
 A park leaves no marker and stays repeatable when its call ended before it
-did, whatever git said by then, when the tree's own repository or a record
+did, whatever git said by then and also for a tree that was never cut, when the tree's own repository or a record
 of the guest cannot be read, and, without `discard`, when the checkout
 took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
 lock files it holds, and is killed five seconds later. A guest that stops
@@ -1994,13 +1994,20 @@ helper that was replaced cannot touch its replacement. `Spawn`, `Cut` and
 `Park` name the helper by the same `HelperRef` and are refused the same
 way; a call that waited for a removal to end is refused once it ended.
 
-`FreezeHelper` freezes or thaws the helper's cgroup alone. `QuiesceHelper`
-records that the helper takes no more processes and freezes it, so its
-trees hold still for `Park`. A thaw of a quiesced helper makes it active
-again and removes its park markers.
-A freeze that fails leaves the helper's processes running, so a quiesce
-or a freeze of a quiesced helper that fails does the same as that thaw and
-returns the error: the next quiesce is a new one.
+`FreezeHelper` freezes or thaws the helper's cgroup alone; a freeze of a
+frozen helper does nothing. `QuiesceHelper` freezes the helper first,
+while no new process of it can start, and only then records that it takes
+no more processes and counts the quiesce: `Park`, which reads the record,
+is refused until the trees hold still. A freeze that fails leaves the
+helper's processes running, its record active and the count as it was. A
+record that cannot be written thaws the helper again and returns the
+error. A repeat for a helper that is quiesced and frozen does nothing. A
+thaw of a quiesced helper makes it active again and removes its park
+markers; the helper is active from then on also when that record cannot
+be written, so its next quiesce is a new one and nothing removes it
+before. After a boot a quiesced helper has no process: PID 1 places it and
+freezes it, and a freeze that fails there is made up for by the next
+`QuiesceHelper`, or leaves the helper active if that fails too.
 
 The record counts the helper's quiesces, and a park marker names the one
 its park read from the record. PID 1 and the git service are two

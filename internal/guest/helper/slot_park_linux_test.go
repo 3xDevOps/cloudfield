@@ -365,15 +365,20 @@ func TestParkStopsOnWhatOnlyTheGuestHolds(t *testing.T) {
 		return
 	}
 	ctx, h := t.Context(), newTreeHost(t)
-	h.worked(t)
 	// Neither an ended call nor a record that cannot be read says anything
-	// of the checkout, so a discard drops nothing on them.
+	// of the checkout: a park marks nothing on them, also for a tree that
+	// was never cut and with discard on a branch the session moved.
+	h.state(t, "b", slotQuiesced)
 	ended, end := context.WithCancel(ctx)
 	end()
-	if _, err := h.svc.Park(ended, h.park("a", true)); err == nil {
+	if _, err := h.svc.Park(ended, h.park("b", true)); err == nil {
 		t.Fatal("a park whose call had ended went on")
 	}
-	h.unparked(t)
+	if _, err := os.Stat(parkedPath(h.svc.slots.records, "b", "b-tree")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a park whose call had ended marked its tree: %v", err)
+	}
+	h.worked(t)
+	h.moved(t)
 	if err := os.Mkdir(landingPath(h.svc.slots.records, "a", "a-tree"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -381,6 +386,137 @@ func TestParkStopsOnWhatOnlyTheGuestHolds(t *testing.T) {
 		t.Fatalf("a park that cannot read where a stopped one left the branch: %v", err)
 	}
 	h.unparked(t)
+}
+
+func TestARepeatedParkBringsBackAKeptCommitTheCheckoutLost(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	ctx, h := t.Context(), newTreeHost(t)
+	head := h.worked(t)
+	h.moved(t)
+	lost := filepath.Join(h.parent, ".git", "objects", head[:2], head[2:])
+	for i := range 2 {
+		reply, err := h.svc.Park(ctx, h.park("a", false))
+		if err != nil || reply.GetHead() != head || reply.GetKept() != keptOfA {
+			t.Fatalf("park %d: %v, head %s kept %q; want head %s kept %s", i, err, reply.GetHead(), reply.GetKept(), head, keptOfA)
+		}
+		runGit(t, h.parent, "cat-file", "-e", head+"^{commit}")
+		// The park stopped before it marked the tree, and the checkout lost
+		// the commit the kept ref names.
+		if err = errors.Join(os.Remove(parkedPath(h.svc.slots.records, "a", "a-tree")), os.Remove(lost)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAQuiesceIsRecordedOnceItsHelperIsFrozen(t *testing.T) {
+	ctx, records, vm := t.Context(), t.TempDir(), &countedSlots{}
+	system := vm.system()
+	svc := &gitService{slots: slotPaths{records: records}}
+	ref := &guestpb.HelperRef{RunId: "a", Generation: 3, Incarnation: "one"}
+	// While the helper freezes its record still says it runs, so a park
+	// that waited from an earlier quiesce is refused.
+	var during []slotRecord
+	var parkErr error
+	freeze := system.freeze
+	system.freeze = func(ctx context.Context, s *slot, frozen bool) error {
+		if frozen {
+			during, _ = readSlotRecords(records)
+			_, parkErr = svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree", Helper: ref})
+		}
+		return freeze(ctx, s, frozen)
+	}
+	table, err := newSlots(records, nil, slotCheckouts, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = table.start(ctx, helperStart("a", "one")); err != nil {
+		t.Fatal(err)
+	}
+	mark(t, cutPath(records, "a", "a-tree"))
+	for count := uint64(1); count <= 2; count++ {
+		if err = table.quiesce(ctx, ref); err != nil {
+			t.Fatal(err)
+		}
+		if len(during) != 1 || during[0].State != slotActive || during[0].Quiesces != count-1 || status.Code(parkErr) != codes.FailedPrecondition {
+			t.Fatalf("while the helper froze its record was %+v and a park ended with %v", during, parkErr)
+		}
+		after, readErr := readSlotRecords(records)
+		if readErr != nil || len(after) != 1 || after[0].State != slotQuiesced || after[0].Quiesces != count || !vm.frozen["a"] {
+			t.Fatalf("after quiesce %d the record is %+v, %v, frozen %v", count, after, readErr, vm.frozen["a"])
+		}
+		// A repeat freezes nothing again.
+		during = nil
+		if err = table.quiesce(ctx, ref); err != nil || during != nil {
+			t.Fatalf("a repeated quiesce: %v, froze again %v", err, during != nil)
+		}
+		if err = table.setFrozen(ctx, ref, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A record that cannot be written leaves the helper running.
+	if err = os.Chmod(records, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	err = table.quiesce(ctx, ref)
+	if chmodErr := os.Chmod(records, 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if err == nil || vm.frozen["a"] {
+		t.Fatalf("a quiesce whose record could not be written: %v, frozen %v", err, vm.frozen["a"])
+	}
+	if _, release, admitErr := table.admit(ref); admitErr != nil {
+		t.Fatalf("the helper takes no process after it: %v", admitErr)
+	} else {
+		release()
+	}
+}
+
+func TestAHelperThatRunsAgainIsActiveWhateverItsRecordSays(t *testing.T) {
+	ctx, records, vm := t.Context(), t.TempDir(), &countedSlots{}
+	table, err := newSlots(records, nil, slotCheckouts, vm.system())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := &guestpb.HelperRef{RunId: "a", Generation: 3, Incarnation: "one"}
+	if err = table.start(ctx, helperStart("a", "one")); err == nil {
+		err = table.quiesce(ctx, ref)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The VM boots and the helper's freeze does not end; then a quiesce
+	// fails to freeze it too, and the record cannot be written.
+	vm.unfreezable = errors.New("the freeze did not end")
+	if table, err = newSlots(records, nil, slotCheckouts, vm.system()); err != nil {
+		t.Fatal(err)
+	}
+	table.recover(ctx)
+	if err = os.Chmod(records, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	err = table.quiesce(ctx, ref)
+	if chmodErr := os.Chmod(records, 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if !errors.Is(err, vm.unfreezable) {
+		t.Fatalf("a quiesce whose freeze failed: %v", err)
+	}
+	// A park read the record, which still says quiesced, and ends late.
+	if err = writeParked(parkedPath(records, "a", "a-tree"), parkedMark{Incarnation: "one", Quiesces: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) {
+		t.Fatalf("a removal of a helper that runs: %v", err)
+	}
+	vm.unfreezable = nil
+	if err = table.quiesce(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) {
+		t.Fatalf("a removal on a park from before the helper ran again: %v", err)
+	}
 }
 
 func TestParkWritesItsKeptRefThroughNoSymbolicRef(t *testing.T) {
@@ -477,25 +613,19 @@ func TestAQuiesceWhoseFreezeFailsLeavesTheHelperActive(t *testing.T) {
 		t.Fatalf("a quiesce whose freeze failed: %v", err)
 	}
 	runs("a quiesce whose freeze failed")
-	// A park read the record while it said quiesced, and ends late.
-	late := parkedMark{Incarnation: "one", Quiesces: 1}
+	// The next quiesce is the helper's first: the failed one was never
+	// recorded.
 	vm.unfreezable = nil
 	if err = table.quiesce(ctx, ref); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeParked(parkedPath(records, "a", "a-tree"), late); err != nil {
-		t.Fatal(err)
+	if recs, readErr := readSlotRecords(records); readErr != nil || recs[0].State != slotQuiesced || recs[0].Quiesces != 1 {
+		t.Fatalf("after the quiesce the record is %+v, %v", recs, readErr)
 	}
-	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) {
-		t.Fatalf("a removal on a park of the quiesce that failed: %v", err)
-	}
-	// A freeze of the quiesced helper that fails leaves it running too.
+	// A freeze of the frozen helper has nothing to do, so it cannot fail
+	// and thaw it.
 	vm.unfreezable = errors.New("the freeze did not end")
-	if err = table.setFrozen(ctx, ref, true); !errors.Is(err, vm.unfreezable) {
-		t.Fatalf("a freeze that failed: %v", err)
-	}
-	runs("a freeze of the quiesced helper that failed")
-	if _, err = os.Stat(parkedPath(records, "a", "a-tree")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the helper runs and its tree is still marked parked: %v", err)
+	if err = table.setFrozen(ctx, ref, true); err != nil || !vm.frozen["a"] {
+		t.Fatalf("a freeze of a quiesced helper: %v, frozen %v", err, vm.frozen["a"])
 	}
 }

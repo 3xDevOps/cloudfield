@@ -241,6 +241,9 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 			return nil, status.Errorf(codes.FailedPrecondition, "park tree %s: %v", tree.Key, err)
 		}
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
 	mark.Incarnation, mark.Quiesces = rec.Incarnation, rec.Quiesces
 	if err = writeParked(marker, mark); err != nil {
 		return nil, status.Errorf(codes.Internal, "record that tree %s is parked: %v", tree.Key, err)
@@ -302,17 +305,17 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 	}
 	keep := func() (parkedMark, error) {
 		kept := keptRef(rec, tree.Branch)
-		// A park that stopped after it wrote the ref left the commit kept.
+		if keepErr := fetchBranch(ctx, parent, git, ref); keepErr != nil {
+			return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, keepErr)
+		}
+		// A park that stopped after it wrote the ref left it at the commit:
+		// that needs no write, which a lock on the ref would refuse.
 		if at, symbolic, atErr := refAt(ctx, parent, kept); atErr == nil && at == head && !symbolic {
 			return parkedMark{Head: head, Kept: kept}, nil
 		}
-		keepErr := fetchBranch(ctx, parent, git, ref)
-		if keepErr == nil {
-			// The name may be a symbolic ref in the checkout: the write
-			// replaces it and moves nothing it points at.
-			keepErr = ownerGit(ctx, parent, nil, "update-ref", "--no-deref", kept, head)
-		}
-		if keepErr != nil {
+		// The name may be a symbolic ref in the checkout: the write replaces
+		// it and moves nothing it points at.
+		if keepErr := ownerGit(ctx, parent, nil, "update-ref", "--no-deref", kept, head); keepErr != nil {
 			return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, keepErr)
 		}
 		return parkedMark{Head: head, Kept: kept}, nil
