@@ -35,6 +35,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -109,6 +110,7 @@ type CarryStarts interface {
 }
 
 type Config struct {
+	Operator       *operator.Policy
 	DurableHistory bool
 	Store          store.Store
 	Runtime        runtime.Runtime
@@ -357,6 +359,7 @@ type Scheduler struct {
 	// startsClosed refuses every admission once a server update is
 	// committed (CloseStarts). Guarded by capacityGate.
 	startsClosed bool
+	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and
 	// sparesLeft the spares whose removal failed, both guarded by mu.

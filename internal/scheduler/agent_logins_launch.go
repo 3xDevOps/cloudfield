@@ -246,6 +246,9 @@ const noSignInNow = "it holds no sign-in right now; a session on it may be refre
 // the store only, and leaves where the agent's installation comes from to
 // the caller.
 func (s *Scheduler) loginRefusal(ctx context.Context, member domain.MemberID, login domain.Account, harnessName string, isolated bool) (string, error) {
+	if err := s.operatorLogin(member, login, harnessName); err != nil {
+		return err.Error(), nil
+	}
 	if login.Login.Added() {
 		return s.addedLoginRefusal(ctx, member, login, harnessName, isolated)
 	}
@@ -692,4 +695,24 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 		}
 	}
 	return inUse, nil
+}
+
+func (s *Scheduler) operatorLogin(member domain.MemberID, account domain.Account, agent string) error {
+	if !s.cfg.Operator.Current().Settings.KeysOnly(agent, account.Login.Added(), account.Member != member) {
+		return nil
+	}
+	var id memberhome.LoginIdentity
+	var err error
+	if account.Login.Added() && s.cfg.Logins != nil {
+		id, err = s.cfg.Logins.Identity(account.Member, agent, account.Login)
+	} else if s.cfg.Homes != nil {
+		id, err = s.cfg.Homes.DefaultIdentity(account.Member, agent)
+	}
+	if err != nil {
+		return fmt.Errorf("check operator login setting: %w", err)
+	}
+	if id.Kind == memberhome.LoginSubscription {
+		return errors.New("subscription login unavailable: set by your operator")
+	}
+	return nil
 }

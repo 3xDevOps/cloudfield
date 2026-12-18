@@ -199,6 +199,9 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	if !p.Console && s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, true, false) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "added logins set by your operator"}
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr

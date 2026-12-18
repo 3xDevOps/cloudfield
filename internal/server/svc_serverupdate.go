@@ -33,6 +33,9 @@ func init() {
 			Executable:  d.Config.SelfUpdate.Executable,
 			Now:         d.Config.SelfUpdate.Now,
 			Hold: func() string {
+				if d.Config.Operator.Current().Managed {
+					return "server updates are set by your operator"
+				}
 				// The sysbox service is built after this one, so it is read
 				// at call time.
 				if m, ok := d.SSH.Services.Sysbox.(interface{ Installing() bool }); ok && m.Installing() {
