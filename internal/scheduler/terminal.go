@@ -160,6 +160,19 @@ func (s *Scheduler) ensureTerminalLocked(ctx context.Context, member domain.Memb
 		defer func() { _ = s.cfg.Homes.TouchCache(member, "terminal") }()
 	}
 	if existing, cleanupPending := s.terminalSnapshot(member); existing != nil {
+		if !cleanupPending && s.cfg.ScopedSessions {
+			current, err := s.scopedTerminalCurrent(ctx, existing)
+			if err != nil {
+				return nil, err
+			}
+			if !current {
+				// Stopped, it fails the fingerprint check and is made again.
+				if err = s.cfg.Runtime.Stop(ctx, existing.containerID, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+					return nil, fmt.Errorf("scheduler: %w cannot keep a terminal whose home shows a login, and could not stop it: %w", ErrScopedSessions, err)
+				}
+				cleanupPending = true
+			}
+		}
 		if cleanupPending {
 			if err := s.cleanupExitedTerminalLocked(ctx, existing); err != nil {
 				return nil, err
@@ -334,7 +347,13 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 	}
 	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
 	if s.cfg.ScopedSessions {
-		spec.Fingerprint = scopedTerminalMark + spec.Fingerprint
+		prefix, prefixErr := s.scopedTerminalPrefix(ctx, member)
+		if prefixErr != nil {
+			s.releaseTerminalCoordination(member)
+			s.releaseTerminalReservation(terminalReservation)
+			return terminalStart{plan: plan}, prefixErr
+		}
+		spec.Fingerprint = prefix + spec.Fingerprint
 	}
 	// A container this call creates runs as plan.User; a kept one or a
 	// root one leaves its user to inspection.
@@ -784,13 +803,18 @@ func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member,
 		return nil, false, fmt.Errorf("scheduler: probe terminal container: %w", waitErr)
 	}
 	if s.cfg.ScopedSessions {
+		prefix, err := s.scopedTerminalPrefix(ctx, member.ID)
+		if err != nil {
+			return nil, false, err
+		}
 		info, err := s.cfg.Runtime.Inspect(ctx, cid)
 		if err != nil {
 			return nil, false, fmt.Errorf("scheduler: inspect terminal container: %w", err)
 		}
-		if !strings.HasPrefix(info.Fingerprint, scopedTerminalMark) {
+		if !strings.HasPrefix(info.Fingerprint, prefix) {
 			// It was made before scoped sessions were on and shows the
-			// whole home, so it does not run on.
+			// whole home, or before a login it shows was known, so it
+			// does not run on.
 			if err = s.destroyTerminalContainer(ctx, cid); err != nil {
 				return nil, false, fmt.Errorf("scheduler: %w cannot keep a terminal that shows the whole home, and could not remove it: %w", ErrScopedSessions, err)
 			}
@@ -798,6 +822,43 @@ func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member,
 		}
 	}
 	return s.pendingTerminalAdoption(member, row, cid, terminalUnknownUser), true, nil
+}
+
+// scopedTerminalPrefix starts the fingerprint of member's scoped terminal:
+// scopedTerminalMark, then a hash of every login path agentLogins lists,
+// which the terminal's home hides. A terminal made before one of them was
+// known has another prefix.
+func (s *Scheduler) scopedTerminalPrefix(ctx context.Context, member domain.MemberID) (string, error) {
+	logins, err := s.agentLogins(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	var paths []string
+	for _, rels := range logins {
+		paths = append(paths, rels...)
+	}
+	slices.Sort(paths)
+	sum := sha256.Sum256([]byte(strings.Join(paths, "\n")))
+	return scopedTerminalMark + hex.EncodeToString(sum[:8]) + "-", nil
+}
+
+// scopedTerminalCurrent reports whether the registered terminal sup was
+// made with scoped sessions and hides every login path known now. One the
+// server kept after a failed probe was never checked, and one made before
+// an agent was registered shows that agent's login.
+func (s *Scheduler) scopedTerminalCurrent(ctx context.Context, sup *terminalSupervision) (bool, error) {
+	prefix, err := s.scopedTerminalPrefix(ctx, sup.member)
+	if err != nil {
+		return false, err
+	}
+	info, err := s.cfg.Runtime.Inspect(ctx, sup.containerID)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("scheduler: inspect terminal container: %w", err)
+	}
+	return strings.HasPrefix(info.Fingerprint, prefix), nil
 }
 
 // pendingTerminalAdoption captures ownership before runtime metadata, PTY
