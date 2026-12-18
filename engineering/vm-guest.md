@@ -1971,7 +1971,13 @@ A park leaves no marker and stays repeatable when its call ended before it
 did, whatever git said by then, when the tree's own repository or a record
 of the guest cannot be read, and, without `discard`, when the checkout
 took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
-lock files it holds, and is killed five seconds later.
+lock files it holds, and is killed five seconds later. A guest that stops
+inside a ref write, or git killed there, can leave git's lock
+(`<ref>.lock`) in the checkout, and nothing of the guest removes it. Until
+the session does, a write of that ref is refused: with the lock on the
+checkout's branch a park fails, or with `discard` keeps the commit under
+the kept ref; with it on the kept ref a park fails, or with `discard` ends
+as dropped, unless that ref already is at the commit.
 
 Before it moves the checkout's branch the git service writes the commit it
 moves the branch to in `helpers/<run>.landing.<key>`. A park after one

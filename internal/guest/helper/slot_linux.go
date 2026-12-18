@@ -122,9 +122,9 @@ func parkedPath(dir, run, key string) string { return filepath.Join(dir, run+".p
 
 // parkedMark is what a parked marker holds: the life of the helper and the
 // quiesce the tree was parked in, and what the park left in the checkout.
-// Head is the commit of the tree's branch there, on the checkout's copy of the branch or, when the
-// checkout had moved that, under the ref Kept. Dropped is a park with
-// discard whose checkout took nothing.
+// Head is the commit of the tree's branch there, on the checkout's copy of
+// the branch or, when the checkout had moved that, under the ref Kept.
+// Dropped is a park with discard whose checkout took nothing.
 type parkedMark struct {
 	Incarnation string `json:"incarnation"`
 	Quiesces    uint64 `json:"quiesces"`
