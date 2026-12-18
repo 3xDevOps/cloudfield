@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"syscall"
@@ -409,6 +410,9 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 			return nil, status.Error(codes.PermissionDenied, "placement grant: it was used before, for another request or for a VM that has ended")
 		}
 		return &workerv1.CreateReply{Vm: s.message(id, &held, now), Repeat: true}, nil
+	}
+	if generation == math.MaxInt64 {
+		return nil, status.Errorf(codes.PermissionDenied, "placement grant: VM %s has had the highest generation there is, and takes no other", id)
 	}
 	if grant.Epoch != epoch {
 		return nil, status.Errorf(codes.PermissionDenied, "placement grant: it is of epoch %d and this link's controller showed %d", grant.Epoch, epoch)
