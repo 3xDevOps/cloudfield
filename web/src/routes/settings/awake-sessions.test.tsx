@@ -20,7 +20,10 @@ async function open(settings: AwakeSettings, operator?: AwakeSettings) {
   })
   const serverAwakeSettings = vi.fn(async (next?: AwakeSettings): Promise<ServerAwakeSettings> => {
     const now = next ?? settings
-    return { settings: now, effective: effective(operator ?? now), awake: 3, cores: 16, managed: operator !== undefined, start_limits: { minute: 6, hour: 30, day: 120 } }
+    return {
+      settings: now, effective: effective(operator ?? now), defaults: effective(operator ?? off), awake: 3, cores: 16,
+      managed: operator !== undefined, start_limits: { minute: 6, hour: 30, day: 120 },
+    }
   })
   render(<AwakeSessionsRow client={{ serverAwakeSettings } as unknown as Api} />)
   await act(async () => {})
@@ -70,6 +73,21 @@ describe('Awake sessions row', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     expect(screen.getByText(/These are set by your operator\./)).toBeTruthy()
     expect(screen.getByText('Awake now').nextElementSibling?.textContent).toBe('3 of 2')
+  })
+
+  test('a cleared field shows what Save will leave in force, not the value it had', async () => {
+    const call = await open({ ...off, max_awake_sessions: 2, start_wait_seconds: 5400, max_spares: 4, cpu_floor: 0.5, max_waiting_starts: 12 })
+    const cleared = ['Sessions awake at once', 'Hours a start waits', 'Spare sessions', 'Minimum cores per awake session', 'Waiting launches per member']
+      .map((label) => screen.getByLabelText(label) as HTMLInputElement)
+    for (const field of cleared) fireEvent.change(field, { target: { value: '' } })
+    const previews = cleared.map((field) => field.placeholder)
+    expect(previews).toEqual(['Default: no limit', 'Default: 24', 'Default: 16', 'Default: off', 'Default: 8'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await act(async () => {})
+
+    expect(call).toHaveBeenLastCalledWith(off)
+    expect(cleared.map((field) => field.placeholder)).toEqual(previews)
   })
 
   test('refuses a fraction where a whole number is needed and a weight past 10000', async () => {

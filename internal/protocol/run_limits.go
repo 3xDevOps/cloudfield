@@ -87,7 +87,9 @@ type ServerAwakeSettingsParams struct {
 
 // ServerAwakeSettings is the result of MethodServerAwakeSettings. Effective
 // is Settings under the operator's policy, where the server has one, with
-// each 0 that has a default replaced by it. Managed says the operator owns
+// each 0 that has a default replaced by it. Defaults is what Effective
+// would be with nothing stored: what clearing a setting leaves in force.
+// Managed says the operator owns
 // the settings, so a set is refused. StartLimits are what start_brakes
 // allows, on or off, under the settings in force. Awake is how
 // many sessions are awake now. Cores is what the CPU floor divides: the
@@ -96,6 +98,7 @@ type ServerAwakeSettingsParams struct {
 type ServerAwakeSettings struct {
 	Settings        AwakeSettings `json:"settings"`
 	Effective       AwakeSettings `json:"effective"`
+	Defaults        AwakeSettings `json:"defaults"`
 	Awake           int           `json:"awake"`
 	Cores           int           `json:"cores"`
 	CoresAreThreads bool          `json:"cores_are_threads,omitempty"`

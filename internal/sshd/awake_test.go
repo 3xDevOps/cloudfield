@@ -65,7 +65,8 @@ func TestServerAwakeSettings(t *testing.T) {
 		got.Settings.StartWaitSeconds != 9223372036 {
 		t.Fatalf("settings after the refused fraction = %s, %v; want the longest wait kept", raw, perr)
 	}
-	if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, set); perr != nil || json.Unmarshal(raw, &got) != nil || got.Settings != *set.Settings {
+	if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, set); perr != nil || json.Unmarshal(raw, &got) != nil || got.Settings != *set.Settings ||
+		got.Defaults != (protocol.AwakeSettings{MaxWaitingStarts: 8, StartWaitSeconds: 86400, MaxSpares: 16}) {
 		t.Fatalf("set as a super admin = %s, %v; want %+v", raw, perr, *set.Settings)
 	}
 	if got.Effective.MaxWaitingStarts != 8 || got.Effective.StartWaitSeconds != 3600 {
@@ -129,7 +130,8 @@ func TestServerAwakeSettingsUnderAnOperator(t *testing.T) {
 	var got protocol.ServerAwakeSettings
 	want := protocol.AwakeSettings{MaxAwakeSessions: 2, CPUFloor: 0.5, MaxWaitingStarts: 8, StartWaitSeconds: 60, MaxSpares: 16}
 	if perr != nil || json.Unmarshal(raw, &got) != nil || !got.Managed || got.Effective != want || got.Settings.MaxAwakeSessions != 8 ||
-		got.StartLimits != (protocol.StartLimits{Minute: 6, Hour: 30, Day: 120}) {
+		got.StartLimits != (protocol.StartLimits{Minute: 6, Hour: 30, Day: 120}) ||
+		got.Defaults != (protocol.AwakeSettings{MaxAwakeSessions: 2, CPUFloor: 0.5, MaxWaitingStarts: 8, StartWaitSeconds: 60, MaxSpares: 16}) {
 		t.Fatalf("settings under an operator = %s, %v; want %+v in force and the stored 8 kept", raw, perr, want)
 	}
 	var awake protocol.ServerAwake

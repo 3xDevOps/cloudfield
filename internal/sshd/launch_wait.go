@@ -292,12 +292,20 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 	return *wireWaiting(in, s.awakeSettings(ctx).Wait()), nil
 }
 
-// waitText is how long a start waits, in words: 24 hours, 90 minutes.
+// waitText is how long a start waits, in the largest unit that says it
+// exactly: 24 hours, 90 minutes, 45 seconds, 1 hour.
 func waitText(wait time.Duration) string {
-	if wait%time.Hour == 0 {
-		return fmt.Sprintf("%d hours", wait/time.Hour)
+	n, unit := int64(wait/time.Second), "second"
+	switch {
+	case wait%time.Hour == 0:
+		n, unit = int64(wait/time.Hour), "hour"
+	case wait%time.Minute == 0:
+		n, unit = int64(wait/time.Minute), "minute"
 	}
-	return fmt.Sprintf("%d minutes", wait/time.Minute)
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 func cancelledBy(member domain.MemberID) string { return "cancelled by " + string(member) }

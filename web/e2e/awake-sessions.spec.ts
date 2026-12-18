@@ -56,6 +56,7 @@ test('where the operator owns the settings, the row shows what is in force and t
   const settings: ServerAwakeSettings = {
     settings: stored, awake: 1, cores: 16, managed: true, start_limits: { minute: 6, hour: 30, day: 120 },
     effective: { ...stored, max_awake_sessions: 2, cpu_floor: 0.5, host_cpu_reserve: 2, max_waiting_starts: 8, start_wait_seconds: 86400, max_spares: 4 },
+    defaults: { ...stored, max_awake_sessions: 2, cpu_floor: 0.5, host_cpu_reserve: 2, max_waiting_starts: 8, start_wait_seconds: 86400, max_spares: 4 },
   }
   await page.route('**/api/v1/server.awake_settings', (route) => json(route, settings))
 

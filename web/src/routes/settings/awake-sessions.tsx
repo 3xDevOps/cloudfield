@@ -127,7 +127,7 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
   const managed = read.managed === true
   const shown = managed ? draftOf(read.effective) : draft ?? draftOf(read.settings)
   const parsed = parse(shown)
-  const defaults = draftOf(read.effective)
+  const defaults = draftOf(read.defaults)
   const limit = read.effective.max_awake_sessions
   const dirty = !managed && draft !== null
   const save = () => {

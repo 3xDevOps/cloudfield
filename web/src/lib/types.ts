@@ -2879,6 +2879,8 @@ export interface AwakeSettings {
 export interface ServerAwakeSettings {
   settings: AwakeSettings
   effective: AwakeSettings
+  /** What `effective` would be with nothing saved: what an empty field leaves in force. */
+  defaults: AwakeSettings
   awake: number
   cores: number
   cores_are_threads?: boolean
