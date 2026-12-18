@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -31,13 +33,38 @@ type SubscriptionLogins struct {
 	Codex  string `json:"codex,omitempty"`
 }
 
+type Seconds struct {
+	Value uint64
+	Set   bool
+}
+
+func (s *Seconds) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, &s.Value); err != nil {
+		return err
+	}
+	if s.Value > math.MaxInt64/uint64(time.Second) {
+		return errors.New("duration exceeds supported range")
+	}
+	s.Set = true
+	return nil
+}
+
+func (s Seconds) MarshalJSON() ([]byte, error) { return json.Marshal(s.Value) }
+
 type Settings struct {
-	SubscriptionLogins SubscriptionLogins `json:"subscription_logins"`
-	BootVCPUs          int                `json:"boot_vcpus,omitempty"`
-	BootMemoryBytes    int64              `json:"boot_memory_bytes,omitempty"`
-	AccountSharing     string             `json:"account_sharing,omitempty"`
-	AddedLogins        string             `json:"added_logins,omitempty"`
-	UsageReads         string             `json:"usage_reads,omitempty"`
+	VMUnloadSeconds       Seconds            `json:"vm_unload_seconds,omitzero"`
+	SparesPerMember       int                `json:"spares_per_member,omitempty"`
+	WaitSeconds           int                `json:"wait_seconds,omitempty"`
+	WaitingPerMember      int                `json:"waiting_per_member,omitempty"`
+	SessionSliceWeight    int                `json:"session_slice_weight,omitempty"`
+	HostReserveMillicores int                `json:"host_reserve_millicores,omitempty"`
+	CPUFloorMillicores    int                `json:"cpu_floor_millicores,omitempty"`
+	SubscriptionLogins    SubscriptionLogins `json:"subscription_logins"`
+	BootVCPUs             int                `json:"boot_vcpus,omitempty"`
+	BootMemoryBytes       int64              `json:"boot_memory_bytes,omitempty"`
+	AccountSharing        string             `json:"account_sharing,omitempty"`
+	AddedLogins           string             `json:"added_logins,omitempty"`
+	UsageReads            string             `json:"usage_reads,omitempty"`
 }
 
 type Snapshot struct {
@@ -197,12 +224,19 @@ func parse(data []byte) (Snapshot, error) {
 		"reason_code":   &v.ReasonCode,
 		"limits":        object{"awake_sessions": &l.AwakeSessions, "vcpus": &l.VCPUs, "memory_bytes": &l.MemoryBytes, "disk_bytes": &l.DiskBytes},
 		"settings": object{
-			"subscription_logins": object{"claude": &s.SubscriptionLogins.Claude, "codex": &s.SubscriptionLogins.Codex},
-			"boot_vcpus":          &s.BootVCPUs,
-			"boot_memory_bytes":   &s.BootMemoryBytes,
-			"account_sharing":     &s.AccountSharing,
-			"added_logins":        &s.AddedLogins,
-			"usage_reads":         &s.UsageReads,
+			"vm_unload_seconds":       &s.VMUnloadSeconds,
+			"spares_per_member":       &s.SparesPerMember,
+			"wait_seconds":            &s.WaitSeconds,
+			"waiting_per_member":      &s.WaitingPerMember,
+			"session_slice_weight":    &s.SessionSliceWeight,
+			"host_reserve_millicores": &s.HostReserveMillicores,
+			"cpu_floor_millicores":    &s.CPUFloorMillicores,
+			"subscription_logins":     object{"claude": &s.SubscriptionLogins.Claude, "codex": &s.SubscriptionLogins.Codex},
+			"boot_vcpus":              &s.BootVCPUs,
+			"boot_memory_bytes":       &s.BootMemoryBytes,
+			"account_sharing":         &s.AccountSharing,
+			"added_logins":            &s.AddedLogins,
+			"usage_reads":             &s.UsageReads,
 		},
 	}
 	if !utf8.Valid(data) {
@@ -216,6 +250,12 @@ func parse(data []byte) (Snapshot, error) {
 	}
 	if v.Compute != "active" && v.Compute != "paused" || (v.Compute == "paused" || v.ReasonCode != "") && !reason.MatchString(v.ReasonCode) {
 		return v, errors.New("invalid compute or reason_code")
+	}
+	if int64(s.WaitSeconds) > math.MaxInt64/int64(time.Second) {
+		return v, errors.New("duration exceeds supported range")
+	}
+	if s.SessionSliceWeight > 10000 {
+		return v, errors.New("session_slice_weight exceeds 10000")
 	}
 	if s.BootMemoryBytes != 0 && s.BootMemoryBytes < 256<<20 {
 		return v, errors.New("boot_memory_bytes below 256 MiB")
@@ -307,6 +347,13 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 		{"disk_bytes", old.limits.DiskBytes, v.limits.DiskBytes},
 		{"compute", old.Compute, v.Compute},
 		{"subscription_logins", old.Settings.SubscriptionLogins, v.Settings.SubscriptionLogins},
+		{"cpu_floor_millicores", old.Settings.CPUFloorMillicores, v.Settings.CPUFloorMillicores},
+		{"host_reserve_millicores", old.Settings.HostReserveMillicores, v.Settings.HostReserveMillicores},
+		{"session_slice_weight", old.Settings.SessionSliceWeight, v.Settings.SessionSliceWeight},
+		{"waiting_per_member", old.Settings.WaitingPerMember, v.Settings.WaitingPerMember},
+		{"wait_seconds", old.Settings.WaitSeconds, v.Settings.WaitSeconds},
+		{"spares_per_member", old.Settings.SparesPerMember, v.Settings.SparesPerMember},
+		{"vm_unload_seconds", old.Settings.VMUnloadSeconds, v.Settings.VMUnloadSeconds},
 		{"operator-owns", old.Managed, v.Managed},
 		{"boot_vcpus", old.Settings.BootVCPUs, v.Settings.BootVCPUs},
 		{"boot_memory_bytes", old.Settings.BootMemoryBytes, v.Settings.BootMemoryBytes},

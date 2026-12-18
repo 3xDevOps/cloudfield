@@ -1068,7 +1068,10 @@ session limits, machine assignments, or the server release or channel.
 A refused change says `set by your operator`.
 
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
-(at least 256 MiB). For Claude Code and Codex, set `account_sharing` or
+(at least 256 MiB). Set `vm_unload_seconds` to override `vm-unload-after`
+for sleeping VMs. Zero saves a VM as soon as it falls asleep.
+
+For Claude Code and Codex, set `account_sharing` or
 `added_logins` to `"keys_only"` to exclude subscription logins from sharing
 or added logins. Use `"subscription_logins": {"codex": "off"}` to exclude
 them for one agent. Set `usage_reads` to `"off"` to stop quota reads.

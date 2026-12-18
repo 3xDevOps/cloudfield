@@ -895,6 +895,13 @@ func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idle
 	return f
 }
 
+func (s *Scheduler) vmUnloadAfter() time.Duration {
+	if seconds := s.cfg.Operator.Current().Settings.VMUnloadSeconds; seconds.Set {
+		return time.Duration(seconds.Value) * time.Second
+	}
+	return s.cfg.VMUnloadAfter
+}
+
 // sleepIdle puts to sleep every open run quiet for its sleep delay, each in
 // its own goroutine, but none that is ending: Enhanced runs in containers,
 // and Standard and Enhanced runs in session VMs. It saves to disk every
@@ -924,7 +931,7 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 			after = s.cfg.VMSleepAfter
 		}
 		// One the memory guard marked to wake is the guard's.
-		if e.asleepRunning && !e.asleepSince.IsZero() && !e.sleeping && e.waking == nil && e.memorySaving == 0 && e.memorySaved == 0 && now.Sub(e.asleepSince) >= s.cfg.VMUnloadAfter &&
+		if e.asleepRunning && !e.asleepSince.IsZero() && !e.sleeping && e.waking == nil && e.memorySaving == 0 && e.memorySaved == 0 && now.Sub(e.asleepSince) >= s.vmUnloadAfter() &&
 			now.Sub(e.saveFailedAt) >= after && now.Sub(e.saveRefusedAt) >= min(after, saveRefusedRetry) {
 			unload = append(unload, e)
 		}
@@ -1137,7 +1144,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		defer s.endSleep(entry, true)
 		return s.stopUnusable(ctx, entry, failingSince, probeErr)
 	}
-	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.cfg.VMUnloadAfter > 0 {
+	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.vmUnloadAfter() > 0 {
 		return s.haltLive(ctx, entry, vms)
 	}
 	if saving {
