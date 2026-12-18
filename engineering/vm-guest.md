@@ -2330,6 +2330,10 @@ An end does not wait on a state it can leave (`endHelperWhere`):
 - A helper the guest answers `NOT_FOUND` for at the quiesce has no record
   in the VM: the row is closed, and a note on the subsession says nothing
   of it was committed or parked.
+- A helper the guest answers `FAILED_PRECONDITION` for at the quiesce is
+  one it is removing: a `RemoveHelper` did not finish. The end makes the
+  removal again and closes the row. The guest refuses that removal for
+  any other helper it gives the code for.
 - A pause of the session holds its helpers still with it, and a commit is
   a process in the helper. The end of a paused session that has a helper
   resumes the VM for the helpers' ends and pauses it again for its own
@@ -2373,8 +2377,8 @@ before these were stored has no `helper_env` and no `helper_links`: the
 starting server writes `helper_host` into the run's record from the row,
 moves the row to `ending` and ends the run as interrupted. That end
 starts nothing in the helper, so it commits nothing and parks what the
-helper had committed; files it had not committed keep the end waiting
-until the host ends without saving.
+helper had committed; files it had not committed keep the end waiting:
+nothing commits them, and every end of the host saves.
 
 A launch the last server did not finish left a row and no record of a
 sandbox. The starting server ends that helper at once

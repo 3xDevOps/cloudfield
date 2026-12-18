@@ -29,6 +29,12 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 		if len(slots) == 0 {
 			return true
 		}
+		// As a person's resume: the agent runs again only on files that
+		// hold its owner's pack.
+		if err = s.clearForeignPack(ctx, entry); err != nil {
+			s.retryEnd(entry, fmt.Errorf("the session stays paused: %w", err))
+			return false
+		}
 		if err = s.cfg.Runtime.Resume(ctx, cid); err != nil {
 			s.retryEnd(entry, fmt.Errorf("resume the paused sandbox to end the subsessions beside the session: %w", err))
 			return false

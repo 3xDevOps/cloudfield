@@ -92,6 +92,7 @@ func (s *Scheduler) recoverHelper(ctx context.Context, r *domain.Run, sc sidecar
 	defer entry.lifecycleMu.Unlock()
 	err := s.attachHelper(ctx, entry, sc)
 	if err == nil {
+		slog.Info("scheduler: recovery: took up the subsession beside its session", "run", r.ID, "session", sc.HelperHost)
 		s.startSupervision(entry)
 		s.syncWoken(ctx, entry)
 		if sc.KillRequested {
