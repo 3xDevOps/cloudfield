@@ -138,3 +138,19 @@ func StartDrain(dataDir string, d Drain) (*Drain, error) {
 	}
 	return &d, nil
 }
+
+// ErrOrderedDrain is StopDrain's refusal of a drain the fleet ordered.
+var ErrOrderedDrain = errors.New("the fleet ordered this drain, and only the fleet ends it")
+
+// StopDrain removes the drain mark of a drain started on the machine
+// itself, and reports whether there was one.
+func StopDrain(dataDir string) (bool, error) {
+	have, err := ReadDrain(dataDir)
+	if err != nil || have == nil {
+		return false, err
+	}
+	if have.OrderID != "" {
+		return false, ErrOrderedDrain
+	}
+	return true, os.Remove(drainPath(dataDir))
+}

@@ -248,6 +248,7 @@ type fixture struct {
 	engine  *fakeEngine
 	egress  *fakeEgress
 	holds   Holds
+	gate    error
 	machine scheduler.MachineStatus
 	journal string
 	svc     *Service
@@ -270,7 +271,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) measure() scheduler.MachineStatus { return f.machine }
 
 func (f *fixture) open() {
-	svc, err := New(f.engine, f.egress, f.holds, f.measure, f.journal, time.Now())
+	svc, err := New(f.engine, f.egress, f.holds, f.measure, f.journal, time.Now(), func() error { return f.gate })
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -717,5 +718,18 @@ func TestAHalfMadeVMListsByTheCreateThatMadeIt(t *testing.T) {
 	}
 	if len(list.GetVms()) != 1 || !list.GetVms()[0].GetPartial() || list.GetVms()[0].GetGeneration() != 1 || list.GetVms()[0].GetSeq() != 0 {
 		t.Errorf("list = %v, want the half-made VM at generation 1 (create was sequence %d)", list, created)
+	}
+}
+
+func TestAdmitRefusedWhileTheGateIsShut(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.gate = errors.New("this machine is draining")
+	if r := f.call("run-a", "admit", nil); r.GetStatus() != hostcall.StatusRefused || r.GetError() != "this machine is draining" || r.GetReservation() != nil {
+		t.Fatalf("admit behind a shut gate = %v", r)
+	}
+	f.gate = nil
+	if r := f.call("run-a", "admit", nil); r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("admit once the gate opened = %v", r)
 	}
 }

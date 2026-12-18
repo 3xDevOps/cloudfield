@@ -84,18 +84,19 @@ func DialTCP(ctx context.Context, target string) (time.Duration, error) {
 	return took, conn.Close()
 }
 
+// Probe reads the host's settings against the profile and the microcode
+// minimums of s. A profile this build does not know holds the machine to
+// every check.
+func (m Machine) Probe(s Settings) []hostprobe.Finding {
+	return m.Host.Probe(hostprobe.Policy{Profile: hostprobe.Profile(s.Profile), DataDir: m.DataDir, MinMicrocode: s.MinMicrocode})
+}
+
 // Local checks everything a worker can check without the network: the
-// host's settings against the profile, KVM, the clock and the binary. It
-// returns the binary's digest and every failure, in a fixed order.
+// host's settings, KVM, the clock and the binary. It returns the binary's
+// digest and every failure, in a fixed order.
 func (m Machine) Local(s Settings) (build string, failures []Failure) {
-	profile, err := hostprobe.ParseProfile(s.Profile)
-	if err != nil {
-		// Unknown settings hold the machine to the strictest profile.
-		profile = hostprobe.ProfileShared
-	}
-	findings := m.Host.Probe(hostprobe.Policy{Profile: profile, DataDir: m.DataDir, MinMicrocode: s.MinMicrocode})
 	var refused *hostprobe.Refused
-	if errors.As(hostprobe.Refusal(findings), &refused) {
+	if errors.As(hostprobe.Refusal(m.Probe(s)), &refused) {
 		for _, f := range refused.Failed {
 			failures = append(failures, Failure{Code: string(f.Check), Detail: f.Detail})
 		}
@@ -106,7 +107,7 @@ func (m Machine) Local(s Settings) (build string, failures []Failure) {
 	if err := m.Clock(); err != nil {
 		failures = append(failures, Failure{Code: ReasonClock, Detail: err.Error()})
 	}
-	build, err = m.Build()
+	build, err := m.Build()
 	switch {
 	case err != nil:
 		failures = append(failures, Failure{Code: ReasonBuild, Detail: fmt.Sprintf("cannot read this machine's binary: %v", err)})
