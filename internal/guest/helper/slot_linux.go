@@ -114,28 +114,42 @@ func (t slotTree) shown(trees string) string { return filepath.Join(trees, t.Key
 
 func slotRecordPath(dir, run string) string { return filepath.Join(dir, run+".json") }
 
-// parkedPath is the marker the git service leaves once the branch of
-// key's tree is in the checkout it was cut from, and cutPath the one it
+// parkedPath is the marker the git service leaves once it parked key's
+// tree in the checkout it was cut from, and cutPath the one it
 // leaves once the tree is cut. branchPath holds the commit the git service
 // last gave that checkout's copy of the branch.
 func parkedPath(dir, run, key string) string { return filepath.Join(dir, run+".parked."+key) }
 
 // parkedMark is what a parked marker holds: the quiesce the tree was parked
-// in and the commit its branch has in the checkout.
-func parkedMark(quiesces uint64, head string) []byte {
-	return []byte(strconv.FormatUint(quiesces, 10) + " " + head)
+// in and what the park left in the checkout. Head is the commit of the
+// tree's branch there, on the checkout's copy of the branch or, when the
+// checkout had moved that, under the ref Kept. Dropped is a park with
+// discard whose checkout took nothing.
+type parkedMark struct {
+	Quiesces uint64 `json:"quiesces"`
+	Head     string `json:"head,omitempty"`
+	Kept     string `json:"kept,omitempty"`
+	Dropped  bool   `json:"dropped,omitempty"`
 }
 
-func readParked(path string) (quiesces uint64, head string, err error) {
+func writeParked(path string, mark parkedMark) error {
+	data, err := json.Marshal(mark)
+	if err != nil {
+		return err
+	}
+	return replaceAtomically(path, data)
+}
+
+func readParked(path string) (parkedMark, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0, "", err
+		return parkedMark{}, err
 	}
-	count, head, _ := strings.Cut(string(data), " ")
-	if quiesces, err = strconv.ParseUint(count, 10, 64); err != nil {
-		return 0, "", fmt.Errorf("read %s: %w", path, err)
+	var mark parkedMark
+	if err = json.Unmarshal(data, &mark); err != nil {
+		return parkedMark{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	return quiesces, head, nil
+	return mark, nil
 }
 
 func cutPath(dir, run, key string) string    { return filepath.Join(dir, run+".cut."+key) }
@@ -629,7 +643,7 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 		for _, tree := range s.rec.Trees {
 			// A park that began before the helper last ran may end late:
 			// what it left stands for another quiesce.
-			if parked, _, readErr := readParked(parkedPath(t.records, s.rec.Run, tree.Key)); readErr != nil || parked != s.quiesces {
+			if parked, readErr := readParked(parkedPath(t.records, s.rec.Run, tree.Key)); readErr != nil || parked.Quiesces != s.quiesces {
 				return fmt.Errorf("%w: tree %s of helper %s is not parked since the helper was quiesced: %v", errPaused, tree.Key, s.rec.Run, readErr)
 			}
 		}

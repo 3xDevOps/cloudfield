@@ -247,8 +247,8 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if _, _, err = h.e.spawn(t.Context(), key, guest.ProcessSpec{ID: "helpers-test-quiesced", Argv: []string{"/bin/true"}, Helper: a.Ref}); err == nil {
 		t.Fatal("a quiesced helper ran a process")
 	}
-	park := func(ref guest.HelperRef, tree string, discard bool) (string, error) {
-		var head string
+	park := func(ref guest.HelperRef, tree string, discard bool) (guest.Parked, error) {
+		var head guest.Parked
 		var parkErr error
 		// The git service may still be starting again.
 		for range 50 {
@@ -276,8 +276,8 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	head, err := park(a.Ref, "taone", false)
-	if err != nil || head != want {
-		t.Fatalf("park: %s, %v, want %s", head, err, want)
+	if err != nil || head.Head != want || head.Kept != "" {
+		t.Fatalf("park: %+v, %v, want %s", head, err, want)
 	}
 	if got := h.sh(t, key, "git rev-parse task/a-one && git show task/a-one:staged.txt && git status --porcelain"); got != want+"\nstaged-a" {
 		t.Fatalf("the session's checkout holds %q of the parked branch", got)
@@ -314,16 +314,24 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		t.Fatalf("the replacement reads %q", got)
 	}
 
+	// The session deletes a branch a helper works on: the park keeps the
+	// helper's commits beside it and the removal goes on.
+	v.sh(t, "ha", "echo a > same.txt && git add same.txt && git -c user.name=T -c user.email=t@localhost commit -q -m kept")
+	h.sh(t, key, "git branch -D task/a-two")
 	for _, s := range []guest.HelperSpec{again, b} {
 		if err = v.client.QuiesceHelper(t.Context(), s.Ref); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = park(s.Ref, s.Trees[0].Key, true); err != nil {
-			t.Fatal(err)
+		parked, parkErr := park(s.Ref, s.Trees[0].Key, true)
+		if parkErr != nil || (parked.Kept != "") != (s.Ref.Run == "ha") {
+			t.Fatalf("the park of %s: %+v, %v", s.Ref.Run, parked, parkErr)
 		}
 		if err = v.client.RemoveHelper(t.Context(), s.Ref); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if got := h.sh(t, key, "git rev-parse --verify --quiet refs/heads/task/a-two; git show refs/cloudfield/helpers/ha/task/a-two:same.txt"); got != "a" {
+		t.Fatalf("beside the branch it deleted the session reads %q", got)
 	}
 	if got := h.sh(t, key, "git show task/b-one:same.txt && test ! -e /workspace/same.txt && echo untouched"); got != "b\nuntouched" {
 		t.Fatalf("after the last removal the session reads %q", got)

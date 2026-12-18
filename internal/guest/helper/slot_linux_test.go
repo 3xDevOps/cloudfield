@@ -69,7 +69,7 @@ func markParked(t *testing.T, table *slots, run string) {
 	table.mu.Unlock()
 	s.op.RLock()
 	defer s.op.RUnlock()
-	if err := replaceAtomically(parkedPath(table.records, run, run+"-tree"), parkedMark(s.quiesces, "")); err != nil {
+	if err := writeParked(parkedPath(table.records, run, run+"-tree"), parkedMark{Quiesces: s.quiesces}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -516,11 +516,6 @@ func TestTwoHelpersCommitApartAndParkIntoTheirCheckout(t *testing.T) {
 		t.Fatalf("the checkout reads %q from the parked branch", got)
 	}
 
-	// The session moved the other helper's branch: nothing is overwritten.
-	runGit(t, h.parent, "branch", "--force", "task/b", "main")
-	_, err = h.svc.Park(ctx, h.park("b", false))
-	refused("parking onto a branch the session moved", err)
-	runGit(t, h.parent, "branch", "--force", "task/b", h.base)
 	if err = os.WriteFile(filepath.Join(h.files("b"), "left.txt"), []byte("dropped by name\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -856,8 +851,8 @@ func TestParkEndsWhatAnEarlierParkLeftHalfDone(t *testing.T) {
 	runGit(t, h.parent, "commit", "--quiet", "--allow-empty", "-m", "the session's own")
 	theirs := runGit(t, h.parent, "rev-parse", "HEAD")
 	runGit(t, h.parent, "branch", "--force", "task/a", theirs)
-	if _, err = h.svc.Park(ctx, h.park("a", false)); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("a park onto a branch the session moved: %v", err)
+	if reply, err = h.svc.Park(ctx, h.park("a", false)); err != nil || reply.GetKept() == "" {
+		t.Fatalf("a park beside a branch the session moved: %v, kept %q", err, reply.GetKept())
 	}
 	if at := runGit(t, h.parent, "rev-parse", "task/a"); at != theirs {
 		t.Fatalf("the checkout's branch is at %s, want its own commit %s", at, theirs)
@@ -984,7 +979,7 @@ func TestAParkOfAnEarlierQuiesceRemovesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A park begins, and its caller gives up on it.
-	late := parkedMark(table.byRun["a"].quiesces, "")
+	late := parkedMark{Quiesces: table.byRun["a"].quiesces}
 	// The helper runs on and is quiesced again; a repeat of that changes
 	// nothing.
 	if err := table.setFrozen(ctx, ref, false); err != nil {
@@ -996,7 +991,7 @@ func TestAParkOfAnEarlierQuiesceRemovesNothing(t *testing.T) {
 		}
 	}
 	// Only now the park ends.
-	if err := replaceAtomically(parkedPath(table.records, "a", "a-tree"), late); err != nil {
+	if err := writeParked(parkedPath(table.records, "a", "a-tree"), late); err != nil {
 		t.Fatal(err)
 	}
 	if err := table.remove(ctx, ref); !errors.Is(err, errPaused) {
@@ -1030,9 +1025,9 @@ func TestParkAfterTheHelperRanOnParksAgain(t *testing.T) {
 	if err != nil || reply.GetHead() != want {
 		t.Fatalf("the park after the helper ran on: %v, head %s, want %s", err, reply.GetHead(), want)
 	}
-	quiesces, head, err := readParked(parkedPath(h.svc.slots.records, "a", "a-tree"))
-	if err != nil || quiesces != h.recs["a"].Quiesces || head != want {
-		t.Fatalf("the marker names quiesce %d and %s, %v; want %d and %s", quiesces, head, err, h.recs["a"].Quiesces, want)
+	mark, err := readParked(parkedPath(h.svc.slots.records, "a", "a-tree"))
+	if err != nil || mark.Quiesces != h.recs["a"].Quiesces || mark.Head != want {
+		t.Fatalf("the marker names quiesce %d and %s, %v; want %d and %s", mark.Quiesces, mark.Head, err, h.recs["a"].Quiesces, want)
 	}
 }
 

@@ -96,8 +96,11 @@ service Git {
   rpc Cut(CutRequest) returns (CutReply);
   // Park publishes the branch of a quiesced helper's tree into the checkout
   // it was cut from, so RemoveHelper may remove the tree. It refuses a
-  // tree with uncommitted files unless discard is set, and a checkout
-  // whose copy of the branch moved since the tree was cut or last parked.
+  // tree with uncommitted files unless discard is set. A checkout whose
+  // copy of the branch moved since the tree was cut or last parked keeps
+  // that copy, and takes the tree's branch under a ref the reply names. A
+  // checkout that cannot take the branch fails the park, unless discard is
+  // set: then the reply says the branch was dropped.
   rpc Park(ParkRequest) returns (ParkReply);
   // Carry lists the checkout's git work that a commit of its files does
   // not hold: its HEAD, its refs, its stashes, the heads of its linked
@@ -478,8 +481,16 @@ message ParkRequest {
 }
 
 message ParkReply {
-  // head is the commit the checkout's branch of the tree now names.
+  // head is the commit of the tree's branch that the checkout now holds:
+  // on its own copy of the branch, or under kept.
   string head = 1;
+  // kept is the ref of the checkout that holds head when the checkout's
+  // copy of the branch was not where the tree was cut or last parked. That
+  // copy is left as it was.
+  string kept = 2;
+  // dropped reports a park with discard whose checkout could not take the
+  // branch: the checkout holds nothing of the tree, and head is empty.
+  bool dropped = 3;
 }
 
 message CarryRequest {

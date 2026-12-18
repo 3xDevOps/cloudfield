@@ -140,8 +140,11 @@ type GitClient interface {
 	Cut(ctx context.Context, in *CutRequest, opts ...grpc.CallOption) (*CutReply, error)
 	// Park publishes the branch of a quiesced helper's tree into the checkout
 	// it was cut from, so RemoveHelper may remove the tree. It refuses a
-	// tree with uncommitted files unless discard is set, and a checkout
-	// whose copy of the branch moved since the tree was cut or last parked.
+	// tree with uncommitted files unless discard is set. A checkout whose
+	// copy of the branch moved since the tree was cut or last parked keeps
+	// that copy, and takes the tree's branch under a ref the reply names. A
+	// checkout that cannot take the branch fails the park, unless discard is
+	// set: then the reply says the branch was dropped.
 	Park(ctx context.Context, in *ParkRequest, opts ...grpc.CallOption) (*ParkReply, error)
 	// Carry lists the checkout's git work that a commit of its files does
 	// not hold: its HEAD, its refs, its stashes, the heads of its linked
@@ -540,8 +543,11 @@ type GitServer interface {
 	Cut(context.Context, *CutRequest) (*CutReply, error)
 	// Park publishes the branch of a quiesced helper's tree into the checkout
 	// it was cut from, so RemoveHelper may remove the tree. It refuses a
-	// tree with uncommitted files unless discard is set, and a checkout
-	// whose copy of the branch moved since the tree was cut or last parked.
+	// tree with uncommitted files unless discard is set. A checkout whose
+	// copy of the branch moved since the tree was cut or last parked keeps
+	// that copy, and takes the tree's branch under a ref the reply names. A
+	// checkout that cannot take the branch fails the park, unless discard is
+	// set: then the reply says the branch was dropped.
 	Park(context.Context, *ParkRequest) (*ParkReply, error)
 	// Carry lists the checkout's git work that a commit of its files does
 	// not hold: its HEAD, its refs, its stashes, the heads of its linked

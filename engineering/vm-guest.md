@@ -1937,18 +1937,30 @@ on quiesces it, parks, and thaws it; the branch stays where the park put
 it.
 
 `Park` works on a quiesced helper. It refuses a tree with uncommitted
-files or with commits its branch does not hold, unless `discard` is set,
-and a checkout whose copy of the branch is not where the git service left
-it. Then, as the checkout's owner, it fetches the branch's objects from
-the tree's repository and moves the checkout's branch with
-`git update-ref <ref> <new> <old>`, which git refuses once the checkout
-put the branch elsewhere, and leaves the marker
-`helpers/<run>.parked.<key>` with the quiesce it parked in and the commit. A park that fails changes
-nothing of the tree. Before the move the git service writes the commit it
+files or with commits its branch does not hold, unless `discard` is set.
+Then, as the checkout's owner, it reads where the checkout has the branch
+and fetches the branch's objects from the tree's repository:
+
+- Where the git service left it at the cut or the last park, `Park` moves
+  it with `git update-ref <ref> <new> <old>`, which git refuses once the
+  checkout put the branch elsewhere meanwhile. `ParkReply.head` is the
+  commit.
+- Anywhere else, or gone, the copy is the session's: `Park` leaves it as
+  it is and puts the tree's commit under
+  `refs/cloudfield/helpers/<run>/<branch>`, which nothing else writes and
+  which a carry of the checkout takes with the other refs.
+  `ParkReply.kept` names that ref.
+
+Either way it leaves the marker `helpers/<run>.parked.<key>` with the
+quiesce it parked in, the commit and the kept ref. A park whose checkout
+does not take the objects or the ref, as on a full disk, fails and changes
+nothing of the tree. With `discard` it ends instead: the marker holds no
+commit, `ParkReply.dropped` is set, and `RemoveHelper` can free the tree.
+
+Before it moves the checkout's branch the git service writes the commit it
 moves the branch to in `helpers/<run>.landing.<key>`. A park after one
 that stopped between the move and its records finds the branch at that
-commit and goes on from there, also when the helper worked on in between;
-a branch anywhere else is the checkout's own move and is refused.
+commit and goes on from there, also when the helper worked on in between.
 
 ### Fencing and removal
 

@@ -3340,8 +3340,16 @@ func (x *ParkRequest) GetHelper() *HelperRef {
 
 type ParkReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// head is the commit the checkout's branch of the tree now names.
-	Head          string `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`
+	// head is the commit of the tree's branch that the checkout now holds:
+	// on its own copy of the branch, or under kept.
+	Head string `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`
+	// kept is the ref of the checkout that holds head when the checkout's
+	// copy of the branch was not where the tree was cut or last parked. That
+	// copy is left as it was.
+	Kept string `protobuf:"bytes,2,opt,name=kept,proto3" json:"kept,omitempty"`
+	// dropped reports a park with discard whose checkout could not take the
+	// branch: the checkout holds nothing of the tree, and head is empty.
+	Dropped       bool `protobuf:"varint,3,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3381,6 +3389,20 @@ func (x *ParkReply) GetHead() string {
 		return x.Head
 	}
 	return ""
+}
+
+func (x *ParkReply) GetKept() string {
+	if x != nil {
+		return x.Kept
+	}
+	return ""
+}
+
+func (x *ParkReply) GetDropped() bool {
+	if x != nil {
+		return x.Dropped
+	}
+	return false
 }
 
 type CarryRequest struct {
@@ -3794,9 +3816,11 @@ const file_git_proto_rawDesc = "" +
 	"\vParkRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\adiscard\x18\x02 \x01(\bR\adiscard\x122\n" +
-	"\x06helper\x18\x03 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"\x1f\n" +
+	"\x06helper\x18\x03 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"M\n" +
 	"\tParkReply\x12\x12\n" +
-	"\x04head\x18\x01 \x01(\tR\x04head\" \n" +
+	"\x04head\x18\x01 \x01(\tR\x04head\x12\x12\n" +
+	"\x04kept\x18\x02 \x01(\tR\x04kept\x12\x18\n" +
+	"\adropped\x18\x03 \x01(\bR\adropped\" \n" +
 	"\fCarryRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"0\n" +
 	"\n" +

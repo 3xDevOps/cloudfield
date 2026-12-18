@@ -315,15 +315,25 @@ func (g *Git) Cut(ctx context.Context, helper HelperRef, key string) error {
 	return nil
 }
 
+// Parked is what Park left in the checkout a tree was cut from. Head is the
+// commit of the tree's branch there: on the checkout's copy of the branch
+// or, when the checkout had moved or removed that copy, under the ref Kept.
+// Dropped is a park with discard whose checkout could take nothing: Head
+// is empty.
+type Parked struct {
+	Head, Kept string
+	Dropped    bool
+}
+
 // Park publishes the branch of quiesced helper's tree key into the checkout
-// it was cut from and returns the commit the branch names there. It
-// refuses a tree with uncommitted files unless discard is set.
-func (g *Git) Park(ctx context.Context, helper HelperRef, key string, discard bool) (string, error) {
+// it was cut from. It refuses a tree with uncommitted files unless discard
+// is set, and a checkout that cannot take the branch unless discard is set.
+func (g *Git) Park(ctx context.Context, helper HelperRef, key string, discard bool) (Parked, error) {
 	reply, err := g.api.Park(ctx, &guestpb.ParkRequest{Key: key, Discard: discard, Helper: helper.proto()})
 	if err != nil {
-		return "", gitErr("park", key, err)
+		return Parked{}, gitErr("park", key, err)
 	}
-	return truncate(reply.GetHead()), nil
+	return Parked{Head: truncate(reply.GetHead()), Kept: truncate(reply.GetKept()), Dropped: reply.GetDropped()}, nil
 }
 
 // Observe reads the checkout now: the commit HEAD names, and whether its

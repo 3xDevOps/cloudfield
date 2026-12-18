@@ -219,81 +219,147 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 		return nil, status.Errorf(codes.FailedPrecondition, "helper %s is %s: quiesce it first", rec.Run, rec.State)
 	}
 	marker := parkedPath(s.slots.records, rec.Run, tree.Key)
+	reply := func(mark parkedMark) *guestpb.ParkReply {
+		return &guestpb.ParkReply{Head: mark.Head, Kept: mark.Kept, Dropped: mark.Dropped}
+	}
 	// A marker of an earlier quiesce says nothing of the tree now.
-	if parked, head, readErr := readParked(marker); readErr == nil && parked == rec.Quiesces {
-		return &guestpb.ParkReply{Head: head}, nil
+	if parked, readErr := readParked(marker); readErr == nil && parked.Quiesces == rec.Quiesces {
+		return reply(parked), nil
 	} else if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
 		return nil, status.Errorf(codes.Internal, "read %s: %v", marker, readErr)
 	}
-	head := ""
+	mark := parkedMark{}
 	// No process ran in a tree that was never cut.
 	if _, statErr := os.Stat(cutPath(s.slots.records, rec.Run, tree.Key)); statErr == nil {
-		if head, err = s.park(ctx, rec, tree, req.GetDiscard()); err != nil {
+		mark, err = s.park(ctx, rec, tree, req.GetDiscard())
+		if errors.Is(err, errNotTaken) && req.GetDiscard() {
+			mark, err = parkedMark{Dropped: true}, nil
+		}
+		if err != nil {
 			return nil, status.Errorf(codes.FailedPrecondition, "park tree %s: %v", tree.Key, err)
 		}
 	}
-	if err = replaceAtomically(marker, parkedMark(rec.Quiesces, head)); err != nil {
+	mark.Quiesces = rec.Quiesces
+	if err = writeParked(marker, mark); err != nil {
 		return nil, status.Errorf(codes.Internal, "record that tree %s is parked: %v", tree.Key, err)
 	}
-	return &guestpb.ParkReply{Head: head}, nil
+	return reply(mark), nil
+}
+
+// errNotTaken is a park whose checkout did not take the tree's branch: its
+// objects, or the ref that names them.
+var errNotTaken = errors.New("the checkout did not take the tree's branch")
+
+// keptRef names where a checkout keeps the branch of a helper's tree once
+// its own copy of the branch is no longer the helper's to move. Nothing but
+// Park writes below refs/cloudfield/helpers/, and a carry of the checkout
+// (gitengine's ListCarry) takes it as it takes any ref.
+func keptRef(run, branch string) string {
+	return "refs/cloudfield/helpers/" + run + "/" + branch
 }
 
 // park changes nothing of the tree, so a failure keeps all of it for a
 // repeat. Without discard it refuses to leave anything behind: files no
 // commit holds, and commits the branch does not.
-func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, discard bool) (string, error) {
+func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, discard bool) (parkedMark, error) {
 	parent, shown := s.target(tree.ParentKey), tree.shown(s.slots.trees)
 	git, files := filepath.Join(shown, treeGit), filepath.Join(shown, treeFiles)
 	ref := "refs/heads/" + tree.Branch
 	if !discard {
 		changed, err := ownerGitOutput(ctx, files, nil, "status", "--porcelain", "--untracked-files=normal")
 		if err != nil {
-			return "", err
+			return parkedMark{}, err
 		}
 		if changed != "" {
-			return "", errors.New("the tree has uncommitted files")
+			return parkedMark{}, errors.New("the tree has uncommitted files")
 		}
 		apart, err := ownerGitOutput(ctx, files, nil, "rev-list", "--count", "--all", "HEAD", "--not", ref)
 		if err != nil {
-			return "", err
+			return parkedMark{}, err
 		}
 		if strings.TrimSpace(apart) != "0" {
-			return "", fmt.Errorf("the tree holds %s commits its branch %s does not", strings.TrimSpace(apart), tree.Branch)
+			return parkedMark{}, fmt.Errorf("the tree holds %s commits its branch %s does not", strings.TrimSpace(apart), tree.Branch)
 		}
 	}
 	head, err := ownerGitOutput(ctx, git, nil, "rev-parse", "--verify", ref+"^{commit}")
 	if err != nil {
-		return "", err
+		return parkedMark{}, err
 	}
 	head = strings.TrimSpace(head)
 	given := branchPath(s.slots.records, rec.Run, tree.Key)
 	expected, err := os.ReadFile(given)
 	if err != nil {
-		return "", err
+		return parkedMark{}, err
 	}
 	landing := landingPath(s.slots.records, rec.Run, tree.Key)
 	meant, err := stoppedLanding(ctx, parent, ref, landing)
 	if err != nil {
-		return "", err
+		return parkedMark{}, err
 	}
 	if meant != "" {
 		// Recorded before the next move's intent takes this one's place,
 		// so a move that fails leaves nothing unknown.
 		if err = replaceAtomically(given, []byte(meant)); err != nil {
-			return "", err
+			return parkedMark{}, err
 		}
 		expected = []byte(meant)
 	}
+	current, err := branchAt(ctx, parent, ref)
+	if err != nil {
+		return parkedMark{}, err
+	}
+	if current != string(expected) {
+		// The checkout moved or removed its copy of the branch: that copy
+		// is the session's now, and the tree's commits go beside it.
+		kept := keptRef(rec.Run, tree.Branch)
+		if err = fetchBranch(ctx, parent, git, ref); err == nil {
+			err = ownerGit(ctx, parent, nil, "update-ref", kept, head)
+		}
+		if err != nil {
+			return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, err)
+		}
+		return parkedMark{Head: head, Kept: kept}, nil
+	}
 	if err = replaceAtomically(landing, []byte(head)); err != nil {
-		return "", err
+		return parkedMark{}, err
 	}
 	if err = landBranch(ctx, parent, git, ref, head, string(expected)); err != nil {
-		return "", fmt.Errorf("checkout %s does not have its branch %s where the tree was cut or last parked: %w", tree.ParentKey, tree.Branch, err)
+		return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, err)
 	}
 	if err = replaceAtomically(given, []byte(head)); err != nil {
+		return parkedMark{}, err
+	}
+	return parkedMark{Head: head}, os.Remove(landing)
+}
+
+// fetchBranch gives parent the objects of ref from the repository git.
+func fetchBranch(ctx context.Context, parent, git, ref string) error {
+	return ownerGit(ctx, parent, nil,
+		"-c", "safe.directory="+git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc",
+		git, ref)
+}
+
+// landBranch gives parent the objects of head from the repository git and
+// moves parent's ref to head, only from expected: git refuses the move once
+// the checkout put the branch elsewhere, so nothing it committed is lost.
+func landBranch(ctx context.Context, parent, git, ref, head, expected string) error {
+	if err := fetchBranch(ctx, parent, git, ref); err != nil {
+		return err
+	}
+	return ownerGit(ctx, parent, nil, "update-ref", ref, head, expected)
+}
+
+// branchAt returns the commit ref names in the checkout parent, or "" when
+// the checkout has no such ref.
+func branchAt(ctx context.Context, parent, ref string) (string, error) {
+	current, err := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	// Git exits with 1 for a ref that is not there; anything else says
+	// nothing of where the ref is.
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		return "", err
 	}
-	return head, os.Remove(landing)
+	return strings.TrimSpace(current), nil
 }
 
 // stoppedLanding returns the commit a park that stopped after it moved
@@ -308,27 +374,12 @@ func stoppedLanding(ctx context.Context, parent, ref, landing string) (string, e
 	if err != nil {
 		return "", err
 	}
-	current, err := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	// Git exits with 1 for a ref that is not there; anything else says
-	// nothing of where the ref is.
-	var exit *exec.ExitError
-	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+	current, err := branchAt(ctx, parent, ref)
+	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(current) == string(meant) {
+	if current == string(meant) {
 		return string(meant), nil
 	}
 	return "", nil
-}
-
-// landBranch gives parent the objects of head from the repository git and
-// moves parent's ref to head, only from expected: git refuses the move once
-// the checkout put the branch elsewhere, so nothing it committed is lost.
-func landBranch(ctx context.Context, parent, git, ref, head, expected string) error {
-	if err := ownerGit(ctx, parent, nil,
-		"-c", "safe.directory="+git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc",
-		git, ref); err != nil {
-		return err
-	}
-	return ownerGit(ctx, parent, nil, "update-ref", ref, head, expected)
 }
