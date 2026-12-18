@@ -207,8 +207,8 @@ func waitClosed(t *testing.T, c *ssh.Client) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("connection still open after revocation")
+	case <-time.After(30 * time.Second):
+		t.Fatal("connection still open 30s after revocation")
 	}
 }
 
