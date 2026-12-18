@@ -406,7 +406,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		shell    string
 		// rode is told whether the held message that rides the boot command
 		// as its prompt (riding) reached an agent that kept running.
-		rode   = func(bool) {}
+		rode   = func(bool) bool { return true }
 		riding bool
 	)
 	defer func() { rode(false) }()
@@ -589,7 +589,21 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err == nil && (open.carried() || riding) {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
-	rode(riding && started == nil)
+	saved := rode(riding && started == nil)
+	if exited := (exitedAtStartError{}); riding && saved && errors.As(started, &exited) {
+		// Off disk only once the give-back saved why the message waits, so a
+		// restart finds it named here or waiting, never neither.
+		s.mu.Lock()
+		if entry.starting != nil {
+			intent := *entry.starting
+			intent.Boot = ""
+			entry.starting = &intent
+			if werr := s.writeSidecar(entry.sidecar()); werr != nil {
+				slog.Warn("scheduler: forget the message the agent did not start with", "run", run.ID, "error", werr)
+			}
+		}
+		s.mu.Unlock()
+	}
 	s.finishStandard(ctx, entry, open, started)
 	open = nil
 	if err != nil {
