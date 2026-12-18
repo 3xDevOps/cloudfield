@@ -23,12 +23,12 @@ func stepNames(steps []DiskStep) []string {
 }
 
 func TestDiskOrder(t *testing.T) {
-	// Team A holds 3 times its protected bytes, team C 1.5 times, team B
-	// is inside.
+	// Team A holds over 3 times its protected bytes and is still above
+	// them after every step, team C holds 1.5 times, team B is inside.
 	teams := []TeamDisk{
 		{Key: teamC, UsedBytes: 12 * gib, ProtectedBytes: 8 * gib},
 		{Key: teamB, UsedBytes: 8 * gib, ProtectedBytes: 8 * gib},
-		{Key: teamA, UsedBytes: 24 * gib, ProtectedBytes: 8 * gib},
+		{Key: teamA, UsedBytes: 26 * gib, ProtectedBytes: 8 * gib},
 	}
 	items := []DiskItem{
 		{Team: teamB, Kind: CacheCopy, ID: "b-cache"},
@@ -71,6 +71,36 @@ func TestDiskOrderSparesATeamInsideItsProtectedBytes(t *testing.T) {
 	for _, step := range DiskOrder(items, teams) {
 		if step.Team == teamB || step.Item.Team == teamB {
 			t.Fatalf("a step touches team B: %+v", step)
+		}
+	}
+}
+
+// A team gives only down to its protected bytes: what the steps before
+// free is counted off what it held, and once that is at or under its
+// protected bytes nothing more of it is a step and its writers run on.
+func TestDiskOrderStopsAtProtectedBytes(t *testing.T) {
+	items := func(cache int64, receipt bool) []DiskItem {
+		return []DiskItem{
+			{Team: teamB, Kind: SleepingSandbox, ID: "b-sandbox", Bytes: 2000, Receipt: receipt},
+			{Team: teamB, Kind: CacheCopy, ID: "b-cache", Bytes: cache},
+		}
+	}
+	for name, c := range map[string]struct {
+		protected int64
+		items     []DiskItem
+		want      []string
+	}{
+		"over by one byte":                    {5999, items(3000, true), []string{"b-cache"}},
+		"at its protected bytes after a step": {3000, items(3000, true), []string{"b-cache"}},
+		"a byte over after a step":            {2999, items(3000, true), []string{"b-cache", "b-sandbox"}},
+		"still over after every step":         {999, items(3000, true), []string{"b-cache", "b-sandbox", "pause tbbbbbbbbbbbb"}},
+		"over with no receipt":                {2999, items(3000, false), []string{"b-cache", "pause tbbbbbbbbbbbb"}},
+		"a step larger than all it holds":     {5999, items(9000, true), []string{"b-cache"}},
+		"a step of a size below zero":         {5999, items(-9000, true), []string{"b-cache", "b-sandbox"}},
+	} {
+		teams := []TeamDisk{{Key: teamB, UsedBytes: 6000, ProtectedBytes: c.protected}}
+		if got := stepNames(DiskOrder(c.items, teams)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: order = %q, want %q", name, got, c.want)
 		}
 	}
 }

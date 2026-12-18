@@ -111,8 +111,15 @@ type DiskStep struct {
 // machine is no longer short.
 //
 // The machine's own bytes go first. Then only teams above their protected
-// bytes give, the one furthest above first. Nothing of a team inside its
-// protected bytes is ever a step, and no sandbox goes without a receipt.
+// bytes give, the one furthest above first, and each only until what it
+// would still hold, by the sizes of this reading, is at its protected
+// bytes or under. Nothing of a team inside its protected bytes is ever a
+// step, and no sandbox goes without a receipt. A team's writers are paused
+// only when it is still above with nothing left to give.
+//
+// The order holds for the reading it was drawn from. Once a step is
+// carried out, or a team's sandboxes or protected bytes change, the caller
+// reads again: a released sandbox takes its protected bytes with it.
 func DiskOrder(items []DiskItem, teams []TeamDisk) []DiskStep {
 	var steps []DiskStep
 	for _, it := range items {
@@ -149,10 +156,19 @@ func DiskOrder(items []DiskItem, teams []TeamDisk) []DiskStep {
 			}
 			return cmp.Or(cmp.Compare(b.MemberHeldBytes, a.MemberHeldBytes), cmp.Compare(b.Bytes, a.Bytes), cmp.Compare(a.ID, b.ID))
 		})
+		// left is what the team still holds once the steps so far are
+		// taken. At its protected bytes or under, it gives nothing more.
+		left, protected := t.UsedBytes, max(t.ProtectedBytes, 0)
 		for _, it := range own {
+			if left <= protected {
+				break
+			}
 			steps = append(steps, DiskStep{Kind: Reclaim, Item: it, Team: t.Key})
+			left -= min(max(it.Bytes, 0), left)
 		}
-		steps = append(steps, DiskStep{Kind: PauseWriters, Team: t.Key})
+		if left > protected {
+			steps = append(steps, DiskStep{Kind: PauseWriters, Team: t.Key})
+		}
 	}
 	return steps
 }

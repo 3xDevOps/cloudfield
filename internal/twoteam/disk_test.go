@@ -169,20 +169,44 @@ var g16 = []ruleCase{
 
 		// One byte past its protected bytes team B gives too, under the
 		// same names: the order tells the teams apart by what each holds,
-		// not by what an entry is called.
+		// not by what an entry is called. It gives only until it is inside
+		// again: its cache covers the byte, so its sleeping sandbox stays
+		// and its writers run on.
 		d = newShortDisk(t)
 		protected[teamB] = 5999
 		steps = teamslice.DiskOrder(d.reading(protected))
-		want = append(want, "take tbbbbbbbbbbbb/cache", "take tbbbbbbbbbbbb/asleep", "pause tbbbbbbbbbbbb")
+		want = append(want, "take tbbbbbbbbbbbb/cache")
 		if got := diskSteps(steps); !slices.Equal(got, want) {
-			t.Fatalf("control: with team B a byte over, the order is %q, want %q", got, want)
+			t.Fatalf("with team B a byte over, the order is %q, want %q", got, want)
 		}
 		d.take(steps)
-		if after, want := d.sizes(teamB), map[string]int64{"awake": 1000}; !maps.Equal(after, want) {
-			t.Errorf("control: team B a byte over holds %v after it gave, want %v", after, want)
+		if after, want := d.sizes(teamB), map[string]int64{"asleep": 2000, "awake": 1000}; !maps.Equal(after, want) {
+			t.Errorf("team B a byte over holds %v after it gave, want %v", after, want)
 		}
-		if after, want := d.sizes(teamA), map[string]int64{"unsent": 9000, "awake": 5000}; !maps.Equal(after, want) {
-			t.Errorf("control: team A holds %v, want %v", after, want)
+		if got := diskSteps(teamslice.DiskOrder(d.reading(protected))); !slices.Equal(got, []string{"pause taaaaaaaaaaaa"}) {
+			t.Errorf("a second reading, with team B inside again: %q, want nothing of team B", got)
+		}
+
+		// How far team B gives follows how far over it is. Team A is inside
+		// here, so every step past the spare is team B's.
+		for name, c := range map[string]struct {
+			protectedB int64
+			want       []string
+			left       map[string]int64
+		}{
+			"at its protected bytes once the cache went": {3000, []string{"take tbbbbbbbbbbbb/cache"}, map[string]int64{"asleep": 2000, "awake": 1000}},
+			"a byte over once the cache went":            {2999, []string{"take tbbbbbbbbbbbb/cache", "take tbbbbbbbbbbbb/asleep"}, map[string]int64{"awake": 1000}},
+			"still over with all given":                  {999, []string{"take tbbbbbbbbbbbb/cache", "take tbbbbbbbbbbbb/asleep", "pause tbbbbbbbbbbbb"}, map[string]int64{"awake": 1000}},
+		} {
+			d = newShortDisk(t)
+			steps = teamslice.DiskOrder(d.reading(map[teamkey.Key]int64{teamA: 24000, teamB: c.protectedB}))
+			if got := diskSteps(steps); !slices.Equal(got, append([]string{"take spare"}, c.want...)) {
+				t.Errorf("team B %s: the order is %q, want the spare and %q", name, got, c.want)
+			}
+			d.take(steps)
+			if after := d.sizes(teamB); !maps.Equal(after, c.left) {
+				t.Errorf("team B %s: it holds %v after it gave, want %v", name, after, c.left)
+			}
 		}
 
 		// With both teams inside, the machine is short by its own doing
@@ -213,7 +237,7 @@ var g16 = []ruleCase{
 		d = newShortDisk(t)
 		d.of[teamA][2].receipt = true
 		steps = teamslice.DiskOrder(d.reading(protected))
-		want := []string{"take spare", "take taaaaaaaaaaaa/cache", "take taaaaaaaaaaaa/unsent", "take taaaaaaaaaaaa/asleep", "pause taaaaaaaaaaaa"}
+		want := []string{"take spare", "take taaaaaaaaaaaa/cache", "take taaaaaaaaaaaa/unsent", "take taaaaaaaaaaaa/asleep"}
 		if got := diskSteps(steps); !slices.Equal(got, want) {
 			t.Fatalf("control: with a receipt, the order is %q, want %q", got, want)
 		}
