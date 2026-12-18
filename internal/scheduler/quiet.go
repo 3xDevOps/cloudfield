@@ -8,9 +8,11 @@ import (
 
 // SleepHolds reports what keeps this server from stopping while nothing
 // uses it, one line each, empty when nothing does: a session or terminal
-// that holds a container or VM, awake, paused in memory or spare, a start
-// in flight, a session end still owed, or another restart under way.
-// Sessions whose sandbox is stopped, saved to disk or gone hold nothing.
+// that holds a container or VM, awake, paused in memory or spare, a
+// working session the server saved to make room and wakes by itself, a
+// start in flight, a session end still owed, or another restart under way.
+// Sessions whose sandbox is stopped, saved to disk or gone hold nothing,
+// until a sandbox nobody used is due for release (NextRelease).
 // Anything it cannot tell is a hold.
 //
 // With closeStarts and no hold it also refuses every start from then on,
@@ -39,7 +41,7 @@ func (s *Scheduler) SleepHolds(ctx context.Context, closeStarts bool) ([]string,
 		return []string{"a session is starting or waking"}, nil
 	}
 	defer func() { <-s.capacityGate }()
-	if s.startsClosed {
+	if s.startsClosed > 0 {
 		return []string{"a server update has closed admission"}, nil
 	}
 	var holds []string
@@ -58,7 +60,7 @@ func (s *Scheduler) SleepHolds(ctx context.Context, closeStarts bool) ([]string,
 	hold(busy.Runs, "1 session is awake", "%d sessions are awake")
 	hold(max(busy.Starting, s.admittedStarts()), "1 session is starting or waking", "%d sessions are starting or waking")
 	hold(busy.Shells, "1 terminal is attached", "%d terminals are attached")
-	var paused, spares, ends int
+	var paused, saved, spares, ends int
 	s.mu.Lock()
 	for _, e := range s.runs {
 		switch {
@@ -67,7 +69,9 @@ func (s *Scheduler) SleepHolds(ctx context.Context, closeStarts bool) ([]string,
 		case e.noSandbox() && e.starting == nil:
 		case e.spare != nil:
 			spares++
-		case e.sleeping || e.waking != nil || !e.asleepSince.IsZero() && e.asleepRunning:
+		case e.memorySaved > 0:
+			saved++
+		case e.sleeping || e.waking != nil || e.memorySaving > 0 || e.pausedAwake() || !e.asleepSince.IsZero() && e.asleepRunning:
 			paused++
 		}
 	}
@@ -75,16 +79,47 @@ func (s *Scheduler) SleepHolds(ctx context.Context, closeStarts bool) ([]string,
 	terminals := len(s.terminals)
 	s.mu.Unlock()
 	hold(paused, "1 session is paused in memory or changing state", "%d sessions are paused in memory or changing state")
+	hold(saved, "1 working session waits for memory", "%d working sessions wait for memory")
 	hold(spares, "1 spare session is kept", "%d spare sessions are kept")
 	hold(ends, "1 session's end is not finished", "%d sessions' ends are not finished")
 	hold(terminals, "1 member environment is running", "%d member environments are running")
+	due, _ := s.NextRelease(time.Now().UTC())
+	hold(due, "1 unused session's sandbox is due for release", "%d unused sessions' sandboxes are due for release")
 	if len(holds) > 0 || !closeStarts {
 		return holds, nil
 	}
-	s.startsClosed = true
-	return nil, func() {
-		s.capacityGate <- struct{}{}
-		s.startsClosed = false
-		<-s.capacityGate
+	return nil, s.closeStartsLocked()
+}
+
+// NextRelease reports how many sandboxes of open sessions nobody uses are
+// due for release at now, and when the next one after them is, zero when
+// none will be. Only a running server releases them. It leaves out every
+// sandbox no release takes whatever its clock says (releaseHold).
+func (s *Scheduler) NextRelease(now time.Time) (due int, next time.Time) {
+	type candidate struct {
+		e  *supervised
+		at time.Time
 	}
+	var candidates []candidate
+	s.mu.Lock()
+	for _, e := range s.runs {
+		switch {
+		case e.gone || e.end != nil || e.endDone != nil || e.releaseHoldLocked() != "":
+		case e.releaseDue != "" && !e.asleepSince.IsZero():
+			candidates = append(candidates, candidate{e, now})
+		case s.cfg.RunReleaseAfter > 0 && !e.lastUsed.IsZero():
+			candidates = append(candidates, candidate{e, e.lastUsed.Add(s.cfg.RunReleaseAfter)})
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range candidates {
+		switch {
+		case s.agentAtWork(c.e):
+		case !c.at.After(now):
+			due++
+		case next.IsZero() || c.at.Before(next):
+			next = c.at
+		}
+	}
+	return due, next
 }
