@@ -31,13 +31,14 @@ type Point struct {
 	Disk     Digest
 }
 
-type stateManifest struct {
+type diskManifest struct {
 	Capture
-	Kind   string   `json:"kind"`
-	Dirs   []string `json:"dirs"`
-	Blocks []Digest `json:"blocks"`
-	Size   int64    `json:"size"`
-	Disk   Digest   `json:"disk"`
+	Kind     string       `json:"kind"`
+	Checkout domain.RunID `json:"checkout,omitempty"`
+	Dirs     []string     `json:"dirs"`
+	Blocks   []Digest     `json:"blocks"`
+	Size     int64        `json:"size"`
+	Disk     Digest       `json:"disk"`
 }
 
 // SaveState reads a frozen copy. Only the controller can commit the returned
@@ -46,8 +47,11 @@ func (s *Folder) SaveState(ctx context.Context, c Capture, dirs []string, disk i
 	if c.Run == "" || c.Generation < 0 || c.At.IsZero() || len(dirs) == 0 {
 		return Point{}, errors.New("artifact: incomplete capture")
 	}
-	c.At = c.At.UTC()
-	m := stateManifest{Capture: c, Kind: "state", Dirs: dirs}
+	return s.saveDisk(ctx, diskManifest{Capture: c, Kind: "state", Dirs: dirs}, disk)
+}
+
+func (s *Folder) saveDisk(ctx context.Context, m diskManifest, disk io.Reader) (Point, error) {
+	m.At = m.At.UTC()
 	buf := make([]byte, BlockSize)
 	h := sha256.New()
 	saved := make(map[Digest]bool)
@@ -60,7 +64,7 @@ func (s *Folder) SaveState(ctx context.Context, c Capture, dirs []string, disk i
 			break
 		}
 		if err != nil && err != io.ErrUnexpectedEOF {
-			return Point{}, fmt.Errorf("artifact: read state disk: %w", err)
+			return Point{}, fmt.Errorf("artifact: read disk: %w", err)
 		}
 		block := buf[:n]
 		id := Digest(sha256.Sum256(block))
@@ -78,7 +82,7 @@ func (s *Folder) SaveState(ctx context.Context, c Capture, dirs []string, disk i
 		}
 	}
 	if m.Size == 0 {
-		return Point{}, errors.New("artifact: empty state disk")
+		return Point{}, errors.New("artifact: empty disk")
 	}
 	copy(m.Disk[:], h.Sum(nil))
 	raw, err := json.Marshal(m)
@@ -89,25 +93,16 @@ func (s *Folder) SaveState(ctx context.Context, c Capture, dirs []string, disk i
 	if err := s.Put(ctx, id, raw); err != nil {
 		return Point{}, err
 	}
-	return Point{Capture: c, Manifest: id, Size: m.Size, Disk: m.Disk}, nil
+	return Point{Capture: m.Capture, Manifest: id, Size: m.Size, Disk: m.Disk}, nil
 }
 
 // RestoreState publishes a complete state directory under the session lock.
 // It never modifies an existing disk. The directory numbers in the guest
 // depend on the exact order of dirs.json.
 func (s *Folder) RestoreState(ctx context.Context, p Point, dir string) error {
-	raw, err := s.Get(ctx, p.Manifest)
+	m, err := s.diskManifest(ctx, p, "state", "")
 	if err != nil {
 		return err
-	}
-	var m stateManifest
-	if err = json.Unmarshal(raw, &m); err != nil {
-		return fmt.Errorf("artifact: decode state manifest: %w", err)
-	}
-	if m.Kind != "state" || m.Capture != p.Capture || m.Disk != p.Disk ||
-		m.Size != p.Size || m.Size <= 0 || len(m.Dirs) == 0 ||
-		int64(len(m.Blocks)) != (m.Size-1)/BlockSize+1 {
-		return errors.New("artifact: state manifest does not match recovery point")
 	}
 	if _, err = os.Lstat(dir); err == nil {
 		return os.ErrExist
@@ -151,25 +146,58 @@ func (s *Folder) RestoreState(ctx context.Context, p Point, dir string) error {
 	return syncDir(parent)
 }
 
-func (s *Folder) restoreBlocks(ctx context.Context, m stateManifest, dst io.Writer) error {
+func (s *Folder) diskManifest(ctx context.Context, p Point, kind string, key domain.RunID) (diskManifest, error) {
+	var m diskManifest
+	raw, err := s.Get(ctx, p.Manifest)
+	if err != nil {
+		return m, err
+	}
+	if err = json.Unmarshal(raw, &m); err != nil {
+		return m, fmt.Errorf("artifact: decode disk manifest: %w", err)
+	}
+	if m.Kind != kind || m.Checkout != key || m.Capture != p.Capture || m.Disk != p.Disk ||
+		m.Size != p.Size || m.Size <= 0 || (len(m.Dirs) != 0) != (kind == "state") ||
+		int64(len(m.Blocks)) != (m.Size-1)/BlockSize+1 {
+		return m, errors.New("artifact: disk manifest does not match receipt")
+	}
+	return m, nil
+}
+
+func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File) error {
 	h := sha256.New()
-	w := io.MultiWriter(dst, h)
 	left := m.Size
+	var zero []byte
+	empty := Digest(sha256.Sum256(make([]byte, BlockSize)))
 	for _, id := range m.Blocks {
-		block, err := s.Get(ctx, id)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// A flattened checkout can have more than 100 GiB of holes.
+		// Verify the zero block once, then leave those extents sparse.
+		block := zero
+		if zero == nil || id != empty {
+			var err error
+			block, err = s.Get(ctx, id)
+			if err != nil {
+				return err
+			}
+			if zero == nil && len(block) == BlockSize && id == empty {
+				zero = block
+			}
 		}
 		if int64(len(block)) != min(left, BlockSize) {
-			return errors.New("artifact: state block length mismatch")
+			return errors.New("artifact: disk block length mismatch")
 		}
-		if _, err := w.Write(block); err != nil {
-			return err
+		if zero == nil || id != empty {
+			if _, err := dst.WriteAt(block, m.Size-left); err != nil {
+				return err
+			}
 		}
+		_, _ = h.Write(block)
 		left -= int64(len(block))
 	}
 	if Digest(h.Sum(nil)) != m.Disk {
-		return errors.New("artifact: state disk digest mismatch")
+		return errors.New("artifact: disk digest mismatch")
 	}
-	return nil
+	return dst.Truncate(m.Size)
 }

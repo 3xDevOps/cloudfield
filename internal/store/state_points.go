@@ -33,12 +33,8 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 		return artifact.Point{}, err
 	}
 	commitErr := d.inTx(ctx, func(tx *sql.Tx) error {
-		var synchronous int
-		if err := tx.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
-			return err
-		}
-		if synchronous < 2 {
-			return errors.New("state points require synchronous commits")
+		if syncErr := requireDurableWriter(ctx, tx); syncErr != nil {
+			return syncErr
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO state_points (run_id, generation, captured_at, manifest, point)
 			SELECT id, vm_generation, ?, ?, ? FROM runs WHERE id = ? AND vm_generation = ?
@@ -90,4 +86,16 @@ func (d *DB) StatePoints(ctx context.Context, run domain.RunID) ([]artifact.Poin
 		points = append(points, p)
 	}
 	return points, rows.Err()
+}
+
+// Check the actual writer, since synchronous is connection-local.
+func requireDurableWriter(ctx context.Context, tx *sql.Tx) error {
+	var synchronous int
+	if err := tx.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		return err
+	}
+	if synchronous < 2 {
+		return errors.New("recovery records require synchronous commits")
+	}
+	return nil
 }
