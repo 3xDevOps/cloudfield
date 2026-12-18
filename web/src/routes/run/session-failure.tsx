@@ -22,15 +22,13 @@ import { api, ApiError } from '@/lib/api'
 import { closeWarned } from '@/lib/close-check'
 import { errorSentence } from '@/lib/format'
 import { loginNameProblem } from '@/lib/login-name'
-import { allowed } from '@/lib/permissions'
 import { runLoginName } from '@/lib/run-account'
 import { focusRingShown } from '@/lib/utils'
 import type { AuthMethod, SessionItem } from '@/lib/session-types'
-import { noSandbox } from '@/routes/run/agent-callout'
+import { noSandbox, useMaySteer } from '@/routes/run/agent-callout'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunShells } from '@/routes/run/shells'
 import { useStore } from '@/store'
-import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import type { AcpSession } from '@/store/sessions'
 import { sessionLease } from '@/store/session-stream'
@@ -251,8 +249,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   nav: RunNavigation
 }) {
   const [retrying, setRetrying] = useState(false)
-  const self = useSelf(run.workspace_id)
-  const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const maySteer = useMaySteer(run)
   const viewer = useStore((s) => s.info?.member.id)
   const own = (run.account_member_id || run.member_id) === viewer
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
@@ -291,7 +288,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   )
   // Shown, not a hint, so that it reads on a touch screen. The sleep line under this one offers Resume to a member who may steer.
   const wakes = !run.asleep_since ? undefined
-    : allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+    : maySteer
       ? 'Retry Enhanced and Resume both wake the session and start the agent again.'
       : 'Retry Enhanced wakes the session and starts the agent again.'
   if (failure.kind === 'auth') {
