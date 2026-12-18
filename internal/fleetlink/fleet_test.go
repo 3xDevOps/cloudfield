@@ -63,8 +63,13 @@ type fakeFleet struct {
 	// cutJoins are the statuses the service answers the next joins with,
 	// each with a body that ends before its declared length.
 	cutJoins []int
-	answer   func(fleet.Report) (int, any)
+	// answer is what the service answers a report with. Status 0 is no
+	// answer at all, and a cutShort body one that ends before its declared
+	// length.
+	answer func(fleet.Report) (int, any)
 }
+
+type cutShort struct{}
 
 func newFakeFleet(t *testing.T) *fakeFleet {
 	t.Helper()
@@ -263,6 +268,19 @@ func (f *fakeFleet) report(w http.ResponseWriter, r *http.Request) {
 	status, body := http.StatusOK, any(fleet.ReportReply{})
 	if f.answer != nil {
 		status, body = f.answer(rep)
+	}
+	if _, cut := body.(cutShort); cut || status == 0 {
+		conn, _, hijackErr := w.(http.Hijacker).Hijack()
+		if hijackErr != nil {
+			f.t.Error(hijackErr)
+			return
+		}
+		if cut {
+			_, _ = conn.Write([]byte("HTTP/1.1 " + strconv.Itoa(status) + " " + http.StatusText(status) +
+				"\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"error\":\"den"))
+		}
+		_ = conn.Close()
+		return
 	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)

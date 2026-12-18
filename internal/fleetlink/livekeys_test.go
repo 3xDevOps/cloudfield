@@ -17,12 +17,14 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-// serveKeys runs Serve with opts on a machine that passes every check, and
-// returns what stops it and gives its error.
+// serveKeys runs Serve with opts, on a machine that passes every check
+// unless opts has its own, and returns what stops it and gives its error.
 func serveKeys(t *testing.T, dir string, opts Options) (stop func() error) {
 	t.Helper()
 	shortIntervals(t)
-	opts.Machine = testMachine(t, dir, time.Millisecond)
+	if opts.Machine.Build == nil {
+		opts.Machine = testMachine(t, dir, time.Millisecond)
+	}
 	opts.VMs = func(context.Context) (int, error) { return 0, nil }
 	opts.Released = func() error { return nil }
 	opts.Capacity = func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 }
