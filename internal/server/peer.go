@@ -23,7 +23,7 @@ func (cfg *Config) checkTeamOptions() error {
 	if !cfg.AssistantMemory {
 		return errors.New("server: -assistant-team requires -assistant-memory")
 	}
-	if cfg.AssistantTeamResponder {
+	if cfg.AssistantTeamResponder && !cfg.AssistantSandbox {
 		return errors.New("server: -assistant-team-responder requires the Assistant sandbox")
 	}
 	return errors.New("server: -assistant-team requires active Assistant context checks")

@@ -29,6 +29,7 @@ func TestTeamSwitchMatrix(t *testing.T) {
 		{Config{AssistantTeamResponder: true, AssistantMemory: true}, "server: -assistant-team-responder requires -assistant-team"},
 		{Config{AssistantTeamResponder: true, AssistantTeam: true}, "server: -assistant-team requires -assistant-memory"},
 		{Config{AssistantTeamResponder: true, AssistantTeam: true, AssistantMemory: true}, "server: -assistant-team-responder requires the Assistant sandbox"},
+		{Config{AssistantTeamResponder: true, AssistantTeam: true, AssistantMemory: true, AssistantSandbox: true}, "server: -assistant-team requires active Assistant context checks"},
 	} {
 		cfg := tc.cfg
 		cfg.DataDir = filepath.Join(t.TempDir(), "data")
