@@ -57,7 +57,7 @@ func TestMissingStateRestoresTheNewestReadablePoint(t *testing.T) {
 	if err = os.WriteFile(path, []byte("live"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.restoreMissingState(ctx, run); err != nil {
+	if err = s.restoreMissingState(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 	got, err = os.ReadFile(path)
