@@ -77,11 +77,30 @@ func TestJudgeSize(t *testing.T) {
 			op.DeferredUntil = &until
 			a.recent = []*store.SizeOp{op}
 		}), outcome: SizeAccepted},
-		"a person asks inside an agent's deadline": {ask: ask(func(a *sizeAsk) {
+		"a person's ask inside the deadline is held too": {ask: ask(func(a *sizeAsk) {
 			op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))
 			until := now.Add(29 * time.Minute)
 			op.DeferredUntil = &until
 			a.recent, a.byAgent = []*store.SizeOp{op}, false
+		}), outcome: SizeTooSoon, detail: "did not allow", until: now.Add(29 * time.Minute)},
+		"a person's ask a second before the deadline is held": {ask: ask(func(a *sizeAsk) {
+			op := endedSizeOp(store.SizeOpDropped, "mem-32", false, now.Add(-30*time.Minute))
+			until := now.Add(time.Second)
+			op.DeferredUntil = &until
+			a.recent, a.byAgent = []*store.SizeOp{op}, false
+		}), outcome: SizeTooSoon, until: now.Add(time.Second)},
+		"a person's ask at the deadline is judged afresh": {ask: ask(func(a *sizeAsk) {
+			op := endedSizeOp(store.SizeOpDropped, "mem-32", false, now.Add(-30*time.Minute))
+			op.DeferredUntil = &now
+			a.recent, a.byAgent = []*store.SizeOp{op}, false
+		}), outcome: SizeAccepted},
+		"a deadline does not count toward an agent's restarts a day": {ask: ask(func(a *sizeAsk) {
+			for i := range sizeAgentChangesADay {
+				op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Duration(i+1)*time.Hour))
+				until := op.EndedAt.Add(30 * time.Minute)
+				op.DeferredUntil = &until
+				a.recent = append(a.recent, op)
+			}
 		}), outcome: SizeAccepted},
 		"above the admin's line with nobody asked": {ask: ask(func(a *sizeAsk) { a.want = "mem-48" }),
 			outcome: SizeNotAllowed, detail: "above mem-32"},

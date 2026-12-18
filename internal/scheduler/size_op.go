@@ -91,7 +91,7 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 			return sizeVerdict{Outcome: SizeTooSoon, Detail: "a restart at " + op.ToSize + " is accepted and has not happened yet"}, nil
 		}
 		if op.State == store.SizeOpDropped {
-			if a.byAgent && op.DeferredUntil != nil && a.now.Before(*op.DeferredUntil) && op.DeferredUntil.After(deferred) {
+			if op.DeferredUntil != nil && a.now.Before(*op.DeferredUntil) && op.DeferredUntil.After(deferred) {
 				deferred = *op.DeferredUntil
 			}
 			continue

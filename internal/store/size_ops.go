@@ -46,7 +46,7 @@ func (s SizeOpState) Ended() bool {
 // ended with the sandbox. Card is the text people were last asked to allow,
 // at AskedAt; empty while nobody was asked. AskRev counts the asks: an
 // answer is to one of them. DeferredUntil is set on an operation a person
-// did not allow: its session's agent asks again only after it. ToldAt is
+// did not allow: its session is asked about again only after it. ToldAt is
 // when the agent was told so.
 type SizeOp struct {
 	ID            string
@@ -106,7 +106,7 @@ type SizeOpStore interface {
 	// an earlier card allows nothing.
 	SetSizeConsent(ctx context.Context, op string, rev int, member domain.MemberID, allow bool, at time.Time) error
 	// DeferSizeOp ends pending operation id as dropped with detail, not to
-	// be asked again by the session's agent before until. ErrConflict when
+	// be asked about again for its session before until. ErrConflict when
 	// it is not pending.
 	DeferSizeOp(ctx context.Context, id, detail string, until, at time.Time) (*SizeOp, error)
 	// UntoldDeferredSizeOps lists the deferred operations an agent asked
