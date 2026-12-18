@@ -787,9 +787,8 @@ func (p *projector) toolsOpen(asked map[string]bool) bool {
 }
 
 // endTurn closes the open message and writes every tool call update that
-// was held back. Finished calls are forgotten; the most recently updated
-// in-progress ones stay known, because a background subagent reports on its
-// tool calls after the turn that started them.
+// was held back. Keep recent open calls and omp batches: background agents
+// can report on them after the turn that started them.
 func (p *projector) endTurn() {
 	p.closeText()
 	for _, id := range slices.Sorted(maps.Keys(p.tools)) {
@@ -797,10 +796,17 @@ func (p *projector) endTurn() {
 		if st.skipped > 0 || st.output != "" {
 			p.emitTool(st)
 		}
-		if st.call.Status == string(acp.ToolCallStatusCompleted) || st.call.Status == string(acp.ToolCallStatusFailed) {
-			delete(p.tools, id)
+		if st.final() {
 			delete(p.plans, id)
-			continue
+			if st.ompAgents == nil {
+				delete(p.tools, id)
+				continue
+			}
+			// A follow-up to one child repeats its settled siblings. Only
+			// their identities are needed to skip them, not their transcripts.
+			for key := range st.ompAgents {
+				st.ompAgents[key] = nil
+			}
 		}
 		st.ended = true
 	}

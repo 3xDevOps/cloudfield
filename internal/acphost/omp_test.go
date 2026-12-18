@@ -67,6 +67,53 @@ func TestOMPTaskBatch(t *testing.T) {
 	}
 }
 
+func TestOMPActiveToolAndFollowUp(t *testing.T) {
+	var its []Item
+	p := newProjector(func(it Item) { its = append(its, it) }, func() {}, func(string, string) {})
+	p.omp = true
+	frame := func(status, rows string) {
+		p.update("", json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"batch","status":"`+status+`","rawOutput":{"details":{"async":{"type":"task"},"progress":[`+rows+`]}}}`))
+	}
+	const active = `{"id":"A","status":"running","currentTool":"bash","currentToolArgs":"make","currentToolStartMs":1},{"id":"B","status":"pending"}`
+	frame("in_progress", active)
+	frame("in_progress", active)
+	calls := lastCalls(its)
+	if len(calls) != 3 || its[0].ToolCall.Title != "A" || its[1].ToolCall.Title != "bash make" || its[1].ToolCall.Status != "in_progress" {
+		t.Fatalf("expected only the active child and its running command besides the batch: %+v", calls)
+	}
+	tool := its[1].ToolCall
+	const done = `{"id":"B","status":"completed","recentTools":[{"tool":"read","args":"README","endMs":3}]}`
+	frame("completed", `{"id":"A","status":"failed","recentTools":[{"tool":"bash","args":"make","isError":true,"endMs":2}]},`+done)
+	p.endTurn()
+	if got := lastCalls(its)[tool.ID]; got.Status != "failed" || got.ParentID != tool.ParentID || tool.Status != "in_progress" {
+		t.Fatalf("command did not settle under its original agent: %+v -> %+v", tool, got)
+	}
+	its = nil
+	frame("in_progress", `{"id":"A","status":"running"},`+done)
+	frame("completed", `{"id":"A","status":"completed","recentOutput":["checking"],"extractedToolData":{"yield":[{"status":"success","data":{"passed":true}}]}},`+done)
+	calls = lastCalls(its)
+	a := calls[tool.ParentID]
+	if len(calls) != 2 || a == nil || a.Status != "completed" || len(a.Content) != 1 || !strings.Contains(a.Content[0].Text, `{"passed":true}`) {
+		t.Fatalf("follow-up should only show A and its submitted result: %+v", calls)
+	}
+}
+
+func TestOMPNestedTask(t *testing.T) {
+	var its []Item
+	p := newProjector(func(it Item) { its = append(its, it) }, func() {}, func(string, string) {})
+	p.omp = true
+	p.update("", json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"outer","status":"in_progress","rawOutput":{"details":{"projectAgentsDir":null,"progress":[{"id":"A","status":"running","inflightTaskDetails":{"progress":[{"id":"A.B","status":"running","assignment":"Check tests"}]}}]}}}`))
+	p.update("", json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"outer","status":"completed","rawOutput":{"details":{"projectAgentsDir":null,"progress":[{"id":"A","status":"completed","extractedToolData":{"task":[{"results":[{"id":"A.B","exitCode":1,"error":"test failure"}]}]}}]}}}`))
+	calls := lastCalls(its)
+	if len(calls) != 3 || its[1].ToolCall.Status != "in_progress" {
+		t.Fatalf("nested launches: %+v", calls)
+	}
+	child := calls[its[1].ToolCall.ID]
+	if child.ParentID != its[0].ToolCall.ID || child.Status != "failed" || len(child.Content) != 1 || child.Content[0].Text != "test failure" {
+		t.Fatalf("nested failure: %+v", child)
+	}
+}
+
 func TestOMPSingleTaskResult(t *testing.T) {
 	var its []Item
 	p := newProjector(func(it Item) { its = append(its, it) }, func() {}, func(string, string) {})

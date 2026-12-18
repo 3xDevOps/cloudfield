@@ -13,18 +13,22 @@ import (
 type ompAgent struct {
 	call      ToolCall
 	truncated bool
+	result    bool
+	active    []ompTool
 	lastEnd   float64
 	atEnd     int
-	result    bool
 }
 
 func (p *projector) ompSubagents(st *toolState, out any) {
 	result, _ := out.(map[string]any)
 	details, _ := result["details"].(map[string]any)
 	async, _ := details["async"].(map[string]any)
-	if _, task := details["projectAgentsDir"]; !task && async["type"] != "task" {
-		return
+	if _, task := details["projectAgentsDir"]; task || async["type"] == "task" {
+		p.ompBatch(st, st.call.ParentID, details)
 	}
+}
+
+func (p *projector) ompBatch(st *toolState, parent string, details map[string]any) {
 	// A mixed batch repeats blocking children in progress. Prefer their
 	// full results over the output previews there.
 	for _, field := range []string{"results", "progress"} {
@@ -32,22 +36,36 @@ func (p *projector) ompSubagents(st *toolState, out any) {
 		for _, raw := range rows {
 			row, _ := raw.(map[string]any)
 			id, _ := row["id"].(string)
-			if id == "" || len(id) > maxLinkBytes {
+			status, _ := row["status"].(string)
+			// Pending children have not acquired a slot. The initial tool
+			// return can even repeat pending after they started.
+			if id == "" || len(id) > maxLinkBytes || status == "pending" {
 				continue
 			}
-			a := st.ompAgents[id]
+			key := parent + "\x00" + id
+			a, seen := st.ompAgents[key]
 			if a == nil {
-				if len(st.ompAgents) >= maxKeptTools {
+				if seen && status != "running" || !seen && len(st.ompAgents) >= maxKeptTools {
 					continue
 				}
 				if st.ompAgents == nil {
 					st.ompAgents = make(map[string]*ompAgent)
 				}
-				a = newOMPAgent(&st.call, id, row)
-				st.ompAgents[id] = a
+				a = newOMPAgent(st.call.ID, parent, id, row)
+				st.ompAgents[key] = a
 				p.emitOMPAgent(a)
 			}
 			p.ompTools(a, row)
+			data, _ := row["extractedToolData"].(map[string]any)
+			if live, ok := row["inflightTaskDetails"].(map[string]any); ok {
+				p.ompBatch(st, a.call.ID, live)
+			}
+			if nested, ok := data["task"].([]any); ok {
+				for _, entry := range nested {
+					child, _ := entry.(map[string]any)
+					p.ompBatch(st, a.call.ID, child)
+				}
+			}
 			if a.update(row, field == "results") {
 				p.emitOMPAgent(a)
 			}
@@ -55,7 +73,7 @@ func (p *projector) ompSubagents(st *toolState, out any) {
 	}
 }
 
-func newOMPAgent(batch *ToolCall, id string, row map[string]any) *ompAgent {
+func newOMPAgent(batch, parent, id string, row map[string]any) *ompAgent {
 	kind, _ := row["agent"].(string)
 	kind, _ = cutTail(kind, maxLinkBytes)
 	assignment, _ := row["assignment"].(string)
@@ -63,8 +81,8 @@ func newOMPAgent(batch *ToolCall, id string, row map[string]any) *ompAgent {
 	input, cut := capRaw(map[string]string{"prompt": cmp.Or(assignment, task)}, maxRawBytes)
 	// Provider call IDs can already fill a link. Keep the child's ID
 	// stable across snapshots and distinct across calls.
-	launch := fmt.Sprintf("omp:%x", sha256.Sum256([]byte(batch.ID+"\x00"+id)))
-	return &ompAgent{call: ToolCall{ID: launch, ParentID: batch.ParentID, Title: id, ToolKind: "think",
+	launch := fmt.Sprintf("omp:%x", sha256.Sum256([]byte(batch+"\x00"+parent+"\x00"+id)))
+	return &ompAgent{call: ToolCall{ID: launch, ParentID: parent, Title: id, ToolKind: "think",
 		Subagent: &Subagent{Description: id, Type: kind}, RawInput: input, Status: "in_progress"}, truncated: cut}
 }
 
@@ -95,15 +113,13 @@ func (a *ompAgent) update(row map[string]any, result bool) bool {
 			status = "failed"
 		case "completed", "failed":
 		default:
-			// The initial return can replay a stale pending snapshot.
 			return false
 		}
 		if a.call.Status == status {
 			return false
 		}
 		if status != "in_progress" {
-			lines, _ := row["recentOutput"].([]any)
-			text = ompOutput(lines)
+			text = ompOutput(row)
 		}
 	}
 	a.call.Status, a.call.Content = status, nil
@@ -115,8 +131,26 @@ func (a *ompAgent) update(row map[string]any, result bool) bool {
 	return true
 }
 
-// omp sends the tail of the child's response, newest line first.
-func ompOutput(lines []any) string {
+// A structured child may submit its whole answer with yield and never
+// write prose. Otherwise omp sends the tail of its reply, newest line first.
+func ompOutput(row map[string]any) string {
+	data, _ := row["extractedToolData"].(map[string]any)
+	yields, _ := data["yield"].([]any)
+	for i := len(yields) - 1; i >= 0; i-- {
+		y, _ := yields[i].(map[string]any)
+		if y["status"] == "aborted" {
+			err, _ := y["error"].(string)
+			return err
+		}
+		if y["status"] == "success" && y["data"] != nil {
+			if text, ok := y["data"].(string); ok {
+				return text
+			}
+			raw, _ := capRaw(y["data"], maxContentBytes)
+			return "```json\n" + string(raw) + "\n```"
+		}
+	}
+	lines, _ := row["recentOutput"].([]any)
 	var b strings.Builder
 	for i := len(lines) - 1; i >= 0 && b.Len() < maxContentBytes; i-- {
 		if line, ok := lines[i].(string); ok {
@@ -129,8 +163,13 @@ func ompOutput(lines []any) string {
 	return b.String()
 }
 
-// recentTools is a rolling window, newest first, with no call IDs. Multiple
-// calls can end in the same millisecond.
+// omp identifies the visible tool by start time, but its rolling list of
+// finished tools only supplies end times and argument previews.
+type ompTool struct {
+	id, name, args string
+	start          float64
+}
+
 func (p *projector) ompTools(a *ompAgent, row map[string]any) {
 	tools, _ := row["recentTools"].([]any)
 	var end float64
@@ -151,12 +190,40 @@ func (p *projector) ompTools(a *ompAgent, row map[string]any) {
 		}
 		a.lastEnd, a.atEnd = when, at
 		args, _ := tool["args"].(string)
-		title, cut := cutTail(strings.TrimSpace(name+" "+args), maxShrunkString)
 		status := "completed"
 		if tool["isError"] == true {
 			status = "failed"
 		}
-		id := fmt.Sprintf("%s:%.0f:%d", a.call.ID, when, at)
-		p.emit(Item{Kind: KindToolCall, ToolCall: &ToolCall{ID: id, ParentID: a.call.ID, Title: title, ToolKind: "other", Status: status}, Truncated: cut})
+		var id string
+		for j, active := range a.active {
+			if active.name == name && active.args == args && active.start <= when {
+				id = active.id
+				a.active = append(a.active[:j], a.active[j+1:]...)
+				break
+			}
+		}
+		if id == "" {
+			id = fmt.Sprintf("%s:end:%g:%d", a.call.ID, when, at)
+		}
+		p.emitOMPTool(a.call.ID, id, name, args, status)
 	}
+	name, _ := row["currentTool"].(string)
+	start, _ := row["currentToolStartMs"].(float64)
+	if name == "" || start <= 0 || len(a.active) >= maxKeptTools {
+		return
+	}
+	args, _ := row["currentToolArgs"].(string)
+	for _, active := range a.active {
+		if active.start == start && active.name == name && active.args == args {
+			return
+		}
+	}
+	id := fmt.Sprintf("%s:tool:%g:%d", a.call.ID, start, len(a.active))
+	a.active = append(a.active, ompTool{id: id, name: name, args: args, start: start})
+	p.emitOMPTool(a.call.ID, id, name, args, "in_progress")
+}
+
+func (p *projector) emitOMPTool(parent, id, name, args, status string) {
+	title, cut := cutTail(strings.TrimSpace(name+" "+args), maxShrunkString)
+	p.emit(Item{Kind: KindToolCall, ToolCall: &ToolCall{ID: id, ParentID: parent, Title: title, ToolKind: "other", Status: status}, Truncated: cut})
 }
