@@ -2194,6 +2194,81 @@ the helper's quiesce, and `RemoveHelper` refuses, unless the call set
 `dropped`, and the helper can be removed. A thaw of a quiesced helper makes
 its next quiesce need a copy again.
 
+### Placing a subsession as a helper
+
+The server runs a subsession as a helper only when it is started with
+`-shared-helpers`, which is off by default and sets `vm.Config.Helpers`.
+`-helpers-per-vm` (default 4, from 1 to 64) is how many helpers one VM
+holds. Both are read once, at start.
+
+`placeHelper` (`internal/scheduler/helper_place.go`) decides. It returns the
+reason a subsession takes a VM of its own, or nothing when it runs beside
+its parent. A subsession takes a VM of its own when:
+
+- the switch is off, or the parent's VM is on another machine;
+- the parent was handed off and still runs on the previous owner's home;
+- its owner, account or login is not the parent's, also after a launch fell
+  back to another login;
+- its agent is not the parent's, or either of the two is not Enhanced;
+- the parent has extra repositories: a helper gets one tree;
+- the agent signs in through the auth broker, or `helperStateOf` finds its
+  state does not fit a shared VM;
+- the guest does not answer, lacks `helpers` or `helper-keepers`, or lists
+  in `helper_lacks` something the subsession needs (`docker` under a
+  parent with nested Docker);
+- the parent's processes can become root in its VM, which is every
+  permission but Isolated. The mounts and namespaces between a helper and
+  its session do not hold against root;
+- the VM holds as many helpers as `-helpers-per-vm`, or as the parent may
+  have live.
+
+`internal/children` asks twice: when the subsession is accepted, so one
+that needs no VM takes no spare, and again once its launch knows the
+account and login it ends on, under the lock a handoff takes. The second
+answer holds: the launch carries `LaunchOptions.HelperHost`.
+
+A launch with a host reserves no room and creates no sandbox. It makes the
+run's checkout record, which reserves the branch and gets no disk, and then
+`startHelper` (`internal/scheduler/helper_start.go`):
+
+1. writes the row `helper_slots` (state `starting`) with the lowest free
+   place of the VM and a new incarnation. Place `n` has the vsock ports
+   `guest.HelperPortBase + 16n` to `+ 16n + 15`;
+2. links the helper's sockets, those a VM made with the run's mounts would
+   get forwarded, to those ports;
+3. calls `StartHelper` with the run's session directory as files, the lists
+   of `helperStateOf`, the agent keeper's socket root in `root_private`,
+   one tree cut from the parent's checkout at the run's base commit, and
+   the user the parent's session runs as;
+4. calls `Cut`, starts the helper's main process, and moves the row to
+   `placed`.
+
+The run's runtime ID is then the helper's, `vmhelper-<host>/<run>/<generation>/<incarnation>`.
+Under it `vm.Runtime` runs commands in the helper, with the environment of
+the helper's main process over the VM's, and dials a socket with
+`ConnectHelper`; every other call finds no sandbox by that ID. The agent's
+keeper and its bridge run as user 0 in the helper, the agent as the
+session's user. No terminal is opened in a helper.
+
+The end of the run commits what its tree holds, as a process of the
+helper, and then makes the guest's calls in their order, each under a
+deadline and repeated when the deadline cut it short: `QuiesceHelper`,
+`Park`, `CopyHelperHome`, `RemoveHelper`. A quiesce that fails is followed
+by a thaw and never by a park. A park the checkout refuses keeps the end
+waiting, unless the end does not save the run's work. A file of the
+conversations the home refuses is left behind and named in a note on the
+run, with where the work is: on the run's branch in the parent's checkout,
+or under the ref `Park` kept it at. A start that fails after step 1 ends
+the same way. The row ends `removed` and frees its place.
+
+While a row is not `removed`, its host cannot change owner (`run.handoff`
+refuses), and neither the host nor the helper is put to sleep or released
+while idle.
+
+A server that starts takes up no helper again. It quiesces each one whose
+guest answers, ends the run as interrupted, and leaves the tree and the
+row as they are, so the place stays taken.
+
 ## Versions
 
 `Info` reports the helper's protocol number. A helper in a VM restored from a

@@ -101,20 +101,28 @@ func (e *engine) reach(ctx context.Context, key string) (helper, *record, error)
 
 // dialSocket connects to a Unix socket in the VM through its helper, in
 // place of an exec that would dial it.
-func (e *engine) dialSocket(ctx context.Context, key, path string) (io.ReadWriteCloser, error) {
-	h, _, err := e.reach(ctx, key)
+func (e *engine) dialSocket(ctx context.Context, place execPlace, path string) (io.ReadWriteCloser, error) {
+	h, _, err := e.reach(ctx, place.key)
 	if err != nil {
 		return nil, err
 	}
-	return connect(ctx, e, key, h, path)
+	return connect(ctx, e, place, h, path)
 }
 
-func connect(ctx context.Context, e *engine, key string, h helper, path string) (io.ReadWriteCloser, error) {
-	p, err := h.Connect(ctx, processID("socket"), path)
+// connect connects to the socket at path as place sees it: the VM, or a
+// helper of its session.
+func connect(ctx context.Context, e *engine, place execPlace, h helper, path string) (io.ReadWriteCloser, error) {
+	var p process
+	var err error
+	if place.helper.Run != "" {
+		p, err = h.ConnectHelper(ctx, place.helper, processID("socket"), path)
+	} else {
+		p, err = h.Connect(ctx, processID("socket"), path)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return socketConn{newPipeAttachment(e, key, p, p.Attach(true), true)}, nil
+	return socketConn{newPipeAttachment(e, place.key, p, p.Attach(true), true)}, nil
 }
 
 // socketConn is a connection the helper holds, as one stream. Closing it

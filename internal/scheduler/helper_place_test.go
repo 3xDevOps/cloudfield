@@ -19,9 +19,8 @@ func sharedPlacing() helperPlacing {
 			Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
 		},
 		Owner: "mem-owner", Account: domain.Account{Member: "mem-account", Login: "work"}, Harness: "claude", Mode: domain.LaunchACP,
-		Guest:     guestSays(guest.Info{Helpers: true, HelperLacks: []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}}, nil),
-		KeeperDir: true,
-		Placed:    1, Room: 4, MaxLive: 8,
+		Guest:  guestSays(guest.Info{Helpers: true, HelperKeepers: true, HelperLacks: []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}}, nil),
+		Placed: 1, Room: 4, MaxLive: 8,
 	}
 }
 
@@ -53,7 +52,7 @@ func TestPlaceHelper(t *testing.T) {
 		{"an agent not for a shared VM", func(p *helperPlacing) { p.AgentErr = errors.New("not for a shared VM: its login") }, "not for a shared VM"},
 		{"a guest that cannot be asked", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, errors.New("the VM is asleep")) }, "the VM is asleep"},
 		{"a guest without the capability", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, nil) }, "runs no helpers"},
-		{"a guest without a directory for the keeper", func(p *helperPlacing) { p.KeeperDir = false }, "no directory that only root writes"},
+		{"a guest without a directory for the keeper", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{Helpers: true}, nil) }, "no directory that only root writes"},
 		{"a guest that gives a helper no Docker, under a parent with Docker", func(p *helperPlacing) { p.Parent.Permission = domain.PermissionDefault }, "gives a helper no docker"},
 		{"no room", func(p *helperPlacing) { p.Placed = 4 }, "no room"},
 		{"the live-helper limit", func(p *helperPlacing) { p.Room, p.Placed = 64, 8 }, "may have live"},
@@ -76,14 +75,14 @@ func TestNoHelperBesideASessionThatCanBecomeRoot(t *testing.T) {
 	t.Parallel()
 	for _, permission := range []domain.Permission{domain.PermissionRoot, domain.PermissionDefault} {
 		p := sharedPlacing()
-		p.Guest = guestSays(guest.Info{Helpers: true}, nil)
+		p.Guest = guestSays(guest.Info{Helpers: true, HelperKeepers: true}, nil)
 		p.Parent.Permission = permission
 		if reason := placeHelper(p); !strings.Contains(reason, "can become root") {
 			t.Fatalf("placeHelper beside a %s session = %q, want a VM of its own for root", permission, reason)
 		}
 	}
 	p := sharedPlacing()
-	p.Guest = guestSays(guest.Info{Helpers: true}, nil)
+	p.Guest = guestSays(guest.Info{Helpers: true, HelperKeepers: true}, nil)
 	if reason := placeHelper(p); reason != "" {
 		t.Fatalf("placeHelper beside an Isolated session = %q, want it shared", reason)
 	}

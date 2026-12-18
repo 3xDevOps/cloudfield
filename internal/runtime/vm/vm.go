@@ -530,7 +530,10 @@ func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (i
 		return nil, v.notHere("dial the socket of")
 	}
 	if key, ok := vmKey(id); ok {
-		return r.vms.dialSocket(ctx, key, path)
+		return r.vms.dialSocket(ctx, execPlace{key: key}, path)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.dialSocket(ctx, place, path)
 	}
 	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
 }

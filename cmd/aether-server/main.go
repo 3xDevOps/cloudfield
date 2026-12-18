@@ -460,7 +460,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.limitNotices = fs.Bool("limit-notices", false,
 		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
 	o.sharedHelpers = fs.Bool("shared-helpers", false,
-		"run a session's subsession beside it, in the session's VM, where the two may share one; off gives every subsession a VM of its own")
+		"run a subsession beside its session, in the session's VM, where the two may share one; a server restart interrupts a subsession that runs this way; off gives every subsession a VM of its own")
 	o.helpersPerVM = fs.Int("helpers-per-vm", 4, "with shared-helpers, how many subsessions one session's VM holds beside the session, from 1 to 64")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")

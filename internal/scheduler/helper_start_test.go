@@ -121,8 +121,8 @@ func TestASubsessionStartsAndEndsBesideItsSession(t *testing.T) {
 	if len(spec.Sockets) != 1 || spec.Sockets[0].Port < guest.HelperPortBase || spec.UID != 1000 || spec.Ref.Run != tree || spec.Ref.Incarnation == "" {
 		t.Errorf("helper = %+v, want its own socket on a helper's port, the session's user and a life of its own", spec)
 	}
-	if slices.Contains(spec.Private, acpkeeper.SocketRoot) {
-		t.Errorf("private = %v: the keeper's directory must not be the agent's user's", spec.Private)
+	if slices.Contains(spec.Private, acpkeeper.SocketRoot) || !slices.Equal(spec.RootPrivate, []string{acpkeeper.SocketRoot}) {
+		t.Errorf("private = %v, root's = %v: want the keeper's directory root's and not the agent's user's", spec.Private, spec.RootPrivate)
 	}
 	id := vms.HelperID(parent.ID, spec.Ref)
 	vms.mu.Lock()

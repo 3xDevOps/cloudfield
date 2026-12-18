@@ -25,9 +25,37 @@ func TestAHelpersRuntimeIDNamesItsVMAndItsLife(t *testing.T) {
 	}
 }
 
+// A guest that reaches a helper's sockets is asked for the supervisor of a
+// helper's command, and for a socket the server dials, by the helper's
+// name, and never for one in the VM's own view.
+func TestASocketOfAHelperIsReachedInTheHelper(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.mu.Lock()
+	g.sockets, g.helperSockets = true, true
+	g.mu.Unlock()
+	r := &Runtime{vms: h.engine}
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	id := HelperID("run-a", ref)
+	m, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Status(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.helperConnects) == 0 || g.connects != len(g.helperConnects) || slices.ContainsFunc(g.helperConnects, func(got guest.HelperRef) bool { return got != ref }) {
+		t.Fatalf("%d connects, of which in a helper: %+v; want every one in %+v", g.connects, g.helperConnects, ref)
+	}
+}
+
 // A command started for a helper runs in that helper, as do the processes
-// that ask its supervisor, and the guest is never asked to connect to the
-// supervisor's socket, which it would look for in the VM's own view.
+// that ask its supervisor where the guest reaches no socket of a helper:
+// it is never asked to connect to the supervisor's socket, which it would
+// look for in the VM's own view.
 func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))

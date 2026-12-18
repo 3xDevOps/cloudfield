@@ -189,11 +189,6 @@ var errControlProcess = errors.New("the supervisor's socket does not answer")
 // no deadline: a close or a kill must not wait for a guest that may never
 // answer.
 func (m *managedExec) controlSocket(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
-	// The guest connects to a socket in the VM's own view, where the
-	// socket of a supervisor in a helper is not.
-	if m.helper.Run != "" {
-		return devexec.State{}, errControlProcess
-	}
 	_, bounded := ctx.Deadline()
 	for {
 		h, _, err := m.engine.reach(ctx, m.key)
@@ -216,7 +211,7 @@ func (m *managedExec) controlSocket(ctx context.Context, action string, grace ti
 func (m *managedExec) askSocket(ctx context.Context, h helper, action string, grace time.Duration) (devexec.State, error) {
 	request := devexec.Request{Action: action, ExecID: m.identity.ExecID, ClaimToken: m.identity.ClaimToken, GraceMillis: grace.Milliseconds()}
 	for {
-		conn, err := connect(ctx, m.engine, m.key, h, devexec.ControlSocket(m.identity.CreationKey))
+		conn, err := connect(ctx, m.engine, execPlace{key: m.key, helper: m.helper}, h, devexec.ControlSocket(m.identity.CreationKey))
 		if err == nil {
 			state, exchangeErr := devexec.Exchange(ctx, conn, m.identity.CreationKey, request)
 			_ = conn.Close()

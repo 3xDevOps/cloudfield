@@ -32,10 +32,9 @@ type execPlace struct {
 
 // HelperID is the runtime ID of the helper ref beside host's session. Of
 // the calls that take a runtime ID, a helper answers StartExecPipe,
-// RecoverExec, Exec, Attach, Wait, Stop and Inspect; DialSocket answers
-// errors.ErrUnsupported, since the guest connects to a socket in the VM's
-// own view and not in a helper's, so the caller runs a process that dials
-// it.
+// RecoverExec, Exec, Attach, Wait, Stop, Inspect and DialSocket, the last
+// for a socket in a directory of root's the helper was started with or in
+// its /tmp.
 func HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 	return runtime.ID(helperIDPrefix + strings.Join([]string{string(host), ref.Run, strconv.FormatUint(ref.Generation, 10), ref.Incarnation}, "/"))
 }

@@ -77,10 +77,6 @@ type helperPlacing struct {
 	// Guest asks the parent's guest about helpers. It is asked only for a
 	// subsession nothing else keeps out of the VM.
 	Guest func() (guest.Info, error)
-	// KeeperDir is whether the guest gives a helper a directory only root
-	// writes, where the keeper of its agent listens. No guest says so yet,
-	// so HelperPlacement leaves it unset.
-	KeeperDir bool
 	// Placed counts the live helpers of the parent's VM, Room how many the
 	// server lets one VM hold and MaxLive the parent's live-helper limit.
 	Placed  int
@@ -125,7 +121,9 @@ func placeHelper(p helperPlacing) string {
 		return err.Error()
 	case !info.Helpers:
 		return "the parent's VM runs no helpers beside its session"
-	case !p.KeeperDir:
+	case !info.HelperKeepers:
+		// The keeper of a helper's agent listens in a directory only root
+		// writes, and the server reaches it there.
 		return "the parent's VM gives a helper no directory that only root writes, which the keeper of its agent listens in"
 	}
 	if lack := slices.IndexFunc(helperNeeds(parent.Permission), func(need string) bool { return slices.Contains(info.HelperLacks, need) }); lack >= 0 {

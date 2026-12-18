@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -122,7 +123,10 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 		Ref:     ref,
 		Trees:   []guest.HelperTree{{Key: tree, ParentKey: string(sb.host), Commit: run.BaseCommit, Branch: run.Branch}},
 		Sockets: sockets, Files: files,
-		Private: state.Private, Overlay: state.Overlay, Seed: state.Seed, Loopbacks: state.Loopbacks,
+		// The keeper of the helper's agent listens here, out of reach of
+		// the agent's user.
+		RootPrivate: []string{acpkeeper.SocketRoot},
+		Private:     state.Private, Overlay: state.Overlay, Seed: state.Seed, Loopbacks: state.Loopbacks,
 		Through: state.Through, Conversations: state.Conversations,
 		UID: uid, GID: gid,
 	})
