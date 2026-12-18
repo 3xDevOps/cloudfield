@@ -153,6 +153,9 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 				return protocol.AgentInfo{}, fmt.Errorf("check agent %q login: %w", profile.Name, err)
 			}
 			info.LoginMissing = shared == scheduler.SharedLoginMissing
+			if info.LoginMissing && info.LoginFound != nil {
+				*info.LoginFound = false
+			}
 			info.OwnAccountOnly = shared == scheduler.SharedOwnDefinitionOnly
 			if shared == scheduler.SharedLoginUnavailable {
 				info.Unavailable = refusal

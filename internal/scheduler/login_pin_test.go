@@ -143,7 +143,7 @@ func TestSharerPinLeavesExistingLoginUnchanged(t *testing.T) {
 		t.Fatalf("subpath mounts = %+v, want %+v", got, e.pins())
 	}
 	data, err := os.ReadFile(name)
-	if err != nil || string(data) != "secret of "+claudeLogin {
+	if err != nil || string(data) != defaultLoginFile {
 		t.Fatalf("login content = %q, %v; want it unchanged", data, err)
 	}
 	if info, err := os.Lstat(name); err != nil || info.Mode().Perm() != 0o640 {

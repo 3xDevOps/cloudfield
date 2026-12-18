@@ -339,6 +339,9 @@ type runLogin struct {
 	profile harness.Profile
 	// name is the added login's, empty for the default login.
 	name string
+	// A session can outlive the subscription it borrowed. Its turns say
+	// nothing about a Console sign-in in the owner's home.
+	shareProblem string
 	// fileProblem is loginFileProblem's answer and stamp the login files'.
 	fileProblem string
 	stamp       string
@@ -371,6 +374,14 @@ func (s *Scheduler) runLogin(ctx context.Context, runID domain.RunID) runLogin {
 		if login.stamp, err = s.loginStamp(login.account.Member, login.agent, login.profile); err != nil {
 			return runLogin{}
 		}
+		if login.agent == "claude" && run.HomeMember() != login.account.Member && s.cfg.Homes != nil {
+			if _, err := s.accountLogins(ctx, login.account.Member, login.profile); err != nil {
+				return runLogin{shareProblem: err.Error()}
+			}
+			if login.fileProblem != "" {
+				return runLogin{shareProblem: "the shared Claude Code subscription is signed out: " + login.fileProblem}
+			}
+		}
 	}
 	login.known, login.owner, login.label = true, s.memberName(ctx, login.account.Member), cmp.Or(login.profile.Label(), run.Harness)
 	return login
@@ -394,6 +405,9 @@ const (
 // sign-in and returns what follows the refusal in the run's reason, whose
 // length cap keeps its end: whose login it is and where they sign in again.
 func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedHow) string {
+	if login.shareProblem != "" {
+		return login.shareProblem
+	}
 	if !login.known {
 		switch how {
 		case refusedRestarting:
