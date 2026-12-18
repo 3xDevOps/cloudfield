@@ -3,6 +3,7 @@ package hostbare_test
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -254,6 +255,34 @@ func TestAnIDTakesNoGenerationItHad(t *testing.T) {
 	}
 	if got := w.listed()["vm1"]; got.GetGeneration() != 8 {
 		t.Errorf("after the end of generation 7 the VM is %v, want generation 8", got)
+	}
+}
+
+// An id that has had the highest generation there is takes no other
+// grant, of any generation, after its VM has ended and the host has
+// restarted. Until then a repeat of its create gets the VM's answer.
+func TestAnIDPastTheHighestGenerationTakesNoGrant(t *testing.T) {
+	w := newWorker(t)
+	req := w.request(2)
+	req.Grant = w.grant(req.GetSpec(), math.MaxInt64, func(g *placementv1.Grant) { g.GrantID = "ceilinggrantforvm1" })
+	if _, err := w.vms().Create(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := w.vms().Create(t.Context(), req); err != nil || !again.GetRepeat() {
+		t.Fatalf("a repeat of the create = %v, %v", again, err)
+	}
+	if !w.end(math.MaxInt64) {
+		t.Fatal("the end of the highest generation found no VM")
+	}
+	w.stop()
+	w.start()
+	_, err := w.vms().Create(t.Context(), w.request(1))
+	wantCode(t, "a grant of generation 1", err, codes.PermissionDenied)
+	req.Grant = w.grant(req.GetSpec(), math.MaxInt64, func(g *placementv1.Grant) { g.GrantID = "anothergrantforvm1" })
+	_, err = w.vms().Create(t.Context(), req)
+	wantCode(t, "another grant of the highest generation", err, codes.PermissionDenied)
+	if got := w.listed(); len(got) != 0 {
+		t.Errorf("the list is %v", got)
 	}
 }
 
