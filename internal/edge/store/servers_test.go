@@ -390,6 +390,19 @@ func TestProvisionedOwner(t *testing.T) {
 		t.Fatalf("provisioned owner = %+v, %v; want %+v", got, err, alice)
 	}
 
+	if err = s.BlockAccount(ctx, alice.Provider, alice.Subject, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.ProvisionedOwner(ctx, serverB); err != nil || got != nil {
+		t.Fatalf("provisioned owner while its account is blocked = %+v, %v; want none", got, err)
+	}
+	if err = s.UnblockAccount(ctx, alice.Provider, alice.Subject); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.ProvisionedOwner(ctx, serverB); err != nil || got == nil || got.Subject != alice.Subject {
+		t.Fatalf("provisioned owner after the block was lifted = %+v, %v; want %+v", got, err, alice)
+	}
+
 	var aliceRow int64
 	if err = s.db.QueryRowContext(ctx, `SELECT owner_account_id FROM servers WHERE id = ?`, serverB).Scan(&aliceRow); err != nil {
 		t.Fatal(err)

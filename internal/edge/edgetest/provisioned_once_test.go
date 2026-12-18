@@ -155,3 +155,34 @@ func TestClaimOfAnOrdersRecordIsRefused(t *testing.T) {
 	s.restart()
 	s.notOwned(t, 0)
 }
+
+// An account blocked after the order and before the server first
+// connects is not named to the server: nobody becomes a member or an
+// owner and no statement is used. Once the block is lifted, the same
+// statement, still inside its life, makes the account the owner.
+func TestProvisionedOwnerAccountEligibility(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.login(alice)
+	iss := provisiontest.New(t)
+	ctx := context.Background()
+	a := alice.account()
+
+	s := h.provisionedServer()
+	h.record(s, alice)
+	provisiontest.Write(t, s.provisioning, iss.File(t, s.id, a, time.Now()))
+	if err := h.edgeStore().BlockAccount(ctx, a.Provider, a.Subject, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.start()
+	s.ownerless(t, "named no owner for server "+s.id)
+	if use, begun, err := s.state().FirstOwnerUse(); err != nil || begun {
+		t.Fatalf("a statement was used for a blocked account: %+v, %v", use, err)
+	}
+
+	if err := h.edgeStore().UnblockAccount(ctx, a.Provider, a.Subject); err != nil {
+		t.Fatal(err)
+	}
+	s.restart()
+	s.ownedBy(t, alice, 1)
+}
