@@ -1,0 +1,192 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/hostbare/testprimary"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/teamslice"
+)
+
+// A join keeps teams apart only when asked to, and a later join that does
+// not ask keeps what an earlier one chose.
+func TestHostJoinTeamSessions(t *testing.T) {
+	t.Parallel()
+	first, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
+	var out bytes.Buffer
+	if err := hostJoin(t.Context(), &out, strings.NewReader(first.Code), dir, first.Addr(), true, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := hostlink.ReadLink(dir); err != nil || link.TeamSessions || strings.Contains(out.String(), "team-sessions") || strings.Contains(out.String(), "apart") {
+		t.Fatalf("a join that did not ask: link %+v, %v, printed %q", link, err, out.String())
+	}
+	again := func(ask bool) string {
+		t.Helper()
+		same := first.Rekeyed(t)
+		same.Key = first.Key
+		var out bytes.Buffer
+		if err := hostJoin(t.Context(), &out, strings.NewReader(same.Code), dir, same.Addr(), true, true, false, ask); err != nil {
+			t.Fatal(err)
+		}
+		link, err := hostlink.ReadLink(dir)
+		if err != nil || !link.TeamSessions || !link.Pinned() {
+			t.Fatalf("link = %+v, %v", link, err)
+		}
+		return out.String()
+	}
+	want := "this machine keeps the session VMs of team tlocal apart from any other team's: their files are in " +
+		filepath.Join(dir, "teams", "tlocal") + " and their units in the slice aether-t-tlocal.slice\n"
+	for _, ask := range []bool{true, false} {
+		if got := again(ask); !strings.Contains(got, want) {
+			t.Errorf("a join with --team-sessions=%v after one that asked printed %q", ask, got)
+		}
+	}
+}
+
+// A machine that asked and whose server pinned nothing keeps the choice
+// and serves no session VMs, rather than serving them unkept.
+func TestHostJoinTeamSessionsUnpinned(t *testing.T) {
+	t.Parallel()
+	p := testprimary.Start(t, "127.0.0.1:0")
+	p.Key = nil
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := hostJoin(t.Context(), &out, strings.NewReader(p.Code), dir, p.Addr(), true, true, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "--team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it") {
+		t.Errorf("the join printed %q", out.String())
+	}
+	link, err := hostlink.ReadLink(dir)
+	if err != nil || !link.TeamSessions || link.Pinned() {
+		t.Fatalf("link = %+v, %v", link, err)
+	}
+	if _, _, err = pinnedIdentity(dir, link); err == nil || !strings.Contains(err.Error(), "pinned no team and placement key") {
+		t.Errorf("identity of an unpinned link = %v", err)
+	}
+	link.Team, link.PlacementKey = "team-1", []byte{1}
+	if _, _, err = pinnedIdentity(dir, link); err == nil {
+		t.Error("identity of a link whose team is no team key")
+	}
+}
+
+type upGuard struct{}
+
+func (upGuard) Up() error           { return nil }
+func (upGuard) Answered() error     { return nil }
+func (upGuard) Down()               {}
+func (upGuard) Unconfirmed() string { return "" }
+func (upGuard) Link() uint64        { return 7 }
+
+type listedVMs struct {
+	hostvm.Engine
+	vms []vm.VM
+}
+
+func (l listedVMs) List(context.Context) ([]vm.VM, error) { return l.vms, nil }
+
+// The server's calls on a link of a machine that keeps teams apart act
+// for the team its join pinned: the journal is that team's, and the gate
+// is asked under the team's name for the VM.
+func TestTeamCallsActForThePinnedTeam(t *testing.T) {
+	t.Parallel()
+	p, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
+	if err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(p.Code), dir, p.Addr(), true, true, false, true); err != nil {
+		t.Fatal(err)
+	}
+	link, err := hostlink.ReadLink(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, team, err := pinnedIdentity(dir, link)
+	if err != nil || team != teamkey.Local {
+		t.Fatalf("identity = %v, team %q", err, team)
+	}
+	if got, err := identity(t.Context()); err == nil {
+		t.Errorf("a call that came on no link acts for %q", got)
+	}
+	measure := func() scheduler.MachineStatus {
+		return scheduler.MachineStatus{
+			MemoryTotalBytes: 16 << 30, MemoryAvailableBytes: 8 << 30, MemoryFloorBytes: 4 << 30, StartMemoryBytes: 512 << 20, StartDiskBytes: 1 << 30,
+			Filesystems: []scheduler.MachineFilesystem{{Name: "data", TotalBytes: 100 << 30, FreeBytes: 60 << 30, ReserveBytes: 10 << 30}},
+		}
+	}
+	calls := hostvm.NewTeams(listedVMs{}, nil, nil, measure, dir, identity, func(key string) (func(), error) { return fleetlink.Admit(dir, key) })
+	t.Cleanup(func() { _ = calls.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Guard: upGuard{}, Calls: calls}) }()
+	t.Cleanup(func() {
+		cancel()
+		<-served
+	})
+	host := hostpb.NewHostClient(p.Conn(t, 10*time.Second))
+	admit := &hostpb.CallRequest{OpId: "op-1", RunId: "run-1", Op: "admit", Generation: 1, Seq: 1}
+	if r, err := host.Call(t.Context(), admit); err != nil || r.GetStatus() != hostcall.StatusDone || r.GetReservation() == nil {
+		t.Fatalf("admit = %v, %v", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "teams", "tlocal", "host", "journal.jsonl")); err != nil {
+		t.Errorf("the team's journal: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "host", "journal.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the machine's own journal: %v", err)
+	}
+	// A draining machine refuses the team's start as it does any other.
+	if err := hostDrain(&bytes.Buffer{}, dir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	admit.OpId, admit.RunId, admit.Seq = "op-2", "run-2", 2
+	if r, err := host.Call(t.Context(), admit); err != nil || r.GetStatus() != hostcall.StatusRefused || !strings.Contains(r.GetError(), "draining") {
+		t.Errorf("admit on a draining machine = %v, %v", r, err)
+	}
+	if _, err := host.List(t.Context(), &hostpb.ListRequest{}); err != nil {
+		t.Errorf("list = %v", err)
+	}
+}
+
+func TestTeamLayoutIsWhereTeamSlicesAre(t *testing.T) {
+	t.Parallel()
+	layout := teamLayout("/data")
+	for _, team := range []teamkey.Key{teamkey.Local, "taaaaaaaaaaaa"} {
+		name, err := teamslice.Name(team)
+		if err != nil || layout.Slice(team) != name || name == "" {
+			t.Errorf("slice of %s = %q, want %q, %v", team, layout.Slice(team), name, err)
+		}
+		path, err := teamslice.Path("/sys/fs/cgroup", team)
+		if err != nil || layout.Cgroup("/sys/fs/cgroup", team) != path {
+			t.Errorf("cgroup of %s = %q, want %q, %v", team, layout.Cgroup("/sys/fs/cgroup", team), path, err)
+		}
+		dir, err := teamslice.Dir("/data", team)
+		if err != nil || filepath.Join(layout.Root, team.String()) != dir {
+			t.Errorf("folder of %s = %q, want %q, %v", team, filepath.Join(layout.Root, team.String()), dir, err)
+		}
+	}
+}
+
+func TestAMachineThatKeepsTeamsApartServesNoSessionOfNoTeam(t *testing.T) {
+	t.Parallel()
+	own := []vm.VM{{Key: "tlocal-run-a"}, {Key: "tlocal-run-b"}}
+	if err := refuseSessionsOfNoTeam(t.Context(), listedVMs{vms: own}, teamkey.Local); err != nil {
+		t.Errorf("only the team's VMs: %v", err)
+	}
+	stray := append(own, vm.VM{Key: "run-c"}, vm.VM{Key: "taaaaaaaaaaaa-run-d"})
+	err := refuseSessionsOfNoTeam(t.Context(), listedVMs{vms: stray}, teamkey.Local)
+	if err == nil || !strings.Contains(err.Error(), "(run-c, taaaaaaaaaaaa-run-d)") {
+		t.Errorf("VMs of no team: %v", err)
+	}
+}

@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/teamslice"
+)
+
+// hostCalls is what answers the primary's calls on a host's session VMs,
+// kept by team or not.
+type hostCalls interface {
+	hostpb.HostServer
+	Reserve(memoryBytes int64) (release func(), err error)
+	Close() error
+}
+
+// hostTeamSessions records a join's --team-sessions and says what it
+// means for this machine.
+func hostTeamSessions(w io.Writer, dataDir string, pinned bool, team string) error {
+	if err := hostlink.KeepTeamsApart(dataDir); err != nil {
+		return fmt.Errorf("joined, but --team-sessions is not recorded: %w", err)
+	}
+	if !pinned {
+		_, _ = fmt.Fprintf(w, "--team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it; %s keeps the choice\n", hostlink.LinkPath(dataDir))
+		return nil
+	}
+	_, _ = fmt.Fprintf(w, "this machine keeps the session VMs of team %s apart from any other team's: their files are in %s and their units in the slice %s\n",
+		team, filepath.Join(dataDir, "teams", team), "aether-t-"+team+".slice")
+	return nil
+}
+
+// teamLayout is where a host that keeps teams apart puts each team's VMs:
+// the folder and the slice internal/teamslice names.
+func teamLayout(dataDir string) *vm.TeamLayout {
+	return &vm.TeamLayout{
+		Root: filepath.Join(dataDir, "teams"),
+		// The engine asks for a valid key only, the one case Name and Path
+		// refuse nothing of.
+		Slice: func(team teamkey.Key) string {
+			name, _ := teamslice.Name(team)
+			return name
+		},
+		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
+			path, _ := teamslice.Path(cgroupRoot, team)
+			return path
+		},
+	}
+}
+
+// pinnedIdentity is whose VMs a call acts on, on a host that joined one
+// server: the team that join pinned, for a call that came on a link at an
+// epoch the server showed. Nothing a call carries names the team.
+func pinnedIdentity(dataDir string, link hostlink.Link) (hostvm.Identity, teamkey.Key, error) {
+	if !link.Pinned() {
+		return nil, "", fmt.Errorf("host serve: this machine's join turned team sessions on, in %s, and pinned no team and placement key: join a server that shows both", hostlink.LinkPath(dataDir))
+	}
+	team, err := teamkey.Parse(link.Team)
+	if err != nil {
+		return nil, "", fmt.Errorf("host serve: %s: %w", hostlink.LinkPath(dataDir), err)
+	}
+	return func(ctx context.Context) (teamkey.Key, error) {
+		if hostlink.CallLink(ctx) == 0 || hostlink.CallEpoch(ctx) < 1 {
+			return "", errors.New("the call came on no link of the pinned server at an epoch it showed")
+		}
+		return team, nil
+	}, team, nil
+}
+
+// refuseSessionsOfNoTeam is an error while the machine holds a session VM
+// made before its join turned team sessions on: no team's calls reach it,
+// so nothing would end it.
+func refuseSessionsOfNoTeam(ctx context.Context, engine hostvm.Engine, team teamkey.Key) error {
+	vms, err := engine.List(ctx)
+	if err != nil {
+		return err
+	}
+	var stray []string
+	for _, v := range vms {
+		if !strings.HasPrefix(v.Key, team.String()+"-") {
+			stray = append(stray, v.Key)
+		}
+	}
+	if len(stray) != 0 {
+		return fmt.Errorf("host serve: this machine keeps teams apart and holds session VMs of no team (%s): they were made before its join turned team sessions on, or for a team it is not pinned to", strings.Join(stray, ", "))
+	}
+	return nil
+}
