@@ -2306,6 +2306,19 @@ session's end waiting for its next try. An end that does not save leaves
 behind what the checkout cannot take. A subsession takes no place beside a
 session whose end has begun.
 
+The guest keeps its record of each helper on the VM's data disk and the
+helper's tree on the session's checkout disk, so a VM that boots again
+from its disks places its helpers again. The end of a session whose VM
+stopped therefore boots the VM first where the session has a row that is
+not `removed` (`saveForEnd`), ends each helper in it as above, and then
+saves the session's own work. Where the boot is refused, the end keeps
+the session's checkout, closes each row without a call to the guest, and
+notes on the subsession that its files stay with that checkout: nothing
+committed or parked them. An end does not wait on a helper that has no
+work to park: a row still `starting` is ended without a commit and leaves
+behind what the checkout cannot take, and a row whose helper the guest
+holds no record of is closed.
+
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released
 while idle. The host and the helper also refuse what would move or rebuild
