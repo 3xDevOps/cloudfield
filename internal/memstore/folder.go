@@ -152,7 +152,7 @@ func PlanPush(files []File, st PushState) ([]PushStep, string) {
 			cur = e.Version
 		}
 		sum := sha256.Sum256([]byte(files[i].Content))
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%d\x00%x\x00%s\n", s.Path, s.Outcome, s.ID, s.From, cur, sum, s.Reason)
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%d\x00%x\x00%s\n", s.Path, s.Outcome, s.ID, s.From, cur, sum, s.Reason)
 	}
 	return steps, hex.EncodeToString(h.Sum(nil))
 }
@@ -180,7 +180,7 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 		if kind == KindRule || kind == KindDecision {
 			return refused(folderRefusal(kind))
 		}
-		return planNew(f.Path, kind, slug, h, body, st, seenPath)
+		return planNew(f.Path, kind, slug, h, body, st)
 	}
 	if other, dup := seenID[h.ID]; dup {
 		return refused("id " + h.ID + " is also in " + other + "; remove the id line from one")
@@ -317,7 +317,7 @@ func planEdit(f File, cur Entry, h Header, body string) PushStep {
 		Patch: "diff --git a/" + f.Path + " b/" + f.Path + "\n" + patch}, Base: cur, Next: next}
 }
 
-func planNew(path string, kind Kind, slug string, h Header, body string, st PushState, seenPath map[string]int) PushStep {
+func planNew(path string, kind Kind, slug string, h Header, body string, st PushState) PushStep {
 	if st.Apart[path] {
 		return refused(path + " already has an entry kept apart for your review; keep or drop it first")
 	}

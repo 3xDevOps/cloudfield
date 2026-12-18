@@ -67,9 +67,9 @@ func memoryPull(c *protocol.Client, dir string, private bool, out io.Writer) err
 		if err = os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return err
 		}
-		file, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
+		file, oerr := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if oerr != nil {
+			return oerr
 		}
 		_, err = io.WriteString(file, f.Content)
 		if err = errors.Join(err, file.Close()); err != nil {
