@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -92,6 +94,26 @@ func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runti
 	entry.paused, entry.asleepHeld = true, false
 	s.mu.Unlock()
 	detachErr := s.detachForSave(ctx, entry)
+	// The session the failed wake attached reports no request until its
+	// keeper has sent the agent's again, which the detach did not wait for.
+	// The item log still has them.
+	s.mu.Lock()
+	session := entry.agentSessionID
+	s.mu.Unlock()
+	var kept []domain.RunInputRequest
+	for _, r := range s.ACPPending(entry.runID) {
+		in := domain.RunInputRequest{ID: r.ID, SessionID: session, Kind: "question"}
+		if r.Kind == acphost.RequestPermission {
+			in.Kind = "permission"
+		}
+		kept = append(kept, in)
+	}
+	var keepErr error
+	if len(kept) > 0 {
+		if _, keepErr = s.applyAgentReport(ctx, entry.runID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: kept}}}); keepErr != nil {
+			keepErr = fmt.Errorf("keep the request of a session whose wake failed: %w", keepErr)
+		}
+	}
 	halted := vms.Halted(ctx, cid)
 	var haltErr error
 	if !halted {
@@ -106,7 +128,7 @@ func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runti
 	if haltErr != nil {
 		haltErr = fmt.Errorf("pause the VM of a session that sleeps with a request, whose wake failed: %w", haltErr)
 	}
-	return errors.Join(detachErr, haltErr)
+	return errors.Join(detachErr, keepErr, haltErr)
 }
 
 // stopForOperator is saveForOperator for a scoped session, no memory of
