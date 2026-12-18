@@ -532,6 +532,20 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	return nil
 }
 
+func guestKernelArgs(cfg guest.Config) (string, error) {
+	// Linux rounds the dentry and inode bucket counts up to powers of
+	// two. For large guests, apply its 8 KiB and 16 KiB scales to the
+	// session alone so the kernel reserve cannot double both tables.
+	if guestMiB(int64(cfg.MemoryLimit>>20)) > 16<<10 {
+		tables := fmt.Sprintf(" dhash_entries=%d ihash_entries=%d", cfg.MemoryLimit>>13, cfg.MemoryLimit>>14)
+		line, err := cfg.KernelArgs(cmdlineBase + tables)
+		if !errors.Is(err, guest.ErrCmdlineTooLong) {
+			return line, err
+		}
+	}
+	return cfg.KernelArgs(cmdlineBase)
+}
+
 func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	p, err := e.plan(rec)
 	if err != nil {
@@ -581,19 +595,19 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 			_, cfg.Network.Search = hostResolvConf()
 		}
 	}
-	cmdline, err := cfg.KernelArgs(cmdlineBase)
+	cmdline, err := guestKernelArgs(cfg)
 	if errors.Is(err, guest.ErrCmdlineTooLong) && len(programs) > 0 {
 		slog.Warn("vm runtime: boot without the agent programs' disks, whose mounts do not fit the kernel command line", "vm", rec.Key)
 		if err = e.releasePrograms(rec); err != nil {
 			return launch{}, err
 		}
 		cfg.Mounts = p.mounts
-		cmdline, err = cfg.KernelArgs(cmdlineBase)
+		cmdline, err = guestKernelArgs(cfg)
 	}
 	if errors.Is(err, guest.ErrCmdlineTooLong) && cfg.Network != nil && len(cfg.Network.Search) > 0 {
 		slog.Warn("vm runtime: boot without the host's search domains, which do not fit the kernel command line", "vm", rec.Key, "search", cfg.Network.Search)
 		cfg.Network.Search = nil
-		cmdline, err = cfg.KernelArgs(cmdlineBase)
+		cmdline, err = guestKernelArgs(cfg)
 	}
 	if err != nil {
 		return launch{}, fmt.Errorf("vm runtime: kernel command line: %w", err)
