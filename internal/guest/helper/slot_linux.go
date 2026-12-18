@@ -80,6 +80,9 @@ type slotRecord struct {
 	Overlay   []string         `json:"overlay,omitempty"`
 	Seed      []string         `json:"seed,omitempty"`
 	Loopbacks []guest.Loopback `json:"loopbacks,omitempty"`
+	// Through are the paths beneath Overlay the slot writes as the session
+	// does.
+	Through []string `json:"through,omitempty"`
 	// Quiesces counts the times the slot went from active to quiesced. A
 	// parked marker names the one it was made in and stands for no other:
 	// the slot may have run in between.
@@ -828,6 +831,14 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	for i, dir := range s.rec.Overlay {
 		view.Binds = append(view.Binds, viewBind{Source: s.overlay(i), Target: dir})
 	}
+	open := slices.Clone(s.rec.Overlay)
+	for _, path := range s.rec.Through {
+		// One the VM lacks is the layer's to make.
+		if exists(path) {
+			open = append(open, path)
+			view.Binds = append(view.Binds, viewBind{Source: path, Target: path})
+		}
+	}
 	for _, m := range t.checkouts {
 		i := slices.IndexFunc(s.rec.Trees, func(tree slotTree) bool { return tree.ParentKey == m.Key })
 		if i >= 0 {
@@ -865,7 +876,7 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	// The keeper and its command wrapper name the session's cgroup by
 	// path: here that path is the slot's own.
 	view.Binds = append(view.Binds, viewBind{Source: s.cgroup, Target: "/sys/fs/cgroup" + sessionCgroupParent})
-	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts)...)
+	view.Binds = append(view.Binds, boundAgain(view.Binds, open, mounts)...)
 	shallowFirst(view.Binds)
 	for _, mask := range []string{privateDir, slotTreesDir, dockerSocket} {
 		if exists(mask) {

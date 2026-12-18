@@ -26,6 +26,7 @@ const (
 	maxOverlay   = 4
 	maxSeed      = 64
 	maxLoopbacks = 8
+	maxThrough   = 32
 )
 
 // viewPath accepts a path of the VM a slot may get something of its own
@@ -54,6 +55,17 @@ func recordState(rec *slotRecord, req *guestpb.StartHelperRequest) error {
 			return fmt.Errorf("%w: layered directory %q lies in a private one", errInvalid, dir)
 		}
 		rec.Overlay = append(rec.Overlay, dir)
+	}
+	for _, path := range req.GetThrough() {
+		switch {
+		case !viewPath(path) || len(rec.Through) == maxThrough || !slices.ContainsFunc(rec.Overlay, func(o string) bool { return path != o && beneath(path, o) }):
+			return fmt.Errorf("%w: %q is beneath no layered directory of the helper", errInvalid, path)
+		case slices.ContainsFunc(rec.Private, func(p string) bool { return beneath(path, p) }):
+			return fmt.Errorf("%w: %q lies in a private directory", errInvalid, path)
+		case slices.ContainsFunc(rec.Through, func(o string) bool { return beneath(path, o) || beneath(o, path) }):
+			return fmt.Errorf("%w: %q lies in another path the helper writes through", errInvalid, path)
+		}
+		rec.Through = append(rec.Through, path)
 	}
 	for _, file := range req.GetSeed() {
 		if !viewPath(file) || len(rec.Seed) == maxSeed || !slices.ContainsFunc(rec.Private, func(p string) bool { return file != p && beneath(file, p) }) {

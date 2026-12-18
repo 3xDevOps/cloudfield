@@ -20,10 +20,14 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 		return out
 	}
 	want := map[string]helperState{
-		"claude": {Overlay: at(".")},
-		"codex":  {Overlay: at("."), Private: at(".codex/vm-sqlite")},
+		"claude": {Overlay: at("."), Through: at(".claude/.credentials.json", ".claude/projects", ".claude/file-history")},
+		"codex": {
+			Overlay: at("."), Private: at(".codex/vm-sqlite"),
+			Through: at(".codex/auth.json", ".codex/sessions", ".codex/archived_sessions"),
+		},
 		"omp": {
 			Overlay: at("."), Private: at(".local/share/omp", ".local/state/omp", ".cache/omp"),
+			Through:   at(".omp/agent/sessions", ".omp/agent/blobs"),
 			Loopbacks: []guest.Loopback{{Port: 47630, Path: "/run/aether-omp/broker.sock"}},
 		},
 		"copilot": {
@@ -32,11 +36,14 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 		},
 	}
 	for _, profile := range harness.Profiles() {
-		got := helperStateOf(profile, home)
+		got, err := helperStateOf(profile, home)
+		if err != nil {
+			t.Fatalf("%s: %v", profile.Name, err)
+		}
 		if w, named := want[profile.Name]; named {
 			delete(want, profile.Name)
 			if !slices.Equal(got.Overlay, w.Overlay) || !slices.Equal(got.Private, w.Private) ||
-				!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Loopbacks, w.Loopbacks) {
+				!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Through, w.Through) || !slices.Equal(got.Loopbacks, w.Loopbacks) {
 				t.Errorf("%s: got %+v, want %+v", profile.Name, got, w)
 			}
 		}
@@ -57,6 +64,12 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 		for _, file := range got.Seed {
 			if !slices.ContainsFunc(got.Private, func(dir string) bool { return strings.HasPrefix(file, dir+"/") }) {
 				t.Errorf("%s: seed %s is in no private directory", profile.Name, file)
+			}
+		}
+		for i, through := range got.Through {
+			in := func(dir string) bool { return through == dir || strings.HasPrefix(through, dir+"/") }
+			if !strings.HasPrefix(through, home+"/") || slices.ContainsFunc(got.Private, in) || slices.ContainsFunc(got.Through[:i], in) {
+				t.Errorf("%s: %s is outside the home, in a private directory or in another path", profile.Name, through)
 			}
 		}
 		if (len(got.Loopbacks) > 0) != profile.LoginBroker {

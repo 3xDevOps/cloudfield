@@ -15,9 +15,6 @@ const HelpersCapability = "helpers"
 // What a helper beside its session does not get, as Info.HelperLacks
 // lists it. A helper that needs one of them gets a VM of its own.
 const (
-	// HelperLacksHome: the helper writes nothing of the session's home, and
-	// the directories HelperSpec.Private gives it start empty.
-	HelperLacksHome = "home"
 	// HelperLacksDocker: the nested Docker socket is hidden from the helper.
 	HelperLacksDocker = "docker"
 	// HelperLacksLiveDiff: the git service does not watch the helper's
@@ -77,7 +74,10 @@ type HelperSpec struct {
 	// Loopbacks are ports of the helper's own 127.0.0.1, each relayed to
 	// the one of Sockets its Path names.
 	Loopbacks []Loopback
-	UID, GID  int
+	// Through are files and directories beneath an Overlay directory the
+	// helper writes as the session does, not into its layer.
+	Through  []string
+	UID, GID int
 }
 
 // HelperSample is what one helper's cgroup and trees hold.
@@ -100,7 +100,7 @@ type HelperSample struct {
 func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
 	req := &guestpb.StartHelperRequest{
 		Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID),
-		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed,
+		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed, Through: spec.Through,
 	}
 	for _, l := range spec.Loopbacks {
 		req.Loopbacks = append(req.Loopbacks, &guestpb.HelperLoopback{Port: uint32(l.Port), Path: l.Path})

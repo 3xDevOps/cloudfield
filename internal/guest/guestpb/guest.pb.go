@@ -175,9 +175,8 @@ type InfoReply struct {
 	Capabilities []string `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// helper_lacks names what a helper beside the session does not get from
 	// this guest, each a reason to give a helper that needs it a VM of its
-	// own: "home" (it writes nothing of the session's home; its private
-	// directories start empty), "docker" (the nested Docker socket is hidden)
-	// and "live-diff" (the git service does not watch its trees).
+	// own: "docker" (the nested Docker socket is hidden) and "live-diff" (the
+	// git service does not watch its trees).
 	HelperLacks   []string `protobuf:"bytes,6,rep,name=helper_lacks,json=helperLacks,proto3" json:"helper_lacks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2545,7 +2544,13 @@ type StartHelperRequest struct {
 	Seed []string `protobuf:"bytes,9,rep,name=seed,proto3" json:"seed,omitempty"`
 	// loopbacks are ports of the helper's own 127.0.0.1, each relayed to
 	// one of the helper's sockets.
-	Loopbacks     []*HelperLoopback `protobuf:"bytes,10,rep,name=loopbacks,proto3" json:"loopbacks,omitempty"`
+	Loopbacks []*HelperLoopback `protobuf:"bytes,10,rep,name=loopbacks,proto3" json:"loopbacks,omitempty"`
+	// through are files and directories beneath an overlay directory that
+	// the helper writes as the session does, not into its layer: an agent's
+	// login and its conversations. One the VM lacks when the helper starts
+	// is left to the layer. What the VM has mounted beneath one the helper
+	// sees read-only.
+	Through       []string `protobuf:"bytes,11,rep,name=through,proto3" json:"through,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2646,6 +2651,13 @@ func (x *StartHelperRequest) GetSeed() []string {
 func (x *StartHelperRequest) GetLoopbacks() []*HelperLoopback {
 	if x != nil {
 		return x.Loopbacks
+	}
+	return nil
+}
+
+func (x *StartHelperRequest) GetThrough() []string {
+	if x != nil {
+		return x.Through
 	}
 	return nil
 }
@@ -3337,7 +3349,7 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"HelperFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\x92\x03\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xac\x03\n" +
 	"\x12StartHelperRequest\x122\n" +
 	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x121\n" +
 	"\x05trees\x18\x02 \x03(\v2\x1b.aether.guest.v1.HelperTreeR\x05trees\x127\n" +
@@ -3349,7 +3361,8 @@ const file_guest_proto_rawDesc = "" +
 	"\aoverlay\x18\b \x03(\tR\aoverlay\x12\x12\n" +
 	"\x04seed\x18\t \x03(\tR\x04seed\x12=\n" +
 	"\tloopbacks\x18\n" +
-	" \x03(\v2\x1f.aether.guest.v1.HelperLoopbackR\tloopbacks\"8\n" +
+	" \x03(\v2\x1f.aether.guest.v1.HelperLoopbackR\tloopbacks\x12\x18\n" +
+	"\athrough\x18\v \x03(\tR\athrough\"8\n" +
 	"\x0eHelperLoopback\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x12\n" +

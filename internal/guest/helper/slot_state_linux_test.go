@@ -23,6 +23,7 @@ func homeStart(run string) *guestpb.StartHelperRequest {
 	req.Private = []string{"/home/dev/.agent/state"}
 	req.Seed = []string{"/home/dev/.agent/state/config.json"}
 	req.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/agent-broker/broker.sock"}}
+	req.Through = []string{"/home/dev/.agent/login.json", "/home/dev/.agent/talks", "/home/dev/.agent/absent"}
 	return req
 }
 
@@ -32,7 +33,11 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = table.start(t.Context(), homeStart("a")); err != nil {
+	// A directory of its own inside a mount of the VM that is bound again
+	// comes after that mount.
+	req := homeStart("a")
+	req.Private = append(req.Private, "/home/dev/.local/bin/cache")
+	if err = table.start(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	s := table.byRun["a"]
@@ -45,10 +50,11 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 		"/", "/home/dev", "/home/dev/.agent/login.json", "/home/dev/.local/bin",
 		"/home/dev/.agent/state", "/home/dev/.agent/state/inner",
 		"/home/dev/project", "/home/dev/project/vendor", privateDir + "/data", "/tmp",
+		"/home/dev/.agent/talks/shared",
 	} {
 		mounts[point] = true
 	}
-	view := table.viewOf(s, 7, func(string) bool { return true }, mounts)
+	view := table.viewOf(s, 7, func(path string) bool { return path != "/home/dev/.agent/absent" }, mounts)
 	at := map[string]viewBind{}
 	for i, b := range view.Binds {
 		if _, twice := at[b.Target]; twice {
@@ -64,7 +70,17 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	if home := at["/home/dev"]; home.Source != s.overlay(0) || home.ReadOnly {
 		t.Errorf("the home is bound as %+v, want the helper's own layer %s", home, s.overlay(0))
 	}
-	for _, again := range []string{"/home/dev/.agent/login.json", "/home/dev/.local/bin"} {
+	// What is passed through is the VM's own, to write; one the VM lacks is
+	// left to the layer.
+	for _, through := range []string{"/home/dev/.agent/login.json", "/home/dev/.agent/talks"} {
+		if b := at[through]; b.Source != through || b.ReadOnly {
+			t.Errorf("%s is bound as %+v, want the VM's own, writable", through, b)
+		}
+	}
+	if b, bound := at["/home/dev/.agent/absent"]; bound {
+		t.Errorf("a path the VM lacks is bound as %+v", b)
+	}
+	for _, again := range []string{"/home/dev/.agent/talks/shared", "/home/dev/.local/bin"} {
 		if b := at[again]; b.Source != again || !b.ReadOnly {
 			t.Errorf("the VM's mount %s is bound as %+v, want itself, read-only", again, b)
 		}
@@ -101,15 +117,23 @@ func TestStartHelperRefusesStateOutsideWhatItNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*guestpb.StartHelperRequest){
-		"the root as a layer":               func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/"} },
-		"a layer of the guest's own":        func(r *guestpb.StartHelperRequest) { r.Overlay = []string{privateDir + "/data"} },
-		"a layer over the guest's own":      func(r *guestpb.StartHelperRequest) { r.Overlay = []string{filepath.Dir(privateDir)} },
-		"a layer that is not clean":         func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev/../x"} },
-		"a layer inside another":            func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev", "/home/dev/.agent"} },
-		"a layer that is a private one too": func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev/.agent/state"} },
-		"a seed outside a private one":      func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/login.json"} },
-		"a seed that is a private one":      func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/state"} },
-		"a seed that climbs out":            func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/state/../login.json"} },
+		"the root as a layer":                func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/"} },
+		"a layer of the guest's own":         func(r *guestpb.StartHelperRequest) { r.Overlay = []string{privateDir + "/data"} },
+		"a layer over the guest's own":       func(r *guestpb.StartHelperRequest) { r.Overlay = []string{filepath.Dir(privateDir)} },
+		"a layer that is not clean":          func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev/../x"} },
+		"a layer inside another":             func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev", "/home/dev/.agent"} },
+		"a layer that is a private one too":  func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev/.agent/state"} },
+		"a seed outside a private one":       func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/login.json"} },
+		"a seed that is a private one":       func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/state"} },
+		"a seed that climbs out":             func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/state/../login.json"} },
+		"a path through that is a layer":     func(r *guestpb.StartHelperRequest) { r.Through = []string{"/home/dev"} },
+		"a path through outside every layer": func(r *guestpb.StartHelperRequest) { r.Through = []string{"/etc/agent"} },
+		"a path through that is not clean":   func(r *guestpb.StartHelperRequest) { r.Through = []string{"/home/dev/x/../../../etc"} },
+		"a path through in a private one":    func(r *guestpb.StartHelperRequest) { r.Through = []string{"/home/dev/.agent/state/db"} },
+		"a path through inside another": func(r *guestpb.StartHelperRequest) {
+			r.Through = []string{"/home/dev/.agent/talks", "/home/dev/.agent/talks/one"}
+		},
+		"a path through without a layer at all": func(r *guestpb.StartHelperRequest) { r.Overlay = nil },
 		"a loopback to the session's socket": func(r *guestpb.StartHelperRequest) {
 			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/aether/coord3.sock"}}
 		},

@@ -1,0 +1,279 @@
+//go:build kvm
+
+package vm
+
+import (
+	"database/sql"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	_ "modernc.org/sqlite"
+)
+
+const (
+	// askBroker sends a line to the made-up agent's login broker on the
+	// loopback port and prints the answer.
+	askBroker = `perl -MIO::Socket::INET -e 'alarm 20; for (1..100) { if ($s = IO::Socket::INET->new("127.0.0.1:47630")) { print $s "hello\n"; $a = <$s>; if (defined $a) { print $a; exit 0 } } select(undef, undef, undef, 0.1) } die "no answer: $!"'`
+	// useDatabase adds a row to the made-up agent's database and prints how
+	// many it holds.
+	useDatabase = `AETHER_VM_TEST_HELPER_DB="$HOME/.agent/state/agent.db" /opt/aether-vmtest -test.run '^TestKVMHelperDatabaseNow$' -test.v 2>&1 | grep '^rows '`
+)
+
+// TestKVMHelperDatabaseNow runs inside a VM as the made-up agent: it keeps
+// a database in WAL mode, which works only on a disk of the VM's.
+func TestKVMHelperDatabaseNow(t *testing.T) {
+	path := os.Getenv("AETHER_VM_TEST_HELPER_DB")
+	if path == "" {
+		t.Skip("runs inside a VM for TestKVMHelperKeepsItsAgentsStateBesideItsSession")
+	}
+	db, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var mode string
+	if err = db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal mode %q, %v", mode, err)
+	}
+	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS talks (id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO talks DEFAULT VALUES"); err != nil {
+		t.Fatal(err)
+	}
+	// A second connection reads through the shared memory of the first.
+	other, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	var rows int
+	if err = other.QueryRow("SELECT count(*) FROM talks").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("rows %d\n", rows)
+}
+
+// TestKVMHelperKeepsItsAgentsStateBesideItsSession boots one session VM
+// with a made-up agent's home: a login the agent replaces by rename, one
+// mounted in place that it rewrites, its conversations, and a state
+// directory that is the session's own. Two helpers get the home through a
+// layer, the state directory as their own with the session's config file,
+// the logins and conversations as the session has them, and the agent's
+// login broker on a loopback port. All of it stands after the VM boots
+// again and the helpers start again, and goes with each helper.
+func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
+	h := newCheckoutHost(t)
+	h.e.cfg.Helpers = true
+	ws := domain.WorkspaceID("wshelperstate")
+	base := h.workspace(t, ws, 20)
+	key := fmt.Sprintf("run-vmhstate-%x", time.Now().Unix())
+	rt := &Runtime{vms: h.e}
+
+	src := filepath.Join(filepath.Dir(h.repos), "src-helper-state")
+	t.Cleanup(func() { _ = os.RemoveAll(src) })
+	home, state := filepath.Join(src, "home"), filepath.Join(src, "state")
+	writeHome(t, home, map[string]string{
+		".agent/login/token.json": "token-1", ".agent/pinned.json": "pin-1",
+		".agent/talks/one.txt": "talk-1", ".agent/notes.txt": "notes-1",
+	})
+	for _, dir := range []string{filepath.Join(home, ".agent/state"), filepath.Join(state, "0")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{home, state} {
+		err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(path, 1000, 1000)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const vmHome = "/home/aether"
+	h.session(t, ws, key, base,
+		runtime.Mount{HostPath: home, ContainerPath: vmHome},
+		runtime.Mount{HostPath: home, Subpath: ".agent/pinned.json", ContainerPath: vmHome + "/.agent/pinned.json"},
+		runtime.Mount{HostPath: state, Subpath: "0", ContainerPath: vmHome + "/.agent/state", Kind: runtime.MountState},
+		runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
+	)
+	v := &helperVM{h: h, rt: rt, key: key, refs: map[string]guest.HelperRef{}}
+	v.sh(t, "", `echo config-1 > "$HOME/.agent/state/config.json" && echo session > "$HOME/.agent/state/own.txt"`)
+
+	sockets := t.TempDir()
+	specs := map[string]guest.HelperSpec{}
+	for i, name := range []string{"a", "b"} {
+		specs[name] = guest.HelperSpec{
+			Ref:       guest.HelperRef{Run: "h" + name, Generation: 1, Incarnation: "one"},
+			Trees:     []guest.HelperTree{{Key: "t" + name, ParentKey: key, Commit: base, Branch: "task/" + name}},
+			Sockets:   []guest.Socket{{Port: guest.HelperPortBase + uint32(i), Path: "/run/agent-broker/broker.sock"}},
+			Private:   []string{vmHome + "/.agent/state"},
+			Overlay:   []string{vmHome},
+			Seed:      []string{vmHome + "/.agent/state/config.json", vmHome + "/.agent/state/absent.json"},
+			Through:   []string{vmHome + "/.agent/login", vmHome + "/.agent/pinned.json", vmHome + "/.agent/talks", vmHome + "/.agent/absent"},
+			Loopbacks: []guest.Loopback{{Port: 47630, Path: "/run/agent-broker/broker.sock"}},
+			UID:       1000, GID: 1000,
+		}
+		namedSocket(t, filepath.Join(sockets, name+".sock"), name)
+	}
+	// start is what a caller does at first and again after a boot.
+	start := func() {
+		t.Helper()
+		if v.client, err = rt.HelperClient(t.Context(), domain.RunID(key)); err != nil {
+			t.Fatal(err)
+		}
+		if v.git, err = rt.Git(t.Context(), domain.RunID(key)); err != nil {
+			t.Fatal(err)
+		}
+		for name, s := range specs {
+			if err = rt.LinkHelperSockets(domain.RunID(key), map[uint32]string{s.Sockets[0].Port: filepath.Join(sockets, name+".sock")}); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err = v.client.StartHelper(t.Context(), s); err != nil {
+					t.Fatal(err)
+				}
+				if err = v.git.Cut(t.Context(), s.Ref, s.Trees[0].Key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.refs[s.Ref.Run] = s.Ref
+		}
+	}
+	start()
+	info, err := v.client.Ping(t.Context())
+	if err != nil || !slices.Equal(info.HelperLacks, []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}) {
+		t.Fatalf("the guest lists %v as what a helper lacks, %v", info.HelperLacks, err)
+	}
+	host := func(rel string) string {
+		t.Helper()
+		data, readErr := os.ReadFile(filepath.Join(home, rel))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return strings.TrimSpace(string(data))
+	}
+	const logins = `cat "$HOME/.agent/login/token.json" "$HOME/.agent/pinned.json" "$HOME/.agent/talks/one.txt"`
+	// everyone reads what the session, both helpers and the host have of
+	// the agent's logins and its conversation.
+	everyone := func(want string) {
+		t.Helper()
+		for _, run := range []string{"", "ha", "hb"} {
+			if got := v.sh(t, run, logins); got != want {
+				t.Fatalf("%q reads %q of the logins and the conversation, want %q", run, got, want)
+			}
+		}
+		if got := host(".agent/login/token.json") + "\n" + host(".agent/pinned.json") + "\n" + host(".agent/talks/one.txt"); got != want {
+			t.Fatalf("the host reads %q of the logins and the conversation, want %q", got, want)
+		}
+	}
+	everyone("token-1\npin-1\ntalk-1")
+
+	// Helper a's agent renews one login by rename and the other in place,
+	// and goes on in its conversation.
+	v.sh(t, "ha", `echo token-2 > "$HOME/.agent/login/token.json.new" && mv "$HOME/.agent/login/token.json.new" "$HOME/.agent/login/token.json" && echo pin-2 > "$HOME/.agent/pinned.json" && echo talk-2 > "$HOME/.agent/talks/one.txt"`)
+	everyone("token-2\npin-2\ntalk-2")
+	// The session's agent does, and the helpers read it.
+	v.sh(t, "", `echo token-3 > "$HOME/.agent/login/token.json.new" && mv "$HOME/.agent/login/token.json.new" "$HOME/.agent/login/token.json" && echo pin-3 > "$HOME/.agent/pinned.json"`)
+	everyone("token-3\npin-3\ntalk-2")
+
+	// What a helper writes elsewhere in the home is its own.
+	for _, name := range []string{"a", "b"} {
+		v.sh(t, "h"+name, fmt.Sprintf(`echo %[1]s > "$HOME/.agent/notes.txt" && echo %[1]s > "$HOME/made.txt" && mkdir -p "$HOME/.agent/absent" && echo %[1]s > "$HOME/.agent/absent/own.txt"`, name))
+	}
+	// Its state directory starts with the session's config file, and its
+	// database works there.
+	for _, name := range []string{"a", "b"} {
+		if got := v.sh(t, "h"+name, `cat "$HOME/.agent/state/config.json"; ls "$HOME/.agent/state" | tr '\n' ' '`); got != "config-1\nconfig.json" {
+			t.Fatalf("helper %s starts with %q in its state directory", name, got)
+		}
+		v.sh(t, "h"+name, fmt.Sprintf(`echo config-%s > "$HOME/.agent/state/config.json"`, name))
+		if got := v.sh(t, "h"+name, useDatabase); got != "rows 1" {
+			t.Fatalf("helper %s's database: %q", name, got)
+		}
+	}
+	// own is what stays each helper's and what stays the session's.
+	own := func() {
+		t.Helper()
+		for _, name := range []string{"a", "b"} {
+			want := strings.Join([]string{name, name, name, "config-" + name, name + " answers hello"}, "\n")
+			if got := v.sh(t, "h"+name, `cat "$HOME/.agent/notes.txt" "$HOME/made.txt" "$HOME/.agent/absent/own.txt" "$HOME/.agent/state/config.json" && `+askBroker); got != want {
+				t.Fatalf("helper %s reads\n%s\nwant\n%s", name, got, want)
+			}
+		}
+		if got := v.sh(t, "", `cat "$HOME/.agent/notes.txt" "$HOME/.agent/state/config.json" "$HOME/.agent/state/own.txt"; ls -d "$HOME/made.txt" "$HOME/.agent/absent" "$HOME/.agent/state/agent.db" 2>/dev/null | grep -c .`); got != "notes-1\nconfig-1\nsession\n0" {
+			t.Fatalf("the session reads %q of what the helpers wrote", got)
+		}
+		if got := host(".agent/notes.txt"); got != "notes-1" {
+			t.Fatalf("the host reads %q of a file a helper wrote in its layer", got)
+		}
+		if _, statErr := os.Stat(filepath.Join(home, "made.txt")); statErr == nil {
+			t.Fatal("a file a helper made in its layer reached the host")
+		}
+		// The session reaches no helper's broker port.
+		if code, out := v.run(t, "", "", `perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new("127.0.0.1:47630") ? 0 : 1)'`); code == 0 {
+			t.Fatalf("the session connects to a helper's loopback port: %s", out)
+		}
+	}
+	own()
+
+	// The VM boots again: the helpers start again and find what they had.
+	run := domain.RunID(key)
+	h.git.StopDiffWatch(run)
+	if err = h.e.stop(t.Context(), key, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.e.start(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.git.StartDiffWatch(t.Context(), ws, run); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	everyone("token-3\npin-3\ntalk-2")
+	own()
+	for _, name := range []string{"a", "b"} {
+		if got := v.sh(t, "h"+name, useDatabase); got != "rows 2" {
+			t.Fatalf("helper %s's database after the boot: %q", name, got)
+		}
+	}
+	v.sh(t, "hb", `echo token-4 > "$HOME/.agent/login/token.json.new" && mv "$HOME/.agent/login/token.json.new" "$HOME/.agent/login/token.json" && echo pin-4 > "$HOME/.agent/pinned.json"`)
+	everyone("token-4\npin-4\ntalk-2")
+
+	// Each helper goes, and nothing of it stays in the VM.
+	for _, s := range specs {
+		if err = v.client.QuiesceHelper(t.Context(), s.Ref); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = v.git.Park(t.Context(), s.Ref, s.Trees[0].Key, true); err != nil {
+			t.Fatal(err)
+		}
+		if err = v.client.RemoveHelper(t.Context(), s.Ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, left := v.run(t, "", "0:0", `ls -d /run/aether-guest/helpers/h* /run/aether-guest/data/helpers/h* /sys/fs/cgroup/session/helpers/*/ 2>/dev/null | grep -c .; grep -c -e aether-guest/helpers/ -e cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
+	if left != "0\n0\n0" {
+		t.Fatalf("the helpers left a directory, a mount or a link: %s", left)
+	}
+	if got := v.sh(t, "", logins+` && cat "$HOME/.agent/notes.txt" "$HOME/.agent/state/config.json"`); got != "token-4\npin-4\ntalk-2\nnotes-1\nconfig-1" {
+		t.Fatalf("after the helpers went the session reads %q", got)
+	}
+}
