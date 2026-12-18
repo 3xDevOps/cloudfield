@@ -4614,6 +4614,32 @@ CREATE TABLE limit_episodes (
 	PRIMARY KEY (run_id, kind, limit_value)
 ) WITHOUT ROWID;
 `,
+	// v195: a size operation is one restart of a session's sandbox at
+	// another size, recorded before the sandbox stops. A session has at
+	// most one that has not ended. released_at ends the size a finished
+	// operation gave: the session's next sandbox has the launch size.
+	`
+CREATE TABLE run_size_ops (
+	id           TEXT PRIMARY KEY,
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	from_size    TEXT NOT NULL,
+	from_memory  INTEGER NOT NULL,
+	to_size      TEXT NOT NULL,
+	to_memory    INTEGER NOT NULL,
+	by_agent     INTEGER NOT NULL,
+	asked_by     TEXT NOT NULL DEFAULT '',
+	reason       TEXT NOT NULL DEFAULT '',
+	state        TEXT NOT NULL CHECK (state IN ('pending', 'stopping', 'starting', 'reverting', 'done', 'undone', 'dropped')),
+	detail       TEXT NOT NULL DEFAULT '',
+	created_at   INTEGER NOT NULL,
+	updated_at   INTEGER NOT NULL,
+	ended_at     INTEGER,
+	released_at  INTEGER
+);
+CREATE UNIQUE INDEX idx_run_size_ops_open ON run_size_ops(run_id) WHERE ended_at IS NULL;
+CREATE INDEX idx_run_size_ops_run ON run_size_ops(run_id, created_at);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
