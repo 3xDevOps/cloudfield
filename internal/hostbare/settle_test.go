@@ -23,7 +23,7 @@ const vm1 = "bare-tlocal-vm1"
 
 // slow is the stand-in engine with a call that can be made to wait: a
 // List before it looks, a CreateBare before it makes the VM, a Start
-// before it starts, or a Destroy once the VM is gone.
+// before it starts and once it has, or a Destroy once the VM is gone.
 type slow struct {
 	*baretest.Engine
 	mu     sync.Mutex
@@ -70,7 +70,9 @@ func (e *slow) CreateBare(ctx context.Context, key string, s vm.BareSpec) error 
 
 func (e *slow) Start(ctx context.Context, key string) error {
 	e.at("start")
-	return e.Engine.Start(ctx, key)
+	err := e.Engine.Start(ctx, key)
+	e.at("started")
+	return err
 }
 
 func (e *slow) Destroy(ctx context.Context, key string) error {
@@ -320,6 +322,28 @@ func TestAVMIsListedOnlyWhileItIs(t *testing.T) {
 	}
 	_, err := w.vms().Create(t.Context(), req)
 	wantCode(t, "a repeat of the create of a VM that is gone", err, codes.PermissionDenied)
+}
+
+// A create whose VM came up only once its end had passed answers with no
+// running VM, and leaves none.
+func TestACreateThatEndedBeforeItWasUpMakesNoVM(t *testing.T) {
+	w, engine := newSlowWorker(t)
+	started := engine.pause(t, "started")
+	created := make(chan error, 1)
+	go func() {
+		_, err := w.vms().Create(context.Background(), w.request(1))
+		created <- err
+	}()
+	<-started.reached
+	w.offset.Store(int64(48 * time.Hour))
+	started.resume()
+	wantCode(t, "a create that was up past its VM's end", <-created, codes.Unavailable)
+	if got := w.listed(); len(got) != 0 {
+		t.Errorf("the list is %v", got)
+	}
+	if w.holds() {
+		t.Error("the engine still holds the VM")
+	}
 }
 
 // What a destroy that stopped half way left of a VM is no VM: after a

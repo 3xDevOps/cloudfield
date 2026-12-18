@@ -111,6 +111,37 @@ func TestABareVMsLifetimeRunsFromItsFirstBoot(t *testing.T) {
 	}
 }
 
+// What a start does before the unit can take long. A VM whose end passes
+// meanwhile is not started, and one that is started runs only what is
+// left then.
+func TestAStartCountsWhatIsLeftAsTheUnitStarts(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.units.versionTakes = 600 * time.Millisecond
+	spec := BareSpec{Image: bareImage, CPUMillis: 1000, MemoryBytes: 1 << 30, EndsAt: time.Now().Add(2 * time.Second)}
+	if err := host.CreateBare(t.Context(), "bare-tlocal-a", spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Start(t.Context(), "bare-tlocal-a"); err != nil {
+		t.Fatal(err)
+	}
+	if left := runtimeMax(t, h.units.last().properties); left > time.Until(spec.EndsAt)+h.units.versionTakes/2 {
+		t.Errorf("the unit runs %s, and the VM ends in %s", left, time.Until(spec.EndsAt))
+	}
+	starts := len(h.units.started)
+
+	spec.EndsAt = time.Now().Add(300 * time.Millisecond)
+	if err := host.CreateBare(t.Context(), "bare-tlocal-b", spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Start(t.Context(), "bare-tlocal-b"); err == nil || !strings.Contains(err.Error(), "ended at") {
+		t.Errorf("a start that reached the unit past the VM's end = %v", err)
+	}
+	if len(h.units.started) != starts {
+		t.Errorf("the unit was started with %v", h.units.last().properties)
+	}
+}
+
 func TestEngineRefusesABareVMWithMoreThanItsImage(t *testing.T) {
 	h := newHarness(t)
 	ends := time.Now().Add(time.Minute)
