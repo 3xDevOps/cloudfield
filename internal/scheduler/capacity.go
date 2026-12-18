@@ -98,11 +98,11 @@ func (s *Scheduler) runLimits(ctx context.Context, override domain.RunLimits) (d
 	if err != nil {
 		return domain.RunLimits{}, fmt.Errorf("scheduler: read server session limits: %w", err)
 	}
-	return domain.RunLimits{
+	return s.cfg.Operator.ClampRun(domain.RunLimits{
 		CPUs:        cmp.Or(override.CPUs, server.CPUs, s.cfg.RunCPULimit),
 		MemoryBytes: cmp.Or(override.MemoryBytes, server.MemoryBytes, s.cfg.RunMemoryBytes),
 		Pids:        cmp.Or(override.Pids, server.Pids, s.cfg.RunPidsLimit),
-	}, nil
+	}), nil
 }
 
 // memoryFloor is the host memory admission keeps available.
@@ -222,7 +222,7 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 	}
 	defer func() { <-s.capacityGate }()
 	if err = s.checkCompute(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errBootHeld, err)
 	}
 	if s.startsClosed {
 		return nil, ErrServerUpdating

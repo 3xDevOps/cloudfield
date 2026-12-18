@@ -74,3 +74,27 @@ func TestOperatorManagedSuperAdmin(t *testing.T) {
 		t.Fatalf("read: %+v %v", got, err)
 	}
 }
+
+func TestOperatorCeilingForSuperAdmin(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"team_id":"tabcdefghijkl","operator-owns":false,"compute":"active","seq":1,"limits":{"vcpus":2,"memory_bytes":2147483648}}`)
+	if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := operator.Open(filepath.Join(dir, "missing"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEnv(t, func(c *Config) { c.Operator = p; c.RunLimits = domain.RunLimits{CPUs: 4, MemoryBytes: 8 << 30} })
+	asSuperAdmin(t, e)
+	asked := protocol.RunLimits{CPUs: 8, MemoryBytes: 6 << 30}
+	got, err := e.srv.grantedLimits(t.Context(), e.member.ID, nil, &asked)
+	if err != nil || got.CPUs != 2 || got.MemoryBytes != 2<<30 {
+		t.Fatalf("granted %+v: %v", got, err)
+	}
+	wantDenied(t, controlClient(t, e).Call(protocol.MethodServerRunLimits, protocol.ServerRunLimitsParams{CPUs: &asked.CPUs}, nil), "raise CPU limit")
+	var reported protocol.ServerRunLimits
+	if err := controlClient(t, e).Call(protocol.MethodServerRunLimits, struct{}{}, &reported); err != nil || reported.Effective.CPUs != 2 || reported.Effective.MemoryBytes != 2<<30 {
+		t.Fatalf("reported %+v: %v", reported, err)
+	}
+}

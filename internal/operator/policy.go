@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
@@ -133,6 +134,21 @@ func (p *Policy) Status() Status {
 func (p *Policy) Boot() (int, int64) {
 	s := p.Current().Settings
 	return s.BootVCPUs, s.BootMemoryBytes
+}
+
+// ClampRun caps an explicit request or a resolved boot size. An omitted
+// field must still inherit the local default when it is smaller.
+func (p *Policy) ClampRun(l domain.RunLimits) domain.RunLimits {
+	current := p.Status()
+	cpu := ceiling(current.Settings.BootVCPUs, current.Limits.VCPUs)
+	memory := ceiling(current.Settings.BootMemoryBytes, current.Limits.MemoryBytes)
+	if cpu > 0 {
+		l.CPUs = min(l.CPUs, float64(cpu))
+	}
+	if memory > 0 {
+		l.MemoryBytes = min(l.MemoryBytes, memory)
+	}
+	return l
 }
 
 func (p *Policy) holds() (bool, bool) {
@@ -333,6 +349,9 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	}
 	if v.Seq <= old.Seq {
 		return fmt.Errorf("seq must exceed %d", old.Seq)
+	}
+	if v.limits.VCPUs > runtime.NumCPU() {
+		return errors.New("vcpus exceeds machine CPUs")
 	}
 	if v.Settings.BootVCPUs > runtime.NumCPU() {
 		return errors.New("boot_vcpus exceeds machine CPUs")

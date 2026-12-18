@@ -5,9 +5,12 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -121,5 +124,65 @@ func TestOperatorPauseKeepsContainer(t *testing.T) {
 	paused.Store(false)
 	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOperatorEndWaitsForCompute(t *testing.T) {
+	for _, hold := range []string{"pause", "reboot"} {
+		t.Run(hold, func(t *testing.T) {
+			clock, advance := movableClock()
+			var paused atomic.Bool
+			e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+				cfg.Now = clock
+				cfg.captureAnswer = 50 * time.Millisecond
+				cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
+			})
+			run := e.launchACP(t, "say pong")
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			e.sleepRun(t, run.ID)
+			paused.Store(hold == "pause")
+			e.sched.rebooting.Store(hold == "reboot")
+			if err := e.end(t, run.ID, "close"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the pending save", func() bool {
+				state := e.sched.Sandbox(run.ID)
+				return state.RetryAt != "" && state.Step == protocol.SandboxStepWaitToSave
+			})
+			if tries, ending := e.bootTries(run.ID); !ending || tries != 0 || vr.boots.Load() != 0 || e.rt.byName(string(run.ID)) == nil {
+				t.Fatalf("ending %v, retries %d, boots %d, VM kept %v", ending, tries, vr.boots.Load(), e.rt.byName(string(run.ID)) != nil)
+			}
+			paused.Store(false)
+			e.sched.rebooting.Store(false)
+			advance(time.Minute)
+			waitFor(t, "the end to finish", func() bool {
+				e.sched.drainOne(t.Context())
+				_, ending := e.bootTries(run.ID)
+				return !ending
+			})
+			e.waitEnded(t, run.ID)
+			if len(e.git.commitsFor(run.ID)) != 1 || vr.boots.Load() != 1 || e.rt.byName(string(run.ID)) != nil {
+				t.Fatalf("commits %q, boots %d, VM kept %v", e.git.commitsFor(run.ID), vr.boots.Load(), e.rt.byName(string(run.ID)) != nil)
+			}
+		})
+	}
+}
+
+func TestOperatorBootLimits(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"team_id":"tabcdefghijkl","operator-owns":false,"compute":"active","seq":1,"limits":{"vcpus":2,"memory_bytes":2147483648},"settings":{"boot_vcpus":1,"boot_memory_bytes":4294967296}}`)
+	if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := operator.Open(filepath.Join(dir, "missing"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEnv(t, func(c *Config) { c.Operator = policy; c.RunCPULimit = 4; c.RunMemoryBytes = 8 << 30 })
+	for _, override := range []domain.RunLimits{{}, {CPUs: 8, MemoryBytes: 8 << 30}} {
+		got, err := e.sched.runLimits(t.Context(), override)
+		if err != nil || got.CPUs != 1 || got.MemoryBytes != 2<<30 {
+			t.Fatalf("boot limits %+v: %v", got, err)
+		}
 	}
 }

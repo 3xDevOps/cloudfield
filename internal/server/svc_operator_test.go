@@ -80,3 +80,18 @@ func TestOperatorStatusAfterRestart(t *testing.T) {
 		t.Fatalf("audit: %v %v", entries, err)
 	}
 }
+
+func TestOperatorSocketKeepsExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "operator.sock")
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc := &operatorService{d: Deps{DataDir: dir}}
+	if err := svc.Start(t.Context()); err == nil {
+		t.Fatal("replaced a regular file")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+		t.Fatalf("file: %q, %v", data, err)
+	}
+}
