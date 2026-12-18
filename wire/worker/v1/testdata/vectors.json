@@ -1,0 +1,22 @@
+[
+  {"message": "DescribeRequest", "json": {"version": 1, "minVersion": 1}, "hex": "08011001"},
+  {"message": "DescribeReply", "json": {"version": 1, "minVersion": 1, "team": "tlocal", "kinds": ["KIND_BARE"], "maxLifetimeSeconds": "86400"}, "hex": "080110011a06746c6f63616c2201012880a305"},
+  {"message": "VMSpec", "json": {"kind": "KIND_BARE", "image": "registry.example/tools/base@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "cpuMillis": 1500, "memoryBytes": "1073741824", "lifetimeSeconds": "600"}, "hex": "0801126372656769737472792e6578616d706c652f746f6f6c732f62617365407368613235363a3031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656618dc0b20808080800428d804"},
+  {"message": "CreateRequest", "json": {"vmId": "job7", "spec": {"kind": "KIND_BARE", "image": "registry.example/tools/base@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "cpuMillis": 1000, "memoryBytes": "536870912", "lifetimeSeconds": "60"}, "grant": "eyJ2IjoxfQ.c2ln"}, "hex": "0a046a6f623712720801126372656769737472792e6578616d706c652f746f6f6c732f62617365407368613235363a3031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656618e807208080808002283c1a0f65794a32496a6f7866512e63326c6e"},
+  {"message": "VM", "json": {"generation": "3", "vmId": "job7", "team": "tlocal", "kind": "KIND_BARE", "image": "registry.example/tools/base@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "state": "VM_STATE_RUNNING", "endsAtUnix": "1797552000"}, "hex": "0a046a6f62371206746c6f63616c1801226372656769737472792e6578616d706c652f746f6f6c732f62617365407368613235363a3031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656628013080ef91d9063803"},
+  {"message": "CreateReply", "json": {"vm": {"vmId": "job7", "team": "tlocal", "kind": "KIND_BARE", "state": "VM_STATE_ENDED", "endsAtUnix": "1797552000"}, "repeat": true}, "hex": "0a180a046a6f62371206746c6f63616c180128023080ef91d9061001"},
+  {"message": "EndRequest", "json": {"vmId": "job7"}, "hex": "0a046a6f6237"},
+  {"message": "EndReply", "json": {"existed": true}, "hex": "0801"},
+  {"message": "ListRequest", "json": {}, "hex": ""},
+  {"message": "ListReply", "json": {"vms": [{"vmId": "a"}, {"vmId": "b", "team": "tlocal"}]}, "hex": "0a030a01610a0b0a01621206746c6f63616c"},
+  {"message": "StartRequest", "json": {"generation": "3", "vmId": "job7", "processId": "p1", "argv": ["/bin/sh", "-c", "echo hi"], "env": ["PATH=/usr/bin:/bin", "LANG=C"], "dir": "/tmp", "user": "1000:1000"}, "hex": "0a046a6f6237120270311a072f62696e2f73681a022d631a076563686f2068692212504154483d2f7573722f62696e3a2f62696e22064c414e473d432a042f746d703209313030303a313030303803"},
+  {"message": "StartReply", "json": {"repeat": true, "startExitCode": 127, "startError": "no such file"}, "hex": "0801107f1a0c6e6f20737563682066696c65"},
+  {"message": "ReadRequest", "json": {"vmId": "job7", "processId": "p1", "stream": "STREAM_STDERR", "offset": "4096", "maxBytes": 1024, "waitMillis": 2000}, "hex": "0a046a6f623712027031180220802028800830d00f"},
+  {"message": "ReadReply", "json": {"offset": "4096", "data": "aGkK", "eof": true}, "hex": "088020120368690a1801"},
+  {"message": "WriteRequest", "json": {"vmId": "job7", "processId": "p1", "data": "aGkK", "close": true}, "hex": "0a046a6f6237120270311a0368690a2001"},
+  {"message": "WriteReply", "json": {"written": 3}, "hex": "0803"},
+  {"message": "SignalRequest", "json": {"vmId": "job7", "processId": "p1", "signal": 15}, "hex": "0a046a6f623712027031180f"},
+  {"message": "SignalReply", "json": {}, "hex": ""},
+  {"message": "StatusRequest", "json": {"vmId": "job7", "processId": "p1", "waitMillis": 500}, "hex": "0a046a6f62371202703118f403"},
+  {"message": "StatusReply", "json": {"exited": true, "exitCode": 143}, "hex": "0801108f01"}
+]
