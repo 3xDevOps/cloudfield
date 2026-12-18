@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,15 +19,17 @@ import (
 // session of the mock agent in a real VM over a member home of made-up
 // files. In the guest the agent's own login reads as the home's, and
 // another agent's login, the SSH key, the gh login and a dotfile are
-// absent. A dotfile the session writes stays on its own disk and out of
-// the member home. Idle past its stop mark the VM is stopped with no
-// memory saved, and the next prompt boots it from its disks: another boot
-// of the guest, with the file the session wrote and still none of the
-// others.
+// absent, as the session's own user reads them. The home is that user's
+// alone, and so is the read-only directory of its GitHub token. A dotfile
+// the session writes stays out of the member home. Idle past its stop mark
+// the VM is stopped with no memory saved and its token removed, and the
+// next prompt boots it from its disks: another boot of the guest, with the
+// file the session wrote, a new token and still none of the others.
 func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
+	tokens := &vmStateTokens{state: func() string { return "" }}
 	e, _, _ := kvmEnhancedSession(t, func(cfg *Config) {
 		// The mock stands in for an agent that resumes its conversation.
-		cfg.ScopedSessions, cfg.sleepAnyAgent = true, true
+		cfg.ScopedSessions, cfg.sleepAnyAgent, cfg.RepositoryTokens = true, true, tokens
 		cfg.VMSleepAfter, cfg.VMUnloadAfter = 2*time.Second, 5*time.Second
 	})
 	vms := e.cfg.Runtime.(runtime.SaveRuntime)
@@ -48,6 +51,10 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	e.ws.Origin = "https://github.com/example/alpha.git"
+	if err = e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatalf("launch over the made-up home: %v", err)
@@ -64,8 +71,11 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 	})
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sched.mu.Lock()
-	home := e.sched.runs[run.ID].home
+	home, user := e.sched.runs[run.ID].home, e.sched.runs[run.ID].runUser
 	e.sched.mu.Unlock()
+	uid, gid, _ := strings.Cut(user, ":")
+	// As the session's own user, with none of root's reach.
+	asUser := "setpriv --reuid=" + uid + " --regid=" + gid + " --clear-groups "
 
 	guest := func(script string) string {
 		t.Helper()
@@ -84,14 +94,32 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 		t.Helper()
 		return strings.TrimSpace(guest("for f in " + strings.Join(paths, " ") + `; do [ ! -e "$f" ] && [ ! -L "$f" ] || echo "$f"; done`))
 	}
-	if got := guest("cat .claude/.credentials.json"); got != own {
-		t.Fatalf("the agent's own login reads %q in the session, want the home's", got)
+	if got := guest(asUser + "cat .claude/.credentials.json"); got != own {
+		t.Fatalf("the agent's own login reads %q to the session's user, want the home's", got)
+	}
+	if got := strings.TrimSpace(guest("stat -c '%u:%g %a' .")); got != user+" 700" {
+		t.Fatalf("the session's home is %q, want %s 700", got, user)
+	}
+	token := func() string {
+		t.Helper()
+		owners := strings.Fields(guest("stat -c '%u:%g' " + repositoryTokenMount + " " + repositoryTokenMount + "/" + ghHosts + " " + repositoryTokenMount + "/" + gitCredentials))
+		if !slices.Equal(owners, []string{user, user, user}) {
+			t.Fatalf("the token directory and its files belong to %v, want %s", owners, user)
+		}
+		if out := strings.TrimSpace(guest(asUser + "sh -c 'touch " + repositoryTokenMount + "/x 2>/dev/null && echo written; exit 0'")); out != "" {
+			t.Fatal("the session's user wrote its token directory")
+		}
+		return guest(asUser + "cat " + repositoryTokenMount + "/" + gitCredentials)
+	}
+	first := token()
+	if !strings.Contains(first, "made-up-token-") {
+		t.Fatalf("the session's git credential reads %q", first)
 	}
 	if got := seen(absent); got != "" {
 		t.Fatalf("the session sees %q of the member home", got)
 	}
 	boot := guest("cat /proc/sys/kernel/random/boot_id")
-	guest("echo from-the-session > .bashrc && echo from-the-session > .written-in-the-session")
+	guest(asUser + "sh -c 'echo from-the-session > .bashrc && echo from-the-session > .written-in-the-session'")
 	if data, readErr := os.ReadFile(filepath.Join(homePath, ".bashrc")); readErr != nil || string(data) != "made-up dotfile\n" {
 		t.Fatalf("the member's ~/.bashrc reads %q, %v after the session wrote its own", data, readErr)
 	}
@@ -109,6 +137,9 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 	if saved, savedErr := vms.SavedMemory(t.Context(), cid); savedErr != nil || saved != 0 {
 		t.Fatalf("the stopped VM has %d bytes of memory on disk, %v; want none", saved, savedErr)
 	}
+	waitFor(t, "the stopped VM's token removed", func() bool {
+		return len(holders(t, "made-up-token", filepath.Join(e.sched.accountConfigRoot(), string(run.ID)))) == 0
+	})
 	if _, err = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after the stop"}, false, nil); err != nil {
 		t.Fatalf("a prompt to the stopped session: %v", err)
 	}
@@ -122,7 +153,10 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 	if got := seen(absent[:3]); got != "" {
 		t.Fatalf("after the start from its disks the session sees %q of the member home", got)
 	}
-	if got := guest("cat .claude/.credentials.json"); got != own {
+	if got := guest(asUser + "cat .claude/.credentials.json"); got != own {
 		t.Fatalf("after the start from its disks the agent's own login reads %q", got)
+	}
+	if again := token(); again == first || !strings.Contains(again, "made-up-token-") {
+		t.Fatalf("after the start from its disks the git credential reads %q, was %q; want a new token", again, first)
 	}
 }

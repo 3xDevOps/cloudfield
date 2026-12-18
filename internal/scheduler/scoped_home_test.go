@@ -3,12 +3,14 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -96,8 +98,15 @@ func TestAScopedSessionSeesOnlyItsAgentOfTheHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer := plan.Mounts[0]
-	if layer.ContainerPath != "/root" || layer.Kind != runtime.MountScratch || layer.HostPath != filepath.Join(s.scratchRoot(), "run-1", "home") {
-		t.Fatalf("the session's home is %+v, want a layer of its own", layer)
+	if layer.ContainerPath != "/root" || layer.Kind != "" || layer.Subpath != "" || layer.HostPath != filepath.Join(s.scratchRoot(), "run-1", "home") {
+		t.Fatalf("the session's home is %+v, want a directory of its own", layer)
+	}
+	info, err := os.Stat(layer.HostPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := info.Sys().(*syscall.Stat_t); info.Mode().Perm() != 0o700 || fmt.Sprintf("%d:%d", owner.Uid, owner.Gid) != plan.User {
+		t.Fatalf("the session's home is %s of %d:%d, want 0700 of the session's user %s", info.Mode().Perm(), owner.Uid, owner.Gid, plan.User)
 	}
 	got := fromHome(t, plan, s.cfg.Homes.Root())
 	want := map[string]bool{
@@ -215,7 +224,7 @@ func TestAScopedSignInGetsTheProgramAndTheLoginItMakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layer := plan.Mounts[0]; layer.ContainerPath != "/root" || layer.Kind != runtime.MountScratch || layer.HostPath != filepath.Join(s.scratchRoot(), "sign-in-"+string(sign)) {
+	if layer := plan.Mounts[0]; layer.ContainerPath != "/root" || layer.Kind != "" || layer.HostPath != filepath.Join(s.scratchRoot(), "sign-in-"+string(sign)) {
 		t.Fatalf("the sign-in's home is %+v, want a layer of its own", layer)
 	}
 	got := fromHome(t, plan, s.cfg.Homes.Root())

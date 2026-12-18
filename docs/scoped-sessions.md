@@ -18,8 +18,9 @@ sudo systemctl restart cloudfield-server
 
 ## What a scoped session sees of the home
 
-The session's home is a directory of its own on the session's disk. It is
-removed with the sandbox. From the member's home the server mounts only:
+The session's home is a directory of its own that the server keeps with
+the sandbox's files and removes with them. Only the session's user reads
+it. From the member's home the server mounts only:
 
 | Path | In the session |
 | -- | -- |

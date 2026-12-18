@@ -250,7 +250,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			if scope, err = scopeFor(profile, purpose == EnvironmentPurposeLogin, run.AccountLogin.Added()); err != nil {
 				return nil, err
 			}
-			if homeMount, err = s.scopedHomeLayer(run, purpose, home); err != nil {
+			if homeMount, err = s.scopedHomeLayer(run, purpose, home, user); err != nil {
 				return nil, err
 			}
 			viewHome = ""

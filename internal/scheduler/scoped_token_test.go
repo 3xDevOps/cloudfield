@@ -79,8 +79,8 @@ func newTokenBroker(t *testing.T) (*tokenBroker, *repotoken.Client) {
 	dir := t.TempDir()
 	file := func(name string, data []byte) string {
 		name = filepath.Join(dir, name)
-		if err := os.WriteFile(name, data, 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(name, data, 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		return name
 	}

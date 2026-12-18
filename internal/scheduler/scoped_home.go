@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -199,18 +200,28 @@ func accountFiles(profile harness.Profile) []string {
 }
 
 // scopedHomeLayer is the home of a scoped session or sign-in: a directory
-// of its own, which a session VM keeps on its own disk, in place of the
-// member home.
-func (s *Scheduler) scopedHomeLayer(run *domain.Run, purpose EnvironmentPurpose, home string) (runtime.Mount, error) {
+// of its own among the sandbox's files, in place of the member home, which
+// only user reads. It is user's, not root's: the VM runtime forwards the
+// sockets of a directory only root writes, and the session writes this one.
+func (s *Scheduler) scopedHomeLayer(run *domain.Run, purpose EnvironmentPurpose, home, user string) (runtime.Mount, error) {
 	name := filepath.Join(string(run.ID), "home")
 	if purpose == EnvironmentPurposeLogin {
 		name = signInScratchTag + string(run.AccountLogin)
 	}
-	layer, err := s.ensureScratch(name)
-	if err != nil {
-		return runtime.Mount{}, err
+	layer := filepath.Join(s.scratchRoot(), name)
+	uid, gid, _ := strings.Cut(user, ":")
+	u, uidErr := strconv.Atoi(uid)
+	g, gidErr := strconv.Atoi(gid)
+	if err := errors.Join(uidErr, gidErr); err != nil {
+		return runtime.Mount{}, fmt.Errorf("scheduler: %w: the session user %q is not a uid:gid to give the home to", ErrScopedSessions, user)
 	}
-	return runtime.Mount{HostPath: layer, ContainerPath: home, Kind: runtime.MountScratch}, nil
+	if err := os.MkdirAll(layer, 0o700); err != nil {
+		return runtime.Mount{}, fmt.Errorf("scheduler: create the scoped home: %w", err)
+	}
+	if err := errors.Join(os.Chmod(layer, 0o700), os.Lchown(layer, u, g)); err != nil {
+		return runtime.Mount{}, fmt.Errorf("scheduler: give the scoped home to the session's user: %w", err)
+	}
+	return runtime.Mount{HostPath: layer, ContainerPath: home}, nil
 }
 
 // scopedHomeMounts are the mounts of a scoped session or sign-in from the
