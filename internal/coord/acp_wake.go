@@ -350,6 +350,23 @@ type wakeRefusal struct {
 	opens uint64
 }
 
+// EnhancedWakeEnded records a sign-in refusal even after the agent streamed
+// a reply. A successful wake can have begun admission in the old opening
+// but reached the replacement: its delivery supersedes the old refusal.
+func (s *Service) EnhancedWakeEnded(run domain.RunID, refused bool) {
+	if s.cfg.Disabled || !s.enterRun(run) {
+		return
+	}
+	defer s.leaveRun(run)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if refused {
+		s.enhancedRefusals[run] = wakeRefusal{opens: s.enhancedOpens[run]}
+	} else {
+		delete(s.enhancedRefusals, run)
+	}
+}
+
 func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 	if s.cfg.Disabled || !s.enterRun(run) {
 		return

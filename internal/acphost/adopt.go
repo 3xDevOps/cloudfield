@@ -78,7 +78,7 @@ func (s *Session) adopt(openTurn bool) error {
 	case openTurn && a.PromptTurn == started.Turn:
 		s.turnActive = true
 		s.stateLocked(TurnState{Working: true, Reason: "prompt"})
-		go s.runTurn(nil, &turnAck{done: make(chan struct{})}, func() {})
+		go s.runTurn(nil, &turnAck{done: make(chan struct{}), mailWake: started.Origin == mailOrigin}, func() {})
 	case openTurn:
 		// The server went away before the turn's prompt reached the keeper,
 		// whose prompt, if any, is an earlier turn's.

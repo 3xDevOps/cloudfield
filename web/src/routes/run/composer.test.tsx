@@ -102,8 +102,8 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
   })
 
-  it('keeps the resume description accessible without repeating the checkout callout below the box', () => {
-    open({ publish_refusals: [{ branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' }] })
+  it.each(['checkout-kept', 'publish-failed'] as const)('keeps the resume description accessible without repeating a %s callout', (outcome) => {
+    open({ publish_refusals: [{ branch: 'preview', outcome, kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'local work' }] })
     const hint = screen.getByText(/Resume starts a new sandbox with the checkout Cloudfield kept/)
     expect(hint.className).toContain('sr-only')
     expect(box().getAttribute('aria-describedby')).toContain(hint.id)

@@ -636,6 +636,9 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 	if instructions.text != "" {
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
+	if !strings.HasPrefix(prompt, coordhooks.ReportReminderLead) {
+		ctx = acphost.WithMailWake(ctx)
+	}
 	started, err := sess.PromptIdle(ctx, blocks, settle)
 	if err == nil && !started {
 		err = errACPBusy

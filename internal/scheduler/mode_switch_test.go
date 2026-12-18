@@ -45,8 +45,10 @@ type fakeSupervisor struct {
 	// held, when set, is sent to as a swap exec starts waiting on hold.
 	held chan struct{}
 	// faults fail the next swap execs in order: "down" before the swap
-	// reaches the supervisor, "lost" after it swapped.
+	// reaches the supervisor, "lost" after it swapped, "lost unread" as
+	// lost, and the state file reads fail while unread is set.
 	faults []string
+	unread bool
 	bodies []string
 	// state is what the supervisor's state file holds.
 	state string
@@ -64,6 +66,9 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 	if len(argv) == 5 && argv[3] == "aether-state" || len(argv) == 6 && argv[3] == "aether-started" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.unread {
+			return 0, "", errors.New("docker: connection reset")
+		}
 		return 0, f.state, nil
 	}
 	if len(argv) == 5 && argv[3] == "aether-terminal-job" {
@@ -106,7 +111,8 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 	if body == "" {
 		f.state = argv[4] + " shell\n"
 	}
-	if fault == "lost" {
+	if fault == "lost" || fault == "lost unread" {
+		f.unread = fault == "lost unread"
 		return 0, "", errors.New("docker: connection reset")
 	}
 	if body != "" && f.exitStatus != "" {

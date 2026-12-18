@@ -74,6 +74,60 @@ func TestQueuedPromptReportsDeliveryOrRefusal(t *testing.T) {
 	rec.waitIdle(t)
 }
 
+func TestClaudeProfilePromptErrors(t *testing.T) {
+	const missing = "Internal error: API Error: Credentials file not found at /home/a/.config/anthropic/credentials/work.json: Error: ENOENT: no such file or directory"
+	for _, tc := range []struct {
+		name, message string
+		claude, auth  bool
+	}{
+		{"named profile", missing, true, true},
+		{"expired profile", "Internal error: Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile", true, true},
+		{"another agent", missing, false, false},
+		{"unrelated file", "Internal error: API Error: Credentials file not found at /workspace/settings.json: Error: ENOENT: no such file or directory", true, false},
+		{"other internal error", "Internal error: API Error: overloaded", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMockAgent(t, loadFixture(t, "claude"))
+			m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
+				return nil, &acp.RequestError{Code: -32603, Message: tc.message}
+			}
+			s, rec := startMock(t, m, Config{ClaudeCode: tc.claude})
+			_, err := s.Prompt(t.Context(), textPrompt("go"), false, nil)
+			rec.waitIdle(t)
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			for _, got := range []error{err, rec.failed} {
+				if !Refused(got) || !strings.Contains(got.Error(), tc.message) || strings.Contains(got.Error(), "Authentication required") || AuthRequired(got) != tc.auth {
+					t.Fatalf("refusal = %v, want original error and auth required = %t", got, tc.auth)
+				}
+			}
+		})
+	}
+}
+
+func TestMailWakeRefusalSurvivesAQueuedPrompt(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	release := make(chan struct{})
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "sign-in failed"}})
+		<-release
+		return nil, acp.NewAuthRequired(nil)
+	}
+	var results []bool
+	s, rec := startMock(t, m, Config{OnMailWakeEnd: func(refused bool) { results = append(results, refused) }})
+	if ok, err := s.PromptIdle(WithMailWake(t.Context()), textPrompt("mail"), nil); err != nil || !ok {
+		t.Fatalf("wake = %t, %v", ok, err)
+	}
+	r, err := s.Prompt(t.Context(), textPrompt("from the member"), false, nil)
+	close(release)
+	if err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("member prompt = %+v, %v", r, err)
+	}
+	if reason := rec.waitIdle(t); reason != "error" || len(results) != 1 || !results[0] {
+		t.Fatalf("end = %s, mail outcomes = %v, want just the refused wake", reason, results)
+	}
+}
+
 func TestPromptsAreReportedInTheOrderTheAgentTookThem(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
 	release := make(chan struct{})

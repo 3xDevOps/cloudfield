@@ -576,10 +576,11 @@ notes](terminal.md#messages-and-notes)).
 
 ### Side questions
 
-`/btw <question>` asks the agent something while it works. `Enter`, `Mod+Shift+Enter`
-or **Ask** sends it beside the conversation, never into it: the agent keeps
-working, and neither the question nor the answer enters its conversation. The
-answer uses the conversation so far, without tools.
+`/btw <question>` asks about the session while the agent works. `Enter`,
+`Mod+Shift+Enter` or **Ask** sends it beside the conversation, never into it.
+For example, `/btw What changed and which tests failed?` can use recorded
+results without waiting for the agent to write a progress update. The answer
+cannot run tools or inspect the checkout.
 
 A **Side questions** panel opens on the right with the question and
 **Answering…**, then the answer and **Copy the answer**, or the error that stopped
@@ -595,7 +596,7 @@ still being answered." Side questions are not counted in the session's
 [Insights](insights.md#cost) cost.
 
 Use the dashboard composer in Standard or Enhanced sessions with any
-built-in agent. Typing in the terminal itself still goes to the CLI.
+agent, including a custom CLI. Typing in the terminal itself still goes to the CLI.
 Standard sessions use the agent's launch model or CLI default for native
 answers. Changing models inside the terminal does not update that choice.
 
@@ -603,17 +604,26 @@ answers. Changing models inside the terminal does not update that choice.
   use the adapter's copy even when there is no standalone `claude` on `PATH`.
 - oh-my-pi (19.2.0 or newer) and pi (1.1.0 or newer) answer in a separate
   process with tools disabled. Older versions cannot make the same guarantees.
-- With Antigravity, Codex, Copilot, Cursor, Gemini and OpenCode, review what
-  will be shared and choose **Ask my Assistant** each time. This uses your
+- With any other agent, including a server override, review what will be
+  shared and choose **Ask my Assistant** each time. This uses your
   own [Claude Code Assistant](assistant.md#first-use) and its sign-in, not
   the session's account. Start it with Claude Code first. Cancel keeps the
   draft and sends nothing. The answer is visible to everyone who can view
   the session, not just the person whose Assistant answered.
 
-Except for Claude Code's own saved conversation, the context is recent Chat
-text in Enhanced, or the task, recent sent messages and latest report in
-Standard, plus earlier side questions and answers. No raw terminal contents,
-attachments, thoughts or tool output are sent.
+Except for Claude Code's saved conversation, answers use earlier side questions
+and answers plus the following information:
+
+- **Enhanced:** recent Chat messages and the activity the agent reported:
+  plans, background and subagent work, the latest report and up to 20 recent
+  tool calls with paths, exit codes and excerpts of output and code changes.
+  Output and code can contain sensitive information. Only approve sharing
+  with your Assistant if it can receive that information.
+- **Standard:** the task, recent sent messages and latest report. Cloudfield
+  does not read the terminal to reconstruct work.
+
+Neither snapshot includes thoughts, attachments or terminal captures. Missing
+or incomplete results mean the answer may not cover everything the agent did.
 
 ## Permissions and input
 
@@ -1214,7 +1224,13 @@ The first two get the brief, and so does the third when the session had a
 turn before it. A Background session has nobody to
 choose, so a failed restore ends it as failed with the agent's error.
 
-If the agent refuses a turn with `Authentication required`, Cloudfield shows
+Claude Code can keep using an old Anthropic Console profile after the
+sign-in changes, even across sleep. If a turn fails with `Credentials file
+not found` for that profile or Claude asks you to re-authenticate it,
+Cloudfield handles it like `Authentication required`. The original error
+stays in Chat. A missing profile alone does not mark the account signed out.
+
+On `Authentication required`, Cloudfield shows
 **Sign-in refused**, or **Agent signed out** when the login file cannot sign
 the agent in, restarts the adapter in the same container so it reads the
 account's login again, and restores the conversation. Agent mail is offered
