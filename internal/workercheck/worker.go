@@ -104,6 +104,7 @@ func (w *Worker) update(change func(*State)) error {
 	next := w.state
 	next.Epochs, next.Serve, next.ServeRefs = maps.Clone(next.Epochs), maps.Clone(next.Serve), maps.Clone(next.ServeRefs)
 	next.Removed, next.Grants, next.Orders = maps.Clone(next.Removed), maps.Clone(next.Grants), maps.Clone(next.Orders)
+	next.Routes = maps.Clone(next.Routes)
 	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
 	next.Leases, next.Limits, next.Generations = maps.Clone(next.Leases), maps.Clone(next.Limits), maps.Clone(next.Generations)
 	change(&next)
@@ -221,7 +222,10 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 		return nil, nil, fmt.Errorf("%w: certificate at epoch %d, team %s is at %d", ErrStaleEpoch, l.Epoch, l.Team, highest)
 	}
 	if l.Epoch > highest {
-		if err := w.update(func(s *State) { put(&s.Epochs, id, l.Epoch) }); err != nil {
+		if err := w.update(func(s *State) {
+			put(&s.Epochs, id, l.Epoch)
+			delete(s.Routes, id)
+		}); err != nil {
 			return nil, nil, err
 		}
 		cut = w.cut(func(o *Link) bool { return o.Team == l.Team })
@@ -316,7 +320,12 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link
 	if o.Epoch < highest {
 		return nil, fmt.Errorf("%w: serve order at epoch %d, team %s is at %d", ErrStaleEpoch, o.Epoch, team, highest)
 	}
+	route := w.route(o, ref)
 	if err := w.update(func(s *State) {
+		delete(s.Routes, o.TeamID)
+		if route.Address != "" {
+			put(&s.Routes, o.TeamID, route)
+		}
 		put(&s.Serve, o.TeamID, o)
 		put(&s.ServeRefs, o.TeamID, ref)
 		put(&s.Epochs, o.TeamID, o.Epoch)
@@ -330,6 +339,23 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link
 		cut = w.cut(func(l *Link) bool { return l.Team == team })
 	}
 	return cut, nil
+}
+
+// route is what a withdrawal o, verified as ref, keeps of where its team's
+// controller is: the address of the assignment it withdraws at the same
+// epoch, or the one the withdrawal it replaces kept. Any other order
+// keeps none.
+func (w *Worker) route(o ServeOrder, ref string) WithdrawnRoute {
+	held, ok := w.held(o.TeamID)
+	heldRef := w.state.ServeRefs[o.TeamID]
+	if o.Action != ActionWithdraw || !ok || held.Epoch != o.Epoch || heldRef == "" {
+		return WithdrawnRoute{}
+	}
+	address := held.Address
+	if kept := w.state.Routes[o.TeamID]; held.Action == ActionWithdraw && kept.Seq == held.Seq && kept.Ref == heldRef {
+		address = kept.Address
+	}
+	return WithdrawnRoute{Address: address, Seq: o.Seq, Ref: ref}
 }
 
 func (w *Worker) closed(l *Link) {

@@ -29,7 +29,12 @@ type State struct {
 	// Removed is each team whose removal is complete, with the id of
 	// the machine order that removed it, until it is assigned again.
 	Removed map[string]string `json:"removed,omitempty"`
-	Deny    DenyList          `json:"deny"`
+	// Routes is, for each team withdrawn at the epoch it was assigned
+	// at, where its controller was. assign writes an entry with the
+	// withdrawal and whatever ends the withdrawal or raises the team's
+	// epoch drops it.
+	Routes map[string]WithdrawnRoute `json:"withdrawn_routes,omitempty"`
+	Deny   DenyList                  `json:"deny"`
 	// Grants is the journal of used grants and create statements, by
 	// team and id.
 	Grants map[string]UsedGrant `json:"grants,omitempty"`
@@ -51,6 +56,16 @@ type State struct {
 	// team, and Settings the cell's.
 	Limits   map[string]limitsv1.Document `json:"limits,omitempty"`
 	Settings *SettingsDocument            `json:"settings,omitempty"`
+}
+
+// WithdrawnRoute is the address of the last assignment a team had before
+// the withdrawal numbered Seq, whose reference is Ref, at the same epoch.
+// It says where to dial and gives nothing: it counts only while that
+// withdrawal is the order held.
+type WithdrawnRoute struct {
+	Address string `json:"address"`
+	Seq     int64  `json:"seq"`
+	Ref     string `json:"ref"`
 }
 
 // UsedGrant is a journal entry. Digest is of the whole signed grant and

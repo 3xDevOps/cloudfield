@@ -307,6 +307,7 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 	err = w.update(func(s *State) {
 		put(&s.Orders, o.OrderID, digest)
 		put(&s.Removed, o.TeamID, o.OrderID)
+		delete(s.Routes, o.TeamID)
 		delete(s.Leases, o.TeamID)
 	})
 	var cut []*Link

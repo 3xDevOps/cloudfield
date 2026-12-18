@@ -27,11 +27,11 @@ func (w *Worker) AssignedTeams() []teamkey.Key {
 	return teams
 }
 
-// ErrTarget refuses a link dialed to anything but its team's current
-// assignment.
-var ErrTarget = errors.New("the dial target is not the team's assignment now")
+// ErrTarget refuses a link dialed under anything but the order its team
+// may be dialed under now.
+var ErrTarget = errors.New("the dial target is not the team's order now")
 
-// DialTarget is one assignment this machine verified and holds: where to
+// DialTarget is one serve order this machine verified and holds: where to
 // dial Team's controller, and what the link is opened under. It is a
 // value, and nothing reads it back but OpenLinkFor, which takes it only
 // while it is still exactly what is held.
@@ -42,26 +42,43 @@ type DialTarget struct {
 	Seq     int64
 	// Ref is Reference of the serve order as it was verified.
 	Ref string
+	// Withdrawn says the order is a withdrawal: the team has sandboxes
+	// here and gets nothing new, and Address is where its controller was
+	// last assigned at this epoch.
+	Withdrawn bool
 }
 
-// target is the assignment held for team, if this machine may dial it: the
-// stored order assigns the team at its current epoch, was stored with its
-// reference, and neither the team nor this machine is denied.
+// target is the order held for team, if this machine may dial under it:
+// the order is at the team's current epoch, was stored with its reference,
+// and neither the team nor this machine is denied. A withdrawal is one
+// only while the team has a sandbox here and the route kept is that
+// withdrawal's own.
 func (w *Worker) target(team string) (DialTarget, bool) {
 	o, ok := w.held(team)
 	ref := w.state.ServeRefs[team]
 	d := w.state.Deny
-	if !ok || o.Action != ActionAssign || o.TeamID != team || o.Address == "" || ref == "" || o.Epoch != w.state.Epochs[team] ||
+	if !ok || o.TeamID != team || ref == "" || o.Epoch != w.state.Epochs[team] ||
 		slices.Contains(d.Workers, w.cfg.Worker) || slices.Contains(d.Teams, team) {
 		return DialTarget{}, false
 	}
-	return DialTarget{Team: teamkey.Key(team), Address: o.Address, Epoch: o.Epoch, Seq: o.Seq, Ref: ref}, true
+	t := DialTarget{Team: teamkey.Key(team), Address: o.Address, Epoch: o.Epoch, Seq: o.Seq, Ref: ref, Withdrawn: o.Action == ActionWithdraw}
+	if t.Withdrawn {
+		kept := w.state.Routes[team]
+		if kept.Seq != o.Seq || kept.Ref != ref || !slices.ContainsFunc(w.state.VMs, func(v VMRecord) bool { return v.Team == team }) {
+			return DialTarget{}, false
+		}
+		t.Address = kept.Address
+	} else if o.Action != ActionAssign {
+		return DialTarget{}, false
+	}
+	return t, t.Address != ""
 }
 
-// DialTargets is every assignment this machine may dial now, in team
-// order. A team that is withdrawn, removed or denied, whose epoch was
-// raised past its order, or whose order was stored without its reference
-// has none. The slice is the caller's.
+// DialTargets is every order this machine may dial under now, in team
+// order: each assignment, and each withdrawal at the epoch of the
+// assignment it ended whose team still has a sandbox here. A team that is
+// removed or denied, whose epoch was raised past its order, or whose order
+// was stored without its reference has none. The slice is the caller's.
 func (w *Worker) DialTargets() []DialTarget {
 	w.mu.Lock()
 	defer w.mu.Unlock()
