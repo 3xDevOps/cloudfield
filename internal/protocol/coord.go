@@ -40,6 +40,9 @@ const (
 	// MethodRunBranchName names the session's own branch while its name is
 	// not final.
 	MethodRunBranchName = "run.branch.name"
+	// MethodRunSize reads the session's size, the sizes its server has and
+	// the limits the session ran into. It has no params and changes nothing.
+	MethodRunSize = "run.size"
 )
 
 // Coordination caps, enforced by the server and published here so a bridge
@@ -359,6 +362,37 @@ type RunBranchNameParams struct {
 // RunBranchNameResult is the branch's full name after run.branch.name.
 type RunBranchNameResult struct {
 	Branch string `json:"branch"`
+}
+
+// RunSizeResult is the result of run.size.
+type RunSizeResult struct {
+	// Size names the session's size, one of Sizes.
+	Size string `json:"size"`
+	// Sizes are the sizes the session's server has, smallest first.
+	Sizes []RunSize `json:"sizes"`
+	// Episodes are the limits the session ran into, oldest first.
+	Episodes []RunLimitEpisode `json:"episodes"`
+}
+
+// RunSize is a named ceiling for a session's sandbox.
+type RunSize struct {
+	Name        string  `json:"name"`
+	VCPUs       float64 `json:"vcpus"`
+	MemoryBytes int64   `json:"memory_bytes"`
+}
+
+// RunLimitEpisode is a session's time at one limit. Kind is memory, whose
+// Limit is bytes and whose Count is the processes the kernel killed there,
+// or cpu, whose Limit is thousandths of a vCPU and whose Count is the times
+// the session was held there for ten minutes on end. Told says the agent
+// got its one notice of it.
+type RunLimitEpisode struct {
+	Kind    string `json:"kind"`
+	Limit   int64  `json:"limit"`
+	Count   int64  `json:"count"`
+	FirstAt string `json:"first_at"`
+	LastAt  string `json:"last_at"`
+	Told    bool   `json:"told"`
 }
 
 // CoordReplyParams are the params of coord.reply. The question ID identifies

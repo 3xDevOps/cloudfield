@@ -894,6 +894,12 @@ must run the command. In `TestIntegrationRealAgents` an Enhanced session's
 the subagent holding the whole prompt: Claude Code's launch call, and Codex's
 `spawnAgent` tool call, since Cloudfield does not ask Codex for subagent
 sessions.
+`TestIntegrationALimitNoticeReachesRunningAgents`
+(`internal/server/limit_notice_agents_integration_test.go`) runs Standard
+Claude Code and Standard Codex with limit notices on and 2 GiB of memory.
+The first command of a turn fills the session's memory, the turn goes on
+with two-second commands, and a model request must carry the inbox line
+within 35 seconds of the kill, with no status or inbox call by the agent.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
