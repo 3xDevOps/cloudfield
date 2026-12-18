@@ -179,8 +179,14 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 			fmt.Sprintf("Subsession %s (%s) did not start: %s", c.RunID, c.Purpose, reason), "child-refused:"+string(c.RunID))
 	}
 	// Room that comes after its wait is over starts it no more.
-	if c.Error != "" && s.cfg.Now().Sub(c.CreatedAt) >= waitLimit {
-		refuse(fmt.Sprintf("no room within %s; the last refusal: %s", domain.WaitText(waitLimit), c.Error))
+	waitOver := func() string {
+		if c.Error == "" || s.cfg.Now().Sub(c.CreatedAt) < waitLimit {
+			return ""
+		}
+		return fmt.Sprintf("no room within %s; the last refusal: %s", domain.WaitText(waitLimit), c.Error)
+	}
+	if over := waitOver(); over != "" {
+		refuse(over)
 		return
 	}
 	p, err := s.resolve(ctx, c.ParentRunID)
@@ -217,6 +223,10 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 	account, opts, err := s.launchOf(ctx, p, c, func() (*domain.Run, error) {
 		s.cfg.AuthorizationMu.Lock()
 		unlock = sync.OnceFunc(s.cfg.AuthorizationMu.Unlock)
+		// The lock can be a long wait: the subsession's own may have ended.
+		if over := waitOver(); over != "" {
+			return nil, errors.New(over)
+		}
 		// A handoff takes this lock, so the parent read here is the one the
 		// launch runs under.
 		parent, getErr := s.cfg.Store.GetRun(ctx, c.ParentRunID)
