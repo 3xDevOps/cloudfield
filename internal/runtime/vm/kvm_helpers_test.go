@@ -4,6 +4,7 @@ package vm
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -32,21 +33,23 @@ type helperVM struct {
 func (v *helperVM) run(t *testing.T, run, user, script string) (int, string) {
 	t.Helper()
 	v.n++
-	p, att, err := v.h.e.spawn(t.Context(), v.key, guest.ProcessSpec{
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	p, att, err := v.h.e.spawn(ctx, v.key, guest.ProcessSpec{
 		ID: fmt.Sprintf("helpers-test-%d", v.n), Argv: []string{"/bin/sh", "-c", script}, Dir: "/workspace", User: user, Helper: run, Lossless: true,
 	})
 	if err != nil {
 		t.Fatalf("%s in %q: %v", script, run, err)
 	}
 	defer func() { _ = att.Close() }()
-	if err = p.CloseStdin(t.Context()); err != nil {
+	if err = p.CloseStdin(ctx); err != nil {
 		t.Fatal(err)
 	}
-	out, errOut, err := readLimited(t.Context(), att)
+	out, errOut, err := readLimited(ctx, att)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s in %q: %v: %s%s", script, run, err, out, errOut)
 	}
-	code, err := p.Wait(t.Context())
+	code, err := p.Wait(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +91,11 @@ func namedSocket(t *testing.T, path, name string) net.Listener {
 const (
 	// askSocket sends a line to the helper's socket and prints the answer,
 	// trying again while the socket refuses, as a coordination client does.
-	askSocket = `perl -MIO::Socket::UNIX -e 'for (1..100) { if ($s = IO::Socket::UNIX->new(Peer => "/run/aether/coord3.sock")) { print $s "hello\n"; print scalar <$s>; exit 0 } select(undef, undef, undef, 0.1) } die "no answer: $!"'`
+	askSocket = `perl -MIO::Socket::UNIX -e 'alarm 20; for (1..100) { if ($s = IO::Socket::UNIX->new(Peer => "/run/aether/coord3.sock")) { print $s "hello\n"; $a = <$s>; if (defined $a) { print $a; exit 0 } } select(undef, undef, undef, 0.1) } die "no answer: $!"'`
 	// servePort answers every connection to 127.0.0.1:3000 with a name.
 	servePort = `nohup perl -MIO::Socket::INET -e '$l = IO::Socket::INET->new(Listen => 5, LocalAddr => "127.0.0.1:3000", ReuseAddr => 1) or die "listen: $!"; while ($c = $l->accept) { print $c "%s\n"; close $c }' >/tmp/server.log 2>&1 &
 for i in $(seq 50); do perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new("127.0.0.1:3000") ? 0 : 1)' && exit 0; sleep 0.1; done; cat /tmp/server.log; exit 1`
-	askPort = `perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new("127.0.0.1:3000") or die "connect: $!"; print scalar <$s>'`
+	askPort = `perl -MIO::Socket::INET -e 'alarm 20; $s = IO::Socket::INET->new("127.0.0.1:3000") or die "connect: $!"; print scalar <$s>'`
 	// processes prints the command line of every process the caller sees.
 	processes = `for p in /proc/[0-9]*; do tr '\0' ' ' <$p/cmdline 2>/dev/null; echo; done`
 )
@@ -285,9 +288,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if samples, err = v.client.HelperStats(t.Context()); err != nil || len(samples) != 1 || samples[0].Run != "hb" {
 		t.Fatalf("stats after the removal: %+v, %v", samples, err)
 	}
-	if err = rt.UnlinkHelperSockets(domain.RunID(key), []uint32{guest.HelperPortBase}); err != nil {
-		t.Fatal(err)
-	}
+	rt.UnlinkHelperSockets(domain.RunID(key), []uint32{guest.HelperPortBase})
 
 	// The removed incarnation cannot come back, and a call that names it
 	// leaves its replacement alone.

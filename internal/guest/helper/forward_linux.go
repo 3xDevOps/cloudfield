@@ -230,6 +230,12 @@ func (f *forward) hostDown() {
 				_ = probe.Close()
 				break
 			}
+			f.mu.Lock()
+			stopped := f.stopped
+			f.mu.Unlock()
+			if stopped {
+				return
+			}
 			time.Sleep(delay)
 		}
 		for {

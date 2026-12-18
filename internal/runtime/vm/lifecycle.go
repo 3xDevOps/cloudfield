@@ -584,6 +584,7 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 		return nil
 	}
 	e.stopRelay(key)
+	e.stopHelperRelays(key)
 	up, err := e.running(ctx, key)
 	if err != nil {
 		e.forgetHelper(key)

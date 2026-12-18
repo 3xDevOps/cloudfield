@@ -1961,10 +1961,15 @@ failure keeps the record; a repeat, or the next boot, ends the same
 removal. Nothing removes a helper without that call, and no call removes
 more than one.
 
+On the host the VM's monitor finds a vsock port's socket in the VM's own
+directory, and its unit sees little else. `vm.Runtime.LinkHelperSockets`
+has the server listen there for each of a helper's ports and pass every
+connection on to the host socket the caller names, until
+`UnlinkHelperSockets`, the VM's next boot or its removal.
+
 After a boot PID 1 places every recorded helper again, with new
-namespaces and no processes. The host's vsock links are per boot
-(`vm.Runtime.LinkHelperSockets`), so the caller links again and repeats
-`StartHelper`.
+namespaces and no processes. The caller links the sockets again and
+repeats `StartHelper`.
 
 The session's end still ends its helpers: its main process's exit kills
 the session cgroup, which holds theirs.

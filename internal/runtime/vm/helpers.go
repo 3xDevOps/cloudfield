@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -44,54 +47,138 @@ func (r *Runtime) HelperClient(ctx context.Context, run domain.RunID) (*guest.Cl
 	return client.Client, nil
 }
 
+// helperRelayDial bounds reaching a helper's host socket.
+const helperRelayDial = 10 * time.Second
+
+// helperRelay listens where the VM's monitor finds a vsock port and passes
+// each connection on to a host socket. The monitor's unit sees its VM's
+// own directory and the sockets its boot planned, so it reaches a socket
+// named after the boot only through the server.
+type helperRelay struct {
+	target string
+	ln     net.Listener
+	conns  sync.WaitGroup
+	stop   context.CancelFunc
+}
+
 // LinkHelperSockets makes each vsock port of run's VM reach the host
 // socket links names for it, for the sockets of a helper StartHelper is
-// about to get. A boot of the VM drops the links, so the caller links
-// again before it repeats StartHelper. A port another socket holds is
-// refused.
+// about to get. The server relays them, in the VM's own directory, until
+// UnlinkHelperSockets, the VM's next boot or its removal: after a boot the
+// caller links again before it repeats StartHelper. A port another socket
+// holds is refused.
 func (r *Runtime) LinkHelperSockets(run domain.RunID, links map[uint32]string) error {
-	for port, target := range links {
-		link, err := r.helperLink(run, port)
-		if err != nil {
-			return err
-		}
-		current, err := os.Readlink(link)
-		switch {
-		case err == nil && current == target:
-			continue
-		case err == nil:
-			return fmt.Errorf("vm runtime: port %d of VM %s already reaches another socket", port, run)
-		case !errors.Is(err, fs.ErrNotExist):
-			return fmt.Errorf("vm runtime: read socket link: %w", err)
-		}
-		if err = os.Symlink(target, link); err != nil {
-			return fmt.Errorf("vm runtime: link socket %s: %w", target, err)
-		}
-	}
-	return nil
-}
-
-// UnlinkHelperSockets removes the links LinkHelperSockets made for ports.
-func (r *Runtime) UnlinkHelperSockets(run domain.RunID, ports []uint32) error {
-	for _, port := range ports {
-		link, err := r.helperLink(run, port)
-		if err != nil {
-			return err
-		}
-		if err = os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("vm runtime: remove socket link: %w", err)
-		}
-	}
-	return nil
-}
-
-func (r *Runtime) helperLink(run domain.RunID, port uint32) (string, error) {
 	key := string(run)
 	if err := checkKey(key); err != nil {
-		return "", err
+		return err
 	}
+	rec, err := r.vms.load(key)
+	if err != nil {
+		return err
+	}
+	for port, target := range links {
+		if err = r.vms.relayHelper(rec, port, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UnlinkHelperSockets ends what LinkHelperSockets made for ports.
+func (r *Runtime) UnlinkHelperSockets(run domain.RunID, ports []uint32) {
+	for _, port := range ports {
+		r.vms.stopHelperRelay(string(run), port)
+	}
+}
+
+func (e *engine) relayHelper(rec *record, port uint32, target string) error {
 	if port < guest.HelperPortBase {
-		return "", fmt.Errorf("vm runtime: a helper's socket needs a port from %d up, not %d", guest.HelperPortBase, port)
+		return fmt.Errorf("vm runtime: a helper's socket needs a port from %d up, not %d", guest.HelperPortBase, port)
 	}
-	return r.vms.path(key, vsockSocket) + "_" + strconv.FormatUint(uint64(port), 10), nil
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if held := e.helperRelays[rec.Key][port]; held != nil {
+		if held.target == target {
+			return nil
+		}
+		return fmt.Errorf("vm runtime: port %d of VM %s already reaches another socket", port, rec.Key)
+	}
+	path := e.path(rec.Key, vsockSocket) + "_" + strconv.FormatUint(uint64(port), 10)
+	// What an earlier server left there has no listener.
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vm runtime: clear the socket of port %d: %w", port, err)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return fmt.Errorf("vm runtime: listen for port %d of VM %s: %w", port, rec.Key, err)
+	}
+	// Only the VM's own monitor connects.
+	if err = os.Chown(path, rec.UnitID, rec.UnitID); err == nil {
+		err = os.Chmod(path, 0o600)
+	}
+	if err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("vm runtime: give the socket of port %d to VM %s: %w", port, rec.Key, err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	relay := &helperRelay{target: target, ln: ln, stop: stop}
+	if e.helperRelays[rec.Key] == nil {
+		e.helperRelays[rec.Key] = map[uint32]*helperRelay{}
+	}
+	e.helperRelays[rec.Key][port] = relay
+	go relay.serve(ctx)
+	return nil
+}
+
+func (h *helperRelay) serve(ctx context.Context) {
+	for {
+		conn, err := h.ln.Accept()
+		if err != nil {
+			return
+		}
+		h.conns.Go(func() {
+			defer func() { _ = conn.Close() }()
+			dialer := net.Dialer{Timeout: helperRelayDial}
+			host, err := dialer.DialContext(ctx, "unix", h.target)
+			if err != nil {
+				return
+			}
+			defer func() { _ = host.Close() }()
+			defer context.AfterFunc(ctx, func() { _ = conn.Close(); _ = host.Close() })()
+			var wg sync.WaitGroup
+			wg.Go(func() { halfCopy(host, conn) })
+			wg.Go(func() { halfCopy(conn, host) })
+			wg.Wait()
+		})
+	}
+}
+
+// close stops the relay and the connections it carries, and removes its
+// socket.
+func (h *helperRelay) close() {
+	h.stop()
+	_ = h.ln.Close()
+	h.conns.Wait()
+}
+
+func (e *engine) stopHelperRelay(key string, port uint32) {
+	e.mu.Lock()
+	relay := e.helperRelays[key][port]
+	delete(e.helperRelays[key], port)
+	e.mu.Unlock()
+	if relay != nil {
+		relay.close()
+	}
+}
+
+// stopHelperRelays ends every helper relay of key's VM, as before a boot,
+// which makes the VM's socket links anew, and when the VM goes.
+func (e *engine) stopHelperRelays(key string) {
+	e.mu.Lock()
+	relays := e.helperRelays[key]
+	delete(e.helperRelays, key)
+	e.mu.Unlock()
+	for _, relay := range relays {
+		relay.close()
+	}
 }
