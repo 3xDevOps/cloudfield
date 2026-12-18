@@ -2303,11 +2303,29 @@ helpers with it. What a helper sends leaves by the VM's network device
 under the VM's address, so the host's egress rules and proxy check and
 note it as the session's.
 
-A server that starts takes up no helper again. It quiesces each one whose
-guest answers and moves its row to `ending`, ends the run as interrupted,
-and leaves the tree, so the place stays taken. The end of the host then
-parks what the helper had committed and removes it; files it had not
-committed keep a saving end of the host waiting.
+Two things outlive the server for a helper besides its row. The VM's
+record (`vm.json`) holds, under `helper_env`, the environment of each
+helper's main process, beside the session's own. The run's record in the
+scheduler's state directory holds the host (`helper_host`) and the host
+socket each of the helper's ports reaches (`helper_links`).
+
+A server that starts takes up the sessions first and reads, from the rows
+that are not `removed`, which runs are helpers beside each. It then takes
+up each helper whose row is `placed` and whose host runs
+(`recoverHelper`): it links the sockets again from the run's record,
+attaches to the main process and reaches the agent's keeper. The guest
+is asked for nothing: the helper stands as it was. A helper it cannot
+take up, because the host is paused, asleep or ending, the links fail or
+the keeper does not answer, ends as interrupted by the end above, which
+parks its work and frees the place, and waits while the guest does not
+answer.
+
+A launch the last server did not finish left a row and no record of a
+sandbox. The starting server ends that helper at once
+(`endLeftHelper`). It asks the guest for the status of the helper's main
+process: only when the guest does not know it, so no process of the
+helper ran, is a tree the checkout cannot take left behind. Otherwise a
+refused park keeps the row `ending` until the host ends.
 
 ## Versions
 

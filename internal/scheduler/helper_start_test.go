@@ -259,30 +259,6 @@ func TestASubsessionThatDoesNotStartBesideItsSessionLeavesNoPlace(t *testing.T) 
 	}
 }
 
-// restarted is the server that starts after e's stopped, over the same
-// store, records and runtime, once it took up what e's left.
-func (e *testEnv) restarted(t *testing.T) *Scheduler {
-	t.Helper()
-	if err := e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	cfg := e.cfg
-	cfg.PTY = newFakePTY()
-	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
-	next, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = next.Close() })
-	startScheduler(t, next)
-	select {
-	case <-next.RecoveryReady():
-	case <-time.After(30 * time.Second):
-		t.Fatal("recovery did not finish")
-	}
-	return next
-}
-
 // A server that starts takes up a subsession beside its session where the
 // last one left it: it links the helper's sockets again, reaches the agent
 // its keeper kept, and counts the helper beside its session, so the
@@ -302,7 +278,10 @@ func TestAServerRestartTakesUpASubsessionBesideItsSession(t *testing.T) {
 	vms.mu.Unlock()
 	calls := len(vms.guest.made())
 
-	next := e.restarted(t)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := e.startNextACP(t)
 	waitFor(t, "the subsession's agent to be reached again", func() bool { return next.acp.session(child.ID) != nil })
 	if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status.Terminal() {
 		t.Fatalf("subsession after the restart = %+v, %v; want it open", got, getErr)
@@ -362,7 +341,10 @@ func TestAServerRestartEndsASubsessionItCannotTakeUp(t *testing.T) {
 	vms.linkErr = errors.New("the port is taken")
 	vms.mu.Unlock()
 
-	next := e.restarted(t)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := e.startNextACP(t)
 	waitFor(t, "the subsession to end as interrupted", func() bool {
 		got, getErr := e.db.GetRun(t.Context(), child.ID)
 		return getErr == nil && got.Status == domain.RunInterrupted && e.slot(t, child.ID).State == store.HelperRemoved
@@ -428,7 +410,7 @@ func TestAServerRestartEndsAHelperWhoseLaunchDidNotFinish(t *testing.T) {
 			}
 			calls := len(vms.guest.made())
 
-			e.restarted(t)
+			e.startNextACP(t)
 			if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status != domain.RunInterrupted {
 				t.Fatalf("subsession after the restart = %+v, %v; want interrupted", got, getErr)
 			}

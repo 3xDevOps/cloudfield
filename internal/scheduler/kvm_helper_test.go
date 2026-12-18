@@ -256,6 +256,15 @@ func kvmSh(t *testing.T, rt runtime.Runtime, id runtime.ID, dir, script string) 
 	return strings.TrimSpace(out)
 }
 
+// kvmSocketCall sends a line over the session directory's socket of where
+// it runs and prints the answer. The forwarder only stands between bash,
+// which opens no unix socket, and that socket.
+const kvmSocketCall = coordtransport.BinaryPath + ` egress-forward --listen 127.0.0.1:4000 --socket ` + coordtransport.MountDir + "/" + coordtransport.SocketName + ` >/dev/null 2>&1 &
+fwd=$!
+sleep 1
+exec 3<>/dev/tcp/127.0.0.1/4000 && echo report >&3 && head -n1 <&3
+kill $fwd`
+
 // TestKVMHelperEnds starts a subsession as a helper in its session's real
 // VM. The helper reaches the host over its own session directory's socket
 // and not its session's, has the network its session has, answers a
@@ -265,17 +274,10 @@ func kvmSh(t *testing.T, rt runtime.Runtime, id runtime.ID, dir, script string) 
 // subsession, which never had a disk, is logged before and after the end.
 func TestKVMHelperEnds(t *testing.T) {
 	e, vms, parent, child, cid, hid := kvmHelperPair(t)
-	// The forwarder only stands between bash, which opens no unix socket,
-	// and the session directory's socket.
-	const call = coordtransport.BinaryPath + ` egress-forward --listen 127.0.0.1:4000 --socket ` + coordtransport.MountDir + "/" + coordtransport.SocketName + ` >/dev/null 2>&1 &
-fwd=$!
-sleep 1
-exec 3<>/dev/tcp/127.0.0.1/4000 && echo report >&3 && head -n1 <&3
-kill $fwd`
-	if got, want := kvmSh(t, vms, hid, "/", call), string(child.ID)+" answered"; got != want {
+	if got, want := kvmSh(t, vms, hid, "/", kvmSocketCall), string(child.ID)+" answered"; got != want {
 		t.Errorf("the helper's call over its session directory's socket was answered %q, want %q", got, want)
 	}
-	if got, want := kvmSh(t, vms, cid, "/", call), string(parent.ID)+" answered"; got != want {
+	if got, want := kvmSh(t, vms, cid, "/", kvmSocketCall), string(parent.ID)+" answered"; got != want {
 		t.Errorf("the session's call over its session directory's socket was answered %q, want %q", got, want)
 	}
 	inHelper := kvmEgress(t, e, vms, parent.ID, child.ID, hid, "helper")
@@ -400,39 +402,49 @@ func TestKVMHelperParentEnds(t *testing.T) {
 	t.Logf("checkout record after the session's end: %s", kvmRecord(child))
 }
 
-// TestKVMHelperRestart restarts the server
-// over a session with a live helper. The next server interrupts the
-// subsession, holds the helper still in the guest and keeps its place; the
-// session is taken up and answers. The session's end then parks what the
-// helper had committed and removes it.
+// TestKVMHelperRestart restarts the server over a session with a live
+// helper, with the relays of the helper's sockets ended, as they end with
+// the server that made them. The next server takes the subsession up: a
+// call over the helper's session directory's socket is answered for the
+// subsession again, a command in the helper names the subsession, and the
+// agent its keeper kept answers a prompt, as the session's does. The
+// subsession's end then parks what the helper committed and removes it.
 func TestKVMHelperRestart(t *testing.T) {
 	e, vms, parent, child, _, hid := kvmHelperPair(t)
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git add -A && git commit -q --no-verify -m 'made by the helper'")
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	vms.UnlinkHelperSockets(parent.ID, helperPorts(kvmSlot(t, e, child.ID).Place))
 	next := e.startNextACP(t)
-	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status != domain.RunInterrupted {
-		t.Fatalf("subsession after the restart = %+v, %v; want interrupted", got, err)
-	}
-	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperEnding {
-		t.Fatalf("slot after the restart = %+v, want it kept as one held still", slot)
-	}
-	if code, _, errOut, err := vms.Exec(t.Context(), hid, []string{"true"}, "/"); err == nil && code == 0 {
-		t.Errorf("a command started in the helper the restart held still")
-	} else {
-		t.Logf("a command in the helper held still: exit %d, %v: %s", code, err, errOut)
-	}
+	waitFor(t, "the subsession's agent reattached after the restart", func() bool { return next.acp.session(child.ID) != nil })
 	waitFor(t, "the session's agent reattached after the restart", func() bool { return next.acp.session(parent.ID) != nil })
-	if _, err := next.Inject(t.Context(), parent.ID, e.member.ID, domain.AgentPrompt{Text: "after the restart"}, false, nil); err != nil {
-		t.Fatalf("a prompt to the session after the restart: %v", err)
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after the restart = %+v, %v; want it open", got, err)
 	}
-	waitItems(t, next, parent.ID, "the session's turn after the restart", turnEnded("end_turn", 2))
-	if err := next.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
-		t.Fatalf("end the session: %v", err)
+	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperPlaced {
+		t.Fatalf("slot after the restart = %+v, want placed", slot)
+	}
+	if got, want := kvmSh(t, vms, hid, "/", kvmSocketCall), string(child.ID)+" answered"; got != want {
+		t.Errorf("the helper's call over its session directory's socket after the restart was answered %q, want %q", got, want)
+	}
+	if got := kvmSh(t, vms, hid, "/", "echo $AETHER_RUN_ID"); got != string(child.ID) {
+		t.Errorf("a command in the helper after the restart runs for %q, want the subsession %s", got, child.ID)
+	}
+	for _, run := range []domain.RunID{child.ID, parent.ID} {
+		if _, err := next.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "after the restart"}, false, nil); err != nil {
+			t.Fatalf("a prompt to %s after the restart: %v", run, err)
+		}
+		waitItems(t, next, run, "the turn after the restart", turnEnded("end_turn", 2))
+	}
+	if err := next.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("end the subsession: %v", err)
 	}
 	slot := kvmSlot(t, e, child.ID)
 	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
-		t.Fatalf("slot after the session's end = %+v, want removed with the helper's commit parked", slot)
+		t.Fatalf("slot after the subsession's end = %+v, want removed with the helper's commit parked", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("session after its subsession's end = %+v, %v; want it open", got, err)
 	}
 }
