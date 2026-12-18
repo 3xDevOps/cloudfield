@@ -127,6 +127,9 @@ type engine struct {
 	captured map[string]bool
 	events   map[string]runtime.MemoryEvents
 	relays   map[string]*relay
+	// helperRelays holds each VM's relays for its helpers' sockets, by
+	// vsock port.
+	helperRelays map[string]map[uint32]*helperRelay
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
 	// startPriority ends the raised CPU weight of each VM this server
@@ -153,7 +156,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
-		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
+		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
@@ -554,6 +557,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	if err != nil {
 		return launch{}, err
 	}
+	e.stopHelperRelays(rec.Key)
 	if err = linkSockets(e.dir(rec.Key), p.links); err != nil {
 		return launch{}, err
 	}
@@ -590,6 +594,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
 		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
+		Helpers: e.cfg.Helpers && rec.session(),
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})

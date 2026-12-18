@@ -278,7 +278,7 @@ func bind(root string, m guest.Mount) error {
 		return err
 	}
 	if m.Overlay {
-		return overlay(fd, &st, m)
+		return overlayAt(fd, &st, "overlay/"+m.Source, m.Target, "")
 	}
 	if err := unix.Mount("/proc/self/fd/"+strconv.Itoa(fd), m.Target, "", unix.MS_BIND, ""); err != nil {
 		return err
@@ -398,17 +398,16 @@ func bindSelf(target string) error {
 	return unix.Mount("", target, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NODEV, "")
 }
 
-// overlay mounts lower, a home entry, read-only beneath a writable layer
-// at overlay/<source> on the data disk, as the Isolated tier's home is in a
-// container. The layer's root takes lower's owner and mode, which the
-// merged root shows.
-func overlay(lower int, st *unix.Stat_t, m guest.Mount) error {
+// overlayAt mounts lower at target, read-only beneath a writable layer at
+// dir on the data disk: overlay/<source> for a home entry, as the Isolated
+// tier's home is in a container. The layer's root takes lower's owner and
+// mode, which the merged root shows. more is added to the mount's options.
+func overlayAt(lower int, st *unix.Stat_t, dir, target, more string) error {
 	data, err := os.OpenRoot(dataRoot)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = data.Close() }()
-	dir := "overlay/" + m.Source
 	for _, sub := range []string{"upper", "work"} {
 		if err = data.MkdirAll(dir+"/"+sub, 0o700); err != nil {
 			return err
@@ -433,8 +432,8 @@ func overlay(lower int, st *unix.Stat_t, m guest.Mount) error {
 		defer func() { _ = unix.Close(fd) }()
 		layers[i] = fd
 	}
-	options := fmt.Sprintf("lowerdir=/proc/self/fd/%d,upperdir=/proc/self/fd/%d,workdir=/proc/self/fd/%d", lower, layers[0], layers[1])
-	return unix.Mount("overlay", m.Target, "overlay", unix.MS_NOSUID|unix.MS_NODEV, options)
+	options := fmt.Sprintf("lowerdir=/proc/self/fd/%d,upperdir=/proc/self/fd/%d,workdir=/proc/self/fd/%d", lower, layers[0], layers[1]) + more
+	return unix.Mount("overlay", target, "overlay", unix.MS_NOSUID|unix.MS_NODEV, options)
 }
 
 // seed copies each of m's seed files from what m.Target shows now, the
