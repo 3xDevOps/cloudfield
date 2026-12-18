@@ -179,6 +179,9 @@ func (s *Session) Requeue(prompts []Queued) bool {
 // takeLocked has Config.Take record that the prompt tagged tag is handed to
 // the agent now. An untagged prompt is the server's and needs no record.
 func (s *Session) takeLocked(tag string) error {
+	if s.historyErr != nil {
+		return s.historyErr
+	}
 	if tag == "" || s.cfg.Take == nil {
 		return nil
 	}
@@ -494,6 +497,11 @@ func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, del
 		s.mu.Unlock()
 		return false, nil
 	}
+	if s.historyErr != nil {
+		err := s.historyErr
+		s.mu.Unlock()
+		return false, err
+	}
 	origin, _ := ctx.Value(mailWakeKey{}).(string)
 	ack := s.beginTurnLocked(blocks, nil, delivered, tagOf(ctx), origin)
 	s.mu.Unlock()
@@ -539,8 +547,22 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 	s.turnActive, s.holdIdle, s.owedUntil, s.unrecorded = true, false, time.Time{}, nil
 	s.turnAt = time.Now()
 	s.emitLocked(Item{Kind: KindTurnStart, Origin: origin})
-	s.relogTasksLocked()
-	s.userMessageLocked(blocks)
+	if s.historyErr == nil {
+		s.relogTasksLocked()
+	}
+	if s.historyErr == nil {
+		s.userMessageLocked(blocks)
+	}
+	if s.historyErr != nil {
+		sent()
+		if _, _, open := s.log.state(); open {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "error"})
+		}
+		s.starting = nil
+		s.turnActive = false
+		s.resolveLocked(ack, errors.Join(s.historyErr, s.giveBackLocked(tag)))
+		return ack
+	}
 	if s.resets(blocks) {
 		s.clearedLocked()
 	}

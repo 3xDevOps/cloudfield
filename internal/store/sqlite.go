@@ -50,9 +50,18 @@ func (d *DB) WithSpares() *DB {
 // Deletes overwrite the freed content (secure_delete), so a forgotten
 // preference does not linger in free pages.
 //
-// Commits do not fsync (synchronous NORMAL): the store and the event log
-// share one write lock, so a commit must not hold it across an fsync.
+// By default commits use NORMAL to avoid holding the shared write lock
+// across a sync on every commit.
 func Open(path string) (*DB, error) {
+	return open(path, "NORMAL")
+}
+
+// OpenDurable syncs the WAL at each commit on every writer connection.
+func OpenDurable(path string) (*DB, error) {
+	return open(path, "FULL")
+}
+
+func open(path, synchronous string) (*DB, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("store: create %s: %w", path, err)
@@ -61,7 +70,7 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("store: create %s: %w", path, closeErr)
 	}
 	dsn := "file:" + url.PathEscape(path) +
-		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=secure_delete(1)&_txlock=immediate"
+		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(" + synchronous + ")&_pragma=secure_delete(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)

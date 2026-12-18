@@ -123,8 +123,8 @@ type connEvents interface {
 	sdkMessage(raw json.RawMessage)
 	childUpdate(u childUpdate)
 	promptAnswered()
-	// flushText writes the streamed text the session still buffers.
-	flushText()
+	// flushText reports whether the keeper may discard the buffered output.
+	flushText() bool
 	// deniedTool returns why the session refuses tool call toolCallID,
 	// empty when it does not, or errRequestCancelled once cancelled is
 	// closed.
@@ -594,8 +594,9 @@ func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage
 		}
 		if kept, ok := c.w.WriteCloser.(keeperWriter); ok && json.Unmarshal(params, &n) == nil {
 			// The keeper drops what is acked: it must be in the log.
-			c.events.flushText()
-			kept.Handled(n.Seq)
+			if c.events.flushText() {
+				kept.Handled(n.Seq)
+			}
 		}
 		return nil, nil
 	}
