@@ -177,7 +177,7 @@ with a timeline note. A session whose agent is working, or whose VM would
 stay paused past its stop mark, is not stopped:
 
 - a compute pause pauses its VM in memory, and a turn in flight carries on
-  at its next wake;
+  at its next wake. The stop mark leaves a VM paused mid-turn as it is;
 - `prepare-reboot` is refused, as a reboot would lose that VM, and the
   server takes starts again. Let the turn end and answer the request, or
   end the session, then prepare the reboot again.

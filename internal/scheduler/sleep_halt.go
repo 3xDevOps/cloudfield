@@ -155,7 +155,8 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 // without room on disk is not started, and the VM stays halted, as does one
 // the memory brake froze, which the memory guard saves as it stands. One
 // whose save would take its sandbox past its disk limit is stopped instead,
-// as is every scoped session's but one that staysPausedLocked.
+// as is every scoped session's but one that staysPausedLocked or whose
+// turn a compute pause paused (turnPending).
 // One that died holds no memory any more: its next wake starts it from its
 // disk.
 func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
@@ -179,6 +180,10 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	memory := s.vmMemoryUse(ctx)[cid]
 	over := s.saveOverLimit(entry, memory)
 	scoped := s.cfg.ScopedSessions
+	// A compute pause paused it mid-turn: a stop would end the turn.
+	if scoped && s.turnPending(entry) {
+		return errStayAwake
+	}
 	var err error
 	if !over && !scoped {
 		var release func()

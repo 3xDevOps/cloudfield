@@ -35,6 +35,26 @@ func (s *Scheduler) staysPausedLocked(e *supervised) bool {
 	return !s.resumes(e.harness) || !conversation || len(e.pendingInputs) > 0 || len(e.sudo) > 0
 }
 
+// turnPending reports whether e's agent is in a turn or has work of one
+// under way, whatever pause its VM is in: a stop of the VM would end it.
+// A compute pause pauses such a VM mid-turn, and its stop mark leaves it
+// paused.
+func (s *Scheduler) turnPending(e *supervised) bool {
+	s.mu.Lock()
+	enhanced := e.acp && e.launchMode == domain.LaunchACP
+	working := e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools || e.betweenTurns
+	s.mu.Unlock()
+	if working || !enhanced {
+		return working
+	}
+	sess := s.acp.session(e.runID)
+	if sess == nil {
+		return false
+	}
+	st := sess.State()
+	return st.TurnInFlight || st.Background || st.SubagentWorking || st.Queued > 0 || len(st.Pending) > 0 || st.ToolsOpen || st.Compacting
+}
+
 // pauseRecoveredAsleep pauses in memory the running VM of a scoped session
 // recovery adopted asleep, where an unscoped one is saved to disk: no
 // memory of a scoped session is written there. One a server left frozen
@@ -62,7 +82,11 @@ func (s *Scheduler) pauseRecoveredAsleep(ctx context.Context, entry *supervised,
 // which no paused VM outlives, is refused. asleep says the run is marked
 // asleep, its VM still there. Caller holds e.lifecycleMu.
 func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep bool) error {
-	working := s.agentWorking(e)
+	// A sleeping VM reads as held awake by its own pause.
+	working := s.turnPending(e)
+	if !asleep {
+		working = s.agentWorking(e)
+	}
 	s.mu.Lock()
 	cid := e.containerID
 	if s.runs[e.runID] != e || e.waking != nil || e.sleeping || e.memorySaving > 0 || s.guestsNeeded[cid] > 0 || e.endingLocked() || e.finalizing || s.captureJobRunningLocked(e.runID) {
