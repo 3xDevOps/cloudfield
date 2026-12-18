@@ -495,3 +495,95 @@ func TestALinkCutAsItOpensShutsItsConnection(t *testing.T) {
 	}
 	keeps(t, s, 0)
 }
+
+// A link with nothing to shut its connection is refused before the checks
+// hear of its certificate: it raises no epoch and closes no link.
+func TestALinkWithNothingToShutItsConnectionIsRefused(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	b.twoTeams(s)
+	l, w, err := b.connect(s, teamA, 3, testKey(11))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := testKey(12)
+	if _, err = s.OpenLink(b.certificate(b.identity, teamA, 4, host), host.Public().(ed25519.PublicKey), b.now, nil); err == nil {
+		t.Fatal("a link opened with nothing to shut its connection")
+	}
+	shuts(t, "the connection of the team's link at the epoch before", w, 0)
+	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
+		t.Errorf("a call on the team's link at the epoch before acts for %q, %v", team, teamErr)
+	}
+	if _, _, err = b.connect(s, teamA, 3, testKey(13)); err != nil {
+		t.Errorf("a link at the epoch before: %v", err)
+	}
+}
+
+// The shutdown ends every link at the checks before it shuts the first
+// connection.
+func TestTheShutdownEndsEveryLinkBeforeItShutsAConnection(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	b.twoTeams(s)
+	a, first, err := b.connect(s, teamA, 3, testKey(11))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, second, err := b.connect(s, teamB, 3, testKey(13))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := func() {
+		for _, l := range []*workercheck.Link{a, other} {
+			if s.worker.Current(l) {
+				t.Errorf("the checks hold the link of %s open while the shutdown shuts a connection", l.Team)
+			}
+		}
+	}
+	first.during, second.during = live, live
+	s.Close()
+	shuts(t, "team A's connection", first, 1)
+	shuts(t, "team B's connection", second, 1)
+	live()
+}
+
+// The shutdown returns only once every connection is shut, also one that
+// CloseLink is still shutting.
+func TestTheShutdownWaitsForAConnectionBeingShut(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	b.twoTeams(s)
+	l, w, err := b.connect(s, teamA, 3, testKey(11))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shutting, held := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	w.during = func() {
+		close(shutting)
+		<-held
+	}
+	ended, down := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		s.CloseLink(l)
+	}()
+	within(t, "the shut of the closed link's connection", func() { <-shutting })
+	go func() {
+		defer close(down)
+		s.Close()
+	}()
+	select {
+	case <-down:
+		t.Fatal("the shutdown returned while a connection was being shut")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	within(t, "the shutdown and the closed link", func() {
+		<-down
+		<-ended
+	})
+	shuts(t, "the closed link's connection", w, 1)
+	keeps(t, s, 0)
+}

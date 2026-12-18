@@ -80,7 +80,7 @@ type Sessions struct {
 
 	// linksMu is taken after mu and is not held while a connection is
 	// shut. links holds each open link's connection, and cut those of the
-	// links the checks closed that are not shut yet.
+	// links that ended, from then until they are shut.
 	linksMu sync.Mutex
 	links   map[*workercheck.Link]*conn
 	cut     []*conn
@@ -224,14 +224,22 @@ func (s *Sessions) thenShut(apply fleetlink.Check) fleetlink.Check {
 func (s *Sessions) cutLink(l *workercheck.Link) {
 	s.linksMu.Lock()
 	defer s.linksMu.Unlock()
-	if c, ok := s.links[l]; ok {
+	s.cutLocked(l)
+}
+
+// cutLocked moves the connection of l, if it is open, to those to shut.
+// linksMu is held.
+func (s *Sessions) cutLocked(l *workercheck.Link) *conn {
+	c, ok := s.links[l]
+	if ok {
 		delete(s.links, l)
 		s.cut = append(s.cut, c)
 	}
+	return c
 }
 
-// shutCut shuts the connection of each link the checks closed, with no
-// lock held. With wait it returns only once each is shut, whoever shuts
+// shutCut shuts the connection of each link that ended, with no lock
+// held. With wait it returns only once each is shut, whoever shuts
 // it; without, a connection's own shut may call back into the session
 // path.
 func (s *Sessions) shutCut(wait bool) {
@@ -298,18 +306,24 @@ func (s *Sessions) open(now time.Time) error {
 }
 
 // Close shuts the session path down: every later call, link and start is
-// refused, and it returns once the connection of every link is shut.
+// refused. It ends every link at the checks before it shuts a connection,
+// and returns once the connection of every link is shut, whoever began to
+// shut it.
 func (s *Sessions) Close() {
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()
 	s.linksMu.Lock()
-	links := maps.Clone(s.links)
-	clear(s.links)
+	links := slices.Collect(maps.Keys(s.links))
 	s.linksMu.Unlock()
-	for _, c := range links {
-		s.shut(c, true)
+	for _, l := range links {
+		s.worker.CloseLink(l)
 	}
+	s.linksMu.Lock()
+	for _, l := range links {
+		s.cutLocked(l)
+	}
+	s.linksMu.Unlock()
 	s.shutCut(true)
 }
 
@@ -319,12 +333,17 @@ func (s *Sessions) Close() {
 // Serve holds its keys and after it returned: a certificate refused here
 // raises no team's epoch and closes no link.
 //
-// shut shuts the connection the certificate came on. It runs once, with no
-// lock of the session path held, when the link it returns ends: the checks
-// closed it, for a deny list, a higher epoch of its team or its team's
-// removal, or CloseLink or Close did. It does not run for a link that was
-// refused.
+// shut shuts the connection the certificate came on, and a link with none
+// is refused. It runs once, with no lock of the session path held, when
+// the link OpenLink returns ends: the checks closed it, for a deny list, a
+// higher epoch of its team or its team's removal, or CloseLink or Close
+// did. It does not run for a link that was refused. It may call CloseLink,
+// Team and MayStart; it does not call Close, and hands the session path no
+// document of the fleet link: those wait for it to return.
 func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time, shut func()) (*workercheck.Link, error) {
+	if shut == nil {
+		return nil, errors.New("fleet sessions: a link needs what shuts its connection")
+	}
 	l, err := s.openLink(certificate, hostKey, now, shut)
 	s.shutCut(false)
 	return l, err
@@ -346,10 +365,7 @@ func (s *Sessions) openLink(certificate string, hostKey []byte, now time.Time, s
 	defer s.linksMu.Unlock()
 	l, cut, err := s.worker.OpenLink(certificate, hostKey, now)
 	for _, o := range cut {
-		if c, ok := s.links[o]; ok {
-			delete(s.links, o)
-			s.cut = append(s.cut, c)
-		}
+		s.cutLocked(o)
 	}
 	if err != nil {
 		return nil, err
@@ -363,10 +379,9 @@ func (s *Sessions) openLink(certificate string, hostKey []byte, now time.Time, s
 func (s *Sessions) CloseLink(l *workercheck.Link) {
 	s.worker.CloseLink(l)
 	s.linksMu.Lock()
-	c, ok := s.links[l]
-	delete(s.links, l)
+	c := s.cutLocked(l)
 	s.linksMu.Unlock()
-	if ok {
+	if c != nil {
 		s.shut(c, false)
 	}
 }
