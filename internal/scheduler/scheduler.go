@@ -169,6 +169,9 @@ type Config struct {
 	StreamQuietGrace     time.Duration // default 5m; see Config.stallLimit
 	PollInterval         time.Duration
 	StopGrace            time.Duration // default 10s
+	// LimitNotices tells a session's agent of the limits the session runs
+	// into and answers run.size.
+	LimitNotices bool
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -321,6 +324,7 @@ type Scheduler struct {
 	ompFront *ompbroker.Front
 
 	oom        oomWatcher
+	held       cpuHolds
 	livePoints ctxlock.Mutex
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
@@ -1393,6 +1397,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
+			s.retellLimits(ctx)
 			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)

@@ -384,6 +384,7 @@ type serveOptions struct {
 	carryGitWork         *bool
 	agentUpdate          *bool
 	gitView              *bool
+	limitNotices         *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -451,6 +452,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
+	o.limitNotices = fs.Bool("limit-notices", false,
+		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -613,6 +616,8 @@ func serve(args []string) error {
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
 		GitView: *o.gitView,
+
+		LimitNotices: *o.limitNotices,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
