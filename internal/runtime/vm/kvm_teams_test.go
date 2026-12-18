@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -122,9 +123,19 @@ func TestKVMTwoTeamsRunTheSameSession(t *testing.T) {
 	if frozen, err := e.freeze(key(first)); err != nil || !frozen {
 		t.Fatalf("freeze = %v, %v", frozen, err)
 	}
-	events, err := os.ReadFile(filepath.Join(e.cgroup(key(first)), "cgroup.events"))
-	if err != nil || !strings.Contains(string(events), "frozen 1") {
-		t.Errorf("events of the frozen unit: %q, %v", events, err)
+	// A freeze is asked for and not waited for: the kernel reports it in
+	// the unit's events once every process has stopped.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		events, err := os.ReadFile(filepath.Join(e.cgroup(key(first)), "cgroup.events"))
+		if err != nil {
+			t.Fatalf("events of the frozen unit: %v", err)
+		}
+		if strings.Contains(string(events), "frozen 1") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the unit did not read frozen in 10s; its events last read %q", events)
+		}
 	}
 	answers(second)
 	if err := e.thaw(key(first)); err != nil {
