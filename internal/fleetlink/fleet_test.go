@@ -63,7 +63,7 @@ type fakeFleet struct {
 	// cutJoins are the statuses the service answers the next joins with,
 	// each with a body that ends before its declared length.
 	cutJoins []int
-	answer    func(fleet.Report) (int, any)
+	answer   func(fleet.Report) (int, any)
 }
 
 func newFakeFleet(t *testing.T) *fakeFleet {
