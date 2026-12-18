@@ -180,7 +180,8 @@ func (s *Scheduler) memberHold(ctx context.Context, run domain.RunID, conn bool)
 
 // SettleSleep waits for a sleep of run that is under way to finish, for a
 // caller that must then act on the run inside control admission, which a
-// wait must not hold.
+// wait must not hold. A session that sleeps with a request its agent waits
+// on is woken, so that the caller's answer or interrupt reaches the agent.
 func (s *Scheduler) SettleSleep(ctx context.Context, run domain.RunID) error {
 	s.mu.Lock()
 	entry := s.runs[run]
@@ -189,15 +190,25 @@ func (s *Scheduler) SettleSleep(ctx context.Context, run domain.RunID) error {
 		done = entry.sleepDone
 	}
 	s.mu.Unlock()
-	if done == nil {
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("wait for the session to finish falling asleep: %w", ctx.Err())
+		}
+	}
+	s.mu.Lock()
+	asleep := entry != nil && s.runs[run] == entry && !entry.asleepSince.IsZero()
+	s.mu.Unlock()
+	if !asleep || !s.cardWaits(run) {
 		return nil
 	}
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("wait for the session to finish falling asleep: %w", ctx.Err())
+	release, err := s.holdAwake(ctx, run)
+	if err != nil {
+		return err
 	}
+	release()
+	return nil
 }
 
 var (
@@ -823,7 +834,7 @@ func (s *Scheduler) resumes(agent string) bool {
 
 // liveFactsLocked reads an open Enhanced run's state. Caller holds s.mu.
 func (s *Scheduler) liveFactsLocked(e *supervised) idleFacts {
-	busy := heldAwakeLocked(e)
+	busy := heldLocked(e, s.keepsCardLocked(e))
 	switch {
 	case busy != "":
 	case e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools:
@@ -840,7 +851,11 @@ func (s *Scheduler) liveFactsLocked(e *supervised) idleFacts {
 // quiet and whatever the host is short of, empty when nothing does: a sleep
 // would break a transition, a request or an operation in flight. Caller
 // holds s.mu.
-func heldAwakeLocked(e *supervised) string {
+func heldAwakeLocked(e *supervised) string { return heldLocked(e, false) }
+
+// heldLocked is heldAwakeLocked, which with keepsCard leaves out an agent's
+// request that a halt in memory keeps (keepsCardLocked).
+func heldLocked(e *supervised, keepsCard bool) string {
 	switch {
 	case e.spare != nil:
 		return "a spare session"
@@ -850,7 +865,7 @@ func heldAwakeLocked(e *supervised) string {
 		return "paused or ending"
 	case e.switching != "" || e.switchIntent != nil || e.moving || e.accountSwap != nil || e.usageLimit != "":
 		return "changing mode or account"
-	case len(e.pendingInputs) > 0 || len(e.sudo) > 0:
+	case len(e.sudo) > 0 || len(e.pendingInputs) > 0 && !keepsCard:
 		return "a request waits for an answer"
 	case e.awake > 0:
 		return "a delivery, exec or browser operation is in flight"
@@ -868,11 +883,16 @@ func heldAwakeLocked(e *supervised) string {
 func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idleFacts) idleFacts {
 	if enhanced {
 		if sess := s.acp.session(run); sess == nil {
-			f.busy = agentNotOpen
+			if !saving || !s.sleepsDisconnected(run) {
+				f.busy = agentNotOpen
+			}
 		} else {
 			st := sess.State()
+			// A turn that only waits for a kept request's answer is not work.
+			waits := len(st.Pending) > 0 && s.keepsCard(run)
 			switch {
-			case st.TurnInFlight || st.Background || st.SubagentWorking || !saving && len(st.Tasks) > 0 || st.Queued > 0 || len(st.Pending) > 0 || st.ToolsOpen || st.Compacting:
+			case st.Background || st.SubagentWorking || !saving && len(st.Tasks) > 0 || st.Queued > 0 || st.Compacting,
+				!waits && (st.TurnInFlight || len(st.Pending) > 0 || st.ToolsOpen):
 				f.busy = "the agent is working"
 			case saving && st.WakeupPending:
 				f.busy = "a wakeup the agent set is pending"

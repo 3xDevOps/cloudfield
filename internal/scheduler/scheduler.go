@@ -178,6 +178,10 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	// SleepWaiting lets a session VM that only waits fall asleep: one whose
+	// agent is disconnected, and an Enhanced one whose agent waits for a
+	// person's answer, halted in memory with the request kept.
+	SleepWaiting bool
 	// RunReleaseAfter is how long an open session goes without use before
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.

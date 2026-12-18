@@ -571,14 +571,15 @@ func (s *Scheduler) attachedAppServer(run domain.RunID) bool {
 
 // IdleEnhanced counts an open Enhanced session that sleeps or has no
 // sandbox as idle: a prompt wakes it, or builds its sandbox. One a person
-// paused is never idle.
+// paused is never idle, nor is one that sleeps with a request its agent
+// waits on.
 func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	s.mu.Lock()
 	entry := s.runs[run]
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
 	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "")
-	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone)
+	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone) && !s.holdsCardLocked(entry)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()
 	if owed {

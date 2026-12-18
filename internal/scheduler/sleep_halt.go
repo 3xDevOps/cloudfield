@@ -155,6 +155,7 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 // without room on disk is not started, and the VM stays halted, as does one
 // the memory brake froze, which the memory guard saves as it stands. One
 // whose save would take its sandbox past its disk limit is stopped instead.
+// One whose agent waits on a request stays halted with it.
 // One that died holds no memory any more: its next wake starts it from its
 // disk.
 func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
@@ -165,7 +166,7 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	s.mu.Unlock()
 	saver, saves := s.saver(cid)
 	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
-	if !saves || !halts || s.vmFrozen(cid) {
+	if !saves || !halts || s.vmFrozen(cid) || s.cardWaits(entry.runID) {
 		return errStayAwake
 	}
 	if info, inspectErr := s.cfg.Runtime.Inspect(ctx, cid); errors.Is(inspectErr, runtime.ErrNotFound) || inspectErr == nil && info.Exited {

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -106,6 +107,15 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 			err = s.acp.openRestored(ctx, entry, openTakeUp)
 		}
 		runtime.Step(ctx, "reattach")
+	}
+	// A request the sleep kept is pending again only once the guest, which
+	// halts next, has sent it again.
+	if sess := s.acp.session(entry.runID); err == nil && sess != nil && s.cardWaits(entry.runID) {
+		select {
+		case <-sess.Replayed():
+		case <-ctx.Done():
+			err = fmt.Errorf("wait for the agent's unanswered requests: %w", ctx.Err())
+		}
 	}
 	haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
 	runtime.Step(ctx, "halt")
