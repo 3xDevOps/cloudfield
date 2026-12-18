@@ -22,6 +22,7 @@ import { canResumeEnded } from '@/lib/commands'
 import { clockTime, errorSentence, formatDuration } from '@/lib/format'
 import { agentNotRunning, isPaused, keptCheckout } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
+import type { RunParks } from '@/lib/types'
 import { focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
 import { noSandboxHint } from '@/routes/run/composer-state'
@@ -29,6 +30,7 @@ import { useResumeAction } from '@/routes/run/resume-action'
 import { typingWakes } from '@/routes/run/typing'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 // The session's record carries no time a start or an end began, so the elapsed time counts from when this page first saw it.
@@ -131,7 +133,7 @@ function CloseAsBefore({ run }: { run: RunRecord }) {
  * An open session with no sandbox where no message box is on screen, the Terminal view: since when, that a key typed in
  * the terminal starts one where it does, and Resume, plain beside the header's.
  */
-function NoSandbox({ run, typing }: { run: RunRecord; typing: boolean }) {
+function NoSandbox({ run, typing, parks }: { run: RunRecord; typing: boolean; parks?: RunParks }) {
   const now = useClock()
   const { action } = useResumeAction(run)
   const [open, setOpen] = useState(false)
@@ -151,7 +153,7 @@ function NoSandbox({ run, typing }: { run: RunRecord; typing: boolean }) {
         </div>
         {action && <Button size="sm" variant="secondary" disabled={action.disabled} onClick={action.act}>{action.label}</Button>}
       </div>
-      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint(run, false)}</p>
+      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint(run, false, parks)}</p>
     </Callout>
   )
 }
@@ -257,10 +259,12 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   const [error, setError] = useState<string>()
   const [open, setOpen] = useState(false)
   const aboutID = useId()
+  const parks = useParks(run)
   const since = run.asleep_since
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
-  if (run.sandbox?.state === 'releasing') return <EndingLine run={run} resumesAfter={false} resume={noComposer} />
+  // The parked checkout banner says where an unfinished park stands, and this line would call it under way.
+  if (run.sandbox?.state === 'releasing') return parks?.incomplete ? null : <EndingLine run={run} resumesAfter={false} resume={noComposer} />
   if (run.sandbox?.state === 'ending') {
     return <EndingLine run={run} resumesAfter={maySteer && !canResumeEnded(run, cap) && canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap)} />
   }
@@ -271,7 +275,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
     if (run.sandbox.released_for === 'disk') return <DiskLimitRow run={run} reached={run.sandbox.error!} opensUp={opensUp} />
     if (run.sandbox.error) return <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} />
     // Beside a message box the box offers Resume and says why.
-    return noComposer && !keptCheckout(run) ? <NoSandbox run={run} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
+    return noComposer && !keptCheckout(run) ? <NoSandbox run={run} parks={parks} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
   }
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error
