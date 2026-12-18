@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -158,23 +159,31 @@ func TestTheStateIsReadAgainBeforeEachReport(t *testing.T) {
 	shortIntervals(t)
 	f := newFakeFleet(t)
 	dir := joinTest(t, f)
-	var counts atomic.Int32
+	var began, ended atomic.Bool
+	lastReported := func() (int, string) {
+		seen := f.seen()
+		if len(seen) == 0 {
+			return 0, ""
+		}
+		return len(seen), seen[len(seen)-1].State
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		done <- Serve(ctx, dir, Options{
 			Machine: testMachine(t, dir, time.Millisecond), Released: func() error { return nil },
 			Capacity: func() (int, uint64, uint64) { return 1, 1, 1 },
-			// The count is read after the drain mark, so a change made here
-			// is one the state just read does not have: the worker then
-			// waits, as it does when nothing changed.
+			// The count follows the read of the drain mark, so a change made
+			// here is one the state just read does not have: the worker
+			// then waits, as it does when nothing changed.
 			VMs: func(context.Context) (int, error) {
-				switch counts.Add(1) {
-				case 2: // after the ready report
+				n, state := lastReported()
+				switch {
+				case n == 2 && state == fleet.StateReady && began.CompareAndSwap(false, true):
 					if _, err := StartDrain(dir, Drain{Since: time.Now().UTC()}); err != nil {
 						t.Error(err)
 					}
-				case 4: // after the drained report
+				case n == 3 && state == fleet.StateDrained && ended.CompareAndSwap(false, true):
 					if _, err := StopDrain(dir); err != nil {
 						t.Error(err)
 					}
@@ -194,6 +203,69 @@ func TestTheStateIsReadAgainBeforeEachReport(t *testing.T) {
 	}
 	if want := []string{fleet.StateTesting, fleet.StateReady, fleet.StateDrained, fleet.StateReady}; !slices.Equal(states, want) {
 		t.Fatalf("reported %q, want %q", states, want)
+	}
+}
+
+// A check that takes time ends after the machine has drained: the report
+// that follows is signed on what the drain is then, not on the check.
+func TestADrainThatEndsDuringASlowCheckIsInTheNextReport(t *testing.T) {
+	shortIntervals(t)
+	every := rttInterval
+	rttInterval = 0
+	t.Cleanup(func() { rttInterval = every })
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	var dials, releaseChecks atomic.Int32
+	blocked, release := make(chan struct{}), make(chan struct{})
+	m := testMachine(t, dir, time.Millisecond)
+	m.Dial = func(context.Context, string) (time.Duration, error) {
+		// One round of dials follows the testing report and one the ready
+		// report; the third is the check made after the wait.
+		if dials.Add(1) == 2*rttSamples+1 {
+			close(blocked)
+			<-release
+		}
+		return time.Millisecond, nil
+	}
+	released := func() error {
+		releaseChecks.Add(1)
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, dir, Options{
+			Machine: m, Released: released,
+			VMs:      func(context.Context) (int, error) { return 0, nil },
+			Capacity: func() (int, uint64, uint64) { return 1, 1, 1 },
+		})
+	}()
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		unblock()
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	})
+	select {
+	case <-blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the check after the wait")
+	}
+	before := f.seen()
+	if len(before) != 2 || before[1].State != fleet.StateReady {
+		t.Fatalf("%d reports before the check after the wait, want testing and ready", len(before))
+	}
+	if _, err := StartDrain(dir, Drain{Since: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	waitFor(t, "the report after the check", func() bool { return len(f.seen()) > len(before) })
+	next := f.seen()[len(before)]
+	if next.State != fleet.StateDrained || next.VMs != 0 || releaseChecks.Load() == 0 {
+		t.Fatalf("the report after the check: state %s, %d VMs, %d release checks; want drained, no VM and a release check that passed", next.State, next.VMs, releaseChecks.Load())
 	}
 }
 

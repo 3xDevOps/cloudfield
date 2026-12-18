@@ -330,3 +330,69 @@ func TestAnIdentityTheMetadataServiceDoesNotHave(t *testing.T) {
 		t.Fatalf("AWSIdentity = %q, want %q", got, want)
 	}
 }
+
+// The service's refusal arrived with its status and a body cut short: it
+// is that refusal, and the join is not sent again.
+func TestARefusalCutShortIsNotSentAgain(t *testing.T) {
+	shortJoinRetry(t, 10*time.Second)
+	for _, status := range []int{http.StatusForbidden, http.StatusConflict} {
+		f := newFakeFleet(t)
+		f.cutJoins = []int{status}
+		dir := t.TempDir()
+		_, err := Join(context.Background(), dir, f.endpoint(), Credential{Token: "token"}, time.Now())
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || refusal.Status != status || len(f.joins) != 1 {
+			t.Fatalf("HTTP %d cut short: Join = %v with %d joins sent; want that refusal after one", status, err, len(f.joins))
+		}
+		if _, err = ReadJoined(dir); !errors.Is(err, ErrNotJoined) {
+			t.Fatalf("HTTP %d cut short: the refused join left state: %v", status, err)
+		}
+	}
+}
+
+// A 200 cut short may be a join the service took: it is sent again.
+func TestAnAcceptedJoinCutShortIsSentAgain(t *testing.T) {
+	shortJoinRetry(t, 10*time.Second)
+	f := newFakeFleet(t)
+	f.cutJoins = []int{http.StatusOK}
+	joined, err := Join(context.Background(), t.TempDir(), f.endpoint(), Credential{Token: "token"}, time.Now())
+	if err != nil || joined.WorkerID != testWorker || len(f.joins) != 2 || f.joins[0].PublicKey != f.joins[1].PublicKey {
+		t.Fatalf("Join = %v with %d joins sent; want it joined on the second, with the same key", err, len(f.joins))
+	}
+}
+
+// One key, number and purpose certified for the worker's cell and for
+// another cell or operator: the certificate for elsewhere is not taken for
+// the first issued again, whichever comes first and whichever lasts
+// longer. The whole join is refused and nothing is written.
+func TestAKeyAlsoCertifiedForElsewhereRefusesTheJoin(t *testing.T) {
+	now := time.Now()
+	for name, elsewhere := range map[string]struct{ operator, cell string }{
+		"another cell":     {testOperator, "cell-other"},
+		"another operator": {"another-operator", testCell},
+	} {
+		for _, elsewhereFirst := range []bool{false, true} {
+			f := newFakeFleet(t)
+			certificate := func(operator, cell string, lasts time.Duration) string {
+				return mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: operator, Purpose: fleet.PurposePlacement, CellID: cell, Seq: 1,
+					PublicKey: pub(f.placement), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(lasts))})
+			}
+			own, other := certificate(testOperator, testCell, 2*time.Hour), certificate(elsewhere.operator, elsewhere.cell, time.Hour)
+			f.joinReply = func(r *fleet.JoinReply) {
+				identity := r.KeyCertificates[0]
+				r.KeyCertificates = []string{identity, own, other}
+				if elsewhereFirst {
+					r.KeyCertificates = []string{identity, other, own}
+				}
+			}
+			dir := t.TempDir()
+			_, err := Join(context.Background(), dir, f.endpoint(), Credential{Token: "token"}, now)
+			if err == nil || !strings.Contains(err.Error(), "cannot accept the answer") {
+				t.Fatalf("%s, sent first %v: Join = %v; want the answer refused", name, elsewhereFirst, err)
+			}
+			if _, readErr := ReadJoined(dir); !errors.Is(readErr, ErrNotJoined) {
+				t.Fatalf("%s, sent first %v: the refused join left state: %v", name, elsewhereFirst, readErr)
+			}
+		}
+	}
+}

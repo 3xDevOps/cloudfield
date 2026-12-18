@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -59,6 +60,9 @@ type fakeFleet struct {
 	// dropJoins is how many joins the service takes without its answer
 	// reaching the worker.
 	dropJoins int
+	// cutJoins are the statuses the service answers the next joins with,
+	// each with a body that ends before its declared length.
+	cutJoins []int
 	answer    func(fleet.Report) (int, any)
 }
 
@@ -191,6 +195,20 @@ func (f *fakeFleet) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.worker = key
+	if len(f.cutJoins) > 0 {
+		// The status and the start of a body that says it is longer.
+		status := f.cutJoins[0]
+		f.cutJoins = f.cutJoins[1:]
+		conn, _, hijackErr := w.(http.Hijacker).Hijack()
+		if hijackErr != nil {
+			f.t.Error(hijackErr)
+			return
+		}
+		_, _ = conn.Write([]byte("HTTP/1.1 " + strconv.Itoa(status) + " " + http.StatusText(status) +
+			"\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"error\":\"den"))
+		_ = conn.Close()
+		return
+	}
 	if f.dropJoins > 0 {
 		// The service took the join; its answer is lost on the way.
 		f.dropJoins--
