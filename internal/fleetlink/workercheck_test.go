@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,6 +135,8 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 		}
 		return w
 	}
+	// later is how far past the clock a report reads which limits ended.
+	var later atomic.Int64
 	// serve runs Serve on w's checks until until holds.
 	serve := func(w *workercheck.Worker, what string, until func() bool) {
 		t.Helper()
@@ -144,7 +147,8 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 				Machine: testMachine(t, dir, time.Millisecond), Released: func() error { return nil },
 				VMs:         func(context.Context) (int, error) { return 0, nil },
 				Capacity:    func() (int, uint64, uint64) { return 1, 1, 1 },
-				ApplyPolicy: w.ApplyPolicy, ApplyAssignment: w.ApplyAssignment, RemoveTeam: w.RemoveTeam, StaleLimits: w.StaleLimits,
+				ApplyPolicy: w.ApplyPolicy, ApplyAssignment: w.ApplyAssignment, RemoveTeam: w.RemoveTeam,
+				StaleLimits: func(at time.Time) []string { return w.StaleLimits(at.Add(time.Duration(later.Load()))) },
 				ApplyDenyList: func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
 					err := w.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
 					if err == nil {
@@ -187,14 +191,14 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 		return l, err
 	}
 	create := func(w *workercheck.Worker, l *workercheck.Link, session, grantID string) error {
-		shape := workercheck.Shape{CPUMillis: 2000, MemoryBytes: 4 << 30}
+		shape, at := workercheck.Shape{CPUMillis: 2000, MemoryBytes: 4 << 30}, time.Now()
 		grant := mustSign(t, f.placement, signed.PlacementGrant, placement.Grant{
 			Version: 1, KeyID: placement.KeyID(f.placement.Public().(ed25519.PublicKey)),
 			Cell: testCell, Worker: testWorker, Team: l.Team.String(), Controller: controller, Epoch: 3,
 			Session: session, Kind: "session", Class: "std", Generation: 1, Shape: shape, EndBy: signed.At(now.Add(2 * time.Hour)),
-			LimitsSeq: 1, GrantID: grantID, IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(time.Minute)),
+			LimitsSeq: 1, GrantID: grantID, IssuedAt: signed.At(at), CreateBy: signed.At(at.Add(time.Minute)),
 		})
-		_, err := w.Create(l, grant, workercheck.Request{Session: session, Kind: "session", Class: "std", Shape: shape, EndsAt: now.Add(time.Hour)}, time.Now())
+		_, err := w.Create(l, grant, workercheck.Request{Session: session, Kind: "session", Class: "std", Shape: shape, EndsAt: now.Add(time.Hour)}, at)
 		return err
 	}
 
@@ -252,17 +256,24 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 	}
 
 	// The next reply denies team A, whose link is live, gives it limits
-	// that end in a moment, and withdraws and removes team B.
+	// again, and withdraws and removes team B. Once it is acknowledged the
+	// reports read two hours on, when every team's limits have ended.
 	acked := ackSeq()
 	second := denyList(2, teamA)
 	removal := f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.TeamID, o.WithdrawalSeq = teamB, 17 })
-	answer([]string{removal}, limits(teamA, 2, now.Add(-27*time.Second)), serveOrder(teamB, workercheck.ActionWithdraw, 17), second)
+	answer([]string{removal}, limits(teamA, 2, now.Add(time.Hour)), serveOrder(teamB, workercheck.ActionWithdraw, 17), second)
 	var stale []string
+	var early bool
 	serve(w, "the second reply to be acknowledged and the stale limits reported", func() bool {
 		if !ackedPast(acked)() {
 			return false
 		}
-		for _, r := range f.seen() {
+		seen := f.seen()
+		if later.CompareAndSwap(0, int64(2*time.Hour)) {
+			early = slices.ContainsFunc(seen, func(r fleet.Report) bool { return len(r.StaleLimits) > 0 })
+			return false
+		}
+		for _, r := range seen {
 			if len(r.StaleLimits) > 0 {
 				stale = r.StaleLimits
 				return true
@@ -284,9 +295,10 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 	if _, err = link(w, teamB); !errors.Is(err, workercheck.ErrNotServed) {
 		t.Errorf("a link of the removed team: %v, want %v", err, workercheck.ErrNotServed)
 	}
-	if !slices.Equal(stale, []string{teamA}) {
-		t.Errorf("stale limits in the report: %q, want team A only", stale)
+	if early || !slices.Equal(stale, []string{teamA}) {
+		t.Errorf("stale limits in the reports: named before they ended %v, then %q; want team A only, and not the removed team", early, stale)
 	}
+	later.Store(0)
 
 	// A start hands the deny list the link holds to the checks again,
 	// here to checks that lost what they stored: the list holds though no
