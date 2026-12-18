@@ -132,7 +132,10 @@ func enterSlot(args []string) int {
 	// foreground, so the keys that signal reach it once, not also through
 	// this process.
 	_, termErr := unix.IoctlGetTermios(0, unix.TCGETS)
-	attr := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setsid: termErr != nil, Setpgid: termErr == nil}
+	// No Pdeathsig here: Go's child compares its parent's PID with the one
+	// taken before the fork, which a child in another PID namespace reads as
+	// 0, and kills itself. execInSlot asks for the signal itself.
+	attr := &syscall.SysProcAttr{Setsid: termErr != nil, Setpgid: termErr == nil}
 	pid, err := syscall.ForkExec("/proc/self/exe", append([]string{"aether-internal", "guest", slotExecArg}, args...), &syscall.ProcAttr{
 		Dir: "/", Env: os.Environ(), Files: []uintptr{0, 1, 2, 3, 4}, Sys: attr,
 	})
@@ -178,6 +181,9 @@ func execInSlot(viewFile, uid, gid, groups, noNewPrivs, dir, program string, arg
 	runtime.LockOSThread()
 	status := os.NewFile(3, "exec status")
 	env, err := started(status)
+	if err == nil {
+		err = unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0)
+	}
 	if err == nil {
 		err = lowerSoftFileLimit()
 	}
