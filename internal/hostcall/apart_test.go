@@ -172,3 +172,41 @@ func TestApartRestartKeepsEachGenerationsLast(t *testing.T) {
 		t.Fatalf("a call older than a day and not its generation's last was kept: %v", got)
 	}
 }
+
+// The highest generation this machine was asked to make outlives the
+// answers that are dropped at each start, and an end alone raises none.
+func TestApartTheHighestGenerationAskedForOutlivesItsAnswers(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	ctx := context.Background()
+	start := time.Now()
+	r := openApart(t, path, done, start)
+	for _, q := range []*hostpb.CallRequest{
+		req("op-old", "run-a", 1, 1, "create"),
+		req("op-old-end", "run-a", 1, 2, "end"),
+		req("op-1", "run-a", 3, 1, "create"),
+		req("op-2", "run-a", 3, 2, "end"),
+		req("op-3", "run-a", 9, 1, "end"),
+	} {
+		if got := r.Call(ctx, q); got.GetStatus() != StatusDone {
+			t.Fatalf("%s = %v", q.GetOpId(), got)
+		}
+	}
+	for n := 1; n <= 2; n++ {
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r = openApart(t, path, done, start.Add(time.Duration(2*n)*keepAnswers))
+		low := req("op-low-"+string(rune('0'+n)), "run-a", 2, int64(n), "create")
+		if got := r.Call(ctx, low); got.GetStatus() != StatusRefused {
+			t.Fatalf("start %d: create of generation 2 below 3 = %v, want refused", n, got)
+		}
+		// The answer of a call that holds nothing is dropped with its age.
+		if got := r.Call(ctx, req("op-old", "run-a", 1, 1, "create")); got.GetStatus() != StatusRefused {
+			t.Fatalf("start %d: a repeat of the dropped create of generation 1 = %v, want refused as a new call", n, got)
+		}
+	}
+	if got := r.Call(ctx, req("op-4", "run-a", 4, 1, "create")); got.GetStatus() != StatusDone {
+		t.Fatalf("create of generation 4 after an end of generation 9 = %v", got)
+	}
+}

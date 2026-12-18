@@ -145,13 +145,19 @@ func open(path string, do Do, now time.Time, apart bool) (*Runner, error) {
 	return r, nil
 }
 
+// makes reports whether req asks this machine for the VM of its
+// generation: an admit or a create.
+func makes(req *hostpb.CallRequest) bool {
+	return req.GetOp() == "admit" || req.GetOp() == "create"
+}
+
 // advance moves the run's last position to the call's, if it is later.
 func (r *Runner) advance(req *hostpb.CallRequest) {
 	p := position{req.GetGeneration(), req.GetSeq()}
 	if l := r.lane(req); r.last[l].before(p) {
 		r.last[l] = p
 	}
-	if r.apart && (req.GetOp() == "admit" || req.GetOp() == "create") && r.top[req.GetRunId()] < req.GetGeneration() {
+	if r.apart && makes(req) && r.top[req.GetRunId()] < req.GetGeneration() {
 		r.top[req.GetRunId()] = req.GetGeneration()
 	}
 }
@@ -303,7 +309,7 @@ func (r *Runner) admit(req *hostpb.CallRequest) error {
 	if !last.before(position{req.GetGeneration(), req.GetSeq()}) {
 		return fmt.Errorf("generation %d sequence %d is not after %d/%d", req.GetGeneration(), req.GetSeq(), last.generation, last.seq)
 	}
-	if top := r.top[req.GetRunId()]; (req.GetOp() == "admit" || req.GetOp() == "create") && req.GetGeneration() < top {
+	if top := r.top[req.GetRunId()]; makes(req) && req.GetGeneration() < top {
 		return fmt.Errorf("generation %d is below %d, which this machine was already asked to make", req.GetGeneration(), top)
 	}
 	return nil
