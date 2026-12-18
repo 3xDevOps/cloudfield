@@ -307,7 +307,8 @@ func (s *Scheduler) scopedHomeLayer(ctx context.Context, run *domain.Run, purpos
 // scopedOwnerLogin refuses a scoped session on a default login that is
 // only a sign-in the agent keeps outside its login file (memberhome's
 // OwnerLogin), which a scoped home never holds: the session would start
-// signed out.
+// signed out. A login file that cannot sign the agent in
+// (signInFileProblem) is no login beside it.
 func (s *Scheduler) scopedOwnerLogin(member domain.MemberID, profile harness.Profile) error {
 	own, err := s.cfg.Homes.OwnerLogin(member, profile.Name)
 	if err != nil || own == nil {
@@ -316,6 +317,13 @@ func (s *Scheduler) scopedOwnerLogin(member domain.MemberID, profile harness.Pro
 	paths, err := profile.LoginPaths()
 	if err != nil {
 		return fmt.Errorf("scheduler: %w", err)
+	}
+	problem, err := s.signInFileProblem(member, profile.Name, profile)
+	if err != nil {
+		return fmt.Errorf("scheduler: %w", err)
+	}
+	if problem != "" {
+		paths = nil
 	}
 	for _, rel := range paths {
 		_, pathErr := s.cfg.Homes.LoginPathIsDir(member, rel)
