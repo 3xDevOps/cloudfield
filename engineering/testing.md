@@ -28,6 +28,7 @@ pull request sessions are in
 | The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker Engine 27 or later with Compose 2.19 or later and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
 | `android/` | `make android` | Docker |
+| What keeps two teams apart on one machine (`internal/workercheck`, `internal/teamslice`, `internal/teamkey`) | [`make test-two-team`](#the-two-team-suite) | Go |
 | `internal/vmimage` | `go test ./internal/vmimage`, then [`make test-kvm`](#vm-tests) | e2fsprogs, qemu-utils; root for the owner test |
 | `images/kernel/` | [The guest kernel](#the-guest-kernel), then [`make test-kvm`](#vm-tests) | Docker; a KVM host to boot it |
 | `internal/guest` (the VM helper) | `go test ./internal/guest/...`, then [`make test-kvm`](#vm-tests) | Go; a KVM host for the VM test |
@@ -1928,6 +1929,32 @@ sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
 A test that is interrupted can leave a VM behind: `systemctl list-units
 'aether-vm-*'` lists the engine's, and `pgrep -a cloud-hypervisor` the
 others.
+
+## The two-team suite
+
+A team is the set of people one server serves. A worker is a machine
+that runs session VMs for a server on another machine, and one worker
+may serve several teams. `internal/twoteam` tests what keeps them apart:
+it puts two fake servers, each with its own team, on one worker's checks
+(`internal/workercheck`) and runs one row per rule.
+
+```sh
+make test-two-team
+go test -count=1 -v -run 'TestTwoTeams/G11' ./internal/twoteam/
+```
+
+`make release-binaries` runs it first, so no release is built on a
+failing suite. `make test` runs it too.
+
+`required` in `internal/twoteam/rules_test.go` lists every rule and the
+cases its row must hold. The test fails when a rule has no row or a row
+lacks a case. A case that needs a real worker, or code that is not built
+yet, is a skip that says what it waits for: read the `-v` output before
+calling a rule shown. A pass here shows the checks, not a machine: what
+needs two teams' VMs on one worker is shown on a test machine.
+
+Each refusal a case expects stands beside the same call accepted, so a
+check that refuses everything fails too.
 
 ## Windows
 

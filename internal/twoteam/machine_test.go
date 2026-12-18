@@ -1,0 +1,222 @@
+package twoteam
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+)
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var g8 = []ruleCase{
+	{name: "one-order-removes-a-team", run: func(t *testing.T) {
+		b := newBench(t)
+		la, lb := b.link(b.a), b.link(b.b)
+		data := t.TempDir()
+		dirA, _ := teamslice.Dir(data, b.a.team)
+		dirB, _ := teamslice.Dir(data, b.b.team)
+		for _, dir := range []string{dirA, dirB} {
+			write(t, filepath.Join(dir, "carried", "disk"), "has a receipt")
+			write(t, filepath.Join(dir, "uncarried", "disk"), "has no receipt")
+		}
+		write(t, filepath.Join(dirA, "stray"), "nobody has a record of it")
+
+		order := checktest.Sign(b.placement, workercheck.KindMachineOrder, workercheck.MachineOrder{
+			ID: "remove-a", Cell: cell, Worker: worker, Order: workercheck.OrderRemoveTeam, Team: b.a.team.String(), IssuedAt: start, NotAfter: start.Add(time.Minute),
+		})
+		_, cut, err := b.w.Order(workercheck.SourceFleet, order, start)
+		if err != nil || len(cut) != 1 || cut[0] != la {
+			t.Fatalf("the order: cut %v, %v; want team A's link", cut, err)
+		}
+		done, err := teamslice.RemoveTeam(data, b.a.team, func(entry string) bool { return entry == "carried" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(done.Quarantined)
+		if !slices.Equal(done.Deleted, []string{"carried"}) || !slices.Equal(done.Quarantined, []string{"stray", "uncarried"}) {
+			t.Errorf("removal: %+v", done)
+		}
+		left, err := os.ReadDir(dirA)
+		if err != nil || len(left) != 1 || left[0].Name() != "quarantine" {
+			t.Errorf("team A's folder holds %v (%v), want only its quarantine", left, err)
+		}
+		for _, entry := range []string{"carried", "uncarried"} {
+			if _, err := os.Stat(filepath.Join(dirB, entry, "disk")); err != nil {
+				t.Errorf("team B lost %s: %v", entry, err)
+			}
+		}
+		if !b.w.Current(lb) {
+			t.Error("team B's link closed")
+		}
+	}},
+}
+
+func settings() teamslice.Settings {
+	return teamslice.Settings{
+		SlotFloorMilliCores: 500, MemberVMFloorMilliCores: 100, FloorOversell: 1000, WakeAllowance: 1000,
+		SlotMemBytes: 2 * gib, MemberVMMemBytes: gib / 2, PausedMemAllowance: 1000,
+		MemFloor: 100, MemFloorMinBytes: 2 * gib, HostReserveMemBytes: 2 * gib,
+		SandboxProtectedBytes: 4 * gib, DiskOperatorReserveBytes: 20 * gib, DiskPlaceStop: 700,
+	}
+}
+
+var g14 = []ruleCase{
+	{name: "full-machine-refuses-with-class", run: func(t *testing.T) {
+		b := newBench(t)
+		// 4 cores hold 8 awake sessions at half a core each.
+		m := teamslice.Machine{PhysicalCores: 4, MemoryBytes: 256 * gib, DiskBytes: 1024 * gib, Inodes: 1 << 20}
+		teams := func(awakeB int64) []teamslice.Team {
+			return []teamslice.Team{
+				{Key: b.a.team, PartMilli: 4000, Awake: 4, Sandboxes: 4},
+				{Key: b.b.team, PartMilli: 5000, Awake: awakeB, Sandboxes: awakeB},
+			}
+		}
+		if err := teamslice.Admit(m, teams(4), settings()); err != nil {
+			t.Fatalf("control: a machine exactly full: %v", err)
+		}
+		// One more, with a grant the worker would take.
+		l := b.link(b.b)
+		if _, err := b.w.Create(l, b.grant(b.b, "one-more", nil), limits, start); err != nil {
+			t.Fatalf("control: the grant itself is valid: %v", err)
+		}
+		err := teamslice.Admit(m, teams(5), settings())
+		var refusal *teamslice.Refused
+		if !errors.As(err, &refusal) || refusal.Class != teamslice.ClassCPU {
+			t.Fatalf("one more on a full machine: %v, want a refusal of class cpu", err)
+		}
+		report, err := b.w.Report(l, false, refusal)
+		if err != nil || report.Room || report.Reason != teamslice.ClassCPU {
+			t.Errorf("the report: %+v, %v", report, err)
+		}
+	}},
+}
+
+var g17 = []ruleCase{
+	{name: "create-over-the-limits", run: func(t *testing.T) {
+		b := newBench(t)
+		l := b.link(b.a)
+		// The limits are the worker's own reading of the operator's
+		// document. What the controller sends cannot raise them.
+		lower := workercheck.Shape{VCPUs: 2, MemoryBytes: 4 * gib, DiskBytes: 8 * gib}
+		_, err := b.w.Create(l, b.grant(b.a, "s1", nil), lower, start)
+		refused(t, "a granted shape over lowered limits", err, workercheck.ErrOverLimits)
+		if _, err := b.w.Create(l, b.grant(b.a, "s1", func(g *workercheck.PlacementGrant) { g.Shape = lower }), lower, start); err != nil {
+			t.Errorf("control: a shape at the lowered limits: %v", err)
+		}
+		if teamslice.Weight(4000) > teamslice.Weight(4001) || teamslice.Weight(1<<40) > 10000 {
+			t.Error("a slice's weight is not bounded by its reservation")
+		}
+	}},
+	{name: "wake-every-slot", pending: needsWorker},
+}
+
+var g18 = []ruleCase{
+	{name: "calls", run: func(t *testing.T) {
+		b := newBench(t)
+		lim, err := workercheck.NewLimiter(workercheck.Rates{CallsPerSecond: 10, CallBurst: 20, Streams: 2, StagedBytesPerSecond: 100, StagedBurst: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Team A calls in a tight loop for 10 s. Team B calls twice a
+		// second.
+		var tookA, refusedA, refusedB int
+		for ms := 0; ms < 10_000; ms++ {
+			now := start.Add(time.Duration(ms) * time.Millisecond)
+			if lim.Call(b.a.team, now) {
+				tookA++
+			} else {
+				refusedA++
+			}
+			if ms%500 == 0 && !lim.Call(b.b.team, now) {
+				refusedB++
+			}
+		}
+		if refusedA == 0 || tookA > 20+10*10 {
+			t.Errorf("control: team A's tight loop got %d calls in 10 s and %d refusals, want at most 120", tookA, refusedA)
+		}
+		if refusedB != 0 {
+			t.Errorf("team B was refused %d calls while team A looped", refusedB)
+		}
+	}},
+	{name: "streams", run: func(t *testing.T) {
+		b := newBench(t)
+		lim, _ := workercheck.NewLimiter(workercheck.Rates{CallsPerSecond: 1, CallBurst: 1, Streams: 2, StagedBytesPerSecond: 1, StagedBurst: 1})
+		closeA, ok1 := lim.OpenStream(b.a.team)
+		_, ok2 := lim.OpenStream(b.a.team)
+		_, ok3 := lim.OpenStream(b.a.team)
+		if !ok1 || !ok2 || ok3 {
+			t.Fatalf("team A's streams: %v %v %v, want two and a refusal", ok1, ok2, ok3)
+		}
+		if _, ok := lim.OpenStream(b.b.team); !ok {
+			t.Error("team B's stream was refused while team A held its two")
+		}
+		closeA()
+		closeA()
+		_, ok4 := lim.OpenStream(b.a.team)
+		_, ok5 := lim.OpenStream(b.a.team)
+		if !ok4 || ok5 {
+			t.Errorf("after one of team A's streams closed: %v %v, want one more and a refusal", ok4, ok5)
+		}
+	}},
+	{name: "staged-bytes", run: func(t *testing.T) {
+		b := newBench(t)
+		lim, _ := workercheck.NewLimiter(workercheck.Rates{CallsPerSecond: 1, CallBurst: 1, Streams: 1, StagedBytesPerSecond: 100, StagedBurst: 1000})
+		if !lim.Stage(b.a.team, 1000, start) || lim.Stage(b.a.team, 1, start) {
+			t.Fatal("team A staged past its burst")
+		}
+		if lim.Stage(b.a.team, -1, start) || lim.Stage(b.a.team, 1001, start.Add(time.Hour)) {
+			t.Error("a negative size, or a piece larger than the burst, was staged")
+		}
+		if !lim.Stage(b.b.team, 1000, start) {
+			t.Error("team B could not stage while team A's bucket was empty")
+		}
+		later := start.Add(time.Hour)
+		if !lim.Stage(b.a.team, 1000, later) {
+			t.Fatal("an hour did not refill team A's bucket")
+		}
+		if lim.Stage(b.a.team, 501, later.Add(5*time.Second)) || !lim.Stage(b.a.team, 500, later.Add(5*time.Second)) {
+			t.Error("5 s refilled team A's bucket by other than 500 bytes")
+		}
+	}},
+	{name: "disk-and-network-per-vm", pending: needsWorker},
+}
+
+var g27 = []ruleCase{
+	{name: "data-directory-inventory", run: func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "worker.key"), "-----BEGIN OPENSSH PRIVATE KEY-----\nits own\n-----END OPENSSH PRIVATE KEY-----\n")
+		write(t, filepath.Join(dir, "operator.pub"), "ssh-ed25519 AAAA operator\n")
+		write(t, filepath.Join(dir, "teams", "taaaaaaaaaaaa", "state.json"), "{}")
+		found, err := workercheck.SignerInventory(dir, "worker.key")
+		if err != nil || len(found) != 0 {
+			t.Fatalf("control: a worker with only its own key: %v, %v", found, err)
+		}
+		// The key's first line lies across the end of the first block read.
+		planted := filepath.Join("teams", "taaaaaaaaaaaa", "placement.pem")
+		write(t, filepath.Join(dir, planted), string(make([]byte, 64<<10-16))+"-----BEGIN PRIVATE KEY-----\nsigns grants\n")
+		found, err = workercheck.SignerInventory(dir, "worker.key")
+		if err != nil || !slices.Equal(found, []string{planted}) {
+			t.Errorf("a planted signing key: %v, %v", found, err)
+		}
+		found, err = workercheck.SignerInventory(dir)
+		if err != nil || len(found) != 2 {
+			t.Errorf("with no key named as its own: %v, %v; want both", found, err)
+		}
+	}},
+	{name: "worker-image-inventory", pending: "the worker image is built outside this repository's tests"},
+}

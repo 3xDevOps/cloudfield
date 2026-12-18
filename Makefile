@@ -202,7 +202,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-two-team test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -317,6 +317,11 @@ test-e2e: build
 # curl, and git history with tags.
 test-edge-upgrade:
 	go test -count=1 -timeout=25m -tags edgeupgrade -run '^TestEdgeUpgrade$$' -v ./internal/edge/edgetest/
+
+# The two-team suite (engineering/testing.md, "The two-team suite") runs
+# before every release build, never from the test cache.
+test-two-team:
+	go test -count=1 ./internal/workercheck/ ./internal/twoteam/
 
 # The shell scripts in scripts/ have hermetic tests of their own: every
 # external command they call is stubbed, so nothing here touches the network,
@@ -540,7 +545,7 @@ release: release-binaries
 
 # The Windows .syso files come first because the Windows CLI builds read
 # them. Each build's output is captured so a failure prints whole.
-release-binaries: dashboard
+release-binaries: test-two-team dashboard
 	@mkdir -p $(DIST)
 	@job_dir=$$(mktemp -d); \
 	trap 'rm -rf "$$job_dir" cmd/aether/resource_windows_*.syso' EXIT; \

@@ -1,0 +1,140 @@
+package twoteam
+
+import (
+	"slices"
+	"testing"
+)
+
+// rule is one row of the list of what must hold before two teams share a
+// machine.
+type rule struct {
+	id string
+	// elsewhere, when set, says why nothing of the rule can be shown here
+	// and who shows it. The row is then a skip.
+	elsewhere string
+	cases     []ruleCase
+}
+
+type ruleCase struct {
+	name string
+	// pending, when set, says what the case waits for. It is then a skip.
+	pending string
+	run     func(t *testing.T)
+}
+
+// required is every rule the suite answers for, with the cases its row
+// must hold. A rule with no case here must say where it is shown.
+var required = map[string][]string{
+	"G1":  {"expired", "self-signed", "denied", "stale-epoch", "denial-cuts-a-live-link", "fleet-link-down-live-link-stays", "fleet-link-down-expired-new-link-refused"},
+	"G2":  {"no-grant", "other-machine", "other-team", "expired", "replayed", "over-the-limits", "another-workers-lease"},
+	"G3":  {"other-teams-session-is-no-such-session", "egress-call", "guest-stream"},
+	"G4":  {"list-and-report-hold-only-own-team", "group-freeze-leaves-other-team", "malformed-call-does-not-stop-the-agent"},
+	"G5":  {"refused-on-a-controller-link"},
+	"G6":  {"one-session-id-two-teams"},
+	"G7":  nil,
+	"G8":  {"one-order-removes-a-team"},
+	"G9":  nil,
+	"G10": {"misattributed-report", "hostile-packs-and-layers", "fuzzed-replies"},
+	"G11": {"lost-controller-freezes-its-team-only", "unconfirmed-freeze-cuts-its-taps-only", "operation-in-flight", "planned-restart"},
+	"G12": {"restarted-agent-thaws-only-with-current-controller"},
+	"G13": nil,
+	"G14": {"full-machine-refuses-with-class"},
+	"G15": nil,
+	"G16": nil,
+	"G17": {"create-over-the-limits", "wake-every-slot"},
+	"G18": {"calls", "streams", "staged-bytes", "disk-and-network-per-vm"},
+	"G19": nil,
+	"G20": nil,
+	"G21": nil,
+	"G22": nil,
+	"G23": nil,
+	"G24": nil,
+	"G25": nil,
+	"G26": nil,
+	"G27": {"data-directory-inventory", "worker-image-inventory"},
+	"G31": nil,
+	"G32": nil,
+}
+
+const (
+	needsWorker   = "needs a real worker with two teams' VMs: shown on a test machine, by commit, never here"
+	needsSessions = "waits for sessions on a worker and its wire calls"
+)
+
+var rules = []rule{
+	{id: "G1", cases: g1},
+	{id: "G2", cases: g2},
+	{id: "G3", cases: g3},
+	{id: "G4", cases: g4},
+	{id: "G5", cases: g5},
+	{id: "G6", cases: g6},
+	{id: "G7", elsewhere: "the per-team staged store is not built"},
+	{id: "G8", cases: g8},
+	{id: "G9", elsewhere: needsWorker},
+	{id: "G10", cases: g10},
+	{id: "G11", cases: g11},
+	{id: "G12", cases: g12},
+	{id: "G13", elsewhere: needsWorker},
+	{id: "G14", cases: g14},
+	{id: "G15", elsewhere: needsWorker},
+	{id: "G16", elsewhere: needsWorker},
+	{id: "G17", cases: g17},
+	{id: "G18", cases: g18},
+	{id: "G19", elsewhere: "the host probes are not on this branch; flipping each needs a real worker"},
+	{id: "G20", elsewhere: needsWorker},
+	{id: "G21", elsewhere: needsWorker},
+	{id: "G22", elsewhere: needsWorker},
+	{id: "G23", elsewhere: needsWorker},
+	{id: "G24", elsewhere: "the scoped home is not on this branch"},
+	{id: "G25", elsewhere: "the stop mark is not on this branch"},
+	{id: "G26", elsewhere: "operator-managed mode is not on this branch"},
+	{id: "G27", cases: g27},
+	{id: "G31", elsewhere: needsWorker},
+	{id: "G32", elsewhere: "the repository token client is not on this branch"},
+}
+
+// TestTwoTeams runs every rule's row. It fails when a rule has no row, a
+// row lacks a case the rule requires, or a row has a case nobody asked
+// for.
+func TestTwoTeams(t *testing.T) {
+	seen := map[string]bool{}
+	for _, r := range rules {
+		want, ok := required[r.id]
+		if !ok || seen[r.id] {
+			t.Errorf("%s: not a required rule, or listed twice", r.id)
+			continue
+		}
+		seen[r.id] = true
+		var have []string
+		for _, c := range r.cases {
+			have = append(have, c.name)
+			if (c.run == nil) == (c.pending == "") {
+				t.Errorf("%s/%s: a case either runs or says what it waits for", r.id, c.name)
+			}
+		}
+		if !slices.Equal(have, want) {
+			t.Errorf("%s: cases %v, the rule requires %v", r.id, have, want)
+		}
+		if (len(want) == 0) == (r.elsewhere == "") {
+			t.Errorf("%s: a rule has cases here or says where it is shown", r.id)
+		}
+		t.Run(r.id, func(t *testing.T) {
+			if r.elsewhere != "" {
+				t.Skip(r.elsewhere)
+			}
+			for _, c := range r.cases {
+				t.Run(c.name, func(t *testing.T) {
+					if c.pending != "" {
+						t.Skip(c.pending)
+					}
+					c.run(t)
+				})
+			}
+		})
+	}
+	for id := range required {
+		if !seen[id] {
+			t.Errorf("%s: no row", id)
+		}
+	}
+}
