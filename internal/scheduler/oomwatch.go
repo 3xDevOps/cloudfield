@@ -21,8 +21,9 @@ import (
 )
 
 // oomWatcher tracks each live container's cgroup v2 oom_kill counter. The
-// first reading is the baseline; a later increase is reported, and killedAt
-// keeps when one came with the session at its own limit.
+// first reading is the baseline, as is zero for a container in created; a
+// later increase is reported, and killedAt keeps when one came with the
+// session at its own limit.
 type oomWatcher struct {
 	mu        sync.Mutex
 	checked   bool
@@ -33,6 +34,7 @@ type oomWatcher struct {
 	kills     map[runtime.ID]uint64
 	limitHits map[runtime.ID]uint64
 	killedAt  map[runtime.ID]time.Time
+	created   map[runtime.ID]time.Time
 }
 
 // memoryStats counts in oomKills the kills by any OOM killer, the host's
@@ -54,6 +56,7 @@ func (w *oomWatcher) enable() bool {
 		w.kills = map[runtime.ID]uint64{}
 		w.limitHits = map[runtime.ID]uint64{}
 		w.killedAt = map[runtime.ID]time.Time{}
+		w.created = map[runtime.ID]time.Time{}
 	}
 	return w.enabled
 }
@@ -68,7 +71,22 @@ type oomTarget struct {
 	run       domain.RunID
 }
 
+// watchCreated starts a container this server just created at no kills, so
+// one before the first sweep is told too. A container found after a restart
+// keeps its first reading as the baseline: its kills were told before.
+func (s *Scheduler) watchCreated(id runtime.ID) {
+	if !s.cfg.LimitNotices {
+		return
+	}
+	s.oom.mu.Lock()
+	defer s.oom.mu.Unlock()
+	if s.oom.enable() {
+		s.oom.kills[id], s.oom.limitHits[id], s.oom.created[id] = 0, 0, time.Now()
+	}
+}
+
 func (s *Scheduler) checkOOMKills(ctx context.Context) {
+	began := time.Now()
 	s.mu.Lock()
 	var targets []oomTarget
 	for _, e := range s.runs {
@@ -86,7 +104,8 @@ func (s *Scheduler) checkOOMKills(ctx context.Context) {
 	s.oom.mu.Lock()
 	defer s.oom.mu.Unlock()
 	for id := range s.oom.kills {
-		if !seen[id] {
+		// A container created during this sweep was not among its targets.
+		if !seen[id] && !s.oom.created[id].After(began) {
 			s.oom.forget(id)
 		}
 	}
@@ -149,6 +168,7 @@ func (w *oomWatcher) forget(id runtime.ID) {
 	delete(w.kills, id)
 	delete(w.limitHits, id)
 	delete(w.killedAt, id)
+	delete(w.created, id)
 }
 
 func (w *oomWatcher) read(ctx context.Context, pids runtime.InitPIDRuntime, id runtime.ID) (memoryStats, error) {

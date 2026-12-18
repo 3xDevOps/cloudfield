@@ -988,6 +988,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		entry.killShown = true
 	}
 	s.mu.Unlock()
+	s.watchCreated(cid)
 	if unshown {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
 	}
