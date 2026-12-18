@@ -62,6 +62,10 @@ type runMeta struct {
 	// the tree its last commit recorded since the VM last started.
 	Target    string `json:"target,omitempty"`
 	FinalTree string `json:"final_tree,omitempty"`
+	// Staged is the tree of the index as the last commit the server made
+	// of the checkout's files found it, when the commit's own tree is
+	// another: the checkout's carry takes it.
+	Staged string `json:"staged,omitempty"`
 	// Spare marks the checkout of a spare session no launch has claimed:
 	// it is published to spareRef, and Branch is only its name in the
 	// checkout. Claim is the branch NameRunBranch makes for it, recorded
@@ -567,14 +571,38 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 			}
 		}
 	}
+	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
+	var before string
+	if e.cfg.CarryGitWork {
+		if before, err = e.gitIn(ctx, work, env, "write-tree"); err != nil {
+			return "", fmt.Errorf("%w: %w", ErrStagingUnkept, err)
+		}
+	}
 	if _, _, err = e.gitWorktree(ctx, checkout, work, index, 0, "add", "-A"); err != nil {
 		return "", err
 	}
-	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
 	// Only the index decides whether there is work: a worktree comparison
 	// here would run without the fork point's attributes.
 	var unchanged *exec.ExitError
 	if _, diffErr := e.gitIn(ctx, work, env, "diff-index", "--cached", "--quiet", head, "--"); diffErr == nil {
+		if e.cfg.CarryGitWork && repo != "" {
+			same, treeErr := e.gitIn(ctx, work, env, "write-tree")
+			if treeErr != nil {
+				return "", treeErr
+			}
+			if before == same {
+				before = ""
+			} else {
+				release, packErr := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{before}, []string{head})
+				if packErr != nil {
+					return "", packErr
+				}
+				defer release()
+			}
+			if err = e.recordStaged(run, before); err != nil {
+				return "", err
+			}
+		}
 		if err = writeIndex(lock, index); err != nil {
 			return "", err
 		}
@@ -627,11 +655,22 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 			return "", err
 		}
 	}
-	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
+	wants := []string{commit}
+	if before == tree {
+		before = ""
+	} else if before != "" {
+		wants = append(wants, before)
+	}
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, wants, parents)
 	if err != nil {
 		return "", err
 	}
 	defer release()
+	if e.cfg.CarryGitWork && repo != "" {
+		if err = e.recordStaged(run, before); err != nil {
+			return "", err
+		}
+	}
 	if err = writeIndex(lock, index); err != nil {
 		return "", err
 	}
