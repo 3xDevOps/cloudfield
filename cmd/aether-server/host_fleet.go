@@ -132,8 +132,9 @@ func readSecretLine(stdin io.Reader, prompt string) (string, error) {
 }
 
 // residentVMs counts the session VMs that have a directory under
-// dataDir/vm, running or not, and those being made that have none yet: a
-// drain is over only when none is left.
+// dataDir/vm or under a team's folder, running or not, and those being
+// made that have none yet: a drain is over only when none is left. A VM
+// is counted once, by the engine's key for it.
 func residentVMs(dataDir string) (int, error) {
 	// Read before the directories: a VM whose start ends between the two
 	// reads is in one of them.
@@ -150,6 +151,15 @@ func residentVMs(dataDir string) (int, error) {
 			runs = append(runs, e.Name())
 		}
 	}
+	teams, err := teamVMs(dataDir)
+	if err != nil {
+		return 0, err
+	}
+	for _, key := range teams {
+		if !slices.Contains(runs, key) {
+			runs = append(runs, key)
+		}
+	}
 	return len(runs), nil
 }
 
@@ -157,11 +167,16 @@ func residentVMs(dataDir string) (int, error) {
 // machine that has taken one may have held work, and nothing here can yet
 // check that its controller received that work before the VM left.
 func neverHeldVMs(dataDir string) error {
-	journal := filepath.Join(dataDir, "host", "journal.jsonl")
-	if _, err := os.Stat(journal); err == nil {
-		return fmt.Errorf("this machine has taken VM calls (%s), and this release cannot check that each VM's work was received before the VM left", journal)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	journals, err := callJournals(dataDir)
+	if err != nil {
 		return err
+	}
+	for _, journal := range journals {
+		if _, err := os.Stat(journal); err == nil {
+			return fmt.Errorf("this machine has taken VM calls (%s), and this release cannot check that each VM's work was received before the VM left", journal)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
