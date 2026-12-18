@@ -62,8 +62,8 @@ var required = map[string][]string{
 	"G25": nil,
 	"G26": {
 		"session-on-another-members-subscription-is-refused", "subscription-logins-off-for-one-agent",
-		"hand-over-to-another-member-answers-with-the-reason", "added-subscription-login-is-refused", "usage-reads-off-reach-no-vendor",
-		"settings-hold-until-the-operator-replaces-them", "server-environment-holds-no-agent-key", "quiet-controller-calls-no-usage-address-on-a-cell",
+		"hand-over-to-another-member-answers-with-the-reason", "added-subscription-login-is-refused",
+		"settings-hold-until-the-operator-replaces-them", "controller-starts-with-no-agent-key-on-a-cell", "quiet-controller-calls-no-usage-address-on-a-cell",
 	},
 	"G27": {"data-directory-inventory", "worker-image-inventory"},
 	"G31": {"no-key-at-rest", "rescue-boot-and-denied-reboot-on-a-worker"},

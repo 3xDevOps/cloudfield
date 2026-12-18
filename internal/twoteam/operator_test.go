@@ -2,13 +2,8 @@ package twoteam
 
 import (
 	"context"
-	"errors"
-	"net"
-	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -16,7 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -127,35 +121,6 @@ func byOperator(t *testing.T, what string, err error) {
 	}
 }
 
-// dials records each connection the process's HTTP transport asks for and
-// refuses it, so nothing a case reads leaves the machine.
-type dials struct {
-	mu    sync.Mutex
-	hosts []string
-}
-
-func captureDials(t *testing.T) *dials {
-	t.Helper()
-	d := &dials{}
-	transport := http.DefaultTransport.(*http.Transport)
-	dial, proxy := transport.DialContext, transport.Proxy
-	transport.Proxy = nil
-	transport.DialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		d.hosts = append(d.hosts, addr)
-		return nil, errors.New("no connection leaves a test")
-	}
-	t.Cleanup(func() { transport.DialContext, transport.Proxy = dial, proxy })
-	return d
-}
-
-func (d *dials) seen() []string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return slices.Clone(d.hosts)
-}
-
 var g26 = []ruleCase{
 	{name: "session-on-another-members-subscription-is-refused", run: func(t *testing.T) {
 		s := newManagedServer(t, `{"account_sharing":"keys_only"}`)
@@ -189,9 +154,7 @@ var g26 = []ruleCase{
 			t.Errorf("control: the other agent's subscription login: %v", err)
 		}
 	}},
-	// The session of a hand-over to another member is the first case's
-	// session: its owner is not the login's.
-	{name: "hand-over-to-another-member-answers-with-the-reason", pending: "waits for run.handoff to answer with the operator's setting; until then the session handed over does not start"},
+	{name: "hand-over-to-another-member-answers-with-the-reason", pending: "run.handoff's answer under an operator's file is tracked on its own"},
 	{name: "added-subscription-login-is-refused", run: func(t *testing.T) {
 		recorded := memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Email: "made-up@example.test", OrganizationID: "made-up-organization"}
 		add := func(s managedServer) error {
@@ -207,24 +170,8 @@ var g26 = []ruleCase{
 			t.Errorf("control: a second subscription login where another agent's are off: %v", err)
 		}
 	}},
-	{name: "usage-reads-off-reach-no-vendor", run: func(t *testing.T) {
-		seen := captureDials(t)
-		read := func(s managedServer) error {
-			s.signedIn(t, s.owner, ".claude/.credentials.json", claudeSubscription)
-			usage := quota.New(s.homes, nil)
-			usage.Disabled = func() bool { return s.policy.Current().Settings.UsageReads == "off" }
-			_, err := usage.Read(context.Background(), s.owner.ID, true)
-			return err
-		}
-		err := read(newManagedServer(t, `{"usage_reads":"off"}`))
-		if err == nil || !strings.Contains(err.Error(), "by your operator") || len(seen.seen()) != 0 {
-			t.Errorf("a usage read that is off: %v, connections asked for %q; want a refusal by the operator and none", err, seen.seen())
-		}
-		// Control: where reads are on, the same read asks for the vendor.
-		if err = read(newManagedServer(t, `{}`)); err != nil || !slices.Contains(seen.seen(), "api.anthropic.com:443") {
-			t.Errorf("control: a usage read that is on: %v, connections asked for %q; want one to the vendor", err, seen.seen())
-		}
-	}},
+	// What account.usage answers under an operator's file is
+	// TestAccountUsageUnderAnOperatorsFile of internal/sshd.
 	{name: "settings-hold-until-the-operator-replaces-them", run: func(t *testing.T) {
 		file := operatorFile(`{"account_sharing":"keys_only","added_logins":"keys_only","usage_reads":"off"}`)
 		got := accepted(t, file).Current()
@@ -239,6 +186,6 @@ var g26 = []ruleCase{
 			}
 		}
 	}},
-	{name: "server-environment-holds-no-agent-key", pending: "waits for a server under an operator's file to keep its own environment's agent keys out of sessions"},
-	{name: "quiet-controller-calls-no-usage-address-on-a-cell", pending: "needs a capture of a controller's traffic on a cell: shown on a test machine, by commit, never here"},
+	{name: "controller-starts-with-no-agent-key-on-a-cell", pending: "external check: how a controller is started on a cell, shown on a test machine, by commit, never here"},
+	{name: "quiet-controller-calls-no-usage-address-on-a-cell", pending: "external check: a capture of a quiet controller's traffic on a cell, shown on a test machine, by commit, never here"},
 }
