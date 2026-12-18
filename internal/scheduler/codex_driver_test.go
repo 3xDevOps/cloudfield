@@ -601,6 +601,10 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 	run, _ := e.launchOn(t, "codex")
 	srv, bridge := rt.bridge(t, 1)
 	dialed(t, srv, 1)
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.agentStartedAt = time.Now().Add(-heldCodexWait)
+	e.sched.mu.Unlock()
 	inject := func(text string) error {
 		_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text}, false, nil)
 		return err
@@ -637,6 +641,44 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 	defer e.pty.mu.Unlock()
 	if len(e.pty.injects) != 0 {
 		t.Fatalf("terminal injects = %+v, want nothing typed", e.pty.injects)
+	}
+}
+
+// Messages sent while a started Codex is still loading its conversation
+// wait for it, in order, and are then sent through its app-server.
+func TestMessagesToACodexLoadingItsConversationWaitForIt(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	var d delivery
+	for _, text := range []string{"first", "second"} {
+		id := e.sending(t, run.ID, text)
+		outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: id}, false, d.of(text))
+		if err != nil || outcome != acphost.OutcomeQueued {
+			t.Fatalf("Inject(%q) before Codex loaded its conversation = %q, %v; want it queued", text, outcome, err)
+		}
+		if got := e.sched.Awaiting(run.ID, id); got != store.CauseSandbox {
+			t.Fatalf("the message %q waits for %q, want the sandbox", text, got)
+		}
+	}
+	srv.StartThread("thread-1", false, "")
+	waitFor(t, "the held messages settled", func() bool {
+		_, one := d.got("first")
+		_, two := d.got("second")
+		return one && two
+	})
+	for _, text := range []string{"first", "second"} {
+		if err, _ := d.got(text); err != nil {
+			t.Fatalf("the message %q: %v", text, err)
+		}
+	}
+	if got := promptTexts(t, append(srv.Requests("turn/start"), srv.Requests("turn/steer")...)); !slices.Equal(got, []string{"first", "second"}) {
+		t.Fatalf("turns and steers = %q, want both messages in order", got)
+	}
+	if typed := e.pty.injected(); len(typed) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", typed)
 	}
 }
 

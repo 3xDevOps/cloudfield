@@ -106,7 +106,8 @@ func (d *appServerDriver) disconnect(run domain.RunID) {
 
 // Deliver never types into the terminal: a message reaches Codex only
 // through its app-server, and is refused while no connection has one main
-// conversation to take it.
+// conversation to take it. A connected Codex with none yet, within the wait
+// from the agent's start, holds it as one held for the agent.
 func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
 	d.s.mu.Lock()
 	entry := d.s.runs[run.ID]
@@ -114,12 +115,24 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 	if entry == nil {
 		return "", fmt.Errorf("%w: the session has no live sandbox", ptyhost.ErrNoSession)
 	}
-	if d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return d.s.agentNotRunning(run.ID) }) {
+	held := parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}
+	if d.s.park(held, func() bool { return d.s.agentNotRunning(run.ID) }) {
 		return acphost.OutcomeQueued, nil
 	}
 	wait, cancel := context.WithTimeout(ctx, acpSteerTimeout)
 	client := d.await(wait, entry)
+	loading := false
+	// Codex loads the conversation it resumes after its start.
+	if client != nil && d.s.codexWaits(run.ID) {
+		_, err := client.Conversation(wait)
+		loading = errors.Is(err, codexapp.ErrNoConversation)
+	}
 	cancel()
+	if loading {
+		d.s.park(held, func() bool { return true })
+		d.s.unpark(run.ID)
+		return acphost.OutcomeQueued, nil
+	}
 	// The room delivers it under the session's control admission.
 	return "", d.send(ctx, client, run, member, prompt)
 }
