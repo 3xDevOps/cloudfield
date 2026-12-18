@@ -332,6 +332,7 @@ test-two-team:
 	$(call go_test_named,./internal/sshd/,$(TWO_TEAM_SERVER_TESTS))
 	$(call go_test_named,./internal/quota/,$(TWO_TEAM_USAGE_TESTS))
 	$(call go_test_named,./internal/teamslice/,$(TWO_TEAM_DISK_TESTS))
+	$(call go_test_named,./internal/scheduler/,$(TWO_TEAM_STOP_TESTS))
 
 # Rows of the suite that are tests of another package. A -run pattern that
 # matches nothing passes, so go_test_named fails unless each test of $(2)
@@ -340,6 +341,13 @@ TWO_TEAM_LINK_TESTS = TestAWorkersChecksTakeWhatTheFleetLinkHandsThem
 TWO_TEAM_SERVER_TESTS = TestAccountUsageUnderAnOperatorsFile TestOperatorManagedSuperAdmin
 TWO_TEAM_USAGE_TESTS = TestOperatorDisablesUsageReadsBeforeCredentials
 TWO_TEAM_DISK_TESTS = TestDiskOrderStopsAtProtectedBytes
+TWO_TEAM_STOP_TESTS = TestAScopedVMIsStoppedAtItsMarkAndWakesFromItsDisk \
+	TestAScopedVMStaysPausedWhereAStopWouldLoseSomething \
+	TestAScopedVMWhoseWakeFailsIsStoppedAgainAndNeverSaved \
+	TestARestartLeavesAScopedVMInMemory \
+	TestAScopedVMIsNeverSavedWithoutAStopMark \
+	TestAScopedVMLosesItsTokenAtItsStopAndHasANewOneBeforeItStarts \
+	TestAReleasedScopedSandboxLeavesNoHomeAndNoToken
 go_test_named = @out=$$(go test -count=1 -v -run '^($(subst $(space),|,$(strip $(2))))$$' $(1) 2>&1) || { printf '%s\n' "$$out"; exit 1; }; \
 	for t in $(2); do printf '%s\n' "$$out" | grep -q "^--- PASS: $$t " || \
 		{ printf '%s\n' "$$out"; echo "make test-two-team: $$t of $(1) did not run and pass" >&2; exit 1; }; done; \

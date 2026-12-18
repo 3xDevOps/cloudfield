@@ -1951,8 +1951,9 @@ Some rows are tests of another package, which `make test-two-team` runs by
 name: what a worker's checks take from the fleet link
 (`TWO_TEAM_LINK_TESTS`, in `internal/fleetlink`), what a server answers
 under an operator's file (`TWO_TEAM_SERVER_TESTS`, in `internal/sshd`, and
-`TWO_TEAM_USAGE_TESTS`, in `internal/quota`) and where giving up a
-team's disk stops (`TWO_TEAM_DISK_TESTS`, in `internal/teamslice`).
+`TWO_TEAM_USAGE_TESTS`, in `internal/quota`), where giving up a team's
+disk stops (`TWO_TEAM_DISK_TESTS`, in `internal/teamslice`) and what a VM
+does at its stop mark (`TWO_TEAM_STOP_TESTS`, in `internal/scheduler`).
 `go test -run` passes when its pattern matches nothing, so the target
 fails unless every test named there ran and passed. Rename one in the
 `Makefile` too.
