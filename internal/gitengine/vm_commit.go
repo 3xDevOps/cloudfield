@@ -109,6 +109,11 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 				return "", err
 			}
 		}
+		// A retry after Install sees the index the server installed.
+		// A no-op commit must not discard the staging it replaced.
+		if e.cfg.CarryGitWork && stage.Index == tree {
+			before = meta.Staged
+		}
 		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
@@ -123,11 +128,16 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err = recordVMHead(run, store, commit); err != nil {
 		return "", err
 	}
+	// Record the old index before replacing it, including when the
+	// guest installs the commit but its reply never reaches us.
+	if err = e.recordStaged(run, before); err != nil {
+		return "", err
+	}
 	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "HEAD", New: commit, Old: head}}, "commit: "+subject, tree, &pack)
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before))
+	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
 }
 
 // commitRefusedFile, in a session's store, marks a commit of the session's

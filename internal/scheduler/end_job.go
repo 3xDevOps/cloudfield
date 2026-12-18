@@ -320,10 +320,31 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
 		}
 	}
-	if intent.Timed != nil {
+	removedBeforeRestart := false
+	if intent.Timed != nil && intent.Step == protocol.SandboxStepRemove {
+		// A crash can leave only the release record to finish. A missing
+		// VM cannot supply a second proof of the work already verified.
+		_, err := s.cfg.Runtime.Inspect(ctx, cid)
+		switch {
+		case errors.Is(err, runtime.ErrNotFound):
+			removedBeforeRestart = true
+		case err != nil:
+			s.retryEnd(entry, fmt.Errorf("check the sandbox after removal: %w", err))
+			return
+		}
+	}
+	if intent.Timed != nil && !removedBeforeRestart {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
-			return
+			// A close can take over this job while the proof runs.
+			s.mu.Lock()
+			ending := s.runs[entry.runID] == entry && entry.end != nil && entry.end.Kind == endKindEnding
+			s.mu.Unlock()
+			if !ending {
+				return
+			}
+			releasing = false
+			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
 		}
 	}
 	if !s.writeEnd(ctx, entry) {
@@ -333,7 +354,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if !s.releasing(entry) {
 		s.captureEndEvidence(ctx, entry, evidenceKey, saved)
 	}
-	if !s.removeSandbox(ctx, entry, cid) {
+	if !removedBeforeRestart && !s.removeSandbox(ctx, entry, cid) {
 		return
 	}
 	freeVM()
