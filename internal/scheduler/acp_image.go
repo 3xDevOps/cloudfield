@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -16,7 +17,7 @@ import (
 
 // Only the run's projector writes here. Keep the bytes out of the item log
 // and reuse a file if the keeper replays a message after a restart.
-func saveReplyImage(dir, encoded string) (acphost.Content, error) {
+func saveReplyImage(dir, encoded string, syncFile func(*os.File) error) (acphost.Content, error) {
 	if len(encoded) > base64.StdEncoding.EncodedLen(domain.MaxImageBytes) {
 		return acphost.Content{}, errors.New("image exceeds the 8 MiB limit")
 	}
@@ -30,6 +31,22 @@ func saveReplyImage(dir, encoded string) (acphost.Content, error) {
 	}
 	id := fmt.Sprintf("%x", sha256.Sum256(data))
 	ref := acphost.Content{Type: "image", MimeType: mime, URI: "aether://reply/" + id}
+	path := filepath.Join(dir, id)
+	// A replay may find an image whose rename succeeded but whose sync failed.
+	finish := func() (acphost.Content, error) {
+		if syncFile != nil {
+			for _, name := range []string{path, dir, filepath.Dir(dir)} {
+				f, openErr := os.Open(name)
+				if openErr != nil {
+					return acphost.Content{}, openErr
+				}
+				if syncErr := errors.Join(syncFile(f), f.Close()); syncErr != nil {
+					return acphost.Content{}, fmt.Errorf("%w: %w", acphost.ErrReplyImageWrite, syncErr)
+				}
+			}
+		}
+		return ref, nil
+	}
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return acphost.Content{}, err
 	}
@@ -38,9 +55,21 @@ func saveReplyImage(dir, encoded string) (acphost.Content, error) {
 		return acphost.Content{}, err
 	}
 	total := int64(len(data))
+	count := len(files)
 	for _, file := range files {
 		if file.Name() == id {
-			return ref, nil
+			if syncFile == nil {
+				return ref, nil
+			}
+			old, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return acphost.Content{}, readErr
+			}
+			if bytes.Equal(old, data) {
+				return finish()
+			}
+			count--
+			continue
 		}
 		info, statErr := file.Info()
 		if statErr != nil {
@@ -48,7 +77,7 @@ func saveReplyImage(dir, encoded string) (acphost.Content, error) {
 		}
 		total += info.Size()
 	}
-	if len(files) >= 64 || total > 128<<20 {
+	if count >= 64 || total > 128<<20 {
 		return acphost.Content{}, errors.New("session reply image limit reached")
 	}
 	tmp, err := os.CreateTemp(dir, ".writing-")
@@ -57,17 +86,17 @@ func saveReplyImage(dir, encoded string) (acphost.Content, error) {
 	}
 	_, writeErr := tmp.Write(data)
 	if err = errors.Join(writeErr, tmp.Close()); err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(dir, id))
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
 		_ = os.Remove(tmp.Name())
 		var linkErr *os.LinkError
 		if errors.As(err, &linkErr) {
-			return acphost.Content{}, fmt.Errorf("store reply image: %w", linkErr.Err)
+			return acphost.Content{}, fmt.Errorf("%w: %w", acphost.ErrReplyImageWrite, linkErr.Err)
 		}
 		return acphost.Content{}, err
 	}
-	return ref, nil
+	return finish()
 }
 
 func (s *Scheduler) ReadACPImage(run domain.RunID, id string) ([]byte, string, error) {

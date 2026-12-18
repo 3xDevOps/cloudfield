@@ -92,10 +92,11 @@ type Confiner interface {
 }
 
 type Config struct {
-	Operator *operator.Policy
-	Store    store.Store
-	Runtime  runtime.Runtime
-	Bus      events.Bus
+	Operator       *operator.Policy
+	DurableHistory bool
+	Store          store.Store
+	Runtime        runtime.Runtime
+	Bus            events.Bus
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions

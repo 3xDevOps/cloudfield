@@ -15,11 +15,14 @@ import (
 
 func TestApplyConfigFilePrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
-	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "min-free-disk": "9090"}); err != nil {
+	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "min-free-disk": "9090", "durable-commits": "true"}); err != nil {
 		t.Fatal(err)
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	o := serveFlags(fs)
+	if *o.durableCommits {
+		t.Fatal("durable-commits enabled by default")
+	}
 	if err := fs.Parse([]string{"-addr", ":2400"}); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +32,9 @@ func TestApplyConfigFilePrecedence(t *testing.T) {
 	}
 	if *o.addr != ":2400" {
 		t.Errorf("addr = %q, want the explicit flag to win", *o.addr)
+	}
+	if !*o.durableCommits {
+		t.Fatal("durable-commits ignored in config file")
 	}
 	if *o.minFreeDisk != 9090 {
 		t.Errorf("min-free-disk = %d, want the config file value 9090", *o.minFreeDisk)
