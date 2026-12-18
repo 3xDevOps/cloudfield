@@ -154,8 +154,8 @@ func TestOpenLeaseRefuses(t *testing.T) {
 		"a time with an offset":             {change(`"issued_at":"2027-01-15T08:00:00Z"`, `"issued_at":"2027-01-15T09:00:00+01:00"`), "time"},
 		"not an object":                     {`[]`, "placement lease"},
 	} {
-		sealed, err := signed.Seal(key, signed.PlacementLease, []byte(tc.payload))
-		if err != nil {
+		var sealed string
+		if sealed, err = signed.Seal(key, signed.PlacementLease, []byte(tc.payload)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = OpenLease(sealed, pub(key)); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -165,8 +165,8 @@ func TestOpenLeaseRefuses(t *testing.T) {
 	// The same bytes under the same key as other kinds of document are no
 	// lease, and a lease is no grant.
 	for _, kind := range []signed.Kind{signed.PlacementGrant, signed.MachineOrder, signed.LeaseCreate, signed.ServeOrder} {
-		other, err := signed.Seal(key, kind, []byte(payload))
-		if err != nil {
+		var other string
+		if other, err = signed.Seal(key, kind, []byte(payload)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = OpenLease(other, pub(key)); err == nil {
