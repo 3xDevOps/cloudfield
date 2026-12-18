@@ -2105,3 +2105,23 @@ func TestDurableHistoryRefusesPromptBeforeSendingOnLogFailure(t *testing.T) {
 		t.Fatalf("prompt error = %v", err)
 	}
 }
+
+func TestDurableImageFailureHoldsKeeperAck(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{
+			"type": "image", "mimeType": "image/png", "data": "eA==",
+		}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{DurableHistory: true, SaveImage: func(string) (Content, error) {
+		return Content{}, ErrReplyImageWrite
+	}})
+	if _, err := s.Prompt(t.Context(), textPrompt("draw"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	if s.flushText() {
+		t.Fatal("acknowledged a missing image")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -1408,10 +1409,14 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// the published session to forward a child run's last message.
 	published := make(chan struct{})
 	logPath := d.s.cfg.PTY.ItemLogPath(runID)
+	var syncImage func(*os.File) error
+	if d.s.cfg.DurableHistory {
+		syncImage = (*os.File).Sync
+	}
 	cfg := acphost.Config{
 		DurableHistory: d.s.cfg.DurableHistory,
 		LogPath:        logPath,
-		SaveImage:      func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data) },
+		SaveImage:      func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data, syncImage) },
 		Cwd:            d.s.cfg.WorktreeMount,
 		MCPServers:     mcp,
 		SessionID:      sessionID,

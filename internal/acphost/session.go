@@ -62,6 +62,8 @@ func (e *RestoreError) Unwrap() error { return e.Err }
 // prompt stays queued.
 var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
 
+var ErrReplyImageWrite = errors.New("store reply image")
+
 const subscriberBuffer = 1024
 
 // titleLookupPages bounds how far one title lookup follows session/list: every
@@ -445,6 +447,14 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 				s.logger.Warn("could not save agent image", "error", err)
 				// Report the reason without a server-side storage path.
 				var pathErr *fs.PathError
+				if cfg.DurableHistory && (errors.As(err, &pathErr) || errors.Is(err, ErrReplyImageWrite)) {
+					if s.historyErr == nil {
+						s.historyErr = ErrReplyImageWrite
+					}
+					if s.unrecorded == nil {
+						s.unrecorded = ErrReplyImageWrite
+					}
+				}
 				if errors.As(err, &pathErr) {
 					err = pathErr.Err
 				}
