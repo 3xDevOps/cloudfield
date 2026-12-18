@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/operator"
@@ -867,5 +869,70 @@ func TestAScopedVMPausedMidTurnKeepsItsTurnPastTheStopMark(t *testing.T) {
 	}
 	if hr.saveCount() != 0 {
 		t.Fatalf("%d saves of a scoped session's memory; want none", hr.saveCount())
+	}
+}
+
+// A scoped VM whose failed wake let go of its agent while the server listed
+// no request is halted with the request the agent still waits on listed
+// again, and its answer reaches the agent once.
+func TestAScopedVMHaltedAfterAFailedWakeListsItsRequestAgain(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, prompt, option, said string
+		values                     map[string]any
+	}{
+		{"permission", acpmock.PromptAskPermission, "allow", "permission: allow", nil},
+		{"form", acpmock.PromptAskForm, "accept", "form: accept", map[string]any{"db": "postgres"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.SleepWaiting = true })
+			s, ctx := e.sched, t.Context()
+			run := e.runOf(t, cid)
+			e.prompt(t, s, run, c.prompt)
+			waitFor(t, "the agent's request", func() bool { return len(s.PendingInputs(run)) == 1 })
+			request := s.PendingInputs(run)[0]
+			e.sleepRun(t, run)
+			s.mu.Lock()
+			entry := s.runs[run]
+			s.mu.Unlock()
+
+			entry.lifecycleMu.Lock()
+			if err := hr.Unhalt(ctx, cid); err != nil {
+				entry.lifecycleMu.Unlock()
+				t.Fatal(err)
+			}
+			detachErr := s.acp.detach(ctx, run)
+			_, reportErr := s.applyAgentReport(ctx, run, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace"}}})
+			listed, waiting := len(s.PendingInputs(run)), len(s.ACPPending(run))
+			haltErr := s.haltAsleep(ctx, entry, cid)
+			entry.lifecycleMu.Unlock()
+			if err := errors.Join(detachErr, reportErr, haltErr); err != nil {
+				t.Fatal(err)
+			}
+			if listed != 0 || waiting != 1 {
+				t.Fatalf("%d requests listed and %d the agent waits on before the halt; this test wants 0 and 1", listed, waiting)
+			}
+			if got := s.PendingInputs(run); !slices.Equal(got, []domain.RunInputRequest{request}) {
+				t.Fatalf("requests listed after the halt = %+v, want %+v", got, request)
+			}
+			if !hr.Halted(ctx, cid) || hr.saveCount() != 0 {
+				t.Fatalf("the VM is halted %v after %d saves; want it halted and nothing saved", hr.Halted(ctx, cid), hr.saveCount())
+			}
+
+			if err := s.SettleSleep(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ACPAnswer(run, request.ID, c.option, c.values); err != nil {
+				t.Fatalf("the answer: %v", err)
+			}
+			items := waitItems(t, s, run, "the turn that asked", turnEnded("end_turn", 2))
+			if n := strings.Count(spoken(items, "assistant"), c.said); n != 1 {
+				t.Fatalf("the agent got the answer %d times, want once", n)
+			}
+			if err := s.ACPAnswer(run, request.ID, c.option, c.values); !errors.Is(err, acphost.ErrAlreadyAnswered) {
+				t.Fatalf("a second answer: %v, want ErrAlreadyAnswered", err)
+			}
+		})
 	}
 }
