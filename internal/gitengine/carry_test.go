@@ -313,18 +313,25 @@ func TestWhatWasStagedBeforeTheFinalCommitIsCarried(t *testing.T) {
 	}
 }
 
+func mergeConflict(t *testing.T, dir, branch string) string {
+	t.Helper()
+	merge := exec.Command("git", append(strings.Fields(testAuthor), "merge", "--no-edit", branch)...)
+	merge.Dir = dir
+	merge.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := merge.CombinedOutput()
+	unmerged := runCheckoutGit(t, dir, "ls-files", "--unmerged")
+	if err == nil || unmerged == "" {
+		t.Fatalf("expected conflicts merging %s: %v\n%s", branch, err, out)
+	}
+	return unmerged
+}
+
 // Staging git cannot write as a tree, as in a merge with conflicts, is not
 // committed over: the commit is refused and the checkout stays as it is.
 func TestACommitThatWouldLoseConflictedStagingIsRefused(t *testing.T) {
 	s := newCarriedSession(t)
 	commitRandom(t, filepath.Join(s.checkout, "wt"), "work", 64)
-	merge := exec.Command("git", "-C", s.checkout, "merge", "--no-edit", "in-worktree")
-	merge.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
-	_ = merge.Run()
-	unmerged := runCheckoutGit(t, s.checkout, "ls-files", "--unmerged")
-	if unmerged == "" {
-		t.Fatal("the merge left no conflict to test with")
-	}
+	unmerged := mergeConflict(t, s.checkout, "in-worktree")
 	_, err := s.e.CommitAll(t.Context(), "run1", "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@example.com"}, nil)
 	if err == nil || !strings.Contains(err.Error(), ErrStagingUnkept.Error()) {
 		t.Fatalf("CommitAll = %v, want it refused for the staging", err)
@@ -387,12 +394,7 @@ func TestALinkedWorktreeWithConflictedStagingKeepsTheCheckout(t *testing.T) {
 	other := filepath.Join(s.checkout, "other")
 	runCheckoutGit(t, s.checkout, "worktree", "add", "--quiet", other, "theirs")
 	commitRandom(t, other, "in-worktree", 64)
-	merge := exec.Command("git", "-C", wt, "merge", "--no-edit", "theirs")
-	merge.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
-	_ = merge.Run()
-	if runCheckoutGit(t, wt, "ls-files", "--unmerged") == "" {
-		t.Fatal("the merge left no conflict to test with")
-	}
+	mergeConflict(t, wt, "theirs")
 	carries, err := s.e.CheckAndCarry(t.Context(), "run1")
 	if err == nil || !strings.Contains(err.Error(), ErrStagingUnkept.Error()) || len(carries) != 0 {
 		t.Fatalf("CheckAndCarry = %v, %v, want no carry and the staging named", carries, err)
