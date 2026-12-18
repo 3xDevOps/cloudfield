@@ -2286,13 +2286,25 @@ run, with where the work is: on the run's branch in the parent's checkout,
 or under the ref `Park` kept it at. A start that fails after step 1 ends
 the same way. The row ends `removed` and frees its place.
 
+The end of a session ends each helper in its VM first, the same way and
+before the VM is frozen or saved. An end that saves the session's work
+commits and parks each helper's, and a park that is refused keeps the
+session's end waiting for its next try. An end that does not save leaves
+behind what the checkout cannot take. A subsession takes no place beside a
+session whose end has begun.
+
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released
-while idle.
+while idle. The host and the helper also refuse what would move or rebuild
+the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
+the start of a new sandbox. A person's pause of the host freezes its
+helpers with it.
 
 A server that starts takes up no helper again. It quiesces each one whose
-guest answers, ends the run as interrupted, and leaves the tree and the
-row as they are, so the place stays taken.
+guest answers and moves its row to `ending`, ends the run as interrupted,
+and leaves the tree, so the place stays taken. The end of the host then
+parks what the helper had committed and removes it; files it had not
+committed keep a saving end of the host waiting.
 
 ## Versions
 

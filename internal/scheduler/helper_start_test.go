@@ -279,10 +279,19 @@ func TestAServerRestartInterruptsASubsessionBesideItsSession(t *testing.T) {
 	if got := vms.guest.made(); got[len(got)-1] != "quiesce" {
 		t.Fatalf("guest calls = %v, want the helper held still last", got)
 	}
-	if slot := e.slot(t, child.ID); slot.State == store.HelperRemoved {
-		t.Fatal("the slot was freed though the helper is still in the VM")
+	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding {
+		t.Fatalf("slot after the restart = %s, want it kept as one held still", slot.State)
 	}
 	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
 		t.Fatalf("session after the restart = %+v, %v; want it open", got, getErr)
+	}
+	if err = next.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := vms.guest.made(), []string{"quiesce", "quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
+		t.Fatalf("guest calls = %v, want the session's end to park and remove the helper the restart left", got)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %s, want removed", slot.State)
 	}
 }

@@ -318,8 +318,8 @@ func (e *supervised) sharedVMRefusalLocked(change string) string {
 // leaveHelper reports whether r has a place beside a session, in that
 // session's VM. A server that starts takes up no such run again: it holds
 // the helper still where its guest answers, so that no process of it runs
-// on with nothing watching, leaves its tree and its place as they are, and
-// ends the run as interrupted.
+// on with nothing watching, leaves its tree and its place for the end its
+// session gives it, and ends the run as interrupted.
 func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
 	if s.cfg.HelperSlots == nil {
 		return false
@@ -339,6 +339,11 @@ func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
 			guestErr = g.QuiesceHelper(bounded, guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation})
 		}
 		cancel()
+		if guestErr == nil {
+			// Nothing starts in a helper held still: the end its session
+			// gives it later parks what it committed and runs no commit.
+			guestErr = s.cfg.HelperSlots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperEnding, time.Now().UTC(), store.HelperStarting, store.HelperPlaced)
+		}
 		if guestErr != nil {
 			slog.Warn("scheduler: hold still a subsession left beside its session", "run", r.ID, "session", slot.Host, "error", guestErr)
 		}
