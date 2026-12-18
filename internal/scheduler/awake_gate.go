@@ -95,6 +95,9 @@ type awakeGate struct {
 type awakeWait struct {
 	ask  domain.StartAsk
 	seen time.Time
+	// queue names the queue that tries the start again (StartOrder), ""
+	// for a wake.
+	queue string
 	// wake marks a sleeping session's wake, which no queue tries again:
 	// the scheduler does, when its turn comes. trying is set while it does.
 	wake, trying bool
@@ -535,12 +538,14 @@ func orderStarts(asks []domain.StartAsk, awake map[domain.MemberID]int, people i
 	return asks
 }
 
-// StartOrder notes that asks still wait for a start and returns their
-// sessions in the order free awake sessions go to them, and after them the
-// unattended ones past the start brakes' limit on waiting starts, which
-// take no place in the order. With no limit, no CPU floor and no start
-// brakes set it returns them as given.
-func (s *Scheduler) StartOrder(ctx context.Context, asks []domain.StartAsk) ([]domain.RunID, error) {
+// StartOrder notes that asks are the starts queue can try now and returns
+// their sessions in the order free awake sessions go to them, and after
+// them the unattended ones past the start brakes' limit on waiting starts,
+// which take no place in the order. A start of queue that is no longer
+// among asks loses its place: one nothing tries must hold up no other.
+// With no limit, no CPU floor and no start brakes set it returns asks as
+// given.
+func (s *Scheduler) StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error) {
 	settings, err := s.AwakeSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -553,6 +558,11 @@ func (s *Scheduler) StartOrder(ctx context.Context, asks []domain.StartAsk) ([]d
 		for _, h := range s.awakeLocked() {
 			members[h.Member]++
 		}
+		for id, w := range g.waiting {
+			if w.queue == queue && !slices.ContainsFunc(asks, func(ask domain.StartAsk) bool { return ask.Run == id }) {
+				delete(g.waiting, id)
+			}
+		}
 		var ranked, held []domain.StartAsk
 		for _, ask := range asks {
 			_, has := g.waiting[ask.Run]
@@ -560,7 +570,7 @@ func (s *Scheduler) StartOrder(ctx context.Context, asks []domain.StartAsk) ([]d
 				held = append(held, ask)
 				continue
 			}
-			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now}
+			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, queue: queue}
 			ranked = append(ranked, ask)
 		}
 		g.asksLocked(now, settings.Wait())

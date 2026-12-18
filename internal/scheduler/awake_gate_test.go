@@ -81,7 +81,7 @@ func TestWithNoAwakeSettingEveryStartIsAdmitted(t *testing.T) {
 			t.Fatalf("admitAwake with no setting = %+v, %v; want no hold and no refusal", hold, err)
 		}
 	}
-	order, err := e.sched.StartOrder(t.Context(), []domain.StartAsk{{Run: "b", Unattended: true}, {Run: "a"}})
+	order, err := e.sched.StartOrder(t.Context(), "test", []domain.StartAsk{{Run: "b", Unattended: true}, {Run: "a"}})
 	if err != nil || !slices.Equal(order, []domain.RunID{"b", "a"}) || len(e.sched.awake.waiting) != 0 {
 		t.Fatalf("StartOrder with no setting = %v, %v, %d waiting; want the asks as given and none kept", order, err, len(e.sched.awake.waiting))
 	}
@@ -97,7 +97,7 @@ func TestAFreeAwakeSessionGoesToTheEarlierStart(t *testing.T) {
 	earlier := domain.StartAsk{Run: "run-earlier", Member: e.member.ID, AskedAt: time.Now().Add(-time.Hour)}
 	later := domain.StartAsk{Run: "run-later", Member: e.member.ID, AskedAt: time.Now()}
 	helper := domain.StartAsk{Run: "run-helper", Member: e.member.ID, Unattended: true, AskedAt: time.Now().Add(-2 * time.Hour)}
-	order, err := e.sched.StartOrder(ctx, []domain.StartAsk{helper, later, earlier})
+	order, err := e.sched.StartOrder(ctx, "test", []domain.StartAsk{helper, later, earlier})
 	if err != nil || !slices.Equal(order, []domain.RunID{earlier.Run, later.Run, helper.Run}) {
 		t.Fatalf("StartOrder = %v, %v; want the people's starts, the oldest first, then the helper's", order, err)
 	}
@@ -463,7 +463,7 @@ func TestAStartABrakeHoldsTakesNoTurnFromOneThatMayGo(t *testing.T) {
 		return ok
 	}
 
-	if _, err := e.sched.StartOrder(ctx, []domain.StartAsk{held}); err != nil || !waits() {
+	if _, err := e.sched.StartOrder(ctx, "test", []domain.StartAsk{held}); err != nil || !waits() {
 		t.Fatalf("StartOrder = %v, waits %t; want the queue's start noted", err, waits())
 	}
 	hold, err := e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-resumes", Member: e.member.ID})
@@ -503,7 +503,7 @@ func TestUnattendedStartsPastTheWaitingLimitAreHeldOutsideTheOrder(t *testing.T)
 		return len(e.sched.awake.waiting)
 	}
 
-	order, err := e.sched.StartOrder(ctx, asks)
+	order, err := e.sched.StartOrder(ctx, "test", asks)
 	if err != nil || len(order) != 22 || !slices.Equal(order[20:], []domain.RunID{"run-20", "run-21"}) || ranked() != 20 {
 		t.Fatalf("StartOrder = %v, %v, %d ranked; want 20 ranked and run-20, run-21 held behind them", order, err, ranked())
 	}
@@ -633,4 +633,60 @@ func TestTheOperatorsPolicyCapsTheAwakeLimitAndReplacesTheSettingsItSets(t *test
 	if before, err := e.db.SliceWeightBefore(ctx); err != nil || before != 0 {
 		t.Fatalf("weight kept for a restore after the restore = %d, %v; want none", before, err)
 	}
+}
+
+// A queue's start that it can no longer try loses its place: with room on
+// the server it holds up neither a younger unattended start nor, when the
+// turn is an unattended one's, a person's.
+func TestAStartItsQueueNoLongerTriesHoldsUpNoOther(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	for _, task := range []string{"first", "second", "third"} {
+		e.launchFake(t, task)
+	}
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
+	old := time.Now().UTC().Add(-time.Minute)
+	stuck := domain.StartAsk{Run: "run-stuck", Member: e.member.ID, Unattended: true, AskedAt: old}
+	younger := domain.StartAsk{Run: "run-younger", Member: e.member.ID, Unattended: true, AskedAt: old.Add(time.Second)}
+
+	if _, err := e.sched.StartOrder(ctx, "subsessions", []domain.StartAsk{stuck, younger}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.admitLaunch(ctx, younger); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("the younger start while the older can be tried = %v; want it to wait its turn", err)
+	}
+	if _, err := e.sched.StartOrder(ctx, "launches", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.admitLaunch(ctx, younger); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("the younger start after another queue's pass = %v; want the older to keep its place", err)
+	}
+	order, err := e.sched.StartOrder(ctx, "subsessions", []domain.StartAsk{younger})
+	if err != nil || !slices.Equal(order, []domain.RunID{younger.Run}) {
+		t.Fatalf("StartOrder without the older = %v, %v; want the younger alone", order, err)
+	}
+	hold, err := e.sched.admitLaunch(ctx, younger)
+	if err != nil {
+		t.Fatalf("the younger start once the older is no longer tried = %v; want it admitted with 3 of 5 awake", err)
+	}
+	hold.release()
+
+	e.sched.awake.mu.Lock()
+	e.sched.awake.people = peopleBeforeUnattended
+	e.sched.awake.mu.Unlock()
+	person := domain.StartAsk{Run: "run-person", Member: e.member.ID}
+	if _, err = e.sched.StartOrder(ctx, "subsessions", []domain.StartAsk{stuck}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.sched.admitLaunch(ctx, person); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("a person's start at an unattended one's turn = %v; want it to wait behind it", err)
+	}
+	if _, err = e.sched.StartOrder(ctx, "subsessions", nil); err != nil {
+		t.Fatal(err)
+	}
+	if hold, err = e.sched.admitLaunch(ctx, person); err != nil {
+		t.Fatalf("a person's start once no unattended one is tried = %v; want it admitted", err)
+	}
+	hold.release()
 }

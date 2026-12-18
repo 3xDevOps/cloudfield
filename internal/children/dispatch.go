@@ -20,7 +20,9 @@ import (
 
 // dispatch starts queued children while their parent has free slots, the
 // oldest request first, the parents in the order awake sessions go to
-// their first child.
+// their first child. Only a child it can try now takes a place in that
+// order: one that waits on its parent's or its owner's limit, or behind an
+// older sibling, holds up no other start.
 func (s *Service) dispatch(ctx context.Context) error {
 	queued, err := s.cfg.Store.ChildrenInState(ctx, domain.ChildQueued)
 	if err != nil {
@@ -31,19 +33,29 @@ func (s *Service) dispatch(ctx context.Context) error {
 		return err
 	}
 	waitLimit := settings.Wait()
-	asks := make([]domain.StartAsk, len(queued))
-	for i, c := range queued {
-		asks[i] = domain.StartAsk{Run: c.RunID, Member: c.OwnerID, Unattended: true, AskedAt: c.CreatedAt}
+	parents := map[domain.RunID][]*domain.ChildReservation{}
+	var known []domain.RunID
+	for _, c := range queued {
+		if _, ok := parents[c.ParentRunID]; !ok {
+			known = append(known, c.ParentRunID)
+		}
+		parents[c.ParentRunID] = append(parents[c.ParentRunID], c)
 	}
-	first, err := s.cfg.Runs.StartOrder(ctx, asks)
+	triable := map[domain.RunID][]*domain.ChildReservation{}
+	var asks []domain.StartAsk
+	for _, parent := range known {
+		if triable[parent], err = s.triable(ctx, parents[parent], waitLimit); err != nil {
+			return err
+		}
+		for _, c := range triable[parent] {
+			asks = append(asks, domain.StartAsk{Run: c.RunID, Member: c.OwnerID, Unattended: true, AskedAt: c.CreatedAt})
+		}
+	}
+	first, err := s.cfg.Runs.StartOrder(ctx, "subsessions", asks)
 	if err != nil {
 		return err
 	}
-	parents := map[domain.RunID][]*domain.ChildReservation{}
 	var order []domain.RunID
-	for _, c := range queued {
-		parents[c.ParentRunID] = append(parents[c.ParentRunID], c)
-	}
 	for _, id := range first {
 		parent := queued[slices.IndexFunc(queued, func(c *domain.ChildReservation) bool { return c.RunID == id })].ParentRunID
 		if !slices.Contains(order, parent) {
@@ -51,43 +63,12 @@ func (s *Service) dispatch(ctx context.Context) error {
 		}
 	}
 	for _, parent := range order {
-		list := parents[parent]
-		limits, err := s.cfg.Store.WorkspaceChildLimits(ctx, list[0].WorkspaceID)
-		if err != nil {
-			return err
-		}
-		counts, err := s.cfg.Store.ChildCounts(ctx, parent)
-		if err != nil {
-			return err
-		}
-		for free := limits.MaxLive - counts.Busy; free > 0 && len(list) > 0; free-- {
-			c := list[0]
-			// A waiting subsession whose owner is still at their live
-			// session limit is not tried, and takes no server-wide retry
-			// that another member's subsession waits for; it shows the
-			// limit as what it waits on. Once its wait has run out it is
-			// tried, to be refused.
-			if c.Error != "" && !s.held(c.RunID) && s.cfg.Now().Sub(c.CreatedAt) < waitLimit {
-				var limit *store.LiveSessionLimitError
-				if err = s.cfg.Store.CheckLiveSessionLimit(ctx, c.OwnerID); errors.As(err, &limit) {
-					if limit.Error() != c.Error {
-						if err = s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildQueued, limit.Error(), domain.ChildQueued); err != nil && !errors.Is(err, store.ErrConflict) {
-							return err
-						}
-						s.publish(ctx, c.ParentRunID, "")
-					}
-					break
-				} else if err != nil {
-					return err
-				}
-			}
+		for _, c := range triable[parent] {
 			// The launch that queued it again has yet to end, or it waits
-			// for room and its attempt is not due. A younger one of its
-			// parent does not start ahead of it.
+			// for room and its attempt is not due.
 			if s.held(c.RunID) || c.Error != "" && !s.retryDue() {
 				break
 			}
-			list = list[1:]
 			s.setInFlight(c.RunID, true)
 			// A subsession tried again keeps the refusal it waits on in sight.
 			if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildLaunching, c.Error, domain.ChildQueued); err != nil {
@@ -96,19 +77,57 @@ func (s *Service) dispatch(ctx context.Context) error {
 					s.retryNow()
 				}
 				if errors.Is(err, store.ErrConflict) {
-					free++
 					continue
 				}
 				return err
 			}
 			go s.launch(ctx, c, waitLimit)
-			// Its younger siblings wait for how its attempt ends.
-			if c.Error != "" {
-				break
-			}
 		}
 	}
 	return nil
+}
+
+// triable is the head of one parent's queued children, the oldest first,
+// that dispatch can try now: as many as the parent has free slots, up to
+// and with the first that waits for room or whose launch has yet to end,
+// since a younger one does not start ahead of it. It takes no retry.
+func (s *Service) triable(ctx context.Context, list []*domain.ChildReservation, waitLimit time.Duration) ([]*domain.ChildReservation, error) {
+	limits, err := s.cfg.Store.WorkspaceChildLimits(ctx, list[0].WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.cfg.Store.ChildCounts(ctx, list[0].ParentRunID)
+	if err != nil {
+		return nil, err
+	}
+	var out []*domain.ChildReservation
+	for _, c := range list[:max(0, min(len(list), limits.MaxLive-counts.Busy))] {
+		held := s.held(c.RunID)
+		// A waiting subsession whose owner is still at their live
+		// session limit is not tried, and takes no server-wide retry
+		// that another member's subsession waits for; it shows the
+		// limit as what it waits on. Once its wait has run out it is
+		// tried, to be refused.
+		if c.Error != "" && !held && s.cfg.Now().Sub(c.CreatedAt) < waitLimit {
+			var limit *store.LiveSessionLimitError
+			if err = s.cfg.Store.CheckLiveSessionLimit(ctx, c.OwnerID); errors.As(err, &limit) {
+				if limit.Error() != c.Error {
+					if err = s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildQueued, limit.Error(), domain.ChildQueued); err != nil && !errors.Is(err, store.ErrConflict) {
+						return nil, err
+					}
+					s.publish(ctx, c.ParentRunID, "")
+				}
+				break
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, c)
+		if held || c.Error != "" {
+			break
+		}
+	}
+	return out, nil
 }
 
 // launch starts a reserved child, again while its attempt asks for that.

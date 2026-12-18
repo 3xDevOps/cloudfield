@@ -570,6 +570,10 @@ subsession, a scheduled session, a wake nobody asked for), then the start
 of the member with the fewest awake sessions, then the oldest. After four
 starts for people in a row, the first unattended one goes. A start that is
 not first is refused with `A start asked for earlier goes first.`
+A subsession takes a place only while the server can try it: one that
+waits on its parent's limit of subsessions, on its owner's limit of live
+sessions or behind an older subsession of the same parent holds up no
+other start.
 
 A wake from disk that is refused keeps its place in that order, in the
 server's memory, until `start_wait_seconds` pass or the server restarts.

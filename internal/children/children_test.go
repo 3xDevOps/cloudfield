@@ -51,10 +51,14 @@ type fakeRuns struct {
 	inflight atomic.Int32
 	mu       sync.Mutex
 	launched []domain.LaunchOptions
-	accounts []domain.MemberID
-	killed   []domain.RunID
-	closed   []domain.RunID
-	paused   map[domain.RunID]bool
+	// ordered are the starts the last StartOrder was given, and orderQueue
+	// the queue it named.
+	ordered    []domain.RunID
+	orderQueue string
+	accounts   []domain.MemberID
+	killed     []domain.RunID
+	closed     []domain.RunID
+	paused     map[domain.RunID]bool
 	// full is the capacity refusal every launch gets while set, and
 	// attempts counts the launches asked for.
 	full     error
@@ -90,11 +94,14 @@ func (f *fakeRuns) AwakeSettings(ctx context.Context) (domain.AwakeSettings, err
 	return f.db.AwakeSettings(ctx)
 }
 
-func (f *fakeRuns) StartOrder(_ context.Context, asks []domain.StartAsk) ([]domain.RunID, error) {
+func (f *fakeRuns) StartOrder(_ context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error) {
 	ids := make([]domain.RunID, len(asks))
 	for i, ask := range asks {
 		ids[i] = ask.Run
 	}
+	f.mu.Lock()
+	f.orderQueue, f.ordered = queue, ids
+	f.mu.Unlock()
 	return ids, nil
 }
 
@@ -2257,5 +2264,43 @@ func TestNamedCodexChild(t *testing.T) {
 	h.settle()
 	if len(h.runs.launched) != 1 || h.runs.accounts[0] != h.ada.ID || h.runs.launched[0].AccountLogin != id || !h.runs.launched[0].Fallback.Disabled {
 		t.Fatal("lost inherited login")
+	}
+}
+
+// A queued subsession the dispatcher cannot try, here one whose parent has
+// no free slot, takes no place in the order of starts: another parent's
+// subsession that waits for room is the only one named.
+func TestASubsessionThatCannotBeTriedTakesNoPlaceInTheStartOrder(t *testing.T) {
+	h := newHarness(t)
+	cy := h.member("Cy", domain.RoleAdmin)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.enable(cy.ID, protocol.ChildSettingsParams{Enabled: on()})
+	one := 1
+	if _, err := h.svc.SetLimits(h.ctx, protocol.WorkspaceChildLimitsParams{WorkspaceID: string(h.ws.ID), MaxLive: &one}); err != nil {
+		t.Fatal(err)
+	}
+	adaParent := h.run(h.ada.ID, domain.LaunchACP, "ada parent")
+	cyParent := h.run(cy.ID, domain.LaunchACP, "cy parent")
+	h.mustStart(adaParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "ada first"})
+	h.settle()
+	blocked := h.mustStart(adaParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "ada second"})
+	h.settle()
+	h.runs.mu.Lock()
+	h.runs.full = errNoRoom
+	h.runs.mu.Unlock()
+	waits := h.mustStart(cyParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "cy first"})
+	h.settle()
+	for id, want := range map[string]domain.ChildState{blocked.RunID: domain.ChildQueued, waits.RunID: domain.ChildQueued} {
+		if c, err := h.db.GetChild(h.ctx, domain.RunID(id)); err != nil || c.State != want {
+			t.Fatalf("subsession %s = %+v, %v; want it %s", id, c, err, want)
+		}
+	}
+
+	h.settle()
+	h.runs.mu.Lock()
+	queue, ordered := h.runs.orderQueue, slices.Clone(h.runs.ordered)
+	h.runs.mu.Unlock()
+	if queue != "subsessions" || !slices.Equal(ordered, []domain.RunID{domain.RunID(waits.RunID)}) {
+		t.Fatalf("StartOrder(%q) was given %v; want only %s, which can be tried: %s waits on its parent's limit", queue, ordered, waits.RunID, blocked.RunID)
 	}
 }

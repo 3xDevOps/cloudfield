@@ -89,7 +89,7 @@ type RunController interface {
 	// StartOrder the order free ones go to the starts that wait.
 	// ApplyAwakeSettings puts changed awake settings into force.
 	AwakeSessions() []domain.AwakeSession
-	StartOrder(ctx context.Context, asks []domain.StartAsk) ([]domain.RunID, error)
+	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
 	ApplyAwakeSettings(ctx context.Context) error
 	HomeLockHolders(ctx context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error)
 	// CaptureLaunchBase captures a workspace's base now, for a launch that

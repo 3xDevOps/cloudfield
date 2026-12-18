@@ -405,7 +405,7 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	for i, in := range waiting {
 		asks[i] = domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt}
 	}
-	if order, orderErr := s.cfg.Runs.StartOrder(ctx, asks); orderErr != nil {
+	if order, orderErr := s.cfg.Runs.StartOrder(ctx, "launches", asks); orderErr != nil {
 		slog.Warn("launch: order the waiting launches; the oldest goes first", "error", orderErr)
 	} else {
 		slices.SortStableFunc(waiting, func(a, b *domain.LaunchIntent) int {

@@ -902,7 +902,7 @@ func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
 func (f *fakeRuns) AwakeSessions() []domain.AwakeSession { return f.awake }
 
-func (f *fakeRuns) StartOrder(_ context.Context, asks []domain.StartAsk) ([]domain.RunID, error) {
+func (f *fakeRuns) StartOrder(_ context.Context, _ string, asks []domain.StartAsk) ([]domain.RunID, error) {
 	ids := make([]domain.RunID, len(asks))
 	for i, ask := range asks {
 		ids[i] = ask.Run
