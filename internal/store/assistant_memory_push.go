@@ -95,6 +95,7 @@ func (d *DB) PushMemoryFolder(ctx context.Context, member domain.MemberID, files
 	if err != nil {
 		return memstore.PushPlan{}, err
 	}
+	st.Team = d.memory.team.Load()
 	steps, hash := memstore.PlanPush(files, st)
 	out := memstore.PushPlan{Hash: hash, Items: make([]memstore.PushItem, 0, len(steps))}
 	refused := false
@@ -118,7 +119,7 @@ func (d *DB) PushMemoryFolder(ctx context.Context, member domain.MemberID, files
 		case memstore.PushNew:
 			w := s.New
 			w.Device = p.Device
-			_, err = putMemoryEntryTx(ctx, tx, member, "", w, d.memory.team.Load())
+			_, err = putMemoryEntryTx(ctx, tx, member, "", w, st.Team)
 		}
 		if err != nil {
 			return memstore.PushPlan{}, err

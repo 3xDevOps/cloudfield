@@ -192,6 +192,24 @@ describe('Memory as files', () => {
     expect(within(row).getByText('+version: 2')).toBeDefined()
   })
 
+  it('shows the move from shareable to mine before pushing an edit', async () => {
+    seed(['assistant-memory', 'assistant-actions', 'assistant-team'])
+    const patch = [
+      `diff --git a/${edit.path} b/${edit.path}`, `--- a/${edit.path}`, `+++ b/${edit.path}`, '@@ -3,12 +3,12 @@',
+      ` path: ${edit.path}`, ' kind: lesson', ' scope: all', '-share: shareable', '+share: mine', ' state: active',
+      ' written_by: person', '-source: settings', '+source: import', ' trust: person', ' confirmed: true',
+      '-version: 2', '+version: 3', ' ---', '-retry once', '+retry twice', '',
+    ].join('\n')
+    show([{ ...edit, from_version: 2, patch }])
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ [edit.path]: 'x' })
+    const row = (await screen.findByRole('dialog')).querySelector<HTMLElement>('[data-push-row="lessons/flaky-ci.md"]')!
+    expect(await within(row).findByText(/shareable → mine/)).toBeDefined()
+    fireEvent.click(within(row).getByRole('button', { name: 'Show header lines' }))
+    expect(within(row).getByText('-share: shareable')).toBeDefined()
+    expect(within(row).getByText('+share: mine')).toBeDefined()
+  })
+
   it('shows the header lines of an edit whose body did not change', async () => {
     seed(['assistant-memory', 'assistant-actions'])
     show([headerOnly])

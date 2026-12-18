@@ -174,6 +174,10 @@ until you keep them. Rules and decisions are changed only on their pages.
 Push never deletes or forgets anything: an entry with no file in the folder
 stays as it is, and a push never retires or shares one.
 
+With Team lookups on, pushing an edit returns a **Shareable** entry to
+**Mine**. The preview shows this change. Share the new version
+separately.
+
 With `assistant-memory` off, both answer `the Assistant's memory is not
 switched on on this server`; with `assistant-actions` off, `method not
 found: <method>`.

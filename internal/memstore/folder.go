@@ -65,6 +65,8 @@ type PushStep struct {
 type PushState struct {
 	// Member is the caller: a plan holds only for the member it was made for.
 	Member domain.MemberID
+	// Team makes sharing apply only to the version the member shared.
+	Team bool
 	// Entries are the member's entries a file's id names.
 	Entries map[string]Entry
 	// Versions are their stored versions.
@@ -202,6 +204,9 @@ func PlanPush(files []File, st PushState) ([]PushStep, string) {
 		cur := st.Entries[s.ID]
 		sum := sha256.Sum256([]byte(files[i].Content))
 		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%s\x00%x\x00%s\n", st.Member, s.Path, s.Outcome, s.ID, s.From, cur.Version, cur.State, sum, s.Reason)
+		if s.Outcome == PushEdit && s.Next.Share != cur.Share {
+			_, _ = fmt.Fprintf(h, "share\x00%s\n", s.Next.Share)
+		}
 	}
 	return steps, hex.EncodeToString(h.Sum(nil))
 }
@@ -393,6 +398,9 @@ func planEdit(f File, cur Entry, h Header, body string, st PushState) PushStep {
 	next.WrittenBy, next.Trust, next.Confirmed = ByPerson, LevelPerson, true
 	next.SourceKind, next.SourceRef = SourceImport, ""
 	next.Version = cur.Version + 1
+	if st.Team && cur.Share == ShareShareable {
+		next.Share = ShareMine
+	}
 	patch, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: difflib.SplitLines(string(Render(cur))),
 		B: difflib.SplitLines(string(Render(next))), FromFile: "a/" + f.Path, ToFile: "b/" + f.Path, Context: 3})
 	if err != nil {
