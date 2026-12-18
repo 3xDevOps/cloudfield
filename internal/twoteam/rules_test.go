@@ -50,7 +50,7 @@ var required = map[string][]string{
 	"G17": {
 		"create-over-the-limits", "wake-every-slot", "limits-document-as-signed", "limits-reach-only-their-team", "lost-reply-across-restart",
 		"hold-and-newer-reader", "settings-document-as-signed", "limits-a-grant-was-checked-against", "limits-on-the-teams-slice", "memory-cap-is-checked-first",
-		"cap-is-reported-once-the-slice-has-it", "settings-keep-a-cap-that-waits",
+		"cap-is-reported-once-the-slice-has-it", "settings-keep-a-cap-that-waits", "what-a-waiting-cap-froze-stays-frozen",
 	},
 	"G18": {"calls", "streams", "staged-bytes", "disk-and-network-per-vm"},
 	"G19": {"each-host-check-flipped", "devices-and-disks", "probes-on-a-worker"},
@@ -88,7 +88,7 @@ var rules = []rule{
 	{id: "G14", cases: g14},
 	{id: "G15", elsewhere: needsWorker},
 	{id: "G16", elsewhere: needsWorker},
-	{id: "G17", cases: slices.Concat(g17, policyCases, limitsOrderCases, capCases, afterCapCases)},
+	{id: "G17", cases: slices.Concat(g17, policyCases, limitsOrderCases, capCases, afterCapCases, guardCases)},
 	{id: "G18", cases: g18},
 	{id: "G19", cases: g19},
 	{id: "G20", cases: g20},

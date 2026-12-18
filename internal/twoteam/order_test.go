@@ -426,6 +426,97 @@ var afterCapCases = []ruleCase{
 	}},
 }
 
+// guardedTeam is what the cap guard reads and acts on: one slice that
+// holds used bytes, with one working VM in it.
+type guardedTeam struct {
+	u    *units
+	used uint64
+}
+
+func (g *guardedTeam) State(teamkey.Key) (teamslice.State, error) {
+	return teamslice.State{Exists: true}, nil
+}
+
+func (g *guardedTeam) Usage(teamkey.Key) (teamslice.Usage, error) {
+	return teamslice.Usage{MemoryBytes: g.used}, nil
+}
+
+func (g *guardedTeam) List(_ context.Context, key teamkey.Key) ([]teamslice.VM, error) {
+	return []teamslice.VM{{Team: key, ID: "v1", State: teamslice.AwakeWorking, MemoryBytes: g.used}}, nil
+}
+
+func (g *guardedTeam) Stop(_ context.Context, key teamkey.Key, vm teamslice.VM) error {
+	g.u.record("stopped " + key.String() + " " + vm.ID)
+	return nil
+}
+
+func (g *guardedTeam) Freeze(_ context.Context, key teamkey.Key, vm teamslice.VM) error {
+	g.u.record("frozen " + key.String() + " " + vm.ID)
+	return nil
+}
+
+func (g *guardedTeam) Thaw(_ context.Context, key teamkey.Key, id string) error {
+	g.u.record("thawed " + key.String() + " " + id)
+	return nil
+}
+
+var guardCases = []ruleCase{
+	{name: "what-a-waiting-cap-froze-stays-frozen", run: func(t *testing.T) {
+		b := newBench(t)
+		var unused error
+		u, on := slicesOn(t, b, &unused)
+		team := &guardedTeam{u: u, used: uint64(5 * gib)}
+		guard := &teamlimit.CapGuard{Settings: on.Limit, Slice: team, VMs: team}
+		on.BeforeCap, on.AfterCap = guard.BeforeCap, guard.AfterCap
+		b.restart()
+		unitA := u.unit(t, b.a.team)
+		frozen, thawed := "frozen "+b.a.team.String()+" v1", "thawed "+b.a.team.String()+" v1"
+		lower := b.limitsOf(b.a.team, 2, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 4 * gib })
+
+		// The team holds more than the lower cap's guard line and grows:
+		// the guard freezes its VM and the cap waits.
+		from := u.n()
+		refused(t, "a cap under what the team holds", b.policy(signed.Limits, lower), teamlimit.ErrPending)
+		team.used += uint64(gib / 2)
+		refused(t, "the same cap with the team grown", b.policy(signed.Limits, lower), teamlimit.ErrPending)
+		if u.first(from, frozen) < 0 || u.first(from, "set "+unitA+" ") >= 0 {
+			t.Fatalf("the guard did not freeze the team's VM, or the slice was set: %v", u.calls[from:])
+		}
+
+		// Settings arrive while it waits: the cap is tried again and
+		// still waits, and nothing is thawed under the cap from before.
+		settings := seal(t, b, signed.Settings, signedSettings)
+		refused(t, "settings while the cap waits", b.policy(signed.Settings, settings), teamlimit.ErrPending)
+		if u.first(from, thawed) >= 0 || u.first(from, "set "+unitA+" ") >= 0 {
+			t.Fatalf("settings thawed the team or set its slice while its cap waits: %v", u.calls[from:])
+		}
+		refused(t, "a create while the cap waits", b.checked(b.a, "a1", 0, 1000, start), workercheck.ErrLimitsPending)
+		if err := b.checked(b.b, "b1", 0, 1000, start); err != nil {
+			t.Errorf("control: team B's create meanwhile: %v", err)
+		}
+
+		// The team holds less: the settings set the cap that waited, and
+		// only then is its VM thawed.
+		team.used = uint64(3 * gib)
+		if err := b.policy(signed.Settings, settings); err != nil {
+			t.Fatalf("the same settings once the team holds less: %v", err)
+		}
+		set, thaw := u.first(from, "set "+unitA+" "), u.first(from, thawed)
+		if set < 0 || thaw < set || !slices.Contains(u.last(unitA), "MemoryMax=4294967296") {
+			t.Errorf("slice set at %d to %v, VM thawed at %d; want the cap of 4 GiB set first", set, u.last(unitA), thaw)
+		}
+		if err := b.policy(signed.Limits, lower); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.checked(b.a, "a1", 0, 1000, start); err != nil {
+			t.Errorf("control: a create once the limits are taken: %v", err)
+		}
+		if at := u.first(0, "frozen "+b.b.team.String()); at >= 0 {
+			t.Errorf("team A's cap froze a VM of team B: %s", u.calls[at])
+		}
+	}},
+}
+
 var limitsOrderCases = []ruleCase{
 	{name: "limits-a-grant-was-checked-against", run: func(t *testing.T) {
 		b := newBench(t)
