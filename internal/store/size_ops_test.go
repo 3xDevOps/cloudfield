@@ -155,3 +155,31 @@ func TestAnUndoneSizeOperationLeavesTheOldSize(t *testing.T) {
 		t.Fatalf("operations = %+v, %v; want one undone with its reason", since, err)
 	}
 }
+
+func TestAnAnswerToASizeOperationReplacesTheMembersEarlierOne(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	workspace, member := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	op := sizeOpFor(run, at)
+	if err := db.CreateSizeOp(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.SizeConsents(ctx, op.ID); err != nil || len(got) != 0 {
+		t.Fatalf("answers before any = %+v, %v", got, err)
+	}
+	if err := db.SetSizeConsent(ctx, op.ID, member.ID, false, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSizeConsent(ctx, op.ID, member.ID, true, at.Add(40*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.SizeConsents(ctx, op.ID)
+	if err != nil || len(got) != 1 || !got[member.ID].Allow || !got[member.ID].At.Equal(at.Add(40*time.Minute)) {
+		t.Fatalf("answers = %+v, %v; want the member's later Allow", got, err)
+	}
+	if err = db.SetSizeConsent(ctx, "szo-absent", member.ID, true, at); err == nil {
+		t.Fatal("an answer to an operation that does not exist was recorded")
+	}
+}

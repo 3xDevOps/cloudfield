@@ -85,6 +85,18 @@ type SizeOpStore interface {
 	// ReleaseRunSize ends the size run's done operations gave: its next
 	// sandbox has the launch size.
 	ReleaseRunSize(ctx context.Context, run domain.RunID, at time.Time) error
+	// SetSizeConsent records member's answer to operation op's ask at at,
+	// in place of an earlier one.
+	SetSizeConsent(ctx context.Context, op string, member domain.MemberID, allow bool, at time.Time) error
+	// SizeConsents is each member's latest answer to operation op's ask.
+	SizeConsents(ctx context.Context, op string) (map[domain.MemberID]SizeConsent, error)
+}
+
+// SizeConsent is one person's answer to a size operation's ask: Allow, or
+// not now.
+type SizeConsent struct {
+	Allow bool
+	At    time.Time
 }
 
 const sizeOpCols = `id, run_id, workspace_id, from_size, from_memory, to_size, to_memory, by_agent, asked_by, reason,
@@ -203,4 +215,38 @@ func (d *DB) ReleaseRunSize(ctx context.Context, run domain.RunID, at time.Time)
 		return fmt.Errorf("store: release the size of %s: %w", run, err)
 	}
 	return nil
+}
+
+func (d *DB) SetSizeConsent(ctx context.Context, op string, member domain.MemberID, allow bool, at time.Time) error {
+	stamp, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: record an answer to size operation %s: %w", op, err)
+	}
+	if _, err = d.db.ExecContext(ctx, `INSERT INTO run_size_consents (op_id, member_id, allow, at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (op_id, member_id) DO UPDATE SET allow = excluded.allow, at = excluded.at`, op, member, allow, stamp); err != nil {
+		return fmt.Errorf("store: record an answer to size operation %s: %w", op, mapConstraint(err, ErrNotFound))
+	}
+	return nil
+}
+
+func (d *DB) SizeConsents(ctx context.Context, op string) (map[domain.MemberID]SizeConsent, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT member_id, allow, at FROM run_size_consents WHERE op_id = ?`, op)
+	if err != nil {
+		return nil, fmt.Errorf("store: answers to size operation %s: %w", op, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only rows
+	out := map[domain.MemberID]SizeConsent{}
+	for rows.Next() {
+		var (
+			member domain.MemberID
+			c      SizeConsent
+			at     int64
+		)
+		if err := rows.Scan(&member, &c.Allow, &at); err != nil {
+			return nil, fmt.Errorf("store: answers to size operation %s: %w", op, err)
+		}
+		c.At = decodeTime(at)
+		out[member] = c
+	}
+	return out, rows.Err()
 }

@@ -65,9 +65,9 @@ func TestJudgeSize(t *testing.T) {
 		"a dropped ask starts no gap": {ask: ask(func(a *sizeAsk) {
 			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))}
 		}), outcome: SizeAccepted},
-		"above the admin's line with nobody attached": {ask: ask(func(a *sizeAsk) { a.want = "mem-48" }),
+		"above the admin's line with nobody asked": {ask: ask(func(a *sizeAsk) { a.want = "mem-48" }),
 			outcome: SizeNotAllowed, detail: "above mem-32"},
-		"above the admin's line with a person attached, who is asked": {ask: ask(func(a *sizeAsk) { a.want, a.attached = "mem-48", 1 }),
+		"above the admin's line with a person asked": {ask: ask(func(a *sizeAsk) { a.want, a.asked = "mem-48", 1 }),
 			outcome: SizeAccepted},
 		"a person above the admin's line": {ask: ask(func(a *sizeAsk) { a.want, a.byAgent = "mem-48", false }), outcome: SizeAccepted},
 		"no line set": {ask: ask(func(a *sizeAsk) { a.agentLine = "" }),

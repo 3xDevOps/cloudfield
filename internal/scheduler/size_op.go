@@ -31,9 +31,9 @@ const (
 
 // sizeAsk is one ask to change a session's size, with what it is judged
 // on, all read before the judgement. sizes are the server's, smallest
-// first. attached counts the people attached to the session, who are asked
-// instead of the admin's line. agentLine is the largest size an agent takes
-// with nobody attached. cannotResume says why the agent's conversation
+// first. asked counts the people whose Allow the restart needs (sizeAsked),
+// who decide instead of the admin's line. agentLine is the largest size an
+// agent takes when nobody is asked. cannotResume says why the agent's conversation
 // would not come back, empty when it would. recent are the session's
 // operations of the last day, oldest first. free is the memory the machine
 // can still give above its floor and every other claim.
@@ -43,7 +43,7 @@ type sizeAsk struct {
 	current      string
 	want         string
 	byAgent      bool
-	attached     int
+	asked        int
 	agentLine    string
 	terminalWait bool
 	setupRunning bool
@@ -119,7 +119,7 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 		if restarts >= sizeAgentChangesADay {
 			return sizeVerdict{Outcome: SizeNotAllowed, Detail: fmt.Sprintf("an agent's asks restart a session at most %d times a day; ask a person", sizeAgentChangesADay)}, nil
 		}
-		if line := sizeRank(a.sizes, a.agentLine); a.attached == 0 && to > line {
+		if line := sizeRank(a.sizes, a.agentLine); a.asked == 0 && to > line {
 			detail := "an agent takes no size above " + a.agentLine + " by itself on this server; ask a person"
 			if line < 0 {
 				detail = "an agent changes no size by itself on this server; ask a person"

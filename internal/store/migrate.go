@@ -4618,6 +4618,7 @@ CREATE TABLE limit_episodes (
 	// another size, recorded before the sandbox stops. A session has at
 	// most one that has not ended. released_at ends the size a finished
 	// operation gave: the session's next sandbox has the launch size.
+	// A consent is one person's latest answer to an operation's ask.
 	`
 CREATE TABLE run_size_ops (
 	id           TEXT PRIMARY KEY,
@@ -4639,6 +4640,13 @@ CREATE TABLE run_size_ops (
 );
 CREATE UNIQUE INDEX idx_run_size_ops_open ON run_size_ops(run_id) WHERE ended_at IS NULL;
 CREATE INDEX idx_run_size_ops_run ON run_size_ops(run_id, created_at);
+CREATE TABLE run_size_consents (
+	op_id     TEXT NOT NULL REFERENCES run_size_ops(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	allow     INTEGER NOT NULL,
+	at        INTEGER NOT NULL,
+	PRIMARY KEY (op_id, member_id)
+) WITHOUT ROWID;
 `,
 }
 
