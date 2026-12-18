@@ -124,11 +124,20 @@ The payload has these fields in order.
 | `disk_bytes` | Session disk footprint at the end. Omit a missing reading and keep a measured zero |
 | `previous` | Lowercase hex SHA-256 of the preceding envelope, empty for the first record |
 
-Keep one chain per worker, team, session and attempt. Call `usagev1.Verify`
-with the worker key from its verified certificate, the scope from the
-placement and limits that applied to the interval, and the last accepted
-head. Start with `usagev1.Head{}` only for a new chain. The reader checks
-the signature, encoding, scope and previous digest, and refuses overlapping
-intervals. A gap carries no observation. Store the signed envelope and
-advance the head together only if the stored head still matches the one
-used to verify it.
+Keep one chain per worker, team, session and attempt. To accept an interval,
+the reader must complete all four steps.
+
+1. Build the expected scope from the verified placement and limits. Use
+   the worker ID from that placement. Select the key from a verified
+   machine certificate for that exact worker ID, operator and cell. The
+   connection that delivered the record cannot choose the key.
+2. Call `usagev1.Verify` with the envelope, that key, the expected scope
+   and the last accepted head. Use `usagev1.Head{}` only for a new chain.
+   The function checks the signature, encoding, scope and previous digest
+   and refuses overlapping intervals. A gap carries no observation.
+3. Check that the certificate and the grant or lease authorize the entire
+   interval. For a grant, use the lifetime of the work through `end_by`.
+   The `create_by` deadline only governs when it can start. Refuse an end
+   later than the reader's clock plus `signed.ClockTolerance` (30 seconds).
+4. Store the signed envelope and advance the head together only if the
+   stored head still matches the one used to verify it.
