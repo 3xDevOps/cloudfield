@@ -1,8 +1,14 @@
 package vm
 
 import (
+	"context"
+	"errors"
+	"net"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -104,5 +110,158 @@ func TestHostWithoutATeamLayoutTakesAKeyWhole(t *testing.T) {
 	}
 	if rec := mustLoad(t, h.engine, teamA+"-run-a"); !rec.session() || !exists(t, filepath.Join(h.engine.root, teamA+"-run-a", recordFile)) {
 		t.Errorf("the record is %+v", rec)
+	}
+}
+
+// teamSlices is the slices that hold a team's unit, from the one of every
+// VM on the machine down to the team's own.
+func teamSlices(team string) [][]string {
+	return [][]string{
+		{runtime.SessionSlice},
+		{runtime.SessionSlice, "aether-t.slice"},
+		{runtime.SessionSlice, "aether-t.slice", teamSlice(teamkey.Key(team))},
+	}
+}
+
+func freezeSlice(t *testing.T, u *fakeUnits, value string, slice []string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(u.cgroups, filepath.Join(slice...), "cgroup.freeze"), []byte(value+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// frozenSlices is each slice a freeze of which holds team A's VM, and the
+// VMs it holds of a session of no team, team A's and team B's.
+var frozenSlices = map[string]struct {
+	slice []string
+	holds []string
+}{
+	"the slice of every VM":      {teamSlices(teamA)[0], []string{"run-a", teamA + "-run-a", teamB + "-run-a"}},
+	"the slice of every team":    {teamSlices(teamA)[1], []string{teamA + "-run-a", teamB + "-run-a"}},
+	"the slice of the VM's team": {teamSlices(teamA)[2], []string{teamA + "-run-a"}},
+}
+
+// threeVMs starts a session of no team and one of each of two teams.
+func threeVMs(t *testing.T) (*harness, *Host, []string) {
+	t.Helper()
+	h := newTeamHarness(t, "teams")
+	keys := []string{"run-a", teamA + "-run-a", teamB + "-run-a"}
+	for _, key := range keys {
+		h.createStarted(key, sessionSpec(key))
+	}
+	return h, &Host{e: h.engine}, keys
+}
+
+// A stop needs the guest to run, and a guest in a frozen slice does not:
+// the stop is refused for each VM a frozen slice holds, whichever slice
+// above its unit that is, and for no other. A VM frozen by itself is not
+// in a frozen group.
+func TestHostStopIsRefusedInEachFrozenSliceThatHoldsTheVM(t *testing.T) {
+	for name, c := range frozenSlices {
+		h, host, keys := threeVMs(t)
+		freezeSlice(t, h.units, "1", c.slice)
+		for _, key := range keys {
+			err := host.Stop(t.Context(), key, time.Second)
+			if held := slices.Contains(c.holds, key); held != errors.Is(err, ErrGroupFrozen) || !held && err != nil {
+				t.Errorf("%s is frozen: stop of %s = %v", name, key, err)
+			}
+			if up, _ := h.engine.running(t.Context(), key); up != slices.Contains(c.holds, key) {
+				t.Errorf("%s is frozen: %s runs after its stop: %t", name, key, up)
+			}
+		}
+		freezeSlice(t, h.units, "0", c.slice)
+		for _, key := range c.holds {
+			if err := host.Stop(t.Context(), key, time.Second); err != nil {
+				t.Errorf("%s is thawed: stop of %s = %v", name, key, err)
+			}
+		}
+	}
+
+	_, host, keys := threeVMs(t)
+	if frozen, err := host.Freeze(teamA + "-run-a"); err != nil || !frozen {
+		t.Fatalf("freeze = %t, %v", frozen, err)
+	}
+	if vm, err := host.State(t.Context(), teamA+"-run-a"); err != nil || !vm.Frozen {
+		t.Errorf("state of a VM frozen by itself = %+v, %v", vm, err)
+	}
+	for _, key := range []string{keys[0], keys[2]} {
+		if err := host.Stop(t.Context(), key, time.Second); err != nil {
+			t.Errorf("a VM is frozen by itself: stop of %s = %v", key, err)
+		}
+	}
+}
+
+// A monitor in a frozen slice takes a connection and never answers: the
+// state and the list ask nothing of it, and a VM in a frozen slice is not
+// read as frozen by itself.
+func TestHostStateInEachFrozenSliceAsksNothingOfTheMonitor(t *testing.T) {
+	for name, c := range frozenSlices {
+		h, host, _ := threeVMs(t)
+		for _, key := range c.holds {
+			h.units.vmm(key).close()
+			l, err := net.Listen("unix", h.engine.path(key, apiSocket))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = l.Close() })
+			go func() {
+				for {
+					conn, acceptErr := l.Accept()
+					if acceptErr != nil {
+						return
+					}
+					t.Cleanup(func() { _ = conn.Close() })
+				}
+			}()
+		}
+		freezeSlice(t, h.units, "1", c.slice)
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		for _, key := range c.holds {
+			if vm, err := host.State(ctx, key); err != nil || vm.Frozen || vm.Paused {
+				t.Errorf("%s is frozen: state of %s = %+v, %v", name, key, vm, err)
+			}
+		}
+		if vms, err := host.List(ctx); err != nil || len(vms) != 3 {
+			t.Errorf("%s is frozen: list = %d VMs, %v", name, len(vms), err)
+		}
+		if ctx.Err() != nil {
+			t.Errorf("%s is frozen: the state or the list waited for a frozen monitor", name)
+		}
+		cancel()
+	}
+}
+
+// A unit in a frozen slice does not stop when asked: a destroy there
+// kills it first, and a VM no frozen slice holds runs on.
+func TestHostDestroyInEachFrozenSliceKillsFirst(t *testing.T) {
+	key := teamA + "-run-a"
+	for name, c := range frozenSlices {
+		h, host, keys := threeVMs(t)
+		freezeSlice(t, h.units, "1", c.slice)
+		h.engine.units = stopsOnlyEnded{h.units, t}
+		kill := filepath.Join(h.units.cgroup(unitName(key)), "cgroup.kill")
+		if err := os.WriteFile(kill, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for range 1000 {
+				if data, _ := os.ReadFile(kill); string(data) == "1" {
+					_ = h.units.Stop(context.Background(), unitName(key))
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		if err := host.Destroy(t.Context(), key); err != nil {
+			t.Fatalf("%s is frozen: destroy = %v", name, err)
+		}
+		if exists(t, h.engine.dir(key)) {
+			t.Errorf("%s is frozen: the destroyed VM left its folder", name)
+		}
+		for _, other := range keys {
+			if up, _ := h.engine.running(t.Context(), other); up != (other != key) {
+				t.Errorf("%s is frozen: %s runs after the destroy of %s: %t", name, other, key, up)
+			}
+		}
 	}
 }

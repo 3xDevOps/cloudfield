@@ -198,22 +198,83 @@ func TestOnlyAFolderWhereItsKeyIsKeptIsAVM(t *testing.T) {
 	}
 }
 
+// A socket's path holds 107 bytes: a team's VM whose longest socket path is
+// exactly that is made, and one a byte longer is refused before anything
+// of it is.
 func TestATeamsVMWhoseSocketsHaveNoPathIsRefusedBeforeItIsMade(t *testing.T) {
-	deep := filepath.Join("teams", strings.Repeat("d", 30))
-	h := newTeamHarness(t, deep)
-	key := teamA + "-" + strings.Repeat("r", 40)
-	_, err := h.engine.create(t.Context(), key, sessionSpec(key), options{})
-	if err == nil || !strings.Contains(err.Error(), "the path of a socket") {
-		t.Fatalf("create = %v", err)
+	h := newTeamHarness(t, "teams")
+	dataDir := filepath.Dir(h.engine.root)
+	// The folder of the teams and the run's name share what the data
+	// directory, the team's folder and the socket's name leave of a path.
+	left := sunPathMax - socketRoom - len(filepath.Join(dataDir, "d", teamA, "vm", "r")) + 1
+	if left < 2 {
+		t.Fatalf("the test's data directory %s leaves no path for a socket of a team's VM", dataDir)
 	}
-	if exists(t, filepath.Join(filepath.Dir(h.engine.root), "teams")) {
+	run := min(left-1, 48)
+	h.engine.cfg.Teams.Root = filepath.Join(dataDir, strings.Repeat("d", left-run))
+	fits, over := teamA+"-"+strings.Repeat("r", run), teamA+"-"+strings.Repeat("r", run+1)
+	longest := func(key string) int { return len(h.engine.path(key, vsockSocket+"_4294967295")) }
+	if longest(fits) != 107 || longest(over) != 108 {
+		t.Fatalf("the test's longest socket paths are %d and %d bytes, want 107 and 108", longest(fits), longest(over))
+	}
+	_, err := h.engine.create(t.Context(), over, sessionSpec(over), options{Kind: vmkind.Session})
+	if err == nil || !strings.Contains(err.Error(), "the path of a socket") {
+		t.Fatalf("create with a socket path of 108 bytes = %v", err)
+	}
+	if exists(t, h.engine.cfg.Teams.Root) {
 		t.Error("the refused VM left files")
 	}
-	short := teamA + "-r"
-	if n := len(h.engine.dir(short)) + 1 + socketRoom; n > sunPathMax {
-		t.Fatalf("the test's short key needs %d bytes", n)
+	if _, err = h.engine.create(t.Context(), fits, sessionSpec(fits), options{Kind: vmkind.Session}); err != nil {
+		t.Fatalf("create with a socket path of 107 bytes = %v", err)
 	}
-	h.createStarted(short, sessionSpec(short))
+}
+
+// A team's folder and its folder of VMs are folders: nothing is made
+// through a link there, which may lead where the list of VMs does not
+// read, and the list says so instead of leaving a team's VMs out.
+func TestNoTeamsVMIsMadeThroughALink(t *testing.T) {
+	key := teamA + "-run-a"
+	for name, folder := range map[string]string{
+		"the team's folder":        filepath.Join("teams", teamA),
+		"the team's folder of VMs": filepath.Join("teams", teamA, "vm"),
+	} {
+		h := newTeamHarness(t, "teams")
+		dataDir := filepath.Dir(h.engine.root)
+		target, link := filepath.Join(dataDir, "elsewhere"), filepath.Join(dataDir, folder)
+		if err := errors.Join(os.MkdirAll(target, 0o700), os.MkdirAll(filepath.Dir(link), 0o700), os.Symlink(target, link)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := h.engine.create(t.Context(), key, sessionSpec(key), options{Kind: vmkind.Session})
+		if err == nil || !strings.Contains(err.Error(), "is a symbolic link") {
+			t.Errorf("%s is a link: create = %v", name, err)
+		}
+		if entries, readErr := os.ReadDir(target); readErr != nil || len(entries) != 0 {
+			t.Errorf("%s is a link: the refused create left %d entries where it leads, %v", name, len(entries), readErr)
+		}
+		if keys, listErr := h.engine.folders(); listErr == nil || !strings.Contains(listErr.Error(), "is a symbolic link") {
+			t.Errorf("%s is a link: folders = %v, %v", name, keys, listErr)
+		}
+		if vms, listErr := (&Host{e: h.engine}).List(t.Context()); listErr == nil {
+			t.Errorf("%s is a link: the host listed %d VMs", name, len(vms))
+		}
+		// A machine that cannot list its VMs makes none: a new VM takes a
+		// network no VM on the list has.
+		other := teamB + "-run-a"
+		if _, err = h.engine.create(t.Context(), other, sessionSpec(other), options{Kind: vmkind.Session}); err == nil || !strings.Contains(err.Error(), "is a symbolic link") {
+			t.Errorf("%s is a link: create of another team's VM = %v", name, err)
+		}
+		if err = errors.Join(os.Remove(link), os.MkdirAll(link, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		for _, made := range []string{key, other} {
+			if _, err = h.engine.create(t.Context(), made, sessionSpec(made), options{Kind: vmkind.Session}); err != nil {
+				t.Errorf("%s is a folder: create of %s = %v", name, made, err)
+			}
+		}
+		if keys, listErr := h.engine.folders(); listErr != nil || !slices.Equal(keys, []string{key, other}) {
+			t.Errorf("%s is a folder: folders = %v, %v", name, keys, listErr)
+		}
+	}
 }
 
 func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
@@ -221,7 +282,10 @@ func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
 	cgroup := func(string, teamkey.Key) string { return "" }
 	dataDir := filepath.Join(t.TempDir(), "data")
 	for root, ok := range map[string]bool{
-		"/data/teams": true, "/data/a/teams": true,
+		"/data/teams": true, "/data/a/teams": true, "/data/vm2": true,
+		// The machine's own VMs are in the data directory's vm folder: a
+		// team's folder there would be listed as one of them.
+		"/data/vm": false, "/data/vm/teams": false,
 		"/data": false, "/": false, "/srv/teams": false, "/data/../srv": false, "/database": false,
 	} {
 		root = filepath.Join(filepath.Dir(dataDir), root)
@@ -236,6 +300,17 @@ func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
 	}
 	if err := (*TeamLayout)(nil).check("/data"); err != nil {
 		t.Errorf("no layout: %v", err)
+	}
+}
+
+// A team layout is a host's: a server's runtime keeps no teams apart and
+// takes none.
+func TestAServersRuntimeTakesNoTeamLayout(t *testing.T) {
+	if _, err := New(Config{Teams: &TeamLayout{}}); err == nil || !strings.Contains(err.Error(), "team layout") {
+		t.Errorf("a runtime with a team layout: %v", err)
+	}
+	if _, err := New(Config{}); err == nil || strings.Contains(err.Error(), "team layout") {
+		t.Errorf("a runtime with no team layout and nothing else: %v", err)
 	}
 }
 

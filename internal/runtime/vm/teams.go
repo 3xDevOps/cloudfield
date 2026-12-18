@@ -31,9 +31,9 @@ type TeamLayout struct {
 	SameFilesystem func(a, b string) (bool, error)
 }
 
-// check refuses a layout whose folders a VM's unit would see, and one on a
-// machine whose VMs' folders are not all on the data directory's
-// filesystem.
+// check refuses a layout whose folders a VM's unit would see, one among
+// the machine's own VMs, and one on a machine whose VMs' folders are not
+// all on the data directory's filesystem.
 func (l *TeamLayout) check(dataDir string) error {
 	if l == nil {
 		return nil
@@ -42,10 +42,14 @@ func (l *TeamLayout) check(dataDir string) error {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return fmt.Errorf("vm runtime: the teams' folder %s is not under the data directory %s", l.Root, dataDir)
 	}
+	vms := filepath.Join(dataDir, "vm")
+	if rel, err = filepath.Rel(vms, l.Root); err != nil || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("vm runtime: the teams' folder %s is among the machine's own VMs in %s", l.Root, vms)
+	}
 	if l.Slice == nil || l.Cgroup == nil || l.SameFilesystem == nil {
 		return fmt.Errorf("vm runtime: a team layout names each team's slice and control group, and tells one filesystem from another")
 	}
-	return l.oneFilesystem(dataDir, filepath.Join(dataDir, "vm"), l.Root)
+	return l.oneFilesystem(dataDir, vms, l.Root)
 }
 
 // oneFilesystem is an error unless each of dirs, or what is there of it,
@@ -106,11 +110,34 @@ func (e *engine) vmRoots() ([]vmRoot, error) {
 		return nil, fmt.Errorf("vm runtime: list the teams' folders: %w", err)
 	}
 	for _, entry := range entries {
-		if entry.IsDir() && teamkey.Key(entry.Name()).Valid() {
-			roots = append(roots, vmRoot{dir: filepath.Join(e.cfg.Teams.Root, entry.Name(), "vm"), prefix: entry.Name() + "-"})
+		if !teamkey.Key(entry.Name()).Valid() {
+			continue
+		}
+		dir := filepath.Join(e.cfg.Teams.Root, entry.Name(), "vm")
+		if err = unlinked(filepath.Dir(dir), dir); err != nil {
+			return nil, fmt.Errorf("vm runtime: list the VMs of team %s: %w", entry.Name(), err)
+		}
+		if entry.IsDir() {
+			roots = append(roots, vmRoot{dir: dir, prefix: entry.Name() + "-"})
 		}
 	}
 	return roots, nil
+}
+
+// unlinked is an error when one of dirs is a symbolic link. A team's
+// folder and its folder of VMs are folders: a link may lead where the list
+// of VMs does not read.
+func unlinked(dirs ...string) error {
+	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symbolic link, and a team's VMs are kept in folders: put the folder in its place", dir)
+		}
+	}
+	return nil
 }
 
 // folders is the key of every VM folder on the machine, with a record or
@@ -152,15 +179,18 @@ const socketRoom = len(vsockSocket + "_4294967295")
 // sunPathMax is the longest path of a Unix socket, without its end.
 const sunPathMax = 107
 
-// fits refuses a team's VM whose sockets would have no usable path, or
-// whose folder would be on another filesystem than the data directory's,
-// before anything of it is made.
+// fits refuses a team's VM whose sockets would have no usable path, whose
+// team's folders are links, or whose folder would be on another filesystem
+// than the data directory's, before anything of it is made.
 func (e *engine) fits(key string) error {
 	if e.place(key).team == "" {
 		return nil
 	}
 	if n := len(e.dir(key)) + 1 + socketRoom; n > sunPathMax {
 		return fmt.Errorf("vm runtime: VM %s: the path of a socket in %s would be %d bytes, and a socket's path holds %d", key, e.dir(key), n, sunPathMax)
+	}
+	if err := unlinked(filepath.Dir(e.place(key).root), e.place(key).root); err != nil {
+		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
 	}
 	return e.cfg.Teams.oneFilesystem(e.cfg.DataDir, e.root, e.dir(key))
 }
