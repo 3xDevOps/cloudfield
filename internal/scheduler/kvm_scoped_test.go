@@ -76,9 +76,6 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 	e.sched.mu.Lock()
 	home, user := e.sched.runs[run.ID].home, e.sched.runs[run.ID].runUser
 	e.sched.mu.Unlock()
-	uid, gid, _ := strings.Cut(user, ":")
-	// As the session's own user, with none of root's reach.
-	asUser := "setpriv --reuid=" + uid + " --regid=" + gid + " --clear-groups "
 
 	guest := func(script string) string {
 		t.Helper()
@@ -97,7 +94,11 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 		t.Helper()
 		return strings.TrimSpace(guest("for f in " + strings.Join(paths, " ") + `; do [ ! -e "$f" ] && [ ! -L "$f" ] || echo "$f"; done`))
 	}
-	if got := guest(asUser + "cat .claude/.credentials.json"); got != own {
+	// Every command below runs as the session's own user, as the agent does.
+	if got := strings.Join(strings.Fields(guest("id -u; id -g")), ":"); got != user {
+		t.Fatalf("commands in the guest run as %s, want the session's user %s", got, user)
+	}
+	if got := guest("cat .claude/.credentials.json"); got != own {
 		t.Fatalf("the agent's own login reads %q to the session's user, want the home's", got)
 	}
 	if got := strings.TrimSpace(guest("stat -c '%u:%g %a' .")); got != user+" 700" {
@@ -109,10 +110,10 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 		if !slices.Equal(owners, []string{user, user, user}) {
 			t.Fatalf("the token directory and its files belong to %v, want %s", owners, user)
 		}
-		if out := strings.TrimSpace(guest(asUser + "sh -c 'touch " + repositoryTokenMount + "/x 2>/dev/null && echo written; exit 0'")); out != "" {
+		if out := strings.TrimSpace(guest("touch " + repositoryTokenMount + "/x 2>/dev/null && echo written; exit 0")); out != "" {
 			t.Fatal("the session's user wrote its token directory")
 		}
-		return guest(asUser + "cat " + repositoryTokenMount + "/" + gitCredentials)
+		return guest("cat " + repositoryTokenMount + "/" + gitCredentials)
 	}
 	first := token()
 	if !strings.Contains(first, "made-up-token-") {
@@ -122,7 +123,7 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 		t.Fatalf("the session sees %q of the member home", got)
 	}
 	boot := guest("cat /proc/sys/kernel/random/boot_id")
-	guest(asUser + "sh -c 'echo from-the-session > .bashrc && echo from-the-session > .written-in-the-session'")
+	guest("echo from-the-session > .bashrc && echo from-the-session > .written-in-the-session")
 	if data, readErr := os.ReadFile(filepath.Join(homePath, ".bashrc")); readErr != nil || string(data) != "made-up dotfile\n" {
 		t.Fatalf("the member's ~/.bashrc reads %q, %v after the session wrote its own", data, readErr)
 	}
@@ -156,7 +157,7 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 	if got := seen(absent[:3]); got != "" {
 		t.Fatalf("after the start from its disks the session sees %q of the member home", got)
 	}
-	if got := guest(asUser + "cat .claude/.credentials.json"); got != own {
+	if got := guest("cat .claude/.credentials.json"); got != own {
 		t.Fatalf("after the start from its disks the agent's own login reads %q", got)
 	}
 	if again := token(); again == first || !strings.Contains(again, "made-up-token-") {
