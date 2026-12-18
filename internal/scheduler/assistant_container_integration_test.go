@@ -48,6 +48,8 @@ printf '{"auth_mode":"bedrock_iam","tokens":{"access_token":"run-planted-7c1"}}'
 sleep 1`}
 }
 
+const adaSessionLogin = `{"claudeAiOauth":{"accessToken":"ada-login"}}`
+
 const plantedLogin = `{"claudeAiOauth":{"accessToken":"run-planted-7c1"},"enterpriseGateway":{"url":"https://gateway.invalid","jwt":"run-planted-7c1"},"gatewayTrust":true}`
 
 // assistantSignIn is the sign-in the member made for the assistant.
@@ -91,12 +93,12 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": "ada-login"})
+	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
 	if _, err := e.db.ShareAccount(ctx, ada, grace.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", "ada-login")
+	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
 	for _, rel := range []string{"CLAUDE.md", ".claude/settings.json", ".local/bin/claude-agent-acp"} {
 		if _, err := os.Stat(filepath.Join(adaHome, rel)); err != nil {
 			t.Fatalf("the session did not plant %s: %v", rel, err)
@@ -114,8 +116,8 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	if err := docker.Destroy(ctx, own.id); err != nil {
 		t.Fatal(err)
 	}
-	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": "ada-login"})
-	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", "ada-login")
+	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
+	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", adaSessionLogin)
 	if got, err := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json")); err != nil || !strings.Contains(string(got), "enterpriseGateway") {
 		t.Fatalf("Grace's run on Ada's account did not replace Ada's login: %q, %v", got, err)
 	}
@@ -334,13 +336,13 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	if _, err := e.db.ShareAccount(ctx, ada, grace.ID); err != nil {
 		t.Fatal(err)
 	}
-	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": "ada-login"})
-	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", "ada-login")
+	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
+	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
 	if err := docker.Destroy(ctx, own.id); err != nil {
 		t.Fatal(err)
 	}
-	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": "ada-login"})
-	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", "ada-login")
+	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
+	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", adaSessionLogin)
 	planted, err := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json"))
 	if err != nil || !strings.Contains(string(planted), "http://127.0.0.1:8899") {
 		t.Fatalf("the sessions did not plant the gateway: %q, %v", planted, err)
