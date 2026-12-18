@@ -55,9 +55,15 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 	s.mu.Lock()
 	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, true
 	entry.asleepCard = card || len(entry.pendingInputs) > 0
+	var recordErr error
+	if entry.asleepCard {
+		if recordErr = s.writeSidecar(entry.sidecar()); recordErr != nil {
+			recordErr = fmt.Errorf("record the request the session sleeps with: %w", recordErr)
+		}
+	}
 	s.mu.Unlock()
 	s.endSleep(entry, true)
-	return detachErr
+	return errors.Join(detachErr, recordErr)
 }
 
 // runHalted reports whether run's VM is halted in memory, so its guest

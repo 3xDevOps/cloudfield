@@ -13,19 +13,20 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // newWaitEnv is newHaltEnv with SleepWaiting set to on.
-func newWaitEnv(t *testing.T, unloadAfter time.Duration, on bool) (*testEnv, *haltRuntime) {
+func newWaitEnv(t *testing.T, unloadAfter time.Duration, on bool, opts ...func(*Config)) (*testEnv, *haltRuntime) {
 	t.Helper()
 	var hr *haltRuntime
 	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
 		hr = &haltRuntime{memoryRuntime: mr}
 		return hr
-	}, func(cfg *Config) {
+	}, append(opts, func(cfg *Config) {
 		cfg.VMSleepAfter, cfg.VMUnloadAfter, cfg.SleepWaiting = time.Nanosecond, unloadAfter, on
-	})
+	})...)
 	return e, hr
 }
 
@@ -268,18 +269,142 @@ func TestADisconnectedSessionSleepsAndOpeningItsConversationWakesIt(t *testing.T
 	}
 }
 
-// A save would end the connection the request is pending on, so the memory
-// guard leaves the session halted, as it leaves an awake one that asks.
-func TestTheMemoryGuardLeavesASessionWaitingOnARequest(t *testing.T) {
+// savedCard checks a session saved to disk with its request: a new viewer
+// and the attention list get the request as it was asked, mail does not
+// wake it, a release would quote it, and the answer alone wakes it and
+// reaches the agent once.
+func savedCard(t *testing.T, e *testEnv, hr *haltRuntime, run domain.RunID, cid runtime.ID, request domain.RunInputRequest) {
+	t.Helper()
+	if !hr.isSaved(cid) || !e.sched.Sleep(run).Saved || e.sched.acp.session(run) != nil {
+		t.Fatalf("the session is %+v, saved %v, attached %t; want it saved and let go", e.sched.Sleep(run), hr.isSaved(cid), e.sched.acp.session(run) != nil)
+	}
+	stream, err := e.sched.ACPSubscribe(run, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.Cancel()
+	if stream.State == nil {
+		t.Fatal("a new viewer of the saved session gets no requests")
+	}
+	for name, pending := range map[string][]acphost.Request{"a new viewer": stream.State.Pending, "the attention list": e.sched.ACPPending(run)} {
+		if len(pending) != 1 || pending[0].ID != request.ID || pending[0].Kind != acphost.RequestPermission || pending[0].Title != "rm -rf build" || len(pending[0].Options) != 3 {
+			t.Fatalf("%s gets %+v, want request %s with its title and three options", name, pending, request.ID)
+		}
+	}
+	if pending := e.sched.PendingInputs(run); len(pending) != 1 || pending[0] != request {
+		t.Fatalf("the saved session's record holds %v, want %v", pending, request)
+	}
+	if err = e.sched.WakeEnhanced(t.Context(), run, "mail"); !errors.Is(err, errACPBusy) || hr.restores != 0 {
+		t.Fatalf("mail to the saved session: %v after %d restores, want it refused as busy", err, hr.restores)
+	}
+	if err = e.answer(t, run, request.ID, "allow"); err != nil {
+		t.Fatalf("the answer to the saved session: %v", err)
+	}
+	if e.asleep(run) || hr.restores != 1 {
+		t.Fatalf("the answer left the session asleep %t after %d restores, want it awake after one", e.asleep(run), hr.restores)
+	}
+	items := waitItems(t, e.sched, run, "the turn that asked", turnEnded("end_turn", 2))
+	if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 {
+		t.Fatalf("the agent got the answer %d times, want once", n)
+	}
+	if err = e.answer(t, run, request.ID, "reject"); !errors.Is(err, acphost.ErrAlreadyAnswered) {
+		t.Fatalf("a second answer: %v, want it refused as already answered", err)
+	}
+}
+
+// A save ends the connection the request is pending on, so the memory guard
+// takes the session last. What it saves stays answerable.
+func TestTheMemoryGuardSavesASessionWaitingOnARequestLastAndItStaysAnswerable(t *testing.T) {
 	t.Parallel()
 	e, hr := newWaitEnv(t, time.Hour, true)
-	waiting, _, _ := e.launchAsking(t, hr)
+	waiting, cid, request := e.launchAsking(t, hr)
 	e.sleepRun(t, waiting)
 	quiet := e.runOf(t, e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30))
 	e.sleepRun(t, quiet)
 
-	if candidates := e.sched.memoryCandidates(t.Context()); len(candidates) != 1 || candidates[0].e.runID != quiet {
-		t.Fatalf("the guard may save %+v, want the quiet session alone", candidates)
+	candidates := e.sched.memoryCandidates(t.Context())
+	if len(candidates) != 2 || candidates[0].e.runID != quiet || candidates[1].e.runID != waiting || candidates[1].idle {
+		t.Fatalf("the guard's order is %+v, want the quiet session first and the waiting one last, not as idle", candidates)
+	}
+	if !e.sched.saveCandidate(t.Context(), candidates[1], false) {
+		t.Fatal("the guard could not save the waiting session as its last resort")
+	}
+	savedCard(t, e, hr, waiting, cid, request)
+}
+
+func TestARequestSavedForAnOperatorPauseStaysAnswerable(t *testing.T) {
+	t.Parallel()
+	var paused atomic.Bool
+	e, hr := newWaitEnv(t, time.Hour, true, func(c *Config) {
+		c.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
+	})
+	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
+	run, cid, request := e.launchAsking(t, hr)
+	e.sleepRun(t, run)
+	paused.Store(true)
+	// The sleep's goroutine may still hold the session's lifecycle.
+	waitFor(t, "the operator's save", func() bool { return e.sched.SleepForOperator(t.Context()) == nil })
+	paused.Store(false)
+	savedCard(t, e, hr, run, cid, request)
+}
+
+// A release withdraws the request of a session saved with one under the
+// text it was asked with.
+func TestAReleaseQuotesTheRequestOfASessionSavedWithOne(t *testing.T) {
+	t.Parallel()
+	e, hr := newWaitEnv(t, time.Hour, true)
+	run, _, _ := e.launchAsking(t, hr)
+	e.sleepRun(t, run)
+	candidates := e.sched.memoryCandidates(t.Context())
+	if len(candidates) != 1 || !e.sched.saveCandidate(t.Context(), candidates[0], false) {
+		t.Fatalf("the guard did not save the waiting session: %+v", candidates)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	if text := e.sched.withdrawRequests(t.Context(), entry); text != "rm -rf build" {
+		t.Fatalf("the release withdrew the request as %q, want its own text", text)
+	}
+}
+
+// Mail that arrives while the session falls asleep with its request finds
+// it as busy as before and after.
+func TestMailWhileASessionFallsAsleepWithARequestDoesNotWakeIt(t *testing.T) {
+	t.Parallel()
+	e, hr := newWaitEnv(t, time.Hour, true)
+	run, cid, request := e.launchAsking(t, hr)
+	halting, halt := make(chan struct{}), make(chan struct{})
+	hr.beforeHalt = sync.OnceValue(func() error {
+		close(halting)
+		<-halt
+		return nil
+	})
+	waitFor(t, "the session halting", func() bool {
+		e.sched.sleepIdle(t.Context())
+		select {
+		case <-halting:
+			return true
+		default:
+			return false
+		}
+	})
+	mail := make(chan error, 1)
+	go func() { mail <- e.sched.WakeEnhanced(t.Context(), run, "mail") }()
+	// Refused at once, or held until the sleep is over.
+	var err error
+	select {
+	case err = <-mail:
+		close(halt)
+	case <-time.After(200 * time.Millisecond):
+		close(halt)
+		err = <-mail
+	}
+	if !errors.Is(err, errACPBusy) {
+		t.Fatalf("mail during the sleep: %v, want it refused as busy", err)
+	}
+	e.sleepRun(t, run)
+	if hr.unhalts.Load() != 0 || !hr.Halted(t.Context(), cid) || len(e.sched.PendingInputs(run)) != 1 || e.sched.PendingInputs(run)[0] != request {
+		t.Fatalf("after the mail: %d unhalts, halted %v, pending %v; want the session asleep with its request and never run again", hr.unhalts.Load(), hr.Halted(t.Context(), cid), e.sched.PendingInputs(run))
 	}
 }
 
@@ -420,8 +545,8 @@ func TestARestartLeavesAWaitingSessionAsleepWithItsRequestAndTheAnswerArrivesOnc
 	s2 := e.restartACP(t)
 	// Before the take-up has reattached to the agent, nothing holds the
 	// request but the session's record.
-	if candidates := s2.memoryCandidates(t.Context()); len(candidates) != 0 {
-		t.Fatalf("before the take-up the guard may save %+v, want the waiting session left out", candidates)
+	if candidates := s2.memoryCandidates(t.Context()); len(candidates) != 1 || !candidates[0].card || candidates[0].idle {
+		t.Fatalf("before the take-up the guard lists %+v, want the waiting session as its last resort", candidates)
 	}
 	if err := s2.WakeEnhanced(t.Context(), run, "mail"); !errors.Is(err, errACPBusy) {
 		t.Fatalf("mail before the take-up: %v, want it refused as busy", err)
@@ -481,8 +606,8 @@ func TestAnAnswerBeforeTheTakeUpWaitsForTheRequestSentAgain(t *testing.T) {
 	defer release()
 	hr.onUnhalt = func() { <-reattach }
 	s2 := e.restartACP(t)
-	if pending := s2.ACPPending(run); len(pending) != 0 {
-		t.Fatalf("before any reattach the agent's requests are %+v", pending)
+	if pending := s2.ACPPending(run); len(pending) != 1 || pending[0].ID != request.ID || pending[0].Kind != acphost.RequestPermission {
+		t.Fatalf("before any reattach the session's requests are %+v, want the permission request %s from its history", pending, request.ID)
 	}
 	settled := make(chan error, 1)
 	go func() { settled <- s2.SettleSleep(t.Context(), run) }()
@@ -612,32 +737,79 @@ func TestOpeningASleepingDisconnectedSessionsConversationOpensItOnce(t *testing.
 	}
 }
 
-// An agent that failed with no conversation waiting for a choice shows Retry
-// Enhanced, which pauses and resumes the session: it stays awake for that.
-func TestADisconnectedSessionWithNoConversationToChooseStaysAwake(t *testing.T) {
+// An agent that exited with no conversation waiting for a choice shows Retry
+// Enhanced. Its session sleeps like any that only waits, and Resume, which
+// is all Retry Enhanced asks of a sleeping session, starts one agent again.
+func TestASessionWhoseAgentExitedSleepsAndResumeStartsItsAgentAgain(t *testing.T) {
 	t.Parallel()
 	e, hr := newWaitEnv(t, time.Hour, true)
-	lose := new(atomic.Bool)
-	hr.fixture.LoseSessions, hr.fixture.RefuseNext = lose, new(atomic.Int32)
 	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
 	waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
-	lose.Store(true)
-	killAgent(t, hr.all()[0])
-	waitFor(t, "the conversation to wait for a choice", func() bool { return e.sched.conversationWaits(run) })
+	exec := hr.all()[0]
+	exec.exitCode.Store(1)
+	if _, err := exec.Stop(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent's exit recorded", func() bool { return e.sched.acp.openError(run) != nil })
+	if e.sched.conversationWaits(run) {
+		t.Fatal("the exited agent left a conversation waiting for a choice")
+	}
+	e.sleepRun(t, run)
+	if c := e.sched.VMs(); !hr.Halted(t.Context(), cid) || c.Awake != 0 {
+		t.Fatalf("the session whose agent exited is halted %v with the VMs counted %+v, want it halted and none awake", hr.Halted(t.Context(), cid), c)
+	}
+	agents := len(hr.all())
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if e.asleep(run) || e.sched.acp.session(run) == nil || len(hr.all())-agents != 1 {
+		t.Fatalf("Resume left the session asleep %t, with an agent %t, after %d agents started; want it awake with one new agent", e.asleep(run), e.sched.acp.session(run) != nil, len(hr.all())-agents)
+	}
+}
+
+// A restart that interrupts the take-up finds the VM running and the
+// session's record without the request, which its agent had not sent again
+// yet. The next server keeps the session asleep with it all the same.
+func TestASecondRestartDuringTheTakeUpKeepsTheRequest(t *testing.T) {
+	t.Parallel()
+	e, hr := newWaitEnv(t, time.Hour, true)
+	run, cid, request := e.launchAsking(t, hr)
+	e.sleepRun(t, run)
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run]
+	entry.pendingInputs = nil
+	err := e.sched.writeSidecar(entry.sidecar())
 	e.sched.mu.Unlock()
-	e.sched.setConversationError(entry, "", false)
-	e.sweeps(t, run)
-	if e.asleep(run) || hr.Halted(t.Context(), cid) {
-		t.Fatal("a session whose agent failed with no conversation to choose fell asleep")
+	if err != nil {
+		t.Fatal(err)
 	}
-	lose.Store(false)
-	if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
-		t.Fatalf("Retry Enhanced's pause: %v", err)
+	s2 := e.restartAfter(t, func() {
+		if err := hr.Unhalt(t.Context(), cid); err != nil {
+			t.Fatal(err)
+		}
+	})
+	takenUp(t, s2, run)
+	if state := s2.Sleep(run); !state.InMemory || hr.isSaved(cid) || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("the next server left the session %+v, saved %v, halted %v; want it halted in memory", state, hr.isSaved(cid), hr.Halted(t.Context(), cid))
 	}
-	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
-		t.Fatalf("Retry Enhanced's resume: %v", err)
+	if err = s2.WakeEnhanced(t.Context(), run, "mail"); !errors.Is(err, errACPBusy) {
+		t.Fatalf("mail: %v, want it refused as busy", err)
+	}
+	s2.mu.Lock()
+	entry = s2.runs[run]
+	s2.mu.Unlock()
+	if err = s2.unloadIdle(t.Context(), entry); !errors.Is(err, errStayAwake) || hr.isSaved(cid) {
+		t.Fatalf("the unload: %v, saved %v; want the session left halted", err, hr.isSaved(cid))
+	}
+	if err = s2.SettleSleep(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err = s2.ACPAnswer(run, request.ID, "allow", nil); err != nil {
+		t.Fatalf("the answer: %v", err)
+	}
+	items := waitItems(t, s2, run, "the turn that asked", turnEnded("end_turn", 2))
+	if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 {
+		t.Fatalf("the agent got the answer %d times, want once", n)
 	}
 }

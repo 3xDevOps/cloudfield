@@ -19,12 +19,19 @@ func (s *Scheduler) keepsCardLocked(e *supervised) bool {
 	return halts && saving && s.vmUnloadAfter() > 0
 }
 
-// holdsCardLocked reports a session halted in memory with a request its
-// agent waits on. No clock or shortage of memory saves it, mail does not
-// wake it, as its turn is still in flight, and its answer wakes it first.
-// Caller holds s.mu.
+// holdsCardLocked reports a session that sleeps with a request its agent
+// waits on. No clock saves it, a shortage of memory saves it last, mail
+// does not wake it, as its turn is still in flight, and its answer wakes it
+// first. Caller holds s.mu.
 func holdsCardLocked(e *supervised) bool {
-	return e.asleepCard && e.asleepRunning
+	return e.asleepCard && !e.asleepSince.IsZero()
+}
+
+func (s *Scheduler) holdsCard(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.runs[run]
+	return e != nil && holdsCardLocked(e)
 }
 
 // keepsCard reports whether run's agent may wait on a request asleep: one
@@ -44,10 +51,10 @@ func (s *Scheduler) keepsCard(run domain.RunID) bool {
 }
 
 // sleepsDisconnected reports whether run's VM may sleep with no agent
-// session: its conversation waits for a person's choice, which
-// OpenConversation wakes it for, and nothing opens or stops its agent now.
+// session: its last open failed, and nothing opens or stops its agent now.
+// Its wake opens the agent again.
 func (s *Scheduler) sleepsDisconnected(run domain.RunID) bool {
-	if !s.cfg.SleepWaiting || !s.conversationWaits(run) {
+	if !s.cfg.SleepWaiting {
 		return false
 	}
 	d := s.acp

@@ -25,14 +25,18 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 	running := err == nil && !info.Exited && sc.MemorySaved == 0
 	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
 	halted := running && halts && !sc.Retained && !s.vmFrozen(cid) && vms.Halted(ctx, cid)
+	// A restart during the take-up of a VM that sleeps with a request found
+	// it running: a save would end the connection the request is pending on.
+	if sc.AsleepCard && running && halts && !halted && !sc.Retained && !s.vmFrozen(cid) {
+		halted = vms.Halt(ctx, cid) == nil
+	}
 	// Installed without waiting on or attaching to the container.
 	var entry *supervised
 	s.mu.Lock()
 	if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
 		entry = s.entryFromSidecar(r, sc)
 		entry.paused, entry.asleepRunning, entry.asleepHalted = true, halted, halted
-		// Only a sleep that keeps requests halts a session that has one.
-		entry.asleepCard = halted && len(entry.pendingInputs) > 0
+		entry.asleepCard = sc.AsleepCard
 		s.runs[r.ID] = entry
 		s.syncRunUserReservationsLocked()
 	}

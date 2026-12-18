@@ -271,7 +271,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const retry = async () => {
     setRetrying(true)
     try {
-      await api.runPause(run.id)
+      // A sleeping session cannot be paused, and its wake starts the agent.
+      if (!run.asleep_since) await api.runPause(run.id)
       await api.runResume(run.id)
     } catch (err) {
       toast.error(`Retry Enhanced failed: ${errorSentence(err)}`)
@@ -280,7 +281,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     }
   }
   const retryButton = (variant?: 'secondary') => (
-    <Button size="sm" variant={variant} disabled={retrying} hint="Pauses and resumes the session, which starts the agent again" onClick={() => void retry()}>
+    <Button size="sm" variant={variant} disabled={retrying} hint={run.asleep_since ? 'Wakes the session, which starts the agent again' : 'Pauses and resumes the session, which starts the agent again'} onClick={() => void retry()}>
       {retrying ? 'Retrying…' : 'Retry Enhanced'}
     </Button>
   )

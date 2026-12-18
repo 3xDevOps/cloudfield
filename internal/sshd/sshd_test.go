@@ -376,6 +376,10 @@ type fakeRuns struct {
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
 	onHold func(domain.RunID) (func(), bool)
+	// acpReplayed, when set, is what ACPPendingReplayed answers: the
+	// requests of a session whose agent has not sent them again yet, which
+	// ACPPending does not list.
+	acpReplayed map[domain.RunID][]acphost.Request
 	// onSettle, when set, runs in SettleSleep.
 	onSettle func()
 	// onRevoke, when set, answers RevokeHandedOffPack.

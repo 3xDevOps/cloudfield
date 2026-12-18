@@ -185,6 +185,12 @@ func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 }
 
 func (f *fakeRuns) ACPPendingReplayed(_ context.Context, run domain.RunID) ([]acphost.Request, error) {
+	f.mu.Lock()
+	replayed := f.acpReplayed
+	f.mu.Unlock()
+	if replayed != nil {
+		return replayed[run], nil
+	}
 	return f.ACPPending(run), nil
 }
 

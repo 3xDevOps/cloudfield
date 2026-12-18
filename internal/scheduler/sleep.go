@@ -208,18 +208,10 @@ func (s *Scheduler) SettleSleep(ctx context.Context, run domain.RunID) error {
 		return err
 	}
 	defer release()
-	// After a restart the request is the agent's again, and of the kind it
-	// was, only once its keeper has sent it again.
-	sess, err := s.acp.liveStarted(ctx, run)
-	if err != nil {
-		return err
-	}
-	select {
-	case <-sess.Replayed():
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("wait for the agent's unanswered requests: %w", ctx.Err())
-	}
+	// A session this wake reattached to holds the request again only once
+	// its keeper has sent it again.
+	_, err = s.acp.liveStarted(ctx, run)
+	return err
 }
 
 var (
@@ -571,7 +563,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		return woke{}, err
 	}
 	s.mu.Lock()
-	held := entry.asleepHeld
+	held, acpDriven := entry.asleepHeld, entry.acp && !entry.appServer
 	s.mu.Unlock()
 	if held {
 		if err = s.clearForeignPack(ctx, entry); err != nil {
@@ -585,6 +577,13 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 			return woke{}, err
 		}
 		if err = s.wakeHeld(ctx, entry); err == nil {
+			// One halted with no agent session starts its agent again, as
+			// a start from its disk does; a failure leaves it awake.
+			if acpDriven && s.acp.session(entry.runID) == nil {
+				if openErr := s.acp.openWoken(ctx, entry); openErr != nil {
+					s.acp.fail(entry, openErr)
+				}
+			}
 			return woke{held: true}, nil
 		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)
@@ -1228,6 +1227,7 @@ func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
 	entry.wakeErr, entry.wakeErrSince, entry.loadErr = nil, time.Time{}, ""
 	entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt = 0, 0, time.Time{}
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
+	entry.asleepCard = false
 	entry.memorySaved = 0
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		entry.asleepSince = time.Time{}

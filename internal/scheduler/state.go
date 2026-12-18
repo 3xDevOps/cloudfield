@@ -518,11 +518,13 @@ type sidecar struct {
 	Switch      *switchIntent `json:"switch,omitempty"`
 	AccountSwap *accountSwap  `json:"account_swap,omitempty"`
 	UsageLimit  string        `json:"usage_limit,omitempty"`
-	// AsleepSince is when idleness stopped the container; WakeError is the
+	// AsleepSince is when idleness stopped the container, AsleepCard a sleep
+	// that began with a request the agent waits on; WakeError is the
 	// last wake's failure, and LoadError the boot error of a saved memory
 	// the runtime kept but a wake could not load.
 	AsleepSince *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved bool       `json:"asleep_saved,omitempty"`
+	AsleepCard  bool       `json:"asleep_card,omitempty"`
 	WakeError   string     `json:"wake_error,omitempty"`
 	LoadError   string     `json:"load_error,omitempty"`
 	// Spare is what the next server takes a spare session up by.
@@ -667,6 +669,7 @@ func (e *supervised) sidecar() sidecar {
 		UsageLimit:          e.usageLimit,
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
+		AsleepCard:          e.asleepCard,
 		WakeError:           wakeError,
 		LoadError:           e.loadErr,
 		Spare:               e.spare.record(),

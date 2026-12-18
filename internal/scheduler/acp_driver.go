@@ -185,18 +185,7 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 	waking := entry.waking != nil
 	d.s.mu.Unlock()
 	if waking {
-		if ctx.Value(shellWake{}) != nil {
-			return nil
-		}
-		defer d.lockOp(entry.runID)()
-		err := d.open(ctx, entry, openWake)
-		// The sandbox woke. Its conversation waits for a person's choice,
-		// which going back to sleep would only put behind another wake.
-		if notRestored(err) {
-			d.fail(entry, err)
-			return nil
-		}
-		return err
+		return d.openWoken(ctx, entry)
 	}
 	d.s.mu.Lock()
 	swap := entry.accountSwap
@@ -223,6 +212,23 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		d.connect(ctx, entry, openRestore)
 	}
 	return nil
+}
+
+// openWoken opens the agent's session of a sandbox a wake brought back with
+// none, unless the wake's caller opens one itself.
+func (d *acpDriver) openWoken(ctx context.Context, entry *supervised) error {
+	if ctx.Value(shellWake{}) != nil {
+		return nil
+	}
+	defer d.lockOp(entry.runID)()
+	err := d.open(ctx, entry, openWake)
+	// The sandbox woke. Its conversation waits for a person's choice,
+	// which going back to sleep would only put behind another wake.
+	if notRestored(err) {
+		d.fail(entry, err)
+		return nil
+	}
+	return err
 }
 
 func (d *acpDriver) Stop(ctx context.Context, run domain.RunID) error {
