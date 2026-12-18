@@ -419,8 +419,12 @@ func TestAQuiesceIsRecordedOnceItsHelperIsFrozen(t *testing.T) {
 	// that waited from an earlier quiesce is refused.
 	var during []slotRecord
 	var parkErr error
+	thaws := 0
 	freeze := system.freeze
 	system.freeze = func(ctx context.Context, s *slot, frozen bool) error {
+		if !frozen {
+			thaws++
+		}
 		if frozen {
 			during, _ = readSlotRecords(records)
 			_, parkErr = svc.Park(ctx, &guestpb.ParkRequest{Key: "a-tree", Helper: ref})
@@ -455,7 +459,9 @@ func TestAQuiesceIsRecordedOnceItsHelperIsFrozen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A record that cannot be written leaves the helper running.
+	// A record that cannot be written leaves the helper frozen and active,
+	// with no thaw: a repeat records the quiesce without a second freeze.
+	during, thaws = nil, 0
 	if err = os.Chmod(records, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -463,17 +469,23 @@ func TestAQuiesceIsRecordedOnceItsHelperIsFrozen(t *testing.T) {
 	if chmodErr := os.Chmod(records, 0o700); chmodErr != nil {
 		t.Fatal(chmodErr)
 	}
-	if err == nil || vm.frozen["a"] {
-		t.Fatalf("a quiesce whose record could not be written: %v, frozen %v", err, vm.frozen["a"])
+	recs, readErr := readSlotRecords(records)
+	if err == nil || !vm.frozen["a"] || thaws != 0 || readErr != nil || recs[0].State != slotActive || recs[0].Quiesces != 2 {
+		t.Fatalf("a quiesce whose record could not be written: %v, frozen %v, %d thaws, record %+v, %v", err, vm.frozen["a"], thaws, recs, readErr)
 	}
-	if _, release, admitErr := table.admit(ref); admitErr != nil {
-		t.Fatalf("the helper takes no process after it: %v", admitErr)
-	} else {
-		release()
+	if _, _, admitErr := table.admit(ref); !errors.Is(admitErr, errPaused) {
+		t.Fatalf("the frozen helper takes a process: %v", admitErr)
+	}
+	during = nil
+	if err = table.quiesce(ctx, ref); err != nil || during != nil {
+		t.Fatalf("the repeat: %v, froze again %v", err, during != nil)
+	}
+	if recs, readErr = readSlotRecords(records); readErr != nil || recs[0].State != slotQuiesced || recs[0].Quiesces != 3 {
+		t.Fatalf("after the repeat the record is %+v, %v", recs, readErr)
 	}
 }
 
-func TestAHelperThatRunsAgainIsActiveWhateverItsRecordSays(t *testing.T) {
+func TestAThawIsRecordedBeforeItsHelperRuns(t *testing.T) {
 	ctx, records, vm := t.Context(), t.TempDir(), &countedSlots{}
 	table, err := newSlots(records, nil, slotCheckouts, vm.system())
 	if err != nil {
@@ -486,36 +498,48 @@ func TestAHelperThatRunsAgainIsActiveWhateverItsRecordSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The VM boots and the helper's freeze does not end; then a quiesce
-	// fails to freeze it too, and the record cannot be written.
-	vm.unfreezable = errors.New("the freeze did not end")
-	if table, err = newSlots(records, nil, slotCheckouts, vm.system()); err != nil {
-		t.Fatal(err)
+	mark(t, cutPath(records, "a", "a-tree"))
+	recorded := func() slotState {
+		t.Helper()
+		recs, readErr := readSlotRecords(records)
+		if readErr != nil || len(recs) != 1 {
+			t.Fatalf("the records: %+v, %v", recs, readErr)
+		}
+		return recs[0].State
 	}
-	table.recover(ctx)
+	// A thaw whose record cannot be written leaves the helper quiesced and
+	// frozen, also at its repeat.
 	if err = os.Chmod(records, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	err = table.quiesce(ctx, ref)
-	if chmodErr := os.Chmod(records, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
+	for range 2 {
+		err = table.setFrozen(ctx, ref, false)
+		_, _, admitErr := table.admit(ref)
+		if err == nil || !vm.frozen["a"] || !errors.Is(admitErr, errPaused) {
+			t.Fatalf("a thaw whose record could not be written: %v, frozen %v, a process: %v", err, vm.frozen["a"], admitErr)
+		}
 	}
-	if !errors.Is(err, vm.unfreezable) {
-		t.Fatalf("a quiesce whose freeze failed: %v", err)
-	}
-	// A park read the record, which still says quiesced, and ends late.
-	if err = writeParked(parkedPath(records, "a", "a-tree"), parkedMark{Incarnation: "one", Quiesces: 1}); err != nil {
+	if err = os.Chmod(records, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) {
-		t.Fatalf("a removal of a helper that runs: %v", err)
+	if recorded() != slotQuiesced {
+		t.Fatal("the record says the helper runs")
 	}
-	vm.unfreezable = nil
-	if err = table.quiesce(ctx, ref); err != nil {
-		t.Fatal(err)
+	// The thaw that can write it records the helper as active, then thaws.
+	// Its freezer thaws and then fails.
+	vm.unthawable = errors.New("the thaw was not confirmed")
+	if err = table.setFrozen(ctx, ref, false); !errors.Is(err, vm.unthawable) || recorded() != slotActive || vm.frozen["a"] {
+		t.Fatalf("a thaw that was not confirmed: %v, record %s, frozen %v", err, recorded(), vm.frozen["a"])
 	}
-	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) {
-		t.Fatalf("a removal on a park from before the helper ran again: %v", err)
+	if _, release, admitErr := table.admit(ref); admitErr != nil {
+		t.Fatalf("the helper takes no process after its thaw: %v", admitErr)
+	} else {
+		release()
+	}
+	// The next quiesce freezes the helper again before it records.
+	vm.unthawable = nil
+	if err = table.quiesce(ctx, ref); err != nil || !vm.frozen["a"] || recorded() != slotQuiesced {
+		t.Fatalf("the quiesce after it: %v, frozen %v, record %s", err, vm.frozen["a"], recorded())
 	}
 }
 
@@ -627,5 +651,30 @@ func TestAQuiesceWhoseFreezeFailsLeavesTheHelperActive(t *testing.T) {
 	vm.unfreezable = errors.New("the freeze did not end")
 	if err = table.setFrozen(ctx, ref, true); err != nil || !vm.frozen["a"] {
 		t.Fatalf("a freeze of a quiesced helper: %v, frozen %v", err, vm.frozen["a"])
+	}
+	// The VM boots and cannot freeze the helper, which has no process then:
+	// it stays quiesced through a quiesce and a freeze that fail too, and
+	// the next quiesce freezes it without counting again.
+	if table, err = newSlots(records, nil, slotCheckouts, vm.system()); err != nil {
+		t.Fatal(err)
+	}
+	table.recover(ctx)
+	for name, call := range map[string]func() error{
+		"quiesce": func() error { return table.quiesce(ctx, ref) },
+		"freeze":  func() error { return table.setFrozen(ctx, ref, true) },
+	} {
+		if err = call(); !errors.Is(err, vm.unfreezable) {
+			t.Fatalf("a %s that failed after the boot: %v", name, err)
+		}
+		if _, _, admitErr := table.admit(ref); !errors.Is(admitErr, errPaused) {
+			t.Fatalf("after a %s that failed the helper takes a process: %v", name, admitErr)
+		}
+	}
+	vm.unfreezable = nil
+	if err = table.quiesce(ctx, ref); err != nil || !vm.frozen["a"] {
+		t.Fatalf("the quiesce after the boot: %v, frozen %v", err, vm.frozen["a"])
+	}
+	if recs, readErr := readSlotRecords(records); readErr != nil || recs[0].State != slotQuiesced || recs[0].Quiesces != 1 {
+		t.Fatalf("after the boot the record is %+v, %v", recs, readErr)
 	}
 }

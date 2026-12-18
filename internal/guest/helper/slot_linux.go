@@ -584,6 +584,12 @@ func (t *slots) admit(ref *guestpb.HelperRef) (spawnSpec, func(), error) {
 	return spawnSpec{cgroup: s.procs, slot: s.view()}, s.op.RUnlock, nil
 }
 
+// A slot is recorded quiesced only while it is frozen by a freeze that was
+// confirmed, or has no process: not placed, or placed by a boot. s.frozen
+// is true only after a confirmed freeze and false from the moment a thaw
+// is tried, whatever the thaw returns. The record changes before the
+// memory does.
+
 func (t *slots) setFrozen(ctx context.Context, ref *guestpb.HelperRef, frozen bool) error {
 	s, err := t.lock(ref)
 	if err != nil {
@@ -597,49 +603,33 @@ func (t *slots) setFrozen(ctx context.Context, ref *guestpb.HelperRef, frozen bo
 		return nil
 	}
 	if !frozen && s.state == slotQuiesced {
-		if err = t.runAgain(s); err != nil {
+		// The trees may change again, so what was parked no longer
+		// stands for them.
+		for _, tree := range s.rec.Trees {
+			if err = os.Remove(parkedPath(t.records, s.rec.Run, tree.Key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		if err = writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
 			return err
 		}
+		s.state = slotActive
 	}
+	// A freeze that fails thaws the slot again.
+	s.frozen = false
 	if err = t.system.freeze(ctx, s, frozen); err != nil {
-		if frozen {
-			err = errors.Join(err, t.unfrozen(s))
-		}
 		return err
 	}
 	s.frozen = frozen
 	return nil
 }
 
-// runAgain makes a quiesced slot active, then records it. Its trees may
-// change again, so what was parked no longer stands for them. When a write
-// fails the slot is active all the same: its next quiesce is a new one,
-// and until then nothing removes it.
-func (t *slots) runAgain(s *slot) error {
-	s.state = slotActive
-	for _, tree := range s.rec.Trees {
-		if err := os.Remove(parkedPath(t.records, s.rec.Run, tree.Key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return writeSlotRecord(t.records, s.recorded(slotActive))
-}
-
-// unfrozen takes in that a freeze failed, which leaves the slot's processes
-// running: a quiesced slot is active again, so the next quiesce is a new
-// one and nothing parked meanwhile stands.
-func (t *slots) unfrozen(s *slot) error {
-	s.frozen = false
-	if s.state != slotQuiesced {
-		return nil
-	}
-	return t.runAgain(s)
-}
-
 // quiesce freezes the slot, then records that it takes no more processes
 // and counts the quiesce, so the git service, which reads the record, finds
 // trees that hold still: the caller's hold on s.op keeps new processes out
 // meanwhile. A slot that is not placed has no process and is only recorded.
+// A record that cannot be written leaves the slot frozen and active, for a
+// repeat or a thaw.
 func (t *slots) quiesce(ctx context.Context, ref *guestpb.HelperRef) error {
 	s, err := t.lock(ref)
 	if err != nil {
@@ -651,7 +641,7 @@ func (t *slots) quiesce(ctx context.Context, ref *guestpb.HelperRef) error {
 	}
 	if s.ready && !s.frozen {
 		if err = t.system.freeze(ctx, s, true); err != nil {
-			return errors.Join(err, t.unfrozen(s))
+			return err
 		}
 		s.frozen = true
 	}
@@ -661,9 +651,6 @@ func (t *slots) quiesce(ctx context.Context, ref *guestpb.HelperRef) error {
 	rec := s.recorded(slotQuiesced)
 	rec.Quiesces++
 	if err = writeSlotRecord(t.records, rec); err != nil {
-		if s.ready {
-			s.frozen = t.system.freeze(ctx, s, false) != nil
-		}
 		return err
 	}
 	s.state, s.quiesces = slotQuiesced, rec.Quiesces

@@ -1998,16 +1998,27 @@ way; a call that waited for a removal to end is refused once it ended.
 frozen helper does nothing. `QuiesceHelper` freezes the helper first,
 while no new process of it can start, and only then records that it takes
 no more processes and counts the quiesce: `Park`, which reads the record,
-is refused until the trees hold still. A freeze that fails leaves the
-helper's processes running, its record active and the count as it was. A
-record that cannot be written thaws the helper again and returns the
-error. A repeat for a helper that is quiesced and frozen does nothing. A
-thaw of a quiesced helper makes it active again and removes its park
-markers; the helper is active from then on also when that record cannot
-be written, so its next quiesce is a new one and nothing removes it
-before. After a boot a quiesced helper has no process: PID 1 places it and
-freezes it, and a freeze that fails there is made up for by the next
-`QuiesceHelper`, or leaves the helper active if that fails too.
+is refused until the trees hold still. A repeat for a helper that is
+quiesced and frozen does nothing.
+
+A helper is recorded quiesced only while it is frozen by a freeze that
+was confirmed, or has no process: not placed, or placed by a boot. PID 1
+holds it frozen only after a confirmed freeze, and no longer from the
+moment a thaw is tried, whatever the thaw returns. Memory and record
+change together, the record first:
+
+- A freeze that fails leaves the record and the count as they were.
+- A quiesce whose record cannot be written returns the error and leaves
+  the helper frozen and active: it takes no process, nothing parks or
+  removes it, and a repeat writes the record without a second freeze.
+- A thaw of a quiesced helper removes its park markers and records it
+  active before the cgroup thaws. If either fails the thaw returns the
+  error and the helper stays frozen and quiesced. A thaw that fails
+  after the record leaves the helper active, and its next quiesce
+  freezes it again as a new one.
+- After a boot a quiesced helper has no process: PID 1 places it and
+  freezes it. If that freeze fails the helper stays quiesced and takes
+  no process, and the next `QuiesceHelper` freezes it.
 
 The record counts the helper's quiesces, and a park marker names the one
 its park read from the record. PID 1 and the git service are two

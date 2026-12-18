@@ -27,8 +27,9 @@ type countedSlots struct {
 	placed, cleared []string
 	frozen          map[string]bool
 	fail            error
-	// unfreezable fails every freeze, as one that does not end in time.
-	unfreezable error
+	// unfreezable fails every freeze, as one that does not end in time,
+	// and unthawable every thaw, once the helper runs again.
+	unfreezable, unthawable error
 }
 
 func (c *countedSlots) system() slotSystem {
@@ -47,6 +48,9 @@ func (c *countedSlots) system() slotSystem {
 				return c.unfreezable
 			}
 			c.frozen[s.rec.Run] = frozen
+			if !frozen {
+				return c.unthawable
+			}
 			return nil
 		},
 		clear: func(_ context.Context, _ *slots, s *slot) error {
