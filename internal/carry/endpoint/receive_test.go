@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/forgetest"
 )
 
@@ -234,6 +236,14 @@ func TestFirstPushAndStaleOldRef(t *testing.T) {
 		fwd, err := e.store.GetCarryForward(t.Context(), testRun, testWS, testBranch)
 		if err != nil || fwd.Head != head || fwd.Repository != e.fullName {
 			t.Fatalf("recorded forward %+v, %v", fwd, err)
+		}
+		e.bus.mu.Lock()
+		defer e.bus.mu.Unlock()
+		if !slices.ContainsFunc(e.bus.events, func(ev events.Event) bool {
+			p, ok := ev.Payload.(events.TimelinePayload)
+			return ok && p.AgentNamed && strings.Contains(p.Message, testBranch)
+		}) {
+			t.Fatalf("the push's notes %+v, want one marked as naming what the agent chose", e.bus.events)
 		}
 	})
 	t.Run("present and not the session's", func(t *testing.T) {

@@ -1750,6 +1750,20 @@ describe('applyEvent', () => {
     await applyEvent(store, note(13, 'Discarded the checkout Cloudfield kept for this session. What it held that the branches lack is gone:\nbranch b: a stash holds work'), client)
     expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
   })
+  it('re-reads every loaded session of a tree when a lift or its undo is noted on one of them', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run(), run({ id: 'run_2', root_run_id: 'run_1' }), run({ id: 'run_3' })] })) }))
+    const lifted = { mode: 'confined' as const, version: 2, lifted_at: '2026-12-16T10:00:00Z' }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, root_run_id: id === 'run_1' ? undefined : 'run_1', carry: lifted })) })
+    const note = (seq: number, message: string) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', run_id: 'run_2', payload: { kind: 'note', message } })
+
+    await applyEvent(store, note(5, 'Alice let this session tree merge with their GitHub login.'), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_1', 'run_2'])
+    expect(store.getState().runs.run_1.carry).toEqual(lifted)
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, note(6, 'Alice stopped letting this session tree merge.'), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_1', 'run_2'])
+  })
   it('re-reads which branches the server keeps when the sandbox state moves, which no other event says', async () => {
     const store = createRootStore()
     const kept = { branch: 'b', outcome: 'checkout-kept' as const, head: 'h', size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true }

@@ -43,9 +43,9 @@ const mergeCodeTTL = 10 * time.Minute
 // mergeCodeBytes is 80 bits, 16 base32 characters.
 const mergeCodeBytes = 10
 
-// cleanUpLimit bounds the clean-up after a merge or a member removal has
-// committed, which does not stop when the caller's connection closes, so
-// a stalled call cannot hold its locks or a server shutdown.
+// cleanUpLimit bounds what follows a committed change that takes access
+// away, which does not stop when the caller's connection closes, so a
+// stalled call cannot hold its locks or a server shutdown.
 const cleanUpLimit = 30 * time.Second
 
 func (s *Server) mergeStore() (store.MergeStore, *protocol.Error) {
@@ -383,7 +383,8 @@ func acceptable(pending []*store.PendingMerge, p protocol.MemberMergeAcceptParam
 
 // afterMerge closes the absorbed member's connections, the caller's once
 // it has the result, ends the Always allow choices the merge took away,
-// and publishes the merge and the devices that moved.
+// shows each waiting carry request to its session's owner as the merge left
+// it, and publishes the merge and the devices that moved.
 func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *store.MemberMerge, devs []*domain.Device) error {
 	closeAbsorbed := func() { s.closeMemberConns(merge.AbsorbedID) }
 	if caller != merge.AbsorbedID || !deferUntilResponded(ctx, closeAbsorbed) {
@@ -408,6 +409,10 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 		}
 	}
 	s.cfg.Runs.ForgetOMPAccount(ctx, merge.AbsorbedID)
+	var carryErr error
+	if s.cfg.Carry != nil && s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) {
+		carryErr = s.cfg.Carry.ShowWaiting(ctx)
+	}
 	var agentErr error
 	if s.cfg.Signing != nil {
 		agentErr = s.cfg.Signing.StopAgent(merge.AbsorbedID)
@@ -431,6 +436,9 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 	}
 	if connectionErr != nil {
 		errs = append(errs, connectionErr)
+	}
+	if carryErr != nil {
+		errs = append(errs, fmt.Errorf("the waiting carry requests were not shown to their sessions' owners: %w", carryErr))
 	}
 	if linearErr != nil {
 		errs = append(errs, fmt.Errorf("the absorbed member's Linear key was not deleted: %w", linearErr))

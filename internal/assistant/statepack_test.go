@@ -115,7 +115,7 @@ func newPackFixture(t *testing.T) *packFixture {
 
 func (f *packFixture) build(t *testing.T) *StatePack {
 	t.Helper()
-	p, err := BuildStatePack(f.ctx, f.db, f.member, f.batch, f.now.Add(time.Hour))
+	p, err := BuildStatePack(f.ctx, f.db, nil, f.member, f.batch, f.now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestStatePackFacts(t *testing.T) {
 func TestStatePackRefusesOpenAndForeignBatches(t *testing.T) {
 	t.Parallel()
 	f := newPackFixture(t)
-	if _, err := BuildStatePack(f.ctx, f.db, "m-other", f.batch, f.now); !errors.Is(err, store.ErrNotFound) {
+	if _, err := BuildStatePack(f.ctx, f.db, nil, "m-other", f.batch, f.now); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("another member's batch: err = %v, want ErrNotFound", err)
 	}
 	e := &store.MemberEvent{MemberID: f.member, NeedKey: domain.StallNeed(f.run.ID, domain.StallReadyNotQueued, 1), Kind: memberevent.KindStall,
@@ -215,7 +215,7 @@ func TestStatePackRefusesOpenAndForeignBatches(t *testing.T) {
 	if _, err := f.db.RecordMemberEvent(f.ctx, e); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := BuildStatePack(f.ctx, f.db, f.member, e.BatchID, f.now); !errors.Is(err, store.ErrWakeBatchOpen) {
+	if _, err := BuildStatePack(f.ctx, f.db, nil, f.member, e.BatchID, f.now); !errors.Is(err, store.ErrWakeBatchOpen) {
 		t.Errorf("an open batch: err = %v, want ErrWakeBatchOpen", err)
 	}
 }

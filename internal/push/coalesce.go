@@ -126,7 +126,7 @@ func (s *Service) unjoin(ctx context.Context, key string, only domain.MemberID) 
 	}
 	s.mu.Unlock()
 	for _, u := range updates {
-		if results, err := s.deliverPayload(ctx, u.member, u.s.payload, u.s.topic, u.s.urgency); failed(results, err) {
+		if results, err := s.deliverPayload(ctx, u.member, u.s.payload, u.s.topic, u.s.urgency, nil); failed(results, err) {
 			slog.Warn("push: update a summary", "member", u.member, "error", errors.Join(err, deviceErrors(results)))
 		}
 	}

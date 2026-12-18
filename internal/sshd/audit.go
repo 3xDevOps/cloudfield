@@ -513,7 +513,8 @@ func clipID(id string) string {
 // can list it, whatever the reader's role.
 func personalAudit(method string) bool {
 	return strings.HasPrefix(method, "assistant.memory.") || strings.HasPrefix(method, "assistant.my_memory.") ||
-		strings.HasPrefix(method, "assistant.peer.fyi.") || method == protocol.MethodAssistantPresent
+		strings.HasPrefix(method, "assistant.peer.fyi.") ||
+		method == protocol.MethodAssistantPresent || method == protocol.MethodAssistantSetupSave
 }
 
 func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

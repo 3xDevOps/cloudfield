@@ -564,6 +564,12 @@ var noReplay = map[string]bool{
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+	// A replay after a write that landed is refused as a conflict, or
+	// undoes a Pause or resume made since.
+	protocol.MethodAssistantLevelSet:   true,
+	protocol.MethodCeilingSet:          true,
+	protocol.MethodDelegateScopePause:  true,
+	protocol.MethodDelegateScopeResume: true,
 
 	protocol.MethodAssistantMemoryEdit:           true,
 	protocol.MethodAssistantMemoryForget:         true,
@@ -654,6 +660,11 @@ var noReplay = map[string]bool{
 	protocol.MethodAssistantQueueRemove: true,
 	protocol.MethodAssistantReset:       true,
 	protocol.MethodAssistantRuleRevoke:  true,
+	protocol.MethodAssistantCarrySet:    true,
+	protocol.MethodAssistantCarryAdopt:  true,
+	protocol.MethodCarryLift:            true,
+	protocol.MethodCarryLiftUndo:        true,
+	protocol.MethodAssistantSetupSave:   true,
 
 	protocol.MethodPushUnsubscribe:   true,
 	protocol.MethodPushTest:          true,

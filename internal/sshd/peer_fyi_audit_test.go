@@ -32,6 +32,7 @@ func TestPeerFYIAuditListsOwnEvents(t *testing.T) {
 	secondRead := add(recipient.ID, ViaAssistant, read, "prq-second")
 	third := add(sender.ID, ViaAssistant, pending, "prq-third")
 	add("", "server", closed, "prq-third")
+	setup := add(recipient.ID, ViaDashboard, store.AuditSetupSave, "")
 
 	for _, tc := range []struct {
 		reader *domain.Member
@@ -40,10 +41,10 @@ func TestPeerFYIAuditListsOwnEvents(t *testing.T) {
 		{sender, []*store.AuditEntry{third, first}},
 		{w.uma, []*store.AuditEntry{firstRead}},
 		{w.petra, []*store.AuditEntry{second}},
-		{recipient, []*store.AuditEntry{secondRead}},
+		{recipient, []*store.AuditEntry{setup, secondRead}},
 		{w.e.member, nil},
 	} {
-		for _, method := range []string{"", pending, read, closed} {
+		for _, method := range []string{"", pending, read, closed, store.AuditSetupSave} {
 			var want []int64
 			for _, e := range tc.own {
 				if method == "" || e.Method == method {

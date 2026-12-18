@@ -634,8 +634,10 @@ func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run *dom
 	entry.usageLimit = ""
 	s.mu.Unlock()
 	s.publishAccount(ctx, run.ID, from)
-	s.unpark(run.ID)
 	_ = s.startFailed(ctx, entry, err)
+	// Unpark only after startFailed, so a prompt parked during the move
+	// waits for the next start.
+	s.unpark(run.ID)
 	return true
 }
 
@@ -1071,7 +1073,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	// A start refused here leaves the session where it is, in its sandbox,
 	// whose home overlay is mounted: the start decides again once it is gone.
 	wasConfined := s.sandboxConfined(run.ID)
-	if _, err = s.confine(ctx, &next, ws, home, false); err != nil {
+	if _, err = s.confine(ctx, &next, ws, home); err != nil {
 		s.mu.Lock()
 		entry.replacing, entry.accountSwap = false, nil
 		if werr := s.writeSidecar(entry.sidecar()); werr != nil {
@@ -1079,7 +1081,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		s.mu.Unlock()
 		if held, ok := errors.AsType[*carry.HeldError](err); ok {
-			return usageNoFallback, m.cannotCarry(fromName, held.Reason)
+			return usageNoFallback, m.cannotCarry(fromName, held.Reason, held.Detail)
 		}
 		return usageNoFallback, m.cannotContinue(fromName, err.Error())
 	}
@@ -1160,7 +1162,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
-	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
+	if err = s.decideStart(ctx, entry, &next, ws, home); err != nil {
 		s.finishStandard(ctx, entry, move, err)
 		if _, held := errors.AsType[*carry.HeldError](err); held && s.moveRefused(ctx, entry, run, from, err) {
 			return usageContinued, ""
@@ -1173,8 +1175,12 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	if err == nil {
 		var origins map[domain.WorkspaceID]string
+		var resetAfter string
 		if origins, err = s.checkoutOrigins(ctx, &next, ws); err == nil {
-			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, carried)
+			resetAfter, err = s.checkoutResetAfter(ctx, run.ID)
+		}
+		if err == nil {
+			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, carried, resetAfter)
 		}
 	}
 	if err != nil {

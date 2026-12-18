@@ -52,29 +52,40 @@ func (d *DB) SetMemberRuleState(ctx context.Context, member domain.MemberID, id 
 			return ErrRuleHeld
 		case !r.ChangedAt.Equal(expected):
 			return fmt.Errorf("%w: rule %s changed since it was read", ErrConflict, r.ID)
-		case state == "off" && r.State == "active":
-			if err := d.endRuleTx(ctx, tx, r, "off", "off", now); err != nil {
-				return err
-			}
-			return addRuleEvent(ctx, tx, r, "off", now, by)
-		case state == "active" && r.State == "off":
-			if r.UntilAt != nil && !r.UntilAt.After(now) {
-				return ErrRuleEnded{At: *r.UntilAt}
-			}
-			var active int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, member).Scan(&active); err != nil {
-				return err
-			}
-			if active >= maxActiveRules {
-				return ErrRuleLimit
-			}
-			if err := d.endRuleTx(ctx, tx, r, "active", "", now); err != nil {
-				return err
-			}
-			return addRuleEvent(ctx, tx, r, "on", now, by)
+		case state == "off" && r.State == "active", state == "active" && r.State == "off":
+			return d.turnRuleTx(ctx, tx, r, state, by, now)
 		}
 		return fmt.Errorf("%w: rule %s is %s, not %s", ErrConflict, r.ID, r.State, map[string]string{"off": "active", "active": "off"}[state])
 	})
+}
+
+// turnRuleTx turns r off, or back on, and records the event; a widening
+// also writes its grant versions.
+func (d *DB) turnRuleTx(ctx context.Context, tx *sql.Tx, r *MemberRule, state string, by RuleActor, now time.Time) error {
+	kind, reason := "off", "off"
+	if state == "active" {
+		if r.UntilAt != nil && !r.UntilAt.After(now) {
+			return ErrRuleEnded{At: *r.UntilAt}
+		}
+		var active int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, r.Member).Scan(&active); err != nil {
+			return err
+		}
+		if active >= maxActiveRules {
+			return ErrRuleLimit
+		}
+		kind, reason = "on", ""
+	}
+	if err := d.endRuleTx(ctx, tx, r, state, reason, now); err != nil {
+		return err
+	}
+	if err := addRuleEvent(ctx, tx, r, kind, now, by); err != nil {
+		return err
+	}
+	if r.Direction == "widen" {
+		return turnWideningTx(ctx, tx, r, state == "active", by, now)
+	}
+	return nil
 }
 
 // UndoMemberRule retires a rule saved in the last 24 hours and returns the
@@ -187,6 +198,11 @@ func (d *DB) KeepLapsedRule(ctx context.Context, member domain.MemberID, id stri
 		}
 		if err = addRuleEvent(ctx, tx, r, "edited", now, by); err != nil {
 			return err
+		}
+		if r.Direction == "widen" {
+			if err = approveWideningTx(ctx, tx, r, by, now); err != nil {
+				return err
+			}
 		}
 		return addAudit(ctx, tx, &AuditEntry{At: now, Member: member, Via: by.Via, Method: AuditRuleEdit,
 			WorkspaceID: string(r.Workspace), Target: r.ID, Security: true})

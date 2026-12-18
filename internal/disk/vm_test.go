@@ -99,3 +99,22 @@ func TestASessionsSparseFilesCountWhatTheyHold(t *testing.T) {
 		}
 	}
 }
+
+// A session's carried state disk counts as that session's agent databases.
+func TestACarriedStateDiskCountsForItsSession(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"scheduler/vm-databases/run-1/disk.img", "scheduler/vm-databases/run-1.carried/disk.img"} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, 4096), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range components(dir).Entries {
+		if e.Kind == "vm-db" && e.Key != "run-1" {
+			t.Errorf("state disk counted for %q, want run-1", e.Key)
+		}
+	}
+}

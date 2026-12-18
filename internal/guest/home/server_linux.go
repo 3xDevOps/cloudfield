@@ -191,13 +191,14 @@ func (s *server) resolve(p string) (*entry, syscall.Errno) {
 	if sh.errno != 0 {
 		return nil, sh.errno
 	}
-	if sh.hides(rel) {
-		return nil, unix.ENOENT
-	}
 	e := &entry{share: sh, root: sh.fd, dir: -1}
 	if sh.Subpath != "" {
+		resolve := uint64(unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS)
+		if sh.NoSymlinks {
+			resolve |= unix.RESOLVE_NO_SYMLINKS
+		}
 		fd, err := unix.Openat2(sh.fd, sh.Subpath, &unix.OpenHow{
-			Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS,
+			Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve,
 		})
 		if err != nil {
 			return nil, errnoOf(err)
@@ -495,7 +496,6 @@ func (s *server) Readdir(_ context.Context, req *guestpb.HomeNodeRequest) (*gues
 		return &guestpb.HomeReaddirReply{Errno: int32(errno)}, nil
 	}
 	defer func() { _ = dir.Close() }()
-	_, dirRel, _ := split(req.GetPath(), len(s.shares))
 	reply := &guestpb.HomeReaddirReply{}
 	size := 0
 	for {
@@ -508,9 +508,6 @@ func (s *server) Readdir(_ context.Context, req *guestpb.HomeNodeRequest) (*gues
 		}
 		errno = withFD(dir, func(fd int) syscall.Errno {
 			for _, name := range names {
-				if e.share.hides(path.Join(dirRel, name)) {
-					continue
-				}
 				var st unix.Statx_t
 				if err := unix.Statx(fd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_TYPE|unix.STATX_INO|unix.STATX_BTIME, &st); err != nil {
 					continue

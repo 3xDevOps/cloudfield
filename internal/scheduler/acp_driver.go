@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -1408,12 +1409,17 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// the published session to forward a child run's last message.
 	published := make(chan struct{})
 	logPath := d.s.cfg.PTY.ItemLogPath(runID)
+	var syncImage func(*os.File) error
+	if d.s.cfg.DurableHistory {
+		syncImage = (*os.File).Sync
+	}
 	cfg := acphost.Config{
-		LogPath:    logPath,
-		SaveImage:  func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data) },
-		Cwd:        d.s.cfg.WorktreeMount,
-		MCPServers: mcp,
-		SessionID:  sessionID,
+		DurableHistory: d.s.cfg.DurableHistory,
+		LogPath:        logPath,
+		SaveImage:      func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data, syncImage) },
+		Cwd:            d.s.cfg.WorktreeMount,
+		MCPServers:     mcp,
+		SessionID:      sessionID,
 		// Decided before the agent starts: a prompt cannot arrive between.
 		ReplaceLost: unprompted,
 		Logger:      slog.Default().With("run", runID),
@@ -1622,10 +1628,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// restored or held nothing, and the timeline says which case it is.
 	switch {
 	case started && sessionID != "" && (sess.Info().Resume || sess.Info().LoadSession):
-		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, fmt.Sprintf(
+		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, "", fmt.Sprintf(
 			"started a new conversation: %s never had a message, and the agent did not restore it", sessionID))
 	case started && sessionID != "":
-		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, fmt.Sprintf(
+		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, "", fmt.Sprintf(
 			"started a new conversation: the agent restores none, as its ACP server declared neither session/resume nor session/load, so %s was not continued", sessionID))
 	case replaced && !left:
 		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, "started a new conversation: the session recorded none to restore")
@@ -1950,7 +1956,7 @@ func (d *acpDriver) switchNotice(run domain.RunID, severity, title, description 
 // notice appends to the item log of a run with no live session. The caller
 // holds the run's op lock, so no session opens the log meanwhile.
 func (d *acpDriver) notice(run domain.RunID, severity, title, description string) {
-	log, err := acphost.OpenLog(d.s.cfg.PTY.ItemLogPath(run))
+	log, err := acphost.OpenLogWithDurability(d.s.cfg.PTY.ItemLogPath(run), d.s.cfg.DurableHistory)
 	if err != nil {
 		slog.Warn("scheduler: open item log", "run", run, "error", err)
 		return

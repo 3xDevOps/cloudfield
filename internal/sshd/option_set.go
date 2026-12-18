@@ -57,5 +57,8 @@ func (s *Server) runOptionSet(ctx context.Context, member domain.MemberID, raw j
 	if perr != nil {
 		return nil, perr
 	}
+	if s.cfg.Carry.Reads(carryViewer(ctx, member)).Line(ctx, run.ID) != "" {
+		res = protocol.RunOptionSetResult{}
+	}
 	return res, nil
 }

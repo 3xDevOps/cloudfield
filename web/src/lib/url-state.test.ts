@@ -32,6 +32,7 @@ describe('route in the query string', () => {
     [{ name: 'templates', params: { template: 'dep-audit' } }, 'page=templates&id=dep-audit'],
     [{ name: 'needs-you', params: { question: 'q-a1b2c3d4e5' } }, 'page=needs-you&id=q-a1b2c3d4e5'],
     [{ name: 'needs-you', params: { tab: 'history' } }, 'page=needs-you&tab=history'],
+    [{ name: 'needs-you', params: { request: 'carry-a1b2c3d4e5' } }, 'page=needs-you&request=carry-a1b2c3d4e5'],
   ])('writes %o as "%s" and reads it back', (route, text) => {
     expect(query(route)).toBe(text)
     expect(routeFromQuery(new URLSearchParams(text))).toEqual(route)

@@ -58,25 +58,26 @@ func (s *Service) handleChild(ctx context.Context, run domain.RunID, method stri
 // no route authorizes, and wakes the recipient. A retry with the same key
 // adds nothing.
 func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.NotifyRun(ctx, from, to, body, correlation, key)
+	_, err := s.NotifyRun(ctx, from, to, "", body, correlation, key)
 	return err
 }
 
 // NotifyStored is Notify for a notice the server sends on its own clock: a
 // recipient with no sandbox keeps it unread, and none is started for it.
 func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, body, correlation, key, true)
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true)
 	return err
 }
 
 // NotifyRun is Notify reporting whether the message is in the recipient's
 // inbox: false for a run that ended, which gets nothing. Each line of body
-// is kept.
-func (s *Service) NotifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string) (bool, error) {
-	return s.notifyRun(ctx, from, to, body, correlation, key, false)
+// is kept. A notice relayed about another run names it as source, and an
+// agent reads body only if it reads what source writes.
+func (s *Service) NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (bool, error) {
+	return s.notifyRun(ctx, from, to, source, body, correlation, key, false)
 }
 
-func (s *Service) notifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string, stored bool) (bool, error) {
+func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored bool) (bool, error) {
 	target, err := s.cfg.Store.GetRun(ctx, to)
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)
@@ -85,7 +86,7 @@ func (s *Service) notifyRun(ctx context.Context, from, to domain.RunID, body, co
 		return false, nil
 	}
 	msg := &store.RunMessage{
-		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, Kind: store.RunMessageKindMessage,
+		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, SourceRun: source, Kind: store.RunMessageKindMessage,
 		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), CorrelationID: correlation, IdempotencyKey: key,
 	}
 	created, err := appendRunMessage(ctx, s.cfg.Mail, msg)

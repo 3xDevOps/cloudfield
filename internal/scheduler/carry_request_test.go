@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -300,5 +301,27 @@ func TestCarryRequestsAreShownAgainAfterARestart(t *testing.T) {
 	}
 	if !published[waiting] || !published[early] {
 		t.Fatalf("published after the restart: %v, want %s and %s", published, waiting, early)
+	}
+}
+
+// TestACarryNoteKeepsItsAgentNamedTag: a carry decision's note that names
+// what the session's agent chose is published tagged AgentNamed, and one
+// that does not, untagged.
+func TestACarryNoteKeepsItsAgentNamedTag(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	for _, named := range []bool{true, false} {
+		text := fmt.Sprintf("a decision note, agent named %v", named)
+		if err := e.sched.CarrySessions().Note(t.Context(), run.ID, e.member.ID, text, named); err != nil {
+			t.Fatal(err)
+		}
+		if p := timelineNoteOf(t, sub, run.ID, text); p.AgentNamed != named {
+			t.Errorf("the note %q is tagged AgentNamed %v, want %v", text, p.AgentNamed, named)
+		}
 	}
 }

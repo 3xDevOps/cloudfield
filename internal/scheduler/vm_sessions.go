@@ -75,9 +75,23 @@ func (s *Scheduler) vmDatabasesRoot() string {
 	return filepath.Join(s.cfg.StateDir, vmDatabasesDirName)
 }
 
+// vmStateDir is the directory of run's state disk: one for its carried
+// starts and another for its ordinary starts, so neither start mounts the
+// other's.
+func (s *Scheduler) vmStateDir(run domain.RunID, carried bool) string {
+	name := string(run)
+	if carried {
+		name += carriedScratchSuffix
+	}
+	return filepath.Join(s.vmDatabasesRoot(), name)
+}
+
+// removeVMDatabases removes both of run's state disks.
 func (s *Scheduler) removeVMDatabases(run domain.RunID) error {
-	if err := os.RemoveAll(filepath.Join(s.vmDatabasesRoot(), string(run))); err != nil {
-		return fmt.Errorf("scheduler: remove the session's agent database disk: %w", err)
+	for _, carried := range []bool{false, true} {
+		if err := os.RemoveAll(s.vmStateDir(run, carried)); err != nil {
+			return fmt.Errorf("scheduler: remove the session's agent database disk: %w", err)
+		}
 	}
 	return nil
 }
@@ -146,11 +160,11 @@ func (s *Scheduler) recordStateDiskDirs(ctx context.Context) error {
 // they outlive its VMs until the session is deleted, and the directory in
 // the member's home is the mount point. A variable the workspace or profile
 // already sets is left alone.
-func (s *Scheduler) vmStateMounts(run domain.RunID, member domain.MemberID, profile harness.Profile, home string, env map[string]string) ([]runtime.Mount, error) {
+func (s *Scheduler) vmStateMounts(run domain.RunID, carried bool, member domain.MemberID, profile harness.Profile, home string, env map[string]string) ([]runtime.Mount, error) {
 	if len(profile.VMState) == 0 {
 		return nil, nil
 	}
-	dir := filepath.Join(s.vmDatabasesRoot(), string(run))
+	dir := s.vmStateDir(run, carried)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("scheduler: create the session's %s database disk: %w", profile.Name, err)
 	}

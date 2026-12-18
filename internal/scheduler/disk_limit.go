@@ -289,11 +289,11 @@ func (s *Scheduler) noticeDisk(ctx context.Context, entry *supervised, notice st
 		defer s.wg.Done()
 		c, err := s.RequireCoordination()
 		inbox, ok := c.(interface {
-			NotifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string) (bool, error)
+			NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (bool, error)
 		})
 		if err == nil && ok {
 			key := "disk-limit:" + string(entry.runID) + ":" + time.Now().UTC().Format(time.RFC3339Nano)
-			if _, err = inbox.NotifyRun(s.superCtx, entry.runID, entry.runID, notice, "", key); err != nil && !errors.Is(err, context.Canceled) {
+			if _, err = inbox.NotifyRun(s.superCtx, entry.runID, entry.runID, "", notice, "", key); err != nil && !errors.Is(err, context.Canceled) {
 				slog.Warn("scheduler: disk guard: tell a session's agent its sandbox nears its disk limit", "run", entry.runID, "error", err)
 			}
 		}

@@ -32,7 +32,7 @@ func TestPeerFirstStartOff(t *testing.T) {
 
 func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	old := &DB{db: openLegacy(t, path, 168)}
+	old := &DB{db: openLegacy(t, path, 168), launch: &launchMark{}, scope: newCarryScope()}
 	ws := mustCreateWorkspace(t, old)
 	on, off := mustCreateMember(t, old), mustCreateTeammate(t, old)
 	never := &domain.Member{DisplayName: "Casey", Role: domain.RoleCollaborator, PublicKey: testKey(t, "casey")}
@@ -88,6 +88,43 @@ func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 			if readErr != nil || got.Off != (m == off) || got.ShareView != (m == never) {
 				t.Fatalf("settings for %s: %+v, %v", m.ID, got, readErr)
 			}
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPeerMigrationKeepsCarrySetupSeparate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setup.db")
+	old := &DB{db: openLegacy(t, path, 199), launch: &launchMark{}, scope: newCarryScope()}
+	owner := mustCreateMember(t, old)
+	mustCreateTeammate(t, old)
+	if _, err := old.db.Exec(`INSERT INTO assistant_levels (member_id, level, accepted_steps, version, updated_at)
+		VALUES (?, 'answer_routine', '[1]', 1, 10)`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`INSERT INTO assistant_setup
+		(member_id, version, form_version, path, outcome, wording, wording_digest, via, shown_at, changed_at, set_up_at)
+		VALUES (?, 1, 1, 'existing', 'kept', 'Keep current settings', 'sample', 'dashboard', 5, 10, 10)`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPeerOff(t, db)
+		var setups, levels, kept int
+		err = db.db.QueryRow(`SELECT (SELECT count(*) FROM assistant_setup), (SELECT count(*) FROM assistant_levels),
+			(SELECT count(*) FROM assistant_setup s JOIN assistant_levels l USING (member_id)
+			WHERE s.member_id = ? AND s.set_up_at = 10 AND s.outcome = 'kept'
+				AND l.level = 'answer_routine' AND l.accepted_steps = '[1]')`, owner.ID).Scan(&setups, &levels, &kept)
+		if err != nil || setups != 1 || levels != 1 || kept != 1 {
+			t.Fatalf("setups=%d levels=%d kept=%d: %v", setups, levels, kept, err)
 		}
 		if err = db.Close(); err != nil {
 			t.Fatal(err)
