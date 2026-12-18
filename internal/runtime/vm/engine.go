@@ -788,7 +788,8 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 			return storeErr
 		}
 	}
-	lifetime, endErr := lifetimeLeft(rec, now)
+	// Read again: writing the end down took time too.
+	lifetime, endErr := lifetimeLeft(rec, time.Now())
 	if endErr != nil {
 		return endErr
 	}
