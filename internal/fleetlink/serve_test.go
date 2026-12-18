@@ -1,0 +1,850 @@
+package fleetlink
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/hostprobe"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+func shortIntervals(t *testing.T) {
+	t.Helper()
+	report, denied := reportInterval, deniedInterval
+	reportInterval, deniedInterval = 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { reportInterval, deniedInterval = report, denied })
+}
+
+// unreleased is what Options.Released answers in every serveTest: nil
+// unless a test stores an error.
+var unreleased atomic.Pointer[error]
+
+// policy is Options.ApplyPolicy in every serveTest: none unless a test
+// stores one.
+var policy atomic.Pointer[func(operator, cellID, kind, envelope string, keys []ed25519.PublicKey) error]
+
+// serveTest runs Serve until the test ends and returns the VM count it
+// reads.
+
+func serveTest(t *testing.T, dir string, m Machine, resident int32) *atomic.Int32 {
+	t.Helper()
+	shortIntervals(t)
+	vms := &atomic.Int32{}
+	vms.Store(resident)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	opts := Options{}
+	if apply := policy.Load(); apply != nil {
+		opts.ApplyPolicy = func(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, _ time.Time) error {
+			return (*apply)(operator, cellID, kind, envelope, keys)
+		}
+	}
+	go func() {
+		done <- Serve(ctx, dir, Options{
+			ApplyPolicy: opts.ApplyPolicy,
+			Machine:     m,
+			VMs:         func(context.Context) (int, error) { return int(vms.Load()), nil },
+			Released: func() error {
+				if err := unreleased.Load(); err != nil {
+					return *err
+				}
+				return nil
+			},
+			Capacity: func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 },
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	})
+	return vms
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func waitReport(t *testing.T, f *fakeFleet, what string, match func(fleet.Report) bool) fleet.Report {
+	t.Helper()
+	var found fleet.Report
+	waitFor(t, what, func() bool {
+		for _, r := range f.seen() {
+			if match(r) {
+				found = r
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+func TestAWorkerReportsTestingThenReady(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, 2900*time.Microsecond), 0)
+	ready := waitReport(t, f, "a ready report", func(r fleet.Report) bool { return r.State == fleet.StateReady })
+	first := f.seen()[0]
+	if first.State != fleet.StateTesting || first.Seq != 1 || first.AckSeq != 0 {
+		t.Errorf("first report = %+v, want testing with sequence 1", first)
+	}
+	joined, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready.Version != 1 || ready.Seq != 2 || ready.AckSeq != 1 || ready.Reason != "" || ready.OrderID != "" || ready.VMs != 0 || ready.MaxRTTMicros != 2900 || ready.Cores != 96 ||
+		ready.MemoryBytes != 768<<30 || ready.DiskBytes != 2<<40 || ready.BuildSHA256 != testBuild ||
+		ready.WorkerID != testWorker || ready.MachineCertificate != joined.MachineCertificate {
+		t.Errorf("ready report = %+v", ready)
+	}
+	waitFor(t, "the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && s.State == fleet.StateReady && s.Accepted && s.Error == ""
+	})
+	waitFor(t, "a third report", func() bool { return len(f.seen()) >= 3 })
+}
+
+func TestTheRoundTripLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		rtt, setting  time.Duration
+		state, reason string
+		detail        string
+	}{
+		{"at the limit", 3000 * time.Microsecond, 0, fleet.StateReady, "", ""},
+		{"just over", 3001 * time.Microsecond, 0, fleet.StateRefused, fleet.ReasonControllerRTT, "is 3.001 ms, over the limit of 3 ms"},
+		{"11 ms away", 11 * time.Millisecond, 0, fleet.StateRefused, fleet.ReasonControllerRTT, "the round trip to controller.test:2222 is 11 ms, over the limit of 3 ms"},
+		{"a setting cannot raise the limit", 11 * time.Millisecond, 20 * time.Millisecond, fleet.StateRefused, fleet.ReasonControllerRTT, "over the limit of 3 ms"},
+		{"a setting lowers the limit", 2 * time.Millisecond, 1500 * time.Microsecond, fleet.StateRefused, fleet.ReasonControllerRTT, "is 2 ms, over the limit of 1.5 ms"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFleet(t)
+			f.settings.MaxRTTMicros = tc.setting.Microseconds()
+			dir := joinTest(t, f)
+			serveTest(t, dir, testMachine(t, dir, tc.rtt), 0)
+			got := waitReport(t, f, "a verdict", func(r fleet.Report) bool { return r.State != fleet.StateTesting })
+			if got.State != tc.state || got.Reason != tc.reason || got.MaxRTTMicros != tc.rtt.Microseconds() {
+				t.Fatalf("report = state %q, reason %q, max_rtt_us %d; want %q, %q, %d", got.State, got.Reason, got.MaxRTTMicros, tc.state, tc.reason, tc.rtt.Microseconds())
+			}
+			if tc.detail == "" {
+				return
+			}
+			waitFor(t, "the status file", func() bool {
+				s, err := ReadStatus(dir)
+				return err == nil && len(s.Failures) == 1 && s.Failures[0].Code == tc.reason && strings.Contains(s.Failures[0].Detail, tc.detail)
+			})
+		})
+	}
+}
+
+func TestTheWorstTargetCounts(t *testing.T) {
+	f := newFakeFleet(t)
+	f.settings.Targets = []string{"a.test:1", "b.test:1"}
+	dir := joinTest(t, f)
+	m := testMachine(t, dir, 0)
+	m.Dial = func(_ context.Context, target string) (time.Duration, error) {
+		if target == "b.test:1" {
+			return 3000 * time.Microsecond, nil
+		}
+		return 2900 * time.Microsecond, nil
+	}
+	serveTest(t, dir, m, 0)
+	got := waitReport(t, f, "a verdict", func(r fleet.Report) bool { return r.State != fleet.StateTesting })
+	if got.State != fleet.StateReady || got.MaxRTTMicros != 3000 {
+		t.Fatalf("report = %q with max_rtt_us %d, want ready with 3000", got.State, got.MaxRTTMicros)
+	}
+}
+
+func TestAMissingSampleIsNotZero(t *testing.T) {
+	for name, edit := range map[string]func(*fakeFleet, *Machine){
+		"a dial fails": func(_ *fakeFleet, m *Machine) {
+			m.Dial = func(context.Context, string) (time.Duration, error) { return 0, errors.New("connection refused") }
+		},
+		"no target":        func(f *fakeFleet, _ *Machine) { f.settings.Targets = nil },
+		"too many targets": func(f *fakeFleet, _ *Machine) { f.settings.Targets = make([]string, maxTargets+1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeFleet(t)
+			m := testMachine(t, "", time.Millisecond)
+			edit(f, &m)
+			dir := joinTest(t, f)
+			m.DataDir = dir
+			serveTest(t, dir, m, 0)
+			got := waitReport(t, f, "a verdict", func(r fleet.Report) bool { return r.State != fleet.StateTesting })
+			if got.State != fleet.StateRefused || got.Reason != fleet.ReasonControllerUnreachable {
+				t.Fatalf("report = %q, %q; want refused, %s", got.State, got.Reason, fleet.ReasonControllerUnreachable)
+			}
+		})
+	}
+}
+
+func TestLocalFailuresRefuseAndStayOnTheMachine(t *testing.T) {
+	f := newFakeFleet(t)
+	f.settings.Profile = "shared"
+	dir := joinTest(t, f)
+	m := testMachine(t, dir, time.Millisecond)
+	m.KVM = func() error { return errors.New("open /dev/kvm: no such file") }
+	m.Clock = func() error { return errors.New("the clock is not synchronized") }
+	m.Build = func() (string, error) { return strings.Repeat("2", 64), nil }
+	var dialed atomic.Bool
+	m.Dial = func(context.Context, string) (time.Duration, error) { dialed.Store(true); return 0, nil }
+	serveTest(t, dir, m, 0)
+	got := waitReport(t, f, "a verdict", func(r fleet.Report) bool { return r.State != fleet.StateTesting })
+	// An empty /sys and /proc fail every host check; the first is reported.
+	if got.State != fleet.StateRefused || got.Reason != string(hostprobe.Hyperthreading) {
+		t.Fatalf("report = %q, %q; want refused, hyperthreading", got.State, got.Reason)
+	}
+	var s Status
+	waitFor(t, "the status file", func() bool {
+		var err error
+		s, err = ReadStatus(dir)
+		return err == nil && len(s.Failures) > 0
+	})
+	var codes []string
+	for _, failure := range s.Failures {
+		codes = append(codes, failure.Code)
+	}
+	want := "hyperthreading swap mitigations microcode disk-encryption kvm clock build"
+	if strings.Join(codes, " ") != want {
+		t.Errorf("failures = %v, want %s", codes, want)
+	}
+	if dialed.Load() {
+		t.Error("a machine that failed its own checks measured the round trip")
+	}
+	for _, r := range f.seen() {
+		if strings.ContainsAny(r.Reason, " /:") {
+			t.Errorf("report reason %q is not a bare code", r.Reason)
+		}
+	}
+}
+
+func TestASettingWithNoBuildOrAnUnknownProfileFailsClosed(t *testing.T) {
+	m := testMachine(t, t.TempDir(), 0)
+	if _, failures := m.Local(fleet.Settings{Profile: "own"}); len(failures) != 1 || failures[0].Code != fleet.ReasonBuild {
+		t.Errorf("no build named: failures = %+v, want build alone", failures)
+	}
+	_, failures := m.Local(fleet.Settings{Profile: "lenient", BuildSHA256: testBuild})
+	if len(failures) == 0 || failures[0].Code != string(hostprobe.Hyperthreading) {
+		t.Errorf("unknown profile: failures = %+v, want the shared profile's", failures)
+	}
+}
+
+func TestTheSequenceSurvivesARestart(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	m := testMachine(t, dir, time.Millisecond)
+	shortIntervals(t)
+	run := func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		before := len(f.seen())
+		go func() {
+			done <- Serve(ctx, dir, Options{Machine: m, VMs: func(context.Context) (int, error) { return 0, nil }, Capacity: func() (int, uint64, uint64) { return 1, 1, 1 }})
+		}()
+		waitFor(t, "two more reports", func() bool { return len(f.seen()) >= before+2 })
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	run()
+	seen := f.seen()
+	for i, r := range seen {
+		if r.Seq != uint64(i+1) {
+			t.Fatalf("report %d has sequence %d: the service saw %d reports, each must be one above the last", i, r.Seq, len(seen))
+		}
+	}
+}
+
+func TestALostReplyIsNotAcknowledged(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = func(r fleet.Report) (int, any) {
+		if r.Seq == 2 || r.Seq == 3 {
+			return http.StatusServiceUnavailable, fleet.ErrorBody{Error: "retry", Reason: "try again"}
+		}
+		return http.StatusOK, fleet.ReportReply{}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitFor(t, "five reports", func() bool { return len(f.seen()) >= 5 })
+	for _, r := range f.seen()[:5] {
+		want := map[uint64]uint64{1: 0, 2: 1, 3: 1, 4: 1, 5: 4}[r.Seq]
+		if r.AckSeq != want {
+			t.Errorf("report %d acknowledges %d, want %d", r.Seq, r.AckSeq, want)
+		}
+	}
+}
+
+// TestAcknowledgementAcrossALostReplyAndARestart is the sequence the fleet
+// service is tested with: (seq, ack_seq) = (1, 0) with its reply lost,
+// (2, 0) with its reply applied, a restart, then (3, 2).
+func TestAcknowledgementAcrossALostReplyAndARestart(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = func(r fleet.Report) (int, any) {
+		if r.Seq == 1 {
+			return http.StatusServiceUnavailable, fleet.ErrorBody{Error: "retry", Reason: "try again"}
+		}
+		return http.StatusOK, fleet.ReportReply{}
+	}
+	dir := joinTest(t, f)
+	shortIntervals(t)
+	run := func(reports int) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- Serve(ctx, dir, Options{Machine: testMachine(t, dir, time.Millisecond), VMs: func(context.Context) (int, error) { return 0, nil }, Capacity: func() (int, uint64, uint64) { return 1, 1, 1 }})
+		}()
+		waitFor(t, "the reports", func() bool {
+			j, err := ReadJoined(dir)
+			return err == nil && len(f.seen()) >= reports && j.AckSeq >= uint64(reports)
+		})
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(2)
+	run(3)
+	for i, want := range []uint64{0, 0, 2} {
+		if got := f.seen()[i]; got.Seq != uint64(i+1) || got.AckSeq != want {
+			t.Errorf("report %d = (seq %d, ack_seq %d), want (%d, %d)", i+1, got.Seq, got.AckSeq, i+1, want)
+		}
+	}
+}
+
+func TestADenialIsKeptForStatus(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = func(fleet.Report) (int, any) {
+		return http.StatusForbidden, fleet.ErrorBody{Error: "denied", Reason: "this worker's certificate was denied"}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitFor(t, "the denial in the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && !s.Accepted && strings.Contains(s.Error, "HTTP 403 denied: this worker's certificate was denied")
+	})
+}
+
+func TestADrainOrder(t *testing.T) {
+	f := newFakeFleet(t)
+	order := f.drainOrder(f.placement, "order-1", nil)
+	f.answer = func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{Orders: []string{order}} }
+	dir := joinTest(t, f)
+	vms := serveTest(t, dir, testMachine(t, dir, time.Millisecond), 2)
+	draining := waitReport(t, f, "a draining report", func(r fleet.Report) bool { return r.State == fleet.StateDraining })
+	if draining.Reason != fleet.ReasonSessionsActive || draining.VMs != 2 || draining.OrderID != "order-1" {
+		t.Errorf("draining report = %+v, want reason %s, 2 VMs and the order's id", draining, fleet.ReasonSessionsActive)
+	}
+	mark, err := ReadDrain(dir)
+	if err != nil || mark == nil || mark.OrderID != "order-1" || mark.Deadline.IsZero() {
+		t.Fatalf("drain mark = %+v, %v", mark, err)
+	}
+	// A person on the machine cannot end the fleet's drain.
+	if _, err = StopDrain(dir); !errors.Is(err, ErrOrderedDrain) {
+		t.Fatalf("StopDrain of an ordered drain = %v", err)
+	}
+	// A mark lost before it reached the disk is written again when the
+	// order comes again.
+	if err = os.Remove(drainPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the order sent again to mark the drain again", func() bool {
+		again, _ := ReadDrain(dir)
+		return again != nil && again.OrderID == "order-1"
+	})
+	mark, _ = ReadDrain(dir)
+	// While VMs remain the worker never reports drained.
+	before := len(f.seen())
+	waitFor(t, "three more reports", func() bool { return len(f.seen()) >= before+3 })
+	for _, r := range f.seen() {
+		if r.State == fleet.StateDrained {
+			t.Fatal("reported drained with session VMs on the machine")
+		}
+	}
+	// With no VM left, the drain is still not over while the machine
+	// cannot show that each one was released.
+	held := errors.New("no receipt for run-a")
+	unreleased.Store(&held)
+	t.Cleanup(func() { unreleased.Store(nil) })
+	vms.Store(0)
+	waitReport(t, f, "a report that waits for a receipt", func(r fleet.Report) bool {
+		return r.State == fleet.StateDraining && r.Reason == fleet.ReasonReceiptMissing && r.VMs == 0
+	})
+	waitFor(t, "the reason the drain waits in the status file", func() bool {
+		s, statusErr := ReadStatus(dir)
+		return statusErr == nil && len(s.Failures) == 1 && s.Failures[0].Detail == held.Error()
+	})
+	for _, r := range f.seen() {
+		if r.State == fleet.StateDrained {
+			t.Fatal("reported drained before every VM was shown released")
+		}
+	}
+	unreleased.Store(nil)
+	drained := waitReport(t, f, "a drained report", func(r fleet.Report) bool { return r.State == fleet.StateDrained })
+	if drained.VMs != 0 || drained.OrderID != "order-1" || drained.Reason != "" {
+		t.Errorf("drained report = %+v", drained)
+	}
+	if again, _ := ReadDrain(dir); again == nil || !again.Since.Equal(mark.Since) {
+		t.Errorf("the order sent again replaced the drain mark: %+v, was %+v", again, mark)
+	}
+	if drained.AckSeq == 0 {
+		t.Error("replies that repeat an order this machine serves were never acknowledged")
+	}
+}
+
+func TestAnOrderTakesOverADrainStartedOnTheMachine(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	since := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	if _, err := StartDrain(dir, Drain{Since: since}); err != nil {
+		t.Fatal(err)
+	}
+	order := f.drainOrder(f.placement, "order-1", nil)
+	f.answer = func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{Orders: []string{order}} }
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 1)
+	waitReport(t, f, "a report that names the order", func(r fleet.Report) bool { return r.State == fleet.StateDraining && r.OrderID == "order-1" })
+	mark, err := ReadDrain(dir)
+	if err != nil || mark.OrderID != "order-1" || !mark.Since.Equal(since) || mark.Deadline.IsZero() {
+		t.Fatalf("drain mark = %+v, %v; want the order's with the start it had", mark, err)
+	}
+	if _, err = StopDrain(dir); !errors.Is(err, ErrOrderedDrain) {
+		t.Fatalf("StopDrain after the order = %v", err)
+	}
+}
+
+func TestAnOrderThisMachineServesIsNotHeldToItsDatesAgain(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	if _, err := StartDrain(dir, Drain{Since: time.Now().UTC(), OrderID: "order-1", Deadline: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	past := f.drainOrder(f.placement, "order-1", func(o *fleet.MachineOrder) {
+		o.IssuedAt, o.NotAfter = signed.At(time.Now().Add(-time.Hour)), signed.At(time.Now().Add(-50*time.Minute))
+	})
+	f.answer = func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{Orders: []string{past}} }
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 1)
+	waitReport(t, f, "an acknowledged reply", func(r fleet.Report) bool { return r.AckSeq > 0 })
+}
+
+func TestADocumentThisMachineDoesNotReadIsNotAcknowledged(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{{Kind: "limits", Envelope: "not-for-this-reader"}}}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitFor(t, "the unread document in the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && strings.Contains(s.Error, `kind "limits", which this machine does not read`)
+	})
+	waitFor(t, "three reports", func() bool { return len(f.seen()) >= 3 })
+	for _, r := range f.seen() {
+		if r.AckSeq != 0 {
+			t.Fatalf("report %+v acknowledged a reply this machine did not apply", r)
+		}
+	}
+}
+
+func TestTheDenyList(t *testing.T) {
+	f := newFakeFleet(t)
+	list := func(key ed25519.PrivateKey, seq uint64, cell string, workers ...string) fleet.Document {
+		return fleet.Document{Kind: signed.DenyList, Envelope: mustSign(t, key, signed.DenyList, fleet.DenyList{Version: 1, Operator: testOperator, CellID: cell, Seq: seq,
+			IssuedAt: signed.At(time.Now()), Controllers: []string{}, Workers: workers, Teams: []string{}})}
+	}
+	second, first := list(f.identity, 2, testCell, "worker-a", "worker-b"), list(f.identity, 1, testCell, "worker-a")
+	f.answer = func(r fleet.Report) (int, any) {
+		if r.Seq == 1 {
+			return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{second}}
+		}
+		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{first}}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitReport(t, f, "the older list to be acknowledged", func(r fleet.Report) bool { return r.AckSeq >= 2 })
+	joined, err := ReadJoined(dir)
+	if err != nil || joined.DenyList == nil || joined.DenyList.Seq != 2 || len(joined.DenyList.Workers) != 2 {
+		t.Fatalf("deny list = %+v, %v; want number 2 kept over the older one", joined.DenyList, err)
+	}
+	for name, bad := range map[string]fleet.Document{
+		"signed by a placement key": list(f.placement, 3, testCell),
+		"for another cell":          list(f.identity, 3, "cell-other"),
+	} {
+		f.answerWith(func(fleet.Report) (int, any) {
+			return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{bad}}
+		})
+		acked := joined.AckSeq
+		waitFor(t, name+": the refusal in the status file", func() bool {
+			s, statusErr := ReadStatus(dir)
+			return statusErr == nil && s.Error != ""
+		})
+		f.answerWith(func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{} })
+		waitFor(t, name+": a clean reply", func() bool {
+			s, statusErr := ReadStatus(dir)
+			return statusErr == nil && s.Error == ""
+		})
+		if joined, err = ReadJoined(dir); err != nil || joined.DenyList.Seq != 2 || joined.AckSeq <= acked {
+			t.Fatalf("%s: deny list number %d, ack %d (was %d), %v", name, joined.DenyList.Seq, joined.AckSeq, acked, err)
+		}
+	}
+}
+
+func TestOrdersThisWorkerRefuses(t *testing.T) {
+	stranger := testKey(9)
+	for name, tc := range map[string]struct {
+		order func(f *fakeFleet) string
+		want  string
+	}{
+		"for another worker": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.WorkerID = "worker-other" })
+		}, "not this machine"},
+		"for another cell": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.CellID = "cell-other" })
+		}, "not this machine"},
+		"signed by an identity key": {func(f *fakeFleet) string { return f.drainOrder(f.identity, "o", nil) }, "signature"},
+		"signed by a stranger":      {func(f *fakeFleet) string { return f.drainOrder(stranger, "o", nil) }, "signature"},
+		"expired": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.NotAfter = signed.At(o.IssuedAt.Add(-time.Minute)) })
+		}, "expired"},
+		"another action": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.Action = "patch" })
+		}, `asks for "patch"`},
+		"no deadline": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.Deadline = signed.Time{} })
+		}, "no deadline"},
+		"a deadline inside its dates": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.Deadline = signed.At(o.IssuedAt.Add(time.Second)) })
+		}, "deadline is before"},
+		"to remove a team from another worker": {func(f *fakeFleet) string {
+			return f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.WorkerID = "worker-other" })
+		}, "not this machine"},
+		"to remove a team with no epoch": {func(f *fakeFleet) string {
+			return f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.Epoch = 0 })
+		}, "no id, team, epoch or withdrawal number"},
+		"to remove a team with a drain's deadline": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *fleet.MachineOrder) { o.Action = fleet.ActionRemoveTeam })
+		}, "signed:"},
+		"to remove a team with nothing to carry it out": {func(f *fakeFleet) string { return f.removeTeamOrder(nil) }, "does not read"},
+		"signed under another kind": {func(f *fakeFleet) string {
+			now := time.Now()
+			return mustSign(f.t, f.placement, signed.MachineCertificate, fleet.MachineOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker,
+				OrderID: "o", Action: fleet.ActionDrain, IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Minute)), Deadline: signed.At(now.Add(time.Hour))})
+		}, "signature"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeFleet(t)
+			order := tc.order(f)
+			f.answer = func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{Orders: []string{order}} }
+			dir := joinTest(t, f)
+			serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+			waitFor(t, "the refusal in the status file", func() bool {
+				s, err := ReadStatus(dir)
+				return err == nil && strings.Contains(s.Error, tc.want)
+			})
+			waitFor(t, "three reports", func() bool { return len(f.seen()) >= 3 })
+			if mark, err := ReadDrain(dir); err != nil || mark != nil {
+				t.Errorf("a refused order started a drain: %+v, %v", mark, err)
+			}
+			for _, r := range f.seen() {
+				if r.State == fleet.StateDraining || r.State == fleet.StateDrained || r.AckSeq != 0 {
+					t.Errorf("report %+v: a refused order must not drain or be acknowledged", r)
+				}
+			}
+		})
+	}
+}
+
+func TestAFloorRevokesAnOlderKey(t *testing.T) {
+	f := newFakeFleet(t)
+	newer := testKey(4)
+	floor := mustSign(t, f.root, signed.Floor, fleet.Floor{Version: 1, Operator: testOperator, Purpose: fleet.PurposePlacement, CellID: testCell, MinSeq: 2})
+	oldOrder := f.drainOrder(f.placement, "old-key-order", nil)
+	f.answer = func(r fleet.Report) (int, any) {
+		if r.Seq == 1 {
+			return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{
+				{Kind: signed.Floor, Envelope: floor},
+				{Kind: signed.KeyCertificate, Envelope: f.keyCertificate(fleet.PurposePlacement, 2, newer)},
+			}}
+		}
+		return http.StatusOK, fleet.ReportReply{Orders: []string{oldOrder}}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitFor(t, "the revoked key's order to be refused", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && strings.Contains(s.Error, "signature")
+	})
+	if mark, _ := ReadDrain(dir); mark != nil {
+		t.Fatal("an order signed by a key below the floor started a drain")
+	}
+	f.answerWith(func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Orders: []string{f.drainOrder(newer, "new-key-order", nil)}}
+	})
+	waitFor(t, "the newer key's order to start a drain", func() bool {
+		mark, _ := ReadDrain(dir)
+		return mark != nil && mark.OrderID == "new-key-order"
+	})
+}
+
+func TestACertificateIsRenewedFromAReply(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	first, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := testKey(9)
+	bad := f.machineCertificate(pub(stranger), nil)
+	renewed := f.machineCertificate(encodeKey(f.worker), func(c *fleet.MachineCertificate) { c.NotAfter = signed.At(c.NotAfter.Add(12 * time.Hour)) })
+	f.answer = func(r fleet.Report) (int, any) {
+		if r.Seq == 1 {
+			return http.StatusOK, fleet.ReportReply{MachineCertificate: bad}
+		}
+		return http.StatusOK, fleet.ReportReply{MachineCertificate: renewed}
+	}
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	second := waitReport(t, f, "the second report", func(r fleet.Report) bool { return r.Seq == 2 })
+	if second.MachineCertificate != first.MachineCertificate || second.AckSeq != 0 {
+		t.Errorf("a certificate for another key was taken or acknowledged: %+v", second)
+	}
+	waitReport(t, f, "a report under the renewed certificate", func(r fleet.Report) bool { return r.MachineCertificate == renewed })
+}
+
+func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
+	f := newFakeFleet(t)
+	everyCell, thisCell, revoked := testKey(11), testKey(12), testKey(13)
+	certify := func(cell string, seq uint64, key ed25519.PrivateKey) fleet.Document {
+		now := time.Now()
+		return fleet.Document{Kind: signed.KeyCertificate, Envelope: mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator,
+			Purpose: fleet.PurposeLimits, CellID: cell, Seq: seq, PublicKey: pub(key), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(time.Hour))})}
+	}
+	floor := fleet.Document{Kind: signed.Floor, Envelope: mustSign(t, f.root, signed.Floor,
+		fleet.Floor{Version: 1, Operator: testOperator, Purpose: fleet.PurposeLimits, CellID: "", MinSeq: 2})}
+	limits := fleet.Document{Kind: signed.Limits, Envelope: "limits-envelope"}
+	settings := fleet.Document{Kind: signed.Settings, Envelope: "settings-envelope"}
+
+	type call struct {
+		operator, cell, kind, envelope string
+		keys                           []string
+	}
+	var mu sync.Mutex
+	var calls []call
+	var refuse error
+	apply := func(operator, cellID, kind, envelope string, keys []ed25519.PublicKey) error {
+		mu.Lock()
+		defer mu.Unlock()
+		c := call{operator: operator, cell: cellID, kind: kind, envelope: envelope}
+		for _, k := range keys {
+			c.keys = append(c.keys, encodeKey(k))
+		}
+		calls = append(calls, c)
+		return refuse
+	}
+	policy.Store(&apply)
+	t.Cleanup(func() { policy.Store(nil) })
+
+	// No limits key yet: the document reaches no check and is not
+	// acknowledged.
+	f.answer = func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{limits}}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitFor(t, "the missing key in the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && strings.Contains(s.Error, "no usable limits key")
+	})
+	mu.Lock()
+	if len(calls) != 0 {
+		t.Fatalf("the policy check was called with no key in force: %+v", calls)
+	}
+	// The check refuses: still not acknowledged.
+	refuse = errors.New("the limits are older than the ones in force")
+	mu.Unlock()
+	f.answerWith(func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{Documents: []fleet.Document{
+			limits, certify("", 1, revoked), certify("", 2, everyCell), certify(testCell, 1, thisCell), floor, settings,
+		}}
+	})
+	waitFor(t, "the check's refusal in the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && strings.Contains(s.Error, "older than the ones in force")
+	})
+	for _, r := range f.seen() {
+		if r.AckSeq != 0 {
+			t.Fatalf("report %+v acknowledged a reply whose policy document was not applied", r)
+		}
+	}
+	mu.Lock()
+	refuse, calls = nil, nil
+	mu.Unlock()
+	waitReport(t, f, "an acknowledged reply", func(r fleet.Report) bool { return r.AckSeq > 0 })
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{pub(everyCell), pub(thisCell)}
+	for _, c := range calls[:2] {
+		if c.operator != testOperator || c.cell != testCell || !slices.Equal(c.keys, want) {
+			t.Errorf("policy check called with %+v; want this operator and cell, and the two keys at or above their floors", c)
+		}
+	}
+	if calls[0].kind != "settings" || calls[0].envelope != "settings-envelope" || calls[1].kind != "limits" || calls[1].envelope != "limits-envelope" {
+		t.Errorf("policy check calls = %+v", calls[:2])
+	}
+}
+
+func TestOnlyALimitsKeyServesEveryCell(t *testing.T) {
+	f := newFakeFleet(t)
+	now := time.Now()
+	tr := trust{Anchor: pub(f.root)}
+	for _, purpose := range []string{fleet.PurposeIdentity, fleet.PurposePlacement} {
+		token := mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator, Purpose: purpose, CellID: "", Seq: 1,
+			PublicKey: pub(testKey(11)), IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Hour))})
+		if err := tr.addKeyCertificate(token); err == nil {
+			t.Errorf("a %s key for every cell was kept", purpose)
+		}
+	}
+	tr.Operator, tr.CellID = testOperator, testCell
+	other := mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: "another-operator", Purpose: fleet.PurposeLimits, CellID: "", Seq: 1,
+		PublicKey: pub(testKey(11)), IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Hour))})
+	if err := tr.addKeyCertificate(other); err != nil {
+		t.Fatal(err)
+	}
+	if keys := tr.keys(fleet.PurposeLimits, now); len(keys) != 0 {
+		t.Errorf("another operator's limits key is in force: %+v", keys)
+	}
+	floor := mustSign(t, f.root, signed.Floor, fleet.Floor{Version: 1, Operator: testOperator, Purpose: fleet.PurposeIdentity, CellID: "", MinSeq: 9})
+	if err := tr.addFloor(floor); err == nil {
+		t.Error("an identity floor for every cell was taken")
+	}
+}
+
+func TestAssignmentsLimitsAndRemovalsAreAppliedInOrderAndAgainAfterARestart(t *testing.T) {
+	shortIntervals(t)
+	f := newFakeFleet(t)
+	limitsKey := testKey(12)
+	now := time.Now()
+	certificate := fleet.Document{Kind: signed.KeyCertificate, Envelope: mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator,
+		Purpose: fleet.PurposeLimits, CellID: testCell, Seq: 1, PublicKey: pub(limitsKey), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(time.Hour))})}
+	remove := f.removeTeamOrder(nil)
+	// The reply lists them in another order than the one they are applied in.
+	f.answer = func(fleet.Report) (int, any) {
+		return http.StatusOK, fleet.ReportReply{
+			Orders: []string{remove},
+			Documents: []fleet.Document{
+				{Kind: signed.Limits, Envelope: "limits-envelope"},
+				{Kind: signed.ServeOrder, Envelope: "serve-order-envelope"},
+				{Kind: signed.Settings, Envelope: "settings-envelope"},
+				certificate,
+			},
+		}
+	}
+	dir := joinTest(t, f)
+
+	var mu sync.Mutex
+	var calls []string
+	var cleanup error
+	check := func(name string, purposeKey ed25519.PrivateKey, fail *error) Check {
+		return func(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, _ time.Time) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if operator != testOperator || cellID != testCell || len(keys) != 1 || encodeKey(keys[0]) != pub(purposeKey) {
+				t.Errorf("%s: called for operator %q, cell %q with %d keys; want this worker's and the one key of its purpose", name, operator, cellID, len(keys))
+			}
+			calls = append(calls, name+" "+kind+" "+envelope)
+			if fail != nil {
+				return *fail
+			}
+			return nil
+		}
+	}
+	serve := func(opts Options, until func() bool) {
+		t.Helper()
+		opts.Machine, opts.Released = testMachine(t, dir, time.Millisecond), func() error { return nil }
+		opts.VMs = func(context.Context) (int, error) { return 0, nil }
+		opts.Capacity = func() (int, uint64, uint64) { return 1, 1, 1 }
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- Serve(ctx, dir, opts) }()
+		waitFor(t, "the worker to get that far", until)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	acked := func() bool {
+		j, err := ReadJoined(dir)
+		return err == nil && j.AckSeq > 0
+	}
+	statusHas := func(text string) func() bool {
+		return func() bool {
+			s, err := ReadStatus(dir)
+			return err == nil && strings.Contains(s.Error, text)
+		}
+	}
+	want := []string{
+		"policy settings settings-envelope",
+		"assignment serve-order serve-order-envelope",
+		"policy limits limits-envelope",
+		"remove machine-order " + remove,
+	}
+
+	// Nothing takes assignments: the reply is not applied.
+	serve(Options{ApplyPolicy: check("policy", limitsKey, nil), RemoveTeam: check("remove", f.placement, nil)}, statusHas(`kind "serve-order", which this machine does not read`))
+	if acked() {
+		t.Fatal("a reply with a serve order nothing took was acknowledged")
+	}
+	mu.Lock()
+	if slices.Contains(calls, want[3]) {
+		t.Fatalf("the team was removed in a reply whose serve order was not applied: %q", calls)
+	}
+	mu.Unlock()
+
+	// The removal cannot finish yet: every document before it is applied,
+	// in order, and the reply stays unacknowledged.
+	cleanup = errors.New("the team's VMs are not gone yet")
+	mu.Lock()
+	calls = nil
+	mu.Unlock()
+	all := Options{ApplyPolicy: check("policy", limitsKey, nil), ApplyAssignment: check("assignment", f.identity, nil), RemoveTeam: check("remove", f.placement, &cleanup)}
+	serve(all, statusHas("the team's VMs are not gone yet"))
+	mu.Lock()
+	if len(calls) < 4 || !slices.Equal(calls[:4], want) {
+		t.Fatalf("applied %q, want %q", calls, want)
+	}
+	mu.Unlock()
+	if acked() {
+		t.Fatal("a reply whose removal failed was acknowledged")
+	}
+
+	// After a restart the same reply is applied again, whole, and then
+	// acknowledged.
+	mu.Lock()
+	cleanup, calls = nil, nil
+	mu.Unlock()
+	serve(all, acked)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) < 4 || !slices.Equal(calls[:4], want) {
+		t.Fatalf("after the restart applied %q, want %q", calls, want)
+	}
+}

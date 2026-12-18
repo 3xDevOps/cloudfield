@@ -76,7 +76,7 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if _, err = proxy.Prepare(ctx); err != nil {
 		return opts, closeCalls, fmt.Errorf("host serve: start the egress proxy: %w", err)
 	}
-	svc, err := hostvm.New(engine, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now())
+	svc, err := hostvm.New(engine, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now(), func() error { return drainGate(dir) })
 	if err != nil {
 		return opts, closeCalls, err
 	}

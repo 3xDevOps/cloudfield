@@ -15,6 +15,7 @@ when it gains a dependency outside the list in that file.
 | `placement/v1` | The placement grant, which lets a worker create one thing | [docs/signed-documents.md](docs/signed-documents.md#the-placement-grant) |
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
+| `fleet/v1` | What a worker and the fleet service that admits it say to each other | [docs/fleet.md](docs/fleet.md) |
 | `strict` | The check that refuses a message with an unknown field | [Rules for every protocol](#rules-for-every-protocol) |
 | `conformance` | The tests a worker passes | [Testing a worker](#testing-a-worker) |
 
@@ -40,6 +41,8 @@ same:
 - `worker/v1/testdata/vectors.json`: every message as JSON and as its
   encoding.
 - `link/v1/link_test.go`: every message and its encoding.
+- `fleet/v1/testdata/vectors.json`: every message, and every signed
+  document with the seed of the key that signed it.
 - `signed/signed_test.go` and `placement/v1/grant_test.go`: an envelope and
   a grant signed with the Ed25519 key whose seed is 32 bytes of `0x01`.
 
@@ -64,5 +67,6 @@ The image needs `/bin/sh`, `cat` and `sleep`.
 ## Generated code
 
 `*.pb.go` is generated from the `.proto` beside it by buf v1.75.0 with
-protoc-gen-go v1.36.11 and protoc-gen-go-grpc v1.6.2, the tools the
-repository's `make proto` pins.
+protoc-gen-go v1.36.11 and protoc-gen-go-grpc v1.6.2. `make proto` at the
+repository root regenerates it, and `make test-wire` there runs this
+module's tests.

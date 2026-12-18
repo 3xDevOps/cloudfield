@@ -99,7 +99,8 @@ func TestSizeLimitsByKind(t *testing.T) {
 		t.Errorf("Seal of a grant over the limit = %v", err)
 	}
 	for _, kind := range []Kind{Limits, Settings} {
-		large, err := Seal(key, kind, make([]byte, 40_000))
+		var large string
+		large, err = Seal(key, kind, make([]byte, 40_000))
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
@@ -175,6 +176,27 @@ func TestDecodeTakesOnlyTheSignersEncoding(t *testing.T) {
 		var d document
 		if err := Decode([]byte(payload), &d); err == nil {
 			t.Errorf("%s: Decode took %s", name, payload)
+		}
+	}
+}
+
+// A worker signs two kinds with its own key, and neither passes for the
+// other.
+func TestWorkerKinds(t *testing.T) {
+	key := testKey(1)
+	for kind, other := range map[Kind]Kind{WorkerJoin: WorkerReport, WorkerReport: WorkerJoin} {
+		doc, err := Seal(key, kind, []byte(`{"version":1}`))
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if _, err = Open(doc, kind, public(key)); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+		if _, err = Open(doc, other, public(key)); err == nil {
+			t.Errorf("a %s opened as a %s", kind, other)
+		}
+		if _, err = Seal(key, kind, make([]byte, MaxBytes)); err == nil {
+			t.Errorf("%s: a document over %d bytes was sealed", kind, MaxBytes)
 		}
 	}
 }
