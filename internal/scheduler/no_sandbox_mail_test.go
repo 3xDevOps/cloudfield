@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -247,6 +248,36 @@ func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T)
 	waitFor(t, "the next message settled", func() bool { _, settled := d.got("then push"); return settled })
 	if err, _ := d.got("then push"); err != nil {
 		t.Fatalf("the message behind it is settled with %v; want it delivered", err)
+	}
+}
+
+// A resume whose check that the agent started cannot be read counts the
+// message on its command as delivered: it is not typed into the agent, which
+// may have it, a second time.
+func TestAnUnreadableStartedCheckDoesNotTypeTheBootPromptAgain(t *testing.T) {
+	t.Parallel()
+	e, run := bootEnv(t)
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
+		if len(argv) == 6 && argv[3] == "aether-started" {
+			return 0, "", errors.New("docker: connection reset")
+		}
+		return e.sup.exec(cid, argv)
+	}
+	e.rt.mu.Unlock()
+	var d delivery
+	for _, text := range []string{"run the tests again", "then push"} {
+		e.send(t, run, text, &d)
+	}
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitFor(t, "the next message settled", func() bool { _, settled := d.got("then push"); return settled })
+	if err, ok := d.got("run the tests again"); !ok || err != nil {
+		t.Fatalf("the message that rode the boot is settled %v with %v; want it delivered", ok, err)
+	}
+	if typed := e.typed(run); !slices.Equal(typed, []string{"then push"}) {
+		t.Fatalf("typed %q into the agent; want only the message behind the one on the command", typed)
 	}
 }
 
