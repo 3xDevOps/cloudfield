@@ -663,6 +663,9 @@ func TestPushNeverRetiresAnEntry(t *testing.T) {
 	ctx := context.Background()
 	a, _ := memoryMembers(t, db)
 	ws := mustCreateWorkspace(t, db).ID
+	if err := db.GrantWorkspace(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
 	ended := mustCreateRun(t, db, ws, a, domain.RunCompleted)
 	seedFolder(t, db, a)
 	lesson := fileAt(t, exportFolder(t, db, a, false), "lessons/flaky-ci.md").Content
@@ -742,5 +745,125 @@ func TestExportCarriesTheRulesEffect(t *testing.T) {
 	p := preview(t, db, a, files)
 	if p.Items[0].Outcome != memstore.PushUnchanged {
 		t.Fatalf("an enforced rule pushed back = %+v, want unchanged", p.Items[0])
+	}
+}
+
+func TestPushNeverEditsAnEndedEntry(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared %v", shared), func(t *testing.T) {
+			t.Parallel()
+			db := openTestDB(t)
+			ctx := context.Background()
+			a, _ := memoryMembers(t, db)
+			ws := mustCreateWorkspace(t, db).ID
+			if err := db.GrantWorkspace(ctx, ws, a, ""); err != nil {
+				t.Fatal(err)
+			}
+			run := mustCreateRun(t, db, ws, a, domain.RunRunning)
+			ev, err := memstore.ParseUntilEvent("session_ended:" + string(run.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := personWrite(memstore.KindContext, "this-run", "the run's context")
+			w.UntilEvent, w.WorkspaceID = &ev, ws
+			e := mustPut(t, db, a, w)
+			if shared {
+				if e, err = db.SetMemoryShare(ctx, a, e.ID, memstore.ShareShareable, e.Version, "d"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := fileAt(t, exportFolder(t, db, a, false), "context/this-run.md")
+			if _, err = db.db.Exec(`UPDATE runs SET status = 'completed' WHERE id = ?`, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			versions := memoryVersionCount(t, db, a)
+			files := []memstore.File{{Path: file.Path, Content: withBody(t, file.Content, "the run's new context")}}
+			p := preview(t, db, a, files)
+			pushRefused(t, p.Items[0], "assistant.memory.push: context/this-run.md: changed since the export: version "+fmt.Sprint(e.Version)+" is current; pull again")
+			wr, err := db.PushMemoryFolder(ctx, a, files, memstore.Push{Plan: p.Hash})
+			if err != nil || wr.Written || memoryVersionCount(t, db, a) != versions {
+				t.Fatalf("a push to an ended entry wrote: %+v, %v", wr, err)
+			}
+			var state string
+			var version int
+			if err = db.db.QueryRow(`SELECT state, version FROM assistant_memory WHERE id = ?`, e.ID).Scan(&state, &version); err != nil || state != "active" || version != e.Version {
+				t.Fatalf("stored = %s v%d, %v; want active v%d", state, version, err, e.Version)
+			}
+			if n, err := db.ExpireMemory(ctx, time.Now()); err != nil || n != 1 {
+				t.Fatalf("ExpireMemory = %d, %v", n, err)
+			}
+		})
+	}
+}
+
+func TestPushOfAnExportFromBeforeAShareChange(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	if err := db.GrantWorkspace(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	w := personWrite(memstore.KindProcedure, "deploys", "deploy on green")
+	w.WorkspaceID = ws
+	e := mustPut(t, db, a, w)
+	if _, err := db.SetMemoryShare(ctx, a, e.ID, memstore.ShareShareable, e.Version, "d"); err != nil {
+		t.Fatal(err)
+	}
+	mustPut(t, db, a, personWrite(memstore.KindLesson, "flaky-ci", "retry once"))
+	old := exportFolder(t, db, a, false)
+	if err := db.RevokeWorkspaceGrant(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range preview(t, db, a, old).Items {
+		if it.Outcome != memstore.PushUnchanged {
+			t.Fatalf("%s = %s %q, want unchanged", it.Path, it.Outcome, it.Reason)
+		}
+	}
+	edited := append([]memstore.File(nil), old...)
+	fileAt(t, edited, "procedures/deploys.md").Content = withBody(t, fileAt(t, old, "procedures/deploys.md").Content, "deploy on two greens")
+	cur, err := db.GetMemoryEntry(ctx, a, e.ID, memstore.AudiencePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushRefused(t, itemAt(t, preview(t, db, a, edited), "procedures/deploys.md"),
+		"assistant.memory.push: procedures/deploys.md: changed since the export: version "+fmt.Sprint(cur.Version)+" is current; pull again")
+	other := append([]memstore.File(nil), old...)
+	fileAt(t, other, "lessons/flaky-ci.md").Content = withBody(t, fileAt(t, old, "lessons/flaky-ci.md").Content, "retry twice")
+	if p := push(t, db, a, other); !p.Written || itemAt(t, p, "lessons/flaky-ci.md").Outcome != memstore.PushEdit {
+		t.Fatalf("an edit beside the old shared file = %+v", p)
+	}
+}
+
+func TestPushReadsAStoredCRLFBodyAsUnchanged(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	mustPut(t, db, a, memstore.Write{Kind: memstore.KindLesson, Slug: "two-lines", Body: "line one\r\nline two", Reason: "seen twice",
+		ReasonBy: memstore.ByAssistant, WrittenBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelPerson})
+	versions := memoryVersionCount(t, db, a)
+	p := push(t, db, a, exportFolder(t, db, a, false))
+	if p.Items[0].Outcome != memstore.PushUnchanged || memoryVersionCount(t, db, a) != versions {
+		t.Fatalf("a stored CRLF body pushed back = %+v", p.Items)
+	}
+}
+
+func TestPushUntilOfASessionTheMemberCannotSee(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, b := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	theirs := mustCreateRun(t, db, ws, a, domain.RunCompleted)
+	mustPut(t, db, b, personWrite(memstore.KindLesson, "flaky-ci", "retry once"))
+	lesson := fileAt(t, exportFolder(t, db, b, false), "lessons/flaky-ci.md").Content
+	outcome := func(run string) memstore.PushItem {
+		it := preview(t, db, b, []memstore.File{{Path: "lessons/flaky-ci.md", Content: replaceLine(t, lesson, "version:", "until: session_ended:"+run+"\nversion: 1")}}).Items[0]
+		it.Patch = strings.ReplaceAll(it.Patch, run, "<run>")
+		return it
+	}
+	if got, unknown := outcome(string(theirs.ID)), outcome("run-0000000000"); got != unknown {
+		t.Fatalf("another member's ended session = %+v, an unknown one = %+v", got, unknown)
 	}
 }

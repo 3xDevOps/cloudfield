@@ -123,14 +123,15 @@ cloudfield member assistant memory pull --private ./memory
 cloudfield member assistant memory push ./memory
 ```
 
-`pull` writes into a new or empty folder only, never through a link. `push` reads every file
+`pull` writes into a new or empty folder only; the destination itself may
+not be a link. `push` reads every file
 under the folder whose name does not start with `.`, prints `PATH
 OUTCOME DETAIL` for each file that changes, and asks `Push these changes?
 [y/N]` unless you pass `--yes`.
 
 In a file you change the body, `reason` and `until` (a date still ahead
-such as `2026-12-31`, or `session_ended:<run id>` for a session that has
-not ended). Cloudfield sets every other
+such as `2026-12-31`, or `session_ended:<run id>` for a session you can
+see that has not ended, or one that does not exist yet). Cloudfield sets every other
 header line. Windows line endings (CRLF) read as plain line breaks, so
 saving a file in a Windows editor changes nothing by itself. A new file starts with two `---` lines, or a header with
 `reason` and `until`, then its body.

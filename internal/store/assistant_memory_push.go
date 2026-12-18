@@ -67,11 +67,15 @@ func enforcedRules(ctx context.Context, q queryer, member domain.MemberID) (map[
 	return out, rows.Err()
 }
 
-// untilHappenedTx is whether the until event ev has happened.
-func untilHappenedTx(ctx context.Context, tx *sql.Tx, ev string) (bool, error) {
+// untilHappenedTx is whether the until event ev has happened; with a
+// member, only on a session that member reaches in every workspace, so any
+// other reads as one that does not exist.
+func untilHappenedTx(ctx context.Context, tx *sql.Tx, ev string, member domain.MemberID) (bool, error) {
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT ? AS until_event) m
-		JOIN visible_runs r ON r.id = substr(m.until_event, instr(m.until_event, ':') + 1) WHERE `+untilHappened, ev).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT ? AS until_event) m, (SELECT ? AS member_id) e
+		JOIN visible_runs r ON r.id = substr(m.until_event, instr(m.until_event, ':') + 1) WHERE (`+untilHappened+`)
+		AND (e.member_id = '' OR `+reaches("r.workspace_id")+` AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND NOT `+reaches("rr.workspace_id")+`))`,
+		ev, member).Scan(&n); err != nil {
 		return false, fmt.Errorf("store: push memory: %w", err)
 	}
 	return n > 0, nil
@@ -164,7 +168,7 @@ func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files 
 				e.Effect = "enforced"
 			}
 			if e.UntilEvent != nil && e.State == memstore.StateActive {
-				happened, herr := untilHappenedTx(ctx, tx, e.UntilEvent.String())
+				happened, herr := untilHappenedTx(ctx, tx, e.UntilEvent.String(), "")
 				if herr != nil {
 					return st, herr
 				}
@@ -203,7 +207,7 @@ func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files 
 	}
 	for _, ev := range memstore.PushEvents(files) {
 		if _, seen := st.Happened[ev]; !seen {
-			happened, err := untilHappenedTx(ctx, tx, ev)
+			happened, err := untilHappenedTx(ctx, tx, ev, member)
 			if err != nil {
 				return st, err
 			}

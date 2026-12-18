@@ -232,17 +232,22 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 		return refused("id " + h.ID + " is also in " + other + "; remove the id line from one")
 	}
 	seenID[h.ID] = f.Path
+	stale := refused("changed since the export: version " + strconv.Itoa(cur.Version) + " is current; pull again")
 	at, known := entryAt(cur, st.Versions[cur.ID], h.Version)
-	if known && f.Path == at.Path() && HeaderOf(at) == h && at.Body == body {
+	row, stored := versionRow(cur, st.Versions[cur.ID], h.Version)
+	if known && f.Path == at.Path() && lf(at.Body) == body && (HeaderOf(at) == h || stored && HeaderOf(row) == h) {
 		return PushStep{PushItem: PushItem{Outcome: PushUnchanged, ID: cur.ID}}
 	}
 	if !known {
-		return refused("changed since the export: version " + strconv.Itoa(cur.Version) + " is current; pull again")
+		return stale
 	}
 	if kind == KindRule || kind == KindDecision {
 		return refused(folderRefusal(kind))
 	}
 	if field := serverField(f.Path, HeaderOf(at), h); field != "" {
+		if stored && serverField(f.Path, HeaderOf(row), h) == "" {
+			return stale
+		}
 		switch field {
 		case "share":
 			return refused("sharing is set on the Memory page")
@@ -251,8 +256,8 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 		}
 		return refused(field + " is set by Cloudfield; change it on the Memory page")
 	}
-	if h.Version < cur.Version {
-		return refused("changed since the export: version " + strconv.Itoa(cur.Version) + " is current; pull again")
+	if h.Version < cur.Version || cur.State != StateActive && cur.State != StateQuarantined {
+		return stale
 	}
 	return planEdit(f, cur, h, body, st)
 }
@@ -268,23 +273,33 @@ func folderRefusal(k Kind) string {
 // current version, with the stored state, which a passed until does not
 // change; an older version from its stored row.
 func entryAt(cur Entry, versions []Version, v int) (Entry, bool) {
+	row, stored := versionRow(cur, versions, v)
+	switch {
+	case stored && v == cur.Version:
+		e := cur
+		e.State = row.State
+		return e, true
+	case stored:
+		return row, true
+	case v == cur.Version:
+		return cur, true
+	}
+	return Entry{}, false
+}
+
+// versionRow is cur as its stored row of version v holds it; at the
+// current version that row keeps a share the page changed since.
+func versionRow(cur Entry, versions []Version, v int) (Entry, bool) {
 	for _, s := range versions {
 		if s.Version != v {
 			continue
 		}
 		e := cur
-		if v == cur.Version {
-			e.State = s.State
-			return e, true
-		}
 		e.Version, e.Body, e.Reason, e.ReasonBy = s.Version, s.Body, s.Reason, s.ReasonBy
 		e.State, e.Share, e.WrittenBy, e.SourceKind, e.SourceRef = s.State, s.Share, s.WrittenBy, s.SourceKind, s.SourceRef
 		e.Trust, e.TouchedPrivate, e.WorkspaceID, e.UntilAt, e.UntilEvent = s.Trust, s.TouchedPrivate, s.WorkspaceID, s.UntilAt, s.UntilEvent
 		e.Confirmed = Confirmed(s.WrittenBy)
 		return e, true
-	}
-	if v == cur.Version {
-		return cur, true
 	}
 	return Entry{}, false
 }
@@ -337,6 +352,9 @@ func textChecks(body, reason, until string) error {
 func planEdit(f File, cur Entry, h Header, body string, st PushState) PushStep {
 	if cur.State == StateQuarantined {
 		return refused(ErrEditQuarantined.Error())
+	}
+	if lf(cur.Body) == body {
+		body = cur.Body
 	}
 	shown := HeaderOf(cur)
 	next := cur
