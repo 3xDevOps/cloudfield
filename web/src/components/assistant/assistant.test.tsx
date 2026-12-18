@@ -937,6 +937,31 @@ describe('the approval card', () => {
     expect(within(card).getByText(line)).toBeDefined()
   })
 
+  it('says why the level did not answer alone, in body text, before anything else above the buttons', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const why = 'Ada controls this session, so it is theirs to answer.'
+    assistantSocket().send({ status: status({ confirmations: [{ ...stop, not_alone: why, private_read: 'This conversation has read a private note, so I ask before I send anything.' }] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
+    const reason = within(card).getByText(why)
+    expect(reason.className).toContain('text-text')
+    expect(reason.className).not.toContain('text-muted')
+    const footer = reason.closest('[data-slot="request-footer"]')!
+    expect(footer.firstElementChild).toBe(reason)
+    expect(reason.compareDocumentPosition(within(card).getByRole('button', { name: 'Approve' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows only the conversation\'s reason when the level did not answer alone either', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const why = 'Ada controls this session, so it is theirs to answer.'
+    const note = 'Asked because this conversation has read text from outside your team.'
+    assistantSocket().send({ status: status({ confirmations: [{ ...stop, not_alone: why, level_note: note }] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
+    expect(within(card).getByText(note)).toBeDefined()
+    expect(within(card).queryByText(why)).toBeNull()
+  })
+
   it('shows the server\'s reason when the conversation read a private note', async () => {
     const aside = await openPanel()
     acpOpen()
@@ -946,7 +971,7 @@ describe('the approval card', () => {
     expect(within(card).getByText(reason, { exact: false })).toBeDefined()
   })
 
-  it('shows the card\'s reason line between the private-note reason and the rule line, only while it waits', async () => {
+  it('shows the card\'s reason line first in its footer, above the private-note reason and the rule line, only while it waits', async () => {
     const aside = await openPanel()
     acpOpen()
     const note = 'Asked because this conversation has read text from outside your team.'
@@ -956,8 +981,9 @@ describe('the approval card', () => {
     const lines = [...card.querySelectorAll('p')].map((p) => p.textContent)
     const at = lines.indexOf(note)
     expect(at).toBeGreaterThan(-1)
-    expect(lines[at - 1]).toContain('This conversation has read a private note.')
-    expect(lines[at + 1]).toBe('Asked by your rule: ask before stopping.')
+    expect(lines[at + 1]).toContain('This conversation has read a private note.')
+    expect(lines[at + 2]).toBe('Asked by your rule: ask before stopping.')
+    expect(card.querySelector('[data-slot="request-footer"] p')?.textContent).toBe(note)
 
     assistantSocket().send({ status: status({ confirmations: [{ ...asking, state: 'running', decided_at: '2026-10-14T10:01:00Z' }] }) })
     const running = await within(aside).findByRole('group', { name: `Approved, running: ${stop.summary}` })

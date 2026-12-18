@@ -35,6 +35,10 @@ func (c gitCheckouts) InstallVMCheckoutHead(ctx context.Context, key domain.RunI
 	return c.s.git.InstallVMCheckoutHead(ctx, key, g)
 }
 
+func (c gitCheckouts) CheckoutReset(key domain.RunID, reset guest.Reset) error {
+	return c.s.git.CheckoutReset(key, reset)
+}
+
 func (c gitCheckouts) RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g *guest.Git) error {
 	return c.s.git.RestoreVMCheckoutCarry(ctx, key, g)
 }

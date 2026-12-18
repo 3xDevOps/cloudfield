@@ -74,7 +74,7 @@ func (s *Server) keptItems(ctx context.Context, ws domain.WorkspaceID, actor per
 		})
 		items = append(items, protocol.AttentionItem{
 			Kind: protocol.AttentionKindCheckoutKept, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
+			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason,
 		})
 	}
 	return items

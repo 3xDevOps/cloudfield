@@ -53,6 +53,8 @@ func (diskInCheckout) InstallVMCheckoutHead(context.Context, domain.RunID, *gues
 	return nil
 }
 
+func (diskInCheckout) CheckoutReset(domain.RunID, guest.Reset) error { return nil }
+
 func (diskInCheckout) RestoreVMCheckoutCarry(context.Context, domain.RunID, *guest.Git) error {
 	return nil
 }

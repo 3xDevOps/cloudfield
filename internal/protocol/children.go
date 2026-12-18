@@ -109,6 +109,9 @@ type ChildReport struct {
 	Outcome string `json:"outcome"`
 	Summary string `json:"summary"`
 	At      string `json:"at"`
+	// SummaryRedacted marks a summary of a carried session the caller does
+	// not read: Summary is then the line that says who does.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 // Child is one child run as its parent and the dashboard see it.
@@ -129,8 +132,16 @@ type Child struct {
 	Report          *ChildReport `json:"report,omitempty"`
 	// Error is why the child was refused, or why a started child stopped on
 	// an error.
-	Error     string `json:"error,omitempty"`
-	CreatedAt string `json:"created_at"`
+	Error string `json:"error,omitempty"`
+	// PurposeRedacted and ErrorRedacted mark a field a carried session wrote
+	// that the caller does not read: the field is then the line that says
+	// who does.
+	PurposeRedacted bool `json:"purpose_redacted,omitempty"`
+	ErrorRedacted   bool `json:"error_redacted,omitempty"`
+	// BranchRedacted marks a branch the caller does not read (carry.Reads
+	// Branch): Branch is then empty.
+	BranchRedacted bool   `json:"branch_redacted,omitempty"`
+	CreatedAt      string `json:"created_at"`
 	// EndedAt is when the child's session ended, whatever its state: it
 	// reads no mail since.
 	EndedAt string `json:"ended_at,omitempty"`

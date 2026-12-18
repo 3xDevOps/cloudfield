@@ -22,7 +22,19 @@ func (*memStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error)
 
 func (*memStore) GetPause(context.Context, domain.MemberID) (*store.Pause, error) { return nil, nil }
 
+func (*memStore) GetScopePause(context.Context, string) (*store.ScopedPause, error) { return nil, nil }
+
 func (*memStore) GetRun(context.Context, domain.RunID) (*domain.Run, error) {
+	return nil, store.ErrNotFound
+}
+
+func (*memStore) GetWatch(context.Context, string) (*store.Watch, error) {
+	return nil, store.ErrNotFound
+}
+
+func (*memStore) InCarryScope(domain.RunID) bool { return false }
+
+func (*memStore) CarriedTreeOf(context.Context, domain.MemberID, domain.RunID) (*store.CarriedTree, error) {
 	return nil, store.ErrNotFound
 }
 

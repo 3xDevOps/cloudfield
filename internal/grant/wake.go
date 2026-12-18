@@ -297,6 +297,9 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 			return refused("your grant in workspace " + string(ws) + " is revoked"), nil
 		}
 	}
+	if dec, stop, perr := d.Decider.pausedRefusal(ctx, c.Member, workspaces); stop {
+		return DoorDecision{Decision: dec}, perr
+	}
 
 	if item == nil {
 		return DoorDecision{Decision: Decision{Kind: Park, Reason: "a turn your Assistant started on its own changes nothing without a card"}}, nil

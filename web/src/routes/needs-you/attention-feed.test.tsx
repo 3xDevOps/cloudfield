@@ -36,6 +36,18 @@ describe('useAttentionFeed', () => {
     expect(api.attentionList).toHaveBeenCalledTimes(1)
   })
 
+  it('reads the list again when a held session shows its start request, with no reload', async () => {
+    const held = run({ status: 'needs-attention', state: 'needs-you', outcome_unseen: false, finish_unopened: false })
+    useStore.setState({ runs: {} })
+    useStore.getState().upsertRun(held)
+    renderHook(() => useAttentionFeed())
+    await vi.advanceTimersByTimeAsync(300)
+    vi.mocked(api.attentionList).mockClear()
+    useStore.getState().upsertRun({ ...held, pending_inputs: [{ id: 'carry-start-1', session_id: 'cloudfield-carry', kind: 'permission', title: 'Start this session' }] })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(api.attentionList).toHaveBeenCalledTimes(1)
+  })
+
   it('reads the list again when a member opens a session the server ended', async () => {
     useStore.setState({ runs: runRecords(run({ status: 'interrupted', state: '', finish_unopened: true })) })
     renderHook(() => useAttentionFeed())

@@ -58,7 +58,7 @@ func TestAVMCheckoutsGitWorkIsCarriedToItsNextDisk(t *testing.T) {
 	runGit(t, root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, disk)
 	runGit(t, disk, "checkout", "--quiet", "-b", gitengine.PreparedBranch, p.base)
 	run := domain.Run{ID: testRun, WorkspaceID: testWorkspace, Branch: p.branch, BaseBranch: "main", BaseCommit: p.base}
-	if _, err := p.host.ReopenRunCheckout(ctx, &run, nil, false, false); err != nil {
+	if _, err := p.host.ReopenRunCheckout(ctx, &run, nil, false, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	id, ok, err := p.host.VMCheckout(testRun, os.Getuid(), os.Getgid())
@@ -77,7 +77,7 @@ func TestAVMCheckoutsGitWorkIsCarriedToItsNextDisk(t *testing.T) {
 	if err = p.host.InstallVMCheckoutHead(ctx, testRun, client); err != nil {
 		t.Fatal(err)
 	}
-	if err = client.Setup(ctx, []guest.Checkout{id}); err != nil {
+	if _, err = client.Setup(ctx, []guest.Checkout{id}); err != nil {
 		t.Fatal(err)
 	}
 	for boot := range 3 {

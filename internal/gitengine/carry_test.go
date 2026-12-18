@@ -100,7 +100,7 @@ func newCarriedWorktree(t *testing.T) carriedSession {
 func (s carriedSession) reopen(t *testing.T) string {
 	t.Helper()
 	run := domain.Run{ID: "run1", WorkspaceID: "ws1", Branch: s.branch, BaseBranch: "main", BaseCommit: s.base}
-	got, err := s.e.ReopenRunCheckout(t.Context(), &run, nil, false, false)
+	got, err := s.e.ReopenRunCheckout(t.Context(), &run, nil, false, false, "")
 	if err != nil {
 		t.Fatalf("ReopenRunCheckout: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestACheckoutIsNotBuiltOverACarryItsArchiveLost(t *testing.T) {
 			}
 			lose(t, savedRepo(s.repo, "run1"))
 			run := domain.Run{ID: "run1", WorkspaceID: "ws1", Branch: s.branch, BaseBranch: "main", BaseCommit: s.base}
-			if _, err := s.e.ReopenRunCheckout(t.Context(), &run, nil, false, false); err == nil || !strings.Contains(err.Error(), "verify the carry") {
+			if _, err := s.e.ReopenRunCheckout(t.Context(), &run, nil, false, false, ""); err == nil || !strings.Contains(err.Error(), "verify the carry") {
 				t.Fatalf("ReopenRunCheckout = %v, want the carry refused", err)
 			}
 			if _, err := os.Stat(s.checkout); !errors.Is(err, os.ErrNotExist) {

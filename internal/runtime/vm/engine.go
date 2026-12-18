@@ -834,8 +834,14 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		}
 		if gitErr == nil {
 			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
-			gitErr = g.Setup(setupCtx, checkouts)
+			var resets map[string]guest.Reset
+			resets, gitErr = g.Setup(setupCtx, checkouts)
 			cancel()
+			for key, reset := range resets {
+				if gitErr == nil {
+					gitErr = e.cfg.CheckoutDisks.CheckoutReset(domain.RunID(key), reset)
+				}
+			}
 		}
 		for _, c := range checkouts {
 			if gitErr == nil && c.Head != "" {
