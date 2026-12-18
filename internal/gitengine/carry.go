@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -74,6 +75,7 @@ var operationHeads = []string{
 	"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
 	"rebase-merge/orig-head", "rebase-merge/onto", "rebase-merge/stopped-sha",
 	"rebase-apply/orig-head", "rebase-apply/onto", "rebase-apply/original-commit",
+	"MERGE_AUTOSTASH", "rebase-merge/autostash", "rebase-apply/autostash",
 }
 
 // empty reports a checkout at its fork point with nothing else: a HEAD the
@@ -106,7 +108,7 @@ func (m carryManifest) ids() []string {
 // carriableName reports whether name can be written back as part of a ref
 // name: what git check-ref-format takes, read strictly.
 func carriableName(name string) bool {
-	if name == "" || strings.HasSuffix(name, "/") || strings.Contains(name, "@{") || strings.Contains(name, "..") {
+	if name == "" || !utf8.ValidString(name) || strings.HasSuffix(name, "/") || strings.Contains(name, "@{") || strings.Contains(name, "..") {
 		return false
 	}
 	for part := range strings.SplitSeq(name, "/") {
@@ -659,7 +661,25 @@ func (e *Engine) restorePlan(ctx context.Context, archive, digest string, m carr
 	if len(kinds) != len(ids) {
 		return nil, nil, fmt.Errorf("gitengine: the archive of session %s lacks objects of its carry %s", m.Run, digest)
 	}
-	commit := func(id string) bool { return kinds[slices.Index(ids, id)] == "commit" }
+	commits := make(map[string]bool, len(ids))
+	for i, id := range ids {
+		commits[id] = kinds[i] == "commit"
+	}
+	// Git cannot create a ref at a directory of another ref, even
+	// when the other ref is packed. Check both directions.
+	names := slices.Sorted(maps.Keys(existing))
+	available := func(name string) bool {
+		if existing[name] != "" || name == "refs/carried" {
+			return false
+		}
+		for i := range name {
+			if name[i] == '/' && existing[name[:i]] != "" {
+				return false
+			}
+		}
+		i, _ := slices.BinarySearch(names, name+"/")
+		return i == len(names) || !strings.HasPrefix(names[i], name+"/")
+	}
 	carried := carriedRoot + digest[:12] + "/"
 	var updates []guest.RefUpdate
 	set := func(name, id string) {
@@ -669,9 +689,9 @@ func (e *Engine) restorePlan(ctx context.Context, archive, digest string, m carr
 	}
 	for _, r := range m.Refs {
 		name := "refs/" + r.Name
-		switch held, taken := existing[name]; {
-		case held == r.ID:
-		case !taken && (commit(r.ID) || !strings.HasPrefix(name, "refs/heads/")):
+		switch {
+		case existing[name] == r.ID:
+		case available(name) && (commits[r.ID] || !strings.HasPrefix(name, "refs/heads/")):
 			set(name, r.ID)
 		default:
 			set(carried+r.Name, r.ID)
@@ -692,15 +712,12 @@ func (e *Engine) restorePlan(ctx context.Context, archive, digest string, m carr
 	if m.Staged != "" {
 		set(carried+"staged", m.Staged)
 	}
-	if _, stashed := existing["refs/stash"]; stashed {
-		return updates, nil, nil
-	}
 	var stashes []guest.Stash
 	for i := len(m.Stashes) - 1; i >= 0; i-- {
 		id := m.Stashes[i]
 		_, parentErr := e.git(ctx, archive, "rev-parse", "--verify", "--quiet", id+"^2^{commit}")
 		subject, logErr := e.git(ctx, archive, "log", "-1", "--format=%s", id)
-		if !commit(id) || parentErr != nil || logErr != nil || subject == "" {
+		if !commits[id] || parentErr != nil || logErr != nil || subject == "" {
 			set(carried+"stash/"+strconv.Itoa(i), id)
 			continue
 		}
@@ -795,13 +812,21 @@ func (e *Engine) RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g
 	for _, r := range listing.Refs {
 		existing["refs/"+r.Name] = r.ID
 	}
-	if len(listing.Stashes) > 0 {
-		existing["refs/stash"] = listing.Stashes[0]
-	}
 	updates, stashes, err := e.restorePlan(ctx, archive, digest, m, existing, listing.Head)
 	if err != nil {
 		return fail(err)
 	}
+	// A previous boot may have stopped between two stash stores. The
+	// listing is newest first, while installation starts with the oldest.
+	if len(listing.Stashes) > len(stashes) {
+		return fail(errors.New("unexpected stashes on the checkout disk"))
+	}
+	for i, id := range listing.Stashes {
+		if id != stashes[len(listing.Stashes)-1-i].Commit {
+			return fail(errors.New("the checkout stash order changed during restore"))
+		}
+	}
+	stashes = stashes[len(listing.Stashes):]
 	pack, writer := io.Pipe()
 	packed := make(chan struct{})
 	go func() {

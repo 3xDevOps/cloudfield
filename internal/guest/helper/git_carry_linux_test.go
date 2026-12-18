@@ -24,13 +24,14 @@ func TestAVMCheckoutsGitWorkIsCarriedToItsNextDisk(t *testing.T) {
 	t.Cleanup(func() { pairCarriesGitWork = false })
 	p := newGitPair(t, nil)
 	ctx := testContext(t)
-	for _, name := range []string{"older", "newer"} {
+	for _, name := range []string{"older", "middle", "newer"} {
 		if err := os.WriteFile(filepath.Join(p.checkout, "stashed.txt"), []byte(name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		runGit(t, p.checkout, "stash", "push", "--quiet", "--include-untracked", "-m", name)
 	}
-	older, newer := runGit(t, p.checkout, "rev-parse", "stash@{1}"), runGit(t, p.checkout, "rev-parse", "stash@{0}")
+	older := runGit(t, p.checkout, "rev-parse", "stash@{2}")
+	middle, newer := runGit(t, p.checkout, "rev-parse", "stash@{1}"), runGit(t, p.checkout, "rev-parse", "stash@{0}")
 	runGit(t, p.checkout, "tag", "-a", "-m", "local", "local")
 	tag := runGit(t, p.checkout, "rev-parse", "refs/tags/local")
 	runGit(t, p.checkout, "update-ref", "refs/custom/thing", p.base)
@@ -79,15 +80,20 @@ func TestAVMCheckoutsGitWorkIsCarriedToItsNextDisk(t *testing.T) {
 	if err = client.Setup(ctx, []guest.Checkout{id}); err != nil {
 		t.Fatal(err)
 	}
-	for boot := range 2 {
+	for boot := range 3 {
 		if err = p.host.RestoreVMCheckoutCarry(ctx, testRun, client); err != nil {
 			t.Fatalf("boot %d: %v", boot, err)
 		}
-		if got := runGit(t, disk, "stash", "list", "--format=%H"); got != newer+"\n"+older {
-			t.Fatalf("boot %d: stash list = %q, want newer then older", boot, got)
+		if got := runGit(t, disk, "stash", "list", "--format=%H"); got != newer+"\n"+middle+"\n"+older {
+			t.Fatalf("boot %d: stash list = %q, want newest first", boot, got)
 		}
 		if got := runGit(t, disk, "rev-parse", "refs/tags/local", "refs/custom/thing"); got != tag+"\n"+p.base {
 			t.Fatalf("boot %d: the tag and the other ref = %q", boot, got)
+		}
+		if boot == 0 {
+			// Reproduce an interrupted restore after storing the oldest stash.
+			runGit(t, disk, "stash", "drop", "--quiet")
+			runGit(t, disk, "stash", "drop", "--quiet")
 		}
 	}
 	runGit(t, disk, "fsck", "--connectivity-only", "--no-dangling")

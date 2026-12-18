@@ -121,6 +121,13 @@ func reopenProven(t *testing.T, s carriedSession, m carryManifest) string {
 	return next
 }
 
+func writeCarryFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Each kind of git work a release cannot commit is built alone in a
 // session, released, and proven back in the next checkout after the
 // workspace repository lost every branch.
@@ -129,12 +136,6 @@ func TestRestoreProof(t *testing.T) {
 	git := func(t *testing.T, dir string, args ...string) string {
 		t.Helper()
 		return runCheckoutGit(t, dir, append(agent, args...)...)
-	}
-	write := func(t *testing.T, path, content string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
 	}
 	type fixture struct {
 		// build leaves the work in s's checkout and returns what check
@@ -159,10 +160,10 @@ func TestRestoreProof(t *testing.T) {
 		"stashes": {
 			build: func(t *testing.T, s carriedSession) map[string]string {
 				for _, content := range []string{"oldest\n", "middle\n"} {
-					write(t, filepath.Join(s.checkout, "work"), content)
+					writeCarryFile(t, filepath.Join(s.checkout, "work"), content)
 					git(t, s.checkout, "stash", "push", "--quiet", "-m", strings.TrimSpace(content))
 				}
-				write(t, filepath.Join(s.checkout, "untracked"), "newest\n")
+				writeCarryFile(t, filepath.Join(s.checkout, "untracked"), "newest\n")
 				git(t, s.checkout, "stash", "push", "--quiet", "--include-untracked", "-m", "newest")
 				return map[string]string{"list": runCheckoutGit(t, s.checkout, "stash", "list", "--format=%H")}
 			},
@@ -204,7 +205,7 @@ func TestRestoreProof(t *testing.T) {
 					git(t, s.checkout, "worktree", "add", "--quiet", "-b", "in-"+name, name, s.base)
 					want[name] = commitRandom(t, dir, name, 64)
 				}
-				write(t, filepath.Join(s.checkout, "dirty", "uncommitted"), "kept\n")
+				writeCarryFile(t, filepath.Join(s.checkout, "dirty", "uncommitted"), "kept\n")
 				return want
 			},
 			check: func(t *testing.T, next string, carried, want map[string]string) {
@@ -227,8 +228,8 @@ func TestRestoreProof(t *testing.T) {
 				if err := os.Mkdir(rebase, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				write(t, filepath.Join(rebase, "orig-head"), head+"\n")
-				write(t, filepath.Join(rebase, "onto"), s.base+"\n")
+				writeCarryFile(t, filepath.Join(rebase, "orig-head"), head+"\n")
+				writeCarryFile(t, filepath.Join(rebase, "onto"), s.base+"\n")
 				return map[string]string{"operations/0/rebase-merge/orig-head": head, "operations/1/rebase-merge/onto": s.base}
 			},
 			check: func(t *testing.T, _ string, carried, want map[string]string) {
@@ -241,10 +242,10 @@ func TestRestoreProof(t *testing.T) {
 		},
 		"staging": {
 			build: func(t *testing.T, s carriedSession) map[string]string {
-				write(t, filepath.Join(s.checkout, "work"), "staged\n")
+				writeCarryFile(t, filepath.Join(s.checkout, "work"), "staged\n")
 				runCheckoutGit(t, s.checkout, "add", "work")
 				staged := runCheckoutGit(t, s.checkout, "write-tree")
-				write(t, filepath.Join(s.checkout, "work"), "left unstaged\n")
+				writeCarryFile(t, filepath.Join(s.checkout, "work"), "left unstaged\n")
 				return map[string]string{"staged": staged}
 			},
 			check: func(t *testing.T, next string, carried, want map[string]string) {
@@ -346,5 +347,59 @@ func TestAnUntrustedListingIsRefused(t *testing.T) {
 	}))
 	if err != nil || len(m.Refs) != 1 || m.Refs[0].Name != "tags/v1" {
 		t.Fatalf("manifestOf = %+v, %v, want the tag alone", m, err)
+	}
+}
+
+func TestCarryRestoresTagsAcrossPrefixConflicts(t *testing.T) {
+	for local, other := range map[string]string{"release": "release/v1", "release/v1": "release"} {
+		t.Run(local, func(t *testing.T) {
+			s := newProofSession(t)
+			runCheckoutGit(t, s.checkout, "tag", local)
+			want := runCheckoutGit(t, s.checkout, "rev-parse", "HEAD")
+			releaseProven(t, s)
+			runCheckoutGit(t, s.repo, "tag", other, s.base)
+			next := filepath.Join(t.TempDir(), "clone")
+			runCheckoutGit(t, s.repo, "clone", "--branch", "main", s.repo, next)
+			if err := s.e.restoreCarry(t.Context(), "run1", s.repo, next); err != nil {
+				t.Fatal(err)
+			}
+			if got := carriedRefs(t, next)["tags/"+local]; got != want {
+				t.Fatalf("carried tag %q at %q, want %q", local, got, want)
+			}
+			if got := runCheckoutGit(t, next, "rev-parse", "refs/tags/"+other); got != s.base {
+				t.Fatalf("moved the workspace tag to %q", got)
+			}
+		})
+	}
+}
+
+func TestCarryRetainsNamesThatCannotRoundTrip(t *testing.T) {
+	s := newProofSession(t)
+	for _, suffix := range []string{"\xfe", "\xff"} {
+		runCheckoutGit(t, s.checkout, "tag", "name-"+suffix)
+	}
+	if receipts, err := s.e.CheckAndCarry(t.Context(), "run1"); err == nil || len(receipts) != 0 {
+		t.Fatalf("accepted lossy names: %+v, %v", receipts, err)
+	}
+	for _, suffix := range []string{"\xfe", "\xff"} {
+		runCheckoutGit(t, s.checkout, "rev-parse", "refs/tags/name-"+suffix)
+	}
+}
+
+func TestCarryKeepsARebaseAutostash(t *testing.T) {
+	s := newProofSession(t)
+	writeCarryFile(t, filepath.Join(s.checkout, "work"), "unfinished\n")
+	autostash := runCheckoutGit(t, s.checkout, append(strings.Fields(testAuthor), "stash", "create")...)
+	runCheckoutGit(t, s.checkout, "reset", "--hard", "HEAD")
+	rebase := filepath.Join(s.checkout, ".git", "rebase-merge")
+	if err := os.Mkdir(rebase, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCarryFile(t, filepath.Join(rebase, "orig-head"), s.base+"\n")
+	writeCarryFile(t, filepath.Join(rebase, "autostash"), autostash+"\n")
+	_, m := releaseProven(t, s)
+	next := reopenProven(t, s, m)
+	if got := runCheckoutGit(t, next, "show", autostash+":work"); got != "unfinished" {
+		t.Fatalf("rebase autostash content %q", got)
 	}
 }
