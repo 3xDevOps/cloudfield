@@ -422,6 +422,7 @@ type sidecar struct {
 	WorkspaceID     string            `json:"workspace_id"`
 	Mode            domain.LaunchMode `json:"mode,omitempty"`
 	AppServer       bool              `json:"app_server,omitempty"`
+	AgentStartedAt  time.Time         `json:"agent_started_at,omitzero"`
 	ServerTurn      bool              `json:"server_turn,omitempty"`
 	IdleWake        bool              `json:"idle_wake,omitempty"`
 	Paused          bool              `json:"paused"`
@@ -598,6 +599,7 @@ func (e *supervised) sidecar() sidecar {
 		WorkspaceID:         string(e.workspaceID),
 		Mode:                e.launchMode,
 		AppServer:           e.appServer,
+		AgentStartedAt:      e.agentStartedAt,
 		ServerTurn:          e.serverTurn,
 		IdleWake:            e.idleWake,
 		Paused:              e.paused,

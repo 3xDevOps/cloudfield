@@ -43,9 +43,9 @@ const mergeCodeTTL = 10 * time.Minute
 // mergeCodeBytes is 80 bits, 16 base32 characters.
 const mergeCodeBytes = 10
 
-// cleanUpLimit bounds the clean-up after a merge or a member removal has
-// committed, which does not stop when the caller's connection closes, so
-// a stalled call cannot hold its locks or a server shutdown.
+// cleanUpLimit bounds what follows a committed change that takes access
+// away, which does not stop when the caller's connection closes, so a
+// stalled call cannot hold its locks or a server shutdown.
 const cleanUpLimit = 30 * time.Second
 
 func (s *Server) mergeStore() (store.MergeStore, *protocol.Error) {

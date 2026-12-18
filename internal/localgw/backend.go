@@ -587,6 +587,7 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberRulesDismiss:            true,
 	// A replay after a write that landed answers that the preview changed.
 	protocol.MethodMemberImport: true,
+	protocol.MethodMemoryPush:   true,
 	// A replayed sign-ins import answers that the plan changed after it
 	// added the logins; a replayed export makes a second file, audit entry
 	// and notice.
