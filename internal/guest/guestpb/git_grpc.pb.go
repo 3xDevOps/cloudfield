@@ -131,8 +131,9 @@ type GitClient interface {
 	Uncarried(ctx context.Context, in *UncarriedRequest, opts ...grpc.CallOption) (*UncarriedReply, error)
 	// Carry lists the checkout's git work that a commit of its files does
 	// not hold: its HEAD, its refs, its stashes, the heads of its linked
-	// worktrees and of an operation in progress.
-	Carry(ctx context.Context, in *CarryRequest, opts ...grpc.CallOption) (*CarryReply, error)
+	// worktrees and of an operation in progress. The listing comes in parts,
+	// each within one message's size; the first holds the HEAD.
+	Carry(ctx context.Context, in *CarryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CarryReply], error)
 }
 
 type gitClient struct {
@@ -396,15 +397,24 @@ func (c *gitClient) Uncarried(ctx context.Context, in *UncarriedRequest, opts ..
 	return out, nil
 }
 
-func (c *gitClient) Carry(ctx context.Context, in *CarryRequest, opts ...grpc.CallOption) (*CarryReply, error) {
+func (c *gitClient) Carry(ctx context.Context, in *CarryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CarryReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CarryReply)
-	err := c.cc.Invoke(ctx, Git_Carry_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[7], Git_Carry_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[CarryRequest, CarryReply]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Git_CarryClient = grpc.ServerStreamingClient[CarryReply]
 
 // GitServer is the server API for Git service.
 // All implementations must embed UnimplementedGitServer
@@ -489,8 +499,9 @@ type GitServer interface {
 	Uncarried(context.Context, *UncarriedRequest) (*UncarriedReply, error)
 	// Carry lists the checkout's git work that a commit of its files does
 	// not hold: its HEAD, its refs, its stashes, the heads of its linked
-	// worktrees and of an operation in progress.
-	Carry(context.Context, *CarryRequest) (*CarryReply, error)
+	// worktrees and of an operation in progress. The listing comes in parts,
+	// each within one message's size; the first holds the HEAD.
+	Carry(*CarryRequest, grpc.ServerStreamingServer[CarryReply]) error
 	mustEmbedUnimplementedGitServer()
 }
 
@@ -567,8 +578,8 @@ func (UnimplementedGitServer) Sync(grpc.BidiStreamingServer[SyncChunk, SyncChunk
 func (UnimplementedGitServer) Uncarried(context.Context, *UncarriedRequest) (*UncarriedReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Uncarried not implemented")
 }
-func (UnimplementedGitServer) Carry(context.Context, *CarryRequest) (*CarryReply, error) {
-	return nil, status.Error(codes.Unimplemented, "method Carry not implemented")
+func (UnimplementedGitServer) Carry(*CarryRequest, grpc.ServerStreamingServer[CarryReply]) error {
+	return status.Error(codes.Unimplemented, "method Carry not implemented")
 }
 func (UnimplementedGitServer) mustEmbedUnimplementedGitServer() {}
 func (UnimplementedGitServer) testEmbeddedByValue()             {}
@@ -918,23 +929,16 @@ func _Git_Uncarried_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Git_Carry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CarryRequest)
-	if err := dec(in); err != nil {
-		return nil, err
+func _Git_Carry_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(CarryRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
 	}
-	if interceptor == nil {
-		return srv.(GitServer).Carry(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Git_Carry_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(GitServer).Carry(ctx, req.(*CarryRequest))
-	}
-	return interceptor(ctx, in, info, handler)
+	return srv.(GitServer).Carry(m, &grpc.GenericServerStream[CarryRequest, CarryReply]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Git_CarryServer = grpc.ServerStreamingServer[CarryReply]
 
 // Git_ServiceDesc is the grpc.ServiceDesc for Git service.
 // It's only intended for direct use with grpc.RegisterService,
@@ -1003,10 +1007,6 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "Uncarried",
 			Handler:    _Git_Uncarried_Handler,
 		},
-		{
-			MethodName: "Carry",
-			Handler:    _Git_Carry_Handler,
-		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -1046,6 +1046,11 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _Git_Sync_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "Carry",
+			Handler:       _Git_Carry_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "git.proto",

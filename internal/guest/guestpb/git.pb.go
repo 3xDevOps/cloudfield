@@ -1462,9 +1462,14 @@ func (x *StageRequest) GetPurpose() StageRequest_Purpose {
 }
 
 type StageReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tree          string                 `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
-	Head          string                 `protobuf:"bytes,2,opt,name=head,proto3" json:"head,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Tree  string                 `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
+	Head  string                 `protobuf:"bytes,2,opt,name=head,proto3" json:"head,omitempty"`
+	// staged, for a commit, is the tree of the checkout's index as it stood
+	// before the stage. When git cannot write one, as for an index with
+	// conflicts, staged is empty and staged_error is git's reason.
+	Staged        string `protobuf:"bytes,3,opt,name=staged,proto3" json:"staged,omitempty"`
+	StagedError   string `protobuf:"bytes,4,opt,name=staged_error,json=stagedError,proto3" json:"staged_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1509,6 +1514,20 @@ func (x *StageReply) GetTree() string {
 func (x *StageReply) GetHead() string {
 	if x != nil {
 		return x.Head
+	}
+	return ""
+}
+
+func (x *StageReply) GetStaged() string {
+	if x != nil {
+		return x.Staged
+	}
+	return ""
+}
+
+func (x *StageReply) GetStagedError() string {
+	if x != nil {
+		return x.StagedError
 	}
 	return ""
 }
@@ -3336,11 +3355,13 @@ const file_git_proto_rawDesc = "" +
 	"\aPurpose\x12\x17\n" +
 	"\x13PURPOSE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePURPOSE_COMMIT\x10\x01\x12\x14\n" +
-	"\x10PURPOSE_EVIDENCE\x10\x02\"4\n" +
+	"\x10PURPOSE_EVIDENCE\x10\x02\"o\n" +
 	"\n" +
 	"StageReply\x12\x12\n" +
 	"\x04tree\x18\x01 \x01(\tR\x04tree\x12\x12\n" +
-	"\x04head\x18\x02 \x01(\tR\x04head\"A\n" +
+	"\x04head\x18\x02 \x01(\tR\x04head\x12\x16\n" +
+	"\x06staged\x18\x03 \x01(\tR\x06staged\x12!\n" +
+	"\fstaged_error\x18\x04 \x01(\tR\vstagedError\"A\n" +
 	"\tRefUpdate\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x10\n" +
 	"\x03new\x18\x02 \x01(\tR\x03new\x12\x10\n" +
@@ -3451,7 +3472,7 @@ const file_git_proto_rawDesc = "" +
 	"\tworktrees\x18\x05 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\tworktrees\x12;\n" +
 	"\n" +
 	"operations\x18\x06 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\n" +
-	"operations2\x8d\r\n" +
+	"operations2\x8f\r\n" +
 	"\x03Git\x12C\n" +
 	"\x05Setup\x12\x1d.aether.guest.v1.SetupRequest\x1a\x1b.aether.guest.v1.SetupReply\x12C\n" +
 	"\x05Watch\x12\x19.aether.guest.v1.WatchAck\x1a\x1b.aether.guest.v1.WatchEvent(\x010\x01\x12C\n" +
@@ -3476,8 +3497,8 @@ const file_git_proto_rawDesc = "" +
 	"\x04Find\x12\x1c.aether.guest.v1.FindRequest\x1a\x1a.aether.guest.v1.FindReply\x12F\n" +
 	"\x06Search\x12\x1e.aether.guest.v1.SearchRequest\x1a\x1c.aether.guest.v1.SearchReply\x12B\n" +
 	"\x04Sync\x12\x1a.aether.guest.v1.SyncChunk\x1a\x1a.aether.guest.v1.SyncChunk(\x010\x01\x12O\n" +
-	"\tUncarried\x12!.aether.guest.v1.UncarriedRequest\x1a\x1f.aether.guest.v1.UncarriedReply\x12C\n" +
-	"\x05Carry\x12\x1d.aether.guest.v1.CarryRequest\x1a\x1b.aether.guest.v1.CarryReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\tUncarried\x12!.aether.guest.v1.UncarriedRequest\x1a\x1f.aether.guest.v1.UncarriedReply\x12E\n" +
+	"\x05Carry\x12\x1d.aether.guest.v1.CarryRequest\x1a\x1b.aether.guest.v1.CarryReply0\x01B7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_git_proto_rawDescOnce sync.Once
