@@ -3,6 +3,7 @@ package sharedhost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"sync"
 	"time"
@@ -38,6 +39,9 @@ type OutboxConfig struct {
 	// the oldest goes and is counted as lost.
 	MaxRecords int
 	MaxEvents  int
+	// SendTimeout is how long the sink may take with one batch. A batch
+	// not taken by then counts as refused.
+	SendTimeout time.Duration
 	// EventGap is the least time between two events of one kind about
 	// one session, so a VM over a limit for an hour is not an hour of
 	// events.
@@ -85,7 +89,7 @@ type Outbox struct {
 }
 
 func NewOutbox(cfg OutboxConfig) (*Outbox, error) {
-	if cfg.Sink == nil || cfg.Owner == nil || cfg.MaxRecords <= 0 || cfg.MaxEvents <= 0 ||
+	if cfg.Sink == nil || cfg.Owner == nil || cfg.MaxRecords <= 0 || cfg.MaxEvents <= 0 || cfg.SendTimeout <= 0 ||
 		cfg.EventGap <= 0 || cfg.Window <= 0 || cfg.DistinctDst <= 0 || cfg.DistinctPorts <= 0 {
 		return nil, errors.New("shared host: the outbox has a value that is not set")
 	}
@@ -182,8 +186,10 @@ func (o *Outbox) Lost() (records, events uint64) {
 	return o.lostRecords, o.lostEvents
 }
 
-// Flush gives the sink everything queued, in order. What the sink does
-// not take stays queued, ahead of what came in meanwhile.
+// Flush gives the sink everything queued, in order. Records and events
+// go at the same time, each within SendTimeout, so a sink slow with one
+// does not hold the other. What the sink does not take stays queued,
+// ahead of what came in meanwhile.
 func (o *Outbox) Flush(ctx context.Context) error {
 	o.sending.Lock()
 	defer o.sending.Unlock()
@@ -192,13 +198,17 @@ func (o *Outbox) Flush(ctx context.Context) error {
 	o.records, o.events = nil, nil
 	o.mu.Unlock()
 
+	ctx, cancel := context.WithTimeout(ctx, o.cfg.SendTimeout)
+	defer cancel()
 	var flowErr, eventErr error
+	var wg sync.WaitGroup
 	if len(records) > 0 {
-		flowErr = o.cfg.Sink.Flows(ctx, records)
+		wg.Go(func() { flowErr = send(ctx, func() error { return o.cfg.Sink.Flows(ctx, records) }) })
 	}
 	if len(events) > 0 {
-		eventErr = o.cfg.Sink.Events(ctx, events)
+		wg.Go(func() { eventErr = send(ctx, func() error { return o.cfg.Sink.Events(ctx, events) }) })
 	}
+	wg.Wait()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if flowErr != nil {
@@ -210,6 +220,21 @@ func (o *Outbox) Flush(ctx context.Context) error {
 	return errors.Join(flowErr, eventErr)
 }
 
+// send runs call and returns when it does or when ctx ends, whichever is
+// first: a sink that ignores its context cannot hold a flush. A call that
+// ends after ctx counts as refused, so its batch is offered again and the
+// sink may see it twice.
+func send(ctx context.Context, call func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- call() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("shared host: the sink did not take a batch: %w", ctx.Err())
+	}
+}
+
 // requeue puts unsent before newer and keeps the newest limit of them.
 func requeue[T any](unsent, newer []T, limit int, lost uint64) ([]T, uint64) {
 	all := append(unsent, newer...)
@@ -219,24 +244,33 @@ func requeue[T any](unsent, newer []T, limit int, lost uint64) ([]T, uint64) {
 	return all, lost
 }
 
-// Run flushes every interval until ctx ends, then once more. A sink's
-// error is given to failed and the batch is offered again at the next
-// interval.
+// ErrLost is the error Run gives failed when records or events were
+// pushed out unsent since it last said so.
+var ErrLost = errors.New("shared host: flow records or events were lost unsent")
+
+// Run flushes every interval until ctx ends, then once more. interval and
+// SendTimeout together must fit DeliverWithin, so nothing waits here
+// longer than that while the sink takes batches. A sink's error, and
+// ErrLost with the counts, are given to failed; a refused batch is
+// offered again at the next interval.
 func (o *Outbox) Run(ctx context.Context, interval time.Duration, failed func(error)) error {
-	if interval <= 0 || interval > DeliverWithin {
-		return errors.New("shared host: the outbox must flush at least every " + DeliverWithin.String())
+	if interval <= 0 || interval+o.cfg.SendTimeout > DeliverWithin {
+		return fmt.Errorf("shared host: a flush every %s that may take %s does not fit %s", interval, o.cfg.SendTimeout, DeliverWithin)
 	}
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
+	var saidRecords, saidEvents uint64
 	for {
 		select {
 		case <-ctx.Done():
-			last, cancel := context.WithTimeout(context.WithoutCancel(ctx), interval)
-			defer cancel()
-			return o.Flush(last)
+			return o.Flush(context.WithoutCancel(ctx))
 		case <-tick.C:
 			if err := o.Flush(ctx); err != nil {
 				failed(err)
+			}
+			if records, events := o.Lost(); records != saidRecords || events != saidEvents {
+				saidRecords, saidEvents = records, events
+				failed(fmt.Errorf("%w: %d records and %d events so far", ErrLost, records, events))
 			}
 		}
 	}

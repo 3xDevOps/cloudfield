@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,9 +22,15 @@ type fakeSink struct {
 	// during runs inside Flows, as a record that arrives while a batch is
 	// on its way.
 	during func()
+	// stuck, when set, holds Flows until it is closed, whatever its
+	// context says.
+	stuck chan struct{}
 }
 
 func (s *fakeSink) Flows(_ context.Context, records []FlowRecord) error {
+	if s.stuck != nil {
+		<-s.stuck
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.during != nil {
@@ -71,7 +78,7 @@ func testOutbox(t *testing.T, change func(*OutboxConfig)) (*Outbox, *fakeSink, *
 			}
 			return "", "", false
 		},
-		MaxRecords: 5, MaxEvents: 3, EventGap: time.Minute,
+		MaxRecords: 5, MaxEvents: 3, SendTimeout: 2 * time.Second, EventGap: time.Minute,
 		Window: time.Minute, DistinctDst: 3, DistinctPorts: 4,
 	}
 	if change != nil {
@@ -101,7 +108,7 @@ func kinds(events []Event) []string {
 func TestNewOutboxRefusesAnUnsetValue(t *testing.T) {
 	sink := &fakeSink{}
 	owner := func(string) (teamkey.Key, string, bool) { return "", "", false }
-	full := OutboxConfig{Sink: sink, Owner: owner, MaxRecords: 1, MaxEvents: 1, EventGap: 1, Window: 1, DistinctDst: 1, DistinctPorts: 1}
+	full := OutboxConfig{Sink: sink, Owner: owner, MaxRecords: 1, MaxEvents: 1, SendTimeout: 1, EventGap: 1, Window: 1, DistinctDst: 1, DistinctPorts: 1}
 	if _, err := NewOutbox(full); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +117,7 @@ func TestNewOutboxRefusesAnUnsetValue(t *testing.T) {
 		"no owner":      func(c *OutboxConfig) { c.Owner = nil },
 		"no record cap": func(c *OutboxConfig) { c.MaxRecords = 0 },
 		"no event cap":  func(c *OutboxConfig) { c.MaxEvents = 0 },
+		"no timeout":    func(c *OutboxConfig) { c.SendTimeout = 0 },
 		"no gap":        func(c *OutboxConfig) { c.EventGap = 0 },
 		"no window":     func(c *OutboxConfig) { c.Window = 0 },
 		"no dst count":  func(c *OutboxConfig) { c.DistinctDst = 0 },
@@ -277,10 +285,109 @@ func TestEventsAreBounded(t *testing.T) {
 	}
 }
 
+// A sink that hangs on records, deaf to its context, holds neither the
+// events nor the flush past the send timeout, and its records are offered
+// again.
+func TestFlushDoesNotWaitForAStuckSink(t *testing.T) {
+	o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.SendTimeout = 300 * time.Millisecond })
+	sink.stuck = make(chan struct{})
+	o.Record(flow(teamA, "s1", "203.0.113.1", 1))
+	o.Dropped("aether-vm net.flood ", "aethervm1")
+	start := time.Now()
+	err := o.Flush(context.Background())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Flush = %v, want the deadline", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("Flush took %s with a stuck sink", took)
+	}
+	sink.mu.Lock()
+	events, flows := len(sink.events), len(sink.flows)
+	sink.mu.Unlock()
+	if events != 1 || flows != 0 {
+		t.Fatalf("%d events and %d records in the sink, want 1 and 0", events, flows)
+	}
+	close(sink.stuck)
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.events) != 1 {
+		t.Fatalf("%d events after the second flush, want 1", len(sink.events))
+	}
+	if n := len(sink.flows); n < 1 || n > 2 || sink.flows[n-1].DstPort != 1 {
+		t.Fatalf("flows = %+v", sink.flows)
+	}
+}
+
+// A flush whose context is already over sends nothing and loses nothing.
+func TestFlushCanceledKeepsEverything(t *testing.T) {
+	o, sink, _ := testOutbox(t, nil)
+	sink.stuck = make(chan struct{})
+	o.Record(flow(teamA, "s1", "203.0.113.1", 1))
+	o.Dropped("aether-vm net.rate ", "aethervm1")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := o.Flush(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Flush = %v, want canceled", err)
+	}
+	close(sink.stuck)
+	if records, events := o.Lost(); records != 0 || events != 0 {
+		t.Fatalf("lost %d records and %d events", records, events)
+	}
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.flows) < 1 || len(sink.events) < 1 {
+		t.Fatalf("%d records and %d events in the sink", len(sink.flows), len(sink.events))
+	}
+}
+
+// What a long outage pushes out is told to the caller, with the counts,
+// once for each change.
+func TestRunSurfacesLosses(t *testing.T) {
+	o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.MaxRecords = 2 })
+	sink.setDown(true)
+	for port := range uint16(5) {
+		o.Record(flow(teamA, "s1", "203.0.113.1", port))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failures := make(chan error, 1000)
+	done := make(chan error, 1)
+	go func() { done <- o.Run(ctx, 5*time.Millisecond, func(err error) { failures <- err }) }()
+	deadline := time.After(10 * time.Second)
+	lost := 0
+	for seen := 0; seen < 20; seen++ {
+		select {
+		case err := <-failures:
+			if errors.Is(err, ErrLost) {
+				lost++
+				if !strings.Contains(err.Error(), "3 records and 0 events") {
+					t.Fatalf("loss = %v", err)
+				}
+			}
+		case <-deadline:
+			t.Fatal("no failure was reported")
+		}
+	}
+	if lost != 1 {
+		t.Fatalf("the same loss was reported %d times", lost)
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("Run ended with the sink down and no error")
+	}
+}
+
 func TestRunFlushesOnTimeAndAtTheEnd(t *testing.T) {
 	o, sink, _ := testOutbox(t, nil)
-	if err := o.Run(context.Background(), DeliverWithin+time.Second, nil); err == nil {
-		t.Fatal("an interval past the limit: no error")
+	// 2 s to send leaves 8 s between flushes.
+	if err := o.Run(context.Background(), 8*time.Second+time.Millisecond, nil); err == nil {
+		t.Fatal("an interval and a send that pass the limit together: no error")
 	}
 	if err := o.Run(context.Background(), 0, nil); err == nil {
 		t.Fatal("no interval: no error")
