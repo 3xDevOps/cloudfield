@@ -125,6 +125,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	if s.cfg.ScopedSessions && (!s.sessionVMs() || run == nil && purpose != EnvironmentPurposeTerminal) {
 		return nil, fmt.Errorf("scheduler: %w need the VM runtime, whose file service serves a session only the paths it is given, and a session to scope", ErrScopedSessions)
 	}
+	if s.cfg.ScopedSessions && s.cfg.VMUnloadAfter <= 0 && purpose == EnvironmentPurposeRun {
+		return nil, fmt.Errorf("scheduler: %w need a stop mark above zero: without one an idle session's memory would be saved to disk", ErrScopedSessions)
+	}
 	image := member.Image
 	if image == "" {
 		image = s.cfg.StandardImage

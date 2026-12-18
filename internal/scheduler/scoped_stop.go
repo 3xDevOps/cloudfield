@@ -20,6 +20,18 @@ func (s *Scheduler) staysPausedLocked(e *supervised) bool {
 	return !s.resumes(e.harness) || len(e.pendingInputs) > 0 || len(e.sudo) > 0
 }
 
+// stopScoped is stopVMKeepingDisks for a scoped session, whose token no
+// stopped VM keeps: its next wake asks for a new one.
+func (s *Scheduler) stopScoped(ctx context.Context, entry *supervised, why, note string) error {
+	if err := s.stopVMKeepingDisks(ctx, entry, why, note); err != nil {
+		return err
+	}
+	if err := s.dropRepositoryToken(entry.runID); err != nil {
+		slog.Warn("scheduler: remove a stopped session's repository token", "run", entry.runID, "error", err)
+	}
+	return nil
+}
+
 // pauseRecoveredAsleep pauses in memory the running VM of a scoped session
 // recovery adopted asleep, where an unscoped one is saved to disk: no
 // memory of a scoped session is written there. One a server left frozen

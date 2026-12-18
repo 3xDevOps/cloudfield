@@ -205,7 +205,7 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	if scoped {
 		s.mu.Unlock()
 		defer s.publishSleep(entry)
-		return s.stopVMKeepingDisks(ctx, entry, "which reached its stop mark", stoppedAtMarkNote)
+		return s.stopScoped(ctx, entry, "which reached its stop mark", stoppedAtMarkNote)
 	}
 	if held {
 		entry.sleeping = true

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -139,9 +141,39 @@ func (s *Scheduler) repositoryTokenMounts(ctx context.Context, run *domain.Run, 
 	return []runtime.Mount{{HostPath: dir, ContainerPath: repositoryTokenMount, ReadOnly: true}}, nil
 }
 
-// renewRepositoryTokens replaces the token of each awake scoped session
-// that has repositoryTokenRenew or less to live, and removes the token of
-// each whose VM is stopped: its next start asks for a new one.
+// freshRepositoryToken gives run's scoped session a token with more than
+// repositoryTokenRenew to live, where its plan gave it one. A token that
+// cannot be had leaves it none. Caller holds the run's lifecycleMu.
+func (s *Scheduler) freshRepositoryToken(ctx context.Context, run domain.RunID) error {
+	if s.cfg.RepositoryTokens == nil || !s.cfg.ScopedSessions {
+		return nil
+	}
+	state, err := s.repositoryTokenState(run)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && time.Until(state.ExpiresAt) > repositoryTokenRenew {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.fetchRepositoryToken(ctx, run, state.Repository)
+}
+
+// dropRepositoryToken removes the token run's session reads. Caller holds
+// the run's lifecycleMu.
+func (s *Scheduler) dropRepositoryToken(run domain.RunID) error {
+	state, err := s.repositoryTokenState(run)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && state.ExpiresAt.IsZero() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.writeRepositoryToken(run, state.Repository, repotoken.Token{})
+}
+
+// renewRepositoryTokens keeps the token of each awake scoped session
+// fresh, and removes one a stopped VM was left with. A wake and a stop do
+// both themselves; a session one of them holds is left to it.
 func (s *Scheduler) renewRepositoryTokens(ctx context.Context) {
 	if s.cfg.RepositoryTokens == nil || !s.cfg.ScopedSessions || !s.repositoryTokensRenewing.CompareAndSwap(false, true) {
 		return
@@ -151,26 +183,25 @@ func (s *Scheduler) renewRepositoryTokens(ctx context.Context) {
 		defer s.wg.Done()
 		defer s.repositoryTokensRenewing.Store(false)
 		s.mu.Lock()
-		stopped := make(map[domain.RunID]bool, len(s.runs))
-		for id, e := range s.runs {
-			if e.asleepSince.IsZero() || !e.asleepRunning {
-				stopped[id] = !e.asleepSince.IsZero()
-			}
-		}
+		entries := slices.Collect(maps.Values(s.runs))
 		s.mu.Unlock()
-		for run, stop := range stopped {
-			state, err := s.repositoryTokenState(run)
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
+		for _, entry := range entries {
+			if !entry.lifecycleMu.TryLock() {
 				continue
-			case err != nil:
-			case stop && !state.ExpiresAt.IsZero():
-				err = s.writeRepositoryToken(run, state.Repository, repotoken.Token{})
-			case !stop && time.Until(state.ExpiresAt) <= repositoryTokenRenew:
-				err = s.fetchRepositoryToken(ctx, run, state.Repository)
 			}
+			s.mu.Lock()
+			asleep, running := !entry.asleepSince.IsZero(), entry.asleepRunning
+			s.mu.Unlock()
+			var err error
+			switch {
+			case !asleep:
+				err = s.freshRepositoryToken(ctx, entry.runID)
+			case !running:
+				err = s.dropRepositoryToken(entry.runID)
+			}
+			entry.lifecycleMu.Unlock()
 			if err != nil {
-				slog.Warn("scheduler: renew a session's repository token", "run", run, "error", err)
+				slog.Warn("scheduler: renew a session's repository token", "run", entry.runID, "error", err)
 			}
 		}
 	}()

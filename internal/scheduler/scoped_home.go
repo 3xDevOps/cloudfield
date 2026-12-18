@@ -14,13 +14,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // ErrScopedSessions refuses what --scoped-sessions does not offer.
 var ErrScopedSessions = errors.New("scoped sessions")
 
-const signInScratchTag = "sign-in-"
+const (
+	signInScratchTag = "sign-in-"
+	// scopedTerminalNotice tells a member what an open environment terminal
+	// lets the machine it runs on reach.
+	scopedTerminalNotice = "While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and credential files are hidden from it."
+)
 
 // homeScope is what a scoped session or sign-in sees of its member's home:
 // write are the paths it writes through, read the roots it reads, and
@@ -75,9 +81,7 @@ func scopeFor(profile harness.Profile, signIn, added bool) (homeScope, error) {
 	}
 	scope.read = append(scope.read, ".gitconfig")
 	// The session's account file is a copy of its own.
-	if ac := profile.AccountConfig; ac != nil {
-		scope.denied = append(scope.denied, ac.File, ac.Legacy, path.Join(ac.Dir, path.Base(ac.File)))
-	}
+	scope.denied = append(scope.denied, accountFiles(profile)...)
 	for _, state := range profile.VMState {
 		scope.covered = append(scope.covered, state.Dir)
 	}
@@ -184,6 +188,16 @@ func (h homeScope) check(mounts []runtime.Mount, homes, homePath string) error {
 	return nil
 }
 
+// accountFiles are the member's account file of profile, which may hold an
+// API key, and the agent's backups of it, each relative to the home.
+func accountFiles(profile harness.Profile) []string {
+	ac := profile.AccountConfig
+	if ac == nil {
+		return nil
+	}
+	return []string{ac.File, ac.Legacy, path.Join(ac.Dir, path.Base(ac.File)), path.Join(ac.Dir, memberhome.LoginBackups)}
+}
+
 // scopedHomeLayer is the home of a scoped session or sign-in: a directory
 // of its own, which a session VM keeps on its own disk, in place of the
 // member home.
@@ -223,8 +237,8 @@ func (s *Scheduler) scopedHomeMounts(member domain.MemberID, scope homeScope, pr
 }
 
 // terminalHidden are the paths of the member home at homePath that a scoped
-// environment terminal never sees: every agent's login, and the forge, SSH
-// and GnuPG credentials a carried session's home hides.
+// environment terminal never sees: every agent's login and account file,
+// and the forge, SSH and GnuPG credentials a carried session's home hides.
 func terminalHidden(homePath string) ([]string, error) {
 	hidden, err := carry.HiddenHomePaths(homePath, "", nil)
 	if err != nil {
@@ -235,7 +249,7 @@ func terminalHidden(homePath string) ([]string, error) {
 		if loginErr != nil {
 			return nil, fmt.Errorf("scheduler: %w", loginErr)
 		}
-		for _, rel := range logins {
+		for _, rel := range slices.Concat(logins, accountFiles(profile)) {
 			if !slices.Contains(hidden, rel) {
 				hidden = append(hidden, rel)
 			}

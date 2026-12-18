@@ -536,6 +536,10 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	if err = s.checkWakeLogin(ctx, entry, run); err != nil {
 		return woke{}, err
 	}
+	// Before anything in the sandbox runs again.
+	if tokenErr := s.freshRepositoryToken(ctx, run.ID); tokenErr != nil {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, fmt.Sprintf("This session woke with no GitHub token: %v", tokenErr))
+	}
 	s.mu.Lock()
 	held := entry.asleepHeld
 	s.mu.Unlock()
@@ -646,7 +650,6 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 		entry.asleepSince, entry.memorySaved, entry.loadErr, entry.endedBefore = asleepSince, memorySaved, loadErr, endedBefore
 		return fmt.Errorf("record the wake: %w", err)
 	}
-	s.renewRepositoryTokens(s.superCtx)
 	if !entry.memorySavedAt.IsZero() && !asleepSince.After(entry.memorySavedAt) {
 		entry.lastMemorySave = domain.HeldSpan{From: entry.memorySavedAt, To: entry.quietFrom}
 		entry.memorySavedAt = time.Time{}
@@ -745,7 +748,7 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	s.mu.Unlock()
 	if saver, saving := s.saver(cid); saving {
 		if s.cfg.ScopedSessions {
-			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
+			return s.stopScoped(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
 		}
 		return s.resaveAsleep(ctx, entry, saver)
 	}
@@ -1124,6 +1127,13 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		s.releaseForDisk(entry, fmt.Sprintf(diskReachedReason, protocol.DiskSize(parts.Own()), protocol.DiskSize(s.diskLimit())))
 		return nil
 	}
+	vms, pauses := s.cfg.Runtime.(runtime.HaltRuntime)
+	pauses = pauses && saving && s.cfg.VMUnloadAfter > 0
+	if s.cfg.ScopedSessions && saving && !pauses && !unusable {
+		// No memory of a scoped session is saved to disk.
+		s.endSleep(entry, false)
+		return errStayAwake
+	}
 	if err := s.markAsleep(entry, since); err != nil {
 		s.endSleep(entry, false)
 		return err
@@ -1132,7 +1142,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		defer s.endSleep(entry, true)
 		return s.stopUnusable(ctx, entry, failingSince, probeErr)
 	}
-	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.cfg.VMUnloadAfter > 0 {
+	if pauses {
 		return s.haltLive(ctx, entry, vms)
 	}
 	if saving {

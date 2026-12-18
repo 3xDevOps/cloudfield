@@ -159,7 +159,7 @@ func TestAScopedSessionGetsATokenForItsRepositoryOnly(t *testing.T) {
 	}
 
 	// Awake with time left, the token stays. Near its expiry it is replaced.
-	s.runs = map[domain.RunID]*supervised{"run-1": {}}
+	s.runs = map[domain.RunID]*supervised{"run-1": {runID: "run-1"}}
 	s.renewRepositoryTokens(context.Background())
 	s.wg.Wait()
 	if got := broker.last(t); got != token {
