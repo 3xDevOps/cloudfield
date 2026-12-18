@@ -105,11 +105,12 @@ func (f *teamsFixture) call(team teamkey.Key, req *hostpb.CallRequest) *hostpb.C
 	return reply
 }
 
-// start admits, creates and boots run for team with the same call IDs,
+// start admits, creates and boots run-1 for team with the same call IDs,
 // generation and sequence whichever team asks, and returns the create's
 // answer.
-func (f *teamsFixture) start(team teamkey.Key, run, image string) *hostpb.CallReply {
+func (f *teamsFixture) start(team teamkey.Key, image string) *hostpb.CallReply {
 	f.t.Helper()
+	const run = "run-1"
 	admitted := f.call(team, &hostpb.CallRequest{OpId: "op-admit", RunId: run, Op: "admit", Generation: 1, Seq: 1})
 	if admitted.GetStatus() != hostcall.StatusDone {
 		f.t.Fatalf("admit = %v", admitted)
@@ -138,8 +139,8 @@ func (f *teamsFixture) list(team teamkey.Key) []*hostpb.VMState {
 
 func TestTwoTeamsUseOneSessionCallAndGenerationApart(t *testing.T) {
 	f := newTeamsFixture(t)
-	a := f.start(teamA, "run-1", "image/a:1")
-	b := f.start(teamB, "run-1", "image/b:1")
+	a := f.start(teamA, "image/a:1")
+	b := f.start(teamB, "image/b:1")
 	if a.GetState().GetImage() != "image/a:1" || b.GetState().GetImage() != "image/b:1" || a.GetRepeat() || b.GetRepeat() {
 		t.Fatalf("each team's create answers with its own VM: %v, %v", a, b)
 	}
@@ -199,8 +200,8 @@ func TestTwoTeamsUseOneSessionCallAndGenerationApart(t *testing.T) {
 
 func TestARestartAnswersEachTeamFromItsOwnJournal(t *testing.T) {
 	f := newTeamsFixture(t)
-	f.start(teamA, "run-1", "image/a:1")
-	f.start(teamB, "run-1", "image/b:1")
+	f.start(teamA, "image/a:1")
+	f.start(teamB, "image/b:1")
 	// The journal keeps an answer without its VM's state, so the teams'
 	// answers are told apart by the reservations their admits were given.
 	admit := &hostpb.CallRequest{OpId: "op-admit", RunId: "run-1", Op: "admit", Generation: 1, Seq: 1}
@@ -242,7 +243,7 @@ func TestARestartAnswersEachTeamFromItsOwnJournal(t *testing.T) {
 
 func TestACallWithNoCheckedTeamReachesNothing(t *testing.T) {
 	f := newTeamsFixture(t)
-	f.start(teamA, "run-1", "image/a:1")
+	f.start(teamA, "image/a:1")
 	before := f.engine.called()
 	for name, ctx := range map[string]context.Context{
 		"no link":      t.Context(),
@@ -312,7 +313,7 @@ func TestEveryTeamStartsInTheMachinesOneRoom(t *testing.T) {
 
 func TestATeamListsOnlyItsOwnSessionVMs(t *testing.T) {
 	f := newTeamsFixture(t)
-	f.start(teamA, "run-1", "image/a:1")
+	f.start(teamA, "image/a:1")
 	for _, key := range []string{"run-1", "bare-taaaaaaaaaaaa-run-1", "taaaaaaaaaaaab-run-1", "tlocal-run-1", "taaaaaaaaaaaa-terminal-1"} {
 		f.engine.vms[key] = &vm.VM{Key: key}
 	}
@@ -368,7 +369,7 @@ func TestOneTeamsUnreadableJournalRefusesThatTeamAlone(t *testing.T) {
 	if _, err := f.teams.List(onLink(t, teamB), &hostpb.ListRequest{}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("team B's list = %v", err)
 	}
-	f.start(teamA, "run-1", "image/a:1")
+	f.start(teamA, "image/a:1")
 	if err := os.Remove(filepath.Join(bad, "generations.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -428,8 +429,8 @@ func TestOneGateIsShutForEveryTeam(t *testing.T) {
 
 func TestACallActsOnlyOnTheGenerationItNames(t *testing.T) {
 	f := newTeamsFixture(t)
-	f.start(teamA, "run-1", "image/a:1")
-	f.start(teamB, "run-1", "image/b:1")
+	f.start(teamA, "image/a:1")
+	f.start(teamB, "image/b:1")
 	const key = "taaaaaaaaaaaa-run-1"
 	before := f.engine.called()
 
