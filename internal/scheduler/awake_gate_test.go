@@ -1,0 +1,208 @@
+package scheduler
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func (e *testEnv) setAwake(t *testing.T, settings domain.AwakeSettings) {
+	t.Helper()
+	if err := e.db.SetAwakeSettings(t.Context(), "", settings); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *testEnv) awakeRuns() []domain.RunID {
+	var ids []domain.RunID
+	for _, h := range e.sched.AwakeSessions() {
+		ids = append(ids, h.Run)
+	}
+	return ids
+}
+
+// At a limit of 2 a third start is refused as a start that waits, with the
+// count, and the two holders are listed. A pause frees an awake session,
+// and the paused session's resume then waits in its turn.
+func TestAtTheAwakeLimitAThirdStartWaitsAndTheHoldersAreListed(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	first, _ := e.launchFake(t, "first")
+	second, _ := e.launchFake(t, "second")
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 2})
+
+	_, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "third", "fake", domain.LaunchTUI)
+	var refusal *AwakeRefusal
+	if !errors.As(err, &refusal) || err.Error() != "Waiting for a free session. 2 of 2 awake." || !IsCapacityRefusal(err) {
+		t.Fatalf("third start at a limit of 2 = %v; want it to wait for a free session", err)
+	}
+	if got := e.awakeRuns(); len(got) != 2 || !slices.Contains(got, first.ID) || !slices.Contains(got, second.ID) {
+		t.Fatalf("awake sessions = %v; want %s and %s", got, first.ID, second.ID)
+	}
+
+	if err = e.sched.Pause(ctx, first.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	third, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "third", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatalf("third start after a pause = %v; want it started", err)
+	}
+	if got := e.awakeRuns(); len(got) != 2 || !slices.Contains(got, second.ID) || !slices.Contains(got, third.ID) {
+		t.Fatalf("awake sessions after the pause = %v; want %s and %s", got, second.ID, third.ID)
+	}
+	if err = e.sched.Resume(ctx, first.ID, e.member.ID); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("resume of the paused session at the limit = %v; want it to wait for a free session", err)
+	}
+	if !e.sched.Paused(first.ID) {
+		t.Fatal("the session whose resume was refused is no longer paused")
+	}
+}
+
+// With no setting the gate admits every start and lists nothing as waiting.
+func TestWithNoAwakeSettingEveryStartIsAdmitted(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	for range 3 {
+		hold, err := e.sched.admitAwake(t.Context(), domain.StartAsk{Run: "run-waits", Member: e.member.ID})
+		if err != nil || hold.s != nil {
+			t.Fatalf("admitAwake with no setting = %+v, %v; want no hold and no refusal", hold, err)
+		}
+	}
+	order, err := e.sched.StartOrder(t.Context(), []domain.StartAsk{{Run: "b", Unattended: true}, {Run: "a"}})
+	if err != nil || !slices.Equal(order, []domain.RunID{"b", "a"}) || len(e.sched.awake.waiting) != 0 {
+		t.Fatalf("StartOrder with no setting = %v, %v, %d waiting; want the asks as given and none kept", order, err, len(e.sched.awake.waiting))
+	}
+}
+
+// A free awake session goes to the start that waits first in the order,
+// not to the one that asks first.
+func TestAFreeAwakeSessionGoesToTheEarlierStart(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	earlier := domain.StartAsk{Run: "run-earlier", Member: e.member.ID, AskedAt: time.Now().Add(-time.Hour)}
+	later := domain.StartAsk{Run: "run-later", Member: e.member.ID, AskedAt: time.Now()}
+	helper := domain.StartAsk{Run: "run-helper", Member: e.member.ID, Unattended: true, AskedAt: time.Now().Add(-2 * time.Hour)}
+	order, err := e.sched.StartOrder(ctx, []domain.StartAsk{helper, later, earlier})
+	if err != nil || !slices.Equal(order, []domain.RunID{earlier.Run, later.Run, helper.Run}) {
+		t.Fatalf("StartOrder = %v, %v; want the people's starts, the oldest first, then the helper's", order, err)
+	}
+
+	_, err = e.sched.admitAwake(ctx, later)
+	var refusal *AwakeRefusal
+	if !errors.As(err, &refusal) || !refusal.Behind || err.Error() != "Waiting for a free session. 0 of 1 awake. A start asked for earlier goes first." {
+		t.Fatalf("the later start with a session free = %v; want it behind the earlier one", err)
+	}
+	hold, err := e.sched.admitAwake(ctx, earlier)
+	if err != nil {
+		t.Fatalf("the earlier start = %v; want it admitted", err)
+	}
+	if _, err = e.sched.admitAwake(ctx, later); !errors.As(err, &refusal) || refusal.Behind || refusal.Awake != 1 {
+		t.Fatalf("the later start while the earlier one starts = %v; want 1 of 1 awake", err)
+	}
+	hold.release()
+	if hold, err = e.sched.admitAwake(ctx, later); err != nil {
+		t.Fatalf("the later start once the earlier one failed = %v; want it admitted", err)
+	}
+	hold.release()
+}
+
+func TestOrderStarts(t *testing.T) {
+	t.Parallel()
+	at := func(minutes int) time.Time { return time.Unix(0, 0).Add(time.Duration(minutes) * time.Minute) }
+	asks := []domain.StartAsk{
+		{Run: "helper-old", Member: "ada", Unattended: true, AskedAt: at(0)},
+		{Run: "busy-member", Member: "ada", AskedAt: at(1)},
+		{Run: "idle-member-new", Member: "bob", AskedAt: at(3)},
+		{Run: "idle-member-old", Member: "bob", AskedAt: at(2)},
+	}
+	ids := func(asks []domain.StartAsk) (ids []domain.RunID) {
+		for _, ask := range asks {
+			ids = append(ids, ask.Run)
+		}
+		return ids
+	}
+	awake := map[domain.MemberID]int{"ada": 2}
+	if got, want := ids(orderStarts(slices.Clone(asks), awake, 0)), []domain.RunID{"idle-member-old", "idle-member-new", "busy-member", "helper-old"}; !slices.Equal(got, want) {
+		t.Errorf("order = %v; want %v: people first, the member with the fewest awake, then the oldest", got, want)
+	}
+	if got, want := ids(orderStarts(slices.Clone(asks), awake, peopleBeforeUnattended)), []domain.RunID{"helper-old", "idle-member-old", "idle-member-new", "busy-member"}; !slices.Equal(got, want) {
+		t.Errorf("order after %d starts for people = %v; want %v: one unattended start goes", peopleBeforeUnattended, got, want)
+	}
+}
+
+// The CPU floor refuses the start that would leave the awake sessions less
+// than the floor each of the CPUs the host reserve leaves.
+func TestTheCPUFloorRefusesAStartForRoom(t *testing.T) {
+	cpus := hostCPUs
+	hostCPUs = func() int { return 4 }
+	t.Cleanup(func() { hostCPUs = cpus })
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	e.setAwake(t, domain.AwakeSettings{CPUFloor: 1.5, HostCPUReserve: 1})
+	first, err := e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-a", Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-b", Member: e.member.ID})
+	if err != nil {
+		t.Fatalf("second start at 1.5 CPUs each of 3 = %v; want it admitted", err)
+	}
+	_, err = e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-c", Member: e.member.ID})
+	const want = "Waiting for room on the server. 2 awake sessions at 1.5 CPUs each leave no CPU for another: the server has 4, 1 kept for the host."
+	if err == nil || err.Error() != want || !IsCapacityRefusal(err) {
+		t.Fatalf("third start = %v; want %q", err, want)
+	}
+	first.release()
+	second.release()
+}
+
+// A start that finds no awake session free puts to sleep at once a session
+// that only lingers, long before its sleep delay, and takes the session it
+// frees; the wake of the one that slept then waits in its turn and is made
+// when that session ends.
+func TestAStartThatWaitsPutsALingeringSessionToSleep(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Hour
+		cfg.sleepAnyAgent = true
+	})
+	ctx := t.Context()
+	lingering := e.launchACP(t, "lingers")
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+
+	if _, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "waits", "fake", domain.LaunchACP); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("start at the limit = %v; want it to wait", err)
+	}
+	// The queues try a start that waits again, and each try yields again:
+	// the first found the session still at work on its opening.
+	var started *domain.Run
+	waitFor(t, "the start admitted once the lingering session sleeps", func() bool {
+		run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "waits", "fake", domain.LaunchACP)
+		if err != nil && !errors.Is(err, ErrAwakeLimit) {
+			t.Errorf("start that waits = %v; want it to wait or start", err)
+		}
+		started = run
+		return err == nil || t.Failed()
+	})
+	e.opened(t, started.ID)
+	if got := e.awakeRuns(); !slices.Equal(got, []domain.RunID{started.ID}) {
+		t.Fatalf("awake sessions = %v; want only %s", got, started.ID)
+	}
+	if err := e.sched.WakeRun(ctx, lingering.ID, e.member.ID); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("wake of the session that slept, at the limit = %v; want it to wait", err)
+	}
+	// No queue holds a wake: the scheduler wakes the session when the
+	// session ahead of it frees its awake session.
+	if err := e.sched.Kill(ctx, started.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session whose wake waited wakes once a session is free", func() bool {
+		return slices.Equal(e.awakeRuns(), []domain.RunID{lingering.ID}) && !e.asleep(lingering.ID)
+	})
+}

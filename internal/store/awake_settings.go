@@ -1,0 +1,63 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// AwakeSettingsStore persists the settings for sessions awake at once.
+type AwakeSettingsStore interface {
+	// AwakeSettings returns the settings, zero in every field when none
+	// are set.
+	AwakeSettings(ctx context.Context) (domain.AwakeSettings, error)
+	// SetAwakeSettings replaces the settings. by must still be an approved
+	// super admin (ErrConflict).
+	SetAwakeSettings(ctx context.Context, by domain.MemberID, s domain.AwakeSettings) error
+}
+
+func (d *DB) AwakeSettings(ctx context.Context) (domain.AwakeSettings, error) {
+	var (
+		s                       domain.AwakeSettings
+		wait, floor, hostMillis int64
+	)
+	err := d.db.QueryRowContext(ctx, `SELECT max_awake_sessions, max_waiting_starts, start_wait_seconds, cpu_floor_millis,
+		host_reserve_millis, session_slice_weight, max_spares FROM awake_settings WHERE id = 1`).
+		Scan(&s.MaxAwakeSessions, &s.MaxWaitingStarts, &wait, &floor, &hostMillis, &s.SessionSliceWeight, &s.MaxSpares)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain.AwakeSettings{}, fmt.Errorf("store: awake settings: %w", err)
+	}
+	s.StartWait = time.Duration(wait) * time.Second
+	s.CPUFloor, s.HostCPUReserve = float64(floor)/1000, float64(hostMillis)/1000
+	return s, nil
+}
+
+func (d *DB) SetAwakeSettings(ctx context.Context, by domain.MemberID, s domain.AwakeSettings) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin set awake settings: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = requireSuperAdmin(ctx, tx, by); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO awake_settings (id, max_awake_sessions, max_waiting_starts, start_wait_seconds,
+			cpu_floor_millis, host_reserve_millis, session_slice_weight, max_spares) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET max_awake_sessions = excluded.max_awake_sessions, max_waiting_starts = excluded.max_waiting_starts,
+			start_wait_seconds = excluded.start_wait_seconds, cpu_floor_millis = excluded.cpu_floor_millis,
+			host_reserve_millis = excluded.host_reserve_millis, session_slice_weight = excluded.session_slice_weight,
+			max_spares = excluded.max_spares`,
+		s.MaxAwakeSessions, s.MaxWaitingStarts, int64(s.StartWait/time.Second), int64(math.Round(s.CPUFloor*1000)),
+		int64(math.Round(s.HostCPUReserve*1000)), s.SessionSliceWeight, s.MaxSpares); err != nil {
+		return fmt.Errorf("store: set awake settings: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit awake settings: %w", err)
+	}
+	return nil
+}

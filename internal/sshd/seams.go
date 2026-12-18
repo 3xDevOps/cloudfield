@@ -85,6 +85,12 @@ type RunController interface {
 	// counts its session VMs.
 	Machine(ctx context.Context) scheduler.MachineStatus
 	VMs() domain.VMCounts
+	// AwakeSessions lists the sessions that hold an awake session, and
+	// StartOrder the order free ones go to the starts that wait.
+	// ApplyAwakeSettings puts changed awake settings into force.
+	AwakeSessions() []domain.AwakeSession
+	StartOrder(ctx context.Context, asks []domain.StartAsk) ([]domain.RunID, error)
+	ApplyAwakeSettings(ctx context.Context) error
 	HomeLockHolders(ctx context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error)
 	// CaptureLaunchBase captures a workspace's base now, for a launch that
 	// starts from it once the server has room.

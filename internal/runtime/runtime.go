@@ -156,6 +156,12 @@ type StartPriorityRuntime interface {
 	EndStartPriority(ID)
 }
 
+// SliceWeightRuntime optionally sets the CPU weight of the slice every
+// session runs in, the share the sessions together get of a busy host.
+type SliceWeightRuntime interface {
+	SetSessionSliceWeight(ctx context.Context, weight int) error
+}
+
 // HaltRuntime optionally stops a running container's CPUs and lets them run
 // on later. A halted container keeps its memory, its processes and every
 // connection the server holds into it, and answers nothing until Unhalt,

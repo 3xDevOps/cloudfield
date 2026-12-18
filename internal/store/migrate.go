@@ -4596,6 +4596,20 @@ ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
 `,
+	// v194: the settings of sessions awake at once (store/awake_settings.go).
+	// 0 in a column keeps what the server does without the setting.
+	`
+CREATE TABLE awake_settings (
+	id                   INTEGER PRIMARY KEY CHECK (id = 1),
+	max_awake_sessions   INTEGER NOT NULL DEFAULT 0 CHECK (max_awake_sessions >= 0),
+	max_waiting_starts   INTEGER NOT NULL DEFAULT 0 CHECK (max_waiting_starts >= 0),
+	start_wait_seconds   INTEGER NOT NULL DEFAULT 0 CHECK (start_wait_seconds >= 0),
+	cpu_floor_millis     INTEGER NOT NULL DEFAULT 0 CHECK (cpu_floor_millis >= 0),
+	host_reserve_millis  INTEGER NOT NULL DEFAULT 0 CHECK (host_reserve_millis >= 0),
+	session_slice_weight INTEGER NOT NULL DEFAULT 0 CHECK (session_slice_weight = 0 OR session_slice_weight BETWEEN 1 AND 10000),
+	max_spares           INTEGER NOT NULL DEFAULT 0 CHECK (max_spares >= 0)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

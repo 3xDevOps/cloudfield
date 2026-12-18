@@ -2,11 +2,13 @@ package sshd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,11 +25,6 @@ func init() {
 }
 
 const (
-	// maxWaitingLaunches is how many launches one member may have waiting
-	// for room. One more is refused as it was before launches waited.
-	maxWaitingLaunches = 8
-	// launchWaitLimit is how long a launch waits for room.
-	launchWaitLimit = 24 * time.Hour
 	// launchRetryEvery is how often the oldest waiting launch is tried
 	// with no sign of room, and launchRoomGap the least time between two
 	// tries that a sign of room asks for.
@@ -81,11 +78,23 @@ func attemptOf(ctx context.Context) *launchAttempt {
 	return a
 }
 
-func wireWaiting(in *domain.LaunchIntent) *protocol.LaunchWaiting {
+// awakeSettings reads the settings that say how many launches a member may
+// have waiting and for how long; one that cannot be read leaves the
+// defaults.
+func (s *Server) awakeSettings(ctx context.Context) domain.AwakeSettings {
+	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	if err != nil {
+		slog.Warn("launch: read the awake settings; waiting launches keep the defaults", "error", err)
+	}
+	return settings
+}
+
+// wireWaiting is in on the wire, expiring wait after it was made.
+func wireWaiting(in *domain.LaunchIntent, wait time.Duration) *protocol.LaunchWaiting {
 	w := &protocol.LaunchWaiting{
 		ID: string(in.ID), WorkspaceID: string(in.WorkspaceID), Harness: in.Harness, Task: in.Task, State: string(in.State), Refusal: in.Refusal,
 		Attempts: in.Attempts, Passed: in.Passed, IdempotencyKey: in.IdempotencyKey,
-		CreatedAt: in.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: in.CreatedAt.Add(launchWaitLimit).UTC().Format(time.RFC3339),
+		CreatedAt: in.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: in.CreatedAt.Add(wait).UTC().Format(time.RFC3339),
 	}
 	if in.EndedAt != nil {
 		w.EndedAt = in.EndedAt.UTC().Format(time.RFC3339)
@@ -123,14 +132,17 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 		selected = &base
 	}
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	// One more than a member may have waiting is refused as it was before
+	// launches waited.
+	maxWaiting := s.awakeSettings(ctx).WaitingStarts()
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
 		MemberID: member, WorkspaceID: domain.WorkspaceID(p.WorkspaceID), IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: params,
 		Harness: p.Harness, Task: strings.ToValidUTF8(p.Task[:min(len(p.Task), waitingTaskBytes)], ""),
 		Base: *selected, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, Refusal: refusal.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, maxWaiting, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):
-		return notKept(fmt.Sprintf("this launch was not kept to wait: you already have %d launches waiting for room, the most one member may have", maxWaitingLaunches))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: you already have %d launches waiting for room, the most one member may have", maxWaiting))
 	case errors.Is(err, store.ErrTooManyWaitingToday):
 		return notKept(fmt.Sprintf("this launch was not kept to wait: %d of your launches have waited for room in the last 24 hours, the most one member may have", maxDailyWaiting))
 	}
@@ -182,7 +194,7 @@ func (s *Server) launchWaitingList(ctx context.Context, member domain.MemberID, 
 		if perr != nil {
 			return nil, perr
 		}
-		w := wireWaiting(in)
+		w := wireWaiting(in, s.awakeSettings(ctx).Wait())
 		if p.WholeTask {
 			if w.Task, perr = s.wholeTask(ctx, in, member); perr != nil {
 				return nil, perr
@@ -191,14 +203,15 @@ func (s *Server) launchWaitingList(ctx context.Context, member domain.MemberID, 
 		result.Waiting = append(result.Waiting, *w)
 		return result, nil
 	}
-	list, err := s.cfg.Store.LaunchIntents(ctx, member, time.Now().Add(-launchWaitLimit))
+	wait := s.awakeSettings(ctx).Wait()
+	list, err := s.cfg.Store.LaunchIntents(ctx, member, time.Now().Add(-wait))
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	for _, in := range list {
 		// What its own member cancelled needs no telling.
 		if in.State.Open() || in.Refusal != cancelledBy(in.MemberID) {
-			result.Waiting = append(result.Waiting, *wireWaiting(in))
+			result.Waiting = append(result.Waiting, *wireWaiting(in, wait))
 		}
 	}
 	return result, nil
@@ -262,7 +275,7 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 		if in.State == domain.IntentStarted {
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: launch %s has started; stop session %s instead", protocol.MethodLaunchWaitingCancel, in.ID, in.ID)}
 		}
-		return *wireWaiting(in), nil
+		return *wireWaiting(in, s.awakeSettings(ctx).Wait()), nil
 	}
 	if err != nil {
 		return nil, rpcError(err)
@@ -276,7 +289,15 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 	if in, perr = s.ownLaunchIntent(ctx, member, p.ID, protocol.MethodLaunchWaitingCancel); perr != nil {
 		return nil, perr
 	}
-	return *wireWaiting(in), nil
+	return *wireWaiting(in, s.awakeSettings(ctx).Wait()), nil
+}
+
+// waitText is how long a start waits, in words: 24 hours, 90 minutes.
+func waitText(wait time.Duration) string {
+	if wait%time.Hour == 0 {
+		return fmt.Sprintf("%d hours", wait/time.Hour)
+	}
+	return fmt.Sprintf("%d minutes", wait/time.Minute)
 }
 
 func cancelledBy(member domain.MemberID) string { return "cancelled by " + string(member) }
@@ -346,10 +367,11 @@ func (s *Server) DispatchWaitingLaunches(ctx context.Context) {
 	}
 }
 
-// startWaitingLaunches tries the waiting launches, the oldest first, until
-// one is refused for want of room: the ones behind it need as much. One
-// that waited launchWaitLimit ends expired; one a check refuses ends
-// refused and does not hold up the next.
+// startWaitingLaunches tries the waiting launches, the oldest first or in
+// the order awake sessions go to them, until one is refused for want of
+// room: the ones behind it need as much. One that waited the setting's wait
+// ends expired; one a check refuses ends refused and does not hold up the
+// next.
 func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	s.launchPass.Lock()
 	defer s.launchPass.Unlock()
@@ -370,18 +392,28 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 		slog.Warn("launch: list waiting launches", "error", err)
 		return
 	}
+	waiting = slices.DeleteFunc(waiting, func(in *domain.LaunchIntent) bool { return in.State != domain.IntentWaiting })
+	asks := make([]domain.StartAsk, len(waiting))
+	for i, in := range waiting {
+		asks[i] = domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt}
+	}
+	if order, orderErr := s.cfg.Runs.StartOrder(ctx, asks); orderErr != nil {
+		slog.Warn("launch: order the waiting launches; the oldest goes first", "error", orderErr)
+	} else {
+		slices.SortStableFunc(waiting, func(a, b *domain.LaunchIntent) int {
+			return cmp.Compare(slices.Index(order, a.ID), slices.Index(order, b.ID))
+		})
+	}
+	wait := s.awakeSettings(ctx).Wait()
 	began := time.Now()
 	for _, in := range waiting {
 		if ctx.Err() != nil {
 			return
 		}
-		if in.State != domain.IntentWaiting {
-			continue
-		}
 		// A try can take a while: the ones after it are judged at their own time.
 		at := now.Add(time.Since(began))
-		if at.Sub(in.CreatedAt) >= launchWaitLimit {
-			reason := "no room within 24 hours; the last refusal: " + in.Refusal
+		if at.Sub(in.CreatedAt) >= wait {
+			reason := fmt.Sprintf("no room within %s; the last refusal: %s", waitText(wait), in.Refusal)
 			if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
 				s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
 			} else if !errors.Is(err, store.ErrConflict) {
