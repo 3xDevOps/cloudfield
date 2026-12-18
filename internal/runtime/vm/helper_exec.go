@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,10 +72,11 @@ func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runti
 	if !ok {
 		return fmt.Errorf("vm runtime: %s is not a helper", id)
 	}
-	r.vms.mu.Lock()
-	r.vms.helperEnv[id] = spec.Env
-	r.vms.mu.Unlock()
-	_, _, err := r.vms.spawn(ctx, place.key, guest.ProcessSpec{
+	err := r.vms.setHelperEnv(ctx, place, spec.Env)
+	if err != nil {
+		return err
+	}
+	_, _, err = r.vms.spawn(ctx, place.key, guest.ProcessSpec{
 		ID: helperMainID(place.helper), Argv: spec.Argv, User: spec.User, Dir: spec.WorkingDir,
 		TTY: &guest.Size{Cols: uint16(spec.Cols), Rows: uint16(spec.Rows)}, Helper: place.helper,
 	})
@@ -84,12 +86,43 @@ func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runti
 	return nil
 }
 
+// setHelperEnv keeps env in the VM's record as the environment of the
+// helper at place, so a server that starts later starts that helper's
+// processes as this one does. A nil env removes it.
+func (e *engine) setHelperEnv(ctx context.Context, place execPlace, env []string) error {
+	unlock, err := e.lockCtx(ctx, place.key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := e.load(place.key)
+	if err != nil {
+		return err
+	}
+	if env == nil {
+		if _, held := rec.HelperEnv[place.helper.Run]; !held {
+			return nil
+		}
+		delete(rec.HelperEnv, place.helper.Run)
+	} else {
+		if rec.HelperEnv == nil {
+			rec.HelperEnv = map[string][]string{}
+		}
+		rec.HelperEnv[place.helper.Run] = env
+	}
+	return e.store(rec)
+}
+
 // ForgetHelper drops what the runtime keeps of the helper id names, once
-// its guest removed it.
+// its guest removed it. A VM that is gone keeps nothing.
 func (r *Runtime) ForgetHelper(id runtime.ID) {
-	r.vms.mu.Lock()
-	delete(r.vms.helperEnv, id)
-	r.vms.mu.Unlock()
+	place, ok := helperPlace(id)
+	if !ok {
+		return
+	}
+	if err := r.vms.setHelperEnv(context.Background(), place, nil); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+		slog.Warn("vm runtime: forget a helper's environment", "vm", place.key, "helper", place.helper.Run, "error", err)
+	}
 }
 
 // HelperUser is the user host's session runs as, which owns the home and

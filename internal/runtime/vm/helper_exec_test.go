@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -90,6 +91,44 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 		if id != guest.MainID && p.spec.Helper != ref {
 			t.Errorf("process %s runs in %+v, want the helper %+v", id, p.spec.Helper, ref)
 		}
+	}
+}
+
+// A server that starts later gives a helper's processes the environment the
+// helper started with, until the helper is forgotten.
+func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	id := HelperID("run-a", ref)
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	later := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
+	env := func(key string) []string {
+		t.Helper()
+		if _, err := later.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: key}); err != nil {
+			t.Fatal(err)
+		}
+		g := h.guest("run-a")
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for pid, p := range g.procs {
+			if pid != guest.MainID && pid != helperMainID(ref) && slices.Contains(p.spec.Argv, "keeper") {
+				got := p.spec.Env
+				delete(g.procs, pid)
+				return got
+			}
+		}
+		t.Fatal("the guest started no keeper")
+		return nil
+	}
+	if got := env("acp-1"); !slices.Contains(got, "AETHER_RUN_ID=run-b") {
+		t.Fatalf("a later server started the helper's process with %v, want the helper's AETHER_RUN_ID=run-b", got)
+	}
+	later.ForgetHelper(id)
+	if got := env("acp-2"); !slices.Contains(got, "AETHER_RUN_ID=run-a") {
+		t.Fatalf("a forgotten helper's process got %v, want the VM's AETHER_RUN_ID=run-a", got)
 	}
 }
 

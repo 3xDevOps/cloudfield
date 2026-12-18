@@ -100,6 +100,11 @@ type record struct {
 	// Net is the VM's network index, or offline.
 	Net    int  `json:"net"`
 	Egress bool `json:"egress,omitempty"`
+	// HelperEnv is, per run of a helper beside the VM's session, the
+	// environment of that helper's main process, which every later process
+	// of the helper gets over Env: what the record of a VM of the helper's
+	// own would hold as Env.
+	HelperEnv map[string][]string `json:"helper_env,omitempty"`
 	// UnitID is the uid and gid the VM's unit runs as, its own among the
 	// VMs in the data directory; zero until its first launch by a server
 	// that gives one.
