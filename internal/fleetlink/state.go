@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -87,7 +89,10 @@ type Status struct {
 	Accepted bool `json:"accepted"`
 	// Error is the fleet service's refusal or the network's error for the
 	// last report.
-	Error     string    `json:"error,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Unapplied is why this machine did not apply the reply to a report
+	// the service took.
+	Unapplied string    `json:"unapplied,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -131,10 +136,33 @@ func ReadDrain(dataDir string) (*Drain, error) {
 	return &d, nil
 }
 
+// lockDrain takes the lock under which the drain mark changes and a
+// session VM is let start, in this process and every other.
+func lockDrain(dataDir string) (unlock func(), err error) {
+	path := filepath.Join(dataDir, "host", "drain.lock")
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 // StartDrain marks the machine as draining, and returns the mark already
 // there when it was: a drain keeps the start and the deadline it began
 // with.
 func StartDrain(dataDir string, d Drain) (*Drain, error) {
+	unlock, err := lockDrain(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	have, err := ReadDrain(dataDir)
 	if err != nil || have != nil {
 		return have, err
@@ -148,8 +176,16 @@ func StartDrain(dataDir string, d Drain) (*Drain, error) {
 // orderDrain marks the machine as draining by an order. A drain a person
 // started on the machine becomes the order's, with the start it had; a
 // drain another order started is kept. It says whether the mark changed.
-func orderDrain(dataDir string, have *Drain, d Drain) (bool, error) {
+func orderDrain(dataDir string, d Drain) (bool, error) {
+	unlock, err := lockDrain(dataDir)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	have, err := ReadDrain(dataDir)
 	switch {
+	case err != nil:
+		return false, err
 	case have != nil && have.OrderID != "":
 		return false, nil
 	case have != nil:
@@ -164,6 +200,11 @@ var ErrOrderedDrain = errors.New("the fleet ordered this drain, and only the fle
 // StopDrain removes the drain mark of a drain started on the machine
 // itself, and reports whether there was one.
 func StopDrain(dataDir string) (bool, error) {
+	unlock, err := lockDrain(dataDir)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	have, err := ReadDrain(dataDir)
 	if err != nil || have == nil {
 		return false, err
@@ -173,3 +214,54 @@ func StopDrain(dataDir string) (bool, error) {
 	}
 	return true, os.Remove(drainPath(dataDir))
 }
+
+func startingDir(dataDir string) string { return filepath.Join(dataDir, "host", "starting") }
+
+// Admit lets the session VM of run start on a machine that is not
+// draining, and counts it among Starting until leave is called. The check
+// and the count are one step for a drain: a drain that began sees every
+// start let through before it, and no start gets through after.
+func Admit(dataDir, run string) (leave func(), err error) {
+	unlock, err := lockDrain(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	mark, err := ReadDrain(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if mark != nil {
+		return nil, fmt.Errorf("this machine has been draining since %s and takes no new session VM", mark.Since.UTC().Format(time.RFC3339))
+	}
+	if err = os.MkdirAll(startingDir(dataDir), 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(startingDir(dataDir), run)
+	if err = os.WriteFile(path, nil, 0o600); err != nil {
+		return nil, err
+	}
+	return func() {
+		if err := os.Remove(path); err != nil {
+			slog.Warn("fleetlink: a session VM whose start ended still counts as starting", "run", run, "error", err)
+		}
+	}, nil
+}
+
+// Starting names the session VMs that were let start and whose start has
+// not ended: they may not have a directory yet, and are on the machine.
+func Starting(dataDir string) ([]string, error) {
+	entries, err := os.ReadDir(startingDir(dataDir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	runs := make([]string, 0, len(entries))
+	for _, e := range entries {
+		runs = append(runs, e.Name())
+	}
+	return runs, nil
+}
+
+// ClearStarting forgets the starts a `host serve` that stopped left
+// behind: none of them outlives it.
+func ClearStarting(dataDir string) error { return os.RemoveAll(startingDir(dataDir)) }

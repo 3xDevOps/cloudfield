@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,9 @@ type fakeEngine struct {
 	// halfMake leaves a create's VM half made, as an agent that stopped
 	// in the middle of it does.
 	halfMake bool
+	// creating, when set, gets a value when a create begins, and the
+	// create goes on when it gets one back.
+	creating chan struct{}
 	calls    []string
 	vms      map[string]*vm.VM
 }
@@ -41,6 +45,10 @@ func (f *fakeEngine) record(call, key string) *vm.VM {
 
 func (f *fakeEngine) Create(_ context.Context, spec runtime.Spec) error {
 	f.record("create", spec.CreationKey)
+	if f.creating != nil {
+		f.creating <- struct{}{}
+		<-f.creating
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.vms[spec.CreationKey] != nil {
@@ -244,11 +252,13 @@ func (f *fakeHolds) Of(run string) (int64, []string) {
 }
 
 type fixture struct {
-	t       *testing.T
-	engine  *fakeEngine
-	egress  *fakeEgress
-	holds   Holds
-	gate    error
+	t      *testing.T
+	engine *fakeEngine
+	egress *fakeEgress
+	holds  Holds
+	gate   error
+	// inGate counts the calls that passed the gate and have not ended.
+	inGate  atomic.Int32
 	machine scheduler.MachineStatus
 	journal string
 	svc     *Service
@@ -271,7 +281,13 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) measure() scheduler.MachineStatus { return f.machine }
 
 func (f *fixture) open() {
-	svc, err := New(f.engine, f.egress, f.holds, f.measure, f.journal, time.Now(), func() error { return f.gate })
+	svc, err := New(f.engine, f.egress, f.holds, f.measure, f.journal, time.Now(), func(run string) (func(), error) {
+		if f.gate != nil {
+			return nil, f.gate
+		}
+		f.inGate.Add(1)
+		return func() { f.inGate.Add(-1) }, nil
+	})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -736,5 +752,32 @@ func TestNoStartWhileTheGateIsShut(t *testing.T) {
 	f.gate = nil
 	if r := f.call("run-a", "admit", nil); r.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("admit once the gate opened = %v", r)
+	}
+}
+
+// A create holds the gate from before it makes anything until it has
+// ended, so a drain that begins meanwhile does not find the machine empty.
+func TestACreateHoldsTheGateUntilItEnds(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	admitted := f.call("run-a", "admit", nil)
+	if n := f.inGate.Load(); n != 0 {
+		t.Fatalf("%d calls hold the gate after an admit", n)
+	}
+	f.engine.creating = make(chan struct{})
+	done := make(chan *hostpb.CallReply, 1)
+	go func() {
+		done <- f.send(&hostpb.CallRequest{RunId: "run-a", Op: "create", Spec: hostSpec("run-a"), Reservation: admitted.GetReservation()})
+	}()
+	<-f.engine.creating
+	if n := f.inGate.Load(); n != 1 {
+		t.Fatalf("%d calls hold the gate while the VM is being made, want the create", n)
+	}
+	f.engine.creating <- struct{}{}
+	if r := <-done; r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create = %v", r)
+	}
+	if n := f.inGate.Load(); n != 0 {
+		t.Fatalf("%d calls hold the gate after the create ended", n)
 	}
 }

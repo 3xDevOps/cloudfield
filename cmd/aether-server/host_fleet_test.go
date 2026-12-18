@@ -32,6 +32,15 @@ func writeHostFile(t *testing.T, dir, name string, v any) {
 	}
 }
 
+// admits says whether a session VM may start on the machine now.
+func admits(dir string) error {
+	leave, err := fleetlink.Admit(dir, "run-new")
+	if err == nil {
+		leave()
+	}
+	return err
+}
+
 func fleetWorker(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -59,6 +68,8 @@ func TestFleetStatus(t *testing.T) {
 			true, []string{"state: refused (controller_rtt)", "  controller_rtt: the round trip to 192.0.2.10:8443 is 11 ms, over the limit of 3 ms"}},
 		{"report not taken", &fleetlink.Status{State: fleet.StateReady, UpdatedAt: now, Error: "dial tcp: connection refused"},
 			false, []string{"the fleet service did not take the last report: dial tcp: connection refused"}},
+		{"reply not applied", &fleetlink.Status{State: fleet.StateReady, Accepted: true, UpdatedAt: now, Unapplied: "the machine order has no id or no deadline"},
+			true, []string{"the fleet service took the last report, and this machine did not apply its reply: the machine order has no id or no deadline"}},
 		{"stale", &fleetlink.Status{State: fleet.StateReady, Accepted: true, UpdatedAt: now.Add(-2 * time.Minute)}, false, []string{"state: ready"}},
 	} {
 		if c.status != nil {
@@ -85,7 +96,7 @@ func TestHostDrain(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeHostFile(t, dir, "link.json", hostlink.Link{Primary: "server.example:2222", ServerID: "sid", HostID: "host-1"})
-	if err := drainGate(dir); err != nil {
+	if err := admits(dir); err != nil {
 		t.Fatalf("gate before a drain = %v", err)
 	}
 	for _, run := range []string{"run-a", "run-b"} {
@@ -97,7 +108,7 @@ func TestHostDrain(t *testing.T) {
 	if err := hostDrain(&out, dir, now); err != nil || !strings.Contains(out.String(), "2 session VMs are still on it") {
 		t.Fatalf("drain = %v\n%s", err, out.String())
 	}
-	if err := drainGate(dir); err == nil || !strings.Contains(err.Error(), "takes no new session VM") {
+	if err := admits(dir); err == nil || !strings.Contains(err.Error(), "takes no new session VM") {
 		t.Fatalf("gate while draining = %v", err)
 	}
 	// A second drain keeps the first one's start.
@@ -115,7 +126,7 @@ func TestHostDrain(t *testing.T) {
 	if err := hostDrainCancel(&out, dir); err != nil || !strings.Contains(out.String(), "no longer draining") {
 		t.Fatalf("cancel = %v\n%s", err, out.String())
 	}
-	if err := drainGate(dir); err != nil {
+	if err := admits(dir); err != nil {
 		t.Fatalf("gate after the cancel = %v", err)
 	}
 	out.Reset()
@@ -131,7 +142,7 @@ func TestAnOrderedDrainIsNotCancelledOnTheMachine(t *testing.T) {
 	if err := hostDrainCancel(&bytes.Buffer{}, dir); !errors.Is(err, fleetlink.ErrOrderedDrain) {
 		t.Fatalf("cancel of an ordered drain = %v", err)
 	}
-	if err := drainGate(dir); err == nil {
+	if err := admits(dir); err == nil {
 		t.Fatal("the gate opened")
 	}
 }
@@ -156,6 +167,55 @@ func TestOneMachineJoinsOneThing(t *testing.T) {
 	err = hostFleetJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), t.TempDir(), config, "", true)
 	if err == nil || !strings.Contains(err.Error(), "read the join token") {
 		t.Fatalf("fleet join with no token on stdin = %v", err)
+	}
+
+	// The other registration is there and cannot be read: that is not a
+	// machine that joined nothing, and no code or token is read or spent.
+	damagedLink := t.TempDir()
+	writeHostFile(t, damagedLink, "link.json", "not a link")
+	err = hostFleetJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedLink, config, "", true)
+	if err == nil || !strings.Contains(err.Error(), "cannot tell whether this machine is a host of a Cloudfield server") || !strings.Contains(err.Error(), "link.json") {
+		t.Fatalf("fleet join beside a link that cannot be read = %v", err)
+	}
+	damagedFleet := t.TempDir()
+	writeHostFile(t, damagedFleet, "fleet.json", "not a join")
+	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedFleet, "server.example:2222", true, true)
+	if err == nil || !strings.Contains(err.Error(), "cannot tell whether this machine is a worker of a fleet") || !strings.Contains(err.Error(), "fleet.json") {
+		t.Fatalf("host join beside a fleet join that cannot be read = %v", err)
+	}
+}
+
+// A session VM that is being made has no directory yet and is on the
+// machine all the same: a drain that begins meanwhile counts it.
+func TestADrainCountsAVMThatIsStillBeingMade(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeHostFile(t, dir, "link.json", hostlink.Link{Primary: "server.example:2222", ServerID: "sid", HostID: "host-1"})
+	created, err := fleetlink.Admit(dir, "run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err = hostDrain(&out, dir, time.Now()); err != nil || !strings.Contains(out.String(), "1 session VMs are still on it") {
+		t.Fatalf("drain while a VM is being made = %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err = hostStatus(&out, dir, time.Now()); !strings.Contains(out.String(), "1 session VMs left") {
+		t.Fatalf("status while a VM is being made = %v\n%s", err, out.String())
+	}
+	// Its directory appears before the start ends: it is one VM, not two.
+	if err = os.MkdirAll(filepath.Join(dir, "vm", "run-a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if n, countErr := residentVMs(dir); countErr != nil || n != 1 {
+		t.Fatalf("%d VMs, %v; want the one", n, countErr)
+	}
+	created()
+	if err = os.RemoveAll(filepath.Join(dir, "vm", "run-a")); err != nil {
+		t.Fatal(err)
+	}
+	if n, countErr := residentVMs(dir); countErr != nil || n != 0 {
+		t.Fatalf("%d VMs after the start ended and the VM left, %v", n, countErr)
 	}
 }
 

@@ -56,6 +56,9 @@ type fakeFleet struct {
 	reports   []fleet.Report
 	lastSeq   uint64
 	joinReply func(*fleet.JoinReply)
+	// dropJoins is how many joins the service takes without its answer
+	// reaching the worker.
+	dropJoins int
 	answer    func(fleet.Report) (int, any)
 }
 
@@ -188,6 +191,17 @@ func (f *fakeFleet) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.worker = key
+	if f.dropJoins > 0 {
+		// The service took the join; its answer is lost on the way.
+		f.dropJoins--
+		conn, _, hijackErr := w.(http.Hijacker).Hijack()
+		if hijackErr != nil {
+			f.t.Error(hijackErr)
+			return
+		}
+		_ = conn.Close()
+		return
+	}
 	reply := fleet.JoinReply{WorkerID: testWorker, OperatorAnchor: pub(f.root),
 		KeyCertificates:    []string{f.keyCertificate(fleet.PurposeIdentity, 1, f.identity), f.keyCertificate(fleet.PurposePlacement, 1, f.placement)},
 		MachineCertificate: f.machineCertificate(req.PublicKey, nil), Settings: f.settings}

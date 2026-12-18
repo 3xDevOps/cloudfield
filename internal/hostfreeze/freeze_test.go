@@ -638,3 +638,65 @@ func TestThawKeepsAFenceError(t *testing.T) {
 		t.Fatalf("thaw with a fence nft keeps: %v", err)
 	}
 }
+
+// A machine that joined a fleet and no server has a freezer too: host
+// serve starts it, and the freeze service and the sleep hook freeze with
+// it. A registration that is there and cannot be read never counts as none.
+func TestFreezerOfAFleetWorker(t *testing.T) {
+	const worker = `{"url":"https://fleet.example:8443","pin":"sha256:test","worker_id":"worker-1","cell_id":"cell-1"}`
+	fleetOnly := func(t *testing.T) (dataDir string) {
+		t.Helper()
+		dataDir = t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dataDir, "host"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dataDir, "host", "fleet.json"), worker)
+		return dataDir
+	}
+	noUnit := filepath.Join(t.TempDir(), "aether-server.service")
+
+	for _, freeze := range []string{"start", "stopped", "sleep"} {
+		dataDir, root := fleetOnly(t), t.TempDir()
+		group := filepath.Join(root, runtime.SessionSlice)
+		f, err := newFreezer(dataDir, noUnit, t.TempDir(), group)
+		if err != nil {
+			t.Fatalf("a machine that joined only a fleet: %v", err)
+		}
+		h := &fakeHost{}
+		f.command, f.notify, f.confirm = h.command, h.notify, 100*time.Millisecond
+		if err = os.MkdirAll(group, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(group, "cgroup.freeze"), "0\n")
+		writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
+		switch freeze {
+		case "start":
+			err = f.Start(t.Context())
+		case "stopped":
+			err = f.StoppedFreeze(t.Context())
+		case "sleep":
+			err = f.SleepFreeze(t.Context())
+		}
+		if got := readFile(t, filepath.Join(group, "cgroup.freeze")); err != nil || got != "1" {
+			t.Fatalf("%s freeze on a fleet worker: %v, cgroup.freeze %q", freeze, err, got)
+		}
+	}
+
+	// It is still refused on a server's machine.
+	unit := filepath.Join(t.TempDir(), "aether-server.service")
+	writeFile(t, unit, "[Unit]\n")
+	if _, err := newFreezer(fleetOnly(t), unit, t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "runs a Cloudfield server") {
+		t.Fatalf("a fleet worker with the server's unit: %v", err)
+	}
+
+	damagedFleet := fleetOnly(t)
+	writeFile(t, filepath.Join(damagedFleet, "host", "fleet.json"), "{")
+	if _, err := newFreezer(damagedFleet, noUnit, t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "fleet.json") {
+		t.Fatalf("a fleet registration that cannot be read: %v", err)
+	}
+	damagedLink := fleetOnly(t)
+	writeFile(t, filepath.Join(damagedLink, "host", "link.json"), "{")
+	if _, err := newFreezer(damagedLink, noUnit, t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "link.json") {
+		t.Fatalf("a server registration that cannot be read, beside a fleet's: %v", err)
+	}
+}
