@@ -752,3 +752,64 @@ func TestAStartThatNoLongerWaitsLeavesTheOrderAtOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestAWaitingResumeAppliesToItsOriginalHold(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		original int64
+		next     int64
+		source   string
+		ok       bool
+	}{
+		{"first hold after queue", 0, 1, store.HoldDetector, false},
+		{"identical hold reissued", 1, 2, store.HoldDetector, false},
+		{"hold released", 1, 0, store.HoldDetector, false},
+		{"same hold", 1, 1, store.HoldDetector, true},
+		{"provider", 0, 1, store.HoldProvider, false},
+		{"still unheld", 0, 0, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			holds := &fakeHolds{}
+			e := newTestEnv(t, func(cfg *Config) { cfg.Holds = holds })
+			_, admin := addMember(t, e, "Ada", domain.RoleAdmin, false)
+			run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: admin.ID, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+			if err := e.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			e.runs.setPaused(run.ID, true)
+			set := func(rev int64) {
+				holds.mu.Lock()
+				defer holds.mu.Unlock()
+				holds.held = rev != 0
+				holds.hold = store.RunHold{Source: tc.source, Run: run.ID, Rev: rev, Reason: "review"}
+			}
+			set(tc.original)
+			e.runs.setErr(&scheduler.AwakeRefusal{Awake: 1, Limit: 1})
+			_, perr := callJSON(t, e, admin.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)})
+			if perr == nil || !e.srv.resumeWaitsFor(run.ID) {
+				t.Fatalf("initial wait: %+v", perr)
+			}
+			set(tc.next)
+			e.runs.setErr(nil)
+			e.srv.resumeWaiting(t.Context(), time.Now())
+			resumes := 0
+			for _, call := range e.runs.Calls() {
+				if call == "resume:"+string(run.ID)+":"+string(admin.ID) {
+					resumes++
+				}
+			}
+			held, _, released := holds.state()
+			want := 1
+			if tc.ok {
+				want++
+			}
+			wantReleased := 0
+			if tc.next != 0 && tc.ok {
+				wantReleased = 1
+			}
+			if resumes != want || held != (tc.next != 0 && !tc.ok) || released != wantReleased || e.srv.resumeWaitsFor(run.ID) {
+				t.Fatalf("resumes=%d held=%v releases=%d", resumes, held, released)
+			}
+		})
+	}
+}

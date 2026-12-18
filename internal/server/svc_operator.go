@@ -93,6 +93,10 @@ func (s *operatorService) Start(ctx context.Context) error {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("POST /v1/sessions/{run}/hold", s.holdSession)
+	mux.HandleFunc("POST /v1/sessions/{run}/release", s.releaseSession)
+	mux.HandleFunc("GET /v1/sessions/holds", s.listHolds)
+	mux.HandleFunc("POST /v1/sessions/{run}/pause-unattended", s.pauseUnattended)
 	lifetime, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return lifetime }}

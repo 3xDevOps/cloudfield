@@ -51,6 +51,9 @@ func waitingRefusal(perr *protocol.Error) *protocol.Error {
 // It is kept in memory and holds the names of the choices, never a login's
 // secrets.
 type resumeWait struct {
+	// An admin's request may end only the detector hold it was admitted under.
+	admin     bool
+	holdRev   int64
 	workspace domain.WorkspaceID
 	member    domain.MemberID
 	via       string
@@ -151,6 +154,9 @@ func (s *Server) keepResume(ctx context.Context, run *domain.Run, member domain.
 	}
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	w := &resumeWait{workspace: run.WorkspaceID, member: member, via: domain.ViaFrom(ctx), connector: id.connector, device: id.device, direct: id.direct, inPerson: domain.InPersonFrom(ctx), askedAt: time.Now().UTC(), method: method}
+	if h, ok := scheduler.AdminResume(ctx); ok {
+		w.admin, w.holdRev = true, h.Rev
+	}
 	if run.Status.Terminal() {
 		w.reopen, w.endedAt, w.account, w.login, w.detach = true, endedAt(run), p.AccountMemberID, p.Login, p.Detach
 	}

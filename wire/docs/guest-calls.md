@@ -32,11 +32,12 @@ but `Start` answer it for a `process_id` the VM does not know. A request with a 
 
 `argv`, `env` and `dir` together take at most 131072 bytes.
 
-A repeat of a `process_id` the VM still knows starts nothing and answers
-with `repeat` set, so a caller that got no answer sends the same `Start`
-again. When the program could not be started, `start_exit_code` is 127 (not
-found) or 126 (could not run), `start_error` says why, and nothing of it
-ran.
+A VM knows every `process_id` it was given until it ends. A repeat of one
+starts nothing and answers with `repeat` set, so a caller that got no
+answer sends the same `Start` again. A VM takes 128 of them: a `Start` with
+one more is refused with `RESOURCE_EXHAUSTED`. When the program could not
+be started, `start_exit_code` is 127 (not found) or 126 (could not run),
+`start_error` says why, and nothing of it ran.
 
 ## Read
 
@@ -62,7 +63,8 @@ offset after the last byte it kept.
 ## Write, Signal, Status
 
 `Write` sends at most 65536 bytes of input, and with `close` set closes the
-input after them. `written` is how many bytes were taken.
+input after them. `written` is how many bytes were taken; a write that took
+fewer than it was sent leaves the input open.
 
 `Signal` sends the signal with the given Linux number to the process.
 

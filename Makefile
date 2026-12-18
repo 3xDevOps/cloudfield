@@ -403,6 +403,9 @@ lint:
 vet-client:
 	set -e; for os in windows darwin; do \
 		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
+		if printf '%s\n' "$$pkgs" | grep -Fxq '$(MODULE)/internal/artifact'; then \
+			echo "$$os client depends on the server's VM recovery storage" >&2; exit 1; \
+		fi; \
 		GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet $$pkgs; \
 	done
 
@@ -421,7 +424,7 @@ vulncheck:
 
 # The generated API code of the VM helper (internal/guest/guestpb), of the
 # link between a host and its primary (internal/hostproto/hostpb) and of
-# the worker protocol (wire/link/v1, wire/worker/v1). buf
+# the worker protocol (wire/link/v1, wire/worker/v1, wire/helper/v1). buf
 # compiles the .proto in Go, so this needs no protoc; every tool is pinned
 # here.
 buf_template = {"version":"v2","plugins":[ \
@@ -432,6 +435,7 @@ proto:
 	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/hostproto/hostpb)' internal/hostproto/hostpb
 	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,wire/link/v1)' wire/link/v1
 	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,wire/worker/v1)' wire/worker/v1
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,wire/helper/v1)' wire/helper/v1
 
 fmt-check:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
