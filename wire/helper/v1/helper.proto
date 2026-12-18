@@ -33,6 +33,9 @@ message Process {
   // Keeps the process and its descendants from gaining privileges through
   // set-user-ID programs or file capabilities.
   bool no_new_privileges = 8;
+  // 9 is the helper of a session the process runs in, which this file
+  // does not define.
+  reserved 9;
 }
 
 message SpawnRequest {

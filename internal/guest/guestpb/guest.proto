@@ -56,6 +56,25 @@ service Guest {
   // socket's peer closed the connection. NOT_FOUND reports a socket nobody
   // listens on.
   rpc Connect(ConnectRequest) returns (ConnectReply);
+  // StartHelper makes a session of its own inside this VM for a helper of
+  // the VM's session: trees cut from the session's checkouts, a cgroup,
+  // namespaces, a temporary directory and its own forwarded sockets. A
+  // repeat for the same incarnation returns the first call's result.
+  // FAILED_PRECONDITION reports a guest booted without helpers, a retired
+  // incarnation, or another incarnation of the run that still lives.
+  rpc StartHelper(StartHelperRequest) returns (StartHelperReply);
+  // FreezeHelper freezes or thaws the helper's processes alone. A thaw of
+  // a quiesced helper takes new processes again.
+  rpc FreezeHelper(FreezeHelperRequest) returns (FreezeHelperReply);
+  // QuiesceHelper refuses the helper new processes and freezes it, so its
+  // trees hold still while they are preserved.
+  rpc QuiesceHelper(QuiesceHelperRequest) returns (QuiesceHelperReply);
+  // RemoveHelper kills every process of a quiesced helper, closes its
+  // sockets and removes its mounts and trees. It refuses while the git
+  // service has not parked every tree. A failure keeps the record and the
+  // trees for a repeat.
+  rpc RemoveHelper(RemoveHelperRequest) returns (RemoveHelperReply);
+  rpc HelperStats(HelperStatsRequest) returns (HelperStatsReply);
 }
 
 message InfoRequest {}
@@ -67,6 +86,16 @@ message InfoReply {
   string boot_id = 3;
   // boot_error is the first PID 1 duty that failed, empty when all succeeded.
   string boot_error = 4;
+  // capabilities names what this helper does beyond its protocol number.
+  // "helpers": it answers the Helper calls.
+  repeated string capabilities = 5;
+  // helper_lacks names what a helper beside the session does not get from
+  // this guest, each a reason to give a helper that needs it a VM of its
+  // own: "home" (it writes nothing of the session's home; its private
+  // directories start empty), "login-broker" (it reaches no loopback relay
+  // of the VM), "docker" (the nested Docker socket is hidden) and
+  // "live-diff" (the git service does not watch its trees).
+  repeated string helper_lacks = 6;
 }
 
 message Size {
@@ -91,6 +120,10 @@ message Process {
   // no_new_privileges keeps the process and its descendants from gaining
   // privileges through set-user-ID programs or file capabilities.
   bool no_new_privileges = 8;
+  // helper, when set, is the life of a helper started with StartHelper:
+  // the process runs in that helper's cgroup, namespaces and mounts, and
+  // is refused once the guest holds another life of the run.
+  HelperRef helper = 9;
 }
 
 message BootRequest {
@@ -294,3 +327,93 @@ message ConnectRequest {
 }
 
 message ConnectReply {}
+
+// HelperRef names one life of a helper: a call whose generation or
+// incarnation is not the record's is refused.
+message HelperRef {
+  string run_id = 1;
+  // generation is the VM's, as the server counts it.
+  uint64 generation = 2;
+  string incarnation = 3;
+}
+
+// HelperTree is a helper's own tree of the checkout parent_key: a linked
+// worktree named key, on branch, which the git service cuts at commit.
+message HelperTree {
+  string key = 1;
+  string parent_key = 2;
+  string commit = 3;
+  string branch = 4;
+}
+
+// HelperSocket is a socket of the helper's own: the helper finds it at
+// path, and its connections reach vsock port on the host.
+message HelperSocket {
+  uint32 port = 1;
+  string path = 2;
+}
+
+// HelperFile is a file the helper finds beside its sockets, read-only.
+message HelperFile {
+  string path = 1;
+  bytes data = 2;
+}
+
+message StartHelperRequest {
+  HelperRef helper = 1;
+  repeated HelperTree trees = 2;
+  repeated HelperSocket sockets = 3;
+  repeated HelperFile files = 4;
+  // uid and gid own the trees.
+  uint32 uid = 5;
+  uint32 gid = 6;
+  // private are directories of the VM the helper gets an empty one of its
+  // own over, which it may write. Everything else it sees of the VM,
+  // beyond its trees, /tmp and /dev/shm, is read-only to it.
+  repeated string private = 7;
+}
+
+message StartHelperReply {}
+
+message FreezeHelperRequest {
+  HelperRef helper = 1;
+  bool frozen = 2;
+}
+
+message FreezeHelperReply {}
+
+message QuiesceHelperRequest {
+  HelperRef helper = 1;
+}
+
+message QuiesceHelperReply {}
+
+message RemoveHelperRequest {
+  HelperRef helper = 1;
+}
+
+message RemoveHelperReply {}
+
+message HelperStatsRequest {}
+
+message HelperStatsReply {
+  repeated HelperSample helpers = 1;
+}
+
+// HelperSample is what one helper's cgroup and trees hold. The VM's own
+// totals are Stats's, which count the helpers too.
+message HelperSample {
+  string run_id = 1;
+  string incarnation = 2;
+  // cpu_usage_nanos is the CPU time the helper's cgroup used since it was
+  // made.
+  uint64 cpu_usage_nanos = 3;
+  uint64 memory_bytes = 4;
+  uint64 pids = 5;
+  // tree_bytes is the disk the helper's trees take, each with its own .git
+  // and without the objects it borrows, measured once a minute;
+  // tree_unix_nanos is when, 0 before the first measurement.
+  uint64 tree_bytes = 6;
+  int64 tree_unix_nanos = 7;
+  bool frozen = 8;
+}
