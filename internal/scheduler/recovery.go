@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -74,6 +75,24 @@ func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 // supervision. Runs recover concurrently, so one slow reconnect does not
 // hold up the others.
 func (s *Scheduler) recoverRuns(ctx context.Context) error {
+	// Before any transfer starts, both raw images and flatten directories
+	// left by the previous server are disposable.
+	scratch, err := os.ReadDir(s.cfg.StateDir)
+	if err != nil {
+		return fmt.Errorf("scheduler: list checkout scratch: %w", err)
+	}
+	for _, f := range scratch {
+		suffix, ok := strings.CutPrefix(f.Name(), ".park-")
+		if !ok {
+			continue
+		}
+		if _, err := strconv.ParseUint(suffix, 10, 32); err != nil {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(s.cfg.StateDir, f.Name())); err != nil {
+			return fmt.Errorf("scheduler: remove checkout scratch: %w", err)
+		}
+	}
 	if err := s.copyAgentCosts(ctx); err != nil {
 		return err
 	}

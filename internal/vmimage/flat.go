@@ -154,7 +154,7 @@ func (s *Store) FlattenCheckoutDisk(ctx context.Context, path, base, dst string)
 	if err != nil {
 		return fail(err)
 	}
-	release, err := s.ledger.Book(disk.Optional, need, "a flattened checkout disk")
+	release, err := s.ledger.Book(disk.Save, need, "a flattened checkout disk")
 	if err != nil {
 		return fail(err)
 	}

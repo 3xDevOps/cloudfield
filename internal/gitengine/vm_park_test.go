@@ -167,3 +167,25 @@ func TestCheckoutParkRemovesOnlyRecordedDisks(t *testing.T) {
 		t.Fatalf("unlisted checkout: %v", err)
 	}
 }
+
+func TestParkCleanupReplaysAfterTheDirectoryIsGone(t *testing.T) {
+	running := false
+	e, key, _ := vmCheckoutOn(t, &flatDisks{}, &running)
+	if err := e.recordUncarried(key, nil, errors.New("work in nested repository")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.removeRunCheckout(t.Context(), key, false); err != nil {
+		t.Fatal(err)
+	}
+	if e.keptMarks(key) == nil {
+		t.Fatal("missing record before replay")
+	}
+	for range 2 {
+		if err := e.RemoveParkedCheckouts(t.Context(), key, []domain.RunID{key}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.keptMarks(key); err != nil {
+			t.Fatalf("parked checkout still marked as kept: %v", err)
+		}
+	}
+}

@@ -123,12 +123,11 @@ func (e *Engine) RemoveParkedCheckouts(ctx context.Context, run domain.RunID, ke
 		}
 	}
 	for _, key := range keys {
-		if _, err := e.existingCheckoutPath(key); errors.Is(err, ErrCheckoutNotFound) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		if err := e.removeRunCheckout(ctx, key, false); err != nil {
+		if _, err := e.existingCheckoutPath(key); err == nil {
+			if err := e.removeRunCheckout(ctx, key, false); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, ErrCheckoutNotFound) {
 			return err
 		}
 		if err := e.forgetKeptMarks(key); err != nil {

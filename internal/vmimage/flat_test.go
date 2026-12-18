@@ -396,3 +396,25 @@ func TestACancelledFlattenStopsItsUnit(t *testing.T) {
 		t.Fatalf("the unit still runs: %s", out)
 	}
 }
+
+func TestFlatteningForReleaseUsesTheSaveBand(t *testing.T) {
+	needTools(t, "mkfs.ext4", "qemu-img", "qemu-io")
+	s, free := bandStore(t)
+	free.Store(30 << 30)
+	path, base := writtenCheckoutDisk(t, s)
+	before := sources(t, path, base)
+	var properties []string
+	confineWith(t, unconfined(&properties))
+	dst := filepath.Join(t.TempDir(), "flat.raw")
+	free.Store(5 << 30)
+	if _, _, err := s.FlattenCheckoutDisk(t.Context(), path, base, dst); err == nil {
+		t.Fatal("flattened at the reserve")
+	}
+	if after := sources(t, path, base); after != before {
+		t.Fatal("a refused save changed the source")
+	}
+	free.Store(6 << 30)
+	if _, _, err := s.FlattenCheckoutDisk(t.Context(), path, base, dst); err != nil {
+		t.Fatalf("flatten above the reserve: %v", err)
+	}
+}

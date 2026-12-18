@@ -539,6 +539,7 @@ func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.WakeCount = 0
+	rec.CacheSynced = true
 	if err = h.engine.store(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -551,6 +552,9 @@ func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
 		up, err := h.engine.running(t.Context(), "run-a")
 		if err != nil || up || wake != 1 || disk.Name() != filepath.Join(spec.Mounts[0].HostPath, stateDiskFile) {
 			t.Fatalf("capture before removal: up %v, wake %d, disk %s, err %v", up, wake, disk.Name(), err)
+		}
+		if clean {
+			t.Fatal("a retry reported a forced stop as clean")
 		}
 		if visits == 1 {
 			return failure

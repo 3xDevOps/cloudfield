@@ -647,7 +647,8 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 		if rec.WakeCount == 0 {
 			return errors.New("vm runtime: cannot capture a state disk without its wake count")
 		}
-		if up {
+		// A retry after a forced stop finds the unit down but no recorded exit.
+		if up || !rec.Exited {
 			rec.CacheSynced = false
 		}
 		if rec.State.Path == "" {
