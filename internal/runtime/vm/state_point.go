@@ -3,7 +3,11 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -47,4 +51,49 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 	}
 	defer func() { _ = f.Close() }()
 	return visit(f, rec.WakeCount, rec.CacheSynced)
+}
+
+// CloneRunningState takes an atomic reflink of an active disk. A clone
+// can require journal recovery, so it never attests to a clean shutdown.
+func (r *Runtime) CloneRunningState(ctx context.Context, id runtime.ID, source string) (*os.File, uint64, error) {
+	key, ok := vmKey(id)
+	if !ok {
+		return nil, 0, runtime.ErrNotFound
+	}
+	if v, remote := r.onHost(id); remote {
+		return nil, 0, v.notHere("clone the state disk of")
+	}
+	unlock, err := r.vms.lockCtx(ctx, key)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer unlock()
+	rec, err := r.vms.requireRunning(ctx, key, "clone the state disk of")
+	if err != nil || rec.State.Path == "" {
+		return nil, 0, err
+	}
+	if rec.State.Path != source || rec.WakeCount == 0 {
+		return nil, 0, errors.New("vm runtime: state disk or wake does not match session")
+	}
+	r.vms.syncState(ctx, rec)
+	if err = ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	disk, err := os.OpenFile(source, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = disk.Close() }()
+	clone, err := os.CreateTemp(filepath.Dir(source), ".point-*")
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = os.Remove(clone.Name()); err == nil {
+		err = unix.IoctlFileClone(int(clone.Fd()), int(disk.Fd()))
+	}
+	if err != nil {
+		_ = clone.Close()
+		return nil, 0, fmt.Errorf("vm runtime: clone state disk: %w", err)
+	}
+	return clone, rec.WakeCount, nil
 }

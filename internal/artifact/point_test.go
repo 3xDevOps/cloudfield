@@ -96,8 +96,8 @@ func TestFolderVerifiesBeforePublication(t *testing.T) {
 	if err = a.Put(ctx, id, data); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := b.Has(ctx, []Digest{id}); err != nil || found[0] {
-		t.Fatalf("unexpected presence: %v, %v", found, err)
+	if found, hasErr := b.Has(ctx, []Digest{id}); hasErr != nil || found[0] {
+		t.Fatalf("unexpected presence: %v, %v", found, hasErr)
 	}
 	raw, err := os.ReadFile(a.path(id))
 	if err != nil || bytes.Contains(raw, data) {

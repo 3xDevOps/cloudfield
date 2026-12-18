@@ -47,11 +47,11 @@ func TestStatePointRetention(t *testing.T) {
 		{1, 0, "late arrival"},
 		{3, 0, "different bytes"},
 	} {
-		if _, err := capture(rejected.at, rejected.generation, rejected.data); !errors.Is(err, ErrConflict) {
+		if _, err = capture(rejected.at, rejected.generation, rejected.data); !errors.Is(err, ErrConflict) {
 			t.Fatalf("accepted conflicting capture: %v", err)
 		}
 	}
-	if _, err := capture(4, 0, ""); err == nil {
+	if _, err = capture(4, 0, ""); err == nil {
 		t.Fatal("accepted empty disk")
 	}
 	points, err := db.StatePoints(ctx, run.ID)

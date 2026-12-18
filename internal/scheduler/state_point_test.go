@@ -11,6 +11,8 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type testPoints struct {
@@ -75,5 +77,102 @@ func TestMissingStateRestoresTheNewestReadablePoint(t *testing.T) {
 	s.cfg.StatePoints = testPoints{}
 	if err = s.restoreMissingState(ctx, run); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type pointRunStore struct {
+	store.Store
+	run domain.Run
+}
+
+func (s pointRunStore) GetRun(context.Context, domain.RunID) (*domain.Run, error) {
+	return &s.run, nil
+}
+
+type pointRuntime struct {
+	runtime.Runtime
+	clones int
+}
+
+func (r *pointRuntime) CloneRunningState(_ context.Context, _ runtime.ID, path string) (*os.File, uint64, error) {
+	r.clones++
+	f, err := os.Open(path)
+	return f, 3, err
+}
+
+type recordedPoints struct {
+	testPoints
+}
+
+func (p *recordedPoints) CaptureState(ctx context.Context, objects *artifact.Folder, c artifact.Capture, dirs []string, disk io.Reader) (artifact.Point, error) {
+	point, err := objects.SaveState(ctx, c, dirs, disk)
+	if err == nil {
+		p.points = append([]artifact.Point{point}, p.points...)
+	}
+	return point, err
+}
+
+func TestLiveStatePointSchedule(t *testing.T) {
+	data := t.TempDir()
+	objects, err := artifact.OpenLocal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := &pointRuntime{}
+	points := &recordedPoints{}
+	run := domain.Run{ID: "session", VMGeneration: 2}
+	now := time.Now()
+	entry := &supervised{runID: run.ID, startedAt: now, containerID: "sandbox", status: domain.RunRunning}
+	s := &Scheduler{
+		cfg: Config{
+			StateDir: data, StateObjects: objects, StatePoints: points,
+			Runtime: vm, Store: pointRunStore{run: run},
+		},
+		runs: map[domain.RunID]*supervised{run.ID: entry}, superCtx: t.Context(),
+	}
+	dir := filepath.Join(s.vmDatabasesRoot(), string(run.ID))
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = writeStateDirs(dir, []string{"agent/state"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "disk.img"), []byte("conversation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.queueLivePoints(now.Add(9 * time.Minute))
+	s.wg.Wait()
+	if vm.clones != 0 {
+		t.Fatal("cloned before the ten minute interval")
+	}
+	s.queueLivePoints(now.Add(10 * time.Minute))
+	s.wg.Wait()
+	if vm.clones != 1 || len(points.points) != 1 {
+		t.Fatalf("periodic capture: %d clones and %d points", vm.clones, len(points.points))
+	}
+	p := points.points[0]
+	if p.Generation != 2 || p.Wake != 3 || p.Clean || p.Run != run.ID {
+		t.Fatalf("incorrect live point: %+v", p)
+	}
+	turn := func() {
+		s.mu.Lock()
+		s.queueLivePointLocked(entry, time.Now(), true)
+		s.mu.Unlock()
+		s.wg.Wait()
+	}
+	turn()
+	if vm.clones != 1 {
+		t.Fatal("turn ignored the minimum interval")
+	}
+	points.points[0].At = now.Add(-2 * time.Minute)
+	entry.paused = true
+	turn()
+	if vm.clones != 1 {
+		t.Fatal("cloned a paused session")
+	}
+	entry.paused = false
+	turn()
+	if vm.clones != 2 || len(points.points) != 2 {
+		t.Fatal("turn did not capture the awake session")
 	}
 }

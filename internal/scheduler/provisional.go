@@ -27,6 +27,7 @@ func (s *Scheduler) TurnEnded(run domain.RunID, message string) {
 		return
 	}
 	started := entry.turnStartedAt
+	s.queueLivePointLocked(entry, time.Now(), true)
 	// A Headless agent's turn ends with its result, which no report
 	// carries, and its process exits after it: the branch is named now,
 	// while the checkout is there, and finalize waits for it.

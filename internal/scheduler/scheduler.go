@@ -294,7 +294,8 @@ type Scheduler struct {
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
-	oom oomWatcher
+	oom        oomWatcher
+	livePoints ctxlock.Mutex
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.
@@ -613,6 +614,8 @@ type supervised struct {
 	// forgets it.
 	guestFailingSince time.Time
 	startedAt         time.Time
+	pointPending      bool
+	nextPoint         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
 	paused            bool
@@ -1344,6 +1347,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			return nil
 		case <-sweep.C:
 			s.checkStalls(ctx)
+			s.queueLivePoints(time.Now())
 			s.sleepIdle(ctx)
 			s.sweepSpares()
 			s.refreshActivities(ctx)

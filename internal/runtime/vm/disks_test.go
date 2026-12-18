@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"golang.org/x/sys/unix"
 )
 
 // A session takes no more of the host through /tmp and nested Docker than
@@ -464,5 +465,39 @@ func TestStateCaptureRequiresStoppedGuest(t *testing.T) {
 	}
 	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || !visited {
 		t.Fatalf("saved state: visited %v, err %v", visited, err)
+	}
+}
+
+func TestLiveStateCloneLeavesNoFile(t *testing.T) {
+	h := newHarness(t)
+	dir := t.TempDir()
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{{HostPath: dir, Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
+	h.createStarted("run-a", spec)
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	if _, _, err := rt.CloneRunningState(t.Context(), id, "another session"); err == nil {
+		t.Fatal("cloned the wrong state disk")
+	}
+	path := filepath.Join(dir, stateDiskFile)
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clone, wake, err := rt.CloneRunningState(t.Context(), id, path)
+	if err == nil {
+		defer func() { _ = clone.Close() }()
+		if err = os.WriteFile(path, []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var data [3]byte
+		if _, err = clone.ReadAt(data[:], 0); err != nil || string(data[:]) != "old" || wake != 1 {
+			t.Fatalf("captured %q at wake %d: %v", data, wake, err)
+		}
+	} else if !errors.Is(err, unix.EOPNOTSUPP) && !errors.Is(err, unix.ENOTTY) {
+		t.Fatal(err)
+	}
+	left, err := filepath.Glob(filepath.Join(dir, ".point-*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("temporary disks %v: %v", left, err)
 	}
 }

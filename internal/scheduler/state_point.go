@@ -107,3 +107,121 @@ func (s *Scheduler) restoreMissingState(ctx context.Context, run *domain.Run) er
 	}
 	return fmt.Errorf("scheduler: restore session state disk: %w", failed)
 }
+
+const (
+	livePointInterval = 10 * time.Minute
+	minPointInterval  = 2 * time.Minute
+)
+
+type runningState interface {
+	CloneRunningState(context.Context, runtime.ID, string) (*os.File, uint64, error)
+}
+
+func (s *Scheduler) queueLivePoints(now time.Time) {
+	if s.cfg.StateObjects == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.runs {
+		s.queueLivePointLocked(entry, now, false)
+	}
+}
+
+func (e *supervised) canCloneState() bool {
+	return e.status.Live() && e.containerID != "" && !e.paused && !e.sleeping &&
+		e.waking == nil && e.asleepSince.IsZero() && !e.killRequested
+}
+
+func (s *Scheduler) queueLivePointLocked(entry *supervised, now time.Time, turnEnded bool) {
+	if s.cfg.StateObjects == nil || entry.pointPending || !entry.canCloneState() || s.superCtx.Err() != nil {
+		return
+	}
+	if entry.nextPoint.IsZero() {
+		entry.nextPoint = entry.startedAt.Add(livePointInterval)
+	}
+	if !turnEnded && now.Before(entry.nextPoint) {
+		return
+	}
+	entry.pointPending = true
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		next, err := s.takeLivePoint(s.superCtx, entry)
+		if err != nil && s.superCtx.Err() == nil {
+			slog.Warn("scheduler: capture live state disk", "run", entry.runID, "err", err)
+		}
+		s.mu.Lock()
+		entry.pointPending = false
+		entry.nextPoint = next
+		s.mu.Unlock()
+	}()
+}
+
+// Serialize background disk reads. A mandatory stopped capture never waits
+// for this queue and supersedes a late live point at the database boundary.
+func (s *Scheduler) takeLivePoint(ctx context.Context, entry *supervised) (time.Time, error) {
+	if err := s.livePoints.LockContext(ctx); err != nil {
+		return time.Time{}, err
+	}
+	defer s.livePoints.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, minPointInterval)
+	defer cancel()
+	retry := time.Now().Add(minPointInterval)
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return retry, err
+	}
+	s.mu.Lock()
+	current := s.runs[entry.runID] == entry && entry.canCloneState()
+	cid := entry.containerID
+	s.mu.Unlock()
+	if !current {
+		entry.lifecycleMu.Unlock()
+		return retry, nil
+	}
+	disk, dirs, c, err := s.cloneState(ctx, entry.runID, cid)
+	entry.lifecycleMu.Unlock()
+	if err != nil {
+		return retry, err
+	}
+	if disk != nil {
+		defer func() { _ = disk.Close() }()
+		if _, err = s.cfg.StatePoints.CaptureState(ctx, s.cfg.StateObjects, c, dirs, disk); err != nil {
+			return retry, err
+		}
+	}
+	return c.At.Add(livePointInterval), nil
+}
+
+func (s *Scheduler) cloneState(ctx context.Context, run domain.RunID, cid runtime.ID) (*os.File, []string, artifact.Capture, error) {
+	c := artifact.Capture{Run: run, At: time.Now().UTC()}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil || elsewhere(r) {
+		return nil, nil, c, err
+	}
+	c.Generation = r.VMGeneration
+	points, err := s.cfg.StatePoints.StatePoints(ctx, run)
+	if err != nil {
+		return nil, nil, c, err
+	}
+	if len(points) > 0 && c.At.Sub(points[0].At) < minPointInterval {
+		c.At = points[0].At
+		return nil, nil, c, nil
+	}
+	vm, ok := s.cfg.Runtime.(runningState)
+	if !ok {
+		return nil, nil, c, errors.New("scheduler: runtime cannot clone state disks")
+	}
+	dir := filepath.Join(s.vmDatabasesRoot(), string(run))
+	disk, wake, err := vm.CloneRunningState(ctx, cid, filepath.Join(dir, "disk.img"))
+	if err != nil || disk == nil {
+		return nil, nil, c, err
+	}
+	c.Wake = wake
+	dirs, err := readStateDirs(dir)
+	if err != nil {
+		_ = disk.Close()
+		return nil, nil, c, err
+	}
+	return disk, dirs, c, nil
+}
