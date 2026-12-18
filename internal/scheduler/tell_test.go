@@ -8,12 +8,27 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+// tellRuntime reports guest's kills as a VM's own kernel's once it is set.
+type tellRuntime struct {
+	pidRuntime
+	guest *atomic.Pointer[runtime.MemoryEvents]
+}
+
+func (r tellRuntime) MemoryEvents(context.Context, runtime.ID) (runtime.MemoryEvents, bool, error) {
+	if events := r.guest.Load(); events != nil {
+		return *events, true, nil
+	}
+	return runtime.MemoryEvents{}, false, nil
+}
 
 // quietCoordinator keeps the quiet notices sessions are sent, one per key.
 type quietCoordinator struct {
@@ -49,7 +64,7 @@ func tellEnv(t *testing.T, on bool) (*testEnv, *quietCoordinator, func(counters 
 	ahead := new(time.Duration)
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
-		cfg.Runtime = pidRuntime{cfg.Runtime.(*fakeRuntime)}
+		cfg.Runtime = tellRuntime{pidRuntime{cfg.Runtime.(*fakeRuntime)}, new(atomic.Pointer[runtime.MemoryEvents])}
 		cfg.LimitNotices = on
 		cfg.Now = func() time.Time { return time.Now().Add(*ahead) }
 	})
@@ -111,6 +126,60 @@ func TestAMemoryKillTellsTheAgentOncePerLimit(t *testing.T) {
 		Kind: "memory", Limit: 8 << 30, Count: 3, Told: true, FirstAt: size.Episodes[0].FirstAt, LastAt: size.Episodes[0].LastAt,
 	}) || size.Episodes[0].FirstAt == "" {
 		t.Fatalf("the episodes = %+v, want one of 3 kills at 8 GiB, told", size.Episodes)
+	}
+}
+
+func TestAKillBeforeTheFirstCheckIsToldInASessionThisServerStarted(t *testing.T) {
+	t.Parallel()
+	for name, guest := range map[string]bool{"container": false, "vm": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, c, events, _ := tellEnv(t, true)
+			check := func(run domain.RunID, kills uint64) {
+				t.Helper()
+				if guest {
+					e.sched.cfg.Runtime.(tellRuntime).guest.Store(&runtime.MemoryEvents{OOMKills: kills, LimitBytes: 8 << 30})
+				} else {
+					events(fmt.Sprintf("oom %d\noom_kill %d\n", kills, kills))
+				}
+				e.sched.checkOOMKill(t.Context(), oomTarget{e.cid(t, run), e.ws.ID, run})
+			}
+			started := e.idleSession(t).ID
+			check(started, 1)
+			if got := c.noticesOf(started); len(got) != 1 {
+				t.Fatalf("a kill before the first check told the agent %q, want once", got)
+			}
+
+			// A restarted server knows no count for a session it finds
+			// running, and that session's kills were told before.
+			found := e.idleSession(t).ID
+			w := &e.sched.oom
+			w.mu.Lock()
+			w.forget(e.cid(t, found))
+			w.mu.Unlock()
+			check(found, 1)
+			if got := c.noticesOf(found); len(got) != 0 {
+				t.Fatalf("an earlier kill in a session found running told the agent %q", got)
+			}
+			check(found, 2)
+			if got := c.noticesOf(found); len(got) != 1 {
+				t.Fatalf("a new kill in a session found running told the agent %q, want once", got)
+			}
+
+			// A sweep that began before a container was created has it
+			// among no session's, and keeps its count.
+			e.sched.watchCreated("created-mid-sweep")
+			w.mu.Lock()
+			w.created["created-mid-sweep"] = time.Now().Add(time.Minute)
+			w.mu.Unlock()
+			e.sched.checkOOMKills(t.Context())
+			w.mu.Lock()
+			_, kept := w.kills["created-mid-sweep"]
+			w.mu.Unlock()
+			if !kept {
+				t.Fatal("a sweep forgot a container created after it began")
+			}
+		})
 	}
 }
 

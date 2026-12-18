@@ -15,8 +15,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// A process the kernel kills at a session's memory limit is announced by
-// the Claude Code and Codex hook commands, as they run at a tool call, within
+// A process the kernel kills at a session's memory limit, here right after
+// the launch and before the server's first check, is announced by the
+// Claude Code and Codex hook commands, as they run at a tool call, within
 // 35 seconds and with no status call, at the server's default 30-second
 // check. The inbox then holds the one notice and size the one episode.
 func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
@@ -68,10 +69,6 @@ func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
 			t.Fatalf("the %s hook announced %q before any kill", h[0], out)
 		}
 	}
-	// The server's first reading of a sandbox's kill counter is its
-	// baseline: one check has to pass before a kill is told.
-	time.Sleep(35 * time.Second)
-
 	killed := time.Now()
 	if code, out := exec("tail /dev/zero"); code == 0 {
 		t.Fatalf("a command that fills memory ended with exit 0: %s", out)
