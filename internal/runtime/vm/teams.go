@@ -24,9 +24,16 @@ type TeamLayout struct {
 	// group below cgroupRoot.
 	Slice  func(team teamkey.Key) string
 	Cgroup func(cgroupRoot string, team teamkey.Key) string
+	// SameFilesystem reports whether two paths are on one filesystem
+	// (disk.SameFilesystem). The machine has one disk budget and one image
+	// store, both of the data directory's filesystem, so a team's VM is
+	// made only there.
+	SameFilesystem func(a, b string) (bool, error)
 }
 
-// check refuses a layout whose folders a VM's unit would see.
+// check refuses a layout whose folders a VM's unit would see, and one on a
+// machine whose VMs' folders are not all on the data directory's
+// filesystem.
 func (l *TeamLayout) check(dataDir string) error {
 	if l == nil {
 		return nil
@@ -35,8 +42,33 @@ func (l *TeamLayout) check(dataDir string) error {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return fmt.Errorf("vm runtime: the teams' folder %s is not under the data directory %s", l.Root, dataDir)
 	}
-	if l.Slice == nil || l.Cgroup == nil {
-		return fmt.Errorf("vm runtime: a team layout names each team's slice and control group")
+	if l.Slice == nil || l.Cgroup == nil || l.SameFilesystem == nil {
+		return fmt.Errorf("vm runtime: a team layout names each team's slice and control group, and tells one filesystem from another")
+	}
+	return l.oneFilesystem(dataDir, filepath.Join(dataDir, "vm"), l.Root)
+}
+
+// oneFilesystem is an error unless each of dirs, or what is there of it,
+// is on dataDir's filesystem, and when that cannot be told.
+func (l *TeamLayout) oneFilesystem(dataDir string, dirs ...string) error {
+	for _, dir := range dirs {
+		for {
+			_, err := os.Stat(dir)
+			if err == nil {
+				break
+			}
+			if !os.IsNotExist(err) {
+				return fmt.Errorf("vm runtime: cannot tell which filesystem holds %s: %w", dir, err)
+			}
+			dir = filepath.Dir(dir)
+		}
+		same, err := l.SameFilesystem(dataDir, dir)
+		if err != nil {
+			return fmt.Errorf("vm runtime: cannot tell whether %s is on the filesystem of %s: %w", dir, dataDir, err)
+		}
+		if !same {
+			return fmt.Errorf("vm runtime: %s is not on the filesystem of %s: a machine that keeps teams apart keeps every VM on the one filesystem its disk budget measures", dir, dataDir)
+		}
 	}
 	return nil
 }
@@ -120,7 +152,8 @@ const socketRoom = len(vsockSocket + "_4294967295")
 // sunPathMax is the longest path of a Unix socket, without its end.
 const sunPathMax = 107
 
-// fits refuses a team's VM whose sockets would have no usable path,
+// fits refuses a team's VM whose sockets would have no usable path, or
+// whose folder would be on another filesystem than the data directory's,
 // before anything of it is made.
 func (e *engine) fits(key string) error {
 	if e.place(key).team == "" {
@@ -129,5 +162,5 @@ func (e *engine) fits(key string) error {
 	if n := len(e.dir(key)) + 1 + socketRoom; n > sunPathMax {
 		return fmt.Errorf("vm runtime: VM %s: the path of a socket in %s would be %d bytes, and a socket's path holds %d", key, e.dir(key), n, sunPathMax)
 	}
-	return nil
+	return e.cfg.Teams.oneFilesystem(e.cfg.DataDir, e.root, e.dir(key))
 }
