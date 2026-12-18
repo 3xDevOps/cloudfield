@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -154,8 +155,11 @@ func TestCarriedGitWorkReturnsAfterEveryWorkspaceBranchIsDeleted(t *testing.T) {
 		"operations/0/rebase-merge/orig-head": s.side,
 		"operations/1/rebase-merge/onto":      s.base,
 	}
-	if got := carriedRefs(t, next); !maps.Equal(got, wantCarried) {
-		t.Errorf("refs under %s = %v, want %v", carriedRoot, got, wantCarried)
+	carried := carriedRefs(t, next)
+	// TestWhatWasStagedBeforeTheFinalCommitIsCarried covers the staging.
+	delete(carried, "staged")
+	if !maps.Equal(carried, wantCarried) {
+		t.Errorf("refs under %s = %v, want %v", carriedRoot, carried, wantCarried)
 	}
 	if got := runCheckoutGit(t, next, "stash", "list", "--format=%gs"); got != "On "+s.branch+": newer\nOn "+s.branch+": older" {
 		t.Errorf("stash list = %q, want newer then older", got)
@@ -260,5 +264,75 @@ func TestWithCarryOffACheckoutWithAStashIsKept(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(savedRepo(s.repo, "run1"), "carry")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a carry was taken with the setting off: %v", err)
+	}
+}
+
+// What a session had staged when the server committed its files is in its
+// next checkout, for git read-tree to stage again: when it was not what
+// HEAD held, when it was and the files had moved on, and when the files
+// were back at HEAD so that the commit had nothing to make.
+func TestWhatWasStagedBeforeTheFinalCommitIsCarried(t *testing.T) {
+	for name, files := range map[string][2]string{
+		"staged and files both changed":      {"staged\n", "left unstaged\n"},
+		"staged is HEAD, the files changed":  {"", "left unstaged\n"},
+		"staged changed, the files are HEAD": {"staged\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newCarriedSession(t)
+			work := filepath.Join(s.checkout, "work")
+			committed, err := os.ReadFile(work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write := func(content string) {
+				t.Helper()
+				data := []byte(content)
+				if content == "" {
+					data = committed
+				}
+				if err := os.WriteFile(work, data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(files[0])
+			runCheckoutGit(t, s.checkout, "add", "work")
+			staged := runCheckoutGit(t, s.checkout, "write-tree")
+			write(files[1])
+			if err := endCheckout(t, s.e, t.Context()); err != nil {
+				t.Fatalf("cleanup = %v, want the checkout gone", err)
+			}
+			next := s.reopen(t)
+			if got := carriedRefs(t, next)["staged"]; got != staged {
+				t.Fatalf("the carried staged tree = %q, want %s", got, staged)
+			}
+			runCheckoutGit(t, next, "read-tree", staged)
+			if got := runCheckoutGit(t, next, "write-tree"); got != staged {
+				t.Fatalf("the index read back = %s, want %s", got, staged)
+			}
+		})
+	}
+}
+
+// Staging git cannot write as a tree, as in a merge with conflicts, is not
+// committed over: the commit is refused and the checkout stays as it is.
+func TestACommitThatWouldLoseConflictedStagingIsRefused(t *testing.T) {
+	s := newCarriedSession(t)
+	commitRandom(t, filepath.Join(s.checkout, "wt"), "work", 64)
+	merge := exec.Command("git", "-C", s.checkout, "merge", "--no-edit", "in-worktree")
+	merge.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	_ = merge.Run()
+	unmerged := runCheckoutGit(t, s.checkout, "ls-files", "--unmerged")
+	if unmerged == "" {
+		t.Fatal("the merge left no conflict to test with")
+	}
+	_, err := s.e.CommitAll(t.Context(), "run1", "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@example.com"}, nil)
+	if err == nil || !strings.Contains(err.Error(), ErrStagingUnkept.Error()) {
+		t.Fatalf("CommitAll = %v, want it refused for the staging", err)
+	}
+	if got := runCheckoutGit(t, s.checkout, "ls-files", "--unmerged"); got != unmerged {
+		t.Fatalf("the index changed under a refused commit: %q", got)
+	}
+	if err = endCheckout(t, s.e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
+		t.Fatalf("cleanup = %v, want the checkout kept", err)
 	}
 }

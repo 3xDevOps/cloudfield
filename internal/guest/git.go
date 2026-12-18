@@ -345,6 +345,25 @@ func (g *Git) Stage(ctx context.Context, key string, evidence bool) (tree, head 
 	return truncate(reply.GetTree()), truncate(reply.GetHead()), nil
 }
 
+// CommitStage is what StageCommit returns: Tree and Head as Stage does, and
+// Index, the tree of the checkout's index as it stood before the stage.
+// When git could not write one, as for an index with conflicts, Index is
+// empty and IndexError is git's reason. A guest from before the field
+// leaves both empty.
+type CommitStage struct{ Tree, Head, Index, IndexError string }
+
+// StageCommit is Stage for the server's final commit.
+func (g *Git) StageCommit(ctx context.Context, key string) (CommitStage, error) {
+	reply, err := g.api.Stage(ctx, &guestpb.StageRequest{Key: key, Purpose: guestpb.StageRequest_PURPOSE_COMMIT})
+	if err != nil {
+		return CommitStage{}, gitErr("stage", key, err)
+	}
+	return CommitStage{
+		Tree: truncate(reply.GetTree()), Head: truncate(reply.GetHead()),
+		Index: truncate(reply.GetStaged()), IndexError: truncate(reply.GetStagedError()),
+	}, nil
+}
+
 // StageEvidence writes a tree of the whole checkout within the evidence
 // bound, which counts only the blobs held says the workspace repository
 // lacks, and returns it with the commit HEAD names.
@@ -640,29 +659,50 @@ type CarryListing struct {
 	Stashes                     []string
 }
 
-// Carry lists the checkout's git work that a commit does not hold. A guest
-// from before the call answers ErrGuestCheckOutdated.
+// Carry lists the checkout's git work that a commit does not hold, read in
+// parts and refused over MaxCarryListingBytes. A guest from before the call
+// answers ErrGuestCheckOutdated.
 func (g *Git) Carry(ctx context.Context, key string) (CarryListing, error) {
-	reply, err := g.api.Carry(ctx, &guestpb.CarryRequest{Key: key}, grpc.MaxCallRecvMsgSize(MaxCarryListingBytes))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := g.api.Carry(ctx, &guestpb.CarryRequest{Key: key})
 	if err != nil {
 		return CarryListing{}, newerCallErr("carry", key, err, ErrGuestCheckOutdated)
 	}
-	refs := func(in []*guestpb.CarriedRef) []CarriedRef {
-		out := make([]CarriedRef, len(in))
-		for i, r := range in {
-			out[i] = CarriedRef{Name: r.GetName(), ID: r.GetId()}
+	var l CarryListing
+	size := 0
+	add := func(to *[]CarriedRef, in []*guestpb.CarriedRef) {
+		for _, r := range in {
+			size += len(r.GetName()) + len(r.GetId())
+			*to = append(*to, CarriedRef{Name: r.GetName(), ID: r.GetId()})
 		}
-		return out
 	}
-	return CarryListing{
-		HeadRef: reply.GetHeadRef(), Head: reply.GetHead(),
-		Refs: refs(reply.GetRefs()), Worktrees: refs(reply.GetWorktrees()), Operations: refs(reply.GetOperations()),
-		Stashes: reply.GetStashes(),
-	}, nil
+	for first := true; ; first = false {
+		reply, recvErr := stream.Recv()
+		if errors.Is(recvErr, io.EOF) {
+			return l, nil
+		}
+		if recvErr != nil {
+			return CarryListing{}, newerCallErr("carry", key, recvErr, ErrGuestCheckOutdated)
+		}
+		if first {
+			l.HeadRef, l.Head = reply.GetHeadRef(), reply.GetHead()
+		}
+		add(&l.Refs, reply.GetRefs())
+		add(&l.Worktrees, reply.GetWorktrees())
+		add(&l.Operations, reply.GetOperations())
+		for _, id := range reply.GetStashes() {
+			size += len(id)
+			l.Stashes = append(l.Stashes, id)
+		}
+		if size > MaxCarryListingBytes {
+			return CarryListing{}, fmt.Errorf("guest: carry %s: the checkout lists more than %d bytes of names", key, MaxCarryListingBytes)
+		}
+	}
 }
 
-// MaxCarryListingBytes bounds one Carry reply.
-const MaxCarryListingBytes = 8 << 20
+// MaxCarryListingBytes bounds the names and ids of one checkout's listing.
+const MaxCarryListingBytes = 32 << 20
 
 // ErrGuestCheckOutdated reports a VM whose guest predates Uncarried.
 var ErrGuestCheckOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot look for work a commit cannot carry, such as a stash or another branch")

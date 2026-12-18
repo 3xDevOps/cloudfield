@@ -89,8 +89,9 @@ service Git {
   rpc Uncarried(UncarriedRequest) returns (UncarriedReply);
   // Carry lists the checkout's git work that a commit of its files does
   // not hold: its HEAD, its refs, its stashes, the heads of its linked
-  // worktrees and of an operation in progress.
-  rpc Carry(CarryRequest) returns (CarryReply);
+  // worktrees and of an operation in progress. The listing comes in parts,
+  // each within one message's size; the first holds the HEAD.
+  rpc Carry(CarryRequest) returns (stream CarryReply);
 }
 
 // GitFailure is the status detail of a call that failed for a reason the
@@ -256,6 +257,11 @@ message StageRequest {
 message StageReply {
   string tree = 1;
   string head = 2;
+  // staged, for a commit, is the tree of the checkout's index as it stood
+  // before the stage. When git cannot write one, as for an index with
+  // conflicts, staged is empty and staged_error is git's reason.
+  string staged = 3;
+  string staged_error = 4;
 }
 
 message RefUpdate {

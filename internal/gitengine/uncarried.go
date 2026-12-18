@@ -231,6 +231,11 @@ func checkoutOperationsIn(gitDir *os.Root, dir, where string) ([]UncarriedWork, 
 // a packed one, leaving out any whose value is not a commit id, and those
 // at or below one of the names in skip, which are not read.
 func checkoutRefs(gitDir *os.Root, root string, skip ...string) (map[string]string, error) {
+	return checkoutRefsWithin(gitDir, root, maxUncarriedRefs, skip)
+}
+
+// checkoutRefsWithin is checkoutRefs that reads at most limit entries.
+func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip []string) (map[string]string, error) {
 	refs := map[string]string{}
 	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -254,18 +259,18 @@ func checkoutRefs(gitDir *os.Root, root string, skip ...string) (map[string]stri
 	}
 	defer func() { _ = dir.Close() }()
 	seen := 0
-	return refs, looseRefs(dir, root, "", &seen, refs, skip)
+	return refs, looseRefs(dir, root, "", limit, &seen, refs, skip)
 }
 
 // looseRefs adds the loose refs under dir, root/prefix in the git folder,
-// named from prefix, to refs. seen counts the entries read, which
-// maxUncarriedRefs bounds. An entry named in skip is passed over.
-func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]string, skip []string) error {
+// named from prefix, to refs. seen counts the entries read, which limit
+// bounds. An entry named in skip is passed over.
+func looseRefs(dir *os.Root, root, prefix string, limit int, seen *int, refs map[string]string, skip []string) error {
 	list, err := dir.Open(".")
 	if err != nil {
 		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
 	}
-	entries, err := list.ReadDir(maxUncarriedRefs + 1)
+	entries, err := list.ReadDir(limit + 1)
 	_ = list.Close()
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
@@ -276,8 +281,8 @@ func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]str
 			continue
 		}
 		*seen++
-		if *seen > maxUncarriedRefs {
-			return fmt.Errorf("gitengine: the checkout has more than %d entries under %s", maxUncarriedRefs, root)
+		if *seen > limit {
+			return fmt.Errorf("gitengine: the checkout has more than %d entries under %s", limit, root)
 		}
 		switch {
 		case entry.IsDir():
@@ -285,7 +290,7 @@ func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]str
 			if openErr != nil {
 				return fmt.Errorf("gitengine: open checkout %s/%s: %w", root, name, openErr)
 			}
-			err = looseRefs(sub, root, name+"/", seen, refs, skip)
+			err = looseRefs(sub, root, name+"/", limit, seen, refs, skip)
 			_ = sub.Close()
 			if err != nil {
 				return err

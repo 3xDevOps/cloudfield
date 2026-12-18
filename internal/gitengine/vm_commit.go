@@ -35,9 +35,19 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 			err = errors.Join(err, e.markFailedCommit(run, err))
 		}
 	}()
-	tree, head, err := g.Stage(ctx, string(run), false)
+	staged, err := g.StageCommit(ctx, string(run))
 	if err != nil {
 		return "", vmErr(err)
+	}
+	tree, head, before := staged.Tree, staged.Head, ""
+	if e.cfg.CarryGitWork {
+		if staged.IndexError != "" {
+			return "", fmt.Errorf("%w: %s", ErrStagingUnkept, staged.IndexError)
+		}
+		// The tree stays in the VM until the checkout's carry asks for it.
+		if validObjectID(staged.Index) && staged.Index != tree {
+			before = staged.Index
+		}
 	}
 	for _, id := range []string{tree, head} {
 		if !validObjectID(id) {
@@ -99,7 +109,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 				return "", err
 			}
 		}
-		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
+		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
 	if err != nil {
@@ -117,7 +127,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
+	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before))
 }
 
 // commitRefusedFile, in a session's store, marks a commit of the session's
@@ -177,6 +187,25 @@ func (e *Engine) recordFinalTree(run domain.RunID, tree string) error {
 		return err
 	}
 	meta.FinalTree = tree
+	return e.writeRunMeta(run, meta)
+}
+
+// ErrStagingUnkept refuses a commit of a checkout's files that would lose
+// what the checkout has staged.
+var ErrStagingUnkept = errors.New("the checkout's index cannot be written as a tree, as with unresolved conflicts, so a commit of its files would lose what is staged; resolve them, then commit")
+
+// recordStaged records tree, the index as a commit of run's files found it
+// when it is not the commit's own tree, for the checkout's carry. An empty
+// tree forgets the one recorded.
+func (e *Engine) recordStaged(run domain.RunID, tree string) error {
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	defer lock.Unlock()
+	meta, err := e.readRunMeta(run)
+	if err != nil || meta.Staged == tree {
+		return err
+	}
+	meta.Staged = tree
 	return e.writeRunMeta(run, meta)
 }
 

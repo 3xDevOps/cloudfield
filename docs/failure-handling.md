@@ -3449,7 +3449,15 @@ saved branches:
 - the commits named by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and
   the `rebase-merge/` and `rebase-apply/` files, in the checkout and in
   each linked worktree;
-- the checkout's HEAD.
+- the checkout's HEAD;
+- what was staged when Cloudfield committed the session's files, when the
+  commit holds something else. The next checkout has that tree at
+  `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
+
+With the option on, Cloudfield does not commit over staging git cannot
+write as a tree, such as a merge with unresolved conflicts. The commit is
+refused with `the checkout's index cannot be written as a tree`, and the
+checkout is kept as it is until the conflicts are resolved.
 
 The list is written to `saved/<run-id>.git/carry/<run-id>/<sha256>.json`.
 Before the checkout may go, a new reader that borrows only the archive must

@@ -29,8 +29,10 @@ type carriedRef struct {
 // carryManifest is the git work of one checkout that a commit of its files
 // does not hold. Refs are named below refs/, without the stash, the
 // workspace's remote-tracking refs, the server's own refs/aether/ and what
-// the workspace repository holds under the same name. Stashes are newest first. Worktrees are named by
-// their records, and Operations by the file that holds each head.
+// the workspace repository holds under the same name. Stashes are newest
+// first. Worktrees are named by their records, and Operations by the file
+// that holds each head. Staged is the tree of the index as the last commit
+// of the checkout's files found it, when the commit's tree is another.
 type carryManifest struct {
 	Run        domain.RunID `json:"run"`
 	Base       string       `json:"base"`
@@ -39,6 +41,7 @@ type carryManifest struct {
 	Stashes    []string     `json:"stashes,omitempty"`
 	Worktrees  []carriedRef `json:"worktrees,omitempty"`
 	Operations []carriedRef `json:"operations,omitempty"`
+	Staged     string       `json:"staged,omitempty"`
 }
 
 const (
@@ -50,8 +53,15 @@ const (
 	// earlier restore left there is carried again under its own name.
 	carriedRoot = "refs/carried/"
 	// carryLatest names the digest of the checkout's newest verified carry.
-	carryLatest          = "latest"
-	maxCarryManifest     = 4 << 20
+	carryLatest = "latest"
+	// maxCarryManifest bounds a manifest, and with it the names one listing
+	// reads: a count of refs alone refuses no carry.
+	maxCarryManifest = guest.MaxCarryListingBytes
+	// maxVMCarryManifest bounds the manifest of a checkout in a VM, whose
+	// restore sends every ref in one message to the guest.
+	maxVMCarryManifest = 2 << 20
+	// carriedRefBytes is the least a manifest spends on one ref.
+	carriedRefBytes      = 64
 	maxOperationHeadFile = 64 << 10
 )
 
@@ -64,7 +74,7 @@ var operationHeads = []string{
 }
 
 func (m carryManifest) empty() bool {
-	return len(m.Refs)+len(m.Stashes)+len(m.Worktrees)+len(m.Operations) == 0
+	return len(m.Refs)+len(m.Stashes)+len(m.Worktrees)+len(m.Operations) == 0 && m.Staged == ""
 }
 
 // ids are the objects m names, each once, in the manifest's order.
@@ -76,6 +86,9 @@ func (m carryManifest) ids() []string {
 		}
 	}
 	ids = append(ids, m.Stashes...)
+	if m.Staged != "" {
+		ids = append(ids, m.Staged)
+	}
 	seen := make(map[string]bool, len(ids))
 	return slices.DeleteFunc(ids, func(id string) bool {
 		dup := seen[id]
@@ -131,7 +144,7 @@ func (e *Engine) ListCarry(key domain.RunID) (guest.CarryListing, error) {
 	}); err != nil {
 		return l, err
 	}
-	refs, err := checkoutRefs(gitDir, "refs", carrySkipped...)
+	refs, err := checkoutRefsWithin(gitDir, "refs", maxCarryManifest/carriedRefBytes, carrySkipped)
 	if err != nil {
 		return l, err
 	}
@@ -283,7 +296,11 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 		if err != nil {
 			return carryManifest{}, err
 		}
-		return manifestOf(key, meta.Base, held, listing)
+		m, err := manifestOf(key, meta.Base, held, listing)
+		if m.Staged = meta.Staged; err == nil && m.Staged != "" && !validObjectID(m.Staged) {
+			err = fmt.Errorf("gitengine: session %s staged %q, not a tree", key, m.Staged)
+		}
+		return m, err
 	}
 	m, err := list()
 	if err != nil {
@@ -299,8 +316,12 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxCarryManifest {
-		return nil, fmt.Errorf("gitengine: the git work of session %s lists more than %d bytes of names", key, maxCarryManifest)
+	limit := maxCarryManifest
+	if meta.VM {
+		limit = maxVMCarryManifest
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("gitengine: the git work of session %s lists more than %d bytes of names", key, limit)
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
@@ -500,7 +521,8 @@ func (e *Engine) latestCarry(ctx context.Context, key domain.RunID, repo string)
 // the object cannot go under it; each worktree and operation head, and the
 // old HEAD when it is not head, under carriedRoot; and, into a checkout
 // with no stash, the stashes oldest first, one git stash did not make
-// under carriedRoot instead.
+// under carriedRoot instead. The staged tree goes under carriedRoot as
+// staged, for git read-tree to stage again.
 func (e *Engine) restorePlan(ctx context.Context, archive, digest string, m carryManifest, existing map[string]string, head string) ([]guest.RefUpdate, []guest.Stash, error) {
 	ids := m.ids()
 	types, err := e.gitInput(ctx, archive, e.gitEnv(), []byte(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch-check=%(objecttype)")
@@ -537,6 +559,9 @@ func (e *Engine) restorePlan(ctx context.Context, archive, digest string, m carr
 	}
 	for i, op := range m.Operations {
 		set(carried+"operations/"+strconv.Itoa(i)+"/"+op.Name, op.ID)
+	}
+	if m.Staged != "" {
+		set(carried+"staged", m.Staged)
 	}
 	if _, stashed := existing["refs/stash"]; stashed {
 		return updates, nil, nil
