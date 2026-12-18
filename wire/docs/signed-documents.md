@@ -33,6 +33,7 @@ for it. It never takes either from the document.
 | Limits | `limits`, `settings` |
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
+| A worker's own key | `worker-join`, `worker-report` |
 
 This module defines the payload of `placement-grant`. The other kinds are
 named so that no two share a context.

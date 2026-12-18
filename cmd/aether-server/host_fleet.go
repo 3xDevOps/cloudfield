@@ -23,6 +23,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
 
 // fleetConfig is the file `host join --fleet` reads: the fleet service,
@@ -182,7 +184,7 @@ func hostSelfTest(ctx context.Context, w io.Writer, dataDir, profile string) err
 	if err != nil && !errors.Is(err, fleetlink.ErrNotJoined) {
 		return err
 	}
-	settings := fleetlink.Settings{Profile: string(hostprobe.ProfileOwn)}
+	settings := fleet.Settings{Profile: string(hostprobe.ProfileOwn)}
 	switch {
 	case joined != nil && profile != "":
 		return fmt.Errorf("this machine joined the fleet at %s, which sets its profile (%s): leave --profile out", joined.URL, joined.Settings.Profile)
@@ -210,8 +212,8 @@ func hostSelfTest(ctx context.Context, w io.Writer, dataDir, profile string) err
 		line(string(f.Check), f.Pass, f.Enforced, f.Detail)
 	}
 	_, failures := m.Local(settings)
-	for _, code := range []string{fleetlink.ReasonKVM, fleetlink.ReasonClock, fleetlink.ReasonBuild} {
-		if code == fleetlink.ReasonBuild && joined == nil {
+	for _, code := range []string{fleet.ReasonKVM, fleet.ReasonClock, fleet.ReasonBuild} {
+		if code == fleet.ReasonBuild && joined == nil {
 			continue
 		}
 		detail := ""
@@ -227,7 +229,7 @@ func hostSelfTest(ctx context.Context, w io.Writer, dataDir, profile string) err
 		if failure != nil {
 			line(failure.Code, false, true, failure.Detail)
 		} else {
-			line(fleetlink.ReasonControllerRTT, true, true, fmt.Sprintf("the furthest machine it serves is %.3f ms away", float64(rtt.Microseconds())/1000))
+			line(fleet.ReasonControllerRTT, true, true, fmt.Sprintf("the furthest machine it serves is %.3f ms away", float64(rtt.Microseconds())/1000))
 		}
 	}
 	if failed {

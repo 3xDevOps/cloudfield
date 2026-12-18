@@ -12,12 +12,16 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // Credential is the one proof a worker joins with.
@@ -74,7 +78,7 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 	if hasToken == hasIdentity || (hasIdentity && (len(cred.IdentityDocument) == 0 || len(cred.IdentitySignature) == 0)) {
 		return nil, errors.New("a join needs exactly one of a join token and a signed identity document")
 	}
-	client, err := e.client()
+	client, err := e.Client()
 	if err != nil {
 		return nil, err
 	}
@@ -83,18 +87,18 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		return nil, err
 	}
 	public := key.Public().(ed25519.PublicKey)
-	req := JoinRequest{Version: Version, PublicKey: encodeKey(public), Token: cred.Token}
+	req := fleet.JoinRequest{Version: fleet.Version, PublicKey: encodeKey(public), Token: cred.Token}
 	credential := sha256.Sum256([]byte(cred.Token))
 	if hasIdentity {
 		req.IdentityDocument = base64.RawURLEncoding.EncodeToString(cred.IdentityDocument)
 		req.IdentitySignature = base64.RawURLEncoding.EncodeToString(cred.IdentitySignature)
 		credential = sha256.Sum256(cred.IdentityDocument)
 	}
-	if req.Proof, err = sign(key, KindWorkerJoin, WorkerJoin{Version: Version, PublicKey: req.PublicKey, CredentialSHA256: hex.EncodeToString(credential[:]), IssuedAt: At(now)}); err != nil {
+	if req.Proof, err = seal(key, signed.WorkerJoin, fleet.WorkerJoin{Version: fleet.Version, PublicKey: req.PublicKey, CredentialSHA256: hex.EncodeToString(credential[:]), IssuedAt: signed.At(now)}); err != nil {
 		return nil, err
 	}
-	var reply JoinReply
-	if err = e.post(ctx, client, JoinPath, req, &reply); err != nil {
+	var reply fleet.JoinReply
+	if err = e.post(ctx, client, fleet.JoinPath, req, &reply); err != nil {
 		return nil, fmt.Errorf("join %s: %w", e.URL, err)
 	}
 	j := &Joined{Endpoint: e, WorkerID: reply.WorkerID, trust: trust{Anchor: reply.OperatorAnchor}, MachineCertificate: reply.MachineCertificate, Settings: reply.Settings}
@@ -126,9 +130,10 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 // AWSMetadata is where an AWS instance reads its own metadata.
 const AWSMetadata = "http://169.254.169.254"
 
-// AWSIdentity reads this instance's identity document and its RSA-2048
-// signature from the instance metadata service at base, with a session
-// token (version 2 of the service).
+// AWSIdentity reads this instance's identity document and the RSA
+// signature over it (PKCS #1 v1.5 with SHA-256) from the instance metadata
+// service at base, with a session token (version 2 of the service). The
+// service gives the signature in base64, in lines.
 func AWSIdentity(ctx context.Context, base string) (Credential, error) {
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	fetch := func(method, path, header, value string) ([]byte, error) {
@@ -142,7 +147,7 @@ func AWSIdentity(ctx context.Context, base string) (Credential, error) {
 			return nil, fmt.Errorf("read the instance metadata at %s: %w", path, err)
 		}
 		defer resp.Body.Close() //nolint:errcheck // read below
-		b, err := io.ReadAll(io.LimitReader(resp.Body, MaxRequest))
+		b, err := io.ReadAll(io.LimitReader(resp.Body, fleet.MaxRequest))
 		if err != nil || resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("read the instance metadata at %s: HTTP %d: %w", path, resp.StatusCode, err)
 		}
@@ -156,8 +161,12 @@ func AWSIdentity(ctx context.Context, base string) (Credential, error) {
 	if cred.IdentityDocument, err = fetch(http.MethodGet, "/latest/dynamic/instance-identity/document", "X-aws-ec2-metadata-token", string(session)); err != nil {
 		return Credential{}, err
 	}
-	if cred.IdentitySignature, err = fetch(http.MethodGet, "/latest/dynamic/instance-identity/rsa2048", "X-aws-ec2-metadata-token", string(session)); err != nil {
+	encoded, err := fetch(http.MethodGet, "/latest/dynamic/instance-identity/signature", "X-aws-ec2-metadata-token", string(session))
+	if err != nil {
 		return Credential{}, err
+	}
+	if cred.IdentitySignature, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(encoded)), "")); err != nil {
+		return Credential{}, fmt.Errorf("the instance metadata's identity signature is not base64: %w", err)
 	}
 	return cred, nil
 }

@@ -8,6 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // A worker reports when it starts, at each change of state and every
@@ -47,7 +50,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	client, err := joined.client()
+	client, err := joined.Client()
 	if err != nil {
 		return err
 	}
@@ -56,7 +59,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		return err
 	}
 	w := &worker{dataDir: dataDir, joined: joined, key: key, client: client, opts: opts}
-	state := Status{State: StateTesting}
+	state := Status{State: fleet.StateTesting}
 	for {
 		drainStarted, err := w.report(ctx, &state)
 		if err != nil {
@@ -87,22 +90,22 @@ func (w *worker) assess(ctx context.Context) Status {
 	drain, err := ReadDrain(w.dataDir)
 	if err != nil {
 		// A mark that cannot be read may be a drain: take no new work.
-		return Status{State: StateDraining, Reason: ReasonSessionsActive, VMs: vms,
-			Failures: []Failure{{Code: ReasonSessionsActive, Detail: fmt.Sprintf("cannot tell whether this machine is draining: %v", err)}}}
+		return Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms,
+			Failures: []Failure{{Code: fleet.ReasonSessionsActive, Detail: fmt.Sprintf("cannot tell whether this machine is draining: %v", err)}}}
 	}
 	if drain != nil {
-		s := Status{State: StateDraining, Reason: ReasonSessionsActive, VMs: vms, OrderID: drain.OrderID}
+		s := Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms, OrderID: drain.OrderID}
 		switch {
 		case countErr != nil:
-			s.Failures = []Failure{{Code: ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)}}
+			s.Failures = []Failure{{Code: fleet.ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)}}
 		case vms == 0:
-			s.State, s.Reason = StateDrained, ""
+			s.State, s.Reason = fleet.StateDrained, ""
 		}
 		return s
 	}
 	_, failures := w.opts.Machine.Local(w.joined.Settings)
 	if countErr != nil {
-		failures = append(failures, Failure{Code: ReasonKVM, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)})
+		failures = append(failures, Failure{Code: fleet.ReasonKVM, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)})
 	}
 	if len(failures) == 0 && time.Since(w.rttPassed) >= rttInterval {
 		rtt, failure := w.opts.Machine.RoundTrip(ctx, w.joined.Settings)
@@ -113,9 +116,9 @@ func (w *worker) assess(ctx context.Context) Status {
 			w.rttPassed = time.Now()
 		}
 	}
-	s := Status{State: StateReady, Failures: failures, MaxRTTMicros: w.rtt.Microseconds(), VMs: vms}
+	s := Status{State: fleet.StateReady, Failures: failures, MaxRTTMicros: w.rtt.Microseconds(), VMs: vms}
 	if len(failures) > 0 {
-		s.State, s.Reason = StateRefused, failures[0].Code
+		s.State, s.Reason = fleet.StateRefused, failures[0].Code
 	}
 	return s
 }
@@ -134,16 +137,16 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	build, _ := w.opts.Machine.Build()
 	cores, memory, disk := w.opts.Capacity()
-	token, err := sign(w.key, KindWorkerReport, Report{
-		Version: Version, WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate, Seq: j.Seq, IssuedAt: At(time.Now()),
+	token, err := seal(w.key, signed.WorkerReport, fleet.Report{
+		Version: fleet.Version, WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate, Seq: j.Seq, IssuedAt: signed.At(time.Now()),
 		State: s.State, Reason: s.Reason, Cores: cores, MemoryBytes: memory, DiskBytes: disk,
 		MaxRTTMicros: s.MaxRTTMicros, BuildSHA256: build, VMs: s.VMs, OrderID: s.OrderID, AckSeq: j.AckSeq,
 	})
 	if err != nil {
 		return false, err
 	}
-	var reply ReportReply
-	postErr := j.post(ctx, w.client, ReportPath, ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply)
+	var reply fleet.ReportReply
+	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply)
 	s.Accepted, s.Error, s.UpdatedAt = postErr == nil, "", time.Now().UTC()
 	w.denied = false
 	if postErr != nil {
@@ -171,7 +174,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 // deny list and a renewed machine certificate, then orders. It applies all
 // it can and returns the first thing it could not, a document of a kind
 // it does not read included: such a reply is never acknowledged.
-func (w *worker) apply(reply ReportReply, now time.Time) (drainStarted bool, first error) {
+func (w *worker) apply(reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
 	keep := func(err error) {
 		if first == nil {
@@ -180,17 +183,17 @@ func (w *worker) apply(reply ReportReply, now time.Time) (drainStarted bool, fir
 	}
 	for _, d := range reply.Documents {
 		switch d.Kind {
-		case KindKeyCertificate:
+		case signed.KeyCertificate:
 			keep(j.addKeyCertificate(d.Envelope))
-		case KindFloor:
+		case signed.Floor:
 			keep(j.addFloor(d.Envelope))
-		case KindDenyList:
+		case signed.DenyList:
 		default:
 			keep(fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", d.Kind))
 		}
 	}
 	for _, d := range reply.Documents {
-		if d.Kind == KindDenyList {
+		if d.Kind == signed.DenyList {
 			keep(j.addDenyList(d.Envelope, now))
 		}
 	}

@@ -23,6 +23,9 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/hostprobe"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // Test keys, from fixed seeds: never used outside tests.
@@ -44,25 +47,25 @@ type fakeFleet struct {
 	t                         *testing.T
 	root, identity, placement ed25519.PrivateKey
 	srv                       *httptest.Server
-	settings                  Settings
+	settings                  fleet.Settings
 
 	mu        sync.Mutex
-	joins     []JoinRequest
+	joins     []fleet.JoinRequest
 	rawJoins  [][]byte
 	worker    ed25519.PublicKey
-	reports   []Report
+	reports   []fleet.Report
 	lastSeq   uint64
-	joinReply func(*JoinReply)
-	answer    func(Report) (int, any)
+	joinReply func(*fleet.JoinReply)
+	answer    func(fleet.Report) (int, any)
 }
 
 func newFakeFleet(t *testing.T) *fakeFleet {
 	t.Helper()
 	f := &fakeFleet{t: t, root: testKey(1), identity: testKey(2), placement: testKey(3),
-		settings: Settings{Profile: "own", Targets: []string{"controller.test:2222"}, MaxRTTMicros: 3000, BuildSHA256: testBuild}}
+		settings: fleet.Settings{Profile: "own", Targets: []string{"controller.test:2222"}, MaxRTTMicros: 3000, BuildSHA256: testBuild}}
 	mux := http.NewServeMux()
-	mux.HandleFunc(JoinPath, f.join)
-	mux.HandleFunc(ReportPath, f.report)
+	mux.HandleFunc(fleet.JoinPath, f.join)
+	mux.HandleFunc(fleet.ReportPath, f.report)
 	f.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -73,9 +76,9 @@ func (f *fakeFleet) endpoint() Endpoint {
 	return Endpoint{URL: f.srv.URL, Pin: pinPrefix + base64.RawURLEncoding.EncodeToString(sum[:])}
 }
 
-func mustSign(t *testing.T, key ed25519.PrivateKey, kind string, v any) string {
+func mustSign(t *testing.T, key ed25519.PrivateKey, kind signed.Kind, v any) string {
 	t.Helper()
-	token, err := sign(key, kind, v)
+	token, err := seal(key, kind, v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,28 +89,28 @@ func pub(key ed25519.PrivateKey) string { return encodeKey(key.Public().(ed25519
 
 func (f *fakeFleet) keyCertificate(purpose string, seq uint64, key ed25519.PrivateKey) string {
 	now := time.Now()
-	return mustSign(f.t, f.root, KindKeyCertificate, KeyCertificate{Version: 1, Operator: testOperator, Purpose: purpose, CellID: testCell,
-		Seq: seq, PublicKey: pub(key), IssuedAt: At(now.Add(-time.Hour)), NotAfter: At(now.Add(90 * 24 * time.Hour))})
+	return mustSign(f.t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator, Purpose: purpose, CellID: testCell,
+		Seq: seq, PublicKey: pub(key), IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(90 * 24 * time.Hour))})
 }
 
-func (f *fakeFleet) machineCertificate(worker string, edit func(*MachineCertificate)) string {
+func (f *fakeFleet) machineCertificate(worker string, edit func(*fleet.MachineCertificate)) string {
 	now := time.Now()
-	c := MachineCertificate{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, PublicKey: worker,
-		Classes: []string{}, IssuedAt: At(now.Add(-time.Minute)), NotAfter: At(now.Add(24 * time.Hour))}
+	c := fleet.MachineCertificate{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, PublicKey: worker,
+		Classes: []string{}, IssuedAt: signed.At(now.Add(-time.Minute)), NotAfter: signed.At(now.Add(24 * time.Hour))}
 	if edit != nil {
 		edit(&c)
 	}
-	return mustSign(f.t, f.identity, KindMachineCertificate, c)
+	return mustSign(f.t, f.identity, signed.MachineCertificate, c)
 }
 
-func (f *fakeFleet) drainOrder(key ed25519.PrivateKey, id string, edit func(*MachineOrder)) string {
+func (f *fakeFleet) drainOrder(key ed25519.PrivateKey, id string, edit func(*fleet.MachineOrder)) string {
 	now := time.Now()
-	o := MachineOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, OrderID: id, Action: ActionDrain,
-		IssuedAt: At(now), NotAfter: At(now.Add(time.Minute)), Deadline: At(now.Add(4 * time.Hour))}
+	o := fleet.MachineOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, OrderID: id, Action: fleet.ActionDrain,
+		IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Minute)), Deadline: signed.At(now.Add(4 * time.Hour))}
 	if edit != nil {
 		edit(&o)
 	}
-	return mustSign(f.t, key, KindMachineOrder, o)
+	return mustSign(f.t, key, signed.MachineOrder, o)
 }
 
 func selfSigned(t *testing.T) (der []byte, key *ecdsa.PrivateKey) {
@@ -140,12 +143,12 @@ func ownKeyServer(t *testing.T, h http.Handler, also ...[]byte) *httptest.Server
 
 func fail(w http.ResponseWriter, status int, code, reason string) {
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(ErrorBody{Error: code, Reason: reason})
+	_ = json.NewEncoder(w).Encode(fleet.ErrorBody{Error: code, Reason: reason})
 }
 
 func (f *fakeFleet) join(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
-	var req JoinRequest
+	var req fleet.JoinRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		fail(w, http.StatusBadRequest, "malformed", "the join is not JSON")
 		return
@@ -167,16 +170,16 @@ func (f *fakeFleet) join(w http.ResponseWriter, r *http.Request) {
 		document, _ := base64.RawURLEncoding.DecodeString(req.IdentityDocument)
 		credential = sha256.Sum256(document)
 	}
-	var proof WorkerJoin
-	if err := open(key, KindWorkerJoin, req.Proof, &proof); err != nil || req.Version != Version || proof.Version != Version || proof.PublicKey != req.PublicKey ||
-		proof.CredentialSHA256 != hex.EncodeToString(credential[:]) || time.Since(proof.IssuedAt.Time).Abs() > clockSkew {
+	var proof fleet.WorkerJoin
+	if err := open(key, signed.WorkerJoin, req.Proof, &proof); err != nil || req.Version != fleet.Version || proof.Version != fleet.Version || proof.PublicKey != req.PublicKey ||
+		proof.CredentialSHA256 != hex.EncodeToString(credential[:]) || time.Since(proof.IssuedAt.Time).Abs() > signed.ClockTolerance {
 		f.t.Errorf("a join's proof did not verify: %+v, %v", proof, err)
 		fail(w, http.StatusForbidden, "denied", "bad proof")
 		return
 	}
 	f.worker = key
-	reply := JoinReply{WorkerID: testWorker, OperatorAnchor: pub(f.root),
-		KeyCertificates:    []string{f.keyCertificate(PurposeIdentity, 1, f.identity), f.keyCertificate(PurposePlacement, 1, f.placement)},
+	reply := fleet.JoinReply{WorkerID: testWorker, OperatorAnchor: pub(f.root),
+		KeyCertificates:    []string{f.keyCertificate(fleet.PurposeIdentity, 1, f.identity), f.keyCertificate(fleet.PurposePlacement, 1, f.placement)},
 		MachineCertificate: f.machineCertificate(req.PublicKey, nil), Settings: f.settings}
 	if f.joinReply != nil {
 		f.joinReply(&reply)
@@ -188,19 +191,19 @@ func (f *fakeFleet) join(w http.ResponseWriter, r *http.Request) {
 // outer worker id, the signature checked before the payload is read, and
 // the sequence must grow.
 func (f *fakeFleet) report(w http.ResponseWriter, r *http.Request) {
-	var req ReportRequest
+	var req fleet.ReportRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, "malformed", "the report is not JSON")
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var rep Report
+	var rep fleet.Report
 	if req.WorkerID != testWorker || f.worker == nil {
 		fail(w, http.StatusForbidden, "denied", "unknown worker")
 		return
 	}
-	if err := open(f.worker, KindWorkerReport, req.Report, &rep); err != nil {
+	if err := open(f.worker, signed.WorkerReport, req.Report, &rep); err != nil {
 		f.t.Errorf("a report did not verify: %v", err)
 		fail(w, http.StatusForbidden, "denied", "bad signature")
 		return
@@ -209,13 +212,13 @@ func (f *fakeFleet) report(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "conflict", "replayed sequence")
 		return
 	}
-	if d := time.Since(rep.IssuedAt.Time); d > clockSkew || d < -clockSkew {
+	if d := time.Since(rep.IssuedAt.Time); d > signed.ClockTolerance || d < -signed.ClockTolerance {
 		fail(w, http.StatusConflict, "conflict", "issued too long ago")
 		return
 	}
 	f.lastSeq = rep.Seq
 	f.reports = append(f.reports, rep)
-	status, body := http.StatusOK, any(ReportReply{})
+	status, body := http.StatusOK, any(fleet.ReportReply{})
 	if f.answer != nil {
 		status, body = f.answer(rep)
 	}
@@ -223,13 +226,13 @@ func (f *fakeFleet) report(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-func (f *fakeFleet) seen() []Report {
+func (f *fakeFleet) seen() []fleet.Report {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]Report(nil), f.reports...)
+	return append([]fleet.Report(nil), f.reports...)
 }
 
-func (f *fakeFleet) answerWith(fn func(Report) (int, any)) {
+func (f *fakeFleet) answerWith(fn func(fleet.Report) (int, any)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.answer = fn

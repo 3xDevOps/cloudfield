@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
 
 // Endpoint is a fleet service and the key a worker knows it by.
@@ -59,11 +61,11 @@ func (r *Refusal) Error() string {
 // requestTimeout bounds one call: the dial, the handshake and the reply.
 const requestTimeout = 30 * time.Second
 
-// client reaches the service at e and nothing else: it trusts no
+// Client reaches the service at e and nothing else: it trusts no
 // certificate authority, accepts a connection only when the peer's own
 // certificate has the pinned key, checked before any request is written,
 // uses no proxy and follows no redirect.
-func (e Endpoint) client() (*http.Client, error) {
+func (e Endpoint) Client() (*http.Client, error) {
 	pin, err := e.check()
 	if err != nil {
 		return nil, err
@@ -101,8 +103,8 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 	if err != nil {
 		return err
 	}
-	if len(body) > MaxRequest {
-		return fmt.Errorf("the request to %s is %d bytes, limit %d", path, len(body), MaxRequest)
+	if len(body) > fleet.MaxRequest {
+		return fmt.Errorf("the request to %s is %d bytes, limit %d", path, len(body), fleet.MaxRequest)
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+path, bytes.NewReader(body))
 	if err != nil {
@@ -114,16 +116,16 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 		return err
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxReply+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, fleet.MaxReply+1))
 	if err != nil {
 		return fmt.Errorf("read the fleet service's reply: %w", err)
 	}
-	if len(raw) > MaxReply {
-		return fmt.Errorf("the fleet service's reply is over %d bytes", MaxReply)
+	if len(raw) > fleet.MaxReply {
+		return fmt.Errorf("the fleet service's reply is over %d bytes", fleet.MaxReply)
 	}
 	if resp.StatusCode != http.StatusOK {
 		refusal := &Refusal{Status: resp.StatusCode}
-		var e ErrorBody
+		var e fleet.ErrorBody
 		if json.Unmarshal(raw, &e) == nil {
 			refusal.Code, refusal.Reason = e.Error, e.Reason
 		}

@@ -2,6 +2,10 @@ package fleetlink
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -12,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 func TestJoinWithATokenAlone(t *testing.T) {
@@ -52,7 +59,21 @@ func TestJoinWithATokenAlone(t *testing.T) {
 
 func TestJoinWithASignedIdentity(t *testing.T) {
 	f := newFakeFleet(t)
-	document, signature := []byte("{\n  \"instanceId\" : \"i-0123456789abcdef0\"\n}"), []byte("c2lnbmF0dXJl\nbGluZTI=\n")
+	// As the metadata service gives them: the document with its line
+	// breaks, and the supplier's RSA signature over those bytes in base64,
+	// wrapped in lines.
+	document := []byte("{\n  \"accountId\" : \"000000000000\",\n  \"imageId\" : \"ami-00000000000000000\",\n  \"instanceId\" : \"i-0123456789abcdef0\",\n  \"region\" : \"us-east-2\"\n}")
+	supplier, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(document)
+	signature, err := rsa.SignPKCS1v15(rand.Reader, supplier, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	std := base64.StdEncoding.EncodeToString(signature)
+	served := std[:76] + "\n" + std[76:152] + "\n" + std[152:] + "\n"
 	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut && r.URL.Path == "/latest/api/token" && r.Header.Get("X-aws-ec2-metadata-token-ttl-seconds") != "":
@@ -61,8 +82,8 @@ func TestJoinWithASignedIdentity(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 		case r.URL.Path == "/latest/dynamic/instance-identity/document":
 			_, _ = w.Write(document)
-		case r.URL.Path == "/latest/dynamic/instance-identity/rsa2048":
-			_, _ = w.Write(signature)
+		case r.URL.Path == "/latest/dynamic/instance-identity/signature":
+			_, _ = w.Write([]byte(served))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -79,6 +100,13 @@ func TestJoinWithASignedIdentity(t *testing.T) {
 	enc := base64.RawURLEncoding.EncodeToString
 	if got.Token != "" || got.IdentityDocument != enc(document) || got.IdentitySignature != enc(signature) {
 		t.Errorf("join = %+v, want the document and signature byte for byte and no token", got)
+	}
+	// What a fleet service does with them.
+	sentDocument, _ := base64.RawURLEncoding.DecodeString(got.IdentityDocument)
+	sentSignature, _ := base64.RawURLEncoding.DecodeString(got.IdentitySignature)
+	sent := sha256.Sum256(sentDocument)
+	if err = rsa.VerifyPKCS1v15(&supplier.PublicKey, crypto.SHA256, sent[:], sentSignature); err != nil {
+		t.Errorf("the signature sent does not verify over the document sent: %v", err)
 	}
 }
 
@@ -178,33 +206,35 @@ func TestTheServicesRefusalIsShownAsSent(t *testing.T) {
 func TestJoinRefusesAnAnswerItCannotCheck(t *testing.T) {
 	stranger := testKey(9)
 	for name, tc := range map[string]struct {
-		edit func(f *fakeFleet, r *JoinReply)
+		edit func(f *fakeFleet, r *fleet.JoinReply)
 		want string
 	}{
-		"certificate for another key": {func(f *fakeFleet, r *JoinReply) { r.MachineCertificate = f.machineCertificate(pub(stranger), nil) }, "another machine's key"},
-		"certificate for another worker": {func(f *fakeFleet, r *JoinReply) {
-			r.MachineCertificate = f.machineCertificate(encodeKey(f.worker), func(c *MachineCertificate) { c.WorkerID = "worker-other" })
+		"certificate for another key": {func(f *fakeFleet, r *fleet.JoinReply) {
+			r.MachineCertificate = f.machineCertificate(pub(stranger), nil)
+		}, "another machine's key"},
+		"certificate for another worker": {func(f *fakeFleet, r *fleet.JoinReply) {
+			r.MachineCertificate = f.machineCertificate(encodeKey(f.worker), func(c *fleet.MachineCertificate) { c.WorkerID = "worker-other" })
 		}, `for worker "worker-other"`},
-		"certificate for another cell": {func(f *fakeFleet, r *JoinReply) {
-			r.MachineCertificate = f.machineCertificate(encodeKey(f.worker), func(c *MachineCertificate) { c.CellID = "cell-other" })
+		"certificate for another cell": {func(f *fakeFleet, r *fleet.JoinReply) {
+			r.MachineCertificate = f.machineCertificate(encodeKey(f.worker), func(c *fleet.MachineCertificate) { c.CellID = "cell-other" })
 		}, `serves cell "cell-test-1"`},
-		"expired certificate": {func(f *fakeFleet, r *JoinReply) {
-			r.MachineCertificate = f.machineCertificate(encodeKey(f.worker), func(c *MachineCertificate) { c.NotAfter = At(time.Now().Add(-time.Minute)) })
+		"expired certificate": {func(f *fakeFleet, r *fleet.JoinReply) {
+			r.MachineCertificate = f.machineCertificate(encodeKey(f.worker), func(c *fleet.MachineCertificate) { c.NotAfter = signed.At(time.Now().Add(-time.Minute)) })
 		}, "expired"},
-		"certificate signed by a placement key": {func(f *fakeFleet, r *JoinReply) {
-			r.MachineCertificate = mustSign(f.t, f.placement, KindMachineCertificate, MachineCertificate{Version: 1, Operator: testOperator, CellID: testCell,
-				WorkerID: testWorker, PublicKey: encodeKey(f.worker), Classes: []string{}, IssuedAt: At(time.Now()), NotAfter: At(time.Now().Add(time.Hour))})
+		"certificate signed by a placement key": {func(f *fakeFleet, r *fleet.JoinReply) {
+			r.MachineCertificate = mustSign(f.t, f.placement, signed.MachineCertificate, fleet.MachineCertificate{Version: 1, Operator: testOperator, CellID: testCell,
+				WorkerID: testWorker, PublicKey: encodeKey(f.worker), Classes: []string{}, IssuedAt: signed.At(time.Now()), NotAfter: signed.At(time.Now().Add(time.Hour))})
 		}, "signature"},
-		"no identity key certificate": {func(_ *fakeFleet, r *JoinReply) { r.KeyCertificates = r.KeyCertificates[1:] }, "no usable identity key"},
-		"key certificate not from the root": {func(f *fakeFleet, r *JoinReply) {
-			r.KeyCertificates[0] = mustSign(f.t, stranger, KindKeyCertificate, KeyCertificate{Version: 1, Operator: testOperator, Purpose: PurposeIdentity, CellID: testCell, Seq: 1, PublicKey: pub(f.identity)})
+		"no identity key certificate": {func(_ *fakeFleet, r *fleet.JoinReply) { r.KeyCertificates = r.KeyCertificates[1:] }, "no usable identity key"},
+		"key certificate not from the root": {func(f *fakeFleet, r *fleet.JoinReply) {
+			r.KeyCertificates[0] = mustSign(f.t, stranger, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator, Purpose: fleet.PurposeIdentity, CellID: testCell, Seq: 1, PublicKey: pub(f.identity)})
 		}, "signature"},
-		"another anchor":   {func(_ *fakeFleet, r *JoinReply) { r.OperatorAnchor = pub(stranger) }, "signature"},
-		"unsafe worker id": {func(_ *fakeFleet, r *JoinReply) { r.WorkerID = "../worker" }, "worker id"},
+		"another anchor":   {func(_ *fakeFleet, r *fleet.JoinReply) { r.OperatorAnchor = pub(stranger) }, "signature"},
+		"unsafe worker id": {func(_ *fakeFleet, r *fleet.JoinReply) { r.WorkerID = "../worker" }, "worker id"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeFleet(t)
-			f.joinReply = func(r *JoinReply) { tc.edit(f, r) }
+			f.joinReply = func(r *fleet.JoinReply) { tc.edit(f, r) }
 			dir := t.TempDir()
 			_, err := Join(context.Background(), dir, f.endpoint(), Credential{Token: "token-for-tests"}, time.Now())
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "is spent") {

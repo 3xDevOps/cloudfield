@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
 
 func joinedPath(dataDir string) string { return filepath.Join(dataDir, "host", "fleet.json") }
@@ -25,8 +27,8 @@ type Joined struct {
 	Endpoint
 	WorkerID string `json:"worker_id"`
 	trust
-	MachineCertificate string   `json:"machine_certificate"`
-	Settings           Settings `json:"settings"`
+	MachineCertificate string         `json:"machine_certificate"`
+	Settings           fleet.Settings `json:"settings"`
 	// Seq is the sequence of the last report this worker signed, and
 	// AckSeq that of the last one whose reply it applied.
 	Seq    uint64 `json:"seq"`

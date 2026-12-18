@@ -12,6 +12,8 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
 
 func writeHostFile(t *testing.T, dir, name string, v any) {
@@ -49,13 +51,13 @@ func TestFleetStatus(t *testing.T) {
 		want   []string
 	}{
 		{"no status yet", nil, false, []string{"fleet: https://fleet.example:8443, worker worker-1, cell cell-1", "state: host serve has not reported yet"}},
-		{"ready", &fleetlink.Status{State: fleetlink.StateReady, Accepted: true, UpdatedAt: now}, true, []string{"state: ready, reported"}},
-		{"refused", &fleetlink.Status{State: fleetlink.StateRefused, Reason: fleetlink.ReasonControllerRTT, Accepted: true, UpdatedAt: now,
-			Failures: []fleetlink.Failure{{Code: fleetlink.ReasonControllerRTT, Detail: "the round trip to 192.0.2.10:8443 is 11 ms, over the limit of 3 ms"}}},
+		{"ready", &fleetlink.Status{State: fleet.StateReady, Accepted: true, UpdatedAt: now}, true, []string{"state: ready, reported"}},
+		{"refused", &fleetlink.Status{State: fleet.StateRefused, Reason: fleet.ReasonControllerRTT, Accepted: true, UpdatedAt: now,
+			Failures: []fleetlink.Failure{{Code: fleet.ReasonControllerRTT, Detail: "the round trip to 192.0.2.10:8443 is 11 ms, over the limit of 3 ms"}}},
 			true, []string{"state: refused (controller_rtt)", "  controller_rtt: the round trip to 192.0.2.10:8443 is 11 ms, over the limit of 3 ms"}},
-		{"report not taken", &fleetlink.Status{State: fleetlink.StateReady, UpdatedAt: now, Error: "dial tcp: connection refused"},
+		{"report not taken", &fleetlink.Status{State: fleet.StateReady, UpdatedAt: now, Error: "dial tcp: connection refused"},
 			false, []string{"the fleet service did not take the last report: dial tcp: connection refused"}},
-		{"stale", &fleetlink.Status{State: fleetlink.StateReady, Accepted: true, UpdatedAt: now.Add(-2 * time.Minute)}, false, []string{"state: ready"}},
+		{"stale", &fleetlink.Status{State: fleet.StateReady, Accepted: true, UpdatedAt: now.Add(-2 * time.Minute)}, false, []string{"state: ready"}},
 	} {
 		if c.status != nil {
 			writeHostFile(t, dir, "fleet-status.json", c.status)

@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/hostprobe"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
 
 // MaxJoinRTT is the furthest, as a round trip, a worker may be from the
 // machines it serves. A fleet's settings may lower it.
-const MaxJoinRTT = 3 * time.Millisecond
+const MaxJoinRTT = fleet.MaxRoundTripMicros * time.Microsecond
 
 // A round trip is the median of rttSamples TCP connects to one target, each
 // given rttDialTimeout. At most maxTargets targets are measured, within
@@ -87,14 +89,14 @@ func DialTCP(ctx context.Context, target string) (time.Duration, error) {
 // Probe reads the host's settings against the profile and the microcode
 // minimums of s. A profile this build does not know holds the machine to
 // every check.
-func (m Machine) Probe(s Settings) []hostprobe.Finding {
+func (m Machine) Probe(s fleet.Settings) []hostprobe.Finding {
 	return m.Host.Probe(hostprobe.Policy{Profile: hostprobe.Profile(s.Profile), DataDir: m.DataDir, MinMicrocode: s.MinMicrocode})
 }
 
 // Local checks everything a worker can check without the network: the
 // host's settings, KVM, the clock and the binary. It returns the binary's
 // digest and every failure, in a fixed order.
-func (m Machine) Local(s Settings) (build string, failures []Failure) {
+func (m Machine) Local(s fleet.Settings) (build string, failures []Failure) {
 	var refused *hostprobe.Refused
 	if errors.As(hostprobe.Refusal(m.Probe(s)), &refused) {
 		for _, f := range refused.Failed {
@@ -102,26 +104,26 @@ func (m Machine) Local(s Settings) (build string, failures []Failure) {
 		}
 	}
 	if err := m.KVM(); err != nil {
-		failures = append(failures, Failure{Code: ReasonKVM, Detail: err.Error()})
+		failures = append(failures, Failure{Code: fleet.ReasonKVM, Detail: err.Error()})
 	}
 	if err := m.Clock(); err != nil {
-		failures = append(failures, Failure{Code: ReasonClock, Detail: err.Error()})
+		failures = append(failures, Failure{Code: fleet.ReasonClock, Detail: err.Error()})
 	}
 	build, err := m.Build()
 	switch {
 	case err != nil:
-		failures = append(failures, Failure{Code: ReasonBuild, Detail: fmt.Sprintf("cannot read this machine's binary: %v", err)})
+		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("cannot read this machine's binary: %v", err)})
 	case s.BuildSHA256 == "":
-		failures = append(failures, Failure{Code: ReasonBuild, Detail: "the fleet service named no build for this machine to run"})
+		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: "the fleet service named no build for this machine to run"})
 	case !strings.EqualFold(build, s.BuildSHA256):
-		failures = append(failures, Failure{Code: ReasonBuild, Detail: fmt.Sprintf("this machine runs the binary with SHA-256 %s and the fleet service expects %s", build, s.BuildSHA256)})
+		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("this machine runs the binary with SHA-256 %s and the fleet service expects %s", build, s.BuildSHA256)})
 	}
 	return build, failures
 }
 
 // limit is the round-trip limit s sets: MaxJoinRTT unless it names a lower
 // one.
-func (s Settings) limit() time.Duration {
+func limit(s fleet.Settings) time.Duration {
 	if d := time.Duration(s.MaxRTTMicros) * time.Microsecond; d > 0 && d < MaxJoinRTT {
 		return d
 	}
@@ -137,12 +139,12 @@ func millis(d time.Duration) string {
 // RoundTrip measures the round trip to every target of s and returns the
 // worst median, with a failure when it is over the limit, when a target
 // did not answer every sample or when there is no target to measure.
-func (m Machine) RoundTrip(ctx context.Context, s Settings) (time.Duration, *Failure) {
+func (m Machine) RoundTrip(ctx context.Context, s fleet.Settings) (time.Duration, *Failure) {
 	if len(s.Targets) == 0 {
-		return 0, &Failure{Code: ReasonControllerUnreachable, Detail: "the fleet service named no machine to measure the round trip to"}
+		return 0, &Failure{Code: fleet.ReasonControllerUnreachable, Detail: "the fleet service named no machine to measure the round trip to"}
 	}
 	if len(s.Targets) > maxTargets {
-		return 0, &Failure{Code: ReasonControllerUnreachable, Detail: fmt.Sprintf("the fleet service named %d machines to measure and the limit is %d", len(s.Targets), maxTargets)}
+		return 0, &Failure{Code: fleet.ReasonControllerUnreachable, Detail: fmt.Sprintf("the fleet service named %d machines to measure and the limit is %d", len(s.Targets), maxTargets)}
 	}
 	ctx, cancel := context.WithTimeout(ctx, rttBudget)
 	defer cancel()
@@ -155,7 +157,7 @@ func (m Machine) RoundTrip(ctx context.Context, s Settings) (time.Duration, *Fai
 			took, err := m.Dial(dialCtx, target)
 			done()
 			if err != nil {
-				return 0, &Failure{Code: ReasonControllerUnreachable, Detail: fmt.Sprintf("no round trip to %s could be measured: %v", target, err)}
+				return 0, &Failure{Code: fleet.ReasonControllerUnreachable, Detail: fmt.Sprintf("no round trip to %s could be measured: %v", target, err)}
 			}
 			samples = append(samples, took)
 		}
@@ -164,8 +166,8 @@ func (m Machine) RoundTrip(ctx context.Context, s Settings) (time.Duration, *Fai
 			worst, worstTarget = median, target
 		}
 	}
-	if limit := s.limit(); worst > limit {
-		return worst, &Failure{Code: ReasonControllerRTT, Detail: fmt.Sprintf("the round trip to %s is %s, over the limit of %s", worstTarget, millis(worst), millis(limit))}
+	if limit := limit(s); worst > limit {
+		return worst, &Failure{Code: fleet.ReasonControllerRTT, Detail: fmt.Sprintf("the round trip to %s is %s, over the limit of %s", worstTarget, millis(worst), millis(limit))}
 	}
 	return worst, nil
 }
