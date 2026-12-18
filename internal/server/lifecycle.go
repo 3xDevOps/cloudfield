@@ -73,8 +73,10 @@ type LifecycleSleep struct {
 // whether anything uses it, and a stop once nothing has for sleepAfter.
 type lifecycle struct {
 	s *Server
-	// clients is the SSH server, which tests replace.
+	// clients is the SSH server and releases the scheduler's NextRelease,
+	// which tests replace.
 	clients    lifecycleClients
+	releases   func(now time.Time) (due int, next time.Time)
 	dataDir    string
 	path       string
 	sleepAfter time.Duration
@@ -119,7 +121,7 @@ func newLifecycle(s *Server, cfg Config) (*lifecycle, error) {
 	if cfg.Sleep == nil {
 		return nil, errors.New("server: a lifecycle socket needs a way to stop the server")
 	}
-	l := &lifecycle{s: s, clients: s.ssh, dataDir: cfg.DataDir, path: cfg.LifecycleSocket, sleepAfter: cfg.SleepAfter, stop: cfg.Sleep, sample: lifecycleSample}
+	l := &lifecycle{s: s, clients: s.ssh, releases: s.sched.NextRelease, dataDir: cfg.DataDir, path: cfg.LifecycleSocket, sleepAfter: cfg.SleepAfter, stop: cfg.Sleep, sample: lifecycleSample}
 	if l.sleepAfter <= 0 {
 		l.sleepAfter = DefaultSleepAfter
 	}
@@ -401,7 +403,7 @@ func (l *lifecycle) serveSleep(w http.ResponseWriter, r *http.Request) {
 // nextWake is when a stopped server must run again, nil when nothing it
 // alone does falls due.
 func (l *lifecycle) nextWake() *time.Time {
-	if _, next := l.s.sched.NextRelease(time.Now().UTC()); !next.IsZero() {
+	if _, next := l.releases(time.Now().UTC()); !next.IsZero() {
 		return &next
 	}
 	return nil
