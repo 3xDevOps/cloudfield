@@ -372,6 +372,9 @@ func init() {
 			protocol.MethodAssistantMemoryReview, protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryShare,
 			protocol.MethodAssistantMemoryUndo,
 		},
+		"previews the caller's own note or manages suggestions for sharing it, with no session input or output": {
+			protocol.MethodAssistantMemoryPeerPreview, protocol.MethodAssistantMemoryPeerSuggestions, protocol.MethodAssistantMemoryPeerResolveSuggestion,
+		},
 		"reads or sets the caller's own Assistant level or setup answers; it names no session": {
 			protocol.MethodAssistantLevelGet, protocol.MethodAssistantLevelSet, protocol.MethodAssistantSetupGet, protocol.MethodAssistantSetupSave,
 		},
@@ -409,6 +412,10 @@ func init() {
 // sweepSkipResults are the result types of the methods in sweepSkips that
 // the sshd tests in sweepSkipUnits do not call as an outsider.
 var sweepSkipResults = map[string]any{
+	protocol.MethodAssistantMemoryPeerPreview:           protocol.PeerPreviewResult{},
+	protocol.MethodAssistantMemoryPeerSuggestions:       protocol.PeerSuggestionsResult{},
+	protocol.MethodAssistantMemoryPeerResolveSuggestion: struct{}{},
+
 	protocol.MethodRunConversation:               protocol.RunConversationResult{},
 	protocol.MethodRunDelete:                     struct{}{},
 	protocol.MethodRunDiscard:                    struct{}{},
