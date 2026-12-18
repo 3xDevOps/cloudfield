@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -104,12 +105,16 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	s.mu.Lock()
 	sb.ref, sb.ports = ref, helperPorts(slot.Place)
 	host.helpers++
+	ending := host.endingLocked()
 	s.mu.Unlock()
 	fail := func(step string, cause error) (runtime.ID, error) {
-		if _, endErr := s.endHelper(context.WithoutCancel(ctx), entry, true); endErr != nil {
+		if _, _, endErr := s.endHelper(context.WithoutCancel(ctx), run.ID, ""); endErr != nil {
 			cause = errors.Join(cause, fmt.Errorf("scheduler: end the helper that did not start: %w", endErr))
 		}
 		return "", fmt.Errorf("%s: %w", step, cause)
+	}
+	if ending {
+		return fail("take a place in the VM", fmt.Errorf("session %s is ending", sb.host))
 	}
 	sockets, links, err := hr.HelperSockets(spec.Mounts, sb.ports)
 	if err != nil {
@@ -175,31 +180,37 @@ func helperFiles(dir string) ([]guest.HelperFile, error) {
 	return files, nil
 }
 
-// endHelper ends entry's helper in the guest's order and frees its place.
-// It returns nothing for a run that has no place, or no longer has one.
-// discard leaves behind work of the tree the session's checkout cannot
-// take. A helper whose session's VM is gone went with it.
-func (s *Scheduler) endHelper(ctx context.Context, entry *supervised, discard bool) (helperEnded, error) {
+// helperCommitScript commits everything in the tree it runs in, as its
+// first argument, when anything changed: the guest parks a tree's commits
+// and refuses one with uncommitted files.
+const helperCommitScript = `git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "$1"; }`
+
+// endHelper ends run's helper in the guest's order and frees its place. It
+// returns nothing for a run that has no place, or no longer has one. With
+// a commit message it first commits what the helper left in its tree, and
+// keeps work the session's checkout cannot take; without one it leaves
+// that work behind. up is false for a helper whose session's VM is gone,
+// which went with it.
+func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit string) (ended helperEnded, up bool, err error) {
 	slots := s.cfg.HelperSlots
-	slot, err := slots.GetHelperSlot(ctx, entry.runID)
+	slot, err := slots.GetHelperSlot(ctx, run)
 	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
-		return helperEnded{}, nil
+		return helperEnded{}, true, nil
 	}
 	if err != nil {
-		return helperEnded{}, err
+		return helperEnded{}, false, err
 	}
 	hr := s.cfg.Helpers
 	if hr == nil {
-		return helperEnded{}, errors.New("scheduler: this server runs no subsession beside its session, and one has a place in a VM")
+		return helperEnded{}, false, errors.New("scheduler: this server runs no subsession beside its session, and one has a place in a VM")
 	}
 	ref := guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation}
 	ports := helperPorts(slot.Place)
 	s.mu.Lock()
 	host := s.runs[slot.Host]
-	gone := host == nil || host.gone || host.containerID == "" || host.status.Terminal()
+	up = host != nil && !host.gone && host.containerID != "" && !host.status.Terminal()
 	s.mu.Unlock()
-	var ended helperEnded
-	if gone {
+	if !up {
 		hr.UnlinkHelperSockets(slot.Host, ports)
 		err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperStarting, store.HelperPlaced, store.HelperEnding)
 	} else {
@@ -209,16 +220,26 @@ func (s *Scheduler) endHelper(ctx context.Context, entry *supervised, discard bo
 			git, err = hr.HelperGit(ctx, slot.Host)
 		}
 		if err != nil {
-			return helperEnded{}, err
+			return helperEnded{}, up, err
+		}
+		// Nothing runs in a helper that was held still for its end.
+		if commit != "" && slot.State == store.HelperPlaced {
+			code, _, errOut, execErr := s.cfg.Runtime.Exec(ctx, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
+			if execErr == nil && code != 0 {
+				execErr = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
+			}
+			if execErr != nil {
+				return helperEnded{}, up, fmt.Errorf("commit the subsession's work in its tree: %w", execErr)
+			}
 		}
 		ender := helperEnder{
 			guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() },
 			unlink: func(ports []uint32) { hr.UnlinkHelperSockets(slot.Host, ports) },
 		}
-		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, discard)
+		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, commit == "")
 	}
 	if err != nil {
-		return ended, err
+		return ended, up, err
 	}
 	hr.ForgetHelper(hr.HelperID(slot.Host, ref))
 	s.mu.Lock()
@@ -226,7 +247,72 @@ func (s *Scheduler) endHelper(ctx context.Context, entry *supervised, discard bo
 		host.helpers--
 	}
 	s.mu.Unlock()
-	return ended, nil
+	return ended, up, nil
+}
+
+// endHelpersOf ends every helper in entry's VM before entry's own end
+// stops that VM: a helper's work is parked while the guest still answers.
+// An end that saves keeps each helper's work, and any other leaves behind
+// what the checkout cannot take. False means entry's end waits for its
+// next try.
+func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent *endIntent) bool {
+	if s.cfg.HelperSlots == nil {
+		return true
+	}
+	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
+	if err != nil {
+		s.retryEnd(entry, err)
+		return false
+	}
+	for _, slot := range slots {
+		if slot.Host != entry.runID {
+			continue
+		}
+		s.mu.Lock()
+		helper := s.runs[slot.Run]
+		s.mu.Unlock()
+		var commit string
+		if intent.Step == protocol.SandboxStepSave {
+			commit = intent.Prefix + "subsession " + string(slot.Run)
+		}
+		if helper != nil {
+			// The helper's own end does not run beside this one.
+			if err = helper.lockLifecycle(ctx); err != nil {
+				s.retryEnd(entry, err)
+				return false
+			}
+			if commit != "" {
+				commit = intent.Prefix + taskLine(helper.task)
+			}
+		}
+		ended, up, err := s.endHelper(ctx, slot.Run, commit)
+		if helper != nil {
+			helper.lifecycleMu.Unlock()
+		}
+		if err != nil {
+			s.retryEnd(entry, fmt.Errorf("end subsession %s, which runs beside the session: %w", slot.Run, err))
+			return false
+		}
+		if helper == nil {
+			continue
+		}
+		if note := helperEndNote(slot.Host, ended, up); note != "" {
+			s.publishAgentNote(ctx, helper.workspaceID, helper.runID, "", note)
+		}
+	}
+	return true
+}
+
+// sharedVMRefusalLocked refuses a change that would move or rebuild a VM
+// two sessions run in. The caller holds Scheduler.mu.
+func (e *supervised) sharedVMRefusalLocked(change string) string {
+	switch {
+	case e.helpers > 0:
+		return "the session shares its VM with a subsession, so it cannot " + change + "; try again after the subsession has ended, or cancel the subsession first"
+	case e.helper != nil:
+		return "the subsession runs in its parent session's VM, so it cannot " + change
+	}
+	return ""
 }
 
 // leaveHelper reports whether r has a place beside a session, in that

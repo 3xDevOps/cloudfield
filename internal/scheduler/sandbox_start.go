@@ -298,6 +298,8 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = entry.endingErrLocked()
 	case entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0:
 		refused = fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
+	case entry.sharedVMRefusalLocked("start a new sandbox") != "":
+		refused = fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("start a new sandbox"))
 	case entry.personPaused && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
 	case entry.releasedFor == protocol.ReleasedForDisk && ctx.Value(resuming{}) == nil:

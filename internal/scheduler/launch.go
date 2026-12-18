@@ -1239,7 +1239,7 @@ func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid ru
 	s.dropLaunchHold(entry.runID)
 	var derr error
 	if entry.helper != nil {
-		_, derr = s.endHelper(context.WithoutCancel(ctx), entry, true)
+		_, _, derr = s.endHelper(context.WithoutCancel(ctx), entry.runID, "")
 	} else {
 		derr = s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
 	}

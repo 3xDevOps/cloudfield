@@ -267,6 +267,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	helper := entry.helper != nil
 	gone = gone || helper
 	s.mu.Unlock()
+	if !helper && !spare && !s.endHelpersOf(ctx, entry, &intent) {
+		return
+	}
 	if intent.Disk && cid != "" && !asleep && !frozen && !helper {
 		// Nothing writes to a sandbox at its disk limit while its agent stops.
 		if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
@@ -306,7 +309,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
 	if helper {
-		if !s.endHelperSandbox(ctx, entry, &intent, cid) {
+		if !s.endHelperSandbox(ctx, entry, &intent) {
 			return
 		}
 		if !s.writeEnd(ctx, entry) {
