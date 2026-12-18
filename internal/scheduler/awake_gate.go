@@ -78,6 +78,9 @@ const peopleBeforeUnattended = 4
 // starts that wait, so that one order serves every queue. Its lock is taken
 // before Scheduler.mu, never under it.
 type awakeGate struct {
+	// Serialize observations through delivery without holding either
+	// admission or scheduler state locks during a database write.
+	records  sync.Mutex
 	mu       sync.Mutex
 	admitted map[*domain.AwakeSession]struct{}
 	waiting  map[domain.RunID]awakeWait
@@ -252,6 +255,7 @@ func (h awakeHold) name(run domain.RunID) {
 		*h.charge = startCharge{}
 	}
 	h.s.awake.mu.Unlock()
+	h.s.noteUsage("admitted")
 }
 
 // wait keeps the place of a wake from disk that was admitted and then
@@ -452,29 +456,9 @@ func millicores(cores float64) int { return int(math.Round(cores * 1000)) }
 // the sweep calls it for the changes no path reports. A session that
 // stopped being awake frees room for the wakes that wait.
 func (s *Scheduler) noteAwake(cause string) {
-	now := time.Now().UTC()
+	s.observeAwake(cause)
 	g := &s.awake
-	g.mu.Lock()
-	awake := map[domain.RunID]domain.AwakeSession{}
-	for _, h := range s.awakeLocked() {
-		if h.Run == "" {
-			continue
-		}
-		h.Since = now
-		if was, ok := g.known[h.Run]; ok {
-			h.Since = was.Since
-		} else {
-			slog.Debug("scheduler: awake: a session is awake", "run", h.Run, "member", h.Member, "cause", cause)
-		}
-		awake[h.Run] = h
-	}
-	for run, was := range g.known {
-		if _, still := awake[run]; !still {
-			slog.Debug("scheduler: awake: a session is no longer awake", "run", run, "member", was.Member, "cause", cause)
-		}
-	}
-	g.known = awake
-	g.mu.Unlock()
+	now := time.Now().UTC()
 	returns := s.returnsWaiting()
 	g.mu.Lock()
 	for _, r := range returns {
@@ -498,6 +482,58 @@ func (s *Scheduler) noteAwake(cause string) {
 	// Recovery only gives the returns their places: the first sweep tries.
 	if wakes && !s.recovering.Load() {
 		s.wakeWaiting()
+	}
+}
+
+func (s *Scheduler) observeAwake(cause string) {
+	g := &s.awake
+	if s.cfg.AwakeChanged != nil {
+		g.records.Lock()
+		defer g.records.Unlock()
+		// A partial inventory during recovery would close survivors.
+		if s.recovering.Load() && cause != "recovery" {
+			return
+		}
+	}
+	var entered, left []AwakeChange
+	g.mu.Lock()
+	now := time.Now().UTC()
+	awake := map[domain.RunID]domain.AwakeSession{}
+	for _, h := range s.awakeLocked() {
+		if _, seen := awake[h.Run]; h.Run == "" || seen {
+			continue
+		}
+		h.Since = now
+		if was, ok := g.known[h.Run]; ok {
+			h.Since = was.Since
+		} else {
+			if s.cfg.AwakeChanged != nil {
+				from := s.inactiveState(h.Run)
+				if cause == "woke" || cause == "resumed" {
+					from = "asleep"
+				}
+				entered = append(entered, AwakeChange{Run: h.Run, Member: h.Member, From: from, To: "awake", Cause: cause, At: now})
+			}
+			slog.Debug("scheduler: awake: a session is awake", "run", h.Run, "member", h.Member, "cause", cause)
+		}
+		awake[h.Run] = h
+	}
+	for run, was := range g.known {
+		if _, still := awake[run]; !still {
+			if s.cfg.AwakeChanged != nil {
+				left = append(left, AwakeChange{Run: run, Member: was.Member, From: "awake", To: s.inactiveState(run), Cause: cause, At: now})
+			}
+			slog.Debug("scheduler: awake: a session is no longer awake", "run", run, "member", was.Member, "cause", cause)
+		}
+	}
+	g.known = awake
+	g.mu.Unlock()
+	// A replacement seen in the same observation must not inflate the peak.
+	for _, change := range left {
+		s.cfg.AwakeChanged(change)
+	}
+	for _, change := range entered {
+		s.cfg.AwakeChanged(change)
 	}
 }
 

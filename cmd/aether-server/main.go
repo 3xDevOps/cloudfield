@@ -402,6 +402,7 @@ type serveOptions struct {
 	runMemory            *runCountValue
 	runPids              *runCountValue
 	runDisk              *int64
+	usageMetrics         *bool
 	containerRuntime     *string
 	sessionRuntime       *string
 	vmKernel             *string
@@ -488,6 +489,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.runMemory, "run-memory", "memory ceiling in bytes per session/member environment (0 = automatic 8GiB)")
 	o.runPids = new(runCountValue)
 	fs.Var(o.runPids, "run-pids", "process ceiling per session/member environment (0 = automatic 4096)")
+	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
 		"disk ceiling in bytes per session sandbox, saved memory included: at it the work is committed to the session's branch and the sandbox removed, "+
 			"and the session stays open for a person to resume, or a Background session ends (0 = automatic 32GiB, negative = no limit)")
@@ -649,6 +651,7 @@ func serve(args []string) error {
 		RunMemoryBytes:   int64(*o.runMemory),
 		RunPidsLimit:     int64(*o.runPids),
 		RunDiskBytes:     *o.runDisk,
+		UsageMetrics:     *o.usageMetrics,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

@@ -123,6 +123,7 @@ func (s *Scheduler) holdLaunch(ctx context.Context, entry *supervised, held erro
 	err := s.transitionOutcomeLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, domain.RunProvisioning, domain.RunNeedsAttention,
 		domain.SandboxNotStartedReasonPrefix+entry.startErr, "", causeHeld)
 	s.mu.Unlock()
+	s.noteUsage("held")
 	s.publishSleep(entry)
 	if err != nil {
 		slog.Warn("scheduler: hold a launched session for its owner", "run", entry.runID, "error", err)
