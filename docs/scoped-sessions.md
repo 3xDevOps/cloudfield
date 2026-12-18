@@ -51,7 +51,7 @@ What follows from that:
   with the path. The server never falls back to the whole home.
 
 A sign-in gets the agent's program and the login it creates, and nothing
-else of the home.
+else of the home. Its own home is removed when the sign-in ends.
 
 The environment terminal keeps the home writable, so installs and dotfile
 edits persist. Every agent's login file, `~/.claude.json` and its backups,

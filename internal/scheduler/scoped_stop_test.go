@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -218,5 +220,37 @@ func TestAScopedVMLosesItsTokenAtItsStopAndHasANewOneBeforeItStarts(t *testing.T
 	tokens.mu.Unlock()
 	if len(states) != 1 || states[0] != "stopped" || len(holders(t, "made-up-token-1", dir)) != 2 {
 		t.Fatalf("tokens were asked for with the VM %v; want one, before the VM started, and in the session's files", states)
+	}
+}
+
+// A released sandbox takes the session's home and token with it, and the
+// session's next sandbox starts on an empty home.
+func TestAReleasedScopedSandboxLeavesNoHomeAndNoToken(t *testing.T) {
+	t.Parallel()
+	e, _, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.VMSleepAfter = time.Hour })
+	run := e.runOf(t, cid)
+	waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+	layer := filepath.Join(e.sched.scratchRoot(), string(run), "home")
+	if err := os.WriteFile(filepath.Join(layer, ".written-in-the-session"), []byte("made-up\n"), 0o600); err != nil {
+		t.Fatalf("the session's home: %v", err)
+	}
+	if err := e.sched.writeRepositoryToken(run, "example/alpha", repotoken.Token{Value: "made-up-token-0", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Release(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	e.waitReleased(t, run)
+	for _, gone := range []string{layer, filepath.Join(e.sched.accountConfigRoot(), string(run))} {
+		if _, err := os.Lstat(gone); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s after the release: %v, want it removed", gone, err)
+		}
+	}
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, run)
+	if left, err := os.ReadDir(layer); err != nil || len(left) != 0 {
+		t.Fatalf("the next sandbox's home holds %v, %v; want it empty", left, err)
 	}
 }

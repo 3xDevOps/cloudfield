@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -203,25 +204,40 @@ func accountFiles(profile harness.Profile) []string {
 // of its own among the sandbox's files, in place of the member home, which
 // only user reads. It is user's, not root's: the VM runtime forwards the
 // sockets of a directory only root writes, and the session writes this one.
-func (s *Scheduler) scopedHomeLayer(run *domain.Run, purpose EnvironmentPurpose, home, user string) (runtime.Mount, error) {
-	name := filepath.Join(string(run.ID), "home")
-	if purpose == EnvironmentPurposeLogin {
-		name = signInScratchTag + string(run.AccountLogin)
-	}
-	layer := filepath.Join(s.scratchRoot(), name)
+// A session's is removed with its sandbox's files, and a sign-in starts on
+// nothing an earlier one of its login left.
+func (s *Scheduler) scopedHomeLayer(ctx context.Context, run *domain.Run, purpose EnvironmentPurpose, home, user string) (runtime.Mount, error) {
 	uid, gid, _ := strings.Cut(user, ":")
 	u, uidErr := strconv.Atoi(uid)
 	g, gidErr := strconv.Atoi(gid)
 	if err := errors.Join(uidErr, gidErr); err != nil {
 		return runtime.Mount{}, fmt.Errorf("scheduler: %w: the session user %q is not a uid:gid to give the home to", ErrScopedSessions, user)
 	}
-	if err := os.MkdirAll(layer, 0o700); err != nil {
+	name := filepath.Join(string(run.ID), "home")
+	if purpose == EnvironmentPurposeLogin {
+		name = signInScratchTag + string(run.AccountLogin)
+		if err := s.cfg.RemoveAll(ctx, filepath.Join(s.scratchRoot(), name)); err != nil {
+			return runtime.Mount{}, fmt.Errorf("scheduler: remove an earlier sign-in's home: %w", err)
+		}
+	}
+	if err := os.MkdirAll(s.scratchRoot(), 0o755); err != nil {
 		return runtime.Mount{}, fmt.Errorf("scheduler: create the scoped home: %w", err)
 	}
-	if err := errors.Join(os.Chmod(layer, 0o700), os.Lchown(layer, u, g)); err != nil {
+	root, err := os.OpenRoot(s.scratchRoot())
+	if err != nil {
+		return runtime.Mount{}, fmt.Errorf("scheduler: create the scoped home: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	if err = root.MkdirAll(name, 0o700); err != nil {
+		return runtime.Mount{}, fmt.Errorf("scheduler: create the scoped home: %w", err)
+	}
+	if info, statErr := root.Lstat(name); statErr != nil || !info.IsDir() {
+		return runtime.Mount{}, fmt.Errorf("scheduler: %w: %s is not a directory to keep a home in: %v", ErrScopedSessions, filepath.Join(s.scratchRoot(), name), statErr)
+	}
+	if err = errors.Join(root.Chmod(name, 0o700), root.Lchown(name, u, g)); err != nil {
 		return runtime.Mount{}, fmt.Errorf("scheduler: give the scoped home to the session's user: %w", err)
 	}
-	return runtime.Mount{HostPath: layer, ContainerPath: home}, nil
+	return runtime.Mount{HostPath: filepath.Join(s.scratchRoot(), name), ContainerPath: home}, nil
 }
 
 // scopedHomeMounts are the mounts of a scoped session or sign-in from the

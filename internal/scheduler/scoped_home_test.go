@@ -41,7 +41,8 @@ func scopedScheduler(t *testing.T, files ...string) (s *Scheduler, member *domai
 	if err != nil {
 		t.Fatal(err)
 	}
-	s = &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, Store: db, Bus: bus, StateDir: t.TempDir(), Runtime: vmRuntime{}, ScopedSessions: true, VMUnloadAfter: time.Hour}}
+	s = &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, Store: db, Bus: bus, StateDir: t.TempDir(), Runtime: vmRuntime{}, ScopedSessions: true, VMUnloadAfter: time.Hour,
+		RemoveAll: func(_ context.Context, name string) error { return os.RemoveAll(name) }}}
 	member = &domain.Member{ID: "member"}
 	if homePath, err = homes.Path(member.ID); err != nil {
 		t.Fatal(err)
@@ -224,8 +225,19 @@ func TestAScopedSignInGetsTheProgramAndTheLoginItMakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layer := plan.Mounts[0]; layer.ContainerPath != "/root" || layer.Kind != "" || layer.HostPath != filepath.Join(s.scratchRoot(), "sign-in-"+string(sign)) {
+	layer := plan.Mounts[0]
+	if layer.ContainerPath != "/root" || layer.Kind != "" || layer.HostPath != filepath.Join(s.scratchRoot(), "sign-in-"+string(sign)) {
 		t.Fatalf("the sign-in's home is %+v, want a layer of its own", layer)
+	}
+	// The next sign-in of the login finds nothing this one left.
+	if err = os.WriteFile(filepath.Join(layer.HostPath, "left-behind"), []byte("made-up\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BuildEnvironmentPlan(context.Background(), run, nil, member, claude, EnvironmentPurposeLogin); err != nil {
+		t.Fatal(err)
+	}
+	if left, readErr := os.ReadDir(layer.HostPath); readErr != nil || len(left) != 0 {
+		t.Fatalf("a second sign-in's home holds %v, %v; want it empty", left, readErr)
 	}
 	got := fromHome(t, plan, s.cfg.Homes.Root())
 	if want := map[string]bool{".local/bin": true, ".local/lib": true}; !maps.Equal(got, want) {

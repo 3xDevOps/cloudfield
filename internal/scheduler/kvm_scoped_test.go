@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,7 +26,8 @@ import (
 // the session writes stays out of the member home. Idle past its stop mark
 // the VM is stopped with no memory saved and its token removed, and the
 // next prompt boots it from its disks: another boot of the guest, with the
-// file the session wrote, a new token and still none of the others.
+// file the session wrote, a new token and still none of the others. The
+// release of its sandbox removes the home.
 func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 	tokens := &vmStateTokens{state: func() string { return "" }}
 	e, _, _ := kvmEnhancedSession(t, func(cfg *Config) {
@@ -158,5 +161,25 @@ func TestKVMScopedSessionSeesOnlyItsAgentAndStopsToItsDisks(t *testing.T) {
 	}
 	if again := token(); again == first || !strings.Contains(again, "made-up-token-") {
 		t.Fatalf("after the start from its disks the git credential reads %q, was %q; want a new token", again, first)
+	}
+
+	// The home is the session's alone on the host too, and goes with its sandbox.
+	layer := filepath.Join(e.sched.scratchRoot(), string(run.ID), "home")
+	info, err := os.Stat(layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := info.Sys().(*syscall.Stat_t); info.Mode().Perm() != 0o700 || strconv.Itoa(int(owner.Uid))+":"+strconv.Itoa(int(owner.Gid)) != user {
+		t.Fatalf("the home on the host is %s of %d:%d, want 0700 of %s", info.Mode().Perm(), owner.Uid, owner.Gid, user)
+	}
+	if _, err = os.Lstat(filepath.Join(layer, ".written-in-the-session")); err != nil {
+		t.Fatalf("the file the session wrote is not in its home on the host: %v", err)
+	}
+	if err = e.sched.Release(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	e.waitReleased(t, run.ID)
+	if _, err = os.Lstat(layer); !os.IsNotExist(err) {
+		t.Fatalf("the session's home after the release of its sandbox: %v, want it removed", err)
 	}
 }
