@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 const (
@@ -27,8 +29,9 @@ func newTeamHarness(t *testing.T, root string) *harness {
 	dataDir := filepath.Dir(h.engine.root)
 	teams := filepath.Join(dataDir, root)
 	h.engine.cfg.Teams = &TeamLayout{
-		Root:  teams,
-		Slice: teamSlice,
+		Root:           teams,
+		Slice:          teamSlice,
+		SameFilesystem: disk.SameFilesystem,
 		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
 			return filepath.Join(cgroupRoot, runtime.SessionSlice, "aether-t.slice", teamSlice(team))
 		},
@@ -216,17 +219,20 @@ func TestATeamsVMWhoseSocketsHaveNoPathIsRefusedBeforeItIsMade(t *testing.T) {
 func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
 	slice := func(teamkey.Key) string { return "" }
 	cgroup := func(string, teamkey.Key) string { return "" }
+	dataDir := filepath.Join(t.TempDir(), "data")
 	for root, ok := range map[string]bool{
 		"/data/teams": true, "/data/a/teams": true,
 		"/data": false, "/": false, "/srv/teams": false, "/data/../srv": false, "/database": false,
 	} {
-		err := (&TeamLayout{Root: root, Slice: slice, Cgroup: cgroup}).check("/data")
+		root = filepath.Join(filepath.Dir(dataDir), root)
+		same := func(string, string) (bool, error) { return true, nil }
+		err := (&TeamLayout{Root: root, Slice: slice, Cgroup: cgroup, SameFilesystem: same}).check(dataDir)
 		if (err == nil) != ok {
 			t.Errorf("layout at %s: %v", root, err)
 		}
 	}
-	if err := (&TeamLayout{Root: "/data/teams"}).check("/data"); err == nil {
-		t.Error("a layout that names no slice passed")
+	if err := (&TeamLayout{Root: "/data/teams", Slice: slice, Cgroup: cgroup}).check("/data"); err == nil {
+		t.Error("a layout that tells no filesystem from another passed")
 	}
 	if err := (*TeamLayout)(nil).check("/data"); err != nil {
 		t.Errorf("no layout: %v", err)
@@ -241,5 +247,71 @@ func TestAUnitRunsInTheSessionsSliceUnlessItNamesOne(t *testing.T) {
 	team := runArgs("u.service", []string{"m"}, []string{"Slice=" + teamSlice(teamA)})
 	if slices.ContainsFunc(team, func(a string) bool { return strings.HasPrefix(a, "--slice") }) || !slices.Contains(team, "--property=Slice="+teamSlice(teamA)) {
 		t.Errorf("args = %v", team)
+	}
+}
+
+// devices stands in for the machine's mounts: each path is on the device
+// of the longest of these folders that holds it.
+type devices map[string]int
+
+func (d devices) same(a, b string) (bool, error) {
+	of := func(path string) int {
+		best, dev := -1, 0
+		for mount, n := range d {
+			if rel, err := filepath.Rel(mount, path); err == nil && !strings.HasPrefix(rel, "..") && len(mount) > best {
+				best, dev = len(mount), n
+			}
+		}
+		return dev
+	}
+	if of(a) < 0 || of(b) < 0 {
+		return true, errors.New("stat failed")
+	}
+	return of(a) == of(b), nil
+}
+
+// The machine has one disk budget and one image store, of the data
+// directory's filesystem: a team's VM is made nowhere else.
+func TestATeamsVMIsMadeOnlyOnTheDataDirectorysFilesystem(t *testing.T) {
+	key := teamA + "-run-a"
+	for name, c := range map[string]struct {
+		mounts func(dataDir string) devices
+		start  bool
+		create bool
+	}{
+		"one filesystem":                   {func(string) devices { return nil }, true, true},
+		"the teams on their own":           {func(d string) devices { return devices{filepath.Join(d, "teams"): 1} }, false, false},
+		"the machine's VMs on their own":   {func(d string) devices { return devices{filepath.Join(d, "vm"): 1} }, false, false},
+		"one team on its own":              {func(d string) devices { return devices{filepath.Join(d, "teams", teamA): 1} }, true, false},
+		"one team's VMs on their own":      {func(d string) devices { return devices{filepath.Join(d, "teams", teamA, "vm"): 1} }, true, false},
+		"one VM on its own":                {func(d string) devices { return devices{filepath.Join(d, "teams", teamA, "vm", "run-a"): 1} }, true, false},
+		"a filesystem that cannot be told": {func(d string) devices { return devices{filepath.Join(d, "teams", teamA): -1} }, true, false},
+	} {
+		h := newTeamHarness(t, "teams")
+		dataDir := filepath.Dir(h.engine.root)
+		mounts := c.mounts(dataDir)
+		for mount := range mounts {
+			if err := os.MkdirAll(mount, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(h.engine.root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		h.engine.cfg.Teams.SameFilesystem = mounts.same
+		if err := h.engine.cfg.Teams.check(dataDir); (err == nil) != c.start {
+			t.Errorf("%s: the engine starts: %v", name, err)
+		}
+		_, err := h.engine.create(t.Context(), key, sessionSpec(key), options{Kind: vmkind.Session})
+		if (err == nil) != c.create {
+			t.Errorf("%s: create = %v", name, err)
+		}
+		if err != nil && exists(t, filepath.Join(dataDir, "teams", teamA, "vm", recordsDir)) {
+			t.Errorf("%s: the refused VM left a record", name)
+		}
+		// A VM of no team is placed as on a machine with no layout.
+		if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{Kind: vmkind.Session}); err != nil {
+			t.Errorf("%s: create of a VM of no team = %v", name, err)
+		}
 	}
 }
