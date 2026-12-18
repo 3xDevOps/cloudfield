@@ -18,8 +18,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+
 	resources "github.com/3xDevOps/cloudfield/wire/resources/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
+	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
 
 // Observer reads this machine's resources when the fleet service asks.
@@ -73,7 +76,7 @@ type subscription struct {
 }
 
 // demand is one line of the stream, with the end of its challenge on this
-// machine's monotonic clock.
+// machine: its expiry, or its length after it arrived when that is sooner.
 type demand struct {
 	resources.Demand
 	deadline time.Time
@@ -233,7 +236,9 @@ func (s *resourceStream) subscribe(ctx context.Context) error {
 				period = ""
 			}
 		case d := <-demands:
-			if time.Since(last) < resourceGap {
+			// A challenge that ended on the way or while it waited is not
+			// observed for.
+			if !time.Now().Before(d.deadline) || time.Since(last) < resourceGap {
 				continue
 			}
 			last = time.Now()
@@ -270,8 +275,14 @@ func (sub subscription) demand(line []byte, now time.Time) (demand, error) {
 		return demand{}, errors.New("a demand's id or challenge is not 32 bytes in unpadded base64url")
 	case life <= 0 || life > maxChallengeLife:
 		return demand{}, fmt.Errorf("a demand's challenge lasts %s, not up to %s", life, maxChallengeLife)
+	case now.Before(d.IssuedAt.Add(-signed.ClockTolerance)):
+		return demand{}, fmt.Errorf("a demand is issued at %s, after this machine's clock (%s)", d.IssuedAt.Format(time.RFC3339), now.UTC().Format(time.RFC3339))
 	}
-	return demand{Demand: d, deadline: now.Add(life)}, nil
+	deadline := now.Add(life)
+	if d.NotAfter.Before(deadline) {
+		deadline = d.NotAfter.Time
+	}
+	return demand{Demand: d, deadline: deadline}, nil
 }
 
 // answer takes one reading for d and posts it, inside the life of d's
@@ -280,21 +291,18 @@ func (sub subscription) demand(line []byte, now time.Time) (demand, error) {
 func (s *resourceStream) answer(ctx context.Context, client *http.Client, sub subscription, d demand) error {
 	ctx, cancel := context.WithDeadline(ctx, d.deadline)
 	defer cancel()
-	j, err := ReadJoined(s.dataDir)
-	if err != nil {
-		return resubscribe{err}
-	}
-	if j.Endpoint != sub.endpoint || j.WorkerID != sub.worker || j.MachineCertificate != sub.certificate {
-		return resubscribe{errors.New("this machine's fleet credential changed")}
-	}
-	if _, err = j.machineCertificate(j.MachineCertificate, s.key.Public().(ed25519.PublicKey), j.WorkerID, time.Now()); err != nil {
-		return resubscribe{err}
+	if err := s.current(sub); err != nil {
+		return err
 	}
 	sample, err := s.observer.Observe(ctx)
 	if err != nil {
 		return fmt.Errorf("observe: %w", err)
 	}
 	if err = checkSample(sample, sub.worker); err != nil {
+		return err
+	}
+	// The credential may have changed while the reading was taken.
+	if err = s.current(sub); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(sample)
@@ -322,7 +330,24 @@ func (s *resourceStream) answer(ctx context.Context, client *http.Client, sub su
 	return &Refusal{Status: resp.StatusCode}
 }
 
-// checkSample refuses a reading the protocol does not carry.
+// current is nil while the credential sub was made with is the one this
+// machine holds and can check now.
+func (s *resourceStream) current(sub subscription) error {
+	j, err := ReadJoined(s.dataDir)
+	if err != nil {
+		return resubscribe{err}
+	}
+	if j.Endpoint != sub.endpoint || j.WorkerID != sub.worker || j.MachineCertificate != sub.certificate {
+		return resubscribe{errors.New("this machine's fleet credential changed")}
+	}
+	if _, err = j.machineCertificate(j.MachineCertificate, s.key.Public().(ed25519.PublicKey), j.WorkerID, time.Now()); err != nil {
+		return resubscribe{err}
+	}
+	return nil
+}
+
+// checkSample refuses a reading the protocol does not carry: only a
+// hosted team's key and a VM's id leave the machine as names, each once.
 func checkSample(s resources.Sample, worker string) error {
 	switch {
 	case s.Version != resources.Version || s.CPUWindowMS != resources.CPUWindowMS:
@@ -334,14 +359,19 @@ func checkSample(s resources.Sample, worker string) error {
 	case s.Teams == nil:
 		return errors.New("the observation has no list of teams")
 	}
+	teams := map[string]bool{}
 	for _, t := range s.Teams {
-		if t.TeamID == "" || t.VMs == nil {
-			return errors.New("a team in the observation has no id or no list of VMs")
+		key := teamkey.Key(t.TeamID)
+		if !key.Valid() || key == teamkey.Local || teams[t.TeamID] || t.VMs == nil {
+			return errors.New("a team in the observation has no hosted team's key, is listed twice or has no list of VMs")
 		}
+		teams[t.TeamID] = true
+		vms := map[string]bool{}
 		for _, vm := range t.VMs {
-			if vm.VMID == "" || (vm.State != "awake" && vm.State != "paused" && vm.State != "stopped") {
-				return errors.New("a VM in the observation has no id or a state that is not awake, paused or stopped")
+			if workerv1.CheckID(vm.VMID) != nil || vms[vm.VMID] || (vm.State != "awake" && vm.State != "paused" && vm.State != "stopped") {
+				return errors.New("a VM in the observation has no VM id, is listed twice in its team or has a state that is not awake, paused or stopped")
 			}
+			vms[vm.VMID] = true
 		}
 	}
 	return nil

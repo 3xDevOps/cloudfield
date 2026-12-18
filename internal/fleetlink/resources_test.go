@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -255,8 +257,8 @@ func testSample() resources.Sample {
 	zero, cpu, helpers := uint64(0), uint64(1500), uint64(2)
 	return resources.Sample{Version: resources.Version, WorkerID: testWorker, SampledAt: signed.At(time.Now()), CPUWindowMS: resources.CPUWindowMS,
 		Machine: resources.Amount{CPUMillicores: &cpu}, Teams: []resources.Team{
-			{TeamID: "tabcdefghijkl", Slice: resources.Amount{MemoryBytes: &zero}, VMs: []resources.VM{{VMID: "vm-1", State: "paused", Helpers: &helpers}}},
-			{TeamID: "tbcdefghijklm", VMs: []resources.VM{}},
+			{TeamID: "tk4m2q7x3n5ra", Slice: resources.Amount{MemoryBytes: &zero}, VMs: []resources.VM{{VMID: "r7k2m9q4x1c8d5f0", State: "paused", Helpers: &helpers}}},
+			{TeamID: "tb7n3c5w2j6hz", VMs: []resources.VM{}},
 		}}
 }
 
@@ -324,7 +326,7 @@ func TestADemandIsAnsweredWithOneSignedObservation(t *testing.T) {
 		t.Fatalf("the sample's proof is %+v, want %+v", got.proof, wantProof)
 	}
 	raw := string(got.raw)
-	for _, part := range []string{`"teams":[{"team_id":"tabcdefghijkl","slice":{"memory_bytes":0},"vms":[{"vm_id":"vm-1","state":"paused","helpers":2,"use":{}}]},{"team_id":"tbcdefghijklm","slice":{},"vms":[]}]`, `"reserve":{}`} {
+	for _, part := range []string{`"teams":[{"team_id":"tk4m2q7x3n5ra","slice":{"memory_bytes":0},"vms":[{"vm_id":"r7k2m9q4x1c8d5f0","state":"paused","helpers":2,"use":{}}]},{"team_id":"tb7n3c5w2j6hz","slice":{},"vms":[]}]`, `"reserve":{}`} {
 		if !strings.Contains(raw, part) {
 			t.Errorf("the sample %s lacks %s", raw, part)
 		}
@@ -422,18 +424,28 @@ func TestAnObservationThatFailedOrIsNotTheProtocolsIsNotSent(t *testing.T) {
 	o := serveResources(t, dir)
 	sub := v.subscription(0)
 	edits := map[string]func(*resources.Sample){
-		"another version":   func(s *resources.Sample) { s.Version = 2 },
-		"another worker":    func(s *resources.Sample) { s.WorkerID = "worker-other" },
-		"another window":    func(s *resources.Sample) { s.CPUWindowMS = 1000 },
-		"no time":           func(s *resources.Sample) { s.SampledAt = signed.Time{} },
-		"a null team list":  func(s *resources.Sample) { s.Teams = nil },
-		"a null VM list":    func(s *resources.Sample) { s.Teams[1].VMs = nil },
-		"a team with no id": func(s *resources.Sample) { s.Teams[0].TeamID = "" },
-		"a VM with no id":   func(s *resources.Sample) { s.Teams[0].VMs[0].VMID = "" },
-		"an unknown state":  func(s *resources.Sample) { s.Teams[0].VMs[0].State = "running" },
+		"another version":       func(s *resources.Sample) { s.Version = 2 },
+		"another worker":        func(s *resources.Sample) { s.WorkerID = "worker-other" },
+		"another window":        func(s *resources.Sample) { s.CPUWindowMS = 1000 },
+		"no time":               func(s *resources.Sample) { s.SampledAt = signed.Time{} },
+		"a null team list":      func(s *resources.Sample) { s.Teams = nil },
+		"a null VM list":        func(s *resources.Sample) { s.Teams[1].VMs = nil },
+		"a team with no id":     func(s *resources.Sample) { s.Teams[0].TeamID = "" },
+		"a VM with no id":       func(s *resources.Sample) { s.Teams[0].VMs[0].VMID = "" },
+		"an unknown state":      func(s *resources.Sample) { s.Teams[0].VMs[0].State = "running" },
+		"the self-hosted team":  func(s *resources.Sample) { s.Teams[1].TeamID = "tlocal" },
+		"a team that is a path": func(s *resources.Sample) { s.Teams[1].TeamID = "t/../../etc/x" },
+		"a team in upper case":  func(s *resources.Sample) { s.Teams[1].TeamID = "TB7N3C5W2J6HZ" },
+		"a team twice":          func(s *resources.Sample) { s.Teams[1].TeamID = s.Teams[0].TeamID },
+		"a VM that is a path":   func(s *resources.Sample) { s.Teams[0].VMs[0].VMID = "../r7k2m9q4x1c8d5f0" },
+		"a VM with a dash":      func(s *resources.Sample) { s.Teams[0].VMs[0].VMID = "run-7k2m9q4x1c8d" },
+		"a VM id too long":      func(s *resources.Sample) { s.Teams[0].VMs[0].VMID = strings.Repeat("r", 33) },
+		"a VM twice in a team": func(s *resources.Sample) {
+			s.Teams[0].VMs = append(s.Teams[0].VMs, resources.VM{VMID: s.Teams[0].VMs[0].VMID, State: "awake"})
+		},
 		"over the size limit": func(s *resources.Sample) {
-			for range resources.MaxSampleRequest / 64 {
-				s.Teams = append(s.Teams, resources.Team{TeamID: strings.Repeat("t", 64), VMs: []resources.VM{}})
+			for i := range resources.MaxSampleRequest / 64 {
+				s.Teams[1].VMs = append(s.Teams[1].VMs, resources.VM{VMID: fmt.Sprintf("%032d", i), State: "stopped"})
 			}
 		},
 	}
@@ -459,7 +471,12 @@ func TestAnObservationThatFailedOrIsNotTheProtocolsIsNotSent(t *testing.T) {
 	// The next good reading is the first thing the service receives, on
 	// the same subscription.
 	observe(nil)
-	v.posted(0)
+	got, want := v.posted(0).sample, testSample()
+	want.SampledAt = got.SampledAt
+	if got.SampledAt.IsZero() || !reflect.DeepEqual(got, want) {
+		t.Fatalf("the service received %+v, want %+v", got, want)
+	}
+	time.Sleep(200 * time.Millisecond)
 	if subs, samples, _, strays := v.count(); subs != 1 || samples != 1 || strays != 0 {
 		t.Fatalf("%d subscriptions, %d samples and %d other requests, want 1, 1 and 0", subs, samples, strays)
 	}
@@ -488,12 +505,16 @@ func TestADemandThatIsNotThisSubscriptionsEndsIt(t *testing.T) {
 		"an empty challenge":   edited(func(d *resources.Demand) { d.Challenge = "" }),
 		"no life":              edited(func(d *resources.Demand) { d.NotAfter = d.IssuedAt }),
 		"a long life":          edited(func(d *resources.Demand) { d.NotAfter = signed.At(d.IssuedAt.Add(maxChallengeLife + time.Second)) }),
-		"an unknown field":     raw(strings.Replace(string(valid), `{`, `{"note":"x",`, 1) + "\n"),
-		"a null":               raw(strings.Replace(string(valid), `"version":1`, `"version":null`, 1) + "\n"),
-		"spaces":               raw(strings.Replace(string(valid), `:`, `: `, 1) + "\n"),
-		"not JSON":             raw("demand\n"),
-		"an empty line":        raw("\n"),
-		"over the line limit":  raw(strings.Repeat("x", resources.MaxDemandLine+1)),
+		"issued in the future": edited(func(d *resources.Demand) {
+			d.IssuedAt = signed.At(time.Now().Add(signed.ClockTolerance + 10*time.Second))
+			d.NotAfter = signed.At(d.IssuedAt.Add(maxChallengeLife))
+		}),
+		"an unknown field":    raw(strings.Replace(string(valid), `{`, `{"note":"x",`, 1) + "\n"),
+		"a null":              raw(strings.Replace(string(valid), `"version":1`, `"version":null`, 1) + "\n"),
+		"spaces":              raw(strings.Replace(string(valid), `:`, `: `, 1) + "\n"),
+		"not JSON":            raw("demand\n"),
+		"an empty line":       raw("\n"),
+		"over the line limit": raw(strings.Repeat("x", resources.MaxDemandLine+1)),
 	}
 	n := 0
 	seen := map[string]bool{}
@@ -559,7 +580,8 @@ func TestAnObservationAndItsPostEndWithTheChallenge(t *testing.T) {
 	v, dir := newFakeViewer(t)
 	o := serveResources(t, dir)
 	sub := v.subscription(0)
-	short := func(d *resources.Demand) { d.NotAfter = signed.At(d.IssuedAt.Add(time.Second)) }
+	// Times are whole seconds, so this challenge lasts one to two.
+	short := func(d *resources.Demand) { d.NotAfter = signed.At(d.IssuedAt.Add(2 * time.Second)) }
 
 	cancelled := make(chan time.Duration, 1)
 	o.reads(func(ctx context.Context) (resources.Sample, error) {
@@ -570,7 +592,7 @@ func TestAnObservationAndItsPostEndWithTheChallenge(t *testing.T) {
 	})
 	sub.demand(t, 'a', 1, short)
 	if took := <-cancelled; took > 3*time.Second {
-		t.Fatalf("a slow observation ran %s past a challenge of one second", took)
+		t.Fatalf("a slow observation ran %s under a challenge of two seconds", took)
 	}
 
 	o.reads(nil)
@@ -579,7 +601,7 @@ func TestAnObservationAndItsPostEndWithTheChallenge(t *testing.T) {
 	sub.demand(t, 'a', 2, short)
 	waitFor(t, "the worker to give up a post the service holds", func() bool { _, _, gaveUp, _ := v.count(); return gaveUp == 1 })
 	if took := time.Since(start); took > 3*time.Second {
-		t.Fatalf("a post the service held ran %s past a challenge of one second", took)
+		t.Fatalf("a post the service held ran %s under a challenge of two seconds", took)
 	}
 
 	v.set(func(v *fakeViewer) { v.holdSample = false })
@@ -589,6 +611,92 @@ func TestAnObservationAndItsPostEndWithTheChallenge(t *testing.T) {
 	}
 	if subs, samples, _, _ := v.count(); subs != 1 || samples != 1 {
 		t.Fatalf("%d subscriptions and %d samples, want 1 and 1", subs, samples)
+	}
+}
+
+func TestAChallengeThatEndedIsNotObservedFor(t *testing.T) {
+	shortResources(t)
+	v, dir := newFakeViewer(t)
+	o := serveResources(t, dir)
+	sub := v.subscription(0)
+
+	// One that ended before it arrived.
+	sub.demand(t, 'a', 1, func(d *resources.Demand) {
+		d.IssuedAt, d.NotAfter = signed.At(time.Now().Add(-10*time.Second)), signed.At(time.Now().Add(-5*time.Second))
+	})
+	time.Sleep(200 * time.Millisecond)
+	if n := o.observed(); n != 0 {
+		t.Fatalf("the worker observed %d times for a challenge that had ended", n)
+	}
+
+	// One that arrived late ends at its own time, not its length after
+	// it arrived: one to two seconds from now, of five.
+	cancelled := make(chan time.Duration, 1)
+	o.reads(func(ctx context.Context) (resources.Sample, error) {
+		start := time.Now()
+		<-ctx.Done()
+		cancelled <- time.Since(start)
+		return testSample(), nil
+	})
+	sub.demand(t, 'a', 2, func(d *resources.Demand) {
+		d.IssuedAt = signed.At(time.Now().Add(-3 * time.Second))
+		d.NotAfter = signed.At(d.IssuedAt.Add(maxChallengeLife))
+	})
+	if took := <-cancelled; took > 3500*time.Millisecond {
+		t.Fatalf("the observation for a late demand ran %s, past the end of its challenge", took)
+	}
+
+	// One that ended while it waited behind another.
+	release := make(chan struct{})
+	o.reads(func(ctx context.Context) (resources.Sample, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return testSample(), nil
+	})
+	first := sub.demand(t, 'a', 3, nil)
+	waitFor(t, "the observation to start", func() bool { return o.observed() == 2 })
+	sub.demand(t, 'a', 4, func(d *resources.Demand) { d.NotAfter = signed.At(d.IssuedAt.Add(time.Second)) })
+	time.Sleep(1100 * time.Millisecond)
+	close(release)
+	if got := v.posted(0); got.proof.Challenge != first.Challenge {
+		t.Fatalf("the sample answers challenge %q, not %q", got.proof.Challenge, first.Challenge)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if subs, samples, _, _ := v.count(); subs != 1 || samples != 1 || o.observed() != 2 {
+		t.Fatalf("%d subscriptions, %d samples and %d observations, want 1, 1 and 2", subs, samples, o.observed())
+	}
+}
+
+func TestACertificateRenewedDuringAnObservationIsNotAnsweredUnder(t *testing.T) {
+	shortResources(t)
+	v, dir := newFakeViewer(t)
+	o := serveResources(t, dir)
+	sub := v.subscription(0)
+	key, err := loadKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined.MachineCertificate = v.machineCertificate(pub(key), func(c *fleet.MachineCertificate) { c.NotAfter = signed.At(time.Now().Add(48 * time.Hour)) })
+	o.reads(func(context.Context) (resources.Sample, error) {
+		return testSample(), joined.save(dir)
+	})
+	sub.demand(t, 'a', 1, nil)
+	next := v.subscription(1)
+	if next.proof.CertificateSHA256 != digestOf([]byte(joined.MachineCertificate)) {
+		t.Fatalf("the new subscription is for certificate %s, not the renewed one", next.proof.CertificateSHA256)
+	}
+	if _, samples, _, _ := v.count(); samples != 0 || o.observed() != 1 {
+		t.Fatalf("%d samples and %d observations: the reading taken across the renewal was sent", samples, o.observed())
+	}
+	d := next.demand(t, 'a', 2, nil)
+	if got := v.posted(0); got.proof.CertificateSHA256 != next.proof.CertificateSHA256 || got.proof.Challenge != d.Challenge {
+		t.Fatalf("the sample's proof is %+v", got.proof)
 	}
 }
 
