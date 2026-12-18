@@ -3434,6 +3434,79 @@ Saving is subject to the workspace's [push limit](teams.md#push-and-publish-boun
 If it fails, Cloudfield keeps the checkout. Resume to save the work yourself.
 A stash, dirty worktree or unfinished operation can still need the checkout.
 
+**Carried git work.** With the server option `carry-git-work` on
+([install.md](install.md#server-options)), a session no longer keeps its
+checkout for a stash, a linked worktree at another commit or an unfinished
+merge, rebase, cherry-pick or revert. The check copies this to the
+session's private archive,
+`repos/<workspace-id>.git/saved/<run-id>.git`, the same one that holds
+saved branches:
+
+- every ref of the checkout that the workspace repository does not hold
+  under the same name at the same object: local branches, tags, notes and
+  any other ref, except the remote-tracking refs of `origin` and
+  Cloudfield's own `refs/aether/`;
+- every stash, in order;
+- the head of each linked worktree. A linked worktree inside the checkout
+  with uncommitted files gets one unsigned commit of them on its head,
+  written by `Cloudfield` and never added to a branch, and that commit is
+  carried instead; what the worktree had staged is carried beside it when
+  the commit holds something else;
+- the commits named by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and
+  the `rebase-merge/` and `rebase-apply/` files, in the checkout and in
+  each linked worktree;
+- the checkout's HEAD;
+- what was staged when Cloudfield committed the session's files, when the
+  commit holds something else. The next checkout has that tree at
+  `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
+
+The server keeps the checkout if the stash log has more than 256 entries,
+or if a linked worktree is inside the checkout and `git-view` is off.
+Each verified carry replaces the previous one. Deleting the session removes
+its carry manifests and Git refs. Git can reclaim unreferenced objects on
+its next garbage collection.
+
+A session with a commit of its own always has a carry, even with nothing
+else to take: if its branch is later deleted from the workspace, the next
+checkout still has the session's last commit, at
+`refs/carried/<carry>/HEAD`.
+
+With the option on, Cloudfield does not commit over staging git cannot
+write as a tree, such as a merge with unresolved conflicts. The commit is
+refused with `the checkout's index cannot be written as a tree`, and the
+checkout is kept as it is until the conflicts are resolved.
+
+The list is written to `saved/<run-id>.git/carry/<run-id>/<sha256>.json`.
+Before the checkout may go, a new reader that borrows only the archive must
+find every listed object, whole down to the session's fork point. No ref of
+the workspace repository ever names a carried object. A carry that fails,
+such as over the workspace's
+[push limit](teams.md#push-and-publish-bounds) or over a ref name git would
+not take back, keeps the checkout with `the check for work a commit cannot
+carry did not run: <error>`. A linked worktree whose staging git cannot
+write as a tree and a nested repository with work of its own still keep the
+checkout.
+
+When the session's next sandbox starts, the new checkout gets the carry
+back before any process runs in it:
+
+- Each ref returns under its own name. A name the new checkout already uses
+  for another object, and a local branch name whose object is not a commit,
+  return under `refs/carried/<first 12 characters of the sha256>/`.
+- The stashes return in the same order: `git stash list` shows them.
+- Under `refs/carried/<12 characters>/`: `HEAD` when the checkout's old HEAD
+  is not the new one, `worktrees/<name>` for each linked worktree's head,
+  and `operations/<n>/<file>` for each commit of an unfinished operation.
+  The worktree folders and the position inside the operation do not return.
+
+A carry that no longer passes its check stops that start with `verify the
+carry <sha256> of session <run-id>: <error>`, and nothing is built over it.
+A checkout in a session VM is listed by the VM's guest and gets its carry
+back at the next VM's boot, after the checkout is set up and before the
+session's processes start. A VM whose guest is older than the server cannot
+list it: its disk is kept with `this session's VM runs a guest older than
+the Cloudfield server`.
+
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes
 `Cloudfield keeps this session's checkout of branch <branch>:` with the

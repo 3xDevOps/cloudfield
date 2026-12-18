@@ -131,7 +131,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	if s.cfg.ScopedSessions && (!s.sessionVMs() || run == nil && purpose != EnvironmentPurposeTerminal) {
 		return nil, fmt.Errorf("scheduler: %w need the VM runtime, whose file service serves a session only the paths it is given, and a session to scope", ErrScopedSessions)
 	}
-	if s.cfg.ScopedSessions && s.cfg.VMUnloadAfter <= 0 && purpose == EnvironmentPurposeRun {
+	if s.cfg.ScopedSessions && s.vmUnloadAfter() <= 0 && purpose == EnvironmentPurposeRun {
 		return nil, fmt.Errorf("scheduler: %w need a stop mark above zero: without one an idle session's memory would be saved to disk", ErrScopedSessions)
 	}
 	image := member.Image
@@ -148,6 +148,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		}
 		if !exists {
 			return nil, fmt.Errorf("scheduler: saved environment image %q is missing from the runtime; run cloudfield env reset to return to the standard image", image)
+		}
+	}
+	if purpose == EnvironmentPurposeRun && run != nil {
+		if err := s.operatorLogin(member.ID, run.Account(), run.Harness); err != nil {
+			return nil, err
 		}
 	}
 	if run != nil && run.AccountLogin.Added() && (run.Harness == "codex" || profile.Name == "codex") {

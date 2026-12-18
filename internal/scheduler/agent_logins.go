@@ -698,6 +698,9 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	if err != nil {
 		return domain.AgentLogin{}, err
 	}
+	if !identity.PerUse() && s.cfg.Operator.Current().Settings.KeysOnly(sign.agent, true, false) {
+		return domain.AgentLogin{}, errors.New("added logins set by your operator")
+	}
 	if sign.agent == "codex" {
 		return s.settleCodex(ctx, sign, identity)
 	}

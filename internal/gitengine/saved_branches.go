@@ -86,51 +86,99 @@ func (e *Engine) saveBranches(ctx context.Context, key domain.RunID, meta runMet
 	lock := e.repoLock(meta.Workspace)
 	lock.RLock()
 	defer lock.RUnlock()
-	if !isBareRepo(archive) {
-		if err = os.MkdirAll(archive, 0o700); err != nil {
-			return err
-		}
-		format, formatErr := e.git(ctx, repo, "rev-parse", "--show-object-format")
-		if formatErr != nil {
-			return formatErr
-		}
-		if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, archive); err != nil {
-			return err
-		}
-	}
-	if _, err = borrowObjects(archive, filepath.Join(repo, "objects"), key); err != nil {
+	if err = e.openSavedRepo(ctx, key, run, meta, repo, archive); err != nil {
 		return err
 	}
-	// The fork is the only history left out of the private pack. Keep it
-	// through a rewrite of the workspace and through removal of diff history.
-	if _, err = e.git(ctx, repo, "update-ref", "refs/aether/saved-base/"+string(run)+"/"+meta.Base, meta.Base); err != nil {
-		return err
-	}
-	if err = e.saveBranchPack(ctx, key, meta, archive, tips, bound); err != nil {
+	if _, err = e.saveBranchPack(ctx, key, meta, archive, tips, []string{meta.Base}, bound, true); err != nil {
 		return err
 	}
 	_, err = e.gitInput(ctx, archive, e.gitEnv(), []byte(updates.String()), "update-ref", "--stdin", "-z")
 	return err
 }
 
-// saveBranchPack streams from the same confined object reader on either
-// runtime. One bound covers all tips, including unrelated roots.
-func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runMeta, archive string, tips []string, bound int64) error {
-	grant, err := e.reserveVMReceive(archive, bound)
+// openSavedRepo makes archive, run's private archive beside repo, when it is
+// not there, and has it borrow repo's objects. The caller holds repo's lock.
+func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta runMeta, repo, archive string) error {
+	if !isBareRepo(archive) {
+		if err := os.MkdirAll(archive, 0o700); err != nil {
+			return err
+		}
+		format, err := e.git(ctx, repo, "rev-parse", "--show-object-format")
+		if err != nil {
+			return err
+		}
+		if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, archive); err != nil {
+			return err
+		}
+	}
+	if _, err := borrowObjects(archive, filepath.Join(repo, "objects"), key); err != nil {
+		return err
+	}
+	// The fork is the only history left out of the private pack. Keep it
+	// through a rewrite of the workspace and through removal of diff history.
+	_, err := e.git(ctx, repo, "update-ref", savedBaseRef(run, meta.Base), meta.Base)
+	return err
+}
+
+// savedBaseRef pins, in a workspace repository, the fork point base of the
+// session run: a commit of the workspace's own, under no branch.
+func savedBaseRef(run domain.RunID, base string) string {
+	return "refs/aether/saved-base/" + string(run) + "/" + base
+}
+
+// forgetForkPoint removes the pin of key's fork point from its workspace
+// repository when the session is deleted, unless the session's private
+// archive is there: its packs leave the fork out and go on needing it.
+func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
+	meta, err := e.readRunMeta(key)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if errors.Is(err, ErrRepoNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	run, _ := domain.ParentRun(key)
+	archive := savedRepo(repo, run)
+	if _, err = os.Stat(archive); err == nil {
+		return e.pruneCarries(ctx, archive, key, "")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ref := savedBaseRef(run, meta.Base)
+	if !validObjectID(meta.Base) || readRefBestEffort(ctx, e, repo, ref) == "" {
+		return nil
+	}
+	return e.updateRefs(ctx, repo, "", deleteRefLines(ref, "")...)
+}
+
+// saveBranchPack streams from the same confined object reader on either
+// runtime. One bound covers all tips, including unrelated roots. haves are
+// left out of the pack: the fork point, and commits archive itself holds.
+// commits requires every tip to be one. It returns the bytes it added to
+// archive.
+func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runMeta, archive string, tips, haves []string, bound int64, commits bool) (int64, error) {
+	grant, err := e.reserveVMReceive(archive, bound)
+	if err != nil {
+		return 0, err
 	}
 	defer e.releaseVMReceive(grant)
 	quarantine, err := os.MkdirTemp(filepath.Join(archive, "objects"), "tmp_objdir-incoming-")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = os.RemoveAll(quarantine) }()
 	if err = os.Mkdir(filepath.Join(quarantine, "info"), 0o700); err != nil {
-		return err
+		return 0, err
 	}
 	if err = os.WriteFile(filepath.Join(quarantine, "info", "alternates"), []byte(filepath.Join(archive, "objects")+"\n"), 0o600); err != nil {
-		return err
+		return 0, err
 	}
 	env := append(guestReceiveEnv(e.gitEnv()), "GIT_OBJECT_DIRECTORY="+quarantine, "GIT_NO_REPLACE_OBJECTS=1")
 	args := append([]string{"-C", archive, "-c", "safe.directory=*"}, guestReceiveConfig...)
@@ -139,12 +187,11 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 	index.Env, index.Stderr = env, &stderr
 	in, err := index.StdinPipe()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err = index.Start(); err != nil {
-		return err
+		return 0, err
 	}
-	haves := []string{meta.Base}
 	var packErr error
 	if meta.VM {
 		g, guestErr := e.vmGit(ctx, key)
@@ -162,30 +209,30 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 	}
 	_ = in.Close()
 	if err = index.Wait(); err != nil {
-		return errors.Join(packErr, fmt.Errorf("index saved branches (limit %s): %w: %s", describeBound(grant), err, strings.TrimSpace(stderr.String())))
+		return 0, errors.Join(packErr, fmt.Errorf("index saved branches (limit %s): %w: %s", describeBound(grant), err, strings.TrimSpace(stderr.String())))
 	}
 	if packErr != nil {
-		return packErr
+		return 0, packErr
 	}
 	// A forged loose object can claim another object's ID. Require every
 	// object outside the pinned fork by its actual hash in this very pack,
 	// never by finding an unrelated object in the workspace alternate.
 	sent, err := e.readSentPack(ctx, archive, filepath.Join(quarantine, "pack"), maxHeldIDs*sentObjectBytes, ErrSnapshotStorageLimit)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if meta.VM {
 		if err = e.checkSentReached(ctx, archive, env, sent, tips, haves); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	for _, tip := range tips {
-		if e.objectTypeIn(ctx, archive, env, tip) != "commit" {
-			return fmt.Errorf("%w: local branch tip %s is not a commit", ErrInvalidObjectID, tip)
+		if commits && e.objectTypeIn(ctx, archive, env, tip) != "commit" {
+			return 0, fmt.Errorf("%w: local branch tip %s is not a commit", ErrInvalidObjectID, tip)
 		}
 	}
 	err = e.gitStream(ctx, archive, env, func(w io.Writer) error {
-		_, writeErr := io.WriteString(w, strings.Join(tips, "\n")+"\n^"+meta.Base+"\n")
+		_, writeErr := io.WriteString(w, strings.Join(tips, "\n")+"\n^"+strings.Join(haves, "\n^")+"\n")
 		return writeErr
 	}, func(id string) error {
 		if sent.find(id) < 0 {
@@ -194,9 +241,21 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 		return nil
 	}, "rev-list", "--objects", "--no-object-names", "--stdin")
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return migrateQuarantine(quarantine, filepath.Join(archive, "objects", "pack"))
+	var size int64
+	packed, err := os.ReadDir(filepath.Join(quarantine, "pack"))
+	if err != nil {
+		return 0, err
+	}
+	for _, file := range packed {
+		info, infoErr := file.Info()
+		if infoErr != nil {
+			return 0, infoErr
+		}
+		size += info.Size()
+	}
+	return size, migrateQuarantine(quarantine, filepath.Join(archive, "objects", "pack"))
 }
 
 // SavedBranches includes pins made before original branch names were kept.
