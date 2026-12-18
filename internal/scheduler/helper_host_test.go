@@ -5,11 +5,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // withHelper starts a session and a subsession beside it, whose first turn
@@ -162,5 +165,66 @@ func TestASessionWithASubsessionBesideItStartsNoNewSandbox(t *testing.T) {
 	rt.mu.Unlock()
 	if created != 1 {
 		t.Fatalf("%d sandboxes were created, want the session's alone", created)
+	}
+}
+
+// The end of a session ends a helper the guest holds no record of by
+// freeing its place: nothing of it is left in the VM to park or remove,
+// so the end does not wait on it.
+func TestASessionsEndFreesThePlaceOfAHelperTheGuestDoesNotHold(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "quiesce" || call == "thaw" {
+			return status.Error(codes.NotFound, "helper "+string(child.ID))
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := vms.guest.made(); slices.Contains(got, "remove") || slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "park") }) {
+		t.Fatalf("guest calls = %v, want nothing parked or removed for a helper the guest does not hold", got)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %+v, want removed", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+}
+
+// A saving end of a session leaves behind what a helper whose start did
+// not finish holds, and does not wait on a tree the checkout cannot take:
+// no subsession worked in it.
+func TestASessionsEndDoesNotWaitOnAHelperWhoseStartDidNotFinish(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	if err := e.db.MoveHelperSlot(t.Context(), child.ID, e.slot(t, child.ID).Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced); err != nil {
+		t.Fatal(err)
+	}
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "park "+string(child.ID) {
+			return errors.New("guest: the tree has uncommitted files")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := vms.guest.made(); !slices.Contains(got, "park-discard "+string(child.ID)) {
+		t.Fatalf("guest calls = %v, want the unfinished helper's tree left behind", got)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot of the unfinished helper after the session's end = %+v, want removed", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want ended", got, err)
 	}
 }

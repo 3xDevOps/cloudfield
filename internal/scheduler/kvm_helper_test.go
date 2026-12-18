@@ -432,3 +432,41 @@ func TestKVMHelperRestart(t *testing.T) {
 		t.Fatalf("slot after the session's end = %+v, want removed with the helper's commit parked", slot)
 	}
 }
+
+// TestKVMHelperVMKilled kills the VM of a session under a live helper with
+// an uncommitted file. The session's end boots the VM from its disks,
+// where the guest places the helper again from its record, commits and
+// parks the helper's work there, which the slot and the note on the
+// subsession show from the park's reply, and then removes the VM. Nothing
+// asks the guest for its helpers between the helper's end and the VM's
+// removal: the end job has no stop there.
+func TestKVMHelperVMKilled(t *testing.T) {
+	e, vms, parent, child, cid, hid := kvmHelperPair(t)
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && sync")
+	sub := e.subscribe(t)
+	if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "aether-"+string(cid)+".service").CombinedOutput(); err != nil {
+		t.Fatalf("kill the session's VM: %v: %s", err, out)
+	}
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
+		got, err := e.db.GetRun(t.Context(), parent.ID)
+		if err == nil && got.Status.Terminal() {
+			t.Logf("session after its VM was killed: %s, %s", got.Status, got.Reason)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session after its VM was killed = %+v, %v; want ended", got, err)
+		}
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
+		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
+	}
+	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	t.Logf("note on the subsession: %s", note)
+	if !strings.Contains(note, slot.Head) {
+		t.Errorf("the note on the subsession does not name the parked commit %s", slot.Head)
+	}
+	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("the session's VM after its end: %v, want it gone", err)
+	}
+}

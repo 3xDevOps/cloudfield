@@ -33,12 +33,21 @@ type fakeHelperVMs struct {
 	mains    map[runtime.ID]runtime.ExecSpec
 	links    map[uint32]string
 	unlinked []uint32
+	// down reports a session whose VM does not run: its guest answers
+	// nothing.
+	down func(domain.RunID) bool
 }
 
-func (f *fakeHelperVMs) HelperGuest(context.Context, domain.RunID) (HelperGuest, error) {
+func (f *fakeHelperVMs) HelperGuest(_ context.Context, host domain.RunID) (HelperGuest, error) {
+	if f.down != nil && f.down(host) {
+		return nil, errors.New("fake vm runtime: the VM is not running")
+	}
 	return f.guest, nil
 }
-func (f *fakeHelperVMs) HelperGit(context.Context, domain.RunID) (HelperGit, error) {
+func (f *fakeHelperVMs) HelperGit(_ context.Context, host domain.RunID) (HelperGit, error) {
+	if f.down != nil && f.down(host) {
+		return nil, errors.New("fake vm runtime: the VM is not running")
+	}
 	return f.guest, nil
 }
 func (f *fakeHelperVMs) LinkHelperSockets(_ domain.RunID, links map[uint32]string) error {

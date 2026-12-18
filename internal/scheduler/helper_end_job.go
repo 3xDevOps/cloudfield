@@ -32,6 +32,11 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	return true
 }
 
+// helperKeptNote is the note on a subsession whose session ended with a VM
+// that did not boot: the end keeps that session's checkout, and the
+// helper's tree is on it.
+const helperKeptNote = "The VM of session %s, which this subsession ran beside, could not boot when that session ended, so this subsession's work was not committed or parked. Its files stay with the checkout Cloudfield keeps for that session."
+
 // helperEndNote says where an ended helper's work is, and which files of
 // its conversations did not reach the home.
 func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {

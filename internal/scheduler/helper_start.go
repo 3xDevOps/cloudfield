@@ -23,6 +23,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // helperSandbox is where a run that is a helper runs: beside host's
@@ -202,6 +204,13 @@ const helperCommitScript = `git add -A && { git diff --cached --quiet || git com
 // that work behind. up is false for a helper whose session's VM is gone,
 // which went with it.
 func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit string) (ended helperEnded, up bool, err error) {
+	return s.endHelperWhere(ctx, run, commit, false)
+}
+
+// endHelperWhere is endHelper, and with lost it frees the place of a
+// helper whose session's VM stands but will not run again, as it does for
+// one whose VM is gone.
+func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost bool) (ended helperEnded, up bool, err error) {
 	slots := s.cfg.HelperSlots
 	slot, err := slots.GetHelperSlot(ctx, run)
 	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
@@ -218,7 +227,7 @@ func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit stri
 	ports := helperPorts(slot.Place)
 	s.mu.Lock()
 	host := s.runs[slot.Host]
-	up = host != nil && !host.gone && host.containerID != "" && !host.status.Terminal()
+	up = !lost && host != nil && !host.gone && host.containerID != "" && !host.status.Terminal()
 	s.mu.Unlock()
 	if !up {
 		hr.UnlinkHelperSockets(slot.Host, ports)
@@ -246,7 +255,15 @@ func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit stri
 			guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() },
 			unlink: func(ports []uint32) { hr.UnlinkHelperSockets(slot.Host, ports) },
 		}
-		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, commit == "")
+		// A start that did not finish has no work to save.
+		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, commit == "" || slot.State == store.HelperStarting)
+		if errors.Is(err, errQuiesce) && status.Code(err) == codes.NotFound {
+			// The guest holds no record of the helper, as when its start
+			// wrote none or its removal ended before the row moved: nothing
+			// of it is left to park or remove.
+			hr.UnlinkHelperSockets(slot.Host, ports)
+			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperEnding)
+		}
 	}
 	if err != nil {
 		return ended, up, err
@@ -264,20 +281,15 @@ func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit stri
 // stops that VM: a helper's work is parked while the guest still answers.
 // An end that saves keeps each helper's work, and any other leaves behind
 // what the checkout cannot take. False means entry's end waits for its
-// next try.
-func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent *endIntent) bool {
-	if s.cfg.HelperSlots == nil {
-		return true
-	}
-	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
+// next try. With lost, entry's VM will not run again, and each helper's
+// place is freed without its guest.
+func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent *endIntent, lost bool) bool {
+	slots, err := s.helpersOf(ctx, entry.runID)
 	if err != nil {
 		s.retryEnd(entry, err)
 		return false
 	}
 	for _, slot := range slots {
-		if slot.Host != entry.runID {
-			continue
-		}
 		s.mu.Lock()
 		helper := s.runs[slot.Run]
 		s.mu.Unlock()
@@ -300,7 +312,7 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
 			}
 		}
-		ended, up, err := s.endHelper(ctx, slot.Run, commit)
+		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost)
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}
@@ -311,11 +323,27 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 		if helper == nil {
 			continue
 		}
-		if note := helperEndNote(slot.Host, ended, up); note != "" {
+		note := helperEndNote(slot.Host, ended, up)
+		if lost {
+			note = fmt.Sprintf(helperKeptNote, slot.Host)
+		}
+		if note != "" {
 			s.publishAgentNote(ctx, helper.workspaceID, helper.runID, "", note)
 		}
 	}
 	return true
+}
+
+// helpersOf lists the places taken in host's VM.
+func (s *Scheduler) helpersOf(ctx context.Context, host domain.RunID) ([]*store.HelperSlot, error) {
+	if s.cfg.HelperSlots == nil {
+		return nil, nil
+	}
+	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slots, func(slot *store.HelperSlot) bool { return slot.Host != host }), nil
 }
 
 // sharedVMRefusalLocked refuses a change that would move or rebuild a VM
