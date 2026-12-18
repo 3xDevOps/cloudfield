@@ -622,6 +622,8 @@ server restarts. The resume of a session that has ended waits the same
 way, with the login and the choices it named. Each try is the call of
 the member who asked, by the device or connector that asked, so it is
 refused if they may no longer resume the session or use that login. A
+resume the Assistant asks for does not wait: it gets the refusal without
+the second sentence. A
 pause of the session with `run.pause`, or its resume by anyone, ends the
 wait, and so does a session that ended, or was reopened, since. The
 dashboard shows the refusal as the notice `Waiting for a free session. 2

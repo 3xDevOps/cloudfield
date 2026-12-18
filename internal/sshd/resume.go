@@ -51,6 +51,9 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 			if perr = s.staleResume(ctx, run); perr != nil {
 				return nil, perr
 			}
+			if perr = readmitResume(ctx); perr != nil {
+				return nil, perr
+			}
 			return s.reopen(ctx, member, run, p, method)
 		}
 		s.authorizationMu.Unlock()

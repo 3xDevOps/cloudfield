@@ -1,9 +1,11 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -11,7 +13,9 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -464,5 +468,235 @@ func TestStoppingTheWaitOfAResumePausesNothing(t *testing.T) {
 	_, alice := addMember(t, e, "Alice", domain.RoleViewer, false)
 	if _, perr := callJSON(t, e, alice.ID, protocol.MethodRunPause, stop); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("stop waiting by a member who may not pause = %+v; want it denied", perr)
+	}
+}
+
+// resumeDevice gives member one more approved device.
+func resumeDevice(t *testing.T, e *testEnv, member *domain.Member) domain.DeviceID {
+	t.Helper()
+	dev := &domain.Device{Member: member.ID, Provider: edgeproto.ProviderGitHub, Subject: string(member.ID), Login: "bob",
+		Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: "second", Status: domain.DeviceApproved, ApprovedBy: member.ID}
+	if err := identities(t, e).RegisterDevice(t.Context(), dev); err != nil {
+		t.Fatal(err)
+	}
+	return dev.ID
+}
+
+// A resume that waits is tried on the connection it was asked on: one from
+// a device on a direct connection ends with that device's lease, and one
+// from a device behind the edge does not.
+func TestAResumeThatWaitsFromADirectDeviceEndsWithItsLease(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		ended, direct bool
+	}{{"paused, direct", false, true}, {"ended, direct", true, true}, {"paused, behind the edge", false, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, bob, run := pausedForResume(t, tc.ended)
+			notices := resumeNotices{got: make(chan string, 2)}
+			e.srv.cfg.Services.Push = notices
+			dev := resumeDevice(t, e, bob)
+			ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: bob.ID, device: dev, direct: tc.direct})
+			if _, perr := e.srv.dispatch(ctx, bob.ID, protocol.MethodRunResume, json.RawMessage(`{"run_id":"`+string(run.ID)+`"}`)); perr == nil || resumesWaiting(e) != 1 {
+				t.Fatalf("resume at the limit = %+v, %d waiting; want it kept", perr, resumesWaiting(e))
+			}
+			if err := e.db.TouchDevice(t.Context(), dev, time.Now().Add(-deviceLease-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			e.runs.setErr(nil)
+			e.runs.mu.Lock()
+			e.runs.calls = nil
+			e.runs.mu.Unlock()
+			e.srv.resumeWaiting(t.Context(), time.Now())
+			if !tc.direct {
+				if calls := e.runs.Calls(); len(calls) != 1 || resumesWaiting(e) != 0 {
+					t.Fatalf("the scheduler was called %v and %d resumes wait; want the session resumed", calls, resumesWaiting(e))
+				}
+				return
+			}
+			if calls := e.runs.Calls(); len(calls) != 0 || resumesWaiting(e) != 0 {
+				t.Fatalf("the scheduler was called %v and %d resumes wait; want no resume made and none waiting", calls, resumesWaiting(e))
+			}
+			select {
+			case got := <-notices.got:
+				if !strings.Contains(got, "the device that asked for it is no longer admitted") {
+					t.Fatalf("the notice = %q; want it to name the device", got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("no notice of the resume that was not made")
+			}
+		})
+	}
+}
+
+// A connector removed after a try's first check and before the try holds
+// the admission lock stops the resume of an ended session: the check is
+// made again there.
+func TestAConnectorRemovedWhileATryWaitsForAdmissionStopsTheResume(t *testing.T) {
+	e, bob, run := pausedForResume(t, true)
+	grant := ConnectorGrant{Member: bob.ID}
+	scopes := []string{ConnectorScopeRead, ConnectorScopeWrite}
+	if _, perr := e.srv.ConnectorLocal(grant, "con-1", "ChatGPT", scopes).Call(t.Context(), protocol.MethodRunResume, json.RawMessage(`{"run_id":"`+string(run.ID)+`"}`)); perr == nil || resumesWaiting(e) != 1 {
+		t.Fatalf("a connector's resume at the limit = %+v, %d waiting; want it kept", perr, resumesWaiting(e))
+	}
+	admitted := func() (*store.Connector, error) {
+		return &store.Connector{ID: "con-1", Member: bob.ID, ClientName: "ChatGPT", Scopes: scopes, RefreshExpiresAt: time.Now().Add(48 * time.Hour)}, nil
+	}
+	removed := func() (*store.Connector, error) { return nil, fmt.Errorf("%w: connector con-1", store.ErrNotFound) }
+	connectors := &scriptedConnectors{answers: []func() (*store.Connector, error){admitted, removed}}
+	connectors.Store, connectors.ConnectorStore = e.srv.cfg.Store, e.db
+	e.srv.cfg.Store = connectors
+	e.runs.setErr(nil)
+	e.runs.mu.Lock()
+	e.runs.calls = nil
+	e.runs.mu.Unlock()
+	e.srv.resumeWaiting(t.Context(), time.Now())
+	if calls := e.runs.Calls(); connectors.calls != 2 || len(calls) != 0 || resumesWaiting(e) != 0 {
+		t.Fatalf("after %d connector reads the scheduler was called %v and %d resumes wait; want the resume stopped at the second read", connectors.calls, calls, resumesWaiting(e))
+	}
+}
+
+// The Assistant's resume does not wait: it is refused as it was before
+// resumes waited, and nothing resumes the session later.
+func TestAnAssistantsResumeDoesNotWait(t *testing.T) {
+	for name, ended := range map[string]bool{"paused": false, "ended": true} {
+		t.Run(name, func(t *testing.T) {
+			e, bob, run := pausedForResume(t, ended)
+			turn := grants.WithVoucher(t.Context(), grants.Voucher{Turn: "turn-1"})
+			_, perr := e.srv.AssistantLocal(bob.ID).Call(turn, protocol.MethodRunResume, json.RawMessage(`{"run_id":"`+string(run.ID)+`"}`))
+			if perr == nil || perr.Code != protocol.CodeUnavailable || strings.Contains(perr.Message, resumeWaitsNote) || resumesWaiting(e) != 0 {
+				t.Fatalf("the Assistant's resume at the limit = %+v, %d waiting; want the plain refusal and none waiting", perr, resumesWaiting(e))
+			}
+			e.runs.setErr(nil)
+			e.runs.mu.Lock()
+			e.runs.calls = nil
+			e.runs.mu.Unlock()
+			e.srv.resumeWaiting(t.Context(), time.Now())
+			if calls := e.runs.Calls(); len(calls) != 0 {
+				t.Fatalf("the scheduler was called %v after the Assistant's refused resume; want no resume made", calls)
+			}
+		})
+	}
+}
+
+// A try can take a while. A resume and a launch whose waits end during the
+// try before theirs are not made: each is judged at its own time.
+func TestAWaitThatEndsDuringAnEarlierTryIsNotMade(t *testing.T) {
+	e := newWaitEnv(t)
+	_, bob := addMember(t, e.testEnv, "Bob", domain.RoleCollaborator, false)
+	notices := resumeNotices{got: make(chan string, 4)}
+	e.srv.cfg.Services.Push = notices
+	ended := func() domain.RunID {
+		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+		if err := e.store.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		endSession(t, e.testEnv, run.ID)
+		return run.ID
+	}
+	first, second := ended(), ended()
+	e.runs.setErr(&scheduler.AwakeRefusal{Awake: 2, Limit: 2})
+	for _, run := range []domain.RunID{first, second} {
+		if _, perr := callJSON(t, e.testEnv, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run)}); perr == nil {
+			t.Fatal("resume at the limit = nil; want the refusal")
+		}
+	}
+	waiting, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "waits", Wait: true})
+	if perr != nil || waiting.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v", waiting, perr)
+	}
+	asked := e.intent(waiting.Waiting.ID).CreatedAt
+	e.srv.resumeMu.Lock()
+	e.srv.resumeWaits[first].askedAt, e.srv.resumeWaits[second].askedAt = asked.Add(time.Minute), asked
+	e.srv.resumeMu.Unlock()
+	e.runs.mu.Lock()
+	e.runs.startOrder = func(ids []domain.RunID) []domain.RunID {
+		slices.SortFunc(ids, func(a, b domain.RunID) int { return cmp.Compare(b2i(a == second), b2i(b == second)) })
+		return ids
+	}
+	e.runs.calls = nil
+	e.runs.mu.Unlock()
+	e.runs.setErr(nil)
+	e.setRoom(true)
+	started, release := e.runs.blockRelaunch()
+	passed := make(chan struct{})
+	// The second resume and the launch have 100 ms left as the pass begins.
+	go func() {
+		defer close(passed)
+		e.srv.dispatchWaiting(t.Context(), asked.Add(domain.DefaultStartWait-100*time.Millisecond))
+	}()
+	<-started
+	time.Sleep(300 * time.Millisecond)
+	close(release)
+	<-passed
+	reopened := 0
+	for _, call := range e.runs.Calls() {
+		if strings.HasPrefix(call, "relaunch:") {
+			reopened++
+		}
+	}
+	if got := e.intent(waiting.Waiting.ID); reopened != 1 || resumesWaiting(e.testEnv) != 0 || e.launches() != 0 || got.State != domain.IntentExpired {
+		t.Fatalf("after the pass: %d sessions reopened, %d resumes wait, %d launches, the launch %s; want the first reopened only, and the launch expired",
+			reopened, resumesWaiting(e.testEnv), e.launches(), got.State)
+	}
+	select {
+	case got := <-notices.got:
+		if !strings.Contains(got, "session "+string(second)+" was not resumed") {
+			t.Fatalf("the notice = %q; want the second resume's wait over", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no notice of the resume whose wait ended during the first try")
+	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// A connector whose grant runs out during the try before its resume's is
+// not admitted on the reading the pass began with.
+func TestAConnectorThatRunsOutDuringAnEarlierTryStopsItsResume(t *testing.T) {
+	e, bob, first := pausedForResume(t, true)
+	second := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := e.store.CreateRun(t.Context(), second); err != nil {
+		t.Fatal(err)
+	}
+	endSession(t, e, second.ID)
+	scopes := []string{ConnectorScopeRead, ConnectorScopeWrite}
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(first.ID)}); perr == nil {
+		t.Fatal("resume at the limit = nil; want the refusal")
+	}
+	if _, perr := e.srv.ConnectorLocal(ConnectorGrant{Member: bob.ID}, "con-1", "ChatGPT", scopes).Call(t.Context(), protocol.MethodRunResume, json.RawMessage(`{"run_id":"`+string(second.ID)+`"}`)); perr == nil || resumesWaiting(e) != 2 {
+		t.Fatalf("a connector's resume at the limit = %+v, %d waiting; want both kept", perr, resumesWaiting(e))
+	}
+	runsOut := time.Now().Add(150 * time.Millisecond)
+	connectors := &scriptedConnectors{answers: []func() (*store.Connector, error){func() (*store.Connector, error) {
+		return &store.Connector{ID: "con-1", Member: bob.ID, ClientName: "ChatGPT", Scopes: scopes, RefreshExpiresAt: runsOut}, nil
+	}}}
+	connectors.Store, connectors.ConnectorStore = e.srv.cfg.Store, e.db
+	e.srv.cfg.Store = connectors
+	e.runs.mu.Lock()
+	e.runs.startOrder = func(ids []domain.RunID) []domain.RunID {
+		slices.SortFunc(ids, func(a, b domain.RunID) int { return cmp.Compare(b2i(a == second.ID), b2i(b == second.ID)) })
+		return ids
+	}
+	e.runs.calls = nil
+	e.runs.mu.Unlock()
+	e.runs.setErr(nil)
+	started, release := e.runs.blockRelaunch()
+	passed := make(chan struct{})
+	now := time.Now()
+	go func() {
+		defer close(passed)
+		e.srv.resumeWaiting(t.Context(), now)
+	}()
+	<-started
+	time.Sleep(time.Until(runsOut) + 100*time.Millisecond)
+	close(release)
+	<-passed
+	if calls := e.runs.Calls(); len(calls) != 1 || !strings.Contains(calls[0], string(first.ID)) || resumesWaiting(e) != 0 {
+		t.Fatalf("the scheduler was called %v and %d resumes wait; want only the first session reopened and none waiting", calls, resumesWaiting(e))
 	}
 }

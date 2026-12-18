@@ -1008,7 +1008,7 @@ func TestLaunchIdentityRefusesARevokedDeviceAtOnce(t *testing.T) {
 		"a revoked device": {MemberID: e.member.ID, Device: dev.ID},
 		"a removed member": {MemberID: "mem-gone-test", Device: dev.ID},
 	} {
-		if _, err := e.srv.launchIdentity(ctx, in, time.Now()); err == nil || errors.Is(err, errUnverified) {
+		if _, err := e.srv.launchIdentity(ctx, in, false, time.Now()); err == nil || errors.Is(err, errUnverified) {
 			t.Errorf("a launch from %s = %v, want refused at once", name, err)
 		}
 	}
