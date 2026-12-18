@@ -5,6 +5,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // HelperGuest is what the scheduler asks the guest of a session's VM about
@@ -35,4 +36,11 @@ type HelperRuntime interface {
 	// socket links names, until UnlinkHelperSockets or the VM's next boot.
 	LinkHelperSockets(host domain.RunID, links map[uint32]string) error
 	UnlinkHelperSockets(host domain.RunID, ports []uint32)
+	// HelperID is the runtime ID of the helper ref beside host's session:
+	// commands the scheduler starts under it run in the helper, and a call
+	// that is not made for helpers finds no sandbox by it.
+	HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID
+	// StartHelperMain starts the helper's main process, whose terminal
+	// Attach reaches and whose end Wait reports.
+	StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error
 }

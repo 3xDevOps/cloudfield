@@ -1,0 +1,56 @@
+package server
+
+import (
+	"context"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+)
+
+// sharedHelpers is how the scheduler reaches session VMs for the helpers
+// beside their sessions, or nil when shared-helpers is off or sessions do
+// not run in VMs.
+func sharedHelpers(cfg Config, rt runtime.Runtime) scheduler.HelperRuntime {
+	vms, ok := rt.(*vm.Runtime)
+	if !cfg.SharedHelpers || !ok {
+		return nil
+	}
+	return helperVMs{vms}
+}
+
+type helperVMs struct{ vms *vm.Runtime }
+
+func (h helperVMs) HelperGuest(ctx context.Context, host domain.RunID) (scheduler.HelperGuest, error) {
+	client, err := h.vms.HelperClient(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func (h helperVMs) HelperGit(ctx context.Context, host domain.RunID) (scheduler.HelperGit, error) {
+	git, err := h.vms.Git(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return git, nil
+}
+
+func (h helperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string) error {
+	return h.vms.LinkHelperSockets(host, links)
+}
+
+func (h helperVMs) UnlinkHelperSockets(host domain.RunID, ports []uint32) {
+	h.vms.UnlinkHelperSockets(host, ports)
+}
+
+func (h helperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
+	return vm.HelperID(host, ref)
+}
+
+func (h helperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
+	return h.vms.StartHelperMain(ctx, id, spec)
+}

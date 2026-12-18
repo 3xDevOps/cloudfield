@@ -495,6 +495,9 @@ type LaunchOptions struct {
 	ReservedRunID RunID
 	// PromptParent supplies the attached parent whose prompt choice a child inherits at launch.
 	PromptParent RunID
+	// HelperHost, when set, is the session beside which the launch runs, as
+	// a helper in that session's VM, instead of in a VM of its own.
+	HelperHost RunID
 	// Retry marks a launch tried again unasked after the server had no
 	// room for it: it reclaims no disk, and its refusals are counted apart
 	// from first attempts.

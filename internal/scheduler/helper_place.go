@@ -1,12 +1,62 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 )
+
+// HelperPlacement reports why a subsession of parent, launched for owner
+// on account with the agent harnessName in mode, takes a VM of its own, or
+// the empty string when it runs beside parent as a helper in parent's VM.
+// maxLive is the parent's live-helper limit. A caller that needs the answer
+// to hold reads parent, and asks, under the authorization lock.
+func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, maxLive int) string {
+	p := helperPlacing{
+		Enabled: s.cfg.Helpers != nil, Parent: parent, Owner: owner, Account: account, Harness: harnessName, Mode: mode,
+		Room: s.cfg.HelperRoom, MaxLive: maxLive,
+	}
+	if !p.Enabled {
+		return placeHelper(p)
+	}
+	profile, _, err := s.launchProfile(ctx, owner, account.Member, harnessName)
+	if err == nil && profile.LoginBroker {
+		err = fmt.Errorf("%w: %s signs in through the auth broker, whose socket no helper has", errHelperOwnVM, profile.Name)
+	}
+	if err == nil {
+		// What fits a shared VM does not depend on where the home is.
+		_, err = helperStateOf(profile, harness.HomeDir(""))
+	}
+	p.AgentErr = err
+	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
+	if err != nil {
+		return err.Error()
+	}
+	for _, slot := range slots {
+		if slot.Host == parent.ID {
+			p.Placed++
+		}
+	}
+	p.Guest = func() (guest.Info, error) {
+		// Asked under the authorization lock, which a guest that does not
+		// answer must not hold.
+		ctx, cancel := context.WithTimeout(ctx, helperAskLimit)
+		defer cancel()
+		g, err := s.cfg.Helpers.HelperGuest(ctx, parent.ID)
+		if err != nil {
+			return guest.Info{}, err
+		}
+		return g.Ping(ctx)
+	}
+	return placeHelper(p)
+}
+
+const helperAskLimit = 5 * time.Second
 
 // helperPlacing is what decides whether a subsession runs as a helper
 // beside its parent, in the parent's VM, or in a VM of its own
@@ -24,10 +74,13 @@ type helperPlacing struct {
 	// AgentErr is why the agent's state does not fit a shared VM
 	// (helperStateOf), nil when it does.
 	AgentErr error
-	// Guest is what the parent's guest said of helpers, and GuestErr why it
-	// could not be asked or runs none.
-	Guest    guest.Info
-	GuestErr error
+	// Guest asks the parent's guest about helpers. It is asked only for a
+	// subsession nothing else keeps out of the VM.
+	Guest func() (guest.Info, error)
+	// KeeperDir is whether the guest gives a helper a directory only root
+	// writes, where the keeper of its agent listens. No guest says so yet,
+	// so HelperPlacement leaves it unset.
+	KeeperDir bool
 	// Placed counts the live helpers of the parent's VM, Room how many the
 	// server lets one VM hold and MaxLive the parent's live-helper limit.
 	Placed  int
@@ -61,14 +114,21 @@ func placeHelper(p helperPlacing) string {
 		return "another agent than the parent's, whose VM holds the parent's agent only"
 	case p.Mode != domain.LaunchACP || parent.Mode != domain.LaunchACP:
 		return "only an Enhanced subsession of an Enhanced session runs beside it"
+	case len(parent.Extras) > 0:
+		return "the parent has extra repositories, and a helper gets one tree"
 	case p.AgentErr != nil:
 		return p.AgentErr.Error()
-	case p.GuestErr != nil:
-		return p.GuestErr.Error()
-	case !p.Guest.Helpers:
-		return "the parent's VM runs no helpers beside its session"
 	}
-	if lack := slices.IndexFunc(helperNeeds(parent.Permission), func(need string) bool { return slices.Contains(p.Guest.HelperLacks, need) }); lack >= 0 {
+	info, err := p.Guest()
+	switch {
+	case err != nil:
+		return err.Error()
+	case !info.Helpers:
+		return "the parent's VM runs no helpers beside its session"
+	case !p.KeeperDir:
+		return "the parent's VM gives a helper no directory that only root writes, which the keeper of its agent listens in"
+	}
+	if lack := slices.IndexFunc(helperNeeds(parent.Permission), func(need string) bool { return slices.Contains(info.HelperLacks, need) }); lack >= 0 {
 		return fmt.Sprintf("the parent's VM gives a helper no %s", helperNeeds(parent.Permission)[lack])
 	}
 	switch {

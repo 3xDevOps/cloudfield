@@ -175,6 +175,13 @@ type Config struct {
 	// LimitNotices tells a session's agent of the limits the session runs
 	// into and answers run.size.
 	LimitNotices bool
+	// Helpers, when set, lets a subsession run as a helper beside its
+	// parent, in the parent's VM, where placeHelper allows it; HelperRoom
+	// is how many helpers one VM holds. Unset, every subsession gets a VM
+	// of its own. HelperSlots keeps the helpers placed.
+	Helpers     HelperRuntime
+	HelperRoom  int
+	HelperSlots store.HelperSlotStore
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is

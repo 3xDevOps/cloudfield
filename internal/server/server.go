@@ -234,7 +234,12 @@ type Config struct {
 	PollInterval     time.Duration
 	// LimitNotices is limit-notices: a session's agent is told of the
 	// limits the session runs into, and run.size answers.
-	LimitNotices     bool
+	LimitNotices bool
+	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
+	// beside the session where the scheduler places them there, at most
+	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
+	SharedHelpers    bool
+	HelpersPerVM     int
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
@@ -467,7 +472,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -677,6 +682,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
 		LimitNotices:         cfg.LimitNotices,
+		Helpers:              sharedHelpers(cfg, s.rt),
+		HelperRoom:           cfg.HelpersPerVM,
+		HelperSlots:          s.db,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
