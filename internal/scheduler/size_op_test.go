@@ -65,6 +65,24 @@ func TestJudgeSize(t *testing.T) {
 		"a dropped ask starts no gap": {ask: ask(func(a *sizeAsk) {
 			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))}
 		}), outcome: SizeAccepted},
+		"a person's not now holds an agent's next ask to its deadline": {ask: ask(func(a *sizeAsk) {
+			op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))
+			until := now.Add(29 * time.Minute)
+			op.DeferredUntil = &until
+			a.recent = []*store.SizeOp{op}
+		}), outcome: SizeTooSoon, detail: "did not allow", until: now.Add(29 * time.Minute)},
+		"a deadline that passed holds nothing": {ask: ask(func(a *sizeAsk) {
+			op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-31*time.Minute))
+			until := now.Add(-time.Minute)
+			op.DeferredUntil = &until
+			a.recent = []*store.SizeOp{op}
+		}), outcome: SizeAccepted},
+		"a person asks inside an agent's deadline": {ask: ask(func(a *sizeAsk) {
+			op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))
+			until := now.Add(29 * time.Minute)
+			op.DeferredUntil = &until
+			a.recent, a.byAgent = []*store.SizeOp{op}, false
+		}), outcome: SizeAccepted},
 		"above the admin's line with nobody asked": {ask: ask(func(a *sizeAsk) { a.want = "mem-48" }),
 			outcome: SizeNotAllowed, detail: "above mem-32"},
 		"above the admin's line with a person asked": {ask: ask(func(a *sizeAsk) { a.want, a.asked = "mem-48", 1 }),

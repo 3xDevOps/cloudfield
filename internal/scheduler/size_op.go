@@ -81,6 +81,7 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 		return sizeVerdict{}, fmt.Errorf("this server has no size %q; its sizes are %s", a.want, strings.Join(names, ", "))
 	}
 	var last *store.SizeOp
+	var deferred time.Time
 	restarts := 0
 	for _, op := range a.recent {
 		if !op.State.Ended() {
@@ -90,6 +91,9 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 			return sizeVerdict{Outcome: SizeTooSoon, Detail: "a restart at " + op.ToSize + " is accepted and has not happened yet"}, nil
 		}
 		if op.State == store.SizeOpDropped {
+			if a.byAgent && op.DeferredUntil != nil && a.now.Before(*op.DeferredUntil) && op.DeferredUntil.After(deferred) {
+				deferred = *op.DeferredUntil
+			}
 			continue
 		}
 		last = op
@@ -106,6 +110,10 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 		return sizeVerdict{Outcome: SizeSetupRunning, Detail: "the setup script still runs; ask again when it ends"}, nil
 	case a.byAgent && a.cannotResume != "":
 		return sizeVerdict{Outcome: SizeCannotResume, Detail: a.cannotResume + "; a person can still change the size"}, nil
+	}
+	if !deferred.IsZero() {
+		return sizeVerdict{Outcome: SizeTooSoon, Until: deferred,
+			Detail: "a person did not allow a size change for now; ask again at " + deferred.UTC().Format(time.RFC3339)}, nil
 	}
 	if last != nil {
 		until := last.EndedAt.Add(sizeChangeGap)

@@ -169,22 +169,29 @@ func TestAnAnswerToASizeOperationReplacesTheMembersEarlierOne(t *testing.T) {
 	if got, err := db.SizeConsents(ctx, op.ID); err != nil || len(got) != 0 {
 		t.Fatalf("answers before any = %+v, %v", got, err)
 	}
-	if err := db.SetSizeConsent(ctx, op.ID, member.ID, false, at.Add(time.Minute)); err != nil {
+	if err := db.SetSizeConsent(ctx, op.ID, 1, member.ID, true, at); !errors.Is(err, ErrConflict) {
+		t.Fatalf("an answer before anyone was asked = %v, want a conflict", err)
+	}
+	rev, err := db.AskSizeOp(ctx, op.ID, "card", at)
+	if err != nil || rev != 1 {
+		t.Fatalf("first ask = revision %d, %v", rev, err)
+	}
+	if err = db.SetSizeConsent(ctx, op.ID, rev, member.ID, false, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetSizeConsent(ctx, op.ID, member.ID, true, at.Add(40*time.Minute)); err != nil {
+	if err = db.SetSizeConsent(ctx, op.ID, rev, member.ID, true, at.Add(20*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.SizeConsents(ctx, op.ID)
-	if err != nil || len(got) != 1 || !got[member.ID].Allow || !got[member.ID].At.Equal(at.Add(40*time.Minute)) {
+	if err != nil || len(got) != 1 || !got[member.ID].Allow || !got[member.ID].At.Equal(at.Add(20*time.Minute)) {
 		t.Fatalf("answers = %+v, %v; want the member's later Allow", got, err)
 	}
-	if err = db.SetSizeConsent(ctx, "szo-absent", member.ID, true, at); err == nil {
-		t.Fatal("an answer to an operation that does not exist was recorded")
+	if err = db.SetSizeConsent(ctx, "szo-absent", 1, member.ID, true, at); !errors.Is(err, ErrConflict) {
+		t.Fatalf("an answer to an operation that does not exist = %v, want a conflict", err)
 	}
 }
 
-func TestAskingAgainAboutASizeOperationDropsTheEarlierAnswers(t *testing.T) {
+func TestAnAnswerToAnEarlierAskOfASizeOperationAllowsNothing(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	workspace, member := mustCreateWorkspace(t, db), mustCreateMember(t, db)
@@ -194,19 +201,24 @@ func TestAskingAgainAboutASizeOperationDropsTheEarlierAnswers(t *testing.T) {
 	if err := db.CreateSizeOp(ctx, op); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AskSizeOp(ctx, op.ID, "first card", at); err != nil {
+	first, err := db.AskSizeOp(ctx, op.ID, "first card", at)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetSizeConsent(ctx, op.ID, member.ID, true, at.Add(time.Minute)); err != nil {
+	if err = db.SetSizeConsent(ctx, op.ID, first, member.ID, true, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	again := at.Add(2 * time.Minute)
-	if err := db.AskSizeOp(ctx, op.ID, "second card", again); err != nil {
-		t.Fatal(err)
+	second, err := db.AskSizeOp(ctx, op.ID, "second card", again)
+	if err != nil || second != first+1 {
+		t.Fatalf("second ask = revision %d after %d, %v", second, first, err)
 	}
 	got, err := db.OpenSizeOp(ctx, run.ID)
-	if err != nil || got.Card != "second card" || got.AskedAt == nil || !got.AskedAt.Equal(again) {
+	if err != nil || got.Card != "second card" || got.AskRev != second || got.AskedAt == nil || !got.AskedAt.Equal(again) {
 		t.Fatalf("asked again: %+v, %v", got, err)
+	}
+	if err = db.SetSizeConsent(ctx, op.ID, first, member.ID, true, again.Add(time.Second)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("an answer to the first card after the second was asked = %v, want a conflict", err)
 	}
 	if answers, err := db.SizeConsents(ctx, op.ID); err != nil || len(answers) != 0 {
 		t.Fatalf("answers to the earlier card: %v, %v", answers, err)
@@ -214,7 +226,44 @@ func TestAskingAgainAboutASizeOperationDropsTheEarlierAnswers(t *testing.T) {
 	if _, err = db.AdvanceSizeOp(ctx, op.ID, SizeOpPending, SizeOpStopping, "", again); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AskSizeOp(ctx, op.ID, "third card", again); !errors.Is(err, ErrConflict) {
+	if _, err = db.AskSizeOp(ctx, op.ID, "third card", again); !errors.Is(err, ErrConflict) {
 		t.Fatalf("asking about an operation that is stopping = %v, want a conflict", err)
+	}
+	if err = db.SetSizeConsent(ctx, op.ID, second, member.ID, true, again); !errors.Is(err, ErrConflict) {
+		t.Fatalf("an answer to an operation that is stopping = %v, want a conflict", err)
+	}
+}
+
+func TestADeferredSizeOperationKeepsItsDeadlineUntilItsAgentIsTold(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	workspace, member := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	op := sizeOpFor(run, at)
+	if err := db.CreateSizeOp(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	until := at.Add(31 * time.Minute)
+	got, err := db.DeferSizeOp(ctx, op.ID, "not allowed for now", until, at.Add(time.Minute))
+	if err != nil || got.State != SizeOpDropped || got.EndedAt == nil || got.DeferredUntil == nil || !got.DeferredUntil.Equal(until) {
+		t.Fatalf("deferred: %+v, %v", got, err)
+	}
+	if _, err = db.DeferSizeOp(ctx, op.ID, "again", until, at); !errors.Is(err, ErrConflict) {
+		t.Fatalf("deferring an ended operation = %v, want a conflict", err)
+	}
+	since, err := db.SizeOpsSince(ctx, run.ID, at)
+	if err != nil || len(since) != 1 || since[0].DeferredUntil == nil || !since[0].DeferredUntil.Equal(until) {
+		t.Fatalf("read back: %+v, %v", since, err)
+	}
+	untold, err := db.UntoldDeferredSizeOps(ctx)
+	if err != nil || len(untold) != 1 || untold[0].ID != op.ID {
+		t.Fatalf("untold: %+v, %v", untold, err)
+	}
+	if err = db.MarkSizeOpTold(ctx, op.ID, at.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if untold, err = db.UntoldDeferredSizeOps(ctx); err != nil || len(untold) != 0 {
+		t.Fatalf("untold after telling: %+v, %v", untold, err)
 	}
 }

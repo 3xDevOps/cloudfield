@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,17 +15,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func sizeRequestID(op string, member domain.MemberID) string {
-	return domain.SizeRequestPrefix + op + "-" + string(member)
+// sizeRequestID names member's request for ask rev of operation op, so an
+// answer to an earlier card is not one to the card shown now.
+func sizeRequestID(op string, rev int, member domain.MemberID) string {
+	return domain.SizeRequestPrefix + op + "-" + strconv.Itoa(rev) + "-" + string(member)
 }
 
-// ShowSizeRequest asks member to to allow run's size operation op with
-// card, the text sizeCard wrote: its first line is the request's title and
-// the rest its body. Only to answers it.
-func (s *Scheduler) ShowSizeRequest(ctx context.Context, run domain.RunID, op, card string, to domain.MemberID, since time.Time) error {
+// ShowSizeRequest asks member to to allow run's size operation op, ask
+// rev, with card, the text sizeCard wrote: its first line is the request's
+// title and the rest its body. Only to answers it.
+func (s *Scheduler) ShowSizeRequest(ctx context.Context, run domain.RunID, op string, rev int, card string, to domain.MemberID, since time.Time) error {
 	title, body, _ := strings.Cut(card, "\n")
 	return s.showRequest(ctx, run, domain.RunInputRequest{
-		ID: sizeRequestID(op, to), SessionID: domain.SizeSessionID, Kind: "permission", Title: title, Body: body, For: to,
+		ID: sizeRequestID(op, rev, to), SessionID: domain.SizeSessionID, Kind: "permission", Title: title, Body: body, For: to,
 	}, since)
 }
 
@@ -47,19 +51,21 @@ func (s *Scheduler) AnswerSizeRequest(ctx context.Context, run domain.RunID, req
 		return fmt.Errorf("scheduler: answer size request %s: %w: only the member it asks answers it", request, permissions.ErrDenied)
 	}
 	op, err := s.cfg.Store.OpenSizeOp(ctx, run)
-	if err == nil && (op.State != store.SizeOpPending || sizeRequestID(op.ID, member) != request) {
+	if err == nil && sizeRequestID(op.ID, op.AskRev, member) != request {
 		err = store.ErrNotFound
 	}
-	if errors.Is(err, store.ErrNotFound) {
+	if err == nil {
+		// The store takes the answer only while this ask is the operation's
+		// latest, whatever happened since the read above.
+		err = s.cfg.Store.SetSizeConsent(ctx, op.ID, op.AskRev, member, allow, s.cfg.Now())
+	}
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrConflict) {
 		if hideErr := s.HideCarryRequest(ctx, run, request); hideErr != nil {
 			return fmt.Errorf("scheduler: answer size request %s: %w", request, hideErr)
 		}
 		return fmt.Errorf("scheduler: answer size request %s: it asked about a size change that is no longer waiting: %w", request, store.ErrNotFound)
 	}
 	if err != nil {
-		return fmt.Errorf("scheduler: answer size request %s: %w", request, err)
-	}
-	if err := s.cfg.Store.SetSizeConsent(ctx, op.ID, member, allow, s.cfg.Now()); err != nil {
 		return fmt.Errorf("scheduler: answer size request %s: %w", request, err)
 	}
 	return s.HideCarryRequest(ctx, run, request)
@@ -78,10 +84,11 @@ func sizeCardGrew(shown, now string) bool {
 func (s *Scheduler) askSize(ctx context.Context, op *store.SizeOp, card string, asked []domain.MemberID) error {
 	if op.Card == "" || sizeCardGrew(op.Card, card) {
 		now := s.cfg.Now()
-		if err := s.cfg.Store.AskSizeOp(ctx, op.ID, card, now); err != nil {
+		rev, err := s.cfg.Store.AskSizeOp(ctx, op.ID, card, now)
+		if err != nil {
 			return fmt.Errorf("scheduler: ask about the size change of %s: %w", op.RunID, err)
 		}
-		op.Card, op.AskedAt = card, &now
+		op.Card, op.AskedAt, op.AskRev = card, &now, rev
 		if err := s.HideSizeRequests(ctx, op.RunID); err != nil {
 			return err
 		}
@@ -94,7 +101,7 @@ func (s *Scheduler) askSize(ctx context.Context, op *store.SizeOp, card string, 
 		if _, answered := answers[member]; answered {
 			continue
 		}
-		if err := s.ShowSizeRequest(ctx, op.RunID, op.ID, op.Card, member, *op.AskedAt); err != nil {
+		if err := s.ShowSizeRequest(ctx, op.RunID, op.ID, op.AskRev, op.Card, member, *op.AskedAt); err != nil {
 			return err
 		}
 	}
@@ -122,12 +129,46 @@ func (s *Scheduler) settleSizeAsk(ctx context.Context, op *store.SizeOp, card st
 		return state, nil
 	}
 	if state == sizeConsentDeferred {
-		detail := "not allowed for now; ask again after " + until.UTC().Format("15:04 UTC")
-		if _, err := s.cfg.Store.AdvanceSizeOp(ctx, op.ID, store.SizeOpPending, store.SizeOpDropped, detail, now); err != nil {
+		deferred, err := s.cfg.Store.DeferSizeOp(ctx, op.ID, "not allowed for now", until, now)
+		if err != nil {
 			return state, fmt.Errorf("scheduler: end the size change of %s: %w", op.RunID, err)
+		}
+		if deferred.ByAgent {
+			s.tellSizeDeferred(ctx, deferred)
 		}
 	}
 	return state, s.HideSizeRequests(ctx, op.RunID)
+}
+
+func sizeDeferredNotice(op *store.SizeOp) string {
+	return "Not allowed for now: the restart of this session's sandbox at " + op.ToSize + " did not happen. Nothing changed: it keeps " +
+		op.FromSize + ".\nNext: ask again after " + op.DeferredUntil.UTC().Format(time.RFC3339) + ", not before."
+}
+
+// tellSizeDeferred mails op's session that its ask was not allowed and
+// when it may ask again. A notice that cannot be written stays owed:
+// retellSizeDeferrals writes it.
+func (s *Scheduler) tellSizeDeferred(ctx context.Context, op *store.SizeOp) {
+	err := carrySessions{s}.Message(ctx, op.RunID, sizeDeferredNotice(op), "size:"+op.ID+":deferred")
+	if err == nil {
+		err = s.cfg.Store.MarkSizeOpTold(ctx, op.ID, s.cfg.Now())
+	}
+	if err != nil {
+		slog.Warn("scheduler: tell a session's agent its size change was not allowed", "run", op.RunID, "error", err)
+	}
+}
+
+// retellSizeDeferrals writes the notices tellSizeDeferred could not, as
+// after a server restart between the deferral and its notice.
+func (s *Scheduler) retellSizeDeferrals(ctx context.Context) {
+	untold, err := s.cfg.Store.UntoldDeferredSizeOps(ctx)
+	if err != nil {
+		slog.Warn("scheduler: list untold size deferrals", "error", err)
+		return
+	}
+	for _, op := range untold {
+		s.tellSizeDeferred(ctx, op)
+	}
 }
 
 // HideSizeRequests takes down every request to allow a size change of run:

@@ -44,26 +44,32 @@ func (s SizeOpState) Ended() bool {
 // empty when the session's agent did. Detail says, in the server's words,
 // why it ended as it did. ReleasedAt is when the size a done operation gave
 // ended with the sandbox. Card is the text people were last asked to allow,
-// at AskedAt; empty while nobody was asked.
+// at AskedAt; empty while nobody was asked. AskRev counts the asks: an
+// answer is to one of them. DeferredUntil is set on an operation a person
+// did not allow: its session's agent asks again only after it. ToldAt is
+// when the agent was told so.
 type SizeOp struct {
-	ID          string
-	RunID       domain.RunID
-	WorkspaceID domain.WorkspaceID
-	FromSize    string
-	FromMemory  int64
-	ToSize      string
-	ToMemory    int64
-	ByAgent     bool
-	AskedBy     domain.MemberID
-	Reason      string
-	State       SizeOpState
-	Detail      string
-	Card        string
-	AskedAt     *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	EndedAt     *time.Time
-	ReleasedAt  *time.Time
+	ID            string
+	RunID         domain.RunID
+	WorkspaceID   domain.WorkspaceID
+	FromSize      string
+	FromMemory    int64
+	ToSize        string
+	ToMemory      int64
+	ByAgent       bool
+	AskedBy       domain.MemberID
+	Reason        string
+	State         SizeOpState
+	Detail        string
+	Card          string
+	AskedAt       *time.Time
+	AskRev        int
+	DeferredUntil *time.Time
+	ToldAt        *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	EndedAt       *time.Time
+	ReleasedAt    *time.Time
 }
 
 // SizeOpStore records size operations.
@@ -89,13 +95,25 @@ type SizeOpStore interface {
 	// ReleaseRunSize ends the size run's done operations gave: its next
 	// sandbox has the launch size.
 	ReleaseRunSize(ctx context.Context, run domain.RunID, at time.Time) error
-	// SetSizeConsent records member's answer to operation op's ask at at,
-	// in place of an earlier one.
-	SetSizeConsent(ctx context.Context, op string, member domain.MemberID, allow bool, at time.Time) error
 	// AskSizeOp records card as what people are asked to allow for pending
-	// operation id from at, and drops every answer to an earlier card.
-	// ErrConflict when the operation is not pending.
-	AskSizeOp(ctx context.Context, id, card string, at time.Time) error
+	// operation id from at, drops every answer to an earlier card, and
+	// returns the new ask's revision. ErrConflict when the operation is
+	// not pending.
+	AskSizeOp(ctx context.Context, id, card string, at time.Time) (rev int, err error)
+	// SetSizeConsent records member's answer at at to ask rev of
+	// operation op, in place of an earlier one. ErrConflict when the
+	// operation is not pending or has asked again since rev: an answer to
+	// an earlier card allows nothing.
+	SetSizeConsent(ctx context.Context, op string, rev int, member domain.MemberID, allow bool, at time.Time) error
+	// DeferSizeOp ends pending operation id as dropped with detail, not to
+	// be asked again by the session's agent before until. ErrConflict when
+	// it is not pending.
+	DeferSizeOp(ctx context.Context, id, detail string, until, at time.Time) (*SizeOp, error)
+	// UntoldDeferredSizeOps lists the deferred operations an agent asked
+	// for and was not yet told about, oldest first.
+	UntoldDeferredSizeOps(ctx context.Context) ([]*SizeOp, error)
+	// MarkSizeOpTold records that operation id's agent was told at at.
+	MarkSizeOpTold(ctx context.Context, id string, at time.Time) error
 	// SizeConsents is each member's latest answer to operation op's ask.
 	SizeConsents(ctx context.Context, op string) (map[domain.MemberID]SizeConsent, error)
 }
@@ -108,20 +126,22 @@ type SizeConsent struct {
 }
 
 const sizeOpCols = `id, run_id, workspace_id, from_size, from_memory, to_size, to_memory, by_agent, asked_by, reason,
-	state, detail, card, asked_at, created_at, updated_at, ended_at, released_at`
+	state, detail, card, asked_at, ask_rev, deferred_until, told_at, created_at, updated_at, ended_at, released_at`
 
 func scanSizeOp(row interface{ Scan(...any) error }) (*SizeOp, error) {
 	var (
-		op                     SizeOp
-		created, updated       int64
-		asked, ended, released *int64
+		op                    SizeOp
+		created, updated      int64
+		asked, deferred, told *int64
+		ended, released       *int64
 	)
 	if err := row.Scan(&op.ID, &op.RunID, &op.WorkspaceID, &op.FromSize, &op.FromMemory, &op.ToSize, &op.ToMemory, &op.ByAgent,
-		&op.AskedBy, &op.Reason, &op.State, &op.Detail, &op.Card, &asked, &created, &updated, &ended, &released); err != nil {
+		&op.AskedBy, &op.Reason, &op.State, &op.Detail, &op.Card, &asked, &op.AskRev, &deferred, &told, &created, &updated, &ended, &released); err != nil {
 		return nil, err
 	}
 	op.CreatedAt, op.UpdatedAt = decodeTime(created), decodeTime(updated)
-	op.AskedAt, op.EndedAt, op.ReleasedAt = decodeTimePtr(asked), decodeTimePtr(ended), decodeTimePtr(released)
+	op.AskedAt, op.DeferredUntil, op.ToldAt = decodeTimePtr(asked), decodeTimePtr(deferred), decodeTimePtr(told)
+	op.EndedAt, op.ReleasedAt = decodeTimePtr(ended), decodeTimePtr(released)
 	return &op, nil
 }
 
@@ -225,37 +245,83 @@ func (d *DB) ReleaseRunSize(ctx context.Context, run domain.RunID, at time.Time)
 	return nil
 }
 
-func (d *DB) SetSizeConsent(ctx context.Context, op string, member domain.MemberID, allow bool, at time.Time) error {
+func (d *DB) SetSizeConsent(ctx context.Context, op string, rev int, member domain.MemberID, allow bool, at time.Time) error {
 	stamp, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: record an answer to size operation %s: %w", op, err)
 	}
-	if _, err = d.db.ExecContext(ctx, `INSERT INTO run_size_consents (op_id, member_id, allow, at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (op_id, member_id) DO UPDATE SET allow = excluded.allow, at = excluded.at`, op, member, allow, stamp); err != nil {
+	res, err := d.db.ExecContext(ctx, `INSERT INTO run_size_consents (op_id, member_id, allow, at)
+		SELECT id, ?, ?, ? FROM run_size_ops WHERE id = ? AND state = ? AND ask_rev = ?
+		ON CONFLICT (op_id, member_id) DO UPDATE SET allow = excluded.allow, at = excluded.at`, member, allow, stamp, op, SizeOpPending, rev)
+	if err != nil {
 		return fmt.Errorf("store: record an answer to size operation %s: %w", op, mapConstraint(err, ErrNotFound))
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return fmt.Errorf("store: record an answer to size operation %s: ask %d no longer waits: %w", op, rev, cmp.Or(err, ErrConflict))
 	}
 	return nil
 }
 
-func (d *DB) AskSizeOp(ctx context.Context, id, card string, at time.Time) error {
+func (d *DB) AskSizeOp(ctx context.Context, id, card string, at time.Time) (int, error) {
 	stamp, err := encodeTime(at)
 	if err != nil {
-		return fmt.Errorf("store: ask about size operation %s: %w", id, err)
+		return 0, fmt.Errorf("store: ask about size operation %s: %w", id, err)
 	}
+	var rev int
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE run_size_ops SET card = ?, asked_at = ?, updated_at = ? WHERE id = ? AND state = ?`,
-			card, stamp, stamp, id, SizeOpPending)
+		err := tx.QueryRowContext(ctx, `UPDATE run_size_ops SET card = ?, asked_at = ?, updated_at = ?, ask_rev = ask_rev + 1
+			WHERE id = ? AND state = ? RETURNING ask_rev`, card, stamp, stamp, id, SizeOpPending).Scan(&rev)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConflict
+		}
 		if err != nil {
 			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
-			return cmp.Or(err, ErrConflict)
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM run_size_consents WHERE op_id = ?`, id)
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("store: ask about size operation %s: %w", id, err)
+		return 0, fmt.Errorf("store: ask about size operation %s: %w", id, err)
+	}
+	return rev, nil
+}
+
+func (d *DB) DeferSizeOp(ctx context.Context, id, detail string, until, at time.Time) (*SizeOp, error) {
+	stamp, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: defer size operation %s: %w", id, err)
+	}
+	rest, err := encodeTime(until)
+	if err != nil {
+		return nil, fmt.Errorf("store: defer size operation %s: %w", id, err)
+	}
+	op, err := scanSizeOp(d.db.QueryRowContext(ctx, `UPDATE run_size_ops SET state = ?, detail = ?, deferred_until = ?, updated_at = ?, ended_at = ?
+		WHERE id = ? AND state = ? RETURNING `+sizeOpCols, SizeOpDropped, detail, rest, stamp, stamp, id, SizeOpPending))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: size operation %s is not %s: %w", id, SizeOpPending, ErrConflict)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: defer size operation %s: %w", id, err)
+	}
+	return op, nil
+}
+
+func (d *DB) UntoldDeferredSizeOps(ctx context.Context) ([]*SizeOp, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
+		WHERE deferred_until IS NOT NULL AND told_at IS NULL AND by_agent = 1 ORDER BY ended_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: untold deferred size operations: %w", err)
+	}
+	return collect(rows, scanSizeOp)
+}
+
+func (d *DB) MarkSizeOpTold(ctx context.Context, id string, at time.Time) error {
+	stamp, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: mark size operation %s told: %w", id, err)
+	}
+	if _, err = d.db.ExecContext(ctx, `UPDATE run_size_ops SET told_at = ? WHERE id = ?`, stamp, id); err != nil {
+		return fmt.Errorf("store: mark size operation %s told: %w", id, err)
 	}
 	return nil
 }
