@@ -33,12 +33,12 @@ func TestPeerShareSelectedVersionAcrossEnable(t *testing.T) {
 			}
 			if choice == "historical" {
 				enableTeamForTest(t, f.DB)
-				if _, err := f.DB.db.ExecContext(ctx, `UPDATE assistant_memory_versions SET share_selected=0
+				if _, err = f.DB.db.ExecContext(ctx, `UPDATE assistant_memory_versions SET share_selected=0
 					WHERE entry_id=? AND version=?`, e.ID, shared.Version); err != nil {
 					t.Fatal(err)
 				}
-				if q, err := f.policy.PreviewMemory(ctx, f.bDevice, f.r.Workspace, e.ID, shared.Version); err != nil || q != nil {
-					t.Errorf("historical preview = %+v, %v", q, err)
+				if q, readErr := f.policy.PreviewMemory(ctx, f.bDevice, f.r.Workspace, e.ID, shared.Version); readErr != nil || q != nil {
+					t.Errorf("historical preview = %+v, %v", q, readErr)
 				}
 			}
 			history, err := f.DB.MemoryVersions(ctx, owner, e.ID)
