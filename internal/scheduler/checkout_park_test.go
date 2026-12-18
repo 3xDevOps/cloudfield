@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +23,10 @@ type parkRuntime struct {
 	runtime.Runtime
 	stopped, removed bool
 	fail             domain.RunID
+	mu               sync.Mutex
 	restored         map[domain.RunID]string
+	resets           map[domain.RunID]string
+	slow             func(context.Context, domain.RunID) error
 }
 
 func (v *parkRuntime) DestroyWithState(_ context.Context, _ runtime.ID, visit func(*os.File, uint64, bool) error) error {
@@ -45,12 +49,22 @@ func (v *parkRuntime) FlattenVMCheckout(_ context.Context, key domain.RunID, dst
 	return gitengine.FlatDisk{Path: dst, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))}, os.WriteFile(dst, data, 0o600)
 }
 
-func (v *parkRuntime) RestoreVMCheckoutDisk(_ context.Context, key domain.RunID, src, digest string) error {
+func (v *parkRuntime) RestoreVMCheckoutDisk(ctx context.Context, key domain.RunID, src, digest, resetAfter, agent string) error {
 	data, err := os.ReadFile(src)
 	if err != nil || digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
 		return errors.New("wrong disk")
 	}
+	if v.slow != nil {
+		if err = v.slow(ctx, key); err != nil {
+			return err
+		}
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	v.restored[key] = string(data)
+	if resetAfter != "" {
+		v.resets[key] = resetAfter + " for " + agent
+	}
 	return nil
 }
 
@@ -102,7 +116,7 @@ func TestParkedReleaseWaitsForEveryCheckoutAndRestoresOnlyMissingDisks(t *testin
 		t.Fatal("accepted a previous release")
 	}
 	reopened := gitengine.Reopened{{Key: r.ID, How: gitengine.ReopenReused}, {Key: extra, How: gitengine.ReopenAtTip}}
-	if err = s.restoreCheckoutParks(ctx, &r, reopened); err != nil || len(vm.restored) != 1 || vm.restored[extra] != "disk of "+string(extra) {
+	if _, err = s.restoreCheckoutParks(ctx, &r, reopened, ""); err != nil || len(vm.restored) != 1 || vm.restored[extra] != "disk of "+string(extra) {
 		t.Fatalf("restored %v: %v", vm.restored, err)
 	}
 }
