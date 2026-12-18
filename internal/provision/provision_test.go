@@ -120,6 +120,42 @@ func TestFirstOwner(t *testing.T) {
 				return f
 			},
 			want: provision.ErrMalformed},
+		{name: "a line break in the payload", at: now,
+			file: func() provision.File {
+				f := iss.File(t, serverID, owner, now)
+				f.OwnerStatement = f.OwnerStatement[:8] + "\n" + f.OwnerStatement[8:]
+				return f
+			},
+			want: provision.ErrMalformed, text: "line break"},
+		{name: "a line break in the signature", at: now,
+			file: func() provision.File {
+				f := iss.File(t, serverID, owner, now)
+				f.OwnerStatement += "\r\n"
+				return f
+			},
+			want: provision.ErrMalformed, text: "line break"},
+		{name: "a line break in a certificate", at: now,
+			file: func() provision.File {
+				f := iss.File(t, serverID, owner, now)
+				f.KeyCertificates[0] = "\n" + f.KeyCertificates[0]
+				return f
+			},
+			want: provision.ErrMalformed, text: "line break"},
+		{name: "a line break in the anchor", at: now,
+			file: func() provision.File {
+				f := iss.File(t, serverID, owner, now)
+				f.Anchor = f.Anchor[:8] + "\n" + f.Anchor[8:]
+				return f
+			},
+			text: "line break"},
+		{name: "times with an offset from UTC", at: now,
+			file: func() provision.File {
+				s := iss.Statement(serverID, owner, now)
+				zone := time.FixedZone("", 3600)
+				s.IssuedAt, s.NotAfter = s.IssuedAt.In(zone), s.NotAfter.In(zone)
+				return iss.FileOf(t, s, now)
+			},
+			want: provision.ErrMalformed, text: "in UTC to the whole second"},
 		{name: "an anchor of small order", at: now,
 			file: func() provision.File {
 				f := iss.File(t, serverID, owner, now)
