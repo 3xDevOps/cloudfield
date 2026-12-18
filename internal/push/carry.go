@@ -166,13 +166,15 @@ func (s *Service) unwatchCarry(run domain.RunID, id string, signal chan struct{}
 	return true
 }
 
-// withoutCarry is inputs without a carried session's requests, which are
-// needs of their own (watchCarry).
+// withoutCarry is inputs without the requests held for one member: a
+// carried session's, which are needs of their own (watchCarry), and a size
+// request, which only that member answers.
 func withoutCarry(inputs []domain.RunInputRequest) []domain.RunInputRequest {
-	if !slices.ContainsFunc(inputs, isCarry) {
+	held := func(in domain.RunInputRequest) bool { return in.For != "" }
+	if !slices.ContainsFunc(inputs, held) {
 		return inputs
 	}
-	return slices.DeleteFunc(slices.Clone(inputs), isCarry)
+	return slices.DeleteFunc(slices.Clone(inputs), held)
 }
 
 // sinkClear is the sink's update for run, read needing nothing of its

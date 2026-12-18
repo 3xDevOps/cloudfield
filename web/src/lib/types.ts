@@ -87,6 +87,8 @@ export interface AttentionRequest {
   id: string
   kind: string
   title?: string
+  /** Plain text under the title of a request to allow a session's size change; absent from every other request. */
+  body?: string
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string

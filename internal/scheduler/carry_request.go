@@ -98,18 +98,19 @@ func (c carrySessions) Note(ctx context.Context, run domain.RunID, by domain.Mem
 // inputs for member to, who may allow it, and publishes them. Showing one already shown changes
 // nothing.
 func (s *Scheduler) ShowCarryRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
+	return s.showRequest(ctx, run, domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to}, since)
+}
+
+func (s *Scheduler) showRequest(ctx context.Context, run domain.RunID, input domain.RunInputRequest, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if slices.ContainsFunc(s.carry[run], func(c carryInput) bool { return c.input.ID == id }) {
+	if slices.ContainsFunc(s.carry[run], func(c carryInput) bool { return c.input.ID == input.ID }) {
 		return nil
 	}
 	if s.carry == nil {
 		s.carry = map[domain.RunID][]carryInput{}
 	}
-	s.carry[run] = append(s.carry[run], carryInput{
-		input:  domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to},
-		opened: since.UTC(),
-	})
+	s.carry[run] = append(s.carry[run], carryInput{input: input, opened: since.UTC()})
 	return s.carryChangedLocked(ctx, run)
 }
 

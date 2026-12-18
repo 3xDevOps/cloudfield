@@ -299,6 +299,10 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		for _, in := range r.inputs {
+			if in.SessionID == domain.SizeSessionID {
+				r.carry = append(r.carry, carryRequest{input: in, since: r.opened[in]})
+				continue
+			}
 			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
 				continue
 			}
@@ -406,7 +410,7 @@ func (r *attentionRun) live() bool {
 // in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
-		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].SessionID != domain.CarrySessionID &&
+		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].For == "" &&
 			slices.Contains(kinds, r.inputs[i].Kind) {
 			return &r.inputs[i]
 		}
@@ -432,7 +436,7 @@ func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionIte
 		out = append(out, protocol.AttentionItem{
 			Kind: protocol.AttentionKindPermission, RunID: string(r.run.ID), WorkspaceID: string(r.run.WorkspaceID),
 			Title: push.RunTitle(r.run), Harness: r.run.Harness, Reason: "Permission requested", Since: since(&c.since),
-			Request: &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.kind), Carry: true},
+			Request: &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Body: c.input.Body, Options: carryOptions(c.kind), Carry: true},
 		})
 	}
 	return out
