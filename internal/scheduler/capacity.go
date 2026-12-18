@@ -225,7 +225,7 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
-	if err := s.checkCompute(); err != nil {
+	if err = s.checkCompute(); err != nil {
 		return nil, err
 	}
 	if s.startsClosed {

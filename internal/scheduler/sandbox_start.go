@@ -284,9 +284,6 @@ func (s *Scheduler) startStep(entry *supervised, name string) {
 // however many callers ask. The caller holds s.mu, which it lets go of, and
 // has found no wake or build under way.
 func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
-	if err := s.checkCompute(); err != nil {
-		return err
-	}
 	var refused error
 	switch {
 	case entry.endingLocked():

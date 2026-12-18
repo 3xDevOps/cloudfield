@@ -120,3 +120,24 @@ func TestOperatorReload(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorAdmissionSettings(t *testing.T) {
+	data := `{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{},"settings":{"cpu_floor_millicores":500,"host_reserve_millicores":1000,"session_slice_weight":50,"waiting_per_member":8,"wait_seconds":86400,"spares":4,"vm_unload_seconds":3600}}`
+	v, err := parse([]byte(data))
+	want := Settings{CPUFloorMillicores: 500, HostReserveMillicores: 1000, SessionSliceWeight: 50, WaitingPerMember: 8, WaitSeconds: 86400, Spares: 4, VMUnloadSeconds: Seconds{Value: 3600, Set: true}}
+	if err != nil || v.Settings != want {
+		t.Fatalf("settings %+v: %v", v.Settings, err)
+	}
+	for _, bad := range []string{`"spares_per_member":4`, `"spares":0`} {
+		if _, err = parse([]byte(strings.Replace(data, `"spares":4`, bad, 1))); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	immediate, err := parse([]byte(strings.Replace(data, "3600", "0", 1)))
+	if err != nil || immediate.Settings.VMUnloadSeconds != (Seconds{Set: true}) {
+		t.Fatalf("immediate save: %+v %v", immediate.Settings, err)
+	}
+	if _, err = parse([]byte(strings.Replace(data, "3600", "9999999999999", 1))); err == nil {
+		t.Fatal("accepted overflowing duration")
+	}
+}

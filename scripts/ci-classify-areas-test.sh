@@ -129,6 +129,7 @@ internal/carry: computes the paths hidden in a carried session home, one list fo
 internal/carry/carrytest: test fakes the scheduler package unit tests use; the KVM tests do not
 internal/carry/credscan: the home credential scan internal/carry runs, the same for Docker and VMs
 internal/carry/reason: the words of the carried-session decision, data only
+internal/operator: parses the same local settings and resolves the same limits for every runtime without starting a VM
 internal/scheduler: the vm list names the files that restart a killed agent and start its keeper, which the KVM tests in it cover; a change elsewhere in it waits for the nightly VM run
 internal/acphost: the ACP client, the same over Docker and VMs
 internal/acphost/acpmock: the mock agent the scheduler tests run

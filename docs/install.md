@@ -1068,7 +1068,12 @@ session limits, machine assignments, or the server release or channel.
 A refused change says `set by your operator`.
 
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
-(at least 256 MiB). For Claude Code and Codex, set `account_sharing` or
+(at least 256 MiB). Set `vm_unload_seconds` to override `vm-unload-after`
+for sleeping VMs. Zero saves a VM as soon as it falls asleep.
+The optional `settings.spares` value is a positive count for the whole
+server. Omit it to keep the local spare limit.
+
+For Claude Code and Codex, set `account_sharing` or
 `added_logins` to `"keys_only"` to exclude subscription logins from sharing
 or added logins. Use `"subscription_logins": {"codex": "off"}` to exclude
 them for one agent. Set `usage_reads` to `"off"` to stop quota reads.
@@ -1077,7 +1082,7 @@ For each change increase `seq` and replace the whole file. The server
 checks it every 10 seconds. An unknown or duplicate key, a different team
 ID or an invalid value rejects the replacement. A missing or rejected file
 leaves the last accepted copy in force across restarts. Check
-`sudo journalctl -u cloudfield-server` for the reason.
+`sudo journalctl -u aether-server` for the reason.
 
 ```sh
 sudo install -o root -m 600 operator.json /etc/aether/operator.next
@@ -1086,9 +1091,11 @@ sudo mv /etc/aether/operator.next /etc/aether/operator.json
 
 To pause compute, set `"compute": "paused"` and include a short
 `"reason_code": "maintenance"` at the top level. The server blocks starts
-and wakes and saves running session VMs. A failed save is retried.
+and wakes, saves running session VMs and freezes session containers.
+A failed save is retried.
 Reading history and signing in remain available. To resume, send a higher
-sequence with `"compute": "active"`. Sessions wake on use.
+sequence with `"compute": "active"`. Session VMs wake on use.
+Use Resume for frozen containers.
 
 Before a planned reboot, ask the server to save session VMs and block
 starts until restart.

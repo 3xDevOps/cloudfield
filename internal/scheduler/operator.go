@@ -35,8 +35,11 @@ func (s *Scheduler) SleepForOperator(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if busy := s.Busy(ctx); s.rebooting.Load() && (busy.Unknown || busy.Starting > 0) {
-		return errors.New("cannot confirm all starts finished")
+	reboot := s.rebooting.Load()
+	if reboot {
+		if busy := s.Busy(ctx); busy.Unknown || busy.Starting > 0 {
+			return errors.New("cannot confirm all starts finished")
+		}
 	}
 	s.dropSpares(ctx, true, nil)
 	s.mu.Lock()
@@ -51,8 +54,23 @@ func (s *Scheduler) SleepForOperator(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !s.rebooting.Load() && !s.cfg.Operator.Paused() {
-			break
+		if !reboot {
+			if !s.cfg.Operator.Paused() {
+				break
+			}
+			s.mu.Lock()
+			_, vm := s.saver(e.containerID)
+			paused := e.personPaused || e.gone || e.asleepSaved || !vm && (e.paused || !e.asleepSince.IsZero())
+			s.mu.Unlock()
+			if paused {
+				continue
+			}
+			if !vm {
+				if err := s.Pause(ctx, e.runID, ""); err != nil {
+					failures = append(failures, fmt.Errorf("pause session %s: %w", e.runID, err))
+				}
+				continue
+			}
 		}
 		if err := s.saveForOperator(ctx, e, memory); err != nil {
 			failures = append(failures, fmt.Errorf("save session %s: %w", e.runID, err))
