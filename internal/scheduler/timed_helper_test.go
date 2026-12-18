@@ -225,3 +225,49 @@ func TestHelperMessageDuringProofKeepsTheSandbox(t *testing.T) {
 		t.Fatalf("new helper message during proof: sandbox kept %v, hold %q, want kept at F2", e.rt.byName(string(entry.runID)) != nil, hold)
 	}
 }
+
+func TestHelperDeliveryDuringProofStartsTheShorterWait(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := helperEnv(t, p)
+	ctx := t.Context()
+	parent := e.launchACP(t, "parent")
+	entry := e.helperAsleep(t, parent, "read-during-proof", domain.ActivityFinished, 2*time.Hour)
+	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeSuccess)
+	p.during = func() {
+		p.during = nil // Prove holds p.mu.
+		batch, _, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16)
+		if err != nil || len(batch) != 1 || batch[0].FromRun != entry.runID {
+			t.Errorf("delivery during proof: messages %d, error %v", len(batch), err)
+		}
+	}
+	waitFor(t, "the one-hour release to start", func() bool { return e.timedSweep(t, entry, time.Now().UTC()) })
+	waitFor(t, "the one-hour release to stop", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return entry.end == nil && entry.endDone == nil && !entry.finalizing
+	})
+	if p.asked() != 1 || e.rt.byName(string(entry.runID)) == nil {
+		t.Fatal("the first proof should keep the helper's sandbox")
+	}
+	delivery, err := e.db.ReportDelivery(ctx, entry.runID, parent.ID)
+	if err != nil || delivery.HandedAt.IsZero() {
+		t.Fatalf("delivery: %+v, error %v", delivery, err)
+	}
+	sc, err := e.sched.readSidecar(entry.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := delivery.HandedAt.Add(15 * time.Minute)
+	row := &domain.Run{Status: domain.RunRunning, Activity: domain.ActivityFinished}
+	if clock := seedTimed(true, row, sc, delivery.HandedAt, 30*time.Second); clock.Retry.After(due) {
+		t.Errorf("a restart would defer the helper until %v, due %v", clock.Retry, due)
+	}
+	if e.timedSweep(t, entry, due.Add(-time.Second)) {
+		t.Fatal("the helper was released before the delivery wait elapsed")
+	}
+	if !e.timedSweep(t, entry, due.Add(time.Minute)) {
+		t.Fatal("the helper is still held 16 minutes after delivery")
+	}
+	e.waitReleased(t, entry.runID)
+}

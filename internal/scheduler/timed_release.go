@@ -620,6 +620,7 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		s.mu.Unlock()
 		return false, false
 	}
+	wait := timedRetry
 	hold := check()
 	if hold == "" {
 		proof := s.cfg.WorkProof
@@ -649,7 +650,8 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		case err != nil:
 			hold = "F5: " + err.Error()
 		case helperHold != "":
-			hold = helperHold
+			// A delivery moves the deadline without failing the work proof.
+			hold, wait = helperHold, timedRecheck
 		case returns != nil:
 			hold = "F6: " + returns.Error()
 		default:
@@ -661,14 +663,14 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 	}
 	startAfter = entry.end.StartAfter
 	entry.end, entry.finalizing = nil, false
-	entry.timed.Retry = s.cfg.Now().Add(timedRetry)
+	entry.timed.Retry = s.cfg.Now().Add(wait)
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		// The record still names the release: the next server runs this
 		// check again.
 		slog.Warn("scheduler: record that a timed release was taken back", "run", entry.runID, "error", err)
 	}
 	s.mu.Unlock()
-	s.timedHeld(entry, hold, timedRetry)
+	s.timedHeld(entry, hold, wait)
 	s.publishSleep(entry)
 	return false, startAfter
 }
