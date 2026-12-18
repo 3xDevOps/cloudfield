@@ -68,19 +68,19 @@ func TestSignedLimits(t *testing.T) {
 		t.Fatalf("boot = %d, %d", cpus, mem)
 	}
 	t.Run("key rotation", func(t *testing.T) {
-		newPub, newPriv, err := ed25519.GenerateKey(nil)
-		if err != nil {
-			t.Fatal(err)
+		newPub, newPriv, keyErr := ed25519.GenerateKey(nil)
+		if keyErr != nil {
+			t.Fatal(keyErr)
 		}
 		enc := base64.RawURLEncoding
 		sig := ed25519.Sign(newPriv, append([]byte("cloudfield-limits-v1\x00"), body...))
 		token := enc.EncodeToString(body) + "." + enc.EncodeToString(sig)
-		if err := source.Apply(newPub, token, now); err != nil {
-			t.Fatal(err)
+		if applyErr := source.Apply(newPub, token, now); applyErr != nil {
+			t.Fatal(applyErr)
 		}
 		reopened := new(Policy)
-		if _, err := reopened.BindSignedLimits("example", team, path, newPub, now); err != nil {
-			t.Fatal(err)
+		if _, restoreErr := reopened.BindSignedLimits("example", team, path, newPub, now); restoreErr != nil {
+			t.Fatal(restoreErr)
 		}
 		if got := reopened.Lookup(Limits{}); got != doc.Limits {
 			t.Fatalf("restored limits = %+v", got)
@@ -103,7 +103,7 @@ func TestSignedLimits(t *testing.T) {
 			bad := doc
 			bad.Seq++
 			change(&bad)
-			if err := source.Apply(pub, sign(bad), now); err == nil {
+			if applyErr := source.Apply(pub, sign(bad), now); applyErr == nil {
 				t.Fatal("accepted invalid replacement")
 			}
 			if got, ok := p.Verified(); !ok || got != doc.Limits {
@@ -113,8 +113,8 @@ func TestSignedLimits(t *testing.T) {
 	}
 	doc.Seq++
 	doc.Hold = &LimitsHold{ReasonCode: "maintenance"}
-	if err := source.Apply(pub, sign(doc), now); err != nil {
-		t.Fatal(err)
+	if applyErr := source.Apply(pub, sign(doc), now); applyErr != nil {
+		t.Fatal(applyErr)
 	}
 	later := doc.NotAfter.Add(time.Minute)
 	p = new(Policy)
@@ -134,16 +134,16 @@ func TestSignedLimits(t *testing.T) {
 	doc.Seq++
 	doc.IssuedAt, doc.NotAfter = later, later.Add(time.Hour)
 	doc.MinReader = 2
-	if err := source.Apply(pub, sign(doc), later); err != nil {
-		t.Fatal(err)
+	if applyErr := source.Apply(pub, sign(doc), later); applyErr != nil {
+		t.Fatal(applyErr)
 	}
 	if p.Paused() || p.CheckStart() == nil || !p.Status().Unsupported {
 		t.Fatal("unsupported reader must block starts only")
 	}
-	if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, []byte("invalid"), 0600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := new(Policy).BindSignedLimits("example", team, path, pub, later); err == nil {
+	if _, restoreErr := new(Policy).BindSignedLimits("example", team, path, pub, later); restoreErr == nil {
 		t.Fatal("used corrupt state")
 	}
 }
