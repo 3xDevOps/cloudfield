@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
@@ -90,19 +91,22 @@ func resolveRunBudgets(cfg *Config) {
 	cfg.RunDiskBytes = cmp.Or(cfg.RunDiskBytes, 32<<30)
 }
 
-// runLimits is the ceiling for a container: the run's own override, else the
-// limits an admin set from the dashboard, else the server's flags and
-// automatic values. Each field resolves on its own.
-func (s *Scheduler) runLimits(ctx context.Context, override domain.RunLimits) (domain.RunLimits, error) {
-	server, err := s.cfg.Store.ServerRunLimits(ctx)
+// A nil run is a member environment, outside session VM boot ceilings.
+func (s *Scheduler) runLimits(ctx context.Context, run *domain.Run) (domain.RunLimits, error) {
+	saved, err := s.cfg.Store.ServerRunLimits(ctx)
 	if err != nil {
 		return domain.RunLimits{}, fmt.Errorf("scheduler: read server session limits: %w", err)
 	}
-	return domain.RunLimits{
-		CPUs:        cmp.Or(override.CPUs, server.CPUs, s.cfg.RunCPULimit),
-		MemoryBytes: cmp.Or(override.MemoryBytes, server.MemoryBytes, s.cfg.RunMemoryBytes),
-		Pids:        cmp.Or(override.Pids, server.Pids, s.cfg.RunPidsLimit),
-	}, nil
+	var launch domain.RunLimits
+	var boot operator.BootCeilings
+	if run != nil {
+		launch = run.Limits
+		if s.sessionVMs() {
+			boot = s.cfg.Operator.SessionBoot()
+		}
+	}
+	defaults := domain.RunLimits{CPUs: s.cfg.RunCPULimit, MemoryBytes: s.cfg.RunMemoryBytes, Pids: s.cfg.RunPidsLimit}
+	return boot.Resolve(defaults, saved, launch), nil
 }
 
 // memoryFloor is the host memory admission keeps available.
@@ -221,6 +225,9 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if err := s.checkCompute(); err != nil {
+		return nil, err
+	}
 	if s.startsClosed {
 		return nil, ErrServerUpdating
 	}
@@ -449,6 +456,9 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if err := s.checkCompute(); err != nil {
+		return nil, err
+	}
 	if s.startsClosed && !claim.admitted {
 		return nil, ErrServerUpdating
 	}

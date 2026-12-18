@@ -27,6 +27,9 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 	if perr != nil {
 		return nil, perr
 	}
+	if s.cfg.Operator.Current().Settings.UsageReads == "off" {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "usage reads set by your operator"}
+	}
 	reader := s.cfg.Services.Usage
 	if reader == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "account.usage: usage service not configured"}

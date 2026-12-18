@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -50,6 +51,7 @@ const (
 )
 
 type Config struct {
+	Operator         *operator.Policy
 	ConnectionSignIn *connection.SignIns
 	ConnectionAccess func(context.Context, domain.MemberID) bool
 	Addr             string // default ":2222"
@@ -57,11 +59,12 @@ type Config struct {
 	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
-	RunLimits domain.RunLimits
-	Bus       events.Bus
-	Git       GitTransport
-	PTY       PTYAttacher
-	Runs      RunController
+	RunLimits  domain.RunLimits
+	SessionVMs bool
+	Bus        events.Bus
+	Git        GitTransport
+	PTY        PTYAttacher
+	Runs       RunController
 	// Recovered closes once the scheduler recovered the sessions a restart
 	// left, so no waiting launch starts before that.
 	Recovered       <-chan struct{}

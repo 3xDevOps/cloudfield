@@ -1,0 +1,129 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func init() {
+	registerService("operator", func(d Deps) (Service, error) {
+		if d.Config.Operator == nil {
+			return nil, nil
+		}
+		return &operatorService{d: d}, nil
+	})
+}
+
+type operatorService struct {
+	d      Deps
+	http   *http.Server
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+func (s *operatorService) reload(ctx context.Context) error {
+	audit, ok := s.d.Store.(store.AuditStore)
+	if !ok {
+		return errors.New("audit store unavailable")
+	}
+	return s.d.Config.Operator.Reload(func(field, delta string) error {
+		return audit.AddAudit(ctx, &store.AuditEntry{At: time.Now().UTC(), Via: "operator", Method: "operator." + field, Target: delta, Security: true})
+	})
+}
+
+func (s *operatorService) Start(ctx context.Context) error {
+	path := filepath.Join(s.d.DataDir, "operator.sock")
+	if st, err := os.Lstat(path); err == nil && st.Mode()&os.ModeSocket != 0 {
+		if err = os.Remove(path); err != nil {
+			return err
+		}
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	if err = os.Chmod(path, 0600); err != nil {
+		_ = listener.Close()
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/operator", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(s.d.Config.Operator.Status()); err != nil {
+			slog.Warn("write operator status", "error", err)
+		}
+	})
+	mux.HandleFunc("POST /v1/prepare-reboot", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.d.Runs.PrepareReboot(r.Context()); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	lifetime, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return lifetime }}
+	last := s.reload(ctx)
+	if last != nil {
+		slog.Warn("operator file refused", "error", last)
+	}
+	s.wg.Go(func() {
+		if err := s.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("serve operator status", "error", err)
+		}
+	})
+	s.wg.Go(func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-lifetime.Done():
+				return
+			case <-ticker.C:
+				err := s.reload(lifetime)
+				if err != nil && fmt.Sprint(err) != fmt.Sprint(last) {
+					slog.Warn("operator file refused", "error", err)
+				}
+				last = err
+			}
+		}
+	})
+	s.wg.Go(func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			if s.d.Config.Operator.Paused() {
+				if err := s.d.Runs.SleepForOperator(lifetime); err != nil && lifetime.Err() == nil {
+					slog.Warn("pause compute", "error", err)
+				}
+			}
+			select {
+			case <-lifetime.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+	return nil
+}
+
+func (s *operatorService) Close() error {
+	if s.cancel == nil {
+		return nil
+	}
+	s.cancel()
+	err := s.http.Shutdown(context.Background())
+	s.wg.Wait()
+	return err
+}
