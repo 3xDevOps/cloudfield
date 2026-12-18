@@ -223,7 +223,7 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 	if req.GetOp() == "admit" {
 		token, expires, err := s.admit.admit(s.start(req))
 		if err != nil {
-			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
+			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error(), RefusedClass: string(hostcall.ClassOf(err))}
 		}
 		return &hostpb.CallReply{Status: hostcall.StatusDone, Reservation: token, ReservationExpiresUnix: expires.Unix()}
 	}

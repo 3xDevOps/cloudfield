@@ -239,7 +239,7 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	if reply == nil {
 		reply = &hostpb.CallReply{Status: StatusFailed, Error: "hostcall: the call gave no answer"}
 	}
-	reply.OpId, reply.Repeat = req.GetOpId(), false
+	reply.OpId, reply.Repeat, reply.RefusedClass = req.GetOpId(), false, classOf(reply)
 
 	r.mu.Lock()
 	// The answer stands even when it cannot be written down: the call ran.

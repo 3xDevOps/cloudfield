@@ -188,6 +188,8 @@ type house struct {
 	// full leaves the machine no room for a start, and draining shuts its
 	// gate to them.
 	full, draining atomic.Bool
+	// fullDisk leaves the machine's disk no room for a start.
+	fullDisk atomic.Bool
 	// tight leaves the machine room for one start.
 	tight atomic.Bool
 	// atGate, when set, runs as each start passes the machine's gate:
@@ -260,6 +262,9 @@ func (h *house) open() {
 	h.teams = hostvm.NewTeams(h.engine, h.egress, h.group, func() scheduler.MachineStatus {
 		if h.full.Load() {
 			return scheduler.MachineStatus{MemoryFloorBytes: 1}
+		}
+		if h.fullDisk.Load() {
+			return scheduler.MachineStatus{StartDiskBytes: 1, Filesystems: []scheduler.MachineFilesystem{{Name: "data"}}}
 		}
 		if h.tight.Load() {
 			return scheduler.MachineStatus{MemoryAvailableBytes: 1, StartMemoryBytes: 1}

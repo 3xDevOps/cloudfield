@@ -112,6 +112,9 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	switch {
 	case err != nil:
 		reply.Error = "this machine's checks refused the create"
+		if errors.Is(err, workercheck.ErrOverLimits) {
+			reply.RefusedClass = string(hostcall.ClassTeam)
+		}
 		return reply, nil
 	case created.Repeat != again || !stands():
 		reply.Error = "the create statement was used for a create that no longer stands"

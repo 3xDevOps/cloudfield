@@ -36,6 +36,10 @@ type line struct {
 	Phase string          `json:"phase"`
 	Call  json.RawMessage `json:"call"`
 	Reply json.RawMessage `json:"reply,omitempty"`
+	// Class is the answer's class, kept beside it: an agent from before
+	// answers had one reads a line with it, and would refuse an answer
+	// with a field it does not know.
+	Class string `json:"class,omitempty"`
 }
 
 type entry struct {
@@ -76,6 +80,7 @@ func marshalLine(at time.Time, phase string, req *hostpb.CallRequest, reply *hos
 	if reply != nil {
 		reply = proto.CloneOf(reply)
 		reply.State = nil
+		l.Class, reply.RefusedClass = classOf(reply), ""
 		if l.Reply, err = protojson.Marshal(reply); err != nil {
 			return nil, err
 		}
@@ -148,6 +153,8 @@ func parseLine(data []byte) (*entry, string, error) {
 		if err = protojson.Unmarshal(l.Reply, e.reply); err != nil {
 			return nil, "", err
 		}
+		e.reply.RefusedClass = l.Class
+		e.reply.RefusedClass = classOf(e.reply)
 	default:
 		return nil, "", fmt.Errorf("no phase %q", l.Phase)
 	}

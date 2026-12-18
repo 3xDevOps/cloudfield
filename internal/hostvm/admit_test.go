@@ -253,3 +253,26 @@ func TestTheServiceGivesRoomBackWhenAStartEnds(t *testing.T) {
 		})
 	}
 }
+
+// An admit the machine has no room for is answered with the class of the
+// line it is past, and one it cannot measure for with none.
+func TestARefusedAdmitNamesItsClass(t *testing.T) {
+	short := roomy
+	short.MemoryAvailableBytes = short.MemoryFloorBytes
+	full := roomy
+	full.Filesystems = []scheduler.MachineFilesystem{{Name: "Cloudfield data filesystem", TotalBytes: 100 << 30, FreeBytes: 10 << 30, ReserveBytes: 10 << 30}}
+	blind := roomy
+	blind.MemoryError = "read /proc/meminfo: permission denied"
+	for class, m := range map[string]scheduler.MachineStatus{"memory": short, "disk": full, "": blind} {
+		f := newFixture(t)
+		f.machine = m
+		reply := f.call("run-a", "admit", nil)
+		if reply.GetStatus() != hostcall.StatusRefused || reply.GetRefusedClass() != class {
+			t.Errorf("the admit is answered %v, want a refusal of class %q", reply, class)
+		}
+	}
+	f := newFixture(t)
+	if reply := f.call("run-a", "admit", nil); reply.GetStatus() != hostcall.StatusDone || reply.GetRefusedClass() != "" {
+		t.Errorf("an admit with room is answered %v", reply)
+	}
+}

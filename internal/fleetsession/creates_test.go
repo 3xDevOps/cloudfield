@@ -343,28 +343,30 @@ func TestACreateAskedAgainMakesNothingAgain(t *testing.T) {
 // states another, at the next generation, and that one makes the VM.
 func TestACreateTheMachineRefusesMakesNothing(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		shut func(*house, bool)
+		name  string
+		class string
+		shut  func(*house, bool)
 	}{
-		{"with no room", func(h *house, on bool) { h.full.Store(on) }},
-		{"that is draining", func(h *house, on bool) { h.draining.Store(on) }},
+		{"with no memory", "memory", func(h *house, on bool) { h.full.Store(on) }},
+		{"with no disk", "disk", func(h *house, on bool) { h.fullDisk.Store(on) }},
+		{"that is draining", "", func(h *house, on bool) { h.draining.Store(on) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newCreateHouse(t)
-			first, l := h.on(teamA, firstOfA)
+			first, _ := h.on(teamA, firstOfA)
 			statement := h.stated(firstOfA, teamA, "run-8", 1, 1, nil)
 			c.shut(h, true)
-			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || reply.GetState() != nil {
-				t.Fatalf("the create: %v", reply)
+			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || reply.GetState() != nil || reply.GetRefusedClass() != c.class {
+				t.Fatalf("the create, want the class %q: %v", c.class, reply)
 			}
 			c.shut(h, false)
-			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || !reply.GetRepeat() {
-				t.Errorf("the refused create asked again: %v", reply)
+			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || !reply.GetRepeat() || reply.GetRefusedClass() != c.class {
+				t.Errorf("the refused create asked again, want the class %q: %v", c.class, reply)
 			}
 			h.reopen()
-			first, l = h.on(teamA, firstOfA)
-			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || !reply.GetRepeat() {
-				t.Errorf("the refused create asked again after a restart: %v", reply)
+			first, l := h.on(teamA, firstOfA)
+			if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || !reply.GetRepeat() || reply.GetRefusedClass() != c.class {
+				t.Errorf("the refused create asked again after a restart, want the class %q: %v", c.class, reply)
 			}
 			if got := h.did(); len(got) != 0 {
 				t.Fatalf("a refused create reached the machine's VMs: %v", got)
@@ -379,6 +381,36 @@ func TestACreateTheMachineRefusesMakesNothing(t *testing.T) {
 				t.Errorf("the machine's VMs were asked %v", got)
 			}
 		})
+	}
+}
+
+// A create over the team's own limits is refused with the class team, and
+// a refusal that is for no want of room names no class.
+func TestACreateOverItsTeamsLimitsNamesTheTeam(t *testing.T) {
+	h := newCreateHouse(t)
+	first, l := h.on(teamA, firstOfA)
+	big := func(s *placementv1.Statement) { s.Shape.MemoryBytes = 32 << 30 }
+	req := asks("run-8", 1)
+	req.Spec.MemoryLimitBytes = 32 << 30
+	for range 2 {
+		if reply := h.create(first, h.stated(firstOfA, teamA, "run-8", 1, 1, big), req); reply.GetStatus() != hostcall.StatusRefused || reply.GetRefusedClass() != "team" {
+			t.Errorf("a create over the team's limits: %v", reply)
+		}
+	}
+	if _, ok := h.record(l, "run-8"); ok || len(h.did()) != 0 {
+		t.Errorf("a create over the team's limits left a record, %t, or reached the machine: %v", ok, h.did())
+	}
+	if reply := h.create(first, h.stated(firstOfA, teamA, "run-9", 1, 9, nil), asks("run-9", 1)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("a create within the team's limits: %v", reply)
+	}
+	for name, reply := range map[string]*hostpb.CallReply{
+		"a create under a used create ID":    h.create(first, h.stated(firstOfA, teamA, "run-6", 1, 9, nil), asks("run-6", 1)),
+		"a create under another serve order": h.create(first, h.stated(firstOfA, teamA, "run-8", 1, 2, func(s *placementv1.Statement) { s.Seq = 2 }), asks("run-8", 1)),
+		"a create of a session with a VM":    h.create(first, h.stated(firstOfA, teamA, "run-1", 3, 3, nil), asks("run-1", 3)),
+	} {
+		if reply.GetStatus() != hostcall.StatusRefused || reply.GetRefusedClass() != "" {
+			t.Errorf("%s: %v", name, reply)
+		}
 	}
 }
 

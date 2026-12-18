@@ -1,6 +1,10 @@
 package hostcall
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+)
 
 // Class is the line a host had no room past when it refused a start. A
 // caller that is not the host's own learns the class and never a figure of
@@ -42,4 +46,12 @@ func ClassOf(err error) Class {
 		return n.Class
 	}
 	return ""
+}
+
+// classOf is the class reply may carry: one of the classes, of a refusal.
+func classOf(reply *hostpb.CallReply) string {
+	if reply.GetStatus() != StatusRefused || !Class(reply.GetRefusedClass()).Valid() {
+		return ""
+	}
+	return reply.GetRefusedClass()
 }

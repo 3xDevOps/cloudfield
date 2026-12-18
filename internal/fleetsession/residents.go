@@ -114,6 +114,9 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 // id, in words that name none of its paths and none of its other VMs.
 func relayed(reply, answer *hostpb.CallReply, id string) *hostpb.CallReply {
 	reply.Status, reply.Repeat, reply.State = answer.GetStatus(), answer.GetRepeat(), answer.GetState()
+	if hostcall.Class(answer.GetRefusedClass()).Valid() && answer.GetStatus() == hostcall.StatusRefused {
+		reply.RefusedClass = answer.GetRefusedClass()
+	}
 	switch {
 	case hostcall.NeverReceived(answer):
 		reply.Error = strings.ReplaceAll(answer.GetError(), id, reply.GetOpId())
