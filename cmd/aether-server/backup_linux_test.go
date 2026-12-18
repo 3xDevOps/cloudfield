@@ -1,0 +1,161 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func TestBackupRestoreConversation(t *testing.T) {
+	ctx := t.Context()
+	src := t.TempDir()
+	id, err := serverID(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("aether.db", filepath.Join(src, "cloudfield.db")); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(server.StorePath(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	w := &domain.Workspace{Name: "project"}
+	m := &domain.Member{DisplayName: "Developer", PublicKey: deviceKey(t), Role: domain.RoleCollaborator, Color: "#e6194b"}
+	if err := db.CreateWorkspace(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateMember(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{MemberID: m.ID, WorkspaceID: w.ID, Status: domain.RunRunning,
+		Mode: domain.LaunchTUI, Harness: "claude", Task: "check build"}
+	if err := db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetRunAgentSession(ctx, run.ID, "conversation-1"); err != nil {
+		t.Fatal(err)
+	}
+	r := string(run.ID)
+	transcript := filepath.Join("transcripts", r+".items.jsonl")
+	log, err := acphost.OpenLog(filepath.Join(src, transcript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	if err := log.Append(&acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "check build"}}); err != nil {
+		t.Fatal(err)
+	}
+	kept := []string{"scheduler/vm-databases/" + r + "/disk.img",
+		"checkouts/" + r + ".diffsnap/summary", "repos/project.git/HEAD", "artifacts/park",
+		"vm/images/bases/local-test/base", "vm/images/tags.json", "homes/member/.config/file",
+		"logins/member/agent/login", "preference-tombstones", "controller-epoch"}
+	skipped := []string{"checkouts/" + r + "/live", "scheduler/" + r + ".json", "scratch/cache",
+		"vm/images/bases/other/base", "vm/" + r + "/memory", "operator.last.json"}
+	for _, name := range append(kept, skipped...) {
+		path := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("8\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "backup.tar")
+	if err := recoveryCommand("backup", []string{"--snapshot", src, "--output", archive}, io.Discard); err == nil || !strings.Contains(err.Error(), "writable") {
+		t.Fatalf("writable input: %v", err)
+	}
+	// No writes during this cut, but the latest conversation is still in the WAL.
+	sum, err := archiveSnapshot(src, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetRunAgentSession(ctx, run.ID, "later"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archiveSnapshot(src, archive); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second backup: %v", err)
+	}
+	dst := filepath.Join(t.TempDir(), "restored")
+	if _, err := restoreSnapshot(archive, strings.Repeat("0", 64), dst, 0); err == nil || !strings.Contains(err.Error(), "mismatch") {
+		t.Fatalf("wrong digest: %v", err)
+	}
+	if _, err := restoreSnapshot(archive, sum, dst, ^uint64(0)); err == nil || !strings.Contains(err.Error(), "exhausted") {
+		t.Fatalf("epoch overflow: %v", err)
+	}
+	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial restore visible: %v", err)
+	}
+	var result bytes.Buffer
+	args := []string{"--input", archive, "--data-dir", dst, "--sha256", sum, "--epoch-floor", "11"}
+	if err := recoveryCommand("restore", args, &result); err == nil {
+		t.Fatal("accepted restore with no fencing decision")
+	}
+	if err := recoveryCommand("restore", append(args, "--drill"), &result); err != nil || result.String() != "12\n" {
+		t.Fatalf("restore: %q, %v", result.String(), err)
+	}
+	if epoch, err := store.ControllerEpoch(dst); err != nil || epoch != 12 {
+		t.Fatalf("restored epoch %d, %v", epoch, err)
+	}
+	if got, err := serverID(dst); err != nil || got != id {
+		t.Fatalf("server identity changed: %v", err)
+	}
+	for _, name := range kept {
+		if _, err := os.Stat(filepath.Join(dst, name)); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, name := range skipped {
+		if _, err := os.Stat(filepath.Join(dst, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("unexpected %s: %v", name, err)
+		}
+	}
+	if _, err := restoreSnapshot(archive, sum, dst, 0); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("existing destination: %v", err)
+	}
+	history, err := acphost.OpenLogReadOnly(filepath.Join(dst, transcript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = history.Close() }()
+	items, err := history.ReadAfter(0, 10)
+	if err != nil || len(items) != 1 || items[0].Message == nil || items[0].Message.Text != "check build" {
+		t.Fatalf("restored transcript = %v, %v", items, err)
+	}
+	copyDB, err := store.Open(server.StorePath(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = copyDB.Close() }()
+	got, err := copyDB.GetRun(ctx, run.ID)
+	if err != nil || got.HarnessSessionID != "conversation-1" || got.SandboxReleasedAt == nil || got.Status != domain.RunNeedsAttention {
+		t.Fatalf("restored session = %+v, %v", got, err)
+	}
+	if err := copyDB.ClaimRunSandbox(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackupNeedsParkedCheckout(t *testing.T) {
+	dir := t.TempDir()
+	held := filepath.Join(dir, "checkouts", "run-one.diffsnap")
+	if err := os.MkdirAll(held, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(held, "uncarried"), []byte("stash"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshotFiles(dir, io.Discard); err == nil || !strings.Contains(err.Error(), "park") {
+		t.Fatalf("kept checkout: %v", err)
+	}
+}

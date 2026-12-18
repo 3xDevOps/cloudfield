@@ -97,6 +97,10 @@ func main() {
 		usage(os.Stdout)
 		return
 	}
+	if os.Getenv("CLOUDFIELD_BACKUP") == "1" && (cmd == "backup" || cmd == "restore") {
+		exitOn(recoveryCommand(cmd, args, os.Stdout))
+		return
+	}
 	if h, ok := subcommandHelp[cmd]; ok && slices.ContainsFunc(args, isHelpFlag) {
 		fmt.Print(named(h))
 		return
@@ -322,6 +326,9 @@ func named(text string) string {
 func usage(w io.Writer) {
 	name := selfupdate.ServerCommand()
 	_, _ = fmt.Fprintf(w, "usage: %s <command>\n", name)
+	if os.Getenv("CLOUDFIELD_BACKUP") == "1" {
+		_, _ = fmt.Fprintln(w, "backup   archive a read-only snapshot\nrestore  recover a backup into a new data directory")
+	}
 	if name == "cfd-server" {
 		_, _ = fmt.Fprintln(w, "cloudfield-server and aether-server still work in place of cfd-server")
 	}
