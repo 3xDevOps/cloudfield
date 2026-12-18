@@ -214,6 +214,29 @@ func TestAHelperGetsTheFilesOfItsSessionDirectory(t *testing.T) {
 	}
 }
 
+// A subsession starts beside its session only where the guest says, at
+// the start itself, that it gives a helper directories of root's: the
+// start asks nothing of a guest that does not, and takes no place.
+func TestASubsessionStartsOnlyBesideAGuestThatKeepsRootsDirectories(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	vms.guest.mu.Lock()
+	vms.guest.noKeepers = true
+	vms.guest.mu.Unlock()
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err == nil || !strings.Contains(err.Error(), "no directory of root's") {
+		t.Fatalf("launch = %v, want it refused for the guest", err)
+	}
+	if got := vms.guest.made(); len(got) != 0 {
+		t.Fatalf("guest calls = %v, want none", got)
+	}
+	slots, err := e.cfg.HelperSlots.LiveHelperSlots(t.Context())
+	if err != nil || len(slots) != 0 {
+		t.Fatalf("live slots = %+v, %v; want none", slots, err)
+	}
+}
+
 // A start that fails after the subsession took its place ends through the
 // guest's order and leaves the place free.
 func TestASubsessionThatDoesNotStartBesideItsSessionLeavesNoPlace(t *testing.T) {

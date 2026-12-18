@@ -84,6 +84,15 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if err != nil {
 		return "", err
 	}
+	// Only a guest that reports helper-keepers reads RootPrivate, which
+	// gives the helper the directory of its own agent's keeper.
+	info, err := g.Ping(ctx)
+	if err != nil {
+		return "", fmt.Errorf("ask the guest of session %s what a helper gets: %w", sb.host, err)
+	}
+	if !info.HelperKeepers {
+		return "", fmt.Errorf("the guest of session %s gives a helper no directory of root's", sb.host)
+	}
 	git, err := hr.HelperGit(ctx, sb.host)
 	if err != nil {
 		return "", err
