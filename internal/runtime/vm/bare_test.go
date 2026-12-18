@@ -1,6 +1,9 @@
 package vm
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +31,9 @@ func TestCreateBareMakesAVMOfItsImageAlone(t *testing.T) {
 		rec.SetupScript != "" || rec.User != "" || rec.Sudo || rec.NestedDocker || rec.Egress || rec.BrowserImage != "" {
 		t.Errorf("a bare VM's record has more than its image: %+v", rec)
 	}
+	if _, err := os.Stat(h.engine.path("bare-tlocal-a", dataDisk)); rec.Data.Path != "" || !rec.NoSwap || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a bare VM has the data disk %q (its file: %v) and swap: %v", rec.Data.Path, err, !rec.NoSwap)
+	}
 	if rec.CPULimit != 1.5 || rec.CPUs != 2 || rec.MemoryMiB != 1024 {
 		t.Errorf("the record's shape is %v CPUs (%d vCPUs), %d MiB", rec.CPULimit, rec.CPUs, rec.MemoryMiB)
 	}
@@ -37,6 +43,12 @@ func TestCreateBareMakesAVMOfItsImageAlone(t *testing.T) {
 	last := h.units.last()
 	if slices.Contains(last.launch.Args, "--net") || strings.Contains(strings.Join(last.launch.Args, " "), "aether.net=") {
 		t.Errorf("a bare VM has a network: %v", last.launch.Args)
+	}
+	if disks := launchDisks(t, last.launch.Args); disks["data"] != nil || disks["root"] == nil || len(disks) != 2 {
+		t.Errorf("a bare VM boots with the disks %v, want its helper and its root", disks)
+	}
+	if args := strings.Join(last.launch.Args, " "); !strings.Contains(args, "aether.memory=1073741824,0") {
+		t.Errorf("a bare VM's guest is told of swap: %s", args)
 	}
 	if left := runtimeMax(t, last.properties); left <= 598*time.Second || left > 10*time.Minute {
 		t.Errorf("the unit runs %s, want the time left until the end", left)
@@ -102,7 +114,7 @@ func TestABareVMsLifetimeRunsFromItsFirstBoot(t *testing.T) {
 func TestEngineRefusesABareVMWithMoreThanItsImage(t *testing.T) {
 	h := newHarness(t)
 	ends := time.Now().Add(time.Minute)
-	good := options{Kind: vmkind.Bare, Offline: true, EndsAt: ends}
+	good := options{Kind: vmkind.Bare, Offline: true, NoSwap: true, EndsAt: ends}
 	for name, tc := range map[string]struct {
 		spec func(*runtime.Spec)
 		opts func(*options)
@@ -121,6 +133,7 @@ func TestEngineRefusesABareVMWithMoreThanItsImage(t *testing.T) {
 		"an image by tag":    {spec: func(s *runtime.Spec) { s.Image = "registry.example/tools/base:latest" }, want: "by digest"},
 		"no CPU limit":       {spec: func(s *runtime.Spec) { s.CPULimit = 0 }, want: "CPU limit"},
 		"a network":          {opts: func(o *options) { o.Offline = false }, want: "no network"},
+		"swap":               {opts: func(o *options) { o.NoSwap = false }, want: "no network"},
 		"a browser":          {opts: func(o *options) { o.Browser = true }, want: "no network"},
 		"a served socket":    {opts: func(o *options) { o.Serves = []guest.Socket{{Port: 9, Path: "/run/s"}} }, want: "no network"},
 		"a made directory":   {opts: func(o *options) { o.OwnedDirs = []string{"/run/d"} }, want: "no network"},

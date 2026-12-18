@@ -8,6 +8,8 @@ import (
 	"crypto/ed25519"
 	"net"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +24,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/wire/conformance"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
 
@@ -94,6 +98,49 @@ func TestKVMBareVMsPassConformance(t *testing.T) {
 		Conn: link, Cut: cut, Image: image, Team: workerv1.TeamLocal, Key: key, Worker: "host1", Controller: "srv1", Epoch: 2,
 		Boot: 5 * time.Minute, Removal: time.Minute,
 	})
+
+	// A bare VM's guest sees the helper's disk and its root, and no swap.
+	now := time.Now()
+	spec := &workerv1.VMSpec{Kind: workerv1.Kind_KIND_BARE, Image: image, CpuMillis: 1000, MemoryBytes: 1 << 30, LifetimeSeconds: 300}
+	grant, err := placementv1.Sign(key, placementv1.Grant{
+		Version: placementv1.Version, Worker: "host1", Team: workerv1.TeamLocal, Controller: "srv1", Epoch: 2,
+		Session: "disks", Kind: placementv1.KindBare, Generation: 1, Shape: placementv1.Shape{CPUMillis: 1000, MemoryBytes: 1 << 30},
+		EndBy: signed.At(now.Add(10 * time.Minute)), GrantID: "grantfordisksgeneration1", IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, processes := workerv1.NewVMsClient(link(t)), workerv1.NewProcessesClient(link(t))
+	if _, err = api.Create(t.Context(), &workerv1.CreateRequest{VmId: "disks", Spec: spec, Grant: grant}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = processes.Start(t.Context(), &workerv1.StartRequest{
+		VmId: "disks", Generation: 1, ProcessId: "look",
+		Argv: []string{"/bin/sh", "-c", "cat /proc/swaps; for d in /sys/block/vd*; do cat $d/serial; echo; done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []byte
+	for {
+		reply, readErr := processes.Read(t.Context(), &workerv1.ReadRequest{
+			VmId: "disks", Generation: 1, ProcessId: "look", Stream: workerv1.Stream_STREAM_STDOUT, Offset: int64(len(seen)), WaitMillis: workerv1.MaxWaitMillis,
+		})
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if seen = append(seen, reply.GetData()...); reply.GetEof() {
+			break
+		}
+	}
+	words := strings.Fields(string(seen))
+	if !slices.Contains(words, "root") || slices.Contains(words, "data") || slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, "/") }) {
+		t.Errorf("a bare VM's guest has the swap and the disks %q, want no swap file and no data disk beside its root", seen)
+	}
+	if _, err = api.End(t.Context(), &workerv1.EndRequest{VmId: "disks", Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+
 	vms, err := host.List(t.Context())
 	if err != nil {
 		t.Fatal(err)

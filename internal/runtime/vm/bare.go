@@ -36,13 +36,13 @@ func bareSpec(key string, s BareSpec) runtime.Spec {
 	}
 }
 
-// CreateBare makes a bare VM named key: the image and nothing else. Start
-// boots it.
+// CreateBare makes a bare VM named key: the image and nothing else, so no
+// disk beside it and no swap. Start boots it.
 func (h *Host) CreateBare(ctx context.Context, key string, s BareSpec) error {
 	if err := h.e.cfg.HostCheck(); err != nil {
 		return err
 	}
-	_, err := h.e.create(ctx, key, bareSpec(key, s), options{Kind: vmkind.Bare, Offline: true, EndsAt: s.EndsAt, Lifetime: s.Lifetime})
+	_, err := h.e.create(ctx, key, bareSpec(key, s), options{Kind: vmkind.Bare, Offline: true, NoSwap: true, EndsAt: s.EndsAt, Lifetime: s.Lifetime})
 	return err
 }
 
@@ -59,8 +59,8 @@ func checkBare(key string, spec runtime.Spec, opts options, now time.Time) error
 		return fmt.Errorf("a bare VM names its image by digest, and %q does not", spec.Image)
 	case spec.CPULimit <= 0:
 		return errors.New("a bare VM has a CPU limit")
-	case !reflect.DeepEqual(opts, options{Kind: vmkind.Bare, Offline: true, EndsAt: opts.EndsAt, Lifetime: opts.Lifetime}):
-		return errors.New("a bare VM has no network, browser, served socket or directory made for it")
+	case !reflect.DeepEqual(opts, options{Kind: vmkind.Bare, Offline: true, NoSwap: true, EndsAt: opts.EndsAt, Lifetime: opts.Lifetime}):
+		return errors.New("a bare VM has no network, swap, browser, served socket or directory made for it")
 	case !opts.EndsAt.After(now):
 		return errors.New("a bare VM has an end, after now")
 	}

@@ -331,13 +331,16 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", fmt.Errorf("vm runtime: root disk: %w", err)
 	}
-	size := int64(dataDiskBytes)
-	if opts.Kind == vmkind.Session {
-		size = sessionDataDiskBytes
-	}
-	data, err := e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent)
-	if err != nil {
-		return "", fmt.Errorf("vm runtime: data disk: %w", err)
+	// A bare VM is its image alone: it has no disk of its own to write.
+	var data vmimage.Disk
+	if opts.Kind != vmkind.Bare {
+		size := int64(dataDiskBytes)
+		if opts.Kind == vmkind.Session {
+			size = sessionDataDiskBytes
+		}
+		if data, err = e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent); err != nil {
+			return "", fmt.Errorf("vm runtime: data disk: %w", err)
+		}
 	}
 	var cache vmimage.Disk
 	if m, ok := cacheMount(spec.Mounts); ok {
@@ -562,7 +565,10 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	if err != nil {
 		return launch{}, fmt.Errorf("vm runtime: helper disk: %w", err)
 	}
-	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}, {rec.Data, "data", false}}
+	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}}
+	if rec.Data.Path != "" {
+		disks = append(disks, attached{rec.Data, "data", false})
+	}
 	checkouts := make([]guest.CheckoutMount, len(rec.CheckoutDisks))
 	for i, c := range rec.CheckoutDisks {
 		disks = append(disks, attached{c.Disk, checkoutSerial(i), false})

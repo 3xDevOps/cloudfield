@@ -221,9 +221,10 @@ VM is refused until that VM is destroyed.
 ## Bare VMs on a host
 
 A bare VM is a VM made from a container image named by its digest, with
-no home directory, no login, no checkout, no network and a time at which
-it ends. The primary runs programs in it and reads their output. A host
-runs none unless it joined with `--bare-vms`:
+no home directory, no login, no checkout, no network, no disk beside its
+image, no swap and a time at which it ends. The primary runs programs in
+it and reads their output. A host runs none unless it joined with
+`--bare-vms`:
 
 ```sh
 sudo cfd-server host join server.example:2222 --bare-vms
