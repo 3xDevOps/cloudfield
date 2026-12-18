@@ -68,6 +68,10 @@ func (s *Scheduler) stopRecoveredAsleep(ctx context.Context, entry *supervised) 
 		return
 	}
 	saver, saves := s.entrySaver(entry)
+	if s.cfg.ScopedSessions && (frozen || saves) {
+		s.pauseRecoveredAsleep(ctx, entry, cid, frozen)
+		return
+	}
 	if frozen || saves {
 		err := errors.New("its memory is unknown or does not fit on the data disk; the memory guard saves it once it fits and the host is short of memory, and a wake resumes it")
 		if saving, fits := s.recoveredSaveFits(ctx, entry); fits {

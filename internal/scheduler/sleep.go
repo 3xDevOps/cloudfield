@@ -743,6 +743,9 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	cid, standard := entry.containerID, entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
 	if saver, saving := s.saver(cid); saving {
+		if s.cfg.ScopedSessions {
+			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
+		}
 		return s.resaveAsleep(ctx, entry, saver)
 	}
 	_ = s.entryDriver(entry).Stop(ctx, entry.runID)

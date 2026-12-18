@@ -154,7 +154,8 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 // to, as a restart left it, is halted again when its save fails. A save
 // without room on disk is not started, and the VM stays halted, as does one
 // the memory brake froze, which the memory guard saves as it stands. One
-// whose save would take its sandbox past its disk limit is stopped instead.
+// whose save would take its sandbox past its disk limit is stopped instead,
+// as is every scoped session's but one that staysPausedLocked.
 // One that died holds no memory any more: its next wake starts it from its
 // disk.
 func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
@@ -177,8 +178,9 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	}
 	memory := s.vmMemoryUse(ctx)[cid]
 	over := s.saveOverLimit(entry, memory)
+	scoped := s.cfg.ScopedSessions
 	var err error
-	if !over {
+	if !over && !scoped {
 		var release func()
 		if release, err = s.bookSave(memory); err != nil {
 			s.mu.Lock()
@@ -191,7 +193,7 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	held := entry.asleepHeld
 	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
-		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
+		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 || scoped && s.staysPausedLocked(entry) {
 		s.mu.Unlock()
 		return errStayAwake
 	}
@@ -199,6 +201,11 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		s.mu.Unlock()
 		defer s.publishSleep(entry)
 		return s.stopOverLimit(ctx, entry)
+	}
+	if scoped {
+		s.mu.Unlock()
+		defer s.publishSleep(entry)
+		return s.stopVMKeepingDisks(ctx, entry, "which reached its stop mark", stoppedAtMarkNote)
 	}
 	if held {
 		entry.sleeping = true
