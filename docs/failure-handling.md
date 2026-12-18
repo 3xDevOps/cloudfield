@@ -2790,12 +2790,19 @@ has to wait for capacity stays in the queue across a restart.
 
 If the server cannot verify a checkout after publication, it tries to
 save a full image of each checkout disk before release. If any save
-fails, it keeps the source disks and retries. On resume, it restores
-missing disks from these images and leaves existing disks in place.
-If a start fails, the next attempt reuses disks already restored.
+fails, it keeps the source disks and retries. If an older server made a
+checkout disk without recording its base, the server keeps the sandbox
+and checks again an hour later.
+
+On resume, the server restores missing disks and leaves existing disks
+in place. If a start fails, the next attempt reuses disks already restored.
 If a missing disk needs a saved image, enable both `carry-git-work` and
-`durable-commits` again before resuming. For a failed restore, check
-the server log for `scheduler: restore parked checkouts`.
+`durable-commits` before resuming. For a failed restore, check the server
+log for `scheduler: restore parked checkouts`.
+
+A later release that verifies and removes the checkout prevents its old
+image from being restored. Once the server verifies the new Git work,
+it drops the readable images that work replaces.
 Keep the [recovery files](install.md#what-lives-in-the-data-directory)
 with the server database.
 

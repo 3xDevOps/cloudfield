@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -125,6 +126,70 @@ func (d *DB) SelectParks(ctx context.Context, run domain.RunID, generation int64
 			if p.Run != run || p.Checkout != r.Checkout || p.Generation != generation || p.Wake != wake ||
 				r.Kind != "park" || p.Manifest != r.Manifest || p.Size != r.Size || !p.At.Equal(r.At) || p.Clean != r.Clean {
 				return ErrConflict
+			}
+		}
+		return nil
+	})
+}
+
+// UnselectParks keeps the images of keys but stops a reopen from
+// restoring them over a checkout that holds more.
+func (d *DB) UnselectParks(ctx context.Context, run domain.RunID, keys []domain.RunID) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDurableWriter(ctx, tx); err != nil {
+			return err
+		}
+		for _, key := range keys {
+			if _, err := tx.ExecContext(ctx, "UPDATE parked_checkouts SET selected = 0 WHERE run_id = ? AND checkout = ? AND selected = 1", run, key); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// SupersedeParks forgets every readable image of keys, selected or not,
+// once a verified carry holds their work. An image no guest could read
+// stays for export.
+func (d *DB) SupersedeParks(ctx context.Context, run domain.RunID, keys []domain.RunID) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDurableWriter(ctx, tx); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT checkout, manifest, park FROM parked_checkouts WHERE run_id = ?", run)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		type row struct {
+			key      domain.RunID
+			manifest []byte
+		}
+		var superseded []row
+		for rows.Next() {
+			var r row
+			var raw []byte
+			if err = rows.Scan(&r.key, &r.manifest, &raw); err != nil {
+				return err
+			}
+			var p artifact.Park
+			if err = json.Unmarshal(raw, &p); err != nil {
+				return err
+			}
+			if p.Readable && slices.Contains(keys, r.key) {
+				superseded = append(superseded, r)
+			}
+		}
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, r := range superseded {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM parked_checkouts
+				WHERE run_id = ? AND checkout = ? AND manifest = ?`, run, r.key, r.manifest); err != nil {
+				return err
 			}
 		}
 		return nil

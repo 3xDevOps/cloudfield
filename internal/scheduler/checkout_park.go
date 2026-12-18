@@ -34,10 +34,11 @@ type parkIndex interface {
 var errRecoveryOff = errors.New("this session's checkout is in a saved image, which the server restores only with carry-git-work and durable-commits enabled")
 
 type checkoutParks interface {
-	ForgetPark(context.Context, domain.RunID, domain.RunID, artifact.Digest) error
 	ParkCheckout(context.Context, *artifact.Folder, artifact.Park, io.Reader) (artifact.Receipt, error)
 	SelectParks(context.Context, domain.RunID, int64, uint64, []domain.RunID, []artifact.Receipt) error
 	SelectedParks(context.Context, domain.RunID) (map[domain.RunID]artifact.Park, error)
+	SupersedeParks(context.Context, domain.RunID, []domain.RunID) error
+	UnselectParks(context.Context, domain.RunID, []domain.RunID) error
 }
 
 type parkRequest struct {
@@ -103,17 +104,23 @@ func (s *Scheduler) parkCheckout(ctx context.Context, key domain.RunID, c artifa
 	return receipt, errors.Join(err, f.Close())
 }
 
+func (s *Scheduler) selectedParks(ctx context.Context, id domain.RunID) (map[domain.RunID]artifact.Park, error) {
+	if s.parks != nil {
+		return s.parks.SelectedParks(ctx, id)
+	}
+	if s.parkIndex != nil {
+		return s.parkIndex.SelectedParks(ctx, id)
+	}
+	return nil, nil
+}
+
 // A failed start keeps completed disks. Return their status even when
 // another image fails, without changing the sidecar's copy in place.
 func (s *Scheduler) restoreCheckoutParks(ctx context.Context, run *domain.Run, reopened gitengine.Reopened, resetAfter string) (gitengine.Reopened, error) {
-	index := s.parkIndex
-	if s.parks != nil {
-		index = s.parks
-	}
-	if index == nil || elsewhere(run) {
+	if elsewhere(run) {
 		return reopened, nil
 	}
-	selected, err := index.SelectedParks(ctx, run.ID)
+	selected, err := s.selectedParks(ctx, run.ID)
 	if err != nil || len(selected) == 0 {
 		return reopened, err
 	}
@@ -154,25 +161,60 @@ func (s *Scheduler) restoreCheckoutParks(ctx context.Context, run *domain.Run, r
 	return out, err
 }
 
+var errIncompletePark = errors.New("scheduler: waiting for the complete set of parked checkouts for this release")
+
 func (s *Scheduler) checkParkSelection(ctx context.Context, id domain.RunID, req parkRequest) error {
 	r, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
 	}
-	parks, err := s.parks.SelectedParks(ctx, id)
+	parks, err := s.selectedParks(ctx, id)
 	if err != nil {
 		return err
 	}
 	keys := checkoutKeys(r)
-	if r.VMGeneration != req.Generation || elsewhere(r) || len(parks) != len(keys) {
-		return errors.New("scheduler: waiting for the complete set of parked checkouts")
+	if r.VMGeneration != req.Generation || elsewhere(r) {
+		return errors.New("scheduler: session no longer matches this release")
+	}
+	if len(parks) != len(keys) {
+		return errIncompletePark
 	}
 	wake := parks[id].Wake
 	for _, key := range keys {
 		p := parks[key]
 		if p.Run != id || p.Checkout != key || p.Generation != req.Generation || wake == 0 || p.Wake != wake || !p.At.Equal(req.At) {
-			return errors.New("scheduler: parked checkout does not match this release")
+			return errIncompletePark
 		}
 	}
 	return nil
+}
+
+// A checkout still on disk passed the carry check. An older image must
+// not replace it on reopen. A failed start may already have dropped a
+// checkout, in which case its selected image is still needed.
+func (s *Scheduler) retireCheckoutSelection(ctx context.Context, r *domain.Run) error {
+	selected, err := s.selectedParks(ctx, r.ID)
+	if err != nil || len(selected) == 0 {
+		return err
+	}
+	var here []domain.RunID
+	for _, key := range checkoutKeys(r) {
+		if _, ok := selected[key]; !ok {
+			continue
+		}
+		kept, keptErr := s.cfg.Git.KeptCheckoutOf(key)
+		if keptErr != nil {
+			return fmt.Errorf("scheduler: read session %s's checkout %s: %w", r.ID, key, keptErr)
+		}
+		if kept.Kept {
+			here = append(here, key)
+		}
+	}
+	if len(here) == 0 {
+		return nil
+	}
+	if s.parks == nil {
+		return errors.New("scheduler: keeping the newer checkout while recovery storage is off")
+	}
+	return s.parks.UnselectParks(ctx, r.ID, here)
 }

@@ -344,6 +344,33 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			return
 		}
 	}
+	if intent.Park != nil && intent.Step == protocol.SandboxStepRemove {
+		gone := removedBeforeRestart || intent.Timed == nil && cid == ""
+		if intent.Timed == nil && cid != "" {
+			_, err := s.cfg.Runtime.Inspect(ctx, cid)
+			switch {
+			case errors.Is(err, runtime.ErrNotFound):
+				gone = true
+			case err != nil:
+				s.retryEnd(entry, fmt.Errorf("check the sandbox before parking: %w", err))
+				return
+			}
+		}
+		if gone {
+			// Without the VM an incomplete park can never finish. Only
+			// fall back to the ordinary checkout check after a successful
+			// read, so a read failure keeps the recorded park for retry.
+			err := s.checkParkSelection(ctx, entry.runID, *intent.Park)
+			switch {
+			case errors.Is(err, errIncompletePark):
+				s.updateEnd(entry, func(i *endIntent) { i.Park = nil })
+				intent.Park = nil
+			case err != nil:
+				s.retryEnd(entry, err)
+				return
+			}
+		}
+	}
 	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
