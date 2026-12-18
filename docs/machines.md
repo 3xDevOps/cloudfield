@@ -345,6 +345,12 @@ From then on `host serve`:
   from the link a call came on, never from the call;
 - acts on a call only for the VM generation the call names, and lists the
   names of a VM's secret variables without their values;
+- keeps those values on the VM's own data disk, `data.img` in its folder,
+  after the end of the disk's filesystem. The VM's record holds the names
+  and a digest of what was written, and a start whose disk no longer
+  matches the digest fails with
+  `vm runtime: VM <team>-<session>: its data disk no longer holds the values of <names> as they were written when it was made`.
+  End the session and start it again to write them anew;
 - makes a VM only on the filesystem that holds the data directory. It
   does not start when `<data-dir>/vm` or `<data-dir>/teams` is on another
   one.

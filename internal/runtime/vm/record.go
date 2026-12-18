@@ -82,6 +82,7 @@ type record struct {
 	TTY          bool            `json:"tty"`
 	SetupScript  string          `json:"setup_script,omitempty"`
 	SecretEnv    []string        `json:"secret_env,omitempty"`
+	Named        *namedValues    `json:"named,omitempty"`
 	NestedDocker bool            `json:"nested_docker,omitempty"`
 	Sudo         bool            `json:"sudo,omitempty"`
 	CPUs         int             `json:"cpus"`

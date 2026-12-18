@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -127,4 +129,43 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 	answers("after a cold start")
 	stop()
 	rests("after the second stop")
+
+	// The guest writes its whole data disk. A start is refused while one
+	// byte of what the record points at differs, and runs again on the
+	// bytes as they were written.
+	rec, err := e.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Named == nil {
+		t.Fatal("the record does not say where the data disk keeps the named value")
+	}
+	flip := func() {
+		t.Helper()
+		f, openErr := os.OpenFile(rec.Data.Path, os.O_RDWR, 0)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		one := make([]byte, 1)
+		_, readErr := f.ReadAt(one, rec.Named.Offset+rec.Named.Length/2)
+		one[0] ^= 1
+		_, writeErr := f.WriteAt(one, rec.Named.Offset+rec.Named.Length/2)
+		if flipErr := errors.Join(readErr, writeErr, f.Close()); flipErr != nil {
+			t.Fatal(flipErr)
+		}
+	}
+	flip()
+	if err = e.start(t.Context(), key); err == nil || strings.Contains(err.Error(), value) {
+		t.Fatalf("a start on a changed data disk was not refused without the value (refused: %t)", err != nil)
+	}
+	if state, stateErr := e.units.State(t.Context(), unitName(key)); stateErr != nil || state.Active {
+		t.Errorf("the refused start left the unit active: %v", stateErr)
+	}
+	flip()
+	if err = e.start(t.Context(), key); err != nil {
+		t.Fatalf("start on the data disk as it was written: %v", err)
+	}
+	answers("after the refused start")
+	stop()
+	rests("after the third stop")
 }
