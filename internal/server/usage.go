@@ -48,37 +48,6 @@ func (u *usageMeter) flush(ctx context.Context) error {
 	return nil
 }
 
-func reconcileUsage(ctx context.Context, db *store.DB, live []domain.RunID) error {
-	open, err := db.UsageAwake(ctx)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	adopt := make([]domain.RunID, 0, len(live))
-	for _, id := range live {
-		if _, ok := open[id]; !ok {
-			adopt = append(adopt, id)
-		}
-		delete(open, id)
-	}
-	// Retire stale slots before adopting new ones to avoid a false peak.
-	for id, owner := range open {
-		if err = db.RecordAwake(ctx, store.AwakeChange{Run: id, Member: owner, From: "awake", To: "none", Cause: "recovery", At: now}); err != nil {
-			return err
-		}
-	}
-	for _, id := range adopt {
-		run, getErr := db.GetRun(ctx, id)
-		if getErr != nil {
-			return getErr
-		}
-		if err = db.RecordAwake(ctx, store.AwakeChange{Run: id, Member: run.MemberID, From: "none", To: "awake", Cause: "recovery", At: now}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (u *usageMeter) sample(ctx context.Context, rt runtime.Runtime) error {
 	due, err := u.db.UsageDiskDue(ctx, time.Now())
 	if err != nil || !due {
@@ -142,15 +111,6 @@ func (u *usageMeter) serve(ctx context.Context, s *scheduler.Scheduler, rt runti
 	}
 	u.mu.Lock()
 	err := u.flush(ctx)
-	if err == nil {
-		var live []domain.RunID
-		for _, h := range s.AwakeSessions() {
-			if h.Run != "" {
-				live = append(live, h.Run)
-			}
-		}
-		err = reconcileUsage(ctx, u.db, live)
-	}
 	u.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("recover awake sessions: %w", err)

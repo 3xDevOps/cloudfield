@@ -43,25 +43,31 @@ const usageBuilders = `SELECT count(*) FROM members m
 		(m.role IN ('admin','collaborator') AND EXISTS (SELECT 1 FROM workspace_grants WHERE member_id = m.id)))`
 
 func (d *DB) RecordAwake(ctx context.Context, c AwakeChange) error {
-	if c.Run == "" || c.Member == "" || c.Cause == "" || c.At.IsZero() || (c.From == "awake") == (c.To == "awake") {
+	if c.Run == "" || c.Cause == "" || c.At.IsZero() || (c.From == "awake") == (c.To == "awake") {
 		return errors.New("store: invalid awake transition")
 	}
 	c.At = c.At.UTC()
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
-		var result sql.Result
+		// The scheduler may know the mounted home or the member who resumed
+		// a session. Prefer its owner once the launch has a row.
 		var err error
 		delta := 1
 		if c.To == "awake" {
-			result, err = tx.ExecContext(ctx, `INSERT INTO usage_awake VALUES (?, ?) ON CONFLICT DO NOTHING`, c.Run, c.Member)
+			err = tx.QueryRowContext(ctx, `INSERT INTO usage_awake(run,member)
+				VALUES (?1,coalesce((SELECT member_id FROM runs WHERE id=?1),?2))
+				ON CONFLICT DO NOTHING RETURNING member`, c.Run, c.Member).Scan(&c.Member)
 		} else {
 			delta = -1
-			result, err = tx.ExecContext(ctx, `DELETE FROM usage_awake WHERE run = ?`, c.Run)
+			err = tx.QueryRowContext(ctx, `DELETE FROM usage_awake WHERE run=? RETURNING member`, c.Run).Scan(&c.Member)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if n, e := result.RowsAffected(); e != nil || n == 0 {
-			return e
+		if c.Member == "" {
+			return errors.New("missing member for awake transition")
 		}
 		return appendUsage(ctx, tx, c.At, delta, usageRecord{Version: 1, Awake: &c})
 	})

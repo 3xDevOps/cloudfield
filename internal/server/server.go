@@ -594,15 +594,26 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	openUsage, err := s.db.UsageAwake(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
+	}
 	var changed func(scheduler.AwakeChange)
 	if cfg.UsageMetrics {
 		s.usage = &usageMeter{dir: cfg.DataDir, db: s.db}
 		changed = s.usage.changed
-	} else if err = reconcileUsage(ctx, s.db, nil); err != nil {
-		return nil, fmt.Errorf("server: stop recording usage: %w", err)
+	} else {
+		now := time.Now().UTC()
+		for run, member := range openUsage {
+			if err = s.db.RecordAwake(ctx, store.AwakeChange{Run: run, Member: member, From: "awake", To: "none", Cause: "recording disabled", At: now}); err != nil {
+				return nil, fmt.Errorf("server: stop recording usage: %w", err)
+			}
+		}
+		openUsage = nil
 	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		AwakeChanged:   changed,
+		AwakeAtStart:   openUsage,
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,

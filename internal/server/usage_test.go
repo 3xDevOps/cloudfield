@@ -11,7 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func TestUsageRecoveryAndDisk(t *testing.T) {
+func TestUsageReportAndDisk(t *testing.T) {
 	s, dir, admin, ws := newWorkspaceDeletionServer(t)
 	if s.usage != nil {
 		t.Fatal("usage enabled by default")
@@ -28,17 +28,7 @@ func TestUsageRecoveryAndDisk(t *testing.T) {
 	}
 	u := usageMeter{dir: dir, db: s.db}
 	u.changed(store.AwakeChange{Run: run.ID, Member: admin.ID, From: "none", To: "awake", Cause: "start", At: time.Now().Add(-time.Minute)})
-	for range 2 {
-		if err := reconcileUsage(ctx, s.db, []domain.RunID{run.ID}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := reconcileUsage(ctx, s.db, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.db.UsageAwake(ctx); err != nil || len(got) != 0 {
-		t.Fatalf("stale slots %v: %v", got, err)
-	}
+	u.changed(store.AwakeChange{Run: run.ID, Member: admin.ID, From: "awake", To: "none", Cause: "end", At: time.Now()})
 	rt := sizedRuntime{sizes: map[string]uint64{string(run.ID): 1_500_000_000, "terminal:one": 999, "unknown": 999}}
 	if err := u.sample(ctx, rt); err != nil {
 		t.Fatal(err)

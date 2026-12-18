@@ -3,6 +3,7 @@ package scheduler
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -53,5 +54,52 @@ func TestUsageAwakeChanges(t *testing.T) {
 		if c.Run != w.run || c.Member != e.member.ID || c.From != w.from || c.To != w.to || c.At.IsZero() || c.Cause == "" || i > 0 && c.At.Before(got[i-1].At) {
 			t.Errorf("change %d: %+v, want %+v", i, c, w)
 		}
+	}
+}
+
+func TestUsageRecoveryReplacesStaleSlots(t *testing.T) {
+	var got []AwakeChange
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.AwakeAtStart = map[domain.RunID]domain.MemberID{"stale": "owner", "survivor": "owner"}
+		cfg.AwakeChanged = func(c AwakeChange) { got = append(got, c) }
+	})
+	s := e.sched
+	s.mu.Lock()
+	for _, id := range []domain.RunID{"new", "survivor"} {
+		s.runs[id] = &supervised{runID: id, memberID: "owner", status: domain.RunRunning}
+	}
+	s.mu.Unlock()
+	s.noteUsage("recovery")
+	s.noteAwake("observed")
+	if len(got) != 2 || got[0].Run != "stale" || got[0].To != "none" || got[1].Run != "new" || got[1].To != "awake" || got[0].At != got[1].At {
+		t.Fatalf("recovery: %+v", got)
+	}
+}
+
+func TestUsageSleepAndWake(t *testing.T) {
+	events := make(chan AwakeChange, 8)
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		cfg.AwakeChanged = func(c AwakeChange) { events <- c }
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"awake", "asleep", "awake"} {
+		select {
+		case c := <-events:
+			if c.Run != run.ID || c.To != want {
+				t.Fatalf("want %s, got %+v", want, c)
+			}
+		default:
+			t.Fatalf("missing transition to %s", want)
+		}
+	}
+	if len(events) != 0 {
+		t.Fatal("extra awake changes")
 	}
 }

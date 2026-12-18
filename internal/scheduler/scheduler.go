@@ -92,6 +92,7 @@ type Confiner interface {
 
 type Config struct {
 	AwakeChanged func(AwakeChange)
+	AwakeAtStart map[domain.RunID]domain.MemberID
 	Store        store.Store
 	Runtime      runtime.Runtime
 	Bus          events.Bus
@@ -1218,6 +1219,13 @@ func New(cfg Config) (*Scheduler, error) {
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
+	}
+	if len(cfg.AwakeAtStart) > 0 {
+		s.awake.known = make(map[domain.RunID]domain.AwakeSession, len(cfg.AwakeAtStart))
+		for run, member := range cfg.AwakeAtStart {
+			s.awake.known[run] = domain.AwakeSession{Run: run, Member: member, Since: time.Now().UTC()}
+		}
+		s.cfg.AwakeAtStart = nil
 	}
 	s.maxSpares.Store(domain.DefaultMaxSpares)
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}

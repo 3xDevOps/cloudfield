@@ -194,3 +194,16 @@ func TestUsageOpenAcrossMissingReadings(t *testing.T) {
 		t.Fatalf("closed interval changed the report %+v: %v", after, err)
 	}
 }
+
+func TestUsageSessionOwner(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	owner := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, mustCreateWorkspace(t, db).ID, owner.ID, domain.RunRunning)
+	if err := db.RecordAwake(ctx, AwakeChange{Run: run.ID, Member: "home", From: "asleep", To: "awake", Cause: "resumed", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.UsageAwake(ctx); err != nil || got[run.ID] != owner.ID {
+		t.Fatalf("awake sessions: %v, %v", got, err)
+	}
+}
