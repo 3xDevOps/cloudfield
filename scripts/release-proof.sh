@@ -12,12 +12,12 @@
 #   journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
 #
 # --grace is how many seconds after its time a release may come (300).
-# --now is the Unix time the log was taken; without it the last line's time
-# stands in, and a sandbox due less than the grace before it is not judged.
+# --now is the Unix time the log was taken. For a live journal the default
+# is the current time. Supply the capture time for an archived log.
 set -eu
 
 grace=300
-now=
+now=$(date -u +%s)
 while [ $# -gt 0 ]; do
 	case $1 in
 	--grace | --now)
@@ -67,9 +67,6 @@ match($0, /scheduler: timed release [a-z]+/) {
 	d += 0
 	at += 0
 	lines++
-	if (at > last) {
-		last = at
-	}
 	if (what == "due") {
 		unanswered(run, at)
 		due[run] = d
@@ -109,9 +106,6 @@ match($0, /scheduler: timed release [a-z]+/) {
 }
 
 END {
-	if (now == "") {
-		now = last
-	}
 	for (run in due) {
 		unanswered(run, now + 0)
 		if (held[run] != "") {

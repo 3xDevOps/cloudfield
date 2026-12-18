@@ -408,6 +408,7 @@ type fakeRuns struct {
 	// NoteUse was told a person used.
 	connected    []domain.RunID
 	used         []domain.RunID
+	worked       []domain.RunID
 	typed        []domain.RunID
 	loginProblem string
 	err          error
@@ -1017,7 +1018,11 @@ func (f *fakeRuns) NoteUse(run domain.RunID) {
 	f.used = append(f.used, run)
 }
 
-func (f *fakeRuns) NoteWork(run domain.RunID) { f.NoteUse(run) }
+func (f *fakeRuns) NoteWork(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.worked = append(f.worked, run)
+}
 
 func (f *fakeRuns) uses() []domain.RunID {
 	f.mu.Lock()

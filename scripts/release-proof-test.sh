@@ -69,6 +69,13 @@ printf '%s\n' "$out" | grep -q ' 1 after a hold, .* 1 held now, .* 2 holds logge
 
 # Due and never answered: by the end of the log, by a later time, and by
 # the line that dropped it.
+run <<EOF
+$(line due run-a finished 3600 10)
+2026/01/01 01:20:00 INFO scheduler: launch steps run=run-b total_ms=10
+EOF
+[ "$status" -eq 1 ] || fail "a quiet log hid a missing release: $out"
+printf '%s\n' "$out" | grep -q '^missing: run-a ' || fail "missing release at end of log: $out"
+
 run --now 4000 <<EOF
 $(line due run-a finished 3600 10)
 EOF

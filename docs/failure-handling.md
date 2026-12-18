@@ -2603,9 +2603,10 @@ survives a restart:
   Browser view, and a browser or captures card of theirs the Assistant
   runs once they approve it, a close, keep or delete included;
 - bytes either way on a port forward, a sync or a `cfd ssh` connection,
-  `scp` and editors included, counted at most once a minute per connection
-  with a [release after an agent finishes](#release-after-an-agent-finishes)
-  set, a port forward's bytes are work and not use;
+  `scp` and editors included, counted at most once a minute per connection.
+  When [release after an agent finishes](#release-after-an-agent-finishes)
+  is enabled, a port forward's bytes count only as work. The 48-hour
+  timer can expire while the forward is active.
 - the agent's work as the session knows it: a turn, from its start to its
   end, whoever started it, so mail counts through the turn it starts;
   queued prompts, background work the agent waits for, a working subagent,
@@ -2798,6 +2799,8 @@ is no longer finished, or something else ended or released it.
 journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
 ```
 
+For an archived log, pass `--now` with its capture time in Unix seconds.
+The script otherwise uses the current time.
 It exits 1 and names each sandbox that was released more than 5 minutes
 after its time (`--grace` seconds), released before it, or due with no
 release and no hold logged.
