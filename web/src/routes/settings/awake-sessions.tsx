@@ -23,7 +23,7 @@ const fields: { key: NumberKey; label: string; help: string; off: string; whole?
   { key: 'host_cpu_reserve', label: 'CPUs kept for the host', help: 'Subtracted from the server’s CPUs first. With 16 CPUs, 2 kept for the host and 0.5 per session, at most 28 are awake.', off: '0' },
   { key: 'session_slice_weight', label: 'CPU weight of all sessions', help: '1 to 10000. systemd gives a slice 100 unless told otherwise.', off: 'Unchanged', whole: true, max: 10000 },
   { key: 'max_waiting_starts', label: 'Waiting launches per member', help: 'Never fewer than the sessions awake at once.', off: '', whole: true },
-  { key: 'start_wait_seconds', label: 'Hours a start waits', help: 'After that it gives up and says why.', off: '', unit: hour },
+  { key: 'start_wait_seconds', label: 'Hours a start waits', help: 'After that it gives up and says why. At most 720.', off: '', unit: hour, max: 720 },
   { key: 'max_spares', label: 'Spare sessions', help: 'The most prepared sandboxes the server keeps for fast starts.', off: '', whole: true },
 ]
 

@@ -3,6 +3,7 @@ package sshd
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestServerAwakeSettings(t *testing.T) {
 		got.Effective != (protocol.AwakeSettings{MaxWaitingStarts: 8, StartWaitSeconds: 86400, MaxSpares: 16}) {
 		t.Fatalf("read on a new server = %s, %v; want every setting off and the three defaults", raw, perr)
 	}
-	for _, bad := range []protocol.AwakeSettings{{MaxAwakeSessions: -1}, {CPUFloor: -0.5}, {SessionSliceWeight: 10001}} {
+	for _, bad := range []protocol.AwakeSettings{{MaxAwakeSessions: -1}, {CPUFloor: -0.5}, {SessionSliceWeight: 10001}, {StartWaitSeconds: math.MaxInt64 / 2}} {
 		if _, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, protocol.ServerAwakeSettingsParams{Settings: &bad}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 			t.Fatalf("set %+v = %v; want CodeInvalidParams", bad, perr)
 		}

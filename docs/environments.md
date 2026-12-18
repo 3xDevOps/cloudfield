@@ -539,7 +539,7 @@ before:
 | `host_cpu_reserve` | CPUs taken off the server's count before `cpu_floor` divides it. | None |
 | `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. A weight set stays until the host restarts or another is set; `0` does not put the old one back. A server whose sessions run in no such slice refuses it. | Left as it is |
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
-| `start_wait_seconds` | How long a launch, a subsession or a wake waits before it gives up. | 24 hours |
+| `start_wait_seconds` | How long a launch, a subsession or a wake waits before it gives up, at most 30 days. | 24 hours |
 | `max_spares` | The most spare sessions the server keeps. | 16 |
 | `start_brakes` | `true` limits new sessions to `max(6, 3 × max_awake_sessions)` a minute, `max(30, 20 × members)` an hour and `max(120, 60 × members)` a day. An unattended start waits at a limit. A person's start goes ahead until twice the limit began in the window, waits until four times, and beyond that is refused with the time the next may begin. A wake and a resume are never counted. The counts are in the server's memory: a restart forgets them. | No limit |
 
