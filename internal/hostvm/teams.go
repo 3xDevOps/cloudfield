@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,11 @@ const maxKey = 63
 // <data-dir>/teams/K/host. Two teams may use one session ID, one call ID
 // and one generation. The machine's room is one admission, which every
 // team's starts and every other VM share.
+//
+// A call acts on the VM of the generation it names and on no other: an
+// end, a destroy or an egress list for another generation changes
+// nothing. A list gives each secret variable as its name, with no "=" and
+// no value.
 type Teams struct {
 	hostpb.UnimplementedHostServer
 	identity Identity
@@ -102,7 +108,7 @@ func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
 		holds = scopedHolds{sc, t.holds}
 	}
 	journal := filepath.Join(t.dataDir, "teams", key.String(), "host", "journal.jsonl")
-	s, err := newService(scopedEngine{sc, t.engine}, scopedEgress{sc, t.egress}, holds, scopedRoom{sc, t.budget}, t.budget, journal, t.now())
+	s, err := newService(scopedEngine{sc, t.engine}, scopedEgress{sc, t.egress}, holds, scopedRoom{sc, t.budget}, t.budget, journal, t.now(), true)
 	if err != nil {
 		return nil, scope{}, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}
@@ -216,8 +222,23 @@ func (e scopedEngine) State(ctx context.Context, run string) (vm.VM, error) {
 	if err != nil {
 		return vm.VM{}, err
 	}
+	return e.own(v, run), nil
+}
+
+// own is the team's VM as its controller may read it: under its session
+// ID, with the name alone of each secret variable.
+func (e scopedEngine) own(v vm.VM, run string) vm.VM {
 	v.Key = run
-	return v, nil
+	env := make([]string, len(v.Env))
+	for i, kv := range v.Env {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.Contains(v.SecretEnv, name) {
+			kv = name
+		}
+		env[i] = kv
+	}
+	v.Env = env
+	return v
 }
 
 func (e scopedEngine) List(ctx context.Context) ([]vm.VM, error) {
@@ -228,8 +249,7 @@ func (e scopedEngine) List(ctx context.Context) ([]vm.VM, error) {
 	var vms []vm.VM
 	for _, v := range all {
 		if run, ok := e.run(v.Key); ok {
-			v.Key = run
-			vms = append(vms, v)
+			vms = append(vms, e.own(v, run))
 		}
 	}
 	return vms, nil
