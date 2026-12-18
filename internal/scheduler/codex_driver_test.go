@@ -647,7 +647,7 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 
 // Within the wait from its start, a connected Codex with two main
 // conversations, or whose conversations cannot be read, refuses a message at
-// once and holds nothing.
+// once and holds nothing, even when a later read would find one.
 func TestAStartingCodexRefusesAtOnceWithTwoConversationsOrAFailedRead(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -661,6 +661,15 @@ func TestAStartingCodexRefusesAtOnceWithTwoConversationsOrAFailedRead(t *testing
 		"a failed read": {func(srv *codexmock.Server) {
 			srv.StartThread("thread-1", false, "")
 			srv.FailReads(map[string]any{"code": -32001, "message": "failed to read thread"})
+		}, "Codex answered error -32001"},
+		"two conversations, then one": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.LoadThread("thread-2", false, "", 9)
+			srv.UnloadAfterNextList("thread-2")
+		}, "could not identify one main Codex conversation"},
+		"a failed read, then one": {func(srv *codexmock.Server) {
+			srv.StartThread("thread-1", false, "")
+			srv.FailNextRead(map[string]any{"code": -32001, "message": "failed to read thread"})
 		}, "Codex answered error -32001"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -692,6 +701,31 @@ func TestAStartingCodexRefusesAtOnceWithTwoConversationsOrAFailedRead(t *testing
 				t.Fatalf("turn/start = %s, want none", starts)
 			}
 		})
+	}
+}
+
+// Within the wait from its start, a message to a Codex with one main
+// conversation is sent on the one read that found it.
+func TestAStartingCodexSendsOnOneReadOfItsConversations(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	_, send := roomSender(t, e, run, func(cfg *collab.Config) { cfg.Awaiting, cfg.TakeBackHeld = e.sched.Awaiting, e.sched.TakeBackHeld })
+	srv.StartThread("thread-1", false, "")
+	lists := len(srv.Requests("thread/loaded/list"))
+	if _, err := send("hello", false); err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	if !e.sched.codexWaits(run.ID) {
+		t.Fatal("the message was sent after the wait from the agent's start")
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"hello"}) {
+		t.Fatalf("turn/start inputs = %q, want the message", got)
+	}
+	if n := len(srv.Requests("thread/loaded/list")) - lists; n != 1 {
+		t.Fatalf("thread/loaded/list = %d reads for the message, want 1", n)
 	}
 }
 

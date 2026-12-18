@@ -198,7 +198,12 @@ func (c *Client) Busy() bool {
 // Send hands text to the terminal's thread: it steers the running turn, or
 // starts a turn when none runs. Either shows in the terminal.
 func (c *Client) Send(ctx context.Context, text string) error {
-	return c.send(ctx, text, true)
+	return c.send(ctx, "", text, true)
+}
+
+// SendTo is Send to thread, the main conversation a read just found.
+func (c *Client) SendTo(ctx context.Context, thread, text string) error {
+	return c.send(ctx, thread, text, true)
 }
 
 // StartTurn hands text to the terminal's thread as a new turn, and fails
@@ -207,16 +212,18 @@ func (c *Client) Send(ctx context.Context, text string) error {
 // shortcut: a turn that starts between the list and the turn/start still
 // takes text, until the app-server offers a start that refuses a running turn.
 func (c *Client) StartTurn(ctx context.Context, text string) error {
-	return c.send(ctx, text, false)
+	return c.send(ctx, "", text, false)
 }
 
-func (c *Client) send(ctx context.Context, text string, steer bool) error {
+func (c *Client) send(ctx context.Context, thread, text string, steer bool) error {
 	// A frozen app-server answers no read either.
 	readCtx, cancelRead := context.WithTimeout(ctx, sendTimeout)
 	defer cancelRead()
-	thread, err := c.Conversation(readCtx)
-	if err != nil {
-		return err
+	var err error
+	if thread == "" {
+		if thread, err = c.Conversation(readCtx); err != nil {
+			return err
+		}
 	}
 	turn, _ := c.runningTurn(readCtx, thread)
 	if err = readCtx.Err(); err != nil {
