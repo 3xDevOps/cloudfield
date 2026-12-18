@@ -16,6 +16,7 @@ when it gains a dependency outside the list in that file.
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
 | `fleet/v1` | What a worker and the fleet service that admits it say to each other | [docs/fleet.md](docs/fleet.md) |
+| `resources/v1` | On-demand observations from a worker | [docs/resources.md](docs/resources.md) |
 | `strict` | The check that refuses a message with an unknown field | [Rules for every protocol](#rules-for-every-protocol) |
 | `conformance` | The tests a worker passes | [Testing a worker](#testing-a-worker) |
 
@@ -43,6 +44,8 @@ same:
 - `link/v1/link_test.go`: every message and its encoding.
 - `fleet/v1/testdata/vectors.json`: every message, and every signed
   document with the seed of the key that signed it.
+- `resources/v1/testdata/vectors.json` pins the subscription, demand line,
+  exact sample bytes and signed request.
 - `signed/signed_test.go` and `placement/v1/grant_test.go`: an envelope and
   a grant signed with the Ed25519 key whose seed is 32 bytes of `0x01`.
 

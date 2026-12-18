@@ -182,20 +182,23 @@ func TestDecodeTakesOnlyTheSignersEncoding(t *testing.T) {
 	}
 }
 
-// A worker signs two kinds with its own key, and neither passes for the
-// other.
+// Use the same key and payload throughout so only the kind distinguishes the proofs.
 func TestWorkerKinds(t *testing.T) {
 	key := testKey(1)
-	for kind, other := range map[Kind]Kind{WorkerJoin: WorkerReport, WorkerReport: WorkerJoin} {
+	kinds := []Kind{WorkerJoin, WorkerReport, WorkerBatch, WorkerResourceSubscribe, WorkerResourceSample}
+	for i, kind := range kinds {
 		doc, err := Seal(key, kind, []byte(`{"version":1}`))
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
-		if _, err = Open(doc, kind, public(key)); err != nil {
-			t.Errorf("%s: %v", kind, err)
+		for j, expected := range kinds {
+			_, openErr := Open(doc, expected, public(key))
+			if (openErr == nil) != (i == j) {
+				t.Errorf("open %s as %s: %v", kind, expected, openErr)
+			}
 		}
-		if _, err = Open(doc, other, public(key)); err == nil {
-			t.Errorf("a %s opened as a %s", kind, other)
+		if limit(kind) != MaxBytes {
+			t.Errorf("%s: want an envelope limit of %d", kind, MaxBytes)
 		}
 		if _, err = Seal(key, kind, make([]byte, MaxBytes)); err == nil {
 			t.Errorf("%s: a document over %d bytes was sealed", kind, MaxBytes)

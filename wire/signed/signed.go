@@ -48,6 +48,9 @@ const (
 	WorkerJoin   Kind = "worker-join"
 	WorkerReport Kind = "worker-report"
 	WorkerBatch  Kind = "worker-batch"
+
+	WorkerResourceSubscribe Kind = "worker-resource-subscribe"
+	WorkerResourceSample    Kind = "worker-resource-sample"
 )
 
 // MaxBytes is the longest envelope a reader takes, and MaxLargeBytes the
@@ -70,7 +73,8 @@ func limit(kind Kind) int {
 	case Limits, Settings:
 		return MaxLargeBytes
 	case KeyCertificate, Floor, TeamCertificate, MachineCertificate, DenyList, OwnerStatement, ServeOrder,
-		PlacementGrant, PlacementLease, MachineOrder, LeaseCreate, WorkerJoin, WorkerReport, WorkerBatch:
+		PlacementGrant, PlacementLease, MachineOrder, LeaseCreate, WorkerJoin, WorkerReport, WorkerBatch,
+		WorkerResourceSubscribe, WorkerResourceSample:
 		return MaxBytes
 	}
 	return 0
