@@ -305,7 +305,7 @@ func (s *Scheduler) loginInReachLocked(member domain.MemberID, name string, rels
 		scope, known := scopes[agent]
 		for _, rel := range rels {
 			if !known || scope.reaches(rel) {
-				return fmt.Errorf("scheduler: %w cannot define %s while a session or sign-in of %s is open, which was started able to read ~/%s, where %s would keep its login; end it or keep the login elsewhere, then define %s again", ErrScopedSessions, name, agent, rel, name, name)
+				return fmt.Errorf("scheduler: %w cannot add %s because a session or sign-in of %s may still read ~/%s. End it or choose another login path, then try again", ErrScopedSessions, name, agent, rel)
 			}
 		}
 	}
