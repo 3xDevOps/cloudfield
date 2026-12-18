@@ -36,13 +36,15 @@ type engine struct {
 	// listErr, when set, fails List; unreadable fails State of its keys.
 	listErr    error
 	unreadable map[string]error
+	// failing fails every call that changes a VM.
+	failing error
 }
 
 func (e *engine) did(call, key string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls = append(e.calls, call+" "+key)
-	return nil
+	return e.failing
 }
 
 func (e *engine) Create(_ context.Context, spec runtime.Spec) error {
@@ -118,6 +120,8 @@ func (l *lists) sets() []string {
 type group struct {
 	mu    sync.Mutex
 	asked []string
+	// held is the VM keys the operator holds, each at generation 2.
+	held []string
 }
 
 func (g *group) Group(_ context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
@@ -126,9 +130,16 @@ func (g *group) Group(_ context.Context, req *hostpb.GroupRequest) (*hostpb.Grou
 	g.asked = append(g.asked, req.GetAction())
 	return &hostpb.GroupReply{Frozen: true, Fenced: true}, nil
 }
-func (g *group) Hold(string, int64, string) error                { return nil }
-func (g *group) Release(string, int64, string) error             { return nil }
-func (g *group) Of(string) (int64, []string)                     { return 0, nil }
+func (g *group) Hold(string, int64, string) error    { return nil }
+func (g *group) Release(string, int64, string) error { return nil }
+func (g *group) Of(key string) (int64, []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if slices.Contains(g.held, key) {
+		return 2, []string{"admin"}
+	}
+	return 0, nil
+}
 func (g *group) Operation(string, time.Duration) (func(), error) { return func() {}, nil }
 
 func (g *group) actions() []string {
@@ -212,12 +223,64 @@ func newHouse(t *testing.T) *house {
 		}
 	}
 
+	h.open()
+	return h
+}
+
+// open starts the session path and the machine's service over what the
+// machine holds.
+func (h *house) open() {
+	h.t.Helper()
 	h.s = h.start()
 	h.teams = hostvm.NewTeams(h.engine, h.egress, h.group, func() scheduler.MachineStatus { return scheduler.MachineStatus{} }, h.dir, h.s.Team,
 		func(string) (func(), error) { return func() {}, nil })
-	t.Cleanup(func() { _ = h.teams.Close() })
+	teams := h.teams
+	h.t.Cleanup(func() { _ = teams.Close() })
 	h.service = h.s.Residents(h.teams)
-	return h
+}
+
+// machineGeneration writes generation as the machine's record of the VM
+// of session run of team, for a service opened after it.
+func (h *house) machineGeneration(team, run string, generation int64) {
+	h.t.Helper()
+	path := filepath.Join(h.dir, "teams", team, "host", "generations.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	generations := map[string]int64{}
+	if err = json.Unmarshal(data, &generations); err != nil {
+		h.t.Fatal(err)
+	}
+	generations[run] = generation
+	if data, err = json.Marshal(generations); err != nil {
+		h.t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// restart stops the machine's agent and starts it again over the checks'
+// records as edit leaves them.
+func (h *house) restart(edit func(record *workercheck.VMRecord)) {
+	h.t.Helper()
+	h.s.Close()
+	if err := h.teams.Close(); err != nil {
+		h.t.Fatal(err)
+	}
+	store := workercheck.FileStore{Path: filepath.Join(h.dir, "host", "checks.json")}
+	state, err := store.Load()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for i := range state.VMs {
+		edit(&state.VMs[i])
+	}
+	if err = store.Save(state); err != nil {
+		h.t.Fatal(err)
+	}
+	h.open()
 }
 
 // on is the context of a call on a new link of the controller of team that
@@ -347,9 +410,9 @@ func TestAnEgressListIsSetForAControllersOwnGeneration(t *testing.T) {
 	}
 }
 
-// No call makes, starts or changes a VM yet, a controller's own included,
-// and the machine's group is no controller's.
-func TestNoControllerChangesAVMOrTheGroup(t *testing.T) {
+// No call makes, starts, ends or holds a VM yet, a controller's own
+// included, and the machine's group is no controller's.
+func TestNoControllerMakesOrEndsAVMOrChangesTheGroup(t *testing.T) {
 	h := newHouse(t)
 	first, _ := h.on(teamA, firstOfA)
 	if _, err := h.service.List(first, &hostpb.ListRequest{}); err != nil {
@@ -357,7 +420,7 @@ func TestNoControllerChangesAVMOrTheGroup(t *testing.T) {
 	}
 	asked := h.group.actions()
 
-	for _, op := range []string{"admit", "create", "boot", "stop", "end", "save", "restore", "pause", "resume", "hold", "release", "destroy", ""} {
+	for _, op := range []string{"admit", "create", "boot", "end", "restore", "hold", "release", "destroy", "start", ""} {
 		reply, err := h.service.Call(first, &hostpb.CallRequest{OpId: "op-" + op, RunId: "run-1", Generation: 2, Seq: 1, Op: op})
 		if err != nil || reply.GetStatus() != hostcall.StatusRefused || reply.GetOpId() != "op-"+op || reply.GetState() != nil {
 			t.Errorf("the call %q on a controller's own VM: %v, %v", op, reply, err)

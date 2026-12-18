@@ -2,10 +2,13 @@ package fleetsession
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"net"
+	"strings"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -30,8 +33,12 @@ import (
 // other, and a list gives the controller's VMs of the recorded generation
 // and reads nothing else of the machine. A session of another team, of the team's
 // other controller and one nobody has are refused alike. The machine's
-// group is not one controller's to freeze, thaw or read, and no call that
-// makes, starts or changes a VM is taken yet.
+// group is not one controller's to freeze, thaw or read.
+//
+// A controller pauses, resumes, stops and saves its own VM of the
+// generation the checks and the machine both record, and is answered a
+// repeat of its own call alone. No call that makes, starts or removes a VM
+// is taken yet.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
@@ -63,11 +70,62 @@ func refused(err error) error {
 	return status.Errorf(codes.PermissionDenied, "this link speaks for no team: %v", err)
 }
 
+// taken is the calls a controller makes on its own VM: those that change
+// a VM that exists and start none.
+var taken = map[string]bool{"pause": true, "resume": true, "stop": true, "save": true}
+
 func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if _, err := r.sessions.Team(ctx); err != nil {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
 		return nil, refused(err)
 	}
-	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: "this machine takes no call on a VM from a team's controller yet"}, nil
+	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
+	// A call with no operation asks for the answer to an earlier one.
+	if op := req.GetOp(); !taken[op] && (op != "" || req.GetOpId() == "") {
+		reply.Error = "this machine does not take that call on a VM from a team's controller yet"
+		return reply, nil
+	}
+	record, err := r.sessions.worker.VM(l, req.GetRunId())
+	if errors.Is(err, workercheck.ErrNoSuchSession) {
+		reply.Error = "no such session"
+		return reply, nil
+	}
+	if err != nil {
+		return nil, refused(err)
+	}
+	if _, err = r.teams.VMKey(ctx, req.GetRunId(), req.GetGeneration()); err != nil || req.GetGeneration() != record.Generation {
+		reply.Error = fmt.Sprintf("the session has no VM of generation %d on this machine", req.GetGeneration())
+		return reply, nil
+	}
+	id := callID(record.Controller, req)
+	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
+		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: req.GetOp(),
+	})
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "this machine cannot take the call")
+	}
+	reply.Status, reply.Repeat, reply.State = answer.GetStatus(), answer.GetRepeat(), answer.GetState()
+	// The machine's own words name its paths and its other VMs.
+	switch {
+	case hostcall.NeverReceived(answer):
+		reply.Error = strings.ReplaceAll(answer.GetError(), id, req.GetOpId())
+	case answer.GetStatus() == hostcall.StatusRefused:
+		reply.Error = "this machine refused the call"
+	case answer.GetStatus() == hostcall.StatusFailed:
+		reply.Error = "this machine could not carry out the call"
+	case answer.GetStatus() == hostcall.StatusInterrupted:
+		reply.Error = "this machine stopped during the call, which may have run"
+	}
+	return reply, nil
+}
+
+// callID names a call in the team's record of calls and answers by who
+// made it and the VM it is on as well as its own ID, so that one ID from
+// two controllers, or for two sessions or generations, is two calls and
+// neither is answered with the other's answer.
+func callID(controller string, req *hostpb.CallRequest) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %d %q", controller, req.GetRunId(), req.GetGeneration(), req.GetOpId()))
+	return hex.EncodeToString(sum[:])
 }
 
 func (r *Residents) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {

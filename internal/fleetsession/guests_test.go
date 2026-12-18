@@ -168,22 +168,7 @@ func (g *guestHouse) replace(team, run string, generation int64) {
 	if err := g.teams.Close(); err != nil {
 		g.t.Fatal(err)
 	}
-	path := filepath.Join(g.dir, "teams", team, "host", "generations.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		g.t.Fatal(err)
-	}
-	generations := map[string]int64{}
-	if err = json.Unmarshal(data, &generations); err != nil {
-		g.t.Fatal(err)
-	}
-	generations[run] = generation
-	if data, err = json.Marshal(generations); err != nil {
-		g.t.Fatal(err)
-	}
-	if err = os.WriteFile(path, data, 0o600); err != nil {
-		g.t.Fatal(err)
-	}
+	g.machineGeneration(team, run, generation)
 	g.teams = hostvm.NewTeams(g.engine, g.egress, g.group, func() scheduler.MachineStatus { return scheduler.MachineStatus{} }, g.dir, g.s.Team,
 		func(string) (func(), error) { return func() {}, nil })
 	g.t.Cleanup(func() { _ = g.teams.Close() })
