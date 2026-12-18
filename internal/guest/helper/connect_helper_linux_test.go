@@ -7,11 +7,56 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
 const keeperSocket = keeperRoot + "/k1/keeper.sock"
+
+// parked waits until a goroutine's stack satisfies at, as one that waits
+// for a lock the test holds.
+func parked(t *testing.T, name string, at func(stack []string) bool) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(stepBound); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		n := runtime.Stack(buf, true)
+		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+			var calls []string
+			for _, line := range strings.Split(g, "\n") {
+				if !strings.HasPrefix(line, "\t") {
+					calls = append(calls, line)
+				}
+			}
+			if at(calls) {
+				return
+			}
+		}
+	}
+	t.Fatalf("%s: no goroutine got there within %s", name, stepBound)
+}
+
+// waitsFor reports a goroutine parked on lock, such as "sync.(*Mutex).Lock",
+// in a call of caller, whose stack holds each of within.
+func waitsFor(lock, caller string, within ...string) func([]string) bool {
+	return func(calls []string) bool {
+		if !strings.Contains(calls[0], " [sync.") {
+			return false
+		}
+		i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, lock+"(") })
+		if i < 0 || i+1 == len(calls) || !strings.Contains(calls[i+1], caller) {
+			return false
+		}
+		for _, w := range within {
+			if !slices.ContainsFunc(calls, func(c string) bool { return strings.Contains(c, w) }) {
+				return false
+			}
+		}
+		return true
+	}
+}
 
 func TestAHangUpKeepsWhatTheConnectionReadBeforeIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.sock")
@@ -29,29 +74,40 @@ func TestAHangUpKeepsWhatTheConnectionReadBeforeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = peer.Close() }()
-	// The pump waits in its read. With the stream held, the hang-up and a
-	// reader queue for it, and the pump reads x and queues behind them.
-	time.Sleep(50 * time.Millisecond)
+	parked(t, "the pump's read", func(calls []string) bool {
+		return strings.Contains(calls[0], " [IO wait") &&
+			slices.ContainsFunc(calls, func(c string) bool { return strings.Contains(c, "(*output).pump(") }) &&
+			slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "os.(*File).Read(") })
+	})
+	// With the stream held, the hang-up and then a reader of the stream's
+	// end wait for it, and the pump reads x and waits behind them.
 	p.stdout.mu.Lock()
 	go p.hangUp()
-	time.Sleep(50 * time.Millisecond)
-	read := make(chan []byte, 1)
+	parked(t, "the hang-up", waitsFor("sync.(*Mutex).Lock", "(*output).", "(*process).hangUp("))
+	type end struct {
+		at     int64
+		closed bool
+	}
+	ends := make(chan end, 1)
 	go func() {
-		_, got, _, _ := p.stdout.readAt(t.Context(), 0, 1<<10)
-		read <- got
+		at, _, closed, _ := p.stdout.readAt(t.Context(), -1, 0)
+		ends <- end{at, closed}
 	}()
-	time.Sleep(50 * time.Millisecond)
+	parked(t, "the reader", waitsFor("sync.(*Mutex).Lock", "(*output).readAt("))
 	if _, err = io.WriteString(peer, "x"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	parked(t, "the pump's append", waitsFor("sync.(*Mutex).Lock", "(*output).append("))
 	p.stdout.mu.Unlock()
-	var got []byte
-	within(t, "the read", func() { got = <-read })
-	if string(got) != "x" {
-		t.Fatalf("the reader got %q before the stream's end, want x", got)
+	var seen end
+	within(t, "the reader", func() { seen = <-ends })
+	if seen.closed && seen.at == 0 {
+		t.Fatal("the stream ended before x, which the pump had read")
 	}
 	within(t, "the connection's end", func() { <-p.done })
+	if _, got, closed, readErr := p.stdout.readAt(t.Context(), 0, 1<<10); readErr != nil || string(got) != "x" || closed {
+		t.Fatalf("the stream holds %q, closed %v: %v; want x", got, closed, readErr)
+	}
 	if _, rest, closed, readErr := p.stdout.readAt(t.Context(), 1, 1<<10); readErr != nil || !closed || len(rest) != 0 {
 		t.Fatalf("after x the stream holds %q, closed %v: %v", rest, closed, readErr)
 	}
@@ -74,7 +130,7 @@ func TestAConnectEndedWhileItWaitedForTheTableDialsNothing(t *testing.T) {
 		ended <- table.connectHelper(ctx, helperStart("a", "one").GetHelper(), "late", keeperSocket)
 	}()
 	<-resolving
-	time.Sleep(50 * time.Millisecond)
+	parked(t, "the call", waitsFor("sync.(*Mutex).Lock", "(*processes).connect("))
 	cancel()
 	table.procs.mu.Unlock()
 	if err := <-ended; !errors.Is(err, context.Canceled) {
@@ -98,6 +154,9 @@ func endAfterTheDial(t *testing.T, table *slots, l *net.UnixListener, id string)
 	}()
 	_ = l.SetDeadline(time.Now().Add(stepBound))
 	peer, err := l.Accept()
+	if err == nil {
+		parked(t, "the call", waitsFor("sync.(*Mutex).Lock", "(*slots).connectHelper("))
+	}
 	cancel()
 	s.connMu.Unlock()
 	if err != nil {

@@ -185,9 +185,10 @@ func (s *slot) dialDir(dir string) string {
 // does as the slot's user. PID 1 resolves the rest beneath the directory it
 // keeps for the slot, following no link, and enters none of the slot's
 // mount namespaces, so nothing a process of the slot mounts in its own
-// changes what is dialled. A call whose context ended answers the context's
-// error: one that ended before the dial dials nothing, and one that ended
-// after it leaves no connection.
+// changes what is dialled. The last check of the call's context is the one
+// under connMu, right before the call records the connection: a call whose
+// context ended by then answers the context's error and leaves no
+// connection, and one past it succeeds even if its caller no longer waits.
 func (t *slots) connectHelper(ctx context.Context, ref *guestpb.HelperRef, id, path string) error {
 	s, err := t.held(ref)
 	if err != nil {

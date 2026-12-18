@@ -534,7 +534,7 @@ func TestAConnectThatEndedWhileItWaitedDialsNothing(t *testing.T) {
 	go func() {
 		ended <- table.connectHelper(ctx, helperStart("a", "one").GetHelper(), "late", keeperRoot+"/k1/keeper.sock")
 	}()
-	time.Sleep(50 * time.Millisecond)
+	parked(t, "the call", waitsFor("sync.(*RWMutex).RLock", "(*slots).connectHelper("))
 	cancel()
 	s.op.Unlock()
 	if err := <-ended; !errors.Is(err, context.Canceled) {
@@ -564,8 +564,7 @@ func TestAConnectRefusesAHelperThatLeftWhileItWaited(t *testing.T) {
 		go func() {
 			ended <- table.connectHelper(t.Context(), helperStart("a", "one").GetHelper(), "x", keeperRoot+"/k1/keeper.sock")
 		}()
-		// The call finds the slot and waits for it.
-		time.Sleep(50 * time.Millisecond)
+		parked(t, "the call", waitsFor("sync.(*RWMutex).RLock", "(*slots).connectHelper("))
 		leave(table, s)
 		s.op.Unlock()
 		if err := <-ended; !errors.Is(err, errStale) {

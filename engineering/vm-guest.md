@@ -1244,12 +1244,15 @@ What a caller of `guest.Client.ConnectHelper` gets:
   call, which answers `UNIMPLEMENTED`.
 - The call waits while `StartHelper`, `FreezeHelper`, `QuiesceHelper` or
   `RemoveHelper` of the same helper runs, which can outlast the caller's
-  deadline by the length of a removal. A call whose context ended
-  before it answered returns the context's error, also where the path
-  or the dial failed, and leaves no connection.
-- A call that made the connection but whose answer the caller never
-  received leaves a connection under that ID until the caller removes
-  the helper; a caller that tries again uses a new ID.
+  deadline by the length of a removal. The call checks its context for
+  the last time right before it records the connection with the helper.
+  A call whose context ended by then returns the context's error, also
+  where the path or the dial failed, and leaves no connection.
+- A call past that check succeeds even if its caller no longer waits.
+  A call that made the connection but whose answer the caller never
+  received leaves a connection under that ID until the connection ends
+  or the caller removes the helper; a caller that tries again uses a new
+  ID.
 
 PID 1 passes `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`, `SIGUSR2`,
 `SIGALRM` and `SIGWINCH` on to the main process, as `docker-init` does. When
