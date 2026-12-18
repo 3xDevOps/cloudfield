@@ -251,6 +251,9 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	// left beside a login, its conversation, a new file.
 	for _, name := range []string{"a", "b"} {
 		v.sh(t, "h"+name, fmt.Sprintf(`echo %[1]s > "$HOME/.agent/notes.txt" && echo %[1]s > "$HOME/made.txt" && echo %[1]s > "$HOME/.agent/talks/one.txt" && echo %[1]s-transcript > "$HOME/.agent/talks/%[1]s.jsonl" && echo %[1]s > "$HOME/.agent/login/beside.json" && chmod 640 "$HOME/.agent/talks/old.txt"`, name))
+		// Its conversations also go in directories the home does not have
+		// yet, with modes of their own.
+		v.sh(t, "h"+name, fmt.Sprintf(`d="$HOME/.agent/talks/new-%[1]s" && mkdir -p "$d/deeper" && chmod 750 "$d" && chmod 711 "$d/deeper" && echo %[1]s-new > "$d/one.txt" && echo %[1]s-deeper > "$d/deeper/two.txt"`, name))
 	}
 	// A layer holds all of a file its helper changed only the mode of: the
 	// copy of the conversations reads the layer's files.
@@ -336,7 +339,8 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		}
 		for range 2 {
 			copied, copyErr := v.client.CopyHelperHome(t.Context(), s.Ref, false)
-			if copyErr != nil || !slices.Equal(copied.Copied, []string{vmHome + "/.agent/talks/" + name + ".jsonl"}) ||
+			talks := vmHome + "/.agent/talks/"
+			if copyErr != nil || !slices.Equal(copied.Copied, []string{talks + name + ".jsonl", talks + "new-" + name + "/deeper/two.txt", talks + "new-" + name + "/one.txt"}) ||
 				!slices.Equal(copied.Kept, []string{vmHome + "/.agent/talks/old.txt", vmHome + "/.agent/talks/one.txt"}) || len(copied.Refused) != 0 || copied.Dropped {
 				t.Fatalf("the copy of helper %s's conversations: %+v, %v", name, copied, copyErr)
 			}
@@ -348,8 +352,27 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		if statErr != nil || transcript.Sys().(*syscall.Stat_t).Uid != 1000 || host(".agent/talks/"+name+".jsonl") != name+"-transcript" {
 			t.Fatalf("the host home holds %v, %v of helper %s's transcript", transcript, statErr, name)
 		}
+		// The directories the copy made are the home owner's, with the
+		// modes the helper gave them, for the session and on the host.
+		made := ".agent/talks/new-" + name
+		if got := v.sh(t, "", fmt.Sprintf(`d="$HOME/%s" && cat "$d/one.txt" "$d/deeper/two.txt" && stat -c '%%u:%%g %%a' "$d" "$d/deeper"`, made)); got != name+"-new\n"+name+"-deeper\n1000:1000 750\n1000:1000 711" {
+			t.Fatalf("the session reads %q of the directories helper %s's copy made", got, name)
+		}
+		owner, statErr := os.Stat(filepath.Join(home, ".agent/talks"))
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		for dir, mode := range map[string]os.FileMode{made: 0o750, made + "/deeper": 0o711} {
+			info, dirErr := os.Stat(filepath.Join(home, dir))
+			if dirErr != nil || info.Mode().Perm() != mode || info.Sys().(*syscall.Stat_t).Uid != 1000 || info.Sys().(*syscall.Stat_t).Gid != owner.Sys().(*syscall.Stat_t).Gid {
+				t.Fatalf("the host home holds %s as %v, %v, want mode %v and the owner of the directory it is in", dir, info, dirErr, mode)
+			}
+		}
+		if got := host(made+"/one.txt") + " " + host(made+"/deeper/two.txt"); got != name+"-new "+name+"-deeper" {
+			t.Fatalf("the host home holds %q in the directories helper %s's copy made", got, name)
+		}
 	}
-	if got := v.sh(t, "", `cat "$HOME/.agent/talks/a.jsonl" "$HOME/.agent/talks/b.jsonl" "$HOME/.agent/talks/one.txt" "$HOME/.agent/talks/old.txt"; ls -A "$HOME/.agent/talks" | wc -l`); got != "a-transcript\nb-transcript\ntalk-1\nold-1\n4" {
+	if got := v.sh(t, "", `cat "$HOME/.agent/talks/a.jsonl" "$HOME/.agent/talks/b.jsonl" "$HOME/.agent/talks/one.txt" "$HOME/.agent/talks/old.txt"; ls -A "$HOME/.agent/talks" | wc -l`); got != "a-transcript\nb-transcript\ntalk-1\nold-1\n6" {
 		t.Fatalf("the session reads %q of the conversations", got)
 	}
 	_, left := v.run(t, "", "0:0", `ls -d /run/aether-guest/helpers/h* /run/aether-guest/data/helpers/h* /sys/fs/cgroup/session/helpers/*/ 2>/dev/null | grep -c .; grep -c -e aether-guest/helpers/ -e cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)

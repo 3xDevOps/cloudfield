@@ -460,8 +460,8 @@ func (c *homeCopy) entry(src int, name string, to *homeDir) error {
 		return fmt.Errorf("%s in the helper's layer: %w", at, err)
 	}
 	kind := st.Mode & unix.S_IFMT
-	// A link in the layer to a file of another owner would give the home's
-	// owner that file's content.
+	// The copy takes only what the home's owner owns; a hard link in the
+	// layer can name a file of any owner.
 	if (kind == unix.S_IFDIR || kind == unix.S_IFREG) && int(st.Uid) != c.uid {
 		c.refuse(at, "not the helper's file")
 		return nil
