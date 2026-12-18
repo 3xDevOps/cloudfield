@@ -211,6 +211,14 @@ type CaptureRuntime interface {
 	EndCapture(ID)
 }
 
+// ColdCaptureRuntime optionally reports, until EndCapture, whether the last
+// BootForCapture of a container started it with that main process: its
+// processes are none of the session's, unlike those of a saved container it
+// restored or a halted one it ran again.
+type ColdCaptureRuntime interface {
+	CaptureCold(ID) bool
+}
+
 type captureKey struct{}
 
 // ForCapture marks ctx as the capture's own, which a container booted for

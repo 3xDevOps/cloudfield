@@ -2783,7 +2783,11 @@ For F6, set a limit on awake sessions or a CPU floor so a request that
 has to wait for capacity stays in the queue across a restart.
 
 A release whose work is not proven is taken back: the sandbox stays asleep
-with its disks, and the server tries again an hour later.
+with its disks, and the server tries again an hour later. A session VM the
+release loaded to commit the work stays asleep in memory, paused, until
+`--vm-unload-after` saves it to disk again; an operator hold keeps it in
+memory. One the release had to start from its disks is stopped, and the
+next message starts it from its disks.
 
 The server log is the record. `scheduler: timed release due` names the
 session, the rule and the time. `scheduler: timed release held` adds the

@@ -9,7 +9,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-var _ runtime.CaptureRuntime = (*Runtime)(nil)
+var (
+	_ runtime.CaptureRuntime     = (*Runtime)(nil)
+	_ runtime.ColdCaptureRuntime = (*Runtime)(nil)
+)
 
 // captureMain is the main process of a VM booted for capture.
 var captureMain = []string{"/bin/sh", "-c", "exec sleep infinity"}
@@ -38,6 +41,7 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", key)
 	}
 	r.vms.setFlag(r.vms.captured, key, true)
+	r.vms.setFlag(r.vms.coldCapture, key, false)
 	r.vms.setFlag(r.vms.capture, key, true)
 	defer r.vms.setFlag(r.vms.capture, key, false)
 	if rec.Saved {
@@ -72,12 +76,24 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		}
 		return nil
 	}
-	return r.vms.startLocked(ctx, key)
+	if err = r.vms.startLocked(ctx, key); err != nil {
+		return err
+	}
+	r.vms.setFlag(r.vms.coldCapture, key, true)
+	return nil
+}
+
+// CaptureCold reports whether the last BootForCapture of id started it from
+// its disks with captureMain, until EndCapture.
+func (r *Runtime) CaptureCold(id runtime.ID) bool {
+	key, ok := vmKey(id)
+	return ok && r.vms.flag(r.vms.coldCapture, key)
 }
 
 // EndCapture lets id's VM serve git to every caller again, and be frozen.
 func (r *Runtime) EndCapture(id runtime.ID) {
 	if key, ok := vmKey(id); ok {
 		r.vms.setFlag(r.vms.captured, key, false)
+		r.vms.setFlag(r.vms.coldCapture, key, false)
 	}
 }

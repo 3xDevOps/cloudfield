@@ -301,7 +301,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if releasing {
 		withdrew = s.withdrawRequests(ctx, entry)
 	}
-	s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
+	wasFinal := s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
 	if withdrew != "" && enhanced {
 		notice := withdrawnNoticeNote
 		if intent.Disk {
@@ -323,6 +323,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if intent.Timed != nil {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
+			s.putBackTaken(ctx, entry, cid, wasFinal)
 			return
 		}
 	}
@@ -385,8 +386,9 @@ func (s *Scheduler) holdForEnd(ctx context.Context, run domain.RunID) (context.C
 // end saves them. A spare's sandbox ends first, without a word from its
 // guest, whose vCPUs are stopped while it waits: nothing of it is kept. A
 // release keeps the messages held for the session, and a terminal
-// session's record that its agent is not running.
-func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runtime.ID, still, spare bool) {
+// session's record that its agent is not running. It returns whether the
+// branch's name was final before.
+func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runtime.ID, still, spare bool) (wasFinal bool) {
 	run := entry.runID
 	if spare {
 		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && cid != "" {
@@ -400,7 +402,7 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 	// none starts after it: it runs git in the sandbox frozen below and
 	// starts again the watch stopped below.
 	entry.branchMu.Lock()
-	entry.branchFinal = true
+	wasFinal, entry.branchFinal = entry.branchFinal, true
 	entry.branchMu.Unlock()
 	s.cfg.Git.StopDiffWatch(run)
 	// A sandbox that stands still runs nothing to stop, and the guest of a
