@@ -270,8 +270,9 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 	if reply = call(first, false, "op-stop", "stop", 4); reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("the stop: status %q", reply.GetStatus())
 	}
-	if v := state(first); v.Booted {
-		t.Fatal("the stopped VM is booted")
+	// Booted says a VM has booted once, so a stopped one still has it.
+	if v := state(first); !v.Exited || v.UnitActive || v.Boots != 1 {
+		t.Fatalf("the stopped VM: exited %t, unit active %t, %d boots", v.Exited, v.UnitActive, v.Boots)
 	}
 	if _, now := second.boots(1); now != ids[second] {
 		t.Fatal("the other team's guest did not run on through the stop")
