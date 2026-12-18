@@ -76,7 +76,7 @@ func (s *service) Info(context.Context, *guestpb.InfoRequest) (*guestpb.InfoRepl
 	reply := &guestpb.InfoReply{Protocol: guest.Protocol, Version: version.String(), BootId: s.bootID, BootError: s.bootError}
 	if s.helpers != nil {
 		reply.Capabilities = []string{guest.HelpersCapability}
-		reply.HelperLacks = []string{guest.HelperLacksHome, guest.HelperLacksLoginBroker, guest.HelperLacksDocker, guest.HelperLacksLiveDiff}
+		reply.HelperLacks = []string{guest.HelperLacksHome, guest.HelperLacksDocker, guest.HelperLacksLiveDiff}
 	}
 	return reply, nil
 }

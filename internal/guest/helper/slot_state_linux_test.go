@@ -1,0 +1,213 @@
+//go:build linux
+
+package helper
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+)
+
+// homeStart is a helper that gets the home /home/dev as its own layer, with
+// a state directory of its own in it and a socket a loopback port reaches.
+func homeStart(run string) *guestpb.StartHelperRequest {
+	req := helperStart(run, "one")
+	req.Sockets = []*guestpb.HelperSocket{{Port: guest.HelperPortBase, Path: "/run/agent-broker/broker.sock"}}
+	req.Overlay = []string{"/home/dev"}
+	req.Private = []string{"/home/dev/.agent/state"}
+	req.Seed = []string{"/home/dev/.agent/state/config.json"}
+	req.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/agent-broker/broker.sock"}}
+	return req
+}
+
+func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
+	cfg := guest.Config{Checkouts: []guest.CheckoutMount{{Key: "co", Target: "/home/dev/project"}}}
+	table, err := newSlots(t.TempDir(), nil, cfg, (&countedSlots{}).system())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = table.start(t.Context(), homeStart("a")); err != nil {
+		t.Fatal(err)
+	}
+	s := table.byRun["a"]
+	s.cgroup = filepath.Join(slotCgroups, "a")
+	// What the VM has mounted: the home, a login file and a program
+	// directory in it, the session's own state directory with a mount
+	// inside, the checkout with one, and the guest's own.
+	mounts := map[string]bool{}
+	for _, point := range []string{
+		"/", "/home/dev", "/home/dev/.agent/login.json", "/home/dev/.local/bin",
+		"/home/dev/.agent/state", "/home/dev/.agent/state/inner",
+		"/home/dev/project", "/home/dev/project/vendor", privateDir + "/data", "/tmp",
+	} {
+		mounts[point] = true
+	}
+	view := table.viewOf(s, 7, func(string) bool { return true }, mounts)
+	at := map[string]viewBind{}
+	for i, b := range view.Binds {
+		if _, twice := at[b.Target]; twice {
+			t.Errorf("%s is bound twice", b.Target)
+		}
+		at[b.Target] = b
+		for _, later := range view.Binds[i+1:] {
+			if strings.HasPrefix(b.Target, later.Target+"/") {
+				t.Errorf("%s is bound before %s, which then covers it", b.Target, later.Target)
+			}
+		}
+	}
+	if home := at["/home/dev"]; home.Source != s.overlay(0) || home.ReadOnly {
+		t.Errorf("the home is bound as %+v, want the helper's own layer %s", home, s.overlay(0))
+	}
+	for _, again := range []string{"/home/dev/.agent/login.json", "/home/dev/.local/bin"} {
+		if b := at[again]; b.Source != again || !b.ReadOnly {
+			t.Errorf("the VM's mount %s is bound as %+v, want itself, read-only", again, b)
+		}
+	}
+	if state := at["/home/dev/.agent/state"]; state.Source != s.private(0) || state.ReadOnly {
+		t.Errorf("the state directory is bound as %+v, want the helper's own %s", state, s.private(0))
+	}
+	if tree := at["/home/dev/project"]; tree.Source == "/home/dev/project" || tree.ReadOnly {
+		t.Errorf("the checkout is bound as %+v, want the helper's tree", tree)
+	}
+	for _, hidden := range []string{"/home/dev/.agent/state/inner", "/home/dev/project/vendor", privateDir + "/data", "/"} {
+		if b, bound := at[hidden]; bound {
+			t.Errorf("%s is bound as %+v, want it left out", hidden, b)
+		}
+	}
+	// A helper without a layer over the home binds none of the VM's mounts
+	// again: they are still there, read-only.
+	plain := helperStart("b", "one")
+	if err = table.start(t.Context(), plain); err != nil {
+		t.Fatal(err)
+	}
+	b := table.byRun["b"]
+	b.cgroup = filepath.Join(slotCgroups, "b")
+	for _, bind := range table.viewOf(b, 7, func(string) bool { return true }, mounts).Binds {
+		if bind.Target == "/home/dev" || strings.HasPrefix(bind.Target, "/home/dev/.") {
+			t.Errorf("a helper without a layer binds %+v", bind)
+		}
+	}
+}
+
+func TestStartHelperRefusesStateOutsideWhatItNames(t *testing.T) {
+	table, err := newSlots(t.TempDir(), nil, slotCheckouts, (&countedSlots{}).system())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*guestpb.StartHelperRequest){
+		"the root as a layer":               func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/"} },
+		"a layer of the guest's own":        func(r *guestpb.StartHelperRequest) { r.Overlay = []string{privateDir + "/data"} },
+		"a layer over the guest's own":      func(r *guestpb.StartHelperRequest) { r.Overlay = []string{filepath.Dir(privateDir)} },
+		"a layer that is not clean":         func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev/../x"} },
+		"a layer inside another":            func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev", "/home/dev/.agent"} },
+		"a layer that is a private one too": func(r *guestpb.StartHelperRequest) { r.Overlay = []string{"/home/dev/.agent/state"} },
+		"a seed outside a private one":      func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/login.json"} },
+		"a seed that is a private one":      func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/state"} },
+		"a seed that climbs out":            func(r *guestpb.StartHelperRequest) { r.Seed = []string{"/home/dev/.agent/state/../login.json"} },
+		"a loopback to the session's socket": func(r *guestpb.StartHelperRequest) {
+			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/aether/coord3.sock"}}
+		},
+		"a loopback to no socket": func(r *guestpb.StartHelperRequest) {
+			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/agent-broker/other.sock"}}
+		},
+		"a loopback on port 0": func(r *guestpb.StartHelperRequest) {
+			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 0, Path: "/run/agent-broker/broker.sock"}}
+		},
+		"a loopback past the last port": func(r *guestpb.StartHelperRequest) {
+			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 1 << 16, Path: "/run/agent-broker/broker.sock"}}
+		},
+		"a loopback port named twice": func(r *guestpb.StartHelperRequest) {
+			r.Loopbacks = append(r.Loopbacks, r.Loopbacks[0])
+		},
+	} {
+		req := homeStart("a")
+		change(req)
+		if err = table.start(t.Context(), req); !errors.Is(err, errInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err = table.start(t.Context(), homeStart("a")); err != nil {
+		t.Fatalf("the helper as it stands: %v", err)
+	}
+	// Each helper's loopback reaches a socket in its own directory.
+	if err = table.start(t.Context(), homeStart("b")); err != nil {
+		t.Fatal(err)
+	}
+	a, b := table.byRun["a"], table.byRun["b"]
+	pathA, pathB := table.localSocket(a, a.rec.Loopbacks[0].Path), table.localSocket(b, b.rec.Loopbacks[0].Path)
+	if pathA == pathB || !strings.HasPrefix(pathA, a.dir()+"/") || !strings.HasPrefix(pathB, b.dir()+"/") {
+		t.Fatalf("the loopbacks relay to %s and %s, want one in each helper's own directory", pathA, pathB)
+	}
+}
+
+func TestSeedsFillAHelpersPrivateDirectoryOnce(t *testing.T) {
+	root := t.TempDir()
+	state, own, outside := filepath.Join(root, "vm", "state"), filepath.Join(root, "own"), filepath.Join(root, "outside")
+	for _, dir := range []string{filepath.Join(state, "cache"), own, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(state, "config.json"), "login")
+	write(filepath.Join(state, "cache", "onboarding.json"), "done")
+	write(filepath.Join(outside, "secret"), "not the session's")
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(state, "link")); err != nil {
+		t.Fatal(err)
+	}
+	rec := slotRecord{Run: "a", UID: os.Getuid(), GID: os.Getgid(), Private: []string{state}}
+	for _, f := range []string{"config.json", "cache/onboarding.json", "link", "missing.json"} {
+		rec.Seed = append(rec.Seed, filepath.Join(state, f))
+	}
+	private := func(int) string { return own }
+	if err := seedPrivate(rec, private); err != nil {
+		t.Fatal(err)
+	}
+	read := func(rel string) string {
+		data, err := os.ReadFile(filepath.Join(own, rel))
+		if err != nil {
+			return "<" + err.Error() + ">"
+		}
+		return string(data)
+	}
+	if got := []string{read("config.json"), read("cache/onboarding.json")}; !slices.Equal(got, []string{"login", "done"}) {
+		t.Fatalf("the seeded files read %q", got)
+	}
+	for _, absent := range []string{"link", "missing.json"} {
+		if _, err := os.Lstat(filepath.Join(own, absent)); err == nil {
+			t.Errorf("%s was seeded", absent)
+		}
+	}
+	// The helper changed its copy and the VM its file: a repeat, as after a
+	// guest restart, keeps the helper's.
+	write(filepath.Join(own, "config.json"), "the helper's")
+	write(filepath.Join(state, "config.json"), "the session's later one")
+	if err := seedPrivate(rec, private); err != nil {
+		t.Fatal(err)
+	}
+	if got := read("config.json"); got != "the helper's" {
+		t.Fatalf("a repeated seed left %q in the helper's file", got)
+	}
+	// The helper put a link where a seed goes: nothing is written through it.
+	if err := os.RemoveAll(filepath.Join(own, "cache")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(own, "cache")); err != nil {
+		t.Fatal(err)
+	}
+	_ = seedPrivate(rec, private)
+	if _, err := os.Lstat(filepath.Join(outside, "onboarding.json")); err == nil {
+		t.Fatal("a seed was written through a link out of the private directory")
+	}
+}

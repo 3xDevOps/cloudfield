@@ -262,7 +262,7 @@ func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 		}
 		s := table.byRun[run]
 		s.cgroup = filepath.Join(slotCgroups, run)
-		views[run] = table.viewOf(s, 7, func(string) bool { return true })
+		views[run] = table.viewOf(s, 7, func(string) bool { return true }, nil)
 	}
 	sources := map[string]string{}
 	for run, view := range views {

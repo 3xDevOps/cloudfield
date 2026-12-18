@@ -18,9 +18,6 @@ const (
 	// HelperLacksHome: the helper writes nothing of the session's home, and
 	// the directories HelperSpec.Private gives it start empty.
 	HelperLacksHome = "home"
-	// HelperLacksLoginBroker: the helper reaches no loopback relay of the
-	// VM, such as an agent's login broker.
-	HelperLacksLoginBroker = "login-broker"
 	// HelperLacksDocker: the nested Docker socket is hidden from the helper.
 	HelperLacksDocker = "docker"
 	// HelperLacksLiveDiff: the git service does not watch the helper's
@@ -65,12 +62,22 @@ type HelperFile struct {
 // are directories of the VM the helper gets an empty one of its own over;
 // beyond them, its trees, /tmp and /dev/shm, it writes nothing of the VM.
 type HelperSpec struct {
-	Ref      HelperRef
-	Trees    []HelperTree
-	Sockets  []Socket
-	Files    []HelperFile
-	Private  []string
-	UID, GID int
+	Ref     HelperRef
+	Trees   []HelperTree
+	Sockets []Socket
+	Files   []HelperFile
+	Private []string
+	// Overlay are directories of the VM, such as the home, the helper sees
+	// through a layer of its own: its writes there stay in the layer and
+	// go with the helper.
+	Overlay []string
+	// Seed are files, each inside a Private directory, copied once from
+	// what the VM shows there into the helper's own.
+	Seed []string
+	// Loopbacks are ports of the helper's own 127.0.0.1, each relayed to
+	// the one of Sockets its Path names.
+	Loopbacks []Loopback
+	UID, GID  int
 }
 
 // HelperSample is what one helper's cgroup and trees hold.
@@ -91,7 +98,13 @@ type HelperSample struct {
 // StartHelper makes the helper's place in the VM. A repeat for the same
 // incarnation changes nothing.
 func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
-	req := &guestpb.StartHelperRequest{Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID), Private: spec.Private}
+	req := &guestpb.StartHelperRequest{
+		Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID),
+		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed,
+	}
+	for _, l := range spec.Loopbacks {
+		req.Loopbacks = append(req.Loopbacks, &guestpb.HelperLoopback{Port: uint32(l.Port), Path: l.Path})
+	}
 	for _, t := range spec.Trees {
 		req.Trees = append(req.Trees, &guestpb.HelperTree{Key: t.Key, ParentKey: t.ParentKey, Commit: t.Commit, Branch: t.Branch})
 	}

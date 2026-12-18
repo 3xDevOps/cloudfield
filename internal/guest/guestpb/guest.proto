@@ -92,9 +92,8 @@ message InfoReply {
   // helper_lacks names what a helper beside the session does not get from
   // this guest, each a reason to give a helper that needs it a VM of its
   // own: "home" (it writes nothing of the session's home; its private
-  // directories start empty), "login-broker" (it reaches no loopback relay
-  // of the VM), "docker" (the nested Docker socket is hidden) and
-  // "live-diff" (the git service does not watch its trees).
+  // directories start empty), "docker" (the nested Docker socket is hidden)
+  // and "live-diff" (the git service does not watch its trees).
   repeated string helper_lacks = 6;
 }
 
@@ -371,6 +370,25 @@ message StartHelperRequest {
   // own over, which it may write. Everything else it sees of the VM,
   // beyond its trees, /tmp and /dev/shm, is read-only to it.
   repeated string private = 7;
+  // overlay are directories of the VM, such as the home, that the helper
+  // sees through a layer of its own: it reads what the VM has there and
+  // its writes stay in the layer, which goes with the helper. What the VM
+  // has mounted beneath one the helper sees read-only.
+  repeated string overlay = 8;
+  // seed are files, each inside a private directory, copied once from
+  // what the VM shows at that path into the helper's own directory.
+  repeated string seed = 9;
+  // loopbacks are ports of the helper's own 127.0.0.1, each relayed to
+  // one of the helper's sockets.
+  repeated HelperLoopback loopbacks = 10;
+}
+
+// HelperLoopback makes the guest listen on 127.0.0.1:port inside the
+// helper's network namespace and relay each connection to the helper's
+// socket at path, which must be one of StartHelperRequest.sockets.
+message HelperLoopback {
+  uint32 port = 1;
+  string path = 2;
 }
 
 message StartHelperReply {}

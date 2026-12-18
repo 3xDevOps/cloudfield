@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -73,6 +74,12 @@ type slotRecord struct {
 	Files       []slotFile     `json:"files,omitempty"`
 	// Private are the directories the slot gets one of its own over.
 	Private []string `json:"private,omitempty"`
+	// Overlay are the directories the slot sees through a layer of its
+	// own, Seed the files copied once into its private directories, and
+	// Loopbacks the ports of its own loopback relayed to its sockets.
+	Overlay   []string         `json:"overlay,omitempty"`
+	Seed      []string         `json:"seed,omitempty"`
+	Loopbacks []guest.Loopback `json:"loopbacks,omitempty"`
 	// Quiesces counts the times the slot went from active to quiesced. A
 	// parked marker names the one it was made in and stands for no other:
 	// the slot may have run in between.
@@ -237,7 +244,9 @@ type slot struct {
 	procs    *os.File
 	holder   *process
 	forwards []*forward
-	stop     context.CancelFunc
+	// loopbacks listen in the holder's network namespace.
+	loopbacks []net.Listener
+	stop      context.CancelFunc
 	// treeBytes and treeAt are the last measurement of the trees.
 	treeBytes atomic.Uint64
 	treeAt    atomic.Int64
@@ -427,7 +436,7 @@ func (t *slots) record(req *guestpb.StartHelperRequest) (slotRecord, error) {
 		}
 		rec.Private = append(rec.Private, dir)
 	}
-	return rec, nil
+	return rec, recordState(&rec, req)
 }
 
 // slotPath accepts the path of a socket or file of a slot: absolute, clean
@@ -811,10 +820,14 @@ type viewBind struct {
 	ReadOnly bool   `json:"read_only,omitempty"`
 }
 
-// viewOf lists the slot's mounts. exists reports whether a path of the VM
-// is there to mount over.
-func (t *slots) viewOf(s *slot, holder int, exists func(string) bool) slotView {
+// viewOf lists the slot's mounts, each after the one it lies in. exists
+// reports whether a path of the VM is there to mount over, and mounts is
+// what the VM has mounted.
+func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map[string]bool) slotView {
 	view := slotView{Holder: holder}
+	for i, dir := range s.rec.Overlay {
+		view.Binds = append(view.Binds, viewBind{Source: s.overlay(i), Target: dir})
+	}
 	for _, m := range t.checkouts {
 		i := slices.IndexFunc(s.rec.Trees, func(tree slotTree) bool { return tree.ParentKey == m.Key })
 		if i >= 0 {
@@ -852,6 +865,8 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool) slotView {
 	// The keeper and its command wrapper name the session's cgroup by
 	// path: here that path is the slot's own.
 	view.Binds = append(view.Binds, viewBind{Source: s.cgroup, Target: "/sys/fs/cgroup" + sessionCgroupParent})
+	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts)...)
+	shallowFirst(view.Binds)
 	for _, mask := range []string{privateDir, slotTreesDir, dockerSocket} {
 		if exists(mask) {
 			view.Masks = append(view.Masks, mask)
