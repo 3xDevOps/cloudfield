@@ -3432,6 +3432,51 @@ Saving is subject to the workspace's [push limit](teams.md#push-and-publish-boun
 If it fails, Cloudfield keeps the checkout. Resume to save the work yourself.
 A stash, dirty worktree or unfinished operation can still need the checkout.
 
+**Carried git work.** With the server option `carry-git-work` on
+([install.md](install.md#server-options)), a session whose checkout is
+a folder on the server no longer keeps it for a stash, a linked worktree at
+another commit or an unfinished merge, rebase, cherry-pick or revert. The
+check copies this to the session's private archive,
+`repos/<workspace-id>.git/saved/<run-id>.git`, the same one that holds
+saved branches:
+
+- every ref of the checkout that the workspace repository does not hold
+  under the same name at the same object: local branches, tags, notes and
+  any other ref, except the remote-tracking refs of `origin` and
+  Cloudfield's own `refs/aether/`;
+- every stash, in order;
+- the head of each linked worktree;
+- the commits named by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and
+  the `rebase-merge/` and `rebase-apply/` files, in the checkout and in
+  each linked worktree;
+- the checkout's HEAD.
+
+The list is written to `saved/<run-id>.git/carry/<run-id>/<sha256>.json`.
+Before the checkout may go, a new reader that borrows only the archive must
+find every listed object, whole down to the session's fork point. No ref of
+the workspace repository ever names a carried object. A carry that fails,
+such as over the workspace's
+[push limit](teams.md#push-and-publish-bounds) or over a ref name git would
+not take back, keeps the checkout with `the check for work a commit cannot
+carry did not run: <error>`. A linked worktree with uncommitted files and a
+nested repository with work of its own still keep the checkout.
+
+When the session's next sandbox starts, the new checkout gets the carry
+back before any process runs in it:
+
+- Each ref returns under its own name. A name the new checkout already uses
+  for another object, and a local branch name whose object is not a commit,
+  return under `refs/carried/<first 12 characters of the sha256>/`.
+- The stashes return in the same order: `git stash list` shows them.
+- Under `refs/carried/<12 characters>/`: `HEAD` when the checkout's old HEAD
+  is not the new one, `worktrees/<name>` for each linked worktree's head,
+  and `operations/<n>/<file>` for each commit of an unfinished operation.
+  The worktree folders and the position inside the operation do not return.
+
+A carry that no longer passes its check stops that start with `verify the
+carry <sha256> of session <run-id>: <error>`, and nothing is built over it.
+A session in a VM is not carried yet: its checkout is kept as before.
+
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes
 `Cloudfield keeps this session's checkout of branch <branch>:` with the

@@ -1,0 +1,264 @@
+package gitengine
+
+import (
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// carriedSession is a session of ws1 whose checkout holds every kind of git
+// work a carry takes, and what each was when the session left it.
+type carriedSession struct {
+	e                              *Engine
+	repo, checkout, branch         string
+	base                           string
+	stashOld, stashNew             string
+	light, annotated, note, custom string
+	side, worktree                 string
+}
+
+func newCarriedSession(t *testing.T) carriedSession {
+	t.Helper()
+	e, _, repo := boundEngine(t)
+	e.cfg.CarryGitWork = true
+	agent := strings.Fields(testAuthor)
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		return runCheckoutGit(t, dir, append(agent, args...)...)
+	}
+	checkout, branch, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := carriedSession{e: e, repo: repo, checkout: checkout, branch: branch, base: git(checkout, "rev-parse", "HEAD")}
+	commitRandom(t, checkout, "work", 64)
+	for _, name := range []string{"older", "newer"} {
+		if err = os.WriteFile(filepath.Join(checkout, "work"), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(checkout, "stash", "push", "--quiet", "-m", name)
+	}
+	s.stashOld, s.stashNew = git(checkout, "rev-parse", "stash@{1}"), git(checkout, "rev-parse", "stash@{0}")
+	git(checkout, "tag", "light")
+	git(checkout, "tag", "-a", "-m", "annotated", "annotated")
+	git(checkout, "notes", "add", "-m", "a note", "HEAD")
+	git(checkout, "update-ref", "refs/custom/thing", s.base)
+	s.light, s.annotated = git(checkout, "rev-parse", "refs/tags/light"), git(checkout, "rev-parse", "refs/tags/annotated")
+	s.note, s.custom = git(checkout, "rev-parse", "refs/notes/commits"), s.base
+	git(checkout, "worktree", "add", "--quiet", "-b", "in-worktree", "wt", s.base)
+	s.worktree = commitRandom(t, filepath.Join(checkout, "wt"), "in-worktree", 64)
+	git(checkout, "branch", "side", s.base)
+	git(checkout, "switch", "--quiet", "side")
+	s.side = commitRandom(t, checkout, "side", 64)
+	git(checkout, "switch", "--quiet", branch)
+	// A rebase a commit of the files does not end.
+	rebase := filepath.Join(checkout, ".git", "rebase-merge")
+	if err = os.Mkdir(rebase, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string]string{"orig-head": s.side, "onto": s.base} {
+		if err = os.WriteFile(filepath.Join(rebase, name), []byte(id+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+// reopen builds the session's next checkout, as a start after a release
+// does.
+func (s carriedSession) reopen(t *testing.T) string {
+	t.Helper()
+	run := domain.Run{ID: "run1", WorkspaceID: "ws1", Branch: s.branch, BaseBranch: "main", BaseCommit: s.base}
+	got, err := s.e.ReopenRunCheckout(t.Context(), &run, nil, false, false)
+	if err != nil {
+		t.Fatalf("ReopenRunCheckout: %v", err)
+	}
+	return got[0].Path
+}
+
+// carriedRefs are the refs a restore left under carriedRoot in checkout, by
+// their names below the carry's own folder.
+func carriedRefs(t *testing.T, checkout string) map[string]string {
+	t.Helper()
+	refs := map[string]string{}
+	for line := range strings.SplitSeq(runCheckoutGit(t, checkout, "for-each-ref", "--format=%(objectname) %(refname)", carriedRoot), "\n") {
+		id, ref, _ := strings.Cut(line, " ")
+		if _, name, ok := strings.Cut(strings.TrimPrefix(ref, carriedRoot), "/"); ok {
+			refs[name] = id
+		}
+	}
+	return refs
+}
+
+func TestCarriedGitWorkReturnsAfterEveryWorkspaceBranchIsDeleted(t *testing.T) {
+	s := newCarriedSession(t)
+	ctx := t.Context()
+	// More of the workspace's remote-tracking refs than one listing reads.
+	fetched := filepath.Join(s.checkout, ".git", "refs", "remotes", "origin", "fetched")
+	if err := os.MkdirAll(fetched, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxUncarriedRefs + 1 {
+		if err := os.WriteFile(filepath.Join(fetched, strconv.Itoa(i)), []byte(s.base+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := endCheckout(t, s.e, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.checkout); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the checkout was kept though its git work was carried: %v", err)
+	}
+	last := runCheckoutGit(t, s.repo, "rev-parse", s.branch)
+	for name, id := range map[string]string{"stash": s.stashNew, "tag": s.annotated, "note": s.note, "worktree": s.worktree, "side": s.side} {
+		if s.e.hasObject(ctx, s.repo, id) {
+			t.Fatalf("the workspace repository holds the carried %s %s", name, id)
+		}
+	}
+	for ref := range strings.SplitSeq(runCheckoutGit(t, s.repo, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/tags/"), "\n") {
+		runCheckoutGit(t, s.repo, "update-ref", "-d", ref)
+	}
+	runCheckoutGit(t, s.repo, "reflog", "expire", "--expire=now", "--all")
+	runCheckoutGit(t, s.repo, "gc", "--quiet", "--prune=now")
+	if s.e.hasObject(ctx, s.repo, s.stashNew) || s.e.hasObject(ctx, s.repo, last) {
+		t.Fatal("the workspace repository still holds what its branches held")
+	}
+
+	next := s.reopen(t)
+	want := map[string]string{
+		"refs/tags/light":              s.light,
+		"refs/tags/annotated":          s.annotated,
+		"refs/notes/commits":           s.note,
+		"refs/custom/thing":            s.custom,
+		"refs/heads/side":              s.side,
+		"refs/heads/in-worktree":       s.worktree,
+		"stash@{0}":                    s.stashNew,
+		"stash@{1}":                    s.stashOld,
+		"refs/tags/annotated^{commit}": s.light,
+		"refs/heads/" + s.branch:       s.base,
+	}
+	for name, id := range want {
+		if got := runCheckoutGit(t, next, "rev-parse", "--verify", name); got != id {
+			t.Errorf("%s = %s, want %s", name, got, id)
+		}
+	}
+	wantCarried := map[string]string{
+		"HEAD":                                last,
+		"worktrees/wt":                        s.worktree,
+		"operations/0/rebase-merge/orig-head": s.side,
+		"operations/1/rebase-merge/onto":      s.base,
+	}
+	if got := carriedRefs(t, next); !maps.Equal(got, wantCarried) {
+		t.Errorf("refs under %s = %v, want %v", carriedRoot, got, wantCarried)
+	}
+	if got := runCheckoutGit(t, next, "stash", "list", "--format=%gs"); got != "On "+s.branch+": newer\nOn "+s.branch+": older" {
+		t.Errorf("stash list = %q, want newer then older", got)
+	}
+	if got := runCheckoutGit(t, next, "for-each-ref", "--format=%(refname)", carryPins); got != "" {
+		t.Errorf("the checkout keeps the archive's pins: %s", got)
+	}
+	runCheckoutGit(t, next, "fsck", "--connectivity-only", "--no-dangling")
+}
+
+func TestACarryThatCannotBeProvenKeepsTheCheckout(t *testing.T) {
+	s := newCarriedSession(t)
+	if err := os.MkdirAll(filepath.Join(s.checkout, ".git", "refs", "custom", "sp ace"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.checkout, ".git", "refs", "custom", "sp ace", "ref"), []byte(s.base+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := endCheckout(t, s.e, t.Context())
+	if err == nil || !strings.Contains(err.Error(), "cannot be carried") {
+		t.Fatalf("cleanup = %v, want the checkout kept for a name that cannot be carried", err)
+	}
+	if out := runCheckoutGit(t, s.checkout, "stash", "list"); strings.Count(out, "\n") != 1 {
+		t.Fatalf("the kept checkout's stashes = %q", out)
+	}
+}
+
+func TestACarryIsTakenAgainFromTheNextCheckoutAndForgottenWithItsWork(t *testing.T) {
+	s := newCarriedSession(t)
+	ctx := t.Context()
+	if err := endCheckout(t, s.e, ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := carriedRefs(t, s.reopen(t))
+	if err := endCheckout(t, s.e, ctx); err != nil {
+		t.Fatal(err)
+	}
+	next := s.reopen(t)
+	if got := runCheckoutGit(t, next, "rev-parse", "stash@{0}", "stash@{1}", "refs/tags/annotated"); got != s.stashNew+"\n"+s.stashOld+"\n"+s.annotated {
+		t.Fatalf("the second checkout's stashes and tag = %q", got)
+	}
+	if got := runCheckoutGit(t, next, "stash", "list", "--format=%H"); got != s.stashNew+"\n"+s.stashOld {
+		t.Fatalf("the second checkout's stash list = %q", got)
+	}
+	second := carriedRefs(t, next)
+	for name, id := range first {
+		if second[name] != id {
+			t.Errorf("the second checkout has %s at %q, want %s as the first left it", name, second[name], id)
+		}
+	}
+	for ref := range strings.SplitSeq(runCheckoutGit(t, next, "for-each-ref", "--format=%(refname)", "refs/stash", "refs/tags/", "refs/notes/", "refs/custom/", "refs/carried/", "refs/heads/side", "refs/heads/in-worktree"), "\n") {
+		runCheckoutGit(t, next, "update-ref", "-d", ref)
+	}
+	if err := endCheckout(t, s.e, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if out := runCheckoutGit(t, s.reopen(t), "for-each-ref", "--format=%(refname)", "refs/stash", "refs/tags/", "refs/custom/", "refs/carried/"); out != "" {
+		t.Fatalf("a later checkout got back git work the session removed: %s", out)
+	}
+}
+
+func TestACheckoutIsNotBuiltOverACarryItsArchiveLost(t *testing.T) {
+	for name, lose := range map[string]func(t *testing.T, archive string){
+		"a pin": func(t *testing.T, archive string) {
+			pin := strings.SplitN(runCheckoutGit(t, archive, "for-each-ref", "--format=%(refname)", carryPins), "\n", 2)[0]
+			runCheckoutGit(t, archive, "update-ref", "-d", pin)
+		},
+		"its objects": func(t *testing.T, archive string) {
+			packs, err := filepath.Glob(filepath.Join(archive, "objects", "pack", "*"))
+			if err != nil || len(packs) == 0 {
+				t.Fatalf("the archive's packs = %v, %v", packs, err)
+			}
+			for _, pack := range packs {
+				if err = os.Remove(pack); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newCarriedSession(t)
+			if err := endCheckout(t, s.e, t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			lose(t, savedRepo(s.repo, "run1"))
+			run := domain.Run{ID: "run1", WorkspaceID: "ws1", Branch: s.branch, BaseBranch: "main", BaseCommit: s.base}
+			if _, err := s.e.ReopenRunCheckout(t.Context(), &run, nil, false, false); err == nil || !strings.Contains(err.Error(), "verify the carry") {
+				t.Fatalf("ReopenRunCheckout = %v, want the carry refused", err)
+			}
+			if _, err := os.Stat(s.checkout); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a refused reopen left a checkout: %v", err)
+			}
+		})
+	}
+}
+
+func TestWithCarryOffACheckoutWithAStashIsKept(t *testing.T) {
+	s := newCarriedSession(t)
+	s.e.cfg.CarryGitWork = false
+	if err := endCheckout(t, s.e, t.Context()); err == nil || !strings.Contains(err.Error(), "a stash") {
+		t.Fatalf("cleanup = %v, want the checkout kept for its stash", err)
+	}
+	if _, err := os.Stat(filepath.Join(savedRepo(s.repo, "run1"), "carry")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a carry was taken with the setting off: %v", err)
+	}
+}

@@ -228,8 +228,9 @@ func checkoutOperationsIn(gitDir *os.Root, dir, where string) ([]UncarriedWork, 
 
 // checkoutRefs reads the refs of the git folder gitDir under root, such as
 // refs/heads, by their names below it, and their commits, a loose ref over
-// a packed one, leaving out any whose value is not a commit id.
-func checkoutRefs(gitDir *os.Root, root string) (map[string]string, error) {
+// a packed one, leaving out any whose value is not a commit id, and those
+// at or below one of the names in skip, which are not read.
+func checkoutRefs(gitDir *os.Root, root string, skip ...string) (map[string]string, error) {
 	refs := map[string]string{}
 	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -240,7 +241,7 @@ func checkoutRefs(gitDir *os.Root, root string) (map[string]string, error) {
 		if len(fields) != 2 || !validObjectID(fields[0]) {
 			continue
 		}
-		if name, ok := strings.CutPrefix(fields[1], root+"/"); ok {
+		if name, ok := strings.CutPrefix(fields[1], root+"/"); ok && !slices.ContainsFunc(skip, func(s string) bool { return name == s || strings.HasPrefix(name, s+"/") }) {
 			refs[name] = fields[0]
 		}
 	}
@@ -253,13 +254,13 @@ func checkoutRefs(gitDir *os.Root, root string) (map[string]string, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	seen := 0
-	return refs, looseRefs(dir, root, "", &seen, refs)
+	return refs, looseRefs(dir, root, "", &seen, refs, skip)
 }
 
 // looseRefs adds the loose refs under dir, root/prefix in the git folder,
 // named from prefix, to refs. seen counts the entries read, which
-// maxUncarriedRefs bounds.
-func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]string) error {
+// maxUncarriedRefs bounds. An entry named in skip is passed over.
+func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]string, skip []string) error {
 	list, err := dir.Open(".")
 	if err != nil {
 		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
@@ -270,18 +271,21 @@ func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]str
 		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
 	}
 	for _, entry := range entries {
+		name := prefix + entry.Name()
+		if slices.Contains(skip, name) {
+			continue
+		}
 		*seen++
 		if *seen > maxUncarriedRefs {
 			return fmt.Errorf("gitengine: the checkout has more than %d entries under %s", maxUncarriedRefs, root)
 		}
-		name := prefix + entry.Name()
 		switch {
 		case entry.IsDir():
 			sub, openErr := rootfs.OpenRoot(dir, entry.Name())
 			if openErr != nil {
 				return fmt.Errorf("gitengine: open checkout %s/%s: %w", root, name, openErr)
 			}
-			err = looseRefs(sub, root, name+"/", seen, refs)
+			err = looseRefs(sub, root, name+"/", seen, refs, skip)
 			_ = sub.Close()
 			if err != nil {
 				return err
@@ -371,6 +375,9 @@ func (e *Engine) CheckUncarried(ctx context.Context, run domain.RunID) error {
 		if !checked {
 			return err
 		}
+		if err == nil && e.cfg.CarryGitWork {
+			found, err = e.carryUncarried(ctx, key, found)
+		}
 		if err != nil && ctx.Err() != nil {
 			err = fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
@@ -458,6 +465,35 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	return slices.DeleteFunc(remaining, func(w UncarriedWork) bool {
 		return w.Kind == uncarriedWorktree && slices.ContainsFunc(branches, func(b UncarriedWork) bool { return b.Commit == w.Commit })
 	}), true, nil
+}
+
+// carryUncarried carries the git work of key's checkout, a folder on this
+// machine, and drops from found what its carry holds: each stash, each
+// linked worktree's head and each operation in progress, whose position
+// no release keeps. A checkout whose files a linked worktree or a nested
+// repository holds is kept for them as before.
+func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []UncarriedWork) ([]UncarriedWork, error) {
+	meta, err := e.readRunMeta(key)
+	if err != nil || meta.VM {
+		return found, err
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if errors.Is(err, ErrRepoNotFound) {
+		return found, nil
+	}
+	if err != nil {
+		return found, err
+	}
+	carried, err := e.carryCheckout(ctx, key, meta, repo)
+	if err != nil {
+		return found, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
+	}
+	if !carried {
+		return found, nil
+	}
+	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
+		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedOperation}, w.Kind)
+	}), nil
 }
 
 // recordUncarried writes found, and failure when the check failed or ran

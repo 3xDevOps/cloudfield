@@ -369,6 +369,7 @@ type serveOptions struct {
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
+	carryGitWork         *bool
 	agentUpdate          *bool
 	gitView              *bool
 	stallThreshold       *time.Duration
@@ -430,6 +431,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.carryGitWork = fs.Bool("carry-git-work", false,
+		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them; session checkouts in a server folder only (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
@@ -582,6 +585,7 @@ func serve(args []string) error {
 
 		AssistantMemory:  *o.assistantMemory,
 		AssistantScreens: *o.assistantScreens,
+		CarryGitWork:     *o.carryGitWork,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
