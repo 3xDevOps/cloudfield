@@ -41,6 +41,9 @@ What follows from that:
 - `~/.gitconfig` is left out when it holds a credential, names a credential
   helper that is not git's own, includes a file the server cannot read, or
   is a symlink. The session then has no global git configuration.
+- The agent's backups of the member's account file, such as
+  `~/.claude/backups`, are left out: the session's account file is a copy
+  of its own.
 - A session runs on its member's own login. A launch on another member's
   shared account is refused.
 - An agent whose login folder also holds another agent's login is refused,
@@ -50,9 +53,16 @@ A sign-in gets the agent's program and the login it creates, and nothing
 else of the home.
 
 The environment terminal keeps the home writable, so installs and dotfile
-edits persist. Every agent's login file, `~/.ssh`, `~/.gnupg`, the `gh`
-login, `.netrc` and git's credential stores are hidden from it. While the
-terminal is open, the machine it runs on can reach the rest of the home.
+edits persist. Every agent's login file, `~/.claude.json` and its backups,
+`~/.ssh`, `~/.gnupg`, the `gh` login, `.netrc` and git's credential stores
+are hidden from it, as is a git configuration file that holds a
+credential. One that includes a file the server cannot read refuses the
+terminal, with the path. While the terminal is open, the machine it runs on
+can reach the rest of the home, and each shell says so when it starts:
+
+```
+While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and credential files are hidden from it.
+```
 
 ## What happens to a sleeping session
 
@@ -117,8 +127,9 @@ credential store. The server:
   follows no redirect;
 - replaces the token 20 minutes before it expires while the session is
   awake;
-- removes it when the session's VM stops, and asks for a new one at the
-  next start;
+- removes it when the session's VM stops, and asks for a new one before
+  the VM starts again. A VM paused in memory keeps its token, which is
+  replaced before the VM runs again if it has 20 minutes or less to live;
 - keeps no other copy and has no fallback. When the broker refuses, the
   session has no GitHub credential and its timeline shows the broker's
   answer.

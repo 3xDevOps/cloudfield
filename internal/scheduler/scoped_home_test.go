@@ -232,6 +232,51 @@ func TestAScopedSignInGetsTheProgramAndTheLoginItMakes(t *testing.T) {
 	}
 }
 
+// A session moved to another login gets a new sandbox, whose plan holds
+// the new login and no longer the first.
+func TestAScopedSessionMovedToAnotherLoginLeavesTheFirstBehind(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json", ".claude/skills/review/SKILL.md")
+	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.Logins = logins
+	const added = domain.LoginID("lgn-work000000")
+	dir, err := logins.Add(member.ID, "claude", added)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(workLogin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = logins.Settle(member.ID, "claude", added, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}); err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := harness.Lookup("claude")
+	run := &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: member.ID, Harness: "claude"}
+	credentials := func() (fromHome, fromLogin bool) {
+		t.Helper()
+		plan, planErr := s.BuildEnvironmentPlan(context.Background(), run, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+		if planErr != nil {
+			t.Fatal(planErr)
+		}
+		for _, m := range plan.Mounts {
+			if m.ContainerPath == "/root/.claude/.credentials.json" {
+				fromHome, fromLogin = fromHome || strings.HasPrefix(m.HostPath, s.cfg.Homes.Root()), fromLogin || m.HostPath == dir
+			}
+		}
+		return fromHome, fromLogin
+	}
+	if home, login := credentials(); !home || login {
+		t.Fatalf("on the member's default login: from the home %v, from the added login %v", home, login)
+	}
+	run.AccountLogin = added
+	if home, login := credentials(); home || !login {
+		t.Fatalf("moved to the added login: from the home %v, from the added login %v", home, login)
+	}
+}
+
 // Each agent a member runs has a sandbox of its own, and the login of the
 // other is in neither.
 func TestTwoScopedAgentsOfAMemberShareNoLogin(t *testing.T) {

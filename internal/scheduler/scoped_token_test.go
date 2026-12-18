@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/big"
@@ -111,11 +112,18 @@ func holders(t *testing.T, text string, roots ...string) []string {
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 			if err != nil || !d.Type().IsRegular() {
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil
+				}
 				return err
 			}
 			data, err := os.ReadFile(name)
 			if err == nil && bytes.Contains(data, []byte(text)) {
 				found = append(found, name)
+			}
+			// A token replaced or removed meanwhile.
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
 			}
 			return err
 		})
