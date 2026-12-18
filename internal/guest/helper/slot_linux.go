@@ -86,6 +86,9 @@ type slotRecord struct {
 	// Conversations are the directories beneath Overlay whose files a copy
 	// brings from the slot's layer into the VM's own.
 	Conversations []string `json:"conversations,omitempty"`
+	// RootPrivate are the directories the slot gets one of its own over
+	// that root owns.
+	RootPrivate []string `json:"root_private,omitempty"`
 	// Quiesces counts the times the slot went from active to quiesced. A
 	// parked marker names the one it was made in and stands for no other:
 	// the slot may have run in between.
@@ -262,6 +265,10 @@ type slot struct {
 	// treeBytes and treeAt are the last measurement of the trees.
 	treeBytes atomic.Uint64
 	treeAt    atomic.Int64
+	// conns are the connections ConnectHelper made to this life's
+	// sockets, which its removal hangs up.
+	connMu sync.Mutex
+	conns  []*process
 }
 
 // recorded is the slot's record in state.
@@ -294,6 +301,9 @@ type slotSystem struct {
 	// upper is the upper directory of the slot's layer over the i-th of its
 	// record's Overlay.
 	upper func(s *slot, i int) string
+	// dialDir is the slot's own directory for dir of its view, one of its
+	// root directories or its /tmp, where Connect dials.
+	dialDir func(s *slot, dir string) string
 }
 
 // slots are the helpers of the VM's session.
@@ -454,7 +464,10 @@ func (t *slots) record(req *guestpb.StartHelperRequest) (slotRecord, error) {
 		}
 		rec.Private = append(rec.Private, dir)
 	}
-	return rec, recordState(&rec, req)
+	if err := recordState(&rec, req); err != nil {
+		return rec, err
+	}
+	return rec, t.recordRoot(&rec, req)
 }
 
 // slotPath accepts the path of a socket or file of a slot: absolute, clean
@@ -659,6 +672,7 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 // incarnation and forgets it. The caller holds s.op.
 func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 	s.ready = false
+	s.hangUp()
 	if err := t.system.clear(ctx, t, s); err != nil {
 		return fmt.Errorf("remove helper %s: %w", s.rec.Run, err)
 	}
@@ -857,6 +871,9 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	}
 	for i, dir := range s.rec.Private {
 		view.Binds = append(view.Binds, viewBind{Source: s.private(i), Target: dir})
+	}
+	for i, dir := range s.rec.RootPrivate {
+		view.Binds = append(view.Binds, viewBind{Source: s.rootPrivate(i), Target: dir})
 	}
 	// The keeper and its command wrapper name the session's cgroup by
 	// path: here that path is the slot's own.

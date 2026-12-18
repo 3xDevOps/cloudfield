@@ -201,6 +201,7 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 	}
 	s.sandboxGoneLocked(entry, why)
 	s.mu.Unlock()
+	s.noteUsage("removed")
 	s.publishSleep(entry)
 }
 
@@ -653,6 +654,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 	}
 	s.mu.Unlock()
+	s.noteUsage("rebuilt")
 	if line != "" {
 		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)
 	}

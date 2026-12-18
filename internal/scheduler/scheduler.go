@@ -111,6 +111,8 @@ type CarryStarts interface {
 }
 
 type Config struct {
+	AwakeChanged   func(AwakeChange)
+	AwakeAtStart   map[domain.RunID]domain.MemberID
 	Operator       *operator.Policy
 	DurableHistory bool
 	Store          store.Store
@@ -1325,6 +1327,13 @@ func New(cfg Config) (*Scheduler, error) {
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
 	}
+	if len(cfg.AwakeAtStart) > 0 {
+		s.awake.known = make(map[domain.RunID]domain.AwakeSession, len(cfg.AwakeAtStart))
+		for run, member := range cfg.AwakeAtStart {
+			s.awake.known[run] = domain.AwakeSession{Run: run, Member: member, Since: time.Now().UTC()}
+		}
+		s.cfg.AwakeAtStart = nil
+	}
 	s.maxSpares.Store(domain.DefaultMaxSpares)
 	if cfg.ReturnProof == nil {
 		s.cfg.ReturnProof = s
@@ -1422,8 +1431,8 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
-	// The new sandboxes that wait take their places before the first start.
-	s.noteAwake("recovered")
+	// Reconcile usage and rank waiting returns before admitting starts.
+	s.noteAwake("recovery")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
 	s.goMove(func() { s.sweepHolds(s.superCtx) })

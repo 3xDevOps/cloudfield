@@ -563,6 +563,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		}
 		return err
 	}
+	s.noteUsage("start")
 	run.Status = domain.RunProvisioning
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
 		if held, ok := errors.AsType[*carry.HeldError](err); ok && s.holdLaunch(ctx, entry, err) {
@@ -1344,7 +1345,7 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 		delete(s.runs, run.ID)
 	}
 	s.mu.Unlock()
-
+	s.noteUsage("start failed")
 }
 
 // freshen re-reads the run so callers see the row exactly as persisted

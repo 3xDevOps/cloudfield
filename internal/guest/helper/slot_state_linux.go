@@ -155,8 +155,12 @@ func (s *slot) through(i int) string {
 }
 
 // checkSlot refuses a record that names, as a file its slot writes through,
-// anything but a regular file the VM has, reached by no link.
+// anything but a regular file the VM has, reached by no link, and what
+// checkPlaced refuses. Tests, whose directories are in /tmp, replace it.
 func checkSlot(rec slotRecord) error {
+	if err := checkPlaced(rec); err != nil {
+		return err
+	}
 	for _, path := range rec.Through {
 		fd, err := openThrough(rec, path)
 		if err != nil {

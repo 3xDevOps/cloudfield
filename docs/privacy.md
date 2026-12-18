@@ -494,6 +494,20 @@ until the sending or receiving session is deleted. Every member of the workspace
 can read their bodies, the same audience the **Activity** page has. Do not
 ask agents to pass credentials to each other.
 
+### Optional team usage records
+
+[Team usage recording](install.md#read-team-usage) is off by default.
+When an administrator enables `usage-metrics`, your server records each
+time a session becomes awake or stops being awake. Each record contains
+the session ID, member ID, UTC timestamp, previous and new states, and
+the reason for the change. The server also records daily disk readings
+and team totals.
+
+The local reporting socket returns only team totals. Anyone who can read
+the server database or a backup of it can read the individual records,
+including the IDs and timestamps. These records
+[remain after session deletion](#deleting-your-data).
+
 ### Agents' conversation files
 
 An agent's CLI keeps its conversations in your member home, where they
@@ -1537,8 +1551,8 @@ which no other app can hold and which grants nothing.
   delete a session, a member home, or the whole directory
   ([install.md](install.md#uninstalling)). `cfd member remove` removes
   your environment, deletes your member record and erases your
-  member home. It refuses while anything still points at you - a session you
-  launched, a schedule you own, or an agent profile you pushed - so an
+  member home. It refuses while the server still holds a session you
+  launched, a schedule you own, or an agent profile you pushed, so an
   administrator deletes those first; what a session wrote stays in the data
   directory until it is deleted too ([teams.md](teams.md#roles)). The
   publisher holds no copy and cannot delete anything on your behalf.
@@ -1548,6 +1562,12 @@ which no other app can hold and which grants nothing.
   apart find it unused. Other sessions can still use shared blocks.
   Backups keep their own copies. Anyone with both `artifacts/` and
   `artifact.key` from the data directory or a backup can read those copies.
+- The server keeps [team usage records](#optional-team-usage-records)
+  indefinitely, including session IDs, member IDs and timestamps. Deleting
+  a session, removing a member or turning off `usage-metrics` leaves those
+  records in place. Cloudfield has no way to delete an individual usage
+  record. Database backups retain their copies until the administrator
+  deletes them or they expire.
 - Evidence: deleting a session, or the packet's 30-day expiry, removes its
   evidence packets at once. The Git objects they retained stay in the
   workspace repository until one background `git gc` runs there, 30 seconds
