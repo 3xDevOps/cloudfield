@@ -40,6 +40,33 @@ func (d *DB) ListUnackedRunMessageIDs(ctx context.Context, to domain.RunID, limi
 	return ids, rows.Err()
 }
 
+// QuietRunMessageIDsStore is an optional, read-only mailbox observation
+// seam, as UnackedRunMessageIDsStore is.
+type QuietRunMessageIDsStore interface {
+	ListUnackedQuietRunMessageIDs(context.Context, domain.RunID) (map[string]struct{}, error)
+}
+
+var _ QuietRunMessageIDsStore = (*DB)(nil)
+
+// ListUnackedQuietRunMessageIDs returns the unread mail of to that starts
+// no turn (RunMessage.Quiet).
+func (d *DB) ListUnackedQuietRunMessageIDs(ctx context.Context, to domain.RunID) (map[string]struct{}, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM run_messages WHERE to_run=? AND quiet = 1 AND `+unreadMessage, to)
+	if err != nil {
+		return nil, fmt.Errorf("store: quiet messages of %s: %w", to, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only rows
+	ids := map[string]struct{}{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: quiet messages of %s: %w", to, err)
+		}
+		ids[id] = struct{}{}
+	}
+	return ids, rows.Err()
+}
+
 // OwedMail is mail a parked run was to be woken by and has not been shown.
 // Attached marks a recipient that is an attached subsession, whose mail
 // waits while a member controls it. Protected marks a recipient mail never
@@ -64,7 +91,7 @@ type OwedMail struct {
 
 // OldestOwedMail returns the oldest mail to run that arrived after since and
 // that no inbox read has returned, nil when there is none. It skips mail a
-// member dismissed the wake notice for.
+// member dismissed the wake notice for, and quiet mail, which owes no wake.
 func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error) {
 	var after int64
 	if !since.IsZero() {
@@ -102,7 +129,7 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 // owedMail is OldestOwedMail's condition on the run_messages row named
 // alias, with its arguments.
 func owedMail(alias string) string {
-	return fmt.Sprintf(`%[1]s.created_at > ?5 AND %[1]s.delivered_at IS NULL AND %[1]s.acked_at IS NULL AND %[1]s.retired_at IS NULL
+	return fmt.Sprintf(`%[1]s.created_at > ?5 AND %[1]s.delivered_at IS NULL AND %[1]s.acked_at IS NULL AND %[1]s.retired_at IS NULL AND %[1]s.quiet = 0
 		   AND NOT EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = %[1]s.to_run AND n.via = ?2 AND n.state = ?4 AND n.created_at >= %[1]s.created_at)`, alias)
 }
 

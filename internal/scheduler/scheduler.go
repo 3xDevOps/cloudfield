@@ -142,6 +142,9 @@ type Config struct {
 	StreamQuietGrace     time.Duration // default 5m; see Config.stallLimit
 	PollInterval         time.Duration
 	StopGrace            time.Duration // default 10s
+	// LimitNotices tells a session's agent of the limits the session runs
+	// into and answers run.size.
+	LimitNotices bool
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -291,7 +294,8 @@ type Scheduler struct {
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
-	oom oomWatcher
+	oom  oomWatcher
+	held cpuHolds
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.

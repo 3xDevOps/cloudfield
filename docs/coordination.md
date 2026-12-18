@@ -446,7 +446,7 @@ it types one line that points at the inbox, never a message:
    [harnesses.md](harnesses.md#typed-wake).
 
 A session owes a wake while it has unread mail that no wake has yet started a turn for. Announcing mail inside a turn
-does not settle it. The server retries an owed wake when mail arrives, a turn
+does not settle it. A [limit notice](#limit-notices-and-the-sessions-size) owes no wake. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
 
@@ -1403,6 +1403,65 @@ but no guessed vendor startup flags. In taskless mode their authors must invoke
 `cloudfield-internal skill` through their own native startup mechanism or manually.
 No fake task, permanent repository settings or implicit MCP registration is
 created to make discovery appear to work.
+
+### Limit notices and the session's size
+
+Off by default. An admin turns it on:
+
+```sh
+sudo cfd-server config set limit-notices true && sudo systemctl restart cloudfield-server
+```
+
+When the kernel kills a process in a session at the session's memory limit,
+the server writes one notice into the session's own inbox at its next check
+of sessions, which runs every 30 seconds (`--poll-interval`):
+
+```
+Out of memory: the kernel killed a process in this session at its 8.0 GiB memory limit. Check what still runs: it may have been a command, a terminal's job or a nested container. This server has no larger size for a running session: use less memory at once, or ask a person, since an admin can raise the limit of new sessions.
+Next: cloudfield-internal size
+```
+
+A session gets the notice once per limit, however many processes are killed
+there, also across a server restart. A kill by the host's own
+out-of-memory killer, which is not at the session's limit, sends none. With
+`conflict-coordination` off the kills are recorded and no notice is written.
+
+The notice is unread mail that starts no turn:
+
+- A hook announces it with the unread count at the agent's next tool call,
+  and `cloudfield-internal inbox` returns it.
+- A Standard Codex session in a turn is steered with the inbox prompt. One
+  whose turn ended first gets the steer in its next turn.
+- An idle session is not prompted, woken or typed a line for it, and it does
+  not count as mail the session is [owed a wake](#calls-across-a-server-restart)
+  for. The prompt that other mail starts counts it.
+- An Enhanced session is told nothing mid-turn, as for all mail: the notice
+  waits for the agent's next inbox read, which a `success` or `failure`
+  report [asks for](#report-an-outcome) while mail is unread.
+
+```sh
+cloudfield-internal size
+```
+
+`size` calls `run.size`, which takes no parameters and changes nothing:
+
+```json
+{"schema_version":"v3","ok":true,"result":{"size":"base","sizes":[{"name":"base","vcpus":8,"memory_bytes":8589934592}],"episodes":[{"kind":"memory","limit":8589934592,"count":3,"first_at":"2026-12-18T09:00:00Z","last_at":"2026-12-18T09:04:10Z","told":true}]}}
+```
+
+- `size` is the session's size. Every session has `base`, the only size a
+  server has.
+- `sizes` lists each size with the ceilings a sandbox of this session is
+  created with now ([Resource limits](environments.md#resource-limits-and-launch-admission)).
+  A sandbox created before an admin changed the server's limits keeps the
+  ones it was created with.
+- `episodes` are the limits the session ran into, oldest first, one per
+  kind and limit. For `memory`, `limit` is bytes and `count` the processes
+  killed there. `told` says the notice for it was written.
+
+With `limit-notices` off, `size` fails with
+`run.size: limit notices are off on this server (limit-notices)` and code
+`-32004`.
 
 ### Send a message
 

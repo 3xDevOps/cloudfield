@@ -4596,6 +4596,24 @@ ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
 `,
+	// v194: quiet marks mail that starts no turn in its recipient. A limit
+	// episode is a session's time at one limit of one kind: limit_value is
+	// bytes of memory or thousandths of a vCPU, count how often the session
+	// hit it, notice_id the one message that told its agent.
+	`
+ALTER TABLE run_messages ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE limit_episodes (
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind         TEXT NOT NULL CHECK (kind IN ('memory', 'cpu')),
+	limit_value  INTEGER NOT NULL,
+	count        INTEGER NOT NULL,
+	first_at     INTEGER NOT NULL,
+	last_at      INTEGER NOT NULL,
+	notice_id    TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, kind, limit_value)
+) WITHOUT ROWID;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

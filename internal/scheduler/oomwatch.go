@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // oomWatcher tracks each live container's cgroup v2 oom_kill counter. The
@@ -91,18 +92,29 @@ func (s *Scheduler) checkOOMKills(ctx context.Context) {
 	}
 }
 
-// checkOOMKill reads t's counter, notes an increase on its timeline, and
-// returns the session's memory limit, 0 for none, with when it last saw an
-// increase that came with the session at that limit. It holds the watcher
-// for one probe at most, so the sweep never keeps an agent's restart waiting
-// for longer. A read that fails on a container that still exists keeps the
-// baseline, so the next one still reports the kill.
+// checkOOMKill reads t's counter, notes an increase on its timeline, tells
+// the session's agent of kills at the session's own limit (tellLimit), and
+// returns that limit, 0 for none, with when it last saw an increase that
+// came with the session at it. A read that fails on a container that still
+// exists keeps the baseline, so the next one still reports the kill.
 func (s *Scheduler) checkOOMKill(ctx context.Context, t oomTarget) (limit uint64, killedAt time.Time) {
+	limit, killedAt, kills := s.readOOMKill(ctx, t)
+	if kills > 0 && limit > 0 {
+		s.tellLimit(ctx, t.workspace, t.run, store.LimitMemory, int64(limit), int64(kills), memoryLimitNotice(limit))
+	}
+	return limit, killedAt
+}
+
+// readOOMKill is checkOOMKill's reading: kills counts the processes killed
+// since the last one with the session at its limit. It holds the watcher
+// for one probe at most, so the sweep never keeps an agent's restart waiting
+// for longer.
+func (s *Scheduler) readOOMKill(ctx context.Context, t oomTarget) (limit uint64, killedAt time.Time, kills uint64) {
 	pids, ok := s.cfg.Runtime.(runtime.InitPIDRuntime)
 	s.oom.mu.Lock()
 	defer s.oom.mu.Unlock()
 	if !ok || !s.oom.enable() {
-		return 0, time.Time{}
+		return 0, time.Time{}, 0
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, oomProbeTimeout)
 	stats, err := s.oom.read(probeCtx, pids, t.container)
@@ -113,7 +125,7 @@ func (s *Scheduler) checkOOMKill(ctx context.Context, t oomTarget) (limit uint64
 		} else {
 			slog.Warn("scheduler: read container memory events", "run", t.run, "container", t.container, "error", err)
 		}
-		return 0, time.Time{}
+		return 0, time.Time{}, 0
 	}
 	prev, known := s.oom.kills[t.container]
 	atLimit := stats.limitHits > s.oom.limitHits[t.container]
@@ -121,10 +133,11 @@ func (s *Scheduler) checkOOMKill(ctx context.Context, t oomTarget) (limit uint64
 	if known && stats.oomKills > prev {
 		if atLimit {
 			s.oom.killedAt[t.container] = time.Now()
+			kills = stats.oomKills - prev
 		}
 		s.publishTimeline(ctx, t.workspace, t.run, "", events.TimelineNote, oomMessage(stats))
 	}
-	return stats.max, s.oom.killedAt[t.container]
+	return stats.max, s.oom.killedAt[t.container], kills
 }
 
 // oomKillWindow is how long after the kernel killed a process in a session
