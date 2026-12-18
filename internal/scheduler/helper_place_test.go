@@ -48,6 +48,7 @@ func TestPlaceHelper(t *testing.T) {
 		{"another agent", func(p *helperPlacing) { p.Harness = "codex" }, "another agent"},
 		{"a Standard subsession", func(p *helperPlacing) { p.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
 		{"a Standard parent", func(p *helperPlacing) { p.Parent.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
+		{"a carried parent", func(p *helperPlacing) { p.Carried = true }, "carried session"},
 		{"a parent with extra repositories", func(p *helperPlacing) { p.Parent.Extras = []domain.RunRepo{{}} }, "extra repositories"},
 		{"an agent not for a shared VM", func(p *helperPlacing) { p.AgentErr = errors.New("not for a shared VM: its login") }, "not for a shared VM"},
 		{"a guest that cannot be asked", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, errors.New("the VM is asleep")) }, "the VM is asleep"},

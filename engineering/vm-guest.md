@@ -2210,6 +2210,7 @@ its parent. A subsession takes a VM of its own when:
 - its owner, account or login is not the parent's, also after a launch fell
   back to another login;
 - its agent is not the parent's, or either of the two is not Enhanced;
+- the parent runs as a carried session;
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;

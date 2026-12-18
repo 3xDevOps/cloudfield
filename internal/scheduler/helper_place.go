@@ -21,6 +21,7 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 		Enabled: s.cfg.Helpers != nil, Parent: parent, Owner: owner, Account: account, Harness: harnessName, Mode: mode,
 		Room: s.cfg.HelperRoom, MaxLive: maxLive,
 	}
+	p.Carried = p.Enabled && s.sandboxConfined(parent.ID)
 	if !p.Enabled {
 		return placeHelper(p)
 	}
@@ -71,6 +72,9 @@ type helperPlacing struct {
 	Account domain.Account
 	Harness string
 	Mode    domain.LaunchMode
+	// Carried is whether the parent runs as a carried session, whose home
+	// and network are not an ordinary session's.
+	Carried bool
 	// AgentErr is why the agent's state does not fit a shared VM
 	// (helperStateOf), nil when it does.
 	AgentErr error
@@ -110,6 +114,8 @@ func placeHelper(p helperPlacing) string {
 		return "another agent than the parent's, whose VM holds the parent's agent only"
 	case p.Mode != domain.LaunchACP || parent.Mode != domain.LaunchACP:
 		return "only an Enhanced subsession of an Enhanced session runs beside it"
+	case p.Carried:
+		return "the parent runs as a carried session"
 	case len(parent.Extras) > 0:
 		return "the parent has extra repositories, and a helper gets one tree"
 	case p.AgentErr != nil:
