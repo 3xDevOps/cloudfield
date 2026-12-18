@@ -152,6 +152,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if err = s.cfg.HelperSlots.MoveHelperSlot(ctx, run.ID, ref.Incarnation, store.HelperPlaced, time.Now().UTC(), store.HelperStarting); err != nil {
 		return fail("record the helper as placed", err)
 	}
+	slog.Info("scheduler: subsession runs beside its session", "run", run.ID, "session", sb.host, "place", slot.Place)
 	return id, nil
 }
 
