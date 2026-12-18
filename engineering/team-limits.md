@@ -11,6 +11,7 @@ team reaches them. Nothing calls it yet, so no server behaves differently.
 | -- | -- |
 | `Settings.Shape` | The `teamslice.Shape` for the slice: the reserved weight always, a CPU quota only with `CPUQuota`, a memory cap only with `MemoryCap`. |
 | `Settings.Guard` | With `MemoryCap`, at `GuardPercent` of the memory limit: the team's paused VMs to stop, the longest paused first, then its VMs that grew, to freeze. `Over` holds the team's starts and wakes. |
+| `CapGuard` | Acts on `Guard` for one team through the runtime's `VMs` callbacks. `BeforeCap` prepares a cap, `AfterCap` records it, `Check` guards it on a timer. |
 | `Held.Observe` | From the slice's `cpu.stat`: whether the quota stopped the slice in half of the last periods or more, since when, and once a stretch that it lasted `HeldAfter`. |
 
 Both switches are off in the zero `Settings`. Keep `CPUQuota` off on any
@@ -21,22 +22,66 @@ The guard exists because the machine has no swap. A slice at its hard cap
 cannot reclaim, so the kernel ends a process in it. The guard frees memory
 below the cap instead, and takes it only from the team that is at its limit.
 
-The caller applies each decision:
+To set, change or lift a team's cap:
 
-1. Read the slice with `teamslice.Manager.Usage` and pass `MemoryBytes` and
-   the machine's VMs to `Guard`.
-2. Stop the first VM of `Stop` with its disks kept, then read and ask again.
-3. With `Stop` empty, freeze each VM of `Freeze`.
-4. Thaw them when a later reading has `Over` false.
-5. Lower a cap only after the team holds less than it:
-   `teamslice.Manager.Apply` refuses with `ErrOverCap` otherwise.
+1. Call `BeforeCap` with the new cap. It stops one paused VM a call, then
+   freezes the VMs that grew since the last reading, and returns an error
+   that is `ErrPending` until a reading of its own is under the new cap's
+   line. It never thaws: the slice still has its old cap.
+2. On nil, set the cap. `teamslice.Manager.Apply` still refuses with
+   `ErrOverCap` when the slice holds more than it at that moment. When the
+   apply fails, the old cap stays the one guarded: try again from step 1,
+   or give the new cap up by calling `AfterCap` with the cap the slice
+   still has.
+3. Call `AfterCap` with the cap now on the slice, 0 for none. It thaws what
+   the guard froze when the cap is off or a reading is under its line. It
+   stops and freezes nothing.
+
+On a timer, call `Check`. It guards the cap `AfterCap` was last told of:
+a step as in `BeforeCap` at the line, a thaw under it. Between steps 1 and
+3 it thaws nothing that is over the line of the cap being prepared, so the
+three steps need no lock against the timer. A failed callback or a slice it
+cannot read is `ErrPending`, and the next call tries again.
+
+No lock is held while a callback runs. A second call for a team while one
+acts is `ErrPending`, and a check that read under a cap that changed
+meanwhile takes no step.
 
 `Guard` stops no VM marked `KeepPaused` and reads no other team's VMs.
 
-## Measure a quota before switching it on
+## Measure both limits with test VMs
 
-`scripts/team-limit-measure.sh` measures one slice on a test machine. Use
-made-up repositories and logins only. Run it as root.
+Two [VM tests](testing.md#vm-tests) boot real session VMs in the slice of a
+made-up team and measure the limits on them. They skip unless
+`AETHER_VM_TEST_TEAM_LIMIT` is set. Once it is set, anything they cannot
+set or read fails the test.
+
+Run them as root on a machine of its own with `/dev/kvm`, systemd, at least
+8 CPUs and 8 GiB of free memory, after `make kernel`:
+
+```sh
+AETHER_VM_TEST_TEAM_LIMIT=1 make test-kvm KVM_RUN='^TestKVMTeam'
+```
+
+They take about 6 minutes after the first image build. `make test-kvm`
+names the tools it needs and stops without them.
+
+| Test | Passes when |
+| -- | -- |
+| `TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall` | Three VMs of 4 vCPUs, all busy, under a quota of 4 cores with a 10 ms period: the slice uses 4.0 cores within 0.2 over 60 s, each guest's typing echo at the 95th percentile is under 50 ms above its idle one, no echo is missing or takes a second, no guest kernel reports a stall, and `Held` tells once. |
+| `TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap` | With two VMs paused and a third growing towards the cap, the guard stops the longest paused, then the other, then freezes the third. The kernel ends nothing for memory in the slice or on the machine, and the VM stopped first starts again with the file it wrote. |
+
+The quota test fails, without a verdict, on a machine where the three VMs
+use under 5 cores with no quota: nothing there shows the quota holding.
+
+Both tests put the units in the team slice themselves and remove the slice
+at the end. They change no other setting of the machine. Keep the test log
+with the commit it ran on: it holds every figure.
+
+## Measure a quota on a machine that runs sessions
+
+`scripts/team-limit-measure.sh` measures one slice whose VMs something else
+started. Use made-up repositories and logins only. Run it as root.
 
 You need three session VMs in one team slice, each with all its vCPUs busy
 (for example `sh -c 'while :; do :; done'` once a vCPU), and one command a
