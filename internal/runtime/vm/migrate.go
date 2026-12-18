@@ -97,10 +97,11 @@ func (e *engine) migrate(key string) (*record, error) {
 			}
 		}
 	}
-	if err = os.MkdirAll(filepath.Join(e.root, recordsDir), 0o700); err != nil {
+	records := filepath.Dir(e.recordPath(key))
+	if err = os.MkdirAll(records, 0o700); err != nil {
 		return nil, fmt.Errorf("vm runtime: copy the record of VM %s: %w", key, err)
 	}
-	tmp, err := os.CreateTemp(filepath.Join(e.root, recordsDir), "."+key+".*")
+	tmp, err := os.CreateTemp(records, "."+e.place(key).name+".*")
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: copy the record of VM %s: %w", key, err)
 	}

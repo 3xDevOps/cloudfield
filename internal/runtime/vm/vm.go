@@ -87,6 +87,8 @@ type Config struct {
 	// marks it, so a VM made before the mark gets it with no guest handle of
 	// the file alive.
 	PinnedLogin func(runtime.Mount) bool
+	// Teams, when set, keeps each team's VMs on a host apart.
+	Teams *TeamLayout
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
