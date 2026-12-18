@@ -28,6 +28,9 @@ type AwakeSettings struct {
 	// MaxSpares is the most spare sessions the server keeps.
 	// 0 is DefaultMaxSpares.
 	MaxSpares int
+	// StartBrakes limits how many new sessions start in a minute, an hour
+	// and a day.
+	StartBrakes bool
 }
 
 const (

@@ -70,6 +70,10 @@ type AwakeSettings struct {
 	SessionSliceWeight int `json:"session_slice_weight"`
 	// MaxSpares is the most spare sessions the server keeps.
 	MaxSpares int `json:"max_spares"`
+	// StartBrakes limits how many new sessions start in a minute, an hour
+	// and a day: a start for a person may pass a limit up to twice over
+	// and waits up to four times over, an unattended one waits at it.
+	StartBrakes bool `json:"start_brakes"`
 }
 
 // ServerAwakeSettingsParams: nil Settings reads.

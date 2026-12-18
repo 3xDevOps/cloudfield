@@ -159,6 +159,9 @@ import type {
   Host,
   HostMode,
   ServerLiveSessionLimit,
+  AwakeSettings,
+  ServerAwake,
+  ServerAwakeSettings,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -1065,6 +1068,11 @@ export const api = {
   /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
   serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
     call<ServerLiveSessionLimit>('server.live_session_limit', params),
+  /** Super admin only. Reads the settings for sessions awake at once, or replaces them. */
+  serverAwakeSettings: (settings?: AwakeSettings) =>
+    call<ServerAwakeSettings>('server.awake_settings', settings ? { settings } : {}),
+  /** The sessions awake now, for a member whose start waits for one. */
+  serverAwake: (signal?: AbortSignal) => call<ServerAwake>('server.awake', {}, signal),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */

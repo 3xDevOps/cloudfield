@@ -206,3 +206,105 @@ func TestAStartThatWaitsPutsALingeringSessionToSleep(t *testing.T) {
 		return slices.Equal(e.awakeRuns(), []domain.RunID{lingering.ID}) && !e.asleep(lingering.ID)
 	})
 }
+
+// With the start brakes on, the seventh unattended start of a minute waits,
+// a person's start passes until twice the limit began, waits until four
+// times and is refused beyond, each with the time the next may begin.
+func TestStartBrakes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	brakes := startBrakes(2, 1)
+	began := func(n int) *awakeGate {
+		g := &awakeGate{}
+		for i := range n {
+			g.starts = append(g.starts, now.Add(time.Duration(i-n)*time.Second))
+		}
+		return g
+	}
+	for _, c := range []struct {
+		began      int
+		unattended bool
+		wait, pass bool
+		frees      time.Duration
+	}{
+		{began: 5, unattended: true, pass: true},
+		{began: 6, unattended: true, wait: true, frees: 54 * time.Second},
+		{began: 11, pass: true},
+		{began: 12, wait: true, frees: 48 * time.Second},
+		{began: 24, frees: 36 * time.Second},
+	} {
+		got := began(c.began).brakeLocked(brakes, domain.StartAsk{Run: "r", Unattended: c.unattended}, now)
+		if c.pass {
+			if got != nil {
+				t.Errorf("%d began, unattended %t: %v; want the start to pass", c.began, c.unattended, got)
+			}
+			continue
+		}
+		if got == nil || got.Wait != c.wait || got.Limit != 6 || got.Window != "minute" || !got.Frees.Equal(now.Add(c.frees)) || errors.Is(got, ErrAwakeLimit) != c.wait {
+			t.Errorf("%d began, unattended %t: %+v; want wait %t and the next start in %s", c.began, c.unattended, got, c.wait, c.frees)
+		}
+	}
+	if got := began(31).brakeLocked(startBrakes(100, 1), domain.StartAsk{Unattended: true}, now); got == nil || got.Window != "hour" || got.Limit != 30 {
+		t.Errorf("31 began in the hour: %+v; want the hour's limit of 30 to hold an unattended start", got)
+	}
+
+	e := newTestEnv(t, nil)
+	e.setAwake(t, domain.AwakeSettings{StartBrakes: true})
+	e.sched.awake.starts = began(6).starts
+	for i := range e.sched.awake.starts {
+		e.sched.awake.starts[i] = time.Now().UTC()
+	}
+	if _, err := e.sched.admitLaunch(t.Context(), domain.StartAsk{Run: "run-a", Member: e.member.ID, Unattended: true}); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("unattended start with 6 begun this minute = %v; want it to wait", err)
+	}
+	hold, err := e.sched.admitLaunch(t.Context(), domain.StartAsk{Run: "run-b", Member: e.member.ID})
+	if err != nil || len(e.sched.awake.starts) != 7 {
+		t.Fatalf("a person's start with 6 begun this minute = %v, %d counted; want it admitted and counted", err, len(e.sched.awake.starts))
+	}
+	hold.release()
+	if _, err = e.sched.admitAwake(t.Context(), domain.StartAsk{Run: "run-c", Member: e.member.ID, Unattended: true}); err != nil {
+		t.Fatalf("a resume with the brakes on = %v; want it never counted or held", err)
+	}
+}
+
+// The server keeps max_spares spares across all its members: with the one
+// it may keep made for Ada, none is made for Grace until the setting allows
+// a second.
+func TestTheSpareLimitIsSharedByAllMembers(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	apply := func(spares int) {
+		t.Helper()
+		e.setAwake(t, domain.AwakeSettings{MaxSpares: spares})
+		if err := e.sched.ApplyAwakeSettings(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(1)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	e.waitSpare(t)
+
+	grace := &domain.Member{DisplayName: "Grace", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(t.Context(), grace); err != nil {
+		t.Fatal(err)
+	}
+	home, err := e.cfg.Homes.Path(grace.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFiles(t, home, ".claude/.credentials.json")
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, grace.ID, grace.ID, "say pong", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, run.ID)
+	e.sched.goSpares(grace.ID)
+	if kept := e.sched.sparesKept.Load(); kept != 1 {
+		t.Fatalf("spares kept at a limit of 1 after a second member's launch = %d; want Ada's one", kept)
+	}
+	apply(2)
+	e.sched.goSpares(grace.ID)
+	if kept := e.sched.sparesKept.Load(); kept != 2 {
+		t.Fatalf("spares kept once the limit is 2 = %d; want one more, for Grace", kept)
+	}
+}
