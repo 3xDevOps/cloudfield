@@ -47,7 +47,8 @@ const (
 // session finished, Used the session's last use and Work the last work in
 // its sandbox that is nobody's use: bytes on a connection and a busy guest.
 // Due is the time the last check worked out and Rule the rule it used.
-// Retry is when a release that was not proven is tried again.
+// Retry is when a release that was not proven is tried again. Seen is set
+// only in the record of a sandbox that is awake: when it was written.
 type timedClock struct {
 	Finished time.Time `json:"finished,omitzero"`
 	Used     time.Time `json:"used,omitzero"`
@@ -55,6 +56,7 @@ type timedClock struct {
 	Due      time.Time `json:"due,omitzero"`
 	Rule     string    `json:"rule,omitempty"`
 	Retry    time.Time `json:"retry,omitzero"`
+	Seen     time.Time `json:"seen,omitzero"`
 }
 
 // timedIntent marks a release as a timed one: the rule, the time it was
@@ -195,18 +197,24 @@ func (s *Scheduler) keepTimedLocked(e *supervised) {
 	}
 }
 
-// flushTimedLocked writes the clock of a finished session if it moved since
-// it was last written. The caller holds s.mu.
+// flushTimedLocked writes the clock of a finished session: of one whose
+// sandbox sleeps when it differs from the one last written, and of one
+// whose sandbox is awake every time, since the write's own time is what a
+// restart counts its unknown work from. The caller holds s.mu.
 func (s *Scheduler) flushTimedLocked(e *supervised) {
-	moved := latest(e.timed.Finished, e.lastUsed, e.timed.Work, e.timed.Due, e.timed.Retry)
-	if e.timed.Finished.IsZero() || !moved.After(e.timedKept) {
+	if e.timed.Finished.IsZero() {
+		return
+	}
+	clock := e.timed
+	clock.Used = e.lastUsed
+	if clock == e.timedKept && !e.asleepSince.IsZero() {
 		return
 	}
 	if err := s.writeSidecar(e.sidecar()); err != nil {
 		slog.Warn("scheduler: record the clock of a timed release", "run", e.runID, "error", err)
 		return
 	}
-	e.timedKept = moved
+	e.timedKept = clock
 }
 
 // timedActivityLocked starts e's clock when its activity becomes finished
@@ -227,19 +235,24 @@ func (s *Scheduler) timedActivityLocked(e *supervised, to domain.RunActivity, no
 // holds, which no restart moves. A finished session with no clock, which a
 // server with no timed release left or one that stopped before its first
 // pass, starts now. A sandbox that was awake when the last server stopped
-// may have worked for up to pass, the time between two passes, after its
-// clock was last written, so its last work reads that much later.
+// may have worked after its record was last written, which is at most pass,
+// the time between two passes, before that stop: its last work reads as
+// that late, and as now when the record does not say when it was written.
 func seedTimed(on bool, r *domain.Run, sc sidecar, now time.Time, pass time.Duration) timedClock {
 	if !on || !r.Status.Live() || r.Activity != domain.ActivityFinished {
 		return timedClock{}
 	}
 	c := sc.Timed
-	if c.Finished.IsZero() {
+	seen := c.Seen
+	c.Seen = time.Time{}
+	switch {
+	case c.Finished.IsZero():
 		c.Finished = now
-		return c
-	}
-	if sc.AsleepSince == nil {
-		c.Work = latest(c.Finished, c.Used, c.Work).Add(pass)
+	case sc.AsleepSince != nil:
+	case seen.IsZero():
+		c.Work = now
+	default:
+		c.Work = latest(c.Work, seen.Add(pass))
 	}
 	return c
 }
@@ -371,8 +384,8 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 		}
 	}
 	if hold == "" {
-		if err := s.cfg.ReturnProof.ReturnWaits(ctx, e.runID); err != nil {
-			hold = "F6: " + err.Error()
+		if refused := s.cfg.ReturnProof.ReturnWaits(ctx, e.runID); refused != nil {
+			hold = "F6: " + refused.Error()
 		}
 	}
 	if hold == "" && !e.lifecycleMu.TryLock() {

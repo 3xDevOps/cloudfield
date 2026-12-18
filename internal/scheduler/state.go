@@ -549,6 +549,9 @@ func (e *supervised) sidecar() sidecar {
 	timed := e.timed
 	if !timed.Finished.IsZero() {
 		timed.Used = e.lastUsed
+		if e.asleepSince.IsZero() {
+			timed.Seen = time.Now().UTC()
+		}
 	}
 	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {

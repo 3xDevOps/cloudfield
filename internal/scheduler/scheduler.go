@@ -981,12 +981,12 @@ type supervised struct {
 	// timed is the clock of the session's timed release, timedHold what
 	// last held its sandbox past its time and timedCheck when it is judged
 	// next.
-	// timedKept is the latest time of the clock as last written, and
-	// timedBase the latest it counted from when last judged.
+	// timedKept is the clock as last written, and timedBase the latest
+	// time it counted from when last judged.
 	timed      timedClock
 	timedHold  string
 	timedCheck time.Time
-	timedKept  time.Time
+	timedKept  timedClock
 	timedBase  time.Time
 	// releaseDue is why the host sweep marked the sandbox due for release,
 	// empty when it did not, and withdrawn the text of the request the last

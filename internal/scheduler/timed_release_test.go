@@ -80,9 +80,21 @@ func TestARestartKeepsAStoredClock(t *testing.T) {
 	if got := seedTimed(true, open, sidecar{Timed: stored, AsleepSince: &slept}, now, 30*time.Second); got != stored {
 		t.Errorf("asleep at the stop: clock %+v, want the stored %+v", got, stored)
 	}
-	awake := seedTimed(true, open, sidecar{Timed: stored}, now, 30*time.Second)
-	if want := used.Add(30 * time.Second); !awake.Work.Equal(want) || !awake.Finished.Equal(finished) {
-		t.Errorf("awake at the stop: clock %+v, want its last work one pass after its last use, %s", awake, want)
+	// Awake at the stop: what it did after its record was last written is
+	// not known, so its last work reads one pass after that write, however
+	// long before it the last use was.
+	written := stored
+	written.Seen = now.Add(-2 * time.Minute)
+	awake := seedTimed(true, open, sidecar{Timed: written}, now, 30*time.Second)
+	if want := written.Seen.Add(30 * time.Second); !awake.Work.Equal(want) || !awake.Finished.Equal(finished) || !awake.Used.Equal(used) || !awake.Seen.IsZero() {
+		t.Errorf("awake at the stop: clock %+v, want its last work one pass after its record was written, %s", awake, want)
+	}
+	written.Work = now.Add(-time.Minute)
+	if got := seedTimed(true, open, sidecar{Timed: written}, now, 30*time.Second); !got.Work.Equal(written.Work) {
+		t.Errorf("awake at the stop with later work recorded: last work %s, want the recorded %s", got.Work, written.Work)
+	}
+	if got := seedTimed(true, open, sidecar{Timed: stored}, now, 30*time.Second); !got.Work.Equal(now) {
+		t.Errorf("awake at the stop with no time of writing: last work %s, want now", got.Work)
 	}
 	if got := seedTimed(true, open, sidecar{}, now, 30*time.Second); !got.Finished.Equal(now) {
 		t.Errorf("no stored clock: %+v, want it to start now", got)
@@ -455,5 +467,42 @@ func TestAHelperCountsFromWhenItsParentReadItsReport(t *testing.T) {
 	e.sched.cfg.HelperReleaseAfter = 0
 	if off := read(); off.after != 0 {
 		t.Fatalf("with no helper time set: %+v; want the rule off for a subsession", off)
+	}
+}
+
+// A time still ahead does not keep a later use or later work out of the
+// record: both are written as they come, and a restart counts from them.
+func TestAUseAfterTheTimeWasWorkedOutIsWrittenAtOnce(t *testing.T) {
+	t.Parallel()
+	e := timedEnv(t, &proofs{})
+	run := e.finishedAsleep(t, 30*time.Minute)
+	e.sched.releaseIdle(t.Context())
+	first, err := e.sched.readSidecar(run)
+	if err != nil || first.Timed.Due.IsZero() || time.Until(first.Timed.Due) < 29*time.Minute {
+		t.Fatalf("record after the first check: %+v, %v; want a time half an hour ahead", first.Timed, err)
+	}
+
+	e.sched.NoteUse(run)
+	used := lastUsedOf(e.sched, run)
+	if left, err := e.sched.readSidecar(run); err != nil || !left.Timed.Used.Equal(used) || !used.After(first.Timed.Used) {
+		t.Fatalf("record after a use: last use %s, %v; want %s, later than %s", left.Timed.Used, err, used, first.Timed.Used)
+	}
+	e.sched.NoteWork(run)
+	e.sched.mu.Lock()
+	work := e.sched.runs[run].timed.Work
+	e.sched.mu.Unlock()
+	if left, err := e.sched.readSidecar(run); err != nil || work.IsZero() || !left.Timed.Work.Equal(work) {
+		t.Fatalf("record after work: last work %s, %v; want %s", left.Timed.Work, err, work)
+	}
+
+	// The sandbox of a session that is awake has its record written at
+	// every pass, with the time of the write.
+	e.sched.mu.Lock()
+	e.sched.runs[run].asleepSince = time.Time{}
+	e.sched.mu.Unlock()
+	before := time.Now().UTC()
+	e.sched.flushLastUsed(t.Context())
+	if left, err := e.sched.readSidecar(run); err != nil || left.Timed.Seen.Before(before) {
+		t.Fatalf("record of an awake sandbox after a pass: written at %s, %v; want a time since %s", left.Timed.Seen, err, before)
 	}
 }
