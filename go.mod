@@ -7,6 +7,8 @@ toolchain go1.26.11
 require (
 	filippo.io/age v1.4.0
 	filippo.io/edwards25519 v1.2.0
+	github.com/3xDevOps/cloudfield/wire v0.0.0
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/bmatcuk/doublestar/v4 v4.7.1
 	github.com/coder/acp-go-sdk v0.13.5
 	github.com/coder/websocket v1.8.14
@@ -156,3 +158,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+replace github.com/3xDevOps/cloudfield/wire => ./wire

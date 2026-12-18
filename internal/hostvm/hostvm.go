@@ -99,6 +99,13 @@ func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.Mac
 	return s, nil
 }
 
+// Reserve holds room for a VM of memoryBytes that is no session's, in the
+// admission the sessions' starts share, until release is called. It
+// refuses a VM the machine has no room for.
+func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
+	return s.admit.reserve(uint64(memoryBytes))
+}
+
 // Close closes the journal; later calls are refused.
 func (s *Service) Close() error { return s.runner.Close() }
 
