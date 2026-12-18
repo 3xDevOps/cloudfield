@@ -12,7 +12,9 @@ import (
 
 // returnWait is an open session's wait for a new sandbox that was refused
 // for room: since when, and whether nobody asked for it. It is written with
-// the session's record, so the next server takes the wait up.
+// the session's record, so the next server takes the wait up with its
+// place in the order. It ends when the sandbox is built, the session ends
+// or a build fails for another reason, never for time.
 type returnWait struct {
 	Since      time.Time `json:"since"`
 	Unattended bool      `json:"unattended,omitempty"`
@@ -52,23 +54,35 @@ func (s *Scheduler) markReturn(ctx context.Context, entry *supervised, err error
 	case entry.returnWaits == nil:
 		entry.returnWaits = &returnWait{Since: time.Now().UTC(), Unattended: ctx.Value(unattendedWake{}) != nil}
 	}
+	if waits {
+		entry.returnRefused = time.Now().UTC()
+	}
 	return waits
 }
 
-// returnsWaiting lists the open sessions whose new sandbox waits for room,
-// as the starts they are in the order, and ends the wait of one whose
-// sandbox has started.
-func (s *Scheduler) returnsWaiting() []domain.StartAsk {
+// returnAsk is a new sandbox that waits, as the start it is in the order,
+// and when it was last refused.
+type returnAsk struct {
+	ask     domain.StartAsk
+	refused time.Time
+}
+
+// returnsWaiting lists the open sessions whose new sandbox waits for room
+// and ends the wait of one whose sandbox has started.
+func (s *Scheduler) returnsWaiting() []returnAsk {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var asks []domain.StartAsk
+	var asks []returnAsk
 	for _, e := range s.runs {
 		switch {
 		case e.returnWaits == nil || e.starting != nil:
 		case !e.gone || e.status.Terminal():
 			e.returnWaits = nil
 		default:
-			asks = append(asks, domain.StartAsk{Run: e.runID, Member: e.memberID, Unattended: e.returnWaits.Unattended, AskedAt: e.returnWaits.Since})
+			asks = append(asks, returnAsk{
+				ask:     domain.StartAsk{Run: e.runID, Member: e.memberID, Unattended: e.returnWaits.Unattended, AskedAt: e.returnWaits.Since},
+				refused: e.returnRefused,
+			})
 		}
 	}
 	return asks
@@ -80,29 +94,6 @@ func (s *Scheduler) returnWaits(run domain.RunID) bool {
 	defer s.mu.Unlock()
 	entry := s.runs[run]
 	return entry != nil && entry.returnWaits != nil
-}
-
-// expireReturns ends the wait of each session whose new sandbox found no
-// room within wait: it shows that its sandbox did not start, and a person
-// resumes it, as after any other failed start.
-func (s *Scheduler) expireReturns(now time.Time, wait time.Duration) {
-	var over []*supervised
-	s.mu.Lock()
-	for _, e := range s.runs {
-		if e.returnWaits == nil || e.starting != nil || now.Sub(e.returnWaits.Since) <= wait {
-			continue
-		}
-		e.returnWaits = nil
-		if err := s.writeSidecar(e.sidecar()); err != nil {
-			slog.Warn("scheduler: record that a session no longer waits for a sandbox", "run", e.runID, "error", err)
-		}
-		over = append(over, e)
-	}
-	s.mu.Unlock()
-	for _, e := range over {
-		slog.Info("scheduler: a session found no room for a new sandbox within the start wait", "run", e.runID, "waited", wait)
-		s.showNotStarted(s.superCtx, e)
-	}
 }
 
 // ReturnWaits reports whether a new sandbox for run that is refused for

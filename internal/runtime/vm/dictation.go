@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // dictationPort is the vsock port the helper serves the engine's socket on.
@@ -28,7 +29,10 @@ const (
 	dictationStart = 10 * time.Minute
 )
 
-func dictationVM(owner string) string { return "dictation-" + owner }
+func dictationVM(owner string) string {
+	k, _ := vmkind.Of(vmkind.Dictation)
+	return k.NamePrefix + owner
+}
 
 // StartDictation runs the speech-to-text engine in a VM with no network,
 // its files mounted read-only. The engine's socket stays in the VM, on a
@@ -63,7 +67,7 @@ func (r *Runtime) StartDictation(ctx context.Context, spec runtime.DictationSpec
 		CPULimit: spec.CPUs, MemoryLimitBytes: spec.MemoryBytes, PidsLimit: dictationPids,
 	}
 	opts := options{
-		Offline: true, NoSwap: true, OwnedDirs: []string{guestDir},
+		Kind: vmkind.Dictation, Offline: true, NoSwap: true, OwnedDirs: []string{guestDir},
 		Serves: []guest.Socket{{Port: dictationPort, Path: path.Join(guestDir, spec.Socket)}},
 	}
 	id, err := r.vms.create(ctx, key, vmSpec, opts)

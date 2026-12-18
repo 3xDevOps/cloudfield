@@ -7,7 +7,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence, formatDuration, timeAgo } from '@/lib/format'
 import type { LaunchWaiting, ServerAwake } from '@/lib/types'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useAwakeSettings, useCapability } from '@/store/hooks'
 import { keepsLaunches, launchOpen, refreshWaitingLaunches } from '@/store/waiting-launches'
 
 const retryMs = 5000
@@ -184,7 +184,8 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
  * Sleep now where they may pause it, and the rest as a count by owner.
  */
 function AwakeHolders() {
-  const offered = useCapability().hasMethod('server.awake')
+  const methods = useCapability()
+  const offered = useAwakeSettings() && methods.hasMethod('server.awake')
   const navigate = useStore((s) => s.navigate)
   const [awake, setAwake] = useState<ServerAwake | null>(null)
   const [pausing, setPausing] = useState<ReadonlySet<string>>(new Set())

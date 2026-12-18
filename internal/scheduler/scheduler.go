@@ -91,11 +91,12 @@ type Confiner interface {
 }
 
 type Config struct {
-	AwakeChanged func(AwakeChange)
-	AwakeAtStart map[domain.RunID]domain.MemberID
-	Store        store.Store
-	Runtime      runtime.Runtime
-	Bus          events.Bus
+	AwakeChanged   func(AwakeChange)
+	AwakeAtStart   map[domain.RunID]domain.MemberID
+	DurableHistory bool
+	Store          store.Store
+	Runtime        runtime.Runtime
+	Bus            events.Bus
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions
@@ -1019,7 +1020,9 @@ type supervised struct {
 	// returnWaits is set while the last build was refused for room: the
 	// scheduler builds again in the session's turn, with no person asking.
 	returnWaits *returnWait
-	releasedAt  time.Time
+	// returnRefused is when the build that waits was last refused.
+	returnRefused time.Time
+	releasedAt    time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool

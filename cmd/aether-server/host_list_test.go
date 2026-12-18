@@ -102,6 +102,13 @@ func TestHostCommandsArguments(t *testing.T) {
 	if err = hostList([]string{"--config", config, "--data-dir", dir, "extra"}); err == nil || err.Error() != hostListUsage {
 		t.Fatalf("host list extra = %v", err)
 	}
+	if err = os.WriteFile(config, []byte("durable-commits = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, durable, err := hostStorePath("host remove", []string{"--config", config, "--data-dir", dir}, hostRemoveUsage)
+	if err != nil || path != server.StorePath(dir) || !durable {
+		t.Fatalf("host remove database %q, durable %t, err %v", path, durable, err)
+	}
 	if err = hostRemove(nil); err == nil || err.Error() != hostRemoveUsage {
 		t.Fatalf("host remove without an id = %v", err)
 	}

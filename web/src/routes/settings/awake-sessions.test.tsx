@@ -15,7 +15,7 @@ const effective = (s: AwakeSettings): AwakeSettings => ({
 
 async function open(settings: AwakeSettings) {
   useStore.setState({
-    info: { ...serverInfo, member: { ...alice, role: 'super_admin' } },
+    info: { ...serverInfo, features: [...(serverInfo.features ?? []), 'awake-settings'], member: { ...alice, role: 'super_admin' } },
     capabilities: { gateway: 'remote', methods: ['server.awake_settings'], ws: [] },
   })
   const serverAwakeSettings = vi.fn(async (next?: AwakeSettings): Promise<ServerAwakeSettings> => {

@@ -105,7 +105,8 @@ func releaseImageTag(buildVersion string) string {
 type Config struct {
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
-	DataDir string
+	DataDir        string
+	DurableCommits bool
 	// Addr is the SSH listen address; default ":2222".
 	Addr string
 	// WebPort serves the dashboard over HTTPS on the server's tailnet
@@ -155,6 +156,9 @@ type Config struct {
 	// the actions behind the assistant-actions option; it needs
 	// AssistantAccess.
 	AssistantActions bool
+	// AwakeSettings serves the settings for sessions awake at once, the
+	// awake-settings option.
+	AwakeSettings bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -388,7 +392,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return nil, err
 		}
 	}
-	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
+	openDB := openStore
+	if cfg.DurableCommits {
+		openDB = store.OpenDurable
+	}
+	if s.db, err = openDB(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
 	s.db.SetAssistantMemory(cfg.AssistantMemory)
@@ -404,7 +412,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			slog.Error("assistant memory: preferences not synced", "err", syncErr)
 		}
 	}
-	if s.log, err = events.OpenSQLiteLog(StorePath(cfg.DataDir)); err != nil {
+	if s.log, err = events.OpenSQLiteLogWithDurability(StorePath(cfg.DataDir), cfg.DurableCommits); err != nil {
 		return nil, err
 	}
 	if s.bus, err = events.NewInProc(ctx, s.log); err != nil {
@@ -495,8 +503,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 	if s.pty, err = ptyhost.New(ptyhost.Config{
-		TranscriptDir: filepath.Join(cfg.DataDir, "transcripts"),
-		Gate:          sshd.NewWriteGate(s.db),
+		DurableHistory: cfg.DurableCommits,
+		TranscriptDir:  filepath.Join(cfg.DataDir, "transcripts"),
+		Gate:           sshd.NewWriteGate(s.db),
 		OnTitle: func(key ptyhost.SessionKey, title string) {
 			forwardRunTitle(s.sched, key, title)
 		},
@@ -614,6 +623,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.sched, err = scheduler.New(scheduler.Config{
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
+		DurableHistory: cfg.DurableCommits,
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,
@@ -757,6 +767,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	assistantCfg := assistant.Config{
+		DurableHistory:  cfg.DurableCommits,
 		Dir:             assistantDir,
 		Store:           s.db,
 		Runs:            s.sched,
@@ -828,6 +839,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.AssistantActions = cfg.AssistantActions
+	sshCfg.AwakeSettings = cfg.AwakeSettings
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

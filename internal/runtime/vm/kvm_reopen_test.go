@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMAReopenedSessionBootsAtItsBranchTip ends a session whose work is
@@ -71,7 +72,7 @@ func TestKVMAReopenedSessionBootsAtItsBranchTip(t *testing.T) {
 		Env:         map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 	}
-	if _, err = h.e.create(ctx, key, spec, options{}); err != nil {
+	if _, err = h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+head+"-1000-1000", "disk.raw")); err != nil {
@@ -134,7 +135,7 @@ func TestKVMAReopenedSessionBootsEachRepositoryAtItsTip(t *testing.T) {
 			WorktreeHostPath: checkouts[0], WorktreeMountPath: repos[0].path, WorkingDir: repos[0].path,
 			ExtraWorktrees: []runtime.Mount{{HostPath: checkouts[1], ContainerPath: repos[1].path}},
 		}
-		if _, err := h.e.create(ctx, key, spec, options{}); err != nil {
+		if _, err := h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
 			t.Fatal(err)
 		}
 		if err := h.e.start(ctx, key); err != nil {

@@ -595,7 +595,9 @@ func TestWaitDoesNotReportLateTextAsSuccessAfterDeadline(t *testing.T) {
 	// Delay observation past its deadline, then publish matching output at
 	// that same boundary. The final screen is useful, but not timely success.
 	time.Sleep(60 * time.Millisecond)
-	s.commitOutputLocked([]byte("late"))
+	if err := s.commitOutputLocked([]byte("late"), ""); err != nil {
+		t.Error(err)
+	}
 	s.mu.Unlock()
 	select {
 	case err := <-failure:

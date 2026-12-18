@@ -20,6 +20,15 @@ func init() {
 	registerMethod(protocol.MethodServerAwake, (*Server).serverAwake)
 }
 
+// awakeSettingsOn refuses method on a server started without the
+// awake-settings option.
+func (s *Server) awakeSettingsOn(method string) *protocol.Error {
+	if s.cfg.AwakeSettings {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": this server runs without the awake-settings option; turn it on with: sudo cloudfield-server config set awake-settings true, then restart the server"}
+}
+
 func wireAwakeSettings(s domain.AwakeSettings) protocol.AwakeSettings {
 	return protocol.AwakeSettings{
 		MaxAwakeSessions: s.MaxAwakeSessions, MaxWaitingStarts: s.MaxWaitingStarts, StartWaitSeconds: int64(s.StartWait / time.Second),
@@ -29,6 +38,9 @@ func wireAwakeSettings(s domain.AwakeSettings) protocol.AwakeSettings {
 
 func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodServerAwakeSettings
+	if perr := s.awakeSettingsOn(method); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.ServerAwakeSettingsParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -41,6 +53,8 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 		switch {
 		case w.MaxAwakeSessions < 0 || w.MaxWaitingStarts < 0 || w.StartWaitSeconds < 0 || w.MaxSpares < 0:
 			return nil, invalidParams(method + ": max_awake_sessions, max_waiting_starts, start_wait_seconds and max_spares must be 0 or more")
+		case w.StartWaitSeconds > int64(domain.MaxStartWait/time.Second):
+			return nil, invalidParams(fmt.Sprintf("%s: start_wait_seconds must be at most %d (30 days), not %d", method, int64(domain.MaxStartWait/time.Second), w.StartWaitSeconds))
 		case !cpus(w.CPUFloor) || !cpus(w.HostCPUReserve):
 			return nil, invalidParams(fmt.Sprintf("%s: cpu_floor and host_cpu_reserve must be between 0 and the server's %d CPUs", method, goruntime.NumCPU()))
 		case w.SessionSliceWeight != 0 && (w.SessionSliceWeight < 1 || w.SessionSliceWeight > 10000):
@@ -74,6 +88,9 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 // serverAwake names the awake sessions to a member whose start waits for
 // one: those the member may read, and the rest as a count by owner.
 func (s *Server) serverAwake(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+	if perr := s.awakeSettingsOn(protocol.MethodServerAwake); perr != nil {
+		return nil, perr
+	}
 	settings, err := s.cfg.Store.AwakeSettings(ctx)
 	if err != nil {
 		return nil, rpcError(err)

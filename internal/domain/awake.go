@@ -37,6 +37,8 @@ const (
 	DefaultMaxWaitingStarts = 8
 	DefaultStartWait        = 24 * time.Hour
 	DefaultMaxSpares        = 16
+	// MaxStartWait is the longest start wait a server takes.
+	MaxStartWait = 30 * 24 * time.Hour
 )
 
 // WaitingStarts is s.MaxWaitingStarts or its default, and never less than

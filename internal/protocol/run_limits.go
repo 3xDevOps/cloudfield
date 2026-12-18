@@ -46,6 +46,10 @@ type ServerLiveSessionLimit struct {
 	MostLive                 int `json:"most_live"`
 }
 
+// FeatureAwakeSettings marks a server started with the awake-settings
+// option, which serves MethodServerAwakeSettings and MethodServerAwake.
+const FeatureAwakeSettings = "awake-settings"
+
 // MethodServerAwakeSettings reads the settings for sessions awake at once,
 // or with Settings set replaces them. Both are super admin only.
 const MethodServerAwakeSettings = "server.awake_settings"

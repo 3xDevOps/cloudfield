@@ -58,9 +58,9 @@ var hostCPUs = goruntime.NumCPU
 const awakeWaitKept = 2 * time.Minute
 
 // returnRetryGap is the least time between two tries of one wake that
-// waits, so that two of them refused for memory do not try in turns
-// without a pause.
-const returnRetryGap = 5 * time.Second
+// waits: room is asked after when a session stops being awake and on the
+// sweep, and never more often than this.
+const returnRetryGap = 30 * time.Second
 
 // sessionWakeLimit is how long one wake of a session that waited may take.
 const sessionWakeLimit = 30 * time.Minute
@@ -98,6 +98,9 @@ type awakeWait struct {
 	// the scheduler does, when its turn comes. trying is set while it does.
 	wake, trying bool
 	tried        time.Time
+	// returns marks an open session's new sandbox, which waits until it
+	// is built, the session ends or a build fails for another reason.
+	returns bool
 }
 
 // awakeLimit is the most sessions awake at once, 0 for no limit.
@@ -257,7 +260,8 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 	}
 	if refusal != nil {
 		if ask.Run != "" {
-			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, wake: kind == awakeWake || waited.wake, trying: waited.trying}
+			waited.ask, waited.seen, waited.wake = ask, now, kind == awakeWake || waited.wake
+			g.waiting[ask.Run] = waited
 		}
 		g.mu.Unlock()
 		if over > 0 {
@@ -292,9 +296,17 @@ func (s *Scheduler) noteAwake(cause string) {
 	now := time.Now().UTC()
 	returns := s.returnsWaiting()
 	g.mu.Lock()
-	for _, ask := range returns {
-		if _, kept := g.waiting[ask.Run]; !kept {
-			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, wake: true}
+	for _, r := range returns {
+		w := g.waiting[r.ask.Run]
+		w.ask, w.seen, w.wake, w.returns = r.ask, now, true, true
+		if r.refused.After(w.tried) {
+			w.tried = r.refused
+		}
+		g.waiting[r.ask.Run] = w
+	}
+	for run, w := range g.waiting {
+		if w.returns && !w.trying && !slices.ContainsFunc(returns, func(r returnAsk) bool { return r.ask.Run == run }) {
+			delete(g.waiting, run)
 		}
 	}
 	wakes := false
@@ -369,7 +381,6 @@ func (s *Scheduler) wakeWaiting() {
 		return
 	}
 	now := time.Now().UTC()
-	s.expireReturns(now, settings.Wait())
 	g := &s.awake
 	g.mu.Lock()
 	awake := s.awakeLocked()
@@ -447,14 +458,15 @@ func (g *awakeGate) firstLocked(ask domain.StartAsk, awake []domain.AwakeSession
 }
 
 // asksLocked lists the starts that wait, less those that gave up: a queue's
-// start not seen for awakeWaitKept, and a wake asked for more than wait
-// ago. Caller holds g.mu.
+// start not seen for awakeWaitKept, and a sleeping session's wake asked for
+// more than wait ago. An open session's new sandbox never gives up. Caller
+// holds g.mu.
 func (g *awakeGate) asksLocked(now time.Time, wait time.Duration) []domain.StartAsk {
 	var asks []domain.StartAsk
 	for id, w := range g.waiting {
 		kept := now.Sub(w.seen) <= awakeWaitKept
 		if w.wake {
-			kept = now.Sub(w.ask.AskedAt) <= wait
+			kept = w.returns || now.Sub(w.ask.AskedAt) <= wait
 		}
 		if !kept {
 			delete(g.waiting, id)
