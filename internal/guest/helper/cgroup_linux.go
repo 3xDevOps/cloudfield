@@ -159,16 +159,20 @@ func (c *sessionCgroup) setLimit(limit int64) error {
 // A freeze that does not complete is thawed back, as runc does, so a failed
 // pause leaves the session running.
 func (c *sessionCgroup) freeze(ctx context.Context, frozen bool) error {
+	return freezeCgroup(ctx, c.dir, frozen)
+}
+
+func freezeCgroup(ctx context.Context, dir string, frozen bool) error {
 	value := "0"
 	if frozen {
 		value = "1"
 	}
-	control := filepath.Join(c.dir, "cgroup.freeze")
+	control := filepath.Join(dir, "cgroup.freeze")
 	if err := os.WriteFile(control, []byte(value), 0); err != nil {
 		return err
 	}
 	for {
-		events, err := os.ReadFile(filepath.Join(c.dir, "cgroup.events"))
+		events, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
 		if err == nil && slices.Contains(strings.Split(string(events), "\n"), "frozen "+value) {
 			return nil
 		}

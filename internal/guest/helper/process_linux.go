@@ -149,16 +149,20 @@ func newProcesses(cgroup *os.File) *processes {
 // both output streams to a file instead of the process's buffers; root runs
 // the process chrooted there, with an absolute program in it; cgroup starts
 // it in that cgroup instead of the session's; newIPC gives it an IPC
-// namespace of its own; passed is a file the program inherits as fd 5.
+// namespace of its own; passed is a file the program inherits as fd 5;
+// namespaces are more clone flags; slot is the view file of the helper the
+// process belongs to, which it runs in the namespaces of.
 type spawnSpec struct {
 	guest.ProcessSpec
 	log    *os.File
 	passed *os.File
 	// cgroup, when set, is the directory the process starts in instead of
 	// the session cgroup.
-	cgroup *os.File
-	root   string
-	newIPC bool
+	cgroup     *os.File
+	root       string
+	newIPC     bool
+	namespaces uintptr
+	slot       string
 }
 
 // inSession reports a process of the session: in its cgroup, or in one
@@ -199,7 +203,11 @@ func (t *processes) spawn(spec spawnSpec) (*process, error) {
 			err = execErr
 		}
 	}
-	if info, statErr := os.Stat(filepath.Join(spec.root, dir)); err == nil && (statErr != nil || !info.IsDir()) {
+	// A helper's program and working directory are looked up where it
+	// runs, in its own view of the VM.
+	if spec.slot != "" {
+		program, err = spec.Argv[0], nil
+	} else if info, statErr := os.Stat(filepath.Join(spec.root, dir)); err == nil && (statErr != nil || !info.IsDir()) {
 		err = &execError{code: 126, err: fmt.Errorf("working directory %s: %w", dir, cmp.Or[error](statErr, syscall.ENOTDIR))}
 	}
 	var early *forked
@@ -247,6 +255,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 	if spec.newIPC {
 		attr.Cloneflags |= syscall.CLONE_NEWIPC
 	}
+	attr.Cloneflags |= spec.namespaces
 	var child []*os.File
 	defer func() {
 		for _, f := range child {
@@ -314,6 +323,18 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 				attr.Credential = nil
 				attr.Cloneflags |= syscall.CLONE_NEWNS
 				argv = append([]string{"aether-internal", "guest", enterRootArg, spec.root, strconv.Itoa(uid), strconv.Itoa(gid), dir, program}, spec.Argv...)
+			}
+			if spec.slot != "" {
+				uid, gid := os.Getuid(), os.Getgid()
+				if cred != nil {
+					uid, gid = int(cred.Uid), int(cred.Gid)
+				}
+				attr.Credential = nil
+				attr.Cloneflags |= syscall.CLONE_NEWNS
+				argv = append([]string{
+					"aether-internal", "guest", slotEnterArg, spec.slot, strconv.Itoa(uid), strconv.Itoa(gid), slotGroups(cred),
+					strconv.FormatBool(spec.NoNewPrivileges), dir, program,
+				}, spec.Argv...)
 			}
 			fds := make([]uintptr, 0, len(child)+3)
 			for _, f := range append(child, statusW, environ) {
@@ -626,6 +647,17 @@ func (t *processes) retire(p *process) {
 		kept = append(kept, id)
 	}
 	t.exited = kept
+}
+
+// forget drops an exited process, so its ID can be used again.
+func (t *processes) forget(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if p := t.byID[id]; p != nil && p.exited() {
+		p.stdout.close()
+		p.stderr.close()
+		delete(t.byID, id)
+	}
 }
 
 func (t *processes) get(id string) (*process, error) {

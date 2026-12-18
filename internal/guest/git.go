@@ -277,6 +277,27 @@ func (g *Git) Head(ctx context.Context, key string) (string, error) {
 	return truncate(reply.GetCommit()), nil
 }
 
+// Cut makes the tree of a helper StartHelper recorded, under key: a linked
+// worktree at the recorded commit on the recorded branch, which the
+// checkout it is cut from gets at that commit.
+func (g *Git) Cut(ctx context.Context, key string) error {
+	if _, err := g.api.Cut(ctx, &guestpb.CutRequest{Key: key}); err != nil {
+		return gitErr("cut", key, err)
+	}
+	return nil
+}
+
+// Park publishes the branch of a quiesced helper's tree into the checkout
+// it was cut from and returns the commit the branch names there. It
+// refuses a tree with uncommitted files unless discard is set.
+func (g *Git) Park(ctx context.Context, key string, discard bool) (string, error) {
+	reply, err := g.api.Park(ctx, &guestpb.ParkRequest{Key: key, Discard: discard})
+	if err != nil {
+		return "", gitErr("park", key, err)
+	}
+	return truncate(reply.GetHead()), nil
+}
+
 // Observe reads the checkout now: the commit HEAD names, and whether its
 // files are exactly that commit's. A guest older than the call answers
 // ErrGuestObserveOutdated.

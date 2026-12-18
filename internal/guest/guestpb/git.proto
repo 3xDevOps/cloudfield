@@ -87,6 +87,18 @@ service Git {
   // does not hold, a linked worktree with uncommitted files, and a merge,
   // rebase, cherry-pick or revert in progress.
   rpc Uncarried(UncarriedRequest) returns (UncarriedReply);
+  // Cut makes the tree of a helper StartHelper recorded: a linked worktree
+  // at the recorded commit on the recorded branch, whose repository holds
+  // its own refs and objects and reads the objects of the checkout it was
+  // cut from in a copy only the guest writes. The checkout gets the branch
+  // at that commit. A repeat changes nothing. FAILED_PRECONDITION reports
+  // a checkout that already has the branch elsewhere.
+  rpc Cut(CutRequest) returns (CutReply);
+  // Park publishes the branch of a quiesced helper's tree into the checkout
+  // it was cut from, so RemoveHelper may remove the tree. It refuses a
+  // tree with uncommitted files unless discard is set, and a checkout
+  // whose copy of the branch moved since the tree was cut or last parked.
+  rpc Park(ParkRequest) returns (ParkReply);
 }
 
 // GitFailure is the status detail of a call that failed for a reason the
@@ -405,4 +417,20 @@ message UncarriedWork {
 
 message UncarriedReply {
   repeated UncarriedWork work = 1;
+}
+
+message CutRequest {
+  string key = 1;
+}
+
+message CutReply {}
+
+message ParkRequest {
+  string key = 1;
+  bool discard = 2;
+}
+
+message ParkReply {
+  // head is the commit the checkout's branch of the tree now names.
+  string head = 1;
 }

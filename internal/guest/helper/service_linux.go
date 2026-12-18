@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -43,6 +44,8 @@ type service struct {
 	// freezing holds the FreezeSession call that runs.
 	freezing  chan struct{}
 	companion *browser
+	// helpers is nil in a guest booted without them.
+	helpers *slots
 
 	bootOnce  sync.Once
 	bootDone  chan struct{}
@@ -70,7 +73,11 @@ func newGRPCServer(maxRecv int, pingTimeout time.Duration) *grpc.Server {
 }
 
 func (s *service) Info(context.Context, *guestpb.InfoRequest) (*guestpb.InfoReply, error) {
-	return &guestpb.InfoReply{Protocol: guest.Protocol, Version: version.String(), BootId: s.bootID, BootError: s.bootError}, nil
+	reply := &guestpb.InfoReply{Protocol: guest.Protocol, Version: version.String(), BootId: s.bootID, BootError: s.bootError}
+	if s.helpers != nil {
+		reply.Capabilities = []string{guest.HelpersCapability}
+	}
+	return reply, nil
 }
 
 // Boot runs on its own: a caller that gives up does not stop it, and every
@@ -96,7 +103,24 @@ func (s *service) Spawn(_ context.Context, req *guestpb.SpawnRequest) (*guestpb.
 	case guest.MainID, guest.SetupID, dockerdID:
 		return nil, status.Errorf(codes.InvalidArgument, "process ID %q is reserved", spec.ID)
 	}
-	if _, err := s.procs.spawn(spawnSpec{ProcessSpec: spec}); err != nil {
+	if strings.HasPrefix(spec.ID, holderID("")) {
+		return nil, status.Errorf(codes.InvalidArgument, "process ID %q is reserved", spec.ID)
+	}
+	spawn := spawnSpec{ProcessSpec: spec}
+	if spec.Helper != "" {
+		t, err := s.helperCall()
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		admitted, release, err := t.admit(spec.Helper)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		defer release()
+		admitted.ProcessSpec = spec
+		spawn = admitted
+	}
+	if _, err := s.procs.spawn(spawn); err != nil {
 		return nil, rpcError(err)
 	}
 	return &guestpb.SpawnReply{}, nil
@@ -255,7 +279,7 @@ func (s *service) PowerOff(context.Context, *guestpb.PowerOffRequest) (*guestpb.
 func processSpec(p *guestpb.Process) guest.ProcessSpec {
 	spec := guest.ProcessSpec{
 		ID: p.GetId(), Argv: p.GetArgv(), Env: p.GetEnv(), User: p.GetUser(), Dir: p.GetDir(),
-		Lossless: p.GetLossless(), NoNewPrivileges: p.GetNoNewPrivileges(),
+		Lossless: p.GetLossless(), NoNewPrivileges: p.GetNoNewPrivileges(), Helper: p.GetHelper(),
 	}
 	if t := p.GetTerminal(); t != nil {
 		spec.TTY = &guest.Size{Cols: uint16(min(t.GetCols(), 65535)), Rows: uint16(min(t.GetRows(), 65535))}
@@ -285,7 +309,7 @@ func rpcError(err error) error {
 		return status.Error(codes.OutOfRange, err.Error())
 	case errors.Is(err, errInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, errExited), errors.Is(err, errPaused), errors.Is(err, errNoInput), errors.Is(err, errNoTerm), errors.Is(err, syscall.EPIPE), errors.Is(err, os.ErrClosed):
+	case errors.Is(err, errExited), errors.Is(err, errPaused), errors.Is(err, errStale), errors.Is(err, errNoInput), errors.Is(err, errNoTerm), errors.Is(err, syscall.EPIPE), errors.Is(err, os.ErrClosed):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, err.Error())

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -94,6 +95,8 @@ type Info struct {
 	BootID string
 	// BootError is the first PID 1 duty that failed, empty when none did.
 	BootError string
+	// Helpers reports a guest that answers the Helper calls.
+	Helpers bool
 }
 
 // Size is a terminal's geometry.
@@ -121,6 +124,9 @@ type ProcessSpec struct {
 	// its descendants: no set-user-ID program or file capability raises
 	// them.
 	NoNewPrivileges bool
+	// Helper, when set, is the run of a helper StartHelper made: the
+	// process runs in that helper's cgroup, namespaces and mounts.
+	Helper string
 }
 
 // BootSpec starts a session: dockerd when NestedDocker is set and the image
@@ -311,6 +317,7 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 		Version:   truncate(reply.GetVersion()),
 		BootID:    truncate(reply.GetBootId()),
 		BootError: truncate(reply.GetBootError()),
+		Helpers:   slices.Contains(reply.GetCapabilities(), HelpersCapability),
 	}
 	if info.Protocol != Protocol {
 		return info, fmt.Errorf("%w: helper %s speaks protocol %d, this server %d", ErrIncompatible, info.Version, info.Protocol, Protocol)
@@ -681,7 +688,7 @@ func retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
 }
 
 func (s ProcessSpec) proto() *guestpb.Process {
-	p := &guestpb.Process{Id: s.ID, Argv: s.Argv, Env: s.Env, User: s.User, Dir: s.Dir, Lossless: s.Lossless, NoNewPrivileges: s.NoNewPrivileges}
+	p := &guestpb.Process{Id: s.ID, Argv: s.Argv, Env: s.Env, User: s.User, Dir: s.Dir, Lossless: s.Lossless, NoNewPrivileges: s.NoNewPrivileges, Helper: s.Helper}
 	if s.TTY != nil {
 		p.Terminal = s.TTY.proto()
 	}

@@ -92,6 +92,8 @@ type Config struct {
 	// file the helper makes on the data disk. 0 leaves either out.
 	MemoryLimit uint64
 	Swap        uint64
+	// Helpers lets the guest run its session's helpers beside it.
+	Helpers bool
 }
 
 // Network configures the VM's one network interface.
@@ -201,6 +203,9 @@ func (c Config) KernelArgs(base string) (string, error) {
 	}
 	if c.MemoryLimit > 0 || c.Swap > 0 {
 		args = append(args, "aether.memory="+strconv.FormatUint(c.MemoryLimit, 10)+","+strconv.FormatUint(c.Swap, 10))
+	}
+	if c.Helpers {
+		args = append(args, "aether.helpers=1")
 	}
 	line := strings.TrimSpace(strings.Join(append(args, "--", "guest"), " "))
 	if len(line) > maxCmdline {
@@ -352,6 +357,11 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		c.MemoryLimit, c.Swap = limit, swap
+	case "aether.helpers":
+		if len(fields) != 1 || fields[0] != "1" {
+			return errors.New("want 1")
+		}
+		c.Helpers = true
 	default:
 		return errors.New("unknown argument")
 	}
