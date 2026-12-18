@@ -3640,6 +3640,40 @@ The second `debugfs` command reports an error when the checkout has no
 `packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
 clone then brings the commits in.
 
+### A parked checkout
+
+A parked checkout is the whole disk of a checkout, saved as one raw image
+when the server could not verify its Git work before a release
+([Release after an agent finishes](#release-after-an-agent-finishes)). A
+server that parks checkouts, a local VM server with `carry-git-work` and
+`durable-commits` enabled, lists `parked-checkouts` in the features of
+`server.info`.
+
+Only the member who owns the session sees a parked checkout, signed in to
+the dashboard or CLI themselves. Other members, administrators, the
+Assistant and connectors get `-32001` and no status, size or digest.
+
+Open the session. Under its header, **Checkout parked** shows the reason,
+the image's size, when it was saved and its SHA-256:
+
+| Action | What it does |
+| --- | --- |
+| **Resume** | Starts a new sandbox from the parked checkout. For an image the server could not read, it starts from the last recorded commit. |
+| **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. A download that stops early fails in the browser; start it again. |
+| **Discard…** | Asks first, then deletes every parked image of the session and any work saved only there. The next sandbox starts from the last recorded commit. |
+
+The server keeps a parked checkout until its member discards it, a later
+sandbox of the session saves its work, or the session is deleted.
+
+**Checkout not parked yet** means the save did not finish. The server
+removed nothing: the sandbox's disks stay until the image is complete and
+checked. It tries again by itself; **Retry** tries now.
+
+Export and Discard act only on the image shown. If the server holds a
+different one by then, they answer `-32003`
+(`the parked checkout changed since it was shown; nothing was done. Open the session again to see what the server keeps now`)
+and change nothing.
+
 ### Resuming an ended session
 
 **Developer nightly.** On v0.10.0 use [Relaunch](#relaunching-a-closed-session).
