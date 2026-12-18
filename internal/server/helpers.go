@@ -11,11 +11,12 @@ import (
 )
 
 // sharedHelpers is how the scheduler reaches session VMs for the helpers
-// beside their sessions, or nil when shared-helpers is off or sessions do
-// not run in VMs.
-func sharedHelpers(cfg Config, rt runtime.Runtime) scheduler.HelperRuntime {
+// beside their sessions, or nil when sessions do not run in VMs. It does
+// not depend on shared-helpers, which only lets new helpers be placed: a
+// helper placed while it was on is still ended once it is off.
+func sharedHelpers(rt runtime.Runtime) scheduler.HelperRuntime {
 	vms, ok := rt.(*vm.Runtime)
-	if !cfg.SharedHelpers || !ok {
+	if !ok {
 		return nil
 	}
 	return helperVMs{vms}

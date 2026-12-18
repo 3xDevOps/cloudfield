@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // endHelpersBeside ends the helpers in the VM of entry's session, which
@@ -87,6 +89,42 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	return true
 }
 
+// endHelperOfEnded ends the helper of a run that has ended and is not
+// supervised, whose place beside its session a restart left, before the
+// run is deleted: no row goes while the guest holds the helper. Nothing is
+// saved, as nothing of a deleted run is kept.
+func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) error {
+	if s.cfg.HelperSlots == nil {
+		return nil
+	}
+	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
+	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scheduler: read the place of subsession %s beside its session: %w", run, err)
+	}
+	s.mu.Lock()
+	host := s.runs[slot.Host]
+	s.mu.Unlock()
+	if host != nil {
+		// The session's own end, which ends the helper too, does not run
+		// beside this.
+		if err = host.lockLifecycle(ctx); err != nil {
+			return err
+		}
+		defer host.lifecycleMu.Unlock()
+		s.mu.Lock()
+		cid := host.containerID
+		s.mu.Unlock()
+		defer s.needGuest(cid)()
+	}
+	if _, _, err = s.endHelperWhere(ctx, run, "", false); err != nil {
+		return fmt.Errorf("%w: subsession %s still has a place in the VM of session %s, which could not be ended: %v. Try again while that session runs, or end that session", ErrInvalidTransition, run, slot.Host, err)
+	}
+	return nil
+}
+
 // helperKeptNote is the note on a subsession whose session ended with a VM
 // that did not boot: the end keeps that session's checkout, and the
 // helper's tree is on it.
@@ -99,6 +137,8 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 	switch {
 	case !up:
 		lines = append(lines, fmt.Sprintf("Session %s, which this subsession ran beside, had no sandbox any more when it ended: what it had not committed and parked went with that sandbox.", host))
+	case ended.NoVM:
+		lines = append(lines, fmt.Sprintf("This server reaches no VM, so this subsession's work was not committed or parked. Files its tree held stay on the checkout disk of session %s, which it ran beside.", host))
 	case ended.NoRecord:
 		lines = append(lines, fmt.Sprintf("The VM of session %s held no record of this subsession's helper, so nothing of it was committed or parked. Files its tree held stay on that session's checkout disk.", host))
 	case ended.Uncommitted:

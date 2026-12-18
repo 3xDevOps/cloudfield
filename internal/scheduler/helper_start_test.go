@@ -86,7 +86,7 @@ func newHelperEnv(t *testing.T) (*testEnv, *acpRuntime, *fakeHelperVMs) {
 	t.Helper()
 	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
 	e, rt := newACPEnv(t, func(cfg *Config) {
-		cfg.Helpers, cfg.HelperRoom = vms, 4
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 	})
 	vms.rt = rt.fakeRuntime

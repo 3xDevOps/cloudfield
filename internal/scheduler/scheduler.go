@@ -177,13 +177,16 @@ type Config struct {
 	// LimitNotices tells a session's agent of the limits the session runs
 	// into and answers run.size.
 	LimitNotices bool
-	// Helpers, when set, lets a subsession run as a helper beside its
-	// parent, in the parent's VM, where placeHelper allows it; HelperRoom
-	// is how many helpers one VM holds. Unset, every subsession gets a VM
-	// of its own. HelperSlots keeps the helpers placed.
-	Helpers     HelperRuntime
-	HelperRoom  int
-	HelperSlots store.HelperSlotStore
+	// Helpers is how the scheduler reaches the helpers in session VMs, and
+	// PlaceHelpers lets a subsession run as one beside its parent, in the
+	// parent's VM, where placeHelper allows it; HelperRoom is how many
+	// helpers one VM holds. Without PlaceHelpers every subsession gets a
+	// VM of its own, and the helpers an earlier server placed are still
+	// ended through Helpers. HelperSlots keeps the helpers placed.
+	Helpers      HelperRuntime
+	PlaceHelpers bool
+	HelperRoom   int
+	HelperSlots  store.HelperSlotStore
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -317,6 +320,9 @@ func defaultHarnesses() map[string]HarnessSpec {
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// leftHelpers holds, while recovery installs the runs, the helpers the
+	// stored places name beside each session. Guarded by mu.
+	leftHelpers map[domain.RunID][]domain.RunID
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
 	recoveredConfined sync.Map // domain.RunID to carry.Confinement

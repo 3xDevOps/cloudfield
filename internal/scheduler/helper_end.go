@@ -66,6 +66,9 @@ type helperEnded struct {
 	// Uncommitted is a saving end that could start no commit in the
 	// helper and left behind what its tree held uncommitted.
 	Uncommitted bool
+	// NoVM is an end on a server that reaches no VM: the place was closed
+	// and the guest was not asked.
+	NoVM bool
 }
 
 // errQuiesce is an end that stopped before anything of the helper was

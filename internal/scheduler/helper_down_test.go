@@ -20,7 +20,7 @@ func newHelperVMEnv(t *testing.T) (*testEnv, *checkoutVMs, *fakeHelperVMs) {
 	t.Helper()
 	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
 	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
-		cfg.Helpers, cfg.HelperRoom = vms, 4
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 	})
 	vms.rt, vms.down = vr.fakeRuntime, func(host domain.RunID) bool { return !vr.serves(host) }

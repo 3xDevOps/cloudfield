@@ -95,6 +95,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
+	if err = s.readLeftHelpers(ctx); err != nil {
+		return fmt.Errorf("scheduler: recovery: %w", err)
+	}
 	began := time.Now()
 	var (
 		wg        sync.WaitGroup
@@ -146,6 +149,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	s.mu.Lock()
+	s.leftHelpers = nil
+	s.mu.Unlock()
 	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
@@ -1496,5 +1502,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		diskAllowance: sc.DiskAllowance,
 		diskAtSleep:   sc.DiskAtSleep,
 		releasedFor:   sc.ReleasedFor,
+		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
 }

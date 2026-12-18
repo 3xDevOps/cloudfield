@@ -251,7 +251,17 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	}
 	hr := s.cfg.Helpers
 	if hr == nil {
-		return helperEnded{}, false, errors.New("scheduler: this server runs no subsession beside its session, and one has a place in a VM")
+		// This server runs no session in a VM, so the VM the place is in
+		// is not there for it to ask.
+		if err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperStarting, store.HelperPlaced, store.HelperEnding); err != nil {
+			return helperEnded{}, false, err
+		}
+		s.mu.Lock()
+		if host := s.runs[slot.Host]; host != nil {
+			delete(host.helpers, slot.Run)
+		}
+		s.mu.Unlock()
+		return helperEnded{NoVM: true}, true, nil
 	}
 	ref := guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation}
 	ports := helperPorts(slot.Place)
@@ -376,6 +386,11 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 	for _, slot := range slots {
 		s.mu.Lock()
 		helper := s.runs[slot.Run]
+		// A run opened again in a sandbox of its own since is not the
+		// helper this place is for.
+		if helper != nil && (helper.helper == nil || helper.helper.ref.Incarnation != slot.Incarnation) {
+			helper = nil
+		}
 		s.mu.Unlock()
 		var commit string
 		if intent.Step == protocol.SandboxStepSave {
@@ -404,17 +419,18 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 			s.retryEnd(entry, fmt.Errorf("end subsession %s, which runs beside the session: %w", slot.Run, err))
 			return false
 		}
-		if helper == nil {
-			continue
+		if helper != nil {
+			// An end of the helper's own that waits to try again is due now.
+			s.updateEnd(helper, func(i *endIntent) { i.RetryAt = time.Time{} })
 		}
-		// An end of the helper's own that waits to try again is due now.
-		s.updateEnd(helper, func(i *endIntent) { i.RetryAt = time.Time{} })
 		note := helperEndNote(slot.Host, ended, up)
 		if lost {
 			note = fmt.Sprintf(helperKeptNote, slot.Host)
 		}
 		if note != "" {
-			s.publishAgentNote(ctx, helper.workspaceID, helper.runID, "", note)
+			// A helper is in its session's workspace, and the server may
+			// hold nothing for a helper an earlier server left.
+			s.publishAgentNote(ctx, entry.workspaceID, slot.Run, "", note)
 		}
 	}
 	return true

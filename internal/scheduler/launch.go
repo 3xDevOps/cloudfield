@@ -394,7 +394,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		// The session's record shows it awake once the launch returns.
 		defer awake.release()
 	}
-	if sp != nil || reserved != "" || s.cfg.Helpers == nil {
+	if sp != nil || reserved != "" || s.cfg.Helpers == nil || !s.cfg.PlaceHelpers {
 		// A spare, and a subsession reserved under one, has a VM of its own.
 		opts.HelperHost = ""
 	}

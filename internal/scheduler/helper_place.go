@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // HelperPlacement reports why a subsession of parent, launched for owner
@@ -19,7 +21,7 @@ import (
 // to hold reads parent, and asks, under the authorization lock.
 func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission, maxLive int) string {
 	p := helperPlacing{
-		Enabled: s.cfg.Helpers != nil, Parent: parent, Owner: owner, Account: account, Harness: harnessName, Mode: mode, Permission: permission,
+		Enabled: s.cfg.PlaceHelpers && s.cfg.Helpers != nil, Parent: parent, Owner: owner, Account: account, Harness: harnessName, Mode: mode, Permission: permission,
 		Room: s.cfg.HelperRoom, MaxLive: maxLive,
 	}
 	p.Carried = p.Enabled && s.sandboxConfined(parent.ID)
@@ -79,6 +81,56 @@ func (e *supervised) holdHelperLocked(run domain.RunID) {
 		e.helpers = map[domain.RunID]struct{}{}
 	}
 	e.helpers[run] = struct{}{}
+}
+
+// readLeftHelpers reads which runs the stored places name beside each
+// session, before recovery installs any: a session is a host, with what
+// that refuses, from the moment it is there.
+func (s *Scheduler) readLeftHelpers(ctx context.Context) error {
+	if s.cfg.HelperSlots == nil {
+		return nil
+	}
+	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
+	if err != nil {
+		return fmt.Errorf("list the subsessions beside sessions: %w", err)
+	}
+	left := map[domain.RunID][]domain.RunID{}
+	for _, slot := range slots {
+		left[slot.Host] = append(left[slot.Host], slot.Run)
+	}
+	s.mu.Lock()
+	s.leftHelpers = left
+	s.mu.Unlock()
+	return nil
+}
+
+// placeBesideLocked refuses to open again a run that still has a place
+// beside its session: opened in a sandbox of its own, it would leave the
+// helper in that session's VM with a run that no longer ends it.
+func (s *Scheduler) placeBesideLocked(ctx context.Context, run domain.RunID) error {
+	if s.cfg.HelperSlots == nil {
+		return nil
+	}
+	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
+	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scheduler: resume: read the place of subsession %s beside its session: %w", run, err)
+	}
+	return fmt.Errorf("%w: subsession %s still has a place in the VM of session %s, which must end first: end that session, or delete this subsession", ErrInvalidTransition, run, slot.Host)
+}
+
+// leftHelperSet is the helpers a recovered session starts with.
+func leftHelperSet(runs []domain.RunID) map[domain.RunID]struct{} {
+	if len(runs) == 0 {
+		return nil
+	}
+	set := make(map[domain.RunID]struct{}, len(runs))
+	for _, run := range runs {
+		set[run] = struct{}{}
+	}
+	return set
 }
 
 // holdHelperPlace holds a place beside host for a launch that was decided

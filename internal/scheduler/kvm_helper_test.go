@@ -155,7 +155,7 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 		}
 		t.Cleanup(func() { _ = git.Close() })
 		disks.Engine, cfg.Git, cfg.StandardImage = git, git, kvmHelperImage
-		cfg.Helpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, 4
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 		// TestMain keeps the tests off the host's procfs, which the boot
 		// for an end reads for the host's memory.
