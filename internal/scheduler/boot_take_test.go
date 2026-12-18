@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -286,6 +289,190 @@ func TestAMessageOnTheStartCommandAcrossARestart(t *testing.T) {
 				t.Fatalf("the uncertain message has failure %+v; want write_uncertain", got.Failure)
 			}
 		})
+	}
+}
+
+// startWithMessage is a terminal session with no sandbox and one message of
+// its owner held for it, the session and the message.
+func startWithMessage(t *testing.T) (*switchEnv, *domain.Run, string) {
+	t.Helper()
+	e, run := bootEnv(t)
+	r, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, send, _ := protectedRoomAs(t, e.testEnv, r, e.member.ID)
+	return e, r, queuedSend(t, send, "run the tests again")
+}
+
+// stopPoint is what a server stop leaves: the session's record on disk and
+// the row of the message on the start command.
+type stopPoint struct {
+	sc  sidecar
+	row *store.RoomMessage
+	err error
+}
+
+// take reads both now.
+func (p *stopPoint) take(e *switchEnv, run domain.RunID, id string) {
+	if p.sc, p.err = e.sched.readSidecar(run); p.err == nil {
+		p.row, p.err = e.db.GetRoomMessage(context.Background(), id)
+	}
+}
+
+// stopAtWatch takes the stop point as the build starts watching the
+// checkout, once the start was settled.
+func stopAtWatch(e *switchEnv, run domain.RunID, id string) *stopPoint {
+	p := &stopPoint{}
+	var once sync.Once
+	e.git.watchHook = func(domain.RunID) { once.Do(func() { p.take(e, run, id) }) }
+	return p
+}
+
+// restartFrom stops the server as p left it and starts it again as the
+// server does: the room, the scheduler's recovery, then the room's settling
+// of what an earlier server left. It returns what the new server typed into
+// terminals.
+func restartFrom(t *testing.T, e *switchEnv, r *domain.Run, p *stopPoint) *fakePTY {
+	t.Helper()
+	if p.err != nil || p.row == nil {
+		t.Fatalf("no stop point: %v", p.err)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.writeSidecar(p.sc); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err = raw.ExecContext(t.Context(), `UPDATE room_messages SET state = ?, agent_delivery = ?, cause = ?, failure = NULL WHERE id = ?`,
+		p.row.State, p.row.AgentDelivery, p.row.Cause, p.row.ID); err != nil {
+		t.Fatal(err)
+	}
+	pty := newFakePTY()
+	s2 := e.newScheduler(t, e.rt, pty)
+	t.Cleanup(func() { _ = s2.Close() })
+	ready := make(chan struct{})
+	room, _ := roomSender(t, e.testEnv, r, func(cfg *collab.Config) {
+		cfg.Inject, cfg.SteerQueued, cfg.Ready, cfg.WorkerInterval = s2.Inject, s2.SteerQueued, ready, 10*time.Millisecond
+		cfg.Reattached, cfg.Awaiting, cfg.TakeBackHeld = s2.Reattached, s2.Awaiting, s2.TakeBackHeld
+	})
+	t.Cleanup(func() { _ = room.Close() })
+	if err = room.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s2.recoverRuns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	close(ready)
+	return pty
+}
+
+// settled waits for message id to leave the state a give-back leaves it in
+// before its cause is saved, and returns it.
+func settled(t *testing.T, e *switchEnv, id string) *store.RoomMessage {
+	t.Helper()
+	var m *store.RoomMessage
+	waitFor(t, "the message settled after the restart", func() bool {
+		var err error
+		if m, err = e.db.GetRoomMessage(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		return m.AgentDelivery != store.AgentQueued || m.Cause != ""
+	})
+	return m
+}
+
+// A server stop after the agent's command exited as it started, and gave the
+// message on it back, leaves that message waiting: the session's record no
+// longer names it as the message the start carried.
+func TestAGivenBackStartMessageStaysWaitingAcrossARestart(t *testing.T) {
+	t.Parallel()
+	e, r, id := startWithMessage(t)
+	e.sup.setState("exited 1\n")
+	stop := stopAtWatch(e, r.ID, id)
+	resume(t, e, r.ID)
+	restartFrom(t, e, r, stop)
+	if stop.row.Cause != store.CauseSandbox {
+		t.Fatalf("at the stop the given-back message waits for %q; want the sandbox", stop.row.Cause)
+	}
+	waitCause(t, e.testEnv, id, store.CauseAgentNotRunning, store.AgentQueued)
+}
+
+// A server stop after the give-back of the message on the command of an
+// agent that exited as it started, and before its row says why it waits,
+// leaves it as before the start record stopped naming it, never not sent.
+func TestAStopBeforeTheGivenBackMessageSaysWhyItWaits(t *testing.T) {
+	t.Parallel()
+	e, r, id := startWithMessage(t)
+	e.sup.setState("exited 1\n")
+	stop := &stopPoint{}
+	var once sync.Once
+	room := e.sched.holdChanged
+	e.sched.UseHoldChanged(func(run domain.RunID, messages []string) error {
+		if m, err := e.db.GetRoomMessage(context.Background(), id); err == nil && m.AgentDelivery == store.AgentQueued && m.Cause == "" {
+			once.Do(func() { stop.take(e, r.ID, id) })
+		}
+		return room(run, messages)
+	})
+	resume(t, e, r.ID)
+	restartFrom(t, e, r, stop)
+	m := settled(t, e, id)
+	if m.State != store.RoomMessageSent || m.AgentDelivery == store.AgentQueued && m.Cause == "" {
+		t.Fatalf("after the restart the given-back message is %s, %q, cause %q, failure %+v; want it sent or waiting", m.State, m.AgentDelivery, m.Cause, m.Failure)
+	}
+}
+
+// A give-back whose row could not be told why the message waits leaves the
+// start record naming the message: a server stop then recovers it as before
+// the record stopped naming a given-back message, never not sent.
+func TestAGivenBackMessageWithNoSavedCauseStaysNamedAcrossARestart(t *testing.T) {
+	t.Parallel()
+	e, r, id := startWithMessage(t)
+	e.sup.setState("exited 1\n")
+	room := e.sched.holdChanged
+	e.sched.UseHoldChanged(func(run domain.RunID, messages []string) error {
+		if m, err := e.db.GetRoomMessage(context.Background(), id); err == nil && m.AgentDelivery == store.AgentQueued && m.Cause == "" {
+			return errors.New("store: database is locked")
+		}
+		return room(run, messages)
+	})
+	stop := stopAtWatch(e, r.ID, id)
+	resume(t, e, r.ID)
+	restartFrom(t, e, r, stop)
+	if m := settled(t, e, id); m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("after the restart the given-back message is %s, %q, cause %q, failure %+v; want it recorded as the agent's start took it", m.State, m.AgentDelivery, m.Cause, m.Failure)
+	}
+}
+
+// A start whose agent's state cannot be read leaves the record of the
+// message on the command as it was: a server stop then does not type it into
+// the agent, which may have it, a second time.
+func TestAnUnreadableStartKeepsTheMessageOnTheCommandAcrossARestart(t *testing.T) {
+	t.Parallel()
+	e, r, id := startWithMessage(t)
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
+		if len(argv) == 6 && argv[3] == "aether-started" {
+			return 0, "", errors.New("docker: connection reset")
+		}
+		return e.sup.exec(cid, argv)
+	}
+	e.rt.mu.Unlock()
+	stop := stopAtWatch(e, r.ID, id)
+	resume(t, e, r.ID)
+	pty := restartFrom(t, e, r, stop)
+	if m := settled(t, e, id); m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("after the restart the message is %s, %q, cause %q; want it recorded as the agent's start took it", m.State, m.AgentDelivery, m.Cause)
+	}
+	for _, in := range pty.injected() {
+		if strings.Contains(in.message, "run the tests again") {
+			t.Fatalf("the new server typed %q into the agent", in.message)
+		}
 	}
 }
 

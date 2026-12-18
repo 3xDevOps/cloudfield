@@ -524,10 +524,13 @@ func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle t
 		return fmt.Errorf("read whether the agent started: %w", err)
 	}
 	if _, code, exited := strings.Cut(stdout, "exited "); exited {
-		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", harnessUpdateText(code))
+		return exitedAtStartError{fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", harnessUpdateText(code))}
 	}
 	return nil
 }
+
+// exitedAtStartError is an agent harnessStarted read as exited.
+type exitedAtStartError struct{ error }
 
 // noSupervisorError is a lookup that found no process it could verify as the
 // session's supervisor.
