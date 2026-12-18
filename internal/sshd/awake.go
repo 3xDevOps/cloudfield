@@ -113,6 +113,7 @@ func (s *Server) serverAwake(ctx context.Context, member domain.MemberID, _ json
 		return names[id]
 	}
 	others := map[string]int{}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, h := range awake {
 		// A start admitted a moment ago has no row yet, and is its member's.
 		r, runErr := s.cfg.Store.GetRun(ctx, h.Run)
@@ -125,8 +126,10 @@ func (s *Server) serverAwake(ctx context.Context, member domain.MemberID, _ json
 			others[owner(r.MemberID)]++
 			continue
 		}
+		read := *r
+		reads.DomainRun(ctx, &read)
 		out.Holding = append(out.Holding, protocol.AwakeHolder{
-			RunID: string(r.ID), Title: cmp.Or(r.Title, r.Task), Owner: owner(r.MemberID), Working: h.Working,
+			RunID: string(r.ID), Title: cmp.Or(read.Title, read.Task), Owner: owner(r.MemberID), Working: h.Working,
 			MayPause: permissions.Check(permissions.Steer, actor, runTargetOf(r, ws)) == nil,
 		})
 	}
