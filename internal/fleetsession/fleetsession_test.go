@@ -39,13 +39,14 @@ func keys(key ed25519.PrivateKey) func(time.Time) []ed25519.PublicKey {
 }
 
 // machine records what the checks put in force. fail, when set, is what
-// every call returns, and failSettings what a call for the cell's
-// settings does. settling, when set, gets each such call as it begins
+// every call returns, failOn the one act that fails, and failSettings
+// what a call for the cell's settings returns. settling, when set, gets each such call as it begins
 // and holds it until it is given back.
 type machine struct {
 	mu           sync.Mutex
 	acts         []string
 	fail         error
+	failOn       string
 	failSettings error
 	settling     chan struct{}
 }
@@ -61,6 +62,9 @@ func (m *machine) act(what string) error {
 	defer m.mu.Unlock()
 	if m.fail != nil {
 		return m.fail
+	}
+	if what == m.failOn {
+		return errors.New(what + " cannot be done")
 	}
 	m.acts = append(m.acts, what)
 	return nil
@@ -442,4 +446,31 @@ func TestNoVMStartsWhileTheCellsSettingsAreNotInForce(t *testing.T) {
 		t.Fatalf("the settings again: %v", err)
 	}
 	starts("after the settings were put in force whole", true)
+}
+
+// A restart that puts one team's limits back and not another's has no
+// session path: no team's VM starts on a machine put back in part.
+func TestARestartThatFailsForOneTeamHasNoSessionPath(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	for _, team := range []string{teamA, teamB} {
+		if err := b.assign(s, team, 3, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.limit(s, team, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.settings(s, 1); err != nil {
+		t.Fatal(err)
+	}
+	last := max(teamA, teamB)
+	b.machine = &machine{failOn: "limits " + last}
+	again, err := Start(t.Context(), b.dir, b.joined, b.parts())
+	if err == nil || again != nil {
+		t.Fatalf("a start that put back one team of two = %v, %v", again, err)
+	}
+	if got := b.machine.done(); !slices.Equal(got, []string{"settings", "limits " + min(teamA, teamB)}) {
+		t.Errorf("the start put in force %v before it failed", got)
+	}
 }
