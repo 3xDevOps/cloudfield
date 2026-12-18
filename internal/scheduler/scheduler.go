@@ -1018,7 +1018,9 @@ type supervised struct {
 	// returnWaits is set while the last build was refused for room: the
 	// scheduler builds again in the session's turn, with no person asking.
 	returnWaits *returnWait
-	releasedAt  time.Time
+	// returnRefused is when the build that waits was last refused.
+	returnRefused time.Time
+	releasedAt    time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool

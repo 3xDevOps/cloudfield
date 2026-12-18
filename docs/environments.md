@@ -539,7 +539,7 @@ before:
 | `host_cpu_reserve` | CPUs taken off the server's count before `cpu_floor` divides it. | None |
 | `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. A weight set stays until the host restarts or another is set; `0` does not put the old one back. A server whose sessions run in no such slice refuses it. | Left as it is |
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
-| `start_wait_seconds` | How long a launch, a subsession or a wake waits before it gives up, at most 30 days. | 24 hours |
+| `start_wait_seconds` | How long a launch, a subsession or a wake from disk waits before it gives up, at most 30 days. | 24 hours |
 | `max_spares` | The most spare sessions the server keeps. | 16 |
 | `start_brakes` | `true` limits new sessions to `max(6, 3 × max_awake_sessions)` a minute, `max(30, 20 × members)` an hour and `max(120, 60 × members)` a day. An unattended start waits at a limit. A person's start goes ahead until twice the limit began in the window, waits until four times, and beyond that is refused with the time the next may begin. A wake and a resume are never counted. The counts are in the server's memory: a restart forgets them. | No limit |
 
@@ -569,12 +569,15 @@ refused with the wake is not sent again.
 A new sandbox for an open session that has none, as after a
 [release](failure-handling.md#idle-release), waits the same way when it is
 refused for memory, for CPU or for an awake session, on a server where
-`max_awake_sessions` or `cpu_floor` is set: the session keeps the refusal as its sandbox error and shows
-no failed start, and the server builds the sandbox in the session's turn,
-trying again whenever a session stops being awake and on its regular
-sweep. The wait is saved with the session, so a restart takes it up. After
-`start_wait_seconds` without room the session shows that its sandbox did
-not start, and **Resume** tries again, as after any other failed start.
+`max_awake_sessions` or `cpu_floor` is set. The session keeps the refusal
+as its sandbox error and shows no failed start, and a message sent to it
+stays held for its sandbox. The wait is saved with the session, with the
+time the sandbox was first asked for, so it keeps its place in the order
+across a restart. It does not end with `start_wait_seconds`: the server
+tries again when a session stops being awake and on its regular sweep, at
+most every 30 seconds for one session, until the sandbox is built, the
+session ends or a build fails for another reason. That failure shows as
+any failed start does, and **Resume** tries again.
 
 `server.awake` lists the awake sessions to a member whose launch waits.
 The launch's page shows those the member may read, each with **Sleep

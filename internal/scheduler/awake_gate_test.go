@@ -10,6 +10,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func (e *testEnv) setAwake(t *testing.T, settings domain.AwakeSettings) {
@@ -313,10 +314,12 @@ func TestTheSpareLimitIsSharedByAllMembers(t *testing.T) {
 }
 
 // On a server with a limit on awake sessions, a released session's new
-// sandbox that memory refuses waits: the session shows no failed start, a
-// server that restarts takes the wait up, and the scheduler builds the
-// sandbox once memory is free.
-func TestAReturnRefusedForMemoryWaitsAndIsRetried(t *testing.T) {
+// sandbox that memory refuses waits with the message sent to it, and never
+// gives up: past the start wait and across a server restart it keeps the
+// time it was asked for and shows no failed start, and once memory is free
+// the scheduler builds the sandbox and the agent gets the message, with no
+// Resume.
+func TestAReturnRefusedForMemoryWaitsPastTheStartWaitAndARestart(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnv(t)
 	ctx := t.Context()
@@ -329,36 +332,71 @@ func TestAReturnRefusedForMemoryWaitsAndIsRetried(t *testing.T) {
 	if err := e.sched.ReturnWaits(ctx, run.ID); err == nil {
 		t.Fatal("ReturnWaits with no awake setting = nil; want it to say a refused sandbox does not wait")
 	}
-	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5, StartWait: time.Second})
 
 	mr.setAvailable(100 << 20)
 	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err == nil {
 		t.Fatal("Resume with 100 MiB available started a sandbox; want the memory refusal")
 	}
-	row, err := e.db.GetRun(ctx, run.ID)
-	if err != nil || !e.sched.returnWaits(run.ID) || strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) {
-		t.Fatalf("after the refusal: row %+v, %v, waits %t; want the session to wait for room and show no failed start", row, err, e.sched.returnWaits(run.ID))
+	since := func(s *Scheduler) time.Time {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if entry := s.runs[run.ID]; entry != nil && entry.returnWaits != nil {
+			return entry.returnWaits.Since
+		}
+		return time.Time{}
 	}
-	if err = e.sched.ReturnWaits(ctx, run.ID); err != nil {
-		t.Fatalf("ReturnWaits = %v; want nil for an open session", err)
+	asked := since(e.sched)
+	if err := e.sched.ReturnWaits(ctx, run.ID); err != nil || asked.IsZero() {
+		t.Fatalf("after the refusal: ReturnWaits = %v, asked %s; want the session to wait for room", err, asked)
 	}
-	if err = e.sched.ReturnWaits(ctx, "run-none"); !errors.Is(err, ErrNoLiveEnvironment) {
+	if err := e.sched.ReturnWaits(ctx, "run-none"); !errors.Is(err, ErrNoLiveEnvironment) {
 		t.Fatalf("ReturnWaits of no session = %v; want ErrNoLiveEnvironment", err)
 	}
+	_, post := heldRoom(t, e, run.ID)
+	message := post("carry on")
+
+	// Past the start wait the return still waits and shows no failed start.
+	time.Sleep(1200 * time.Millisecond)
 	e.sched.noteAwake("observed")
-	if state := e.sched.Sandbox(run.ID).State; state != protocol.SandboxNone && state != protocol.SandboxStarting {
-		t.Fatalf("sandbox with memory still short = %q; want none", state)
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || !since(e.sched).Equal(asked) || strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) {
+		t.Fatalf("past the start wait: row %+v, %v, asked %s; want the wait kept from %s and no failed start", row, err, since(e.sched), asked)
+	}
+	e.sched.awake.mu.Lock()
+	place, kept := e.sched.awake.waiting[run.ID]
+	e.sched.awake.mu.Unlock()
+	if !kept || !place.ask.AskedAt.Equal(asked) {
+		t.Fatalf("place in the order past the start wait = %+v, %t; want it kept from %s", place, kept, asked)
 	}
 
-	next := e.restartACP(t)
-	if !next.returnWaits(run.ID) {
-		t.Fatal("the next server does not know the session waits for a sandbox")
+	e.sched = e.restartACP(t)
+	if !since(e.sched).Equal(asked) {
+		t.Fatalf("the next server has the return asked at %s; want %s", since(e.sched), asked)
 	}
+	// The next server's room hands the message still held to its
+	// scheduler, which holds it again for the sandbox.
+	codexRoom(t, e, e.sched, run.ID)
+	waitFor(t, "the next server to hold the message again", func() bool {
+		e.sched.parkedMu.Lock()
+		defer e.sched.parkedMu.Unlock()
+		return e.sched.parked[run.ID] != nil && len(e.sched.parked[run.ID].prompts) == 1
+	})
+	created := func() int {
+		e.rt.mu.Lock()
+		defer e.rt.mu.Unlock()
+		return e.rt.seq
+	}
+	built := created()
 	mr.setAvailable(24 << 30)
 	waitFor(t, "the scheduler to build the sandbox that waited", func() bool {
-		next.noteAwake("observed")
-		return next.Sandbox(run.ID).State == protocol.SandboxAwake && !next.returnWaits(run.ID)
+		e.sched.noteAwake("observed")
+		return e.sched.Sandbox(run.ID).State == protocol.SandboxAwake && !e.sched.returnWaits(run.ID)
 	})
+	waitCause(t, e, message, "", store.AgentDelivered)
+	if n := created() - built; n != 1 {
+		t.Fatalf("%d sandboxes were built for the return; want one", n)
+	}
 }
 
 // With no awake setting a new sandbox that memory refuses fails as it
