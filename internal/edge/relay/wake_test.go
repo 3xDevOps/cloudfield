@@ -1,0 +1,371 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/coder/websocket"
+	"golang.org/x/crypto/ssh"
+)
+
+// fakeWaker records every Wake call and answers with what wake returns.
+type fakeWaker struct {
+	mu    sync.Mutex
+	calls []string
+	wake  func(ctx context.Context, serverID string) error
+}
+
+func (f *fakeWaker) Wake(ctx context.Context, serverID string) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, serverID)
+	wake := f.wake
+	f.mu.Unlock()
+	if wake == nil {
+		return nil
+	}
+	return wake(ctx, serverID)
+}
+
+func (f *fakeWaker) called() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+// asleep is a claimed server that is not enrolled, with a member's device
+// token for it.
+type asleep struct {
+	signer ssh.Signer
+	id     string
+	token  string
+}
+
+func newAsleep(t *testing.T, e *env, subject string) asleep {
+	t.Helper()
+	signer := newSigner(t)
+	s := asleep{signer: signer, id: edgeproto.ServerID(signer.PublicKey())}
+	member := account(subject)
+	e.dir.mu.Lock()
+	e.dir.owners[s.id] = true
+	e.dir.ownerOf[s.id] = edgeproto.AccountPrincipal(account("owner"))
+	e.dir.mu.Unlock()
+	e.dir.addMember(s.id, member)
+	_, s.token = e.addDevice(t, member, "dev-"+subject)
+	return s
+}
+
+// dialSoon opens an ssh connection to serverID in the background and
+// returns its outcome: nil once the edge upgraded it.
+func dialSoon(ctx context.Context, e *env, serverID, token string) <-chan error {
+	out := make(chan error, 1)
+	go func() {
+		ws, resp, err := websocket.Dial(ctx, e.wsBase+edgeproto.ConnectPath(serverID), &websocket.DialOptions{HTTPHeader: bearerHeader(token)})
+		if ws != nil {
+			defer func() { _ = ws.CloseNow() }()
+		}
+		if err != nil && resp != nil {
+			var body edgeproto.ErrorBody
+			_ = json.NewDecoder(resp.Body).Decode(&body)
+			err = errors.New(body.Error)
+		}
+		out <- err
+	}()
+	return out
+}
+
+func waiting(e *env, serverID string) int {
+	e.r.mu.Lock()
+	defer e.r.mu.Unlock()
+	if w := e.r.wakes[serverID]; w != nil {
+		return w.waiters
+	}
+	return 0
+}
+
+// A member's connections to a server that is not connected share one Wake
+// call and open once the server enrolls.
+func TestWakeHoldsAdmittedConnections(t *testing.T) {
+	e := newEnv(t)
+	w := &fakeWaker{}
+	e.r.waker = w
+	s := newAsleep(t, e, "1")
+
+	const n = 4
+	var dials []<-chan error
+	for range n {
+		dials = append(dials, dialSoon(t.Context(), e, s.id, s.token))
+	}
+	eventually(t, "every connection held", func() bool { return waiting(e, s.id) == n })
+	if got := w.called(); len(got) != 1 || got[0] != s.id {
+		t.Fatalf("Wake calls %v, want one for %s", got, s.id)
+	}
+	a := claimedAgentWith(t, e, s.signer)
+	for i, d := range dials {
+		select {
+		case err := <-d:
+			if err != nil {
+				t.Fatalf("held connection %d: %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("held connection %d did not open after the server enrolled", i)
+		}
+	}
+	if got := w.called(); len(got) != 1 {
+		t.Fatalf("Wake calls %v after the server enrolled, want the one", got)
+	}
+	e.r.mu.Lock()
+	left := len(e.r.wakes)
+	e.r.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d wakes kept after %s enrolled", left, a.id)
+	}
+}
+
+// Nothing the edge did not authenticate and admit starts a server.
+func TestWakeNeedsAnAdmittedConnection(t *testing.T) {
+	e := newEnv(t)
+	w := &fakeWaker{}
+	e.r.waker = w
+	e.r.wakeHold = 5 * time.Second
+	s := newAsleep(t, e, "1")
+	_, stranger := e.addDevice(t, account("2"), "dev-2")
+	unknown := edgeproto.ServerID(newSigner(t).PublicKey())
+
+	tests := []struct {
+		name string
+		path string
+		head http.Header
+		want edgeproto.Refusal
+	}{
+		{"no token", edgeproto.ConnectPath(s.id), http.Header{}, edgeproto.RefusalTokenRequired},
+		{"unknown token", edgeproto.ConnectPath(s.id), bearerHeader(edgeproto.NewToken()), edgeproto.RefusalTokenRevoked},
+		{"not a member", edgeproto.ConnectPath(s.id), bearerHeader(stranger), edgeproto.RefusalNotMember},
+		{"unknown server", edgeproto.ConnectPath(unknown), bearerHeader(s.token), edgeproto.RefusalUnknownServer},
+		{"claim connection", edgeproto.ClaimConnectPath(unknown), bearerHeader(s.token), edgeproto.RefusalNotConnected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			start := time.Now()
+			status, text := e.getPath(t, tt.path, tt.head)
+			if status != tt.want.Status() || text != string(tt.want) {
+				t.Fatalf("got %d %q, want %d %q", status, text, tt.want.Status(), tt.want)
+			}
+			if held := time.Since(start); held >= e.r.wakeHold {
+				t.Fatalf("held %s", held)
+			}
+		})
+	}
+	t.Run("connector request", func(t *testing.T) {
+		start := time.Now()
+		if got := postMCP(t, e, s.id); got != edgeproto.RefusalNotConnected.Status() {
+			t.Fatalf("status %d, want %d", got, edgeproto.RefusalNotConnected.Status())
+		}
+		if held := time.Since(start); held >= e.r.wakeHold {
+			t.Fatalf("held %s", held)
+		}
+	})
+	if got := w.called(); len(got) != 0 {
+		t.Fatalf("Wake calls %v, want none", got)
+	}
+}
+
+// A refused start ends the hold at once, and a start no server follows
+// ends it at wakeHold.
+func TestWakeThatBringsNoServer(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		e := newEnv(t)
+		e.r.waker = &fakeWaker{wake: func(context.Context, string) error { return errors.New("no room") }}
+		e.r.wakeHold = 5 * time.Second
+		s := newAsleep(t, e, "1")
+		start := time.Now()
+		status, text := e.get(t, s.id, bearerHeader(s.token))
+		if status != edgeproto.RefusalNotConnected.Status() || text != string(edgeproto.RefusalNotConnected) {
+			t.Fatalf("got %d %q", status, text)
+		}
+		if held := time.Since(start); held >= e.r.wakeHold {
+			t.Fatalf("held %s after the start was refused", held)
+		}
+	})
+	t.Run("never enrolls", func(t *testing.T) {
+		e := newEnv(t)
+		w := &fakeWaker{}
+		e.r.waker = w
+		e.r.wakeHold = 300 * time.Millisecond
+		s := newAsleep(t, e, "1")
+		start := time.Now()
+		status, text := e.get(t, s.id, bearerHeader(s.token))
+		if status != edgeproto.RefusalNotConnected.Status() || text != string(edgeproto.RefusalNotConnected) {
+			t.Fatalf("got %d %q", status, text)
+		}
+		if held := time.Since(start); held < e.r.wakeHold || held > 3*time.Second {
+			t.Fatalf("held %s, want about %s", held, e.r.wakeHold)
+		}
+		eventually(t, "the wake forgotten", func() bool {
+			e.r.mu.Lock()
+			defer e.r.mu.Unlock()
+			return len(e.r.wakes) == 0
+		})
+		if got := w.called(); len(got) != 1 {
+			t.Fatalf("Wake calls %v, want one", got)
+		}
+	})
+}
+
+// Access is checked again after the hold: an account the server's
+// directory dropped while the server started is refused.
+func TestWakeChecksAccessAgainAfterTheHold(t *testing.T) {
+	e := newEnv(t)
+	e.r.waker = &fakeWaker{}
+	s := newAsleep(t, e, "1")
+	dial := dialSoon(t.Context(), e, s.id, s.token)
+	eventually(t, "the connection held", func() bool { return waiting(e, s.id) == 1 })
+	e.dir.mu.Lock()
+	e.dir.dirs[s.id] = nil
+	e.dir.mu.Unlock()
+	claimedAgentWith(t, e, s.signer)
+	select {
+	case err := <-dial:
+		if err == nil || err.Error() != string(edgeproto.RefusalNotMember) {
+			t.Fatalf("a held connection of a dropped account: %v, want %q", err, edgeproto.RefusalNotMember)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held connection never ended")
+	}
+}
+
+// One server enrolling opens only its own held connections.
+func TestWakeIsPerServer(t *testing.T) {
+	e := newEnv(t)
+	w := &fakeWaker{}
+	e.r.waker = w
+	e.r.wakeHold = time.Second
+	one, two := newAsleep(t, e, "1"), newAsleep(t, e, "2")
+	first := dialSoon(t.Context(), e, one.id, one.token)
+	second := dialSoon(t.Context(), e, two.id, two.token)
+	eventually(t, "both held", func() bool { return waiting(e, one.id) == 1 && waiting(e, two.id) == 1 })
+	claimedAgentWith(t, e, one.signer)
+	if err := <-first; err != nil {
+		t.Fatalf("the connection to the server that enrolled: %v", err)
+	}
+	if err := <-second; err == nil || err.Error() != string(edgeproto.RefusalNotConnected) {
+		t.Fatalf("the connection to the other server: %v, want %q", err, edgeproto.RefusalNotConnected)
+	}
+	got := w.called()
+	if len(got) != 2 || got[0] == got[1] {
+		t.Fatalf("Wake calls %v, want one for each server", got)
+	}
+}
+
+// A client that gives up leaves the hold, and the start goes on for the
+// others.
+func TestWakeOutlivesAClientThatLeaves(t *testing.T) {
+	e := newEnv(t)
+	ended := make(chan error, 1)
+	e.r.waker = &fakeWaker{wake: func(ctx context.Context, _ string) error {
+		<-ctx.Done()
+		ended <- context.Cause(ctx)
+		return ctx.Err()
+	}}
+	e.r.wakeHold = time.Second
+	s := newAsleep(t, e, "1")
+	ctx, cancel := context.WithCancel(t.Context())
+	gone := dialSoon(ctx, e, s.id, s.token)
+	eventually(t, "the connection held", func() bool { return waiting(e, s.id) == 1 })
+	cancel()
+	<-gone
+	eventually(t, "the hold left", func() bool { return waiting(e, s.id) == 0 })
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the Wake call ended with %v, want its own deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Wake call never ended")
+	}
+}
+
+// A connector request starts no server, and waits for one a member's
+// connection is starting.
+func TestWakeHoldsAConnectorRequest(t *testing.T) {
+	e := newEnv(t)
+	w := &fakeWaker{}
+	e.r.waker = w
+	s := newAsleep(t, e, "1")
+	dial := dialSoon(t.Context(), e, s.id, s.token)
+	eventually(t, "the connection held", func() bool { return waiting(e, s.id) == 1 })
+	answer := make(chan int, 1)
+	go func() { answer <- postMCP(t, e, s.id) }()
+	eventually(t, "the request held", func() bool {
+		e.r.mu.Lock()
+		defer e.r.mu.Unlock()
+		return e.r.httpWaiting[s.id] == 1
+	})
+	a := claimedAgentWith(t, e, s.signer)
+	release := make(chan struct{})
+	close(release)
+	holdData(t, a, release)
+	if err := <-dial; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-answer:
+		if got != http.StatusOK {
+			t.Fatalf("the held request: status %d, want 200", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held request never ended")
+	}
+	if got := w.called(); len(got) != 1 {
+		t.Fatalf("Wake calls %v, want one", got)
+	}
+}
+
+func TestSocketWaker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wake.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan WakeRequest, 2)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+PathWake, func(w http.ResponseWriter, req *http.Request) {
+		var body WakeRequest
+		if derr := json.NewDecoder(req.Body).Decode(&body); derr != nil {
+			http.Error(w, derr.Error(), http.StatusBadRequest)
+			return
+		}
+		got <- body
+		if strings.HasPrefix(body.ServerID, "full") {
+			http.Error(w, "no room", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	waker := SocketWaker(path)
+	if err = waker.Wake(t.Context(), "srv-1"); err != nil {
+		t.Fatal(err)
+	}
+	if body := <-got; body.ServerID != "srv-1" {
+		t.Fatalf("posted %+v", body)
+	}
+	err = waker.Wake(t.Context(), "full-1")
+	if err == nil || err.Error() != "wake socket: 503 Service Unavailable: no room" {
+		t.Fatalf("a refused start: %v", err)
+	}
+	if err = SocketWaker(filepath.Join(t.TempDir(), "none.sock")).Wake(t.Context(), "srv-1"); err == nil {
+		t.Fatal("a missing socket: no error")
+	}
+}

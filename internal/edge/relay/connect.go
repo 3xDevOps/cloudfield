@@ -159,6 +159,9 @@ func (r *Relay) serveConnect(w http.ResponseWriter, req *http.Request, kind stri
 
 	regional := kind == edgeproto.KindSSH && req.Header.Get(edgeproto.HeaderRegionalRelay) == edgeproto.RegionalRelayAccept
 	c, server, err := r.open(req.Context(), kind, serverID, account, device, addr, token, regional)
+	if kind == edgeproto.KindSSH && errors.Is(err, edgeproto.RefusalNotConnected) && r.awaitWake(req.Context(), serverID) {
+		c, server, err = r.open(req.Context(), kind, serverID, account, device, addr, token, regional)
+	}
 	if err != nil {
 		if req.Context().Err() == nil {
 			r.refuse(w, err)

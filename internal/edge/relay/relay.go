@@ -154,6 +154,10 @@ type Config struct {
 	// Command is the name the edge was started as, which the relay's log
 	// tells the operator to run.
 	Command string
+	// Wake, when set, starts a claimed server that holds no control
+	// channel when a connection admitted to it arrives, and the connection
+	// waits for the server to enroll. Nil refuses such a connection at once.
+	Wake Waker
 }
 
 const (
@@ -212,6 +216,7 @@ type Relay struct {
 	attachDeadline    time.Duration
 	httpConnWait      time.Duration
 	returnWait        time.Duration
+	wakeHold          time.Duration
 	unclaimedTTL      time.Duration
 	pingInterval      time.Duration
 	idleTimeout       time.Duration
@@ -241,6 +246,10 @@ type Relay struct {
 	// returnWait, when it ended and a channel closed when the server
 	// enrolls again.
 	away map[string]*absence
+	// waker is Config.Wake, and wakes holds, per server id, the start
+	// under way.
+	waker Waker
+	wakes map[string]*wake
 	// claims holds, by connection id, the claim connections a server may
 	// still report as claimed.
 	claims map[string]claimGrant
@@ -380,6 +389,9 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		attachDeadline:    edgeproto.AttachDeadline,
 		httpConnWait:      edgeproto.HTTPConnWait,
 		returnWait:        cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),
+		wakeHold:          wakeHold,
+		waker:             cfg.Wake,
+		wakes:             map[string]*wake{},
 		unclaimedTTL:      edgeproto.UnclaimedTTL,
 		pingInterval:      edgeproto.PingInterval,
 		idleTimeout:       edgeproto.ControlIdleTimeout,
