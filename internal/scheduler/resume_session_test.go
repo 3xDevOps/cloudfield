@@ -76,6 +76,30 @@ func failedStart(t *testing.T, e *testEnv, run domain.RunID) string {
 	return failure
 }
 
+func TestResumeRestoreBeforeCheckout(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Status: domain.RunRunning, Mode: domain.LaunchTUI, Harness: "claude"}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.ReconcileRestore(ctx, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{})
+	if !errors.Is(err, ErrInvalidTransition) || !strings.HasPrefix(err.Error(), ErrInvalidTransition.Error()+": ") {
+		t.Fatalf("resume before checkout: %v", err)
+	}
+	var wire *protocol.Error
+	if !errors.As(err, &wire) || wire.Code != protocol.CodeInvalidState || wire.Message != "The backup was taken before checkout finished. Start a new session." {
+		t.Fatalf("resume message: %v", err)
+	}
+	got, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || got.Status != domain.RunInterrupted || got.SandboxReleasedAt == nil || got.FinishedAt == nil {
+		t.Fatalf("session after refused resume = %+v, %v", got, err)
+	}
+}
+
 func TestResumeOfAnEndedSessionBuildsOnItsBranchTip(t *testing.T) {
 	t.Parallel()
 	e, ended := endedWithNoSandbox(t)
