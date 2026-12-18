@@ -782,8 +782,8 @@ func (s *gitService) Carry(req *guestpb.CarryRequest, stream grpc.ServerStreamin
 		for _, r := range in {
 			to := list(part)
 			*to = append(*to, &guestpb.CarriedRef{Name: r.Name, Id: r.ID})
-			if err := sent(len(r.Name) + len(r.ID)); err != nil {
-				return err
+			if sendErr := sent(len(r.Name) + len(r.ID)); sendErr != nil {
+				return sendErr
 			}
 		}
 		return nil

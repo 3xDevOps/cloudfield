@@ -290,15 +290,15 @@ func TestWhatWasStagedBeforeTheFinalCommitIsCarried(t *testing.T) {
 				if content == "" {
 					data = committed
 				}
-				if err := os.WriteFile(work, data, 0o644); err != nil {
-					t.Fatal(err)
+				if writeErr := os.WriteFile(work, data, 0o644); writeErr != nil {
+					t.Fatal(writeErr)
 				}
 			}
 			write(files[0])
 			runCheckoutGit(t, s.checkout, "add", "work")
 			staged := runCheckoutGit(t, s.checkout, "write-tree")
 			write(files[1])
-			if err := endCheckout(t, s.e, t.Context()); err != nil {
+			if err = endCheckout(t, s.e, t.Context()); err != nil {
 				t.Fatalf("cleanup = %v, want the checkout gone", err)
 			}
 			next := s.reopen(t)
