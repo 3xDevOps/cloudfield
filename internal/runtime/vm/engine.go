@@ -784,13 +784,13 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 			rec.EndsAt = end
 		}
 		rec.Lifetime = 0
-		if err = e.store(rec); err != nil {
-			return err
+		if storeErr := e.store(rec); storeErr != nil {
+			return storeErr
 		}
 	}
-	lifetime, err := lifetimeLeft(rec, now)
-	if err != nil {
-		return err
+	lifetime, endErr := lifetimeLeft(rec, now)
+	if endErr != nil {
+		return endErr
 	}
 	switch {
 	case !rec.EndsAt.IsZero():
