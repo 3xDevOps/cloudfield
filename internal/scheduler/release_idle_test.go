@@ -78,7 +78,10 @@ func releasedNote(t *testing.T, sub events.Subscription, run domain.RunID) event
 	t.Helper()
 	for {
 		ev := waitTimelineEvent(t, sub, run, events.TimelineNote)
-		if strings.HasPrefix(ev.Payload.(events.TimelinePayload).Message, "Released this session's sandbox") {
+		if p := ev.Payload.(events.TimelinePayload); strings.HasPrefix(p.Message, "Released this session's sandbox") {
+			if !p.AgentNamed {
+				t.Errorf("the note %q names the session's branch and is not tagged AgentNamed", p.Message)
+			}
 			return ev
 		}
 	}

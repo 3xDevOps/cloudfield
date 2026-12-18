@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -470,7 +471,7 @@ func TestASessionOwnsACacheOnlyWhileItHasASandbox(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return owners.runs[e.member.ID]
+		return owners.runs[cacheKey(e.member.ID, memberhome.CachePoolRuns)]
 	}
 	if owns() {
 		t.Fatal("a session with no sandbox owns its member's cache")

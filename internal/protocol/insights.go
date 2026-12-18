@@ -183,6 +183,11 @@ type InsightsRecentRun struct {
 	DurationSeconds int64  `json:"duration_seconds"`
 	PRURL           string `json:"pr_url"`
 	PRState         string `json:"pr_state"`
+	// TitleRedacted and ReasonRedacted mark a field a carried session wrote
+	// that the caller does not read: the field is then the line that says
+	// who does.
+	TitleRedacted  bool `json:"title_redacted,omitempty"`
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
 }
 
 // InsightsCoverage is when the server started recording what older

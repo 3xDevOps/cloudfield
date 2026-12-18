@@ -90,8 +90,8 @@ type githubRef struct {
 
 func (pr githubPR) matches(target PRTarget) bool {
 	return pr.Number > 0 && pr.Base.Repo != nil && pr.Head.Repo != nil &&
-		github.SameRepository(pr.Base.Repo.FullName, target.Repository) &&
-		github.SameRepository(pr.Head.Repo.FullName, target.HeadRepository) &&
+		protocol.SameRepository(pr.Base.Repo.FullName, target.Repository) &&
+		protocol.SameRepository(pr.Head.Repo.FullName, target.HeadRepository) &&
 		pr.Base.Ref == target.BaseBranch && pr.Head.Ref == target.HeadBranch
 }
 func (pr githubPR) public(target PRTarget) *PullRequest {
@@ -436,7 +436,7 @@ func (s *Service) readPR(ctx context.Context, run Execution, repository, number 
 	if strconv.Itoa(pr.Number) != number {
 		return nil, out, fmt.Errorf("runrepo: GitHub answered with pull request #%d, not #%s", pr.Number, number)
 	}
-	if !github.SameRepository(pr.Base.Repo.FullName, repository) {
+	if !protocol.SameRepository(pr.Base.Repo.FullName, repository) {
 		return nil, out, fmt.Errorf("runrepo: GitHub answered with a pull request in %s, not %s", pr.Base.Repo.FullName, repository)
 	}
 	return pr.public(PRTarget{Repository: repository, BaseBranch: pr.Base.Ref, HeadRepository: pr.Head.Repo.FullName, HeadBranch: pr.Head.Ref}), out, nil

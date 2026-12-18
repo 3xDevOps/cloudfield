@@ -86,7 +86,7 @@ that does not exist.
 | --- | --- |
 | `Describe` | The versions the worker speaks, the pinned team, the kinds it serves and the longest lifetime it gives |
 | `Create` | Makes the VM and boots it |
-| `End` | Stops the VM and removes everything the worker kept for it. Ending a VM that does not exist succeeds |
+| `End` | Stops the VM of one generation and removes everything the worker kept for it. Ending a VM that does not exist succeeds |
 | `List` | The link's team's VMs |
 
 ### Create
@@ -116,6 +116,21 @@ is up, and a restart of the worker never moves that time.
 | `PERMISSION_DENIED` | No grant, a grant that does not cover the create, or a used grant with any other request |
 | `ALREADY_EXISTS` | The `vm_id` exists and the grant is not the one that made it |
 | `RESOURCE_EXHAUSTED` | The worker has no room |
+
+### End
+
+An end carries the `vm_id` and the `generation` of the VM to end, which the
+create's answer gave and the grant named.
+
+| Answer | When |
+| --- | --- |
+| `existed` set | The VM of that generation was there and is gone |
+| `existed` unset | No VM has the id, or the VM that has it is of another generation, which stays as it is |
+| `INVALID_ARGUMENT` | A malformed id, a generation below 1, or a field the worker does not know |
+
+No generation stands for every one. A controller that ended a VM, made a
+new one under the same id and then repeats the end it got no answer to
+ends nothing: the repeat names the generation that is gone.
 
 ## Across a cut link
 

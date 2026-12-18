@@ -357,9 +357,9 @@ func TestADrainedSessionSaysItsSandboxWasRemoved(t *testing.T) {
 	sub := e.subscribe(t)
 	s2.drainOne(ctx)
 	waitEnded(t, s2, run.ID)
-	msg := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-	if !strings.Contains(msg, "no longer keeps the sandbox") || !strings.Contains(msg, "work is on branch "+run.Branch) {
-		t.Fatalf("timeline note of the drained session = %q; want it to say the sandbox went and where the work is", msg)
+	note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload)
+	if msg := note.Message; !note.AgentNamed || !strings.Contains(msg, "no longer keeps the sandbox") || !strings.Contains(msg, "work is on branch "+run.Branch) {
+		t.Fatalf("timeline note of the drained session = %+v; want it to say the sandbox went and where the work is, tagged AgentNamed", note)
 	}
 }
 

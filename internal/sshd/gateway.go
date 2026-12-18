@@ -49,7 +49,7 @@ func (s *Server) runPatch(ctx context.Context, member domain.MemberID, params js
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	checkout, _, perr := s.resolveRepo(ctx, member, req.RunID, "", req.Repo)
+	checkout, _, perr := s.readRepo(ctx, member, req.RunID, "", req.Repo)
 	if perr != nil {
 		return nil, perr
 	}

@@ -398,6 +398,30 @@ func TestWakeDoorRefusesWhileOffHeldPausedOrRevoked(t *testing.T) {
 	w.wantRefused(t, pick, "paused at 2026-12-05T03:20:00Z from phone")
 }
 
+// TestWakeDoorRefusesUnderAnyPause: the member's Pause, a Pause of the
+// workspace the pick acts in and the server's Pause each refuse a wake's
+// pick, in the words the Decider refuses with; with none the pick is
+// recorded.
+func TestWakeDoorRefusesUnderAnyPause(t *testing.T) {
+	t.Parallel()
+	pick := wakeCall(protocol.MethodQuestionAnswer, answer)
+	for name, tc := range map[string]struct {
+		pause func(*wakeFixture)
+		want  string
+	}{
+		"member":    {func(w *wakeFixture) { w.store.pause = &store.Pause{Member: "m1", PausedAt: now, Via: "phone"} }, "paused at 2026-12-05T03:20:00Z from phone"},
+		"workspace": {func(w *wakeFixture) { w.store.authority.WorkspacePause = workspacePause() }, scopePausedDecision(workspacePause()).Reason},
+		"server":    {func(w *wakeFixture) { w.store.authority.ServerPause = serverPause() }, scopePausedDecision(serverPause()).Reason},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := wakeSetup()
+			tc.pause(w)
+			w.wantRefused(t, pick, tc.want)
+		})
+	}
+	wakeSetup().wantRecorded(t, pick, "question:q-1")
+}
+
 func TestWakeDoorRefusesOnReadError(t *testing.T) {
 	t.Parallel()
 	fault := errors.New("database is locked")

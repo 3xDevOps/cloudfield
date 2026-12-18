@@ -753,7 +753,7 @@ func deviceCmd(args []string) error {
 	if len(rest) != 0 {
 		return errors.New(named(deviceUsage))
 	}
-	db, err := store.Open(server.StorePath(*o.dataDir))
+	db, err := openCommandStore(server.StorePath(*o.dataDir), *o.durableCommits)
 	if err != nil {
 		return err
 	}

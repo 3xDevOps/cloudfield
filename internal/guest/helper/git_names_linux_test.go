@@ -57,7 +57,7 @@ func TestCheckoutKeysKeepTheNamesTheCheckoutWasMadeWith(t *testing.T) {
 	for key, value := range map[string]string{"aether.base": p.base, "aether.branch": branch, "aether.workspace": string(testWorkspace)} {
 		runGit(t, spareCheckout, "config", key, value)
 	}
-	if err = p.git.setup(ctx, []*guestpb.Checkout{{
+	if _, err = p.git.setup(ctx, []*guestpb.Checkout{{
 		Key: string(spare), Workspace: string(testWorkspace), Branch: branch, Base: p.base, BaseBranch: "main",
 		Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()), Spare: true,
 	}}); err != nil {

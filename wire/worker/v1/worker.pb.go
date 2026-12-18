@@ -599,8 +599,13 @@ func (x *CreateReply) GetRepeat() bool {
 }
 
 type EndRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	VmId          string                 `protobuf:"bytes,1,opt,name=vm_id,json=vmId,proto3" json:"vm_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	VmId  string                 `protobuf:"bytes,1,opt,name=vm_id,json=vmId,proto3" json:"vm_id,omitempty"`
+	// The generation of the VM to end, at least 1. A VM of another
+	// generation is left as it is, and the call answers as for a VM that
+	// does not exist: a repeat of an earlier End never ends the VM that took
+	// the id since.
+	Generation    int64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -640,6 +645,13 @@ func (x *EndRequest) GetVmId() string {
 		return x.VmId
 	}
 	return ""
+}
+
+func (x *EndRequest) GetGeneration() int64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type EndReply struct {
@@ -1473,10 +1485,13 @@ const file_worker_proto_rawDesc = "" +
 	"generation\"T\n" +
 	"\vCreateReply\x12-\n" +
 	"\x02vm\x18\x01 \x01(\v2\x1d.cloudfield.wire.worker.v1.VMR\x02vm\x12\x16\n" +
-	"\x06repeat\x18\x02 \x01(\bR\x06repeat\"!\n" +
+	"\x06repeat\x18\x02 \x01(\bR\x06repeat\"A\n" +
 	"\n" +
 	"EndRequest\x12\x13\n" +
-	"\x05vm_id\x18\x01 \x01(\tR\x04vmId\"$\n" +
+	"\x05vm_id\x18\x01 \x01(\tR\x04vmId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\x03R\n" +
+	"generation\"$\n" +
 	"\bEndReply\x12\x18\n" +
 	"\aexisted\x18\x01 \x01(\bR\aexisted\"\r\n" +
 	"\vListRequest\"<\n" +
