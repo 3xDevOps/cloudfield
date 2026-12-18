@@ -32,6 +32,8 @@ type fakeHelperGuest struct {
 	// quiesced tells a park or copy that came before a quiesce succeeded.
 	quiesced bool
 	started  []guest.HelperSpec
+	// noKeepers is a guest from before helpers had root's directories.
+	noKeepers bool
 }
 
 func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
@@ -62,7 +64,9 @@ func (f *fakeHelperGuest) made() []string {
 }
 
 func (f *fakeHelperGuest) Ping(context.Context) (guest.Info, error) {
-	return guest.Info{Helpers: true}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return guest.Info{Helpers: true, HelperKeepers: !f.noKeepers}, nil
 }
 func (f *fakeHelperGuest) StartHelper(ctx context.Context, spec guest.HelperSpec) error {
 	f.mu.Lock()
