@@ -15,20 +15,30 @@ import (
 )
 
 func (s *service) Connect(_ context.Context, req *guestpb.ConnectRequest) (*guestpb.ConnectReply, error) {
+	if req.GetHelper() != nil {
+		return nil, status.Error(codes.InvalidArgument, "a connection in a helper is ConnectHelper's")
+	}
+	return connectReply(req, func() error { return s.procs.connect(req.GetId(), req.GetPath(), req.GetPath()) })
+}
+
+func (s *service) ConnectHelper(_ context.Context, req *guestpb.ConnectRequest) (*guestpb.ConnectReply, error) {
+	return connectReply(req, func() error {
+		t, err := s.helperCall()
+		if err == nil {
+			err = t.connectHelper(req.GetHelper(), req.GetId(), req.GetPath())
+		}
+		return err
+	})
+}
+
+// connectReply refuses a reserved process ID, then dials, and answers a
+// socket nobody listens on as NOT_FOUND.
+func connectReply(req *guestpb.ConnectRequest, dial func() error) (*guestpb.ConnectReply, error) {
 	switch req.GetId() {
 	case guest.MainID, guest.SetupID, dockerdID:
 		return nil, status.Errorf(codes.InvalidArgument, "process ID %q is reserved", req.GetId())
 	}
-	var err error
-	if req.GetHelper() != nil {
-		var t *slots
-		if t, err = s.helperCall(); err == nil {
-			err = t.connectHelper(req.GetHelper(), req.GetId(), req.GetPath())
-		}
-	} else {
-		err = s.procs.connect(req.GetId(), req.GetPath(), req.GetPath())
-	}
-	if err != nil {
+	if err := dial(); err != nil {
 		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) {
 			return nil, status.Error(codes.NotFound, err.Error())
 		}

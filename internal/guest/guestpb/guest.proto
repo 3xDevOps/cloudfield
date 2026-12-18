@@ -54,10 +54,15 @@ service Guest {
   // socket sends as stdout, Write sends to it, closing the input closes the
   // connection's write side, and Status reports exit code 0 once the
   // socket's peer closed the connection. NOT_FOUND reports a socket nobody
-  // listens on. With a helper, FAILED_PRECONDITION reports a ref the guest
-  // does not hold and INVALID_ARGUMENT a path outside the helper's
-  // root_private directories and /tmp, or one that holds a link.
+  // listens on. A request that names a helper is refused with
+  // INVALID_ARGUMENT: ConnectHelper takes it.
   rpc Connect(ConnectRequest) returns (ConnectReply);
+  // ConnectHelper is Connect to the socket at path as the helper the
+  // request names sees it, only inside one of its root_private directories
+  // or its /tmp. FAILED_PRECONDITION reports a ref the guest does not hold
+  // and INVALID_ARGUMENT a path outside those directories or one that holds
+  // a link.
+  rpc ConnectHelper(ConnectRequest) returns (ConnectReply);
   // StartHelper makes a session of its own inside this VM for a helper of
   // the VM's session: trees cut from the session's checkouts, a cgroup,
   // namespaces, a temporary directory and its own forwarded sockets. A
@@ -98,7 +103,7 @@ message InfoReply {
   string boot_error = 4;
   // capabilities names what this helper does beyond its protocol number.
   // "helpers": it answers the Helper calls. "helper-keepers": a helper
-  // gets root_private directories and Connect takes its HelperRef.
+  // gets root_private directories and the guest answers ConnectHelper.
   repeated string capabilities = 5;
   // helper_lacks names what a helper beside the session does not get from
   // this guest, each a reason to give a helper that needs it a VM of its
@@ -333,9 +338,8 @@ message BrowserReply {}
 message ConnectRequest {
   string id = 1;
   string path = 2;
-  // helper, when set, dials path as that helper sees it, and only inside
-  // one of its root_private directories or its /tmp. The guest resolves
-  // the path in the directory it keeps for the helper and follows no link.
+  // helper names the helper ConnectHelper dials in. The guest resolves the
+  // path in the directory it keeps for the helper and follows no link.
   HelperRef helper = 3;
 }
 

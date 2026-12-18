@@ -1186,24 +1186,7 @@ and lossless, so a restarted server or a client reconnected after a save
 reads on from where it was; `Write` sends to the socket; `CloseStdin`
 closes the connection's write side; `Status` reports exit code 0 once the
 socket's peer closed the connection. A socket nobody listens on fails with
-`NOT_FOUND`. With `helper` set, the call names a helper by the same
-`HelperRef` as `Spawn` and is refused the same way, also for a helper
-that is being removed, and it dials the path as that helper sees it. The
-path must lie inside one of the helper's root directories, where its
-agent keeper listens as root, or inside its `/tmp`, where a managed
-command's supervisor listens as the helper's user, as it does as the
-session's user in the VM. Anything else, such as a private directory, a
-tree or `/dev/shm`, is refused with `INVALID_ARGUMENT`. PID 1 enters none
-of the helper's namespaces: each process of a helper mounts its view in a
-mount namespace of its own. It opens the helper's own directory on the
-data disk and resolves the rest of the path beneath it with `openat2`,
-following no link, and refuses a path with one. A frozen or quiesced
-helper is not refused, since the call starts no process. The connection
-is a process of the table like any other: `Read`, `Write`, `Signal` and
-`Status` find it by the caller's ID and take no ref. Only processes of
-the helper listen in those directories, so `RemoveHelper`, which kills
-them, ends the connection; the reader sees its end and the removal does
-not wait for it. The server reaches an agent's or a terminal's keeper
+`NOT_FOUND`. The server reaches an agent's or a terminal's keeper
 ([enhanced-sessions.md](../docs/enhanced-sessions.md#restarts-and-failures)) this
 way, and asks the supervisor of a command it started (`aether-internal
 dev-exec run`) to start, report on or stop that command, on the
@@ -1217,6 +1200,47 @@ short of CPU restarted the agent. A VM keeps the helper it booted with:
 one from before `Connect` answers `UNIMPLEMENTED`, and the server runs
 those processes as before. A supervisor that ended left its exit record
 in a file, which a control process still reads.
+
+`ConnectHelper` is `Connect` in a [helper](#helpers), and `Connect`
+refuses a request that names one with `INVALID_ARGUMENT`. The request
+names the helper by the same `HelperRef` as `Spawn`, is refused the same
+way, also for a helper that is being removed, and dials the path as that
+helper sees it. The path must lie inside one of the helper's root
+directories, where its agent keeper listens as root, or inside its
+`/tmp`, where a managed command's supervisor listens as the helper's
+user, as it does as the session's user in the VM. Anything else, such as
+a private directory, a tree or `/dev/shm`, is refused with
+`INVALID_ARGUMENT`. PID 1 enters none of the helper's namespaces: each
+process of a helper mounts its view in a mount namespace of its own. It
+opens the helper's own directory on the data disk and resolves the rest
+of the path beneath it with `openat2`, following no link, and refuses a
+path with one. It dials the file it resolved through its descriptor, so
+the socket's name is not limited to the 108 bytes `Connect` takes; a path
+longer than 4,096 bytes fails with `INTERNAL`. A frozen or quiesced helper
+is not refused, since the call starts no process. The connection is a
+process of the table like any other: `Read`, `Write`, `Signal` and
+`Status` find it by the caller's ID and take no ref. Only processes of
+the helper listen in those directories, so `RemoveHelper`, which kills
+them, ends the connection; the reader sees its end and the removal does
+not wait for it.
+
+What a caller of `guest.Client.ConnectHelper` gets:
+
+- `guest.ErrNoSocket` (`NOT_FOUND`) while nothing listens at the path yet,
+  or the helper's directory is not placed again after a boot: the caller
+  tries again.
+- `FAILED_PRECONDITION` for a guest booted without helpers, and for a
+  helper the guest does not hold: unknown, of another generation or
+  incarnation, removed, or being removed. That life of the helper is
+  over.
+- `INVALID_ARGUMENT` for a path outside the two kinds of directory, or
+  one with a link.
+- `errors.ErrUnsupported` from a guest without `helper-keepers`, which
+  answers `UNIMPLEMENTED`.
+- The call waits while `StartHelper`, `FreezeHelper`, `QuiesceHelper` or
+  `RemoveHelper` of the same helper runs, and does not watch its context
+  while it waits, so it can outlast the caller's deadline by the length of
+  a removal.
 
 PID 1 passes `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`, `SIGUSR2`,
 `SIGALRM` and `SIGWINCH` on to the main process, as `docker-init` does. When
@@ -1869,7 +1893,7 @@ kind, such as a bare VM, has no session for a helper to run beside and
 never gets it. A VM that got it reports the capability
 `helpers` in `Info` (`guest.Info.Helpers`), and with it `helper-keepers`
 (`guest.Info.HelperKeepers`) when it gives a helper root directories and
-`Connect` takes a helper ([One helper](#one-helper)): a caller places an
+answers [`ConnectHelper`](#sessions-and-processes): a caller places an
 agent keeper in a helper only on such a guest. Any other guest refuses every
 call below with `FAILED_PRECONDITION` and its git service refuses `Cut`
 and `Park`; `vm.Runtime.HelperClient` returns `vm.ErrNoHelpers` for it, and

@@ -391,19 +391,20 @@ func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) 
 // ErrNoSocket reports a socket nobody listens on, and errors.ErrUnsupported
 // a helper from before the call: a VM keeps the helper it booted with.
 func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error) {
-	return c.connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+	return c.connect(ctx, c.api.Connect, &guestpb.ConnectRequest{Id: id, Path: path})
 }
 
 // ConnectHelper is Connect to the socket at path as the helper ref names
 // sees it, which lies in one of its HelperSpec.RootPrivate directories or
-// its /tmp. A guest without HelperKeepersCapability does not have it.
+// its /tmp. A guest without HelperKeepersCapability answers it with
+// errors.ErrUnsupported.
 func (c *Client) ConnectHelper(ctx context.Context, ref HelperRef, id, path string) (*Process, error) {
-	return c.connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path, Helper: ref.proto()})
+	return c.connect(ctx, c.api.ConnectHelper, &guestpb.ConnectRequest{Id: id, Path: path, Helper: ref.proto()})
 }
 
-func (c *Client) connect(ctx context.Context, req *guestpb.ConnectRequest) (*Process, error) {
+func (c *Client) connect(ctx context.Context, call func(context.Context, *guestpb.ConnectRequest, ...grpc.CallOption) (*guestpb.ConnectReply, error), req *guestpb.ConnectRequest) (*Process, error) {
 	id, path := req.GetId(), req.GetPath()
-	_, err := c.api.Connect(ctx, req)
+	_, err := call(ctx, req)
 	switch status.Code(err) {
 	case codes.OK:
 		return c.Process(id), nil

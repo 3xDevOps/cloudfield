@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -330,19 +331,22 @@ func TestConnectAnswersEachRefusalWithItsCode(t *testing.T) {
 	ref := helperStart("a", "one").GetHelper()
 	with := &service{procs: table.procs, helpers: table}
 	without := &service{procs: table.procs}
+	socket := keeperRoot + "/k1/keeper.sock"
 	for name, c := range map[string]struct {
-		svc  *service
+		call func(context.Context, *guestpb.ConnectRequest) (*guestpb.ConnectReply, error)
 		req  *guestpb.ConnectRequest
 		want codes.Code
 	}{
-		"a guest without helpers": {without, &guestpb.ConnectRequest{Id: "x", Path: keeperRoot + "/k1/keeper.sock", Helper: ref}, codes.FailedPrecondition},
-		"an unknown helper":       {with, &guestpb.ConnectRequest{Id: "x", Path: keeperRoot + "/k1/keeper.sock", Helper: &guestpb.HelperRef{RunId: "c"}}, codes.FailedPrecondition},
-		"a path outside":          {with, &guestpb.ConnectRequest{Id: "x", Path: "/run/aether/coord.sock", Helper: ref}, codes.InvalidArgument},
-		"nothing there":           {with, &guestpb.ConnectRequest{Id: "x", Path: keeperRoot + "/k2/keeper.sock", Helper: ref}, codes.NotFound},
-		"a reserved id":           {with, &guestpb.ConnectRequest{Id: guest.MainID, Path: keeperRoot + "/k1/keeper.sock", Helper: ref}, codes.InvalidArgument},
-		"the helper's own":        {with, &guestpb.ConnectRequest{Id: "ok", Path: keeperRoot + "/k1/keeper.sock", Helper: ref}, codes.OK},
+		"Connect naming a helper": {with.Connect, &guestpb.ConnectRequest{Id: "x", Path: socket, Helper: ref}, codes.InvalidArgument},
+		"a guest without helpers": {without.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: socket, Helper: ref}, codes.FailedPrecondition},
+		"an unknown helper":       {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: socket, Helper: &guestpb.HelperRef{RunId: "c"}}, codes.FailedPrecondition},
+		"no helper":               {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: socket}, codes.FailedPrecondition},
+		"a path outside":          {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: "/run/aether/coord.sock", Helper: ref}, codes.InvalidArgument},
+		"nothing there":           {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: keeperRoot + "/k2/keeper.sock", Helper: ref}, codes.NotFound},
+		"a reserved id":           {with.ConnectHelper, &guestpb.ConnectRequest{Id: guest.MainID, Path: socket, Helper: ref}, codes.InvalidArgument},
+		"the helper's own":        {with.ConnectHelper, &guestpb.ConnectRequest{Id: "ok", Path: socket, Helper: ref}, codes.OK},
 	} {
-		if _, err := c.svc.Connect(t.Context(), c.req); status.Code(err) != c.want {
+		if _, err := c.call(t.Context(), c.req); status.Code(err) != c.want {
 			t.Errorf("%s: %v, want %s", name, err, c.want)
 		}
 	}
