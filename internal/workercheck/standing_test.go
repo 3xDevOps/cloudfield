@@ -70,12 +70,14 @@ type vectorWorld struct {
 	store  FileStore
 	worker string
 	team   string
+	// at is the worker's clock when made's statements are issued.
+	at time.Time
 	// rotated also signs leases and orders, beside the vectors' keys.
 	rotated ed25519.PrivateKey
 }
 
 func newVectorWorld(t *testing.T, worker string) vectorWorld {
-	return vectorWorld{t: t, store: FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}, worker: worker, team: vectorTeam, rotated: seeded(9)}
+	return vectorWorld{t: t, store: FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}, worker: worker, team: vectorTeam, at: vectorNow, rotated: seeded(9)}
 }
 
 func public(keys ...ed25519.PrivateKey) []ed25519.PublicKey {
@@ -158,7 +160,7 @@ func (v vectorWorld) made(under string, seq int64, r Request, generation int64, 
 	doc, err := placementv1.SignStatement(seeded(2), placementv1.Statement{
 		Version: 1, Cell: "c1", Worker: v.worker, Team: v.team, Epoch: 7, Under: under, Seq: seq,
 		Session: r.Session, Kind: r.Kind, Class: r.Class, Generation: generation, Shape: r.Shape, EndBy: signed.At(r.EndsAt),
-		CreateID: id, IssuedAt: signed.At(vectorNow.Add(-10 * time.Second)), CreateBy: signed.At(vectorNow.Add(50 * time.Second)),
+		CreateID: id, IssuedAt: signed.At(v.at.Add(-10 * time.Second)), CreateBy: signed.At(v.at.Add(50 * time.Second)),
 	})
 	if err != nil {
 		v.t.Fatal(err)
@@ -665,6 +667,56 @@ func TestEndedGenerationDoesNotComeBack(t *testing.T) {
 			got, err = w.CreateUnderOrder(l, newer, r, vectorNow)
 			wantAdmission(t, "the next generation", got.Admission, err,
 				Admission{Under: UnderOrder, GrantID: vectorOrderRef, Epoch: 7, Seq: 4, CreateID: id})
+		})
+	}
+}
+
+func TestGenerationFloorOutlivesTheJournalEntry(t *testing.T) {
+	for _, settled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settled=%t", settled), func(t *testing.T) {
+			v := newVectorWorld(t, "w1")
+			w := v.open()
+			v.serve(w)
+			l := v.link(w)
+			r := vectorAsk("s1", "standard")
+			made, _ := v.made(UnderOrder, 4, r, 3, 1)
+			if _, err := w.CreateUnderOrder(l, made, r, vectorNow); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Destroy(l, "s1", 3); err != nil {
+				t.Fatal(err)
+			}
+			if settled {
+				if err := w.Settle(l, "s1", 3); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// A create once the first statement's time is over takes
+			// its entry out of the journal.
+			v.at = vectorNow.Add(3 * time.Minute)
+			r2 := vectorAsk("s2", "standard")
+			made, kept := v.made(UnderOrder, 4, r2, 1, 2)
+			if _, err := w.CreateUnderOrder(l, made, r2, v.at); err != nil {
+				t.Fatal(err)
+			}
+			state, err := v.store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := state.Grants[vectorTeam+"/"+kept]; !ok || len(state.Grants) != 1 {
+				t.Fatalf("the journal has %d entries, want only %s", len(state.Grants), kept)
+			}
+
+			w = v.open()
+			l = v.link(w)
+			made, _ = v.made(UnderOrder, 4, r, 3, 3)
+			_, err = w.CreateUnderOrder(l, made, r, v.at)
+			wantRefusal(t, "a new create at the ended generation", err, ErrGrant)
+			made, _ = v.made(UnderOrder, 4, r, 4, 4)
+			if _, err = w.CreateUnderOrder(l, made, r, v.at); err != nil {
+				t.Fatalf("the next generation: %v", err)
+			}
 		})
 	}
 }
