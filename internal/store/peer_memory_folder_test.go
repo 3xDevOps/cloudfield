@@ -125,8 +125,8 @@ func TestPeerMemoryFolderPlanAcrossTeamRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
+		if closeErr := db.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	db.SetAssistantMemory(true)
