@@ -248,10 +248,9 @@ port. It refuses to run while the database is older than this binary
 join, on the new machine, reads the code (input hidden, or stdin), checks
 the server's key against it, joins, and installs and starts
 aether-host.service; --no-service leaves running host serve to you.
---bare-vms, off by default, also lets the server run bare VMs here: VMs
-made from an image by its digest, with no home, login or network, each
-ended at a time this machine enforces. It takes effect only with a server
-that shows a placement key at the join, which the machine keeps from then on
+--bare-vms lets the server run bare VMs on this host and is off by default.
+The host must receive the server's placement key at the join, and keeps
+that key for every later call
 
 serve keeps the link; status prints it and exits 0 when connected, 3 when not
 
