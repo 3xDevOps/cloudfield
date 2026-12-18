@@ -187,7 +187,9 @@ func (s *Scheduler) markReleaseDue(entry *supervised, cause string) {
 // sandbox the host sweep marked due and that still sleeps, the largest
 // first, or else, while no end waits for drainOne, of the sandbox of the
 // finished session whose timed release is due, or of the open session
-// nobody used for longest, once RunReleaseAfter has passed. None starts while an end or a
+// nobody used for longest, once RunReleaseAfter has passed: a session whose
+// timed release is judged and does not start is still released as unused.
+// None starts while an end or a
 // release runs, nor at a poll where a server update applies: a release's
 // boot is a start that would put it back, and the next server goes on with
 // them. Each is judged again under its lifecycle lock before its release is
@@ -218,10 +220,13 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 		case e.gone || e.end != nil:
 		case e.releaseDue != "":
 			marked = append(marked, candidate{e, e.containerID, e.lastUsed})
-		case s.timedDueLocked(e, now):
-			timed = append(timed, e)
-		case s.idleLocked(e, now):
-			idle = append(idle, candidate{e, e.containerID, e.lastUsed})
+		default:
+			if s.timedDueLocked(e, now) {
+				timed = append(timed, e)
+			}
+			if s.idleLocked(e, now) {
+				idle = append(idle, candidate{e, e.containerID, e.lastUsed})
+			}
 		}
 	}
 	waits, updates := s.nextEndLocked(nil) != nil, s.updates
