@@ -4596,6 +4596,17 @@ ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
 `,
+	// v194: the two newest verified state disks of each session.
+	`
+CREATE TABLE state_points (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	captured_at INTEGER NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	point BLOB NOT NULL,
+	PRIMARY KEY (run_id, generation, captured_at)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
