@@ -121,8 +121,7 @@ func (s *Service) observeHook(ctx context.Context, run domain.RunID, p protocol.
 	if err := validateHookStatus(p); err != nil {
 		return hookObservation{}, err
 	}
-	mail, supported := s.cfg.Mail.(store.UnackedRunMessageIDsStore)
-	if !supported {
+	if _, supported := s.cfg.Mail.(store.UnackedRunMessageIDsStore); !supported {
 		status, err := s.hookRunStatus(ctx, run)
 		return hookObservation{status: status}, err
 	}
@@ -132,7 +131,8 @@ func (s *Service) observeHook(ctx context.Context, run domain.RunID, p protocol.
 	for _, id := range p.SeenMessageIDs {
 		seen[id] = struct{}{}
 	}
-	ids, err := mail.ListUnackedRunMessageIDs(ctx, run, protocol.CoordMaxUnread)
+	// An idle wake starts a turn, which quiet mail never does.
+	ids, err := s.wakingMail(ctx, run)
 	if err != nil {
 		return observation, internalError(method, err)
 	}
@@ -151,7 +151,7 @@ func (s *Service) observeHook(ctx context.Context, run domain.RunID, p protocol.
 	}
 	// Re-snapshot even after timeout: unchanged mail may now be eligible after
 	// protection/takeover release. This never advances delivery or ack state.
-	ids, err = mail.ListUnackedRunMessageIDs(ctx, run, protocol.CoordMaxUnread)
+	ids, err = s.wakingMail(ctx, run)
 	if err != nil {
 		return observation, internalError(method, err)
 	}
