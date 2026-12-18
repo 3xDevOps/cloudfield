@@ -5,7 +5,7 @@ import type { Api } from '@/lib/api'
 import { InsightsRoute } from '@/routes/insights'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { alice, bob, fakeApi, resourceMap, run, serverInfo, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
 
 function renderSystem(features: string[], over: Partial<Api> = {}) {
   useStore.setState({
