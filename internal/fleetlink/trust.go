@@ -40,10 +40,15 @@ func checkWindow(what string, issued, notAfter, now time.Time) error {
 	return nil
 }
 
-// addKeyCertificate keeps token once the root has signed it. Whether its
+// addKeyCertificate keeps token once the root has signed it and, where
+// the worker knows its cell, it is for that operator and cell. Whether its
 // key may be used is decided at each use.
 func (t *trust) addKeyCertificate(token string) error {
-	if _, err := t.keyCertificate(token); err != nil {
+	c, err := t.keyCertificate(token)
+	if err != nil {
+		return err
+	}
+	if err = t.inScope(c); err != nil {
 		return err
 	}
 	for _, have := range t.KeyCertificates {
@@ -55,6 +60,14 @@ func (t *trust) addKeyCertificate(token string) error {
 	return nil
 }
 
+func knownPurpose(purpose string) bool {
+	return purpose == fleet.PurposeIdentity || purpose == fleet.PurposePlacement || purpose == fleet.PurposeLimits
+}
+
+// A limits key serves every cell of its operator and names none; a key of
+// any other purpose names one.
+func cellFits(purpose, cellID string) bool { return (purpose == fleet.PurposeLimits) == (cellID == "") }
+
 func (t *trust) keyCertificate(token string) (fleet.KeyCertificate, error) {
 	var c fleet.KeyCertificate
 	anchor, err := decodeKey(t.Anchor)
@@ -64,11 +77,41 @@ func (t *trust) keyCertificate(token string) (fleet.KeyCertificate, error) {
 	if err := open(anchor, signed.KeyCertificate, token, &c); err != nil {
 		return c, err
 	}
-	known := c.Purpose == fleet.PurposeIdentity || c.Purpose == fleet.PurposePlacement || c.Purpose == fleet.PurposeLimits
-	if c.Version != documentVersion || !known || c.Operator == "" || (c.CellID == "" && c.Purpose != fleet.PurposeLimits) || c.Seq == 0 {
+	if c.Version != documentVersion || !knownPurpose(c.Purpose) || c.Operator == "" || !cellFits(c.Purpose, c.CellID) || c.Seq == 0 {
 		return c, fmt.Errorf("the key certificate (version %d, purpose %q, cell %q, key number %d) is not one this machine reads", c.Version, c.Purpose, c.CellID, c.Seq)
 	}
 	return c, nil
+}
+
+// inScope refuses a key certificate of another operator or, unless it is a
+// limits key, of another cell, once the worker knows its own.
+func (t *trust) inScope(c fleet.KeyCertificate) error {
+	if t.CellID != "" && (c.Operator != t.Operator || (c.CellID != "" && c.CellID != t.CellID)) {
+		return fmt.Errorf("the %s key certificate is for operator %q, cell %q, and this machine is in cell %q of operator %q", c.Purpose, c.Operator, c.CellID, t.CellID, t.Operator)
+	}
+	return nil
+}
+
+// checkScopes refuses what a worker must never hold: a key certificate the root
+// did not sign or that is out of scope, and a floor for a purpose it does
+// not know. It is run on what a join returned and on what was read back
+// from disk.
+func (t *trust) checkScopes() error {
+	for _, token := range t.KeyCertificates {
+		c, err := t.keyCertificate(token)
+		if err != nil {
+			return err
+		}
+		if err = t.inScope(c); err != nil {
+			return err
+		}
+	}
+	for purpose := range t.Floors {
+		if !knownPurpose(purpose) {
+			return fmt.Errorf("a floor for purpose %q is not one this machine reads", purpose)
+		}
+	}
+	return nil
 }
 
 // addFloor raises the floor token names. A floor never goes down.
@@ -81,43 +124,28 @@ func (t *trust) addFloor(token string) error {
 	if err := open(anchor, signed.Floor, token, &f); err != nil {
 		return err
 	}
-	global := f.CellID == "" && f.Purpose == fleet.PurposeLimits
-	if f.Version != documentVersion || f.Operator != t.Operator || (f.CellID != t.CellID && !global) {
-		return fmt.Errorf("the floor is for operator %q, cell %q, version %d: not this machine's", f.Operator, f.CellID, f.Version)
+	if f.Version != documentVersion || !knownPurpose(f.Purpose) || !cellFits(f.Purpose, f.CellID) || f.Operator != t.Operator || (f.CellID != "" && f.CellID != t.CellID) {
+		return fmt.Errorf("the floor is for purpose %q of operator %q, cell %q, version %d: not this machine's", f.Purpose, f.Operator, f.CellID, f.Version)
 	}
-	if name := floorName(f.Purpose, f.CellID); f.MinSeq > t.Floors[name] {
+	if f.MinSeq > t.Floors[f.Purpose] {
 		if t.Floors == nil {
 			t.Floors = map[string]uint64{}
 		}
-		t.Floors[name] = f.MinSeq
+		t.Floors[f.Purpose] = f.MinSeq
 	}
 	return nil
 }
 
-// floorName is where trust.Floors keeps the floor of purpose: under the
-// purpose for the worker's cell, and apart for the keys that serve every
-// cell, which are numbered on their own.
-func floorName(purpose, cellID string) string {
-	if cellID == "" {
-		return purpose + "/every-cell"
-	}
-	return purpose
-}
-
 // keys are the keys certified for purpose that may be used now: inside
-// their time window, at or above the floor and, once the worker knows its
-// cell, for that operator and either that cell or, for limits, every cell.
+// their time window and at or above the floor.
 func (t *trust) keys(purpose string, now time.Time) []fleet.KeyCertificate {
 	var live []fleet.KeyCertificate
 	for _, token := range t.KeyCertificates {
 		c, err := t.keyCertificate(token)
-		if err != nil || c.Purpose != purpose || c.Seq < t.Floors[floorName(purpose, c.CellID)] {
+		if err != nil || t.inScope(c) != nil || c.Purpose != purpose || c.Seq < t.Floors[purpose] {
 			continue
 		}
 		if checkWindow("key certificate", c.IssuedAt.Time, c.NotAfter.Time, now) != nil {
-			continue
-		}
-		if t.CellID != "" && (c.Operator != t.Operator || (c.CellID != t.CellID && c.CellID != "")) {
 			continue
 		}
 		live = append(live, c)
@@ -221,25 +249,25 @@ func (t *trust) drainOrder(payload []byte, workerID string) (fleet.MachineOrder,
 	return o, nil
 }
 
-// removeTeamOrder checks that payload is an order for this worker to drop
-// a team. Whether the order is in its dates, new or a repeat, and matches
+// removeTeamOrder returns the id of the order in payload once it is one
+// for this worker to drop a team. Whether the order is in its dates, new or a repeat, and matches
 // a withdrawal, is for whoever holds the teams.
-func (t *trust) removeTeamOrder(payload []byte, workerID string) error {
+func (t *trust) removeTeamOrder(payload []byte, workerID string) (orderID string, err error) {
 	var o fleet.RemoveTeamOrder
-	if err := decode(signed.MachineOrder, payload, &o); err != nil {
-		return err
+	if err = decode(signed.MachineOrder, payload, &o); err != nil {
+		return "", err
 	}
 	switch {
 	case o.Version != documentVersion:
-		return fmt.Errorf("the machine order is version %d and this machine reads %d", o.Version, documentVersion)
+		return "", fmt.Errorf("the machine order is version %d and this machine reads %d", o.Version, documentVersion)
 	case o.Operator != t.Operator || o.CellID != t.CellID || o.WorkerID != workerID:
-		return fmt.Errorf("the machine order is for worker %q in cell %q, not this machine", o.WorkerID, o.CellID)
+		return "", fmt.Errorf("the machine order is for worker %q in cell %q, not this machine", o.WorkerID, o.CellID)
 	case o.OrderID == "" || o.TeamID == "" || o.Epoch == 0 || o.WithdrawalSeq == 0:
-		return errors.New("the machine order to remove a team has no id, team, epoch or withdrawal number")
+		return "", errors.New("the machine order to remove a team has no id, team, epoch or withdrawal number")
 	case !o.IssuedAt.Before(o.NotAfter.Time):
-		return errors.New("the machine order to remove a team does not end after it was issued")
+		return "", errors.New("the machine order to remove a team does not end after it was issued")
 	}
-	return nil
+	return o.OrderID, nil
 }
 
 // addDenyList keeps token when it is a deny list for this cell newer than

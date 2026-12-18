@@ -118,6 +118,9 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		return nil, spent(err)
 	}
 	j.Operator, j.CellID = cert.Operator, cert.CellID
+	if err = j.checkScopes(); err != nil {
+		return nil, spent(err)
+	}
 	if err := os.Remove(statusPath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, spent(err)
 	}

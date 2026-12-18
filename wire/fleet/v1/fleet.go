@@ -29,8 +29,9 @@ const MaxRoundTripMicros = 3000
 const (
 	PurposeIdentity  = "identity"
 	PurposePlacement = "placement"
-	// PurposeLimits keys sign limits and settings. One certified with an
-	// empty cell_id serves every cell of its operator.
+	// PurposeLimits keys sign limits and settings. They serve every cell
+	// of their operator, so their certificates and floors have an empty
+	// cell_id, and those of every other purpose name a cell.
 	PurposeLimits = "limits"
 )
 

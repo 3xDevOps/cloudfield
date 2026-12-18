@@ -47,7 +47,7 @@ func TestTheProtocolVectors(t *testing.T) {
 	}
 	if payload, action, err := tr.machineOrder(v.Documents["machine_order_remove_team"], now); err != nil || action != fleet.ActionRemoveTeam {
 		t.Errorf("the order to remove a team: action %q, %v", action, err)
-	} else if err = tr.removeTeamOrder(payload, testWorker); err != nil {
+	} else if _, err = tr.removeTeamOrder(payload, testWorker); err != nil {
 		t.Error(err)
 	} else if _, err = tr.drainOrder(payload, testWorker); err == nil {
 		t.Error("an order to remove a team was read as a drain")

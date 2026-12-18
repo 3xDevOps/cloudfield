@@ -3,10 +3,15 @@ package fleetlink
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
+	"syscall"
 	"time"
 
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
@@ -66,6 +71,19 @@ type worker struct {
 // Serve tests this machine, reports it to the fleet service it joined and
 // takes the service's orders, until ctx ends.
 func Serve(ctx context.Context, dataDir string, opts Options) error {
+	// One process at a time takes orders: what an order id is tied to is
+	// read once and written from memory.
+	lock, err := os.OpenFile(lockPath(dataDir), os.O_CREATE|os.O_RDWR, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: no %s", ErrNotJoined, joinedPath(dataDir))
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close() //nolint:errcheck // held for the lock only
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("another process serves this machine to its fleet and holds %s: %w", lockPath(dataDir), err)
+	}
 	joined, err := ReadJoined(dataDir)
 	if err != nil {
 		return err
@@ -252,7 +270,11 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			if first != nil {
 				continue
 			}
-			if err = j.removeTeamOrder(payload, j.WorkerID); err == nil {
+			var orderID string
+			if orderID, err = j.removeTeamOrder(payload, j.WorkerID); err == nil {
+				err = w.bind(orderID, token)
+			}
+			if err == nil {
 				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
 			}
 			keep(err)
@@ -264,6 +286,10 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		}
 		order, err := j.drainOrder(payload, j.WorkerID)
 		if err != nil {
+			keep(err)
+			continue
+		}
+		if err = w.bind(order.OrderID, token); err != nil {
 			keep(err)
 			continue
 		}
@@ -291,6 +317,31 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		drainStarted = drainStarted || started
 	}
 	return drainStarted, first
+}
+
+// bind ties orderID to the signed order that carries it, on disk, before
+// the order does anything: an id names one signed order for as long as
+// this machine is in the fleet, whatever the order asks for. The same
+// order again is not an error. Another one under the same id is.
+func (w *worker) bind(orderID, envelope string) error {
+	sum := sha256.Sum256([]byte(envelope))
+	digest := hex.EncodeToString(sum[:])
+	j := w.joined
+	if have, ok := j.Orders[orderID]; ok {
+		if have != digest {
+			return fmt.Errorf("machine order %q came before as another signed order: that one has SHA-256 %s and this one %s", orderID, have, digest)
+		}
+		return nil
+	}
+	if j.Orders == nil {
+		j.Orders = map[string]string{}
+	}
+	j.Orders[orderID] = digest
+	if err := j.save(w.dataDir); err != nil {
+		delete(j.Orders, orderID)
+		return fmt.Errorf("record machine order %q: %w", orderID, err)
+	}
+	return nil
 }
 
 // hand gives a signed document to the check that owns it, with the keys of

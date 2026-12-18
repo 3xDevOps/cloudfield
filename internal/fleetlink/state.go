@@ -19,6 +19,7 @@ import (
 )
 
 func joinedPath(dataDir string) string { return filepath.Join(dataDir, "host", "fleet.json") }
+func lockPath(dataDir string) string   { return filepath.Join(dataDir, "host", "fleet.lock") }
 func statusPath(dataDir string) string { return filepath.Join(dataDir, "host", "fleet-status.json") }
 func drainPath(dataDir string) string  { return filepath.Join(dataDir, "host", "drain.json") }
 
@@ -33,6 +34,9 @@ type Joined struct {
 	// AckSeq that of the last one whose reply it applied.
 	Seq    uint64 `json:"seq"`
 	AckSeq uint64 `json:"ack_seq"`
+	// Orders has, for the id of each machine order this worker took, the
+	// SHA-256 of the signed order that carried it.
+	Orders map[string]string `json:"orders,omitempty"`
 }
 
 // ErrNotJoined is ReadJoined's error on a machine that joined no fleet.
@@ -50,6 +54,9 @@ func ReadJoined(dataDir string) (*Joined, error) {
 	var j Joined
 	if err := json.Unmarshal(b, &j); err != nil {
 		return nil, fmt.Errorf("read %s: %w", joinedPath(dataDir), err)
+	}
+	if err := j.checkScopes(); err != nil {
+		return nil, fmt.Errorf("%s: %w", joinedPath(dataDir), err)
 	}
 	return &j, nil
 }
