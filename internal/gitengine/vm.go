@@ -173,6 +173,7 @@ func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
 		Key: string(key), Workspace: string(meta.Workspace), Branch: cmp.Or(meta.WorkingBranch, meta.Branch),
 		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare, Head: meta.Head,
+		Settings: meta.ResetSettings, Exclude: meta.ResetExclude, ResetToken: meta.ResetToken, ResetAgent: meta.ResetAgent,
 	}
 }
 

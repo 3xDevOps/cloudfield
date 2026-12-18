@@ -44,7 +44,7 @@ func TestForkPRPushCannotAdvanceUpstreamDefault(t *testing.T) {
 		if originErr != nil {
 			t.Fatal(originErr)
 		}
-		if _, reopenErr := e.sched.cfg.Git.ReopenRunCheckout(ctx, r, origins, false, false); reopenErr != nil {
+		if _, reopenErr := e.sched.cfg.Git.ReopenRunCheckout(ctx, r, origins, false, false, ""); reopenErr != nil {
 			t.Fatal(reopenErr)
 		}
 	}

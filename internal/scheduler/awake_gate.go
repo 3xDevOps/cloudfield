@@ -222,13 +222,9 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		return awakeHold{}, nil
 	}
 	now := time.Now().UTC()
-	var brakes []startBrake
-	if braked {
-		members, lerr := s.cfg.Store.ListMembers(ctx)
-		if lerr != nil {
-			return awakeHold{}, fmt.Errorf("scheduler: count the members for the start limits: %w", lerr)
-		}
-		brakes = startBrakes(limit, len(members))
+	brakes, err := s.brakes(ctx, settings)
+	if err != nil {
+		return awakeHold{}, err
 	}
 	g := &s.awake
 	g.mu.Lock()
@@ -239,12 +235,18 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 	awake := s.awakeLocked()
 	refusal := &AwakeRefusal{Awake: len(awake), Limit: limit, CPUs: hostCPUs(), Floor: settings.CPUFloor, Reserve: settings.HostCPUReserve}
 	var over int
-	if brake := g.brakeLocked(brakes, ask, now); brake != nil {
-		if brake.Wait && ask.Run != "" {
-			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now}
+	if braked {
+		// A start a brake holds takes no place in the order: its queue
+		// tries it again.
+		brake := g.brakeLocked(brakes, ask, now)
+		if _, ranked := g.waiting[ask.Run]; brake == nil && !ranked {
+			brake = g.waitingCapLocked(ask, limit, now, settings.Wait())
 		}
-		g.mu.Unlock()
-		return awakeHold{}, brake
+		if brake != nil {
+			delete(g.waiting, ask.Run)
+			g.mu.Unlock()
+			return awakeHold{}, brake
+		}
 	}
 	switch {
 	case ask.Run != "" && slices.ContainsFunc(awake, func(h domain.AwakeSession) bool { return h.Run == ask.Run }):
@@ -253,7 +255,7 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		over = len(awake) - limit + 1
 	case settings.CPUFloor > 0 && float64(len(awake)+1)*settings.CPUFloor > float64(refusal.CPUs)-settings.HostCPUReserve:
 		refusal.Room, over = true, 1
-	case g.firstLocked(ask, awake, now, settings.Wait()) != ask.Run:
+	case g.firstLocked(ask, awake, now, settings.Wait(), brakes) != ask.Run:
 		refusal.Behind = true
 	default:
 		refusal = nil
@@ -380,6 +382,11 @@ func (s *Scheduler) wakeWaiting() {
 		slog.Warn("scheduler: awake: read the settings to wake the sessions that wait", "error", err)
 		return
 	}
+	brakes, err := s.brakes(s.superCtx, settings)
+	if err != nil {
+		slog.Warn("scheduler: awake: read the start limits to wake the sessions that wait", "error", err)
+		return
+	}
 	now := time.Now().UTC()
 	g := &s.awake
 	g.mu.Lock()
@@ -393,7 +400,7 @@ func (s *Scheduler) wakeWaiting() {
 		members[h.Member]++
 	}
 	var turn []domain.StartAsk
-	for i, ask := range orderStarts(g.asksLocked(now, settings.Wait()), members, g.people) {
+	for i, ask := range orderStarts(g.eligibleLocked(now, settings.Wait(), brakes), members, g.people) {
 		if i >= free {
 			break
 		}
@@ -443,18 +450,27 @@ func (s *Scheduler) wakeWaited(ask domain.StartAsk) {
 // with the fewest awake sessions, then the oldest. After
 // peopleBeforeUnattended starts for people in a row, the first unattended
 // one goes. Caller holds g.mu.
-func (g *awakeGate) firstLocked(ask domain.StartAsk, awake []domain.AwakeSession, now time.Time, wait time.Duration) domain.RunID {
+func (g *awakeGate) firstLocked(ask domain.StartAsk, awake []domain.AwakeSession, now time.Time, wait time.Duration, brakes []startBrake) domain.RunID {
 	members := map[domain.MemberID]int{}
 	for _, h := range awake {
 		members[h.Member]++
 	}
 	asks := []domain.StartAsk{ask}
-	for _, w := range g.asksLocked(now, wait) {
+	for _, w := range g.eligibleLocked(now, wait, brakes) {
 		if w.Run != ask.Run {
 			asks = append(asks, w)
 		}
 	}
 	return orderStarts(asks, members, g.people)[0].Run
+}
+
+// eligibleLocked is asksLocked less the new sessions a start brake holds
+// now: one that may not start takes no turn from one that may. Caller
+// holds g.mu.
+func (g *awakeGate) eligibleLocked(now time.Time, wait time.Duration, brakes []startBrake) []domain.StartAsk {
+	return slices.DeleteFunc(g.asksLocked(now, wait), func(ask domain.StartAsk) bool {
+		return !g.waiting[ask.Run].wake && g.brakeLocked(brakes, ask, now) != nil
+	})
 }
 
 // asksLocked lists the starts that wait, less those that gave up: a queue's
@@ -493,14 +509,16 @@ func orderStarts(asks []domain.StartAsk, awake map[domain.MemberID]int, people i
 }
 
 // StartOrder notes that asks still wait for a start and returns their
-// sessions in the order free awake sessions go to them. With no limit and
-// no CPU floor set it returns them as given.
+// sessions in the order free awake sessions go to them, and after them the
+// unattended ones past the start brakes' limit on waiting starts, which
+// take no place in the order. With no limit, no CPU floor and no start
+// brakes set it returns them as given.
 func (s *Scheduler) StartOrder(ctx context.Context, asks []domain.StartAsk) ([]domain.RunID, error) {
 	settings, err := s.cfg.Store.AwakeSettings(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: read the awake settings: %w", err)
 	}
-	if awakeLimit(settings) > 0 || settings.CPUFloor > 0 {
+	if limit := awakeLimit(settings); limit > 0 || settings.CPUFloor > 0 || settings.StartBrakes {
 		now := time.Now().UTC()
 		g := &s.awake
 		g.mu.Lock()
@@ -508,11 +526,18 @@ func (s *Scheduler) StartOrder(ctx context.Context, asks []domain.StartAsk) ([]d
 		for _, h := range s.awakeLocked() {
 			members[h.Member]++
 		}
+		var ranked, held []domain.StartAsk
 		for _, ask := range asks {
+			_, has := g.waiting[ask.Run]
+			if settings.StartBrakes && !has && g.waitingCapLocked(ask, limit, now, settings.Wait()) != nil {
+				held = append(held, ask)
+				continue
+			}
 			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now}
+			ranked = append(ranked, ask)
 		}
 		g.asksLocked(now, settings.Wait())
-		asks = orderStarts(slices.Clone(asks), members, g.people)
+		asks = append(orderStarts(ranked, members, g.people), held...)
 		g.mu.Unlock()
 	}
 	ids := make([]domain.RunID, len(asks))

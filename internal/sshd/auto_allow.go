@@ -399,7 +399,7 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(r)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, r)}, nil
 }
 
 func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

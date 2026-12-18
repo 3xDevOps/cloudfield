@@ -194,11 +194,14 @@ type SystemHostSample struct {
 // it; it is omitted for a Docker container or when the VM's cgroup could not
 // be read.
 type SystemContainer struct {
-	OwnerKind           string   `json:"owner_kind"`
-	OwnerID             string   `json:"owner_id"`
-	MemberID            string   `json:"member_id"`
-	WorkspaceID         string   `json:"workspace_id,omitempty"`
-	Title               string   `json:"title,omitempty"`
+	OwnerKind   string `json:"owner_kind"`
+	OwnerID     string `json:"owner_id"`
+	MemberID    string `json:"member_id"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	Title       string `json:"title,omitempty"`
+	// TitleRedacted marks a Title a carried session's agent set that the
+	// caller does not read: Title is then "<owner name>'s carried session".
+	TitleRedacted       bool     `json:"title_redacted,omitempty"`
 	Status              string   `json:"status,omitempty"`
 	CPUCores            *float64 `json:"cpu_cores,omitempty"`
 	CPULimitCores       float64  `json:"cpu_limit_cores,omitempty"`

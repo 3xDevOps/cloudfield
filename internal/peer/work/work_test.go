@@ -108,7 +108,7 @@ func (f *fixture) request(kind string, subject peer.Subject) peer.Record {
 func (f *fixture) lookup(t *testing.T, r peer.Record, wantErr error) (peer.Answer, []peer.Read) {
 	t.Helper()
 	tx := f.tx(t, true)
-	a, reads, err := Lookup(t.Context(), tx, r, f.now)
+	a, reads, err := Lookup(t.Context(), tx, r, nil, f.now)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("lookup %s %+v: %v, want %v", r.Request.Kind, r.Request.Subject, err, wantErr)
 	}
@@ -146,7 +146,7 @@ func (f *fixture) lookup(t *testing.T, r peer.Record, wantErr error) (peer.Answe
 func (f *fixture) recheck(t *testing.T, r peer.Record, reads []peer.Read, wantErr error) {
 	t.Helper()
 	tx := f.tx(t, false)
-	if err := Recheck(t.Context(), tx, r, reads); !errors.Is(err, wantErr) {
+	if err := Recheck(t.Context(), tx, r, nil, reads); !errors.Is(err, wantErr) {
 		t.Fatalf("recheck: %v, want %v", err, wantErr)
 	}
 	if err := tx.Commit(); err != nil {
@@ -159,7 +159,7 @@ func TestWorkReadsDoNotHoldWriteLock(t *testing.T) {
 	f.run(t, "run-live", false)
 	r := f.request("working_on", peer.Subject{Run: "run-live"})
 	tx := f.tx(t, true)
-	_, reads, err := Lookup(t.Context(), tx, r, f.now)
+	_, reads, err := Lookup(t.Context(), tx, r, nil, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestWorkDeadlineLeavesNoWait(t *testing.T) {
 	tx := f.tx(t, true)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	a, _, err := Lookup(ctx, tx, f.request("owner_of", peer.Subject{Run: "run-live"}), f.now)
+	a, _, err := Lookup(ctx, tx, f.request("owner_of", peer.Subject{Run: "run-live"}), nil, f.now)
 	if !errors.Is(err, peer.ErrUnavailable) || len(a.Facts) != 0 {
 		t.Fatalf("deadline: %+v, %v", a, err)
 	}

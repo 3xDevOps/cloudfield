@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -132,7 +131,7 @@ func (s *Scheduler) setPublishRefusalLocked(ctx context.Context, workspace domai
 		return
 	}
 	if r.Outcome != was {
-		s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, s.cfg.Git.PublishRefusalNote(r))
+		s.publishAgentNote(ctx, workspace, run, "", s.cfg.Git.PublishRefusalNote(r))
 	}
 }
 
@@ -144,7 +143,7 @@ func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace doma
 		slog.Warn("scheduler: drop a refused publish", "run", row.Run, "repo", row.Key, "error", err)
 		return
 	}
-	s.publishTimeline(ctx, workspace, row.Run, "", events.TimelineNote, fmt.Sprintf(note, row.Branch))
+	s.publishAgentNote(ctx, workspace, row.Run, "", fmt.Sprintf(note, row.Branch))
 }
 
 // recordKeptCheckouts makes kept, the repositories of r whose checkouts its

@@ -200,7 +200,7 @@ func TestDiscardDeletesAKeptCheckoutAndSaysWhatItHeld(t *testing.T) {
 	if rows = e.refusals(t, run.ID); len(rows) != 0 {
 		t.Fatalf("rows after the discard %+v, want none", rows)
 	}
-	if note := timelineNote(t, sub, run.ID, "Discarded the checkout"); !strings.Contains(note, run.Branch) || !strings.Contains(note, "a stash") {
+	if note := agentNote(t, sub, run.ID, "Discarded the checkout"); !strings.Contains(note, run.Branch) || !strings.Contains(note, "a stash") {
 		t.Fatalf("the discard noted %q, want it to name branch %s and the stash", note, run.Branch)
 	}
 	after, err := e.db.GetRun(ctx, run.ID)

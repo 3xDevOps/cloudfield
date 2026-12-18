@@ -59,7 +59,10 @@ type LaunchIntent struct {
 	// Device is the edge device the request's connection signed in with,
 	// if one: a launch whose device no longer admits it ends refused.
 	Device DeviceID
-	State  LaunchIntentState
+	// InPerson is whether the member asked for the launch in person
+	// (WithInPerson); its try starts as such a launch would.
+	InPerson bool
+	State    LaunchIntentState
 	// Refusal is the last refusal, as the caller got it; for a final state
 	// that is not started, why it ended.
 	Refusal string

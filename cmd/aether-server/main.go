@@ -374,6 +374,7 @@ type serveOptions struct {
 	assistantSandbox     *bool
 	assistantWake        *bool
 	assistantAccess      *bool
+	assistantCarry       *bool
 	assistantActions     *bool
 	awakeSettings        *bool
 	conflictCoordination *bool
@@ -435,6 +436,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
+	o.assistantCarry = fs.Bool("assistant-carry-answers", false,
+		"after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once")
 	o.assistantActions = fs.Bool("assistant-actions", false,
 		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
 	o.awakeSettings = fs.Bool("awake-settings", false,
@@ -589,11 +592,12 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
-		AssistantSandbox: *o.assistantSandbox,
-		AssistantWake:    *o.assistantWake,
-		AssistantAccess:  *o.assistantAccess,
-		AssistantActions: *o.assistantActions,
-		AwakeSettings:    *o.awakeSettings,
+		AssistantSandbox:      *o.assistantSandbox,
+		AssistantWake:         *o.assistantWake,
+		AssistantAccess:       *o.assistantAccess,
+		AssistantCarryAnswers: *o.assistantCarry,
+		AssistantActions:      *o.assistantActions,
+		AwakeSettings:         *o.awakeSettings,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 

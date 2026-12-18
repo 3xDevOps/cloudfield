@@ -90,6 +90,16 @@ describe('a session\'s question in Needs you', () => {
     expect(await card.findByText('Answered')).toBeDefined()
   })
 
+  it('says above its answers why the viewer\'s Assistant did not answer it alone', async () => {
+    const reason = 'Your level is Answer routine questions, so this one is yours.'
+    const { cards } = await showNeedsYou([ask('run_a', question({ not_alone: reason }))])
+    const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    const line = card.getByText(reason)
+    const answers = card.getByRole('group', { name: 'Answers to session run_a' })
+    expect(line.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(cards.getAllByText(reason)).toHaveLength(1)
+  })
+
   it('names each answer apart from the app\'s own buttons, and wraps a long one whole on a phone', async () => {
     const long = 'Rebase onto main, rerun the whole integration suite, and merge only if every shard passes on the first try'
     const { cards } = await showNeedsYou([ask('run_a', question({ options: [{ id: 'open', label: 'Open session' }, { id: 'long', label: long }], pick: 'open', default: 'open' }))], [], 390)

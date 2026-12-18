@@ -834,8 +834,14 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		}
 		if gitErr == nil {
 			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
-			gitErr = g.Setup(setupCtx, checkouts)
+			var resets map[string]guest.Reset
+			resets, gitErr = g.Setup(setupCtx, checkouts)
 			cancel()
+			for key, reset := range resets {
+				if gitErr == nil {
+					gitErr = e.cfg.CheckoutDisks.CheckoutReset(domain.RunID(key), reset)
+				}
+			}
 		}
 		if gitErr != nil {
 			return fmt.Errorf("vm runtime: set up the checkouts of VM %s: %w", rec.Key, gitErr)
