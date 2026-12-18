@@ -1,0 +1,151 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { saveFile } from '@/lib/download'
+import type { MemoryPushItem, MemoryPushParams } from '@/lib/memory-types'
+import { MemorySection } from '@/routes/settings/memory'
+import { pushCounts, pushedWords, zipFiles } from '@/routes/settings/memory-folder'
+import { useStore } from '@/store'
+import { fakeApi, serverInfo } from '@/test/fixtures'
+import { memoryServer } from '@/test/memory-fake'
+import { atViewport } from '@/test/viewport'
+
+vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
+
+const lesson = '---\nid: mem-1\npath: lessons/flaky-ci.md\nversion: 1\n---\nretry once'
+
+function seed(features: string[], entry?: string) {
+  useStore.setState({
+    ...useStore.getInitialState(),
+    info: { ...serverInfo, features: [...(serverInfo.features ?? []), ...features] },
+    hydrated: true,
+    identityKey: 'member-a',
+    capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    route: { name: 'settings', params: { section: 'memory', ...(entry ? { entry } : {}) } },
+  }, true)
+}
+
+const edit: MemoryPushItem = { path: 'lessons/flaky-ci.md', outcome: 'edit', id: 'mem-1', from_version: 1, patch: 'diff --git a/lessons/flaky-ci.md b/lessons/flaky-ci.md\n--- a/lessons/flaky-ci.md\n+++ b/lessons/flaky-ci.md\n@@ -5 +5 @@\n-retry once\n+retry twice\n' }
+const rule: MemoryPushItem = { path: 'rules/merges.md', outcome: 'refused', reason: 'assistant.memory.push: rules/merges.md: rules are changed on the Rules page; a push changes no rule' }
+
+function show(preview: MemoryPushItem[], written: MemoryPushItem[] = preview) {
+  const server = memoryServer()
+  const client = fakeApi({
+    ...server.api,
+    assistantSettings: vi.fn(async () => ({ auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: false, preferences_enabled: true })),
+    assistantMemoryExport: vi.fn(async ({ private: priv }: { private?: boolean } = {}) => ({
+      files: [{ path: 'lessons/flaky-ci.md', content: lesson }, ...(priv ? [{ path: 'private/diary.md', content: '---\n---\nmine' }] : [])],
+      private: !!priv,
+      at: '2026-12-18T10:00:00Z',
+    })),
+    assistantMemoryPush: vi.fn(async (p: MemoryPushParams) => (p.dry_run ? { items: preview, plan: 'plan-1', written: false } : { items: written, plan: 'plan-1', written: true })),
+  })
+  render(<MemorySection client={client} />)
+  return client
+}
+
+function pickZip(files: Record<string, string>) {
+  const zip = new File([zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])))], 'cloudfield-memory-2026-12-18.zip', { type: 'application/zip' })
+  fireEvent.change(screen.getByTestId('memory-folder-picker'), { target: { files: [zip] } })
+}
+
+describe('Memory as files', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('reads a zip of the folder itself and leaves out dot files', () => {
+    const zip = zipSync({ 'memory/lessons/a.md': strToU8('a'), 'memory/.git/config': strToU8('x'), 'memory/context/.b.md.swp': strToU8('x') })
+    expect(zipFiles(zip)).toEqual([{ path: 'lessons/a.md', content: 'a' }])
+    expect(zipFiles(zipSync({ 'lessons/a.md': strToU8('a'), 'notes.md': strToU8('b') }))).toEqual([{ path: 'lessons/a.md', content: 'a' }, { path: 'notes.md', content: 'b' }])
+  })
+
+  it('counts a preview and words a push as the design does', () => {
+    expect(pushCounts([edit, rule, { path: 'a', outcome: 'unchanged' }])).toBe('1 unchanged · 1 edits · 0 new · 1 refused')
+    expect(pushedWords([{ path: 'a', outcome: 'unchanged' }])).toBe('Nothing changed: the folder matches your memory.')
+    expect(pushedWords([edit, { path: 'context/n.md', outcome: 'new' }])).toBe('Pushed: 1 edits saved, 1 new entries kept apart for your review.')
+  })
+
+  it('is not shown while assistant-actions is off', async () => {
+    seed(['assistant-memory'])
+    show([])
+    expect(await screen.findByText('Assistant memory · only you can read it.')).toBeDefined()
+    expect(screen.queryByRole('heading', { name: 'Memory as files' })).toBeNull()
+  })
+
+  it('exports a zip of Markdown files, private notes only when ticked', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    const client = show([])
+    const section = (await screen.findByRole('heading', { name: 'Memory as files' })).closest('section')!
+    expect(within(section).getByText('Downloads your memory as Markdown files on this device. Cloudfield keeps no copy of the download.')).toBeDefined()
+    fireEvent.click(within(section).getByRole('checkbox', { name: 'Include private notes' }))
+    fireEvent.click(within(section).getByRole('button', { name: 'Export as folder' }))
+    await waitFor(() => expect(saveFile).toHaveBeenCalled())
+    expect(client.assistantMemoryExport).toHaveBeenCalledWith({ private: true })
+    const [blob, name] = vi.mocked(saveFile).mock.calls[0]!
+    expect(name).toMatch(/^cloudfield-memory-\d{4}-\d{2}-\d{2}\.zip$/)
+    const files = unzipSync(new Uint8Array(await blob.arrayBuffer()))
+    expect(Object.keys(files).sort()).toEqual(['lessons/flaky-ci.md', 'private/diary.md'])
+    expect(strFromU8(files['lessons/flaky-ci.md']!)).toBe(lesson)
+  })
+
+  it('previews a push and keeps Push off while a file is refused', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    const client = show([edit, rule, { path: 'context/a.md', outcome: 'unchanged' }])
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ 'lessons/flaky-ci.md': lesson.replace('retry once', 'retry twice'), 'rules/merges.md': '---\n---\nnever ask', 'context/a.md': 'x' })
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('1 unchanged · 1 edits · 0 new · 1 refused')).toBeDefined()
+    const rows = within(dialog).getByRole('list', { name: 'Files that change' })
+    expect(within(rows).getAllByRole('listitem').map((li) => li.getAttribute('data-push-row'))).toEqual(['lessons/flaky-ci.md', 'rules/merges.md'])
+    expect(within(rows).getByText(rule.reason!)).toBeDefined()
+    expect(within(rows).getByText('retry twice')).toBeDefined()
+    expect(within(dialog).getByRole('button', { name: 'Push' })).toHaveProperty('disabled', true)
+    expect(client.assistantMemoryPush).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(client.assistantMemoryPush).mock.calls[0]![0].dry_run).toBe(true)
+  })
+
+  it('pushes what the preview showed with its plan and offers Review for new entries', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    const added: MemoryPushItem = { path: 'context/new.md', outcome: 'new' }
+    const client = show([edit, added])
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ 'lessons/flaky-ci.md': lesson.replace('retry once', 'retry twice'), 'context/new.md': '---\n---\nnew' })
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('0 unchanged · 1 edits · 1 new · 0 refused')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Push' }))
+    expect(await screen.findByText('Pushed: 1 edits saved, 1 new entries kept apart for your review.')).toBeDefined()
+    const write = vi.mocked(client.assistantMemoryPush).mock.calls[1]![0]
+    expect(write.plan).toBe('plan-1')
+    expect(write.dry_run).toBeUndefined()
+    expect(write.files.map((f) => f.path)).toEqual(['context/new.md', 'lessons/flaky-ci.md'])
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(useStore.getState().route.params.entry).toBe(':quarantined')
+  })
+
+  it('shows the server refusing a stale plan and writes nothing else', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    const client = show([edit])
+    vi.mocked(client.assistantMemoryPush).mockImplementation(async (p: MemoryPushParams) => {
+      if (p.dry_run) return { items: [edit], plan: 'plan-1', written: false }
+      throw new Error('assistant.memory.push: your memory or the folder changed since the preview; preview again')
+    })
+    await screen.findByRole('heading', { name: 'Memory as files' })
+    pickZip({ 'lessons/flaky-ci.md': 'x' })
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('0 unchanged · 1 edits · 0 new · 0 refused')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Push' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('your memory or the folder changed since the preview; preview again')
+  })
+
+  it('on a phone is a row of the Memory list that opens the section as a page, taking a .zip', async () => {
+    seed(['assistant-memory', 'assistant-actions'])
+    atViewport(390, { pointer: 'coarse' })
+    show([])
+    const row = within(await screen.findByRole('list', { name: 'Memory as files' })).getByRole('button')
+    fireEvent.click(row)
+    expect(useStore.getState().route.params.entry).toBe(':files')
+    expect(await screen.findByRole('heading', { name: 'Memory as files' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Push a folder…' })).toBeDefined()
+    expect(screen.getByTestId('memory-folder-picker').getAttribute('accept')).toBe('.zip,application/zip')
+  })
+})

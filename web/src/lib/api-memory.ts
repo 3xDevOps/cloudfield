@@ -3,11 +3,14 @@ import type {
   MemoryChangeParams,
   MemoryEditParams,
   MemoryEntryResult,
+  MemoryExportResult,
   MemoryForgetParams,
   MemoryForgetResult,
   MemoryHistoryResult,
   MemoryListParams,
   MemoryListResult,
+  MemoryPushParams,
+  MemoryPushResult,
   MemoryReadResult,
   MemoryReviewParams,
   MemorySearchParams,
@@ -31,5 +34,7 @@ export function memoryMethods(call: Call) {
     assistantMemoryQuarantineDrop: (params: MemoryChangeParams) => call<MemoryForgetResult>('assistant.memory.quarantine_drop', params),
     assistantMemorySearch: (params: MemorySearchParams) => call<MemorySearchResult>('assistant.memory.search', params),
     assistantMemoryUndo: (params: { id: string; version: number }) => call<MemoryEntryResult>('assistant.memory.undo', params),
+    assistantMemoryExport: (params: { private?: boolean } = {}) => call<MemoryExportResult>('assistant.memory.export', params),
+    assistantMemoryPush: (params: MemoryPushParams) => call<MemoryPushResult>('assistant.memory.push', params),
   }
 }
