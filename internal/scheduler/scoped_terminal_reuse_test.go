@@ -174,3 +174,88 @@ func TestAScopedTerminalMadeBeforeAnAgentWasRegisteredIsReplaced(t *testing.T) {
 		t.Errorf("the next server's terminal does not hide both registered agents' logins: %v", hidden)
 	}
 }
+
+// Defining an agent while a scoped terminal runs stops that terminal, its
+// tabs with it, before the definition is stored, with no open in between:
+// it was made without the agent's login path. A terminal that cannot be
+// stopped refuses the definition. A definition whose paths the terminal
+// already hides stops nothing, and neither does a server without scoped
+// sessions.
+func TestDefiningAnAgentStopsTheScopedTerminalMadeBeforeIt(t *testing.T) {
+	t.Parallel()
+	for name, scoped := range map[string]bool{"scoped sessions": true, "no scoped sessions": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, func(c *Config) {
+				c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
+				if scoped {
+					c.ScopedSessions, c.VMUnloadAfter = true, time.Hour
+				}
+			})
+			live := func(id string) bool {
+				container, err := e.rt.get(runtime.ID(id))
+				if err != nil {
+					return false
+				}
+				container.mu.Lock()
+				defer container.mu.Unlock()
+				return container.exit == nil
+			}
+			tabs := func() int { return len(e.sched.cfg.PTY.ActiveSessions(terminalPrefix(e.member.ID))) }
+			first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+			if err != nil {
+				t.Fatalf("EnsureTerminal: %v", err)
+			}
+			if err = e.sched.EnsureTerminalTab(t.Context(), e.member.ID, "logs", 80, 24); err != nil {
+				t.Fatalf("EnsureTerminalTab: %v", err)
+			}
+			if !live(first.ContainerID) || tabs() != 2 {
+				t.Fatalf("before any definition the terminal runs %v with %d shells; want it running with 2", live(first.ContainerID), tabs())
+			}
+			// define reports whether the definition was stored, and whether
+			// the terminal id still ran or any shell was still open then.
+			define := func(id, agent, credentialPath string) (stored, shown bool, defineErr error) {
+				defineErr = e.sched.DefineAgent(t.Context(), e.member.ID, agent, []string{credentialPath}, func() error {
+					stored, shown = true, live(id) || tabs() > 0
+					registerAgent(t, e.db, e.member.ID, agent, credentialPath)
+					return nil
+				})
+				return stored, shown, defineErr
+			}
+			if !scoped {
+				if stored, shown, defineErr := define(first.ContainerID, "mine", "/root/.mine/token"); defineErr != nil || !stored || !shown {
+					t.Fatalf("without scoped sessions: stored %v, terminal running %v, %v; want the definition stored and the terminal untouched", stored, shown, defineErr)
+				}
+				return
+			}
+
+			e.rt.mu.Lock()
+			e.rt.stopErr = errors.New("test: stop is stuck")
+			e.rt.mu.Unlock()
+			if stored, _, defineErr := define(first.ContainerID, "mine", "/root/.mine/token"); stored || !errors.Is(defineErr, ErrScopedSessions) {
+				t.Fatalf("with a terminal that cannot be stopped: stored %v, %v; want a refusal and nothing stored", stored, defineErr)
+			}
+			e.rt.mu.Lock()
+			e.rt.stopErr = nil
+			e.rt.mu.Unlock()
+
+			stored, shown, err := define(first.ContainerID, "mine", "/root/.mine/token")
+			if err != nil || !stored {
+				t.Fatalf("defining the agent: stored %v, %v", stored, err)
+			}
+			if shown {
+				t.Fatal("the definition was stored while the terminal made before it still ran or had a shell open")
+			}
+			second, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+			if err != nil {
+				t.Fatalf("EnsureTerminal after the definition: %v", err)
+			}
+			if hidden := terminalHides(t, e.rt, second.ContainerID); !slices.Contains(hidden, ".mine/token") {
+				t.Fatalf("the terminal opened after the definition does not hide the agent's login: %v", hidden)
+			}
+			if stored, shown, err = define(second.ContainerID, "mine", "/root/.mine/token"); err != nil || !stored || !shown {
+				t.Fatalf("defining the agent again with the same path: stored %v, terminal running %v, %v; want it stored and the terminal untouched", stored, shown, err)
+			}
+		})
+	}
+}

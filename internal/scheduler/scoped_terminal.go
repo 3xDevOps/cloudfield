@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
@@ -252,4 +254,10 @@ func terminalHidden(homePath, home string, logins map[string][]string) ([]string
 		}
 	}
 	return hidden, nil
+}
+
+// DefineAgent runs store, which saves member's definition of the agent
+// name that keeps its login at credentialPaths.
+func (s *Scheduler) DefineAgent(_ context.Context, _ domain.MemberID, _ string, _ []string, store func() error) error {
+	return store()
 }
