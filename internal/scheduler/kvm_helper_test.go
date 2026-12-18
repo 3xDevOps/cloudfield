@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -115,11 +116,17 @@ func (c answeringCoordinator) Provision(ctx context.Context, run domain.RunID, f
 // through the scheduler's own placement and start, a subsession beside it.
 // It returns once the subsession's first turn ended, which its agent's
 // keeper, reached through the guest's call for a helper's socket, carried.
+// The scheduler has the egress proxy a server gives it: an Isolated session
+// starts with egress control. The names of the tests are short because
+// each is part of the path of a socket in the test's directory.
 func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
 	t.Helper()
 	e, vms = kvmEnhancedEnv(t, func(c *vm.Config) { c.Helpers = true }, func(cfg *Config) {
 		cfg.Helpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).DB.WithSpares(), cfg.Bus)
+		t.Cleanup(func() { _ = proxy.Close() })
+		cfg.Egress = proxy
 	})
 	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -200,15 +207,17 @@ func kvmSh(t *testing.T, rt runtime.Runtime, id runtime.ID, dir, script string) 
 	return strings.TrimSpace(out)
 }
 
-// TestKVMASubsessionRunsBesideItsSessionAndEnds starts a subsession as a
-// helper in its session's real VM. The helper reaches the host over its
-// own session directory's socket and not its session's, answers a second
-// prompt, and writes a file in its tree. Its end commits that file, parks
+// TestKVMHelperEnds starts a subsession as a helper in its session's real
+// VM. The helper reaches the host over its own session directory's socket
+// and not its session's, has the network its session has, answers a
+// second prompt, and writes a file in its tree. Its end commits that file, parks
 // the commit on its branch in the session's checkout, and removes the
 // helper; the session then answers a prompt. The checkout record of the
 // subsession, which never had a disk, is logged before and after the end.
-func TestKVMASubsessionRunsBesideItsSessionAndEnds(t *testing.T) {
+func TestKVMHelperEnds(t *testing.T) {
 	e, vms, parent, child, cid, hid := kvmHelperPair(t)
+	// The forwarder only stands between bash, which opens no unix socket,
+	// and the session directory's socket.
 	const call = coordtransport.BinaryPath + ` egress-forward --listen 127.0.0.1:4000 --socket ` + coordtransport.MountDir + "/" + coordtransport.SocketName + ` >/dev/null 2>&1 &
 fwd=$!
 sleep 1
@@ -220,6 +229,8 @@ kill $fwd`
 	if got, want := kvmSh(t, vms, cid, "/", call), string(parent.ID)+" answered"; got != want {
 		t.Errorf("the session's call over its session directory's socket was answered %q, want %q", got, want)
 	}
+	kvmEgress(t, e, vms, parent.ID, hid, "helper")
+	kvmEgress(t, e, vms, parent.ID, cid, "session")
 	if said, ended := kvmTurn(t, e, child.ID, 2, "a second prompt"); !ended {
 		t.Fatalf("the subsession's second turn did not end: %s", said)
 	}
@@ -258,12 +269,47 @@ kill $fwd`
 	}
 }
 
-// TestKVMASessionEndsWithASubsessionBesideIt ends a session whose VM holds
+// kvmEgress checks the network of the session's VM from id, the session's
+// sandbox or a helper in it. A connection that does not go through the
+// egress proxy fails. The proxy answers for a host on an Isolated
+// session's list without refusing it, whether or not that host can be
+// reached from here, and refuses a host that is not on the list, which it
+// notes on the session: it knows a helper's request only by the VM's
+// address.
+func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, session domain.RunID, id runtime.ID, from string) {
+	t.Helper()
+	env, err := e.cfg.Egress.Prepare(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := strings.Replace(strings.TrimPrefix(env["HTTP_PROXY"], "http://"), ":", "/", 1)
+	if direct := kvmSh(t, rt, id, "/", `timeout 10 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; echo "exit $?"`); direct == "exit 0" {
+		t.Errorf("from the %s a connection past the egress proxy was made", from)
+	} else {
+		t.Logf("from the %s a connection past the egress proxy: %s", from, direct)
+	}
+	connect := func(host string) string {
+		return kvmSh(t, rt, id, "/", `exec 3<>/dev/tcp/`+proxy+` && printf 'CONNECT `+host+`:443 HTTP/1.1\r\nHost: `+host+`:443\r\n\r\n' >&3 && timeout 30 head -n1 <&3`)
+	}
+	if allowed := connect(egress.AgentHosts[0]); !strings.HasPrefix(allowed, "HTTP/1.1 ") || strings.Contains(allowed, " 403") {
+		t.Errorf("from the %s the proxy answered %q for %s, want an answer that does not refuse the host", from, allowed, egress.AgentHosts[0])
+	}
+	sub := e.subscribe(t)
+	refused := from + ".example.org"
+	if answer := connect(refused); !strings.Contains(answer, " 403") {
+		t.Errorf("from the %s the proxy answered %q for %s, want it refused", from, answer, refused)
+	}
+	if note := waitTimelineEvent(t, sub, session, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "egress to "+refused+" denied") {
+		t.Errorf("the note on the session for the %s's refused host reads %q", from, note)
+	}
+}
+
+// TestKVMHelperParentEnds ends a session whose VM holds
 // a live helper with an uncommitted file. The session's end commits and
 // parks the helper's work while the VM still runs, which the slot and the
 // note on the subsession show from the park's reply, and then removes the
 // VM.
-func TestKVMASessionEndsWithASubsessionBesideIt(t *testing.T) {
+func TestKVMHelperParentEnds(t *testing.T) {
 	e, vms, parent, child, cid, hid := kvmHelperPair(t)
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper")
 	t.Logf("checkout record before the end: %s", kvmRecord(child))
@@ -289,12 +335,12 @@ func TestKVMASessionEndsWithASubsessionBesideIt(t *testing.T) {
 	t.Logf("checkout record after the session's end: %s", kvmRecord(child))
 }
 
-// TestKVMARestartInterruptsASubsessionBesideItsSession restarts the server
+// TestKVMHelperRestart restarts the server
 // over a session with a live helper. The next server interrupts the
 // subsession, holds the helper still in the guest and keeps its place; the
 // session is taken up and answers. The session's end then parks what the
 // helper had committed and removes it.
-func TestKVMARestartInterruptsASubsessionBesideItsSession(t *testing.T) {
+func TestKVMHelperRestart(t *testing.T) {
 	e, vms, parent, child, _, hid := kvmHelperPair(t)
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git add -A && git commit -q --no-verify -m 'made by the helper'")
 	if err := e.sched.Close(); err != nil {

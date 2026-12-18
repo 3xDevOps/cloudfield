@@ -2298,7 +2298,9 @@ refuses), and neither the host nor the helper is put to sleep or released
 while idle. The host and the helper also refuse what would move or rebuild
 the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
 the start of a new sandbox. A person's pause of the host freezes its
-helpers with it.
+helpers with it. What a helper sends leaves by the VM's network device
+under the VM's address, so the host's egress rules and proxy check and
+note it as the session's.
 
 A server that starts takes up no helper again. It quiesces each one whose
 guest answers and moves its row to `ending`, ends the run as interrupted,
