@@ -159,6 +159,9 @@ type Config struct {
 	// is stopped with its disks kept. It needs session VMs and a
 	// VMUnloadAfter above zero.
 	ScopedSessions bool
+	// RepositoryTokens is where a scoped session's GitHub token comes
+	// from; nil gives scoped sessions none.
+	RepositoryTokens RepositoryTokens
 	// RunReleaseAfter is how long an open session goes without use before
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.
@@ -296,6 +299,8 @@ type Scheduler struct {
 
 	cfg       Config
 	harnesses map[string]HarnessSpec
+	// repositoryTokensRenewing is set while renewRepositoryTokens runs.
+	repositoryTokensRenewing atomic.Bool
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
@@ -1348,6 +1353,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		case <-sweep.C:
 			s.checkStalls(ctx)
 			s.sleepIdle(ctx)
+			s.renewRepositoryTokens(ctx)
 			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()

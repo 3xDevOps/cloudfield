@@ -287,6 +287,13 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				plan.Mounts = append(plan.Mounts, config...)
 				env[ac.Env] = path.Join(home, ac.Dir)
 			}
+			if purpose == EnvironmentPurposeRun && !confined {
+				token, tokenErr := s.repositoryTokenMounts(ctx, run, ws, env)
+				if tokenErr != nil {
+					return nil, tokenErr
+				}
+				plan.Mounts = append(plan.Mounts, token...)
+			}
 		}
 		var install []runtime.Mount
 		if !layered && (isolated || view.Overlay) && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {

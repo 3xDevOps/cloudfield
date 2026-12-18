@@ -646,6 +646,7 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 		entry.asleepSince, entry.memorySaved, entry.loadErr, entry.endedBefore = asleepSince, memorySaved, loadErr, endedBefore
 		return fmt.Errorf("record the wake: %w", err)
 	}
+	s.renewRepositoryTokens(s.superCtx)
 	if !entry.memorySavedAt.IsZero() && !asleepSince.After(entry.memorySavedAt) {
 		entry.lastMemorySave = domain.HeldSpan{From: entry.memorySavedAt, To: entry.quietFrom}
 		entry.memorySavedAt = time.Time{}

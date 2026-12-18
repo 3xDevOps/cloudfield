@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -30,7 +31,11 @@ func scopedScheduler(t *testing.T, files ...string) (s *Scheduler, member *domai
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	s = &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, Store: db, StateDir: t.TempDir(), Runtime: vmRuntime{}, ScopedSessions: true}}
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, Store: db, Bus: bus, StateDir: t.TempDir(), Runtime: vmRuntime{}, ScopedSessions: true}}
 	member = &domain.Member{ID: "member"}
 	if homePath, err = homes.Path(member.ID); err != nil {
 		t.Fatal(err)
@@ -117,20 +122,42 @@ func TestAScopedSessionSeesOnlyItsAgentOfTheHome(t *testing.T) {
 	}
 }
 
-func TestAScopedSessionLeavesOutAGitConfigWithACredential(t *testing.T) {
+// A .gitconfig that could carry or lead to a credential is left out whole:
+// what it includes or names is not in the session either.
+func TestAScopedSessionLeavesOutAGitConfigThatCouldWidenIt(t *testing.T) {
 	t.Parallel()
-	s, member, homePath := scopedScheduler(t, ".claude/.credentials.json")
-	config := "[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n"
-	if err := os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	claude, _ := harness.Lookup("claude")
-	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := fromHome(t, plan, s.cfg.Homes.Root())[".gitconfig"]; ok {
-		t.Error("a .gitconfig holding a credential is in the session")
+	for name, config := range map[string]string{
+		"a URL with a password":  "[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n",
+		"a helper of its own":    "[credential]\n\thelper = !cat ~/.config/gh/hosts.yml\n",
+		"an extra header":        "[http]\n\textraheader = Authorization: Basic bWFkZS11cA==\n",
+		"an include that has it": "[include]\n\tpath = ~/.gitconfig-more\n",
+		"an unreadable include":  "[include]\n\tpath = /etc/gitconfig-elsewhere\n",
+		"a symlink":              "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, member, homePath := scopedScheduler(t, ".claude/.credentials.json", ".ssh/config")
+			more := "[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n"
+			err := os.WriteFile(filepath.Join(homePath, ".gitconfig-more"), []byte(more), 0o600)
+			if err == nil && config == "" {
+				err = os.Symlink(filepath.Join(homePath, ".ssh", "config"), filepath.Join(homePath, ".gitconfig"))
+			} else if err == nil {
+				err = os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte(config), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rel := range fromHome(t, plan, s.cfg.Homes.Root()) {
+				if strings.Contains(rel, "gitconfig") || strings.Contains(rel, ".ssh") {
+					t.Errorf("~/%s is in the session", rel)
+				}
+			}
+		})
 	}
 }
 
