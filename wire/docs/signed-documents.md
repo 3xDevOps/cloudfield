@@ -151,6 +151,10 @@ team's sandboxes are the worker's to keep. A lease with a higher `seq`
 replaces the cap. It never adds to it. A lease is void once the team's
 epoch changes.
 
+A [usage record](#the-usage-record) for work created under a lease names
+the lease in `lease_id` by the SHA-256, in lowercase hex, of the lease's
+envelope as the worker checked it.
+
 ## The create statement
 
 A create statement is a controller's own signed word that it creates one
@@ -199,6 +203,10 @@ rest but the last. The worker writes the create id to disk before it
 creates anything, as it does a grant id, and answers a repeat the same
 way. It then checks the shape against the team's limits and its own room,
 which no statement vouches for.
+
+A usage record for work created under a serve order names that order in
+`grant_id` by the SHA-256, in lowercase hex, of its envelope as the worker
+holds it. The create id stays the statement's own and is no usage id.
 
 ## The usage record
 
