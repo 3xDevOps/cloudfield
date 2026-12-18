@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMClosedSessionStartsAgainFromItsDisks closes a session VM the way
@@ -29,7 +30,7 @@ func TestKVMClosedSessionStartsAgainFromItsDisks(t *testing.T) {
 		Env:         map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
 		CPULimit:    2, MemoryLimitBytes: 2 << 30,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {

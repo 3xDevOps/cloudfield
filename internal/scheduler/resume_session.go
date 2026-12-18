@@ -176,6 +176,11 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if !latest.Status.Terminal() {
 		return refuse(fmt.Errorf("%w: session %s is already open", ErrInvalidTransition, run))
 	}
+	if latest.Status == domain.RunInterrupted && latest.Reason == store.RestoreBeforeCheckout {
+		return refuse(fmt.Errorf("%w: %w", ErrInvalidTransition, &protocol.Error{
+			Code: protocol.CodeInvalidState, Message: "The backup was taken before checkout finished. Start a new session.",
+		}))
+	}
 	open := reopenedRow(latest, now)
 	open.Detached = open.Detached || detach
 	// saving is the end of the kept sandbox, held from the drain for the

@@ -21,5 +21,6 @@ import '@/routes/settings'
 import '@/routes/team'
 import '@/routes/templates'
 import '@/routes/workspaces'
+import '@/components/carry/work-strip'
 
 export { lookupRoute } from '@/routes/registry'

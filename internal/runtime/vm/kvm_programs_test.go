@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMAgentProgramLoadsFromItsDisk boots sessions whose agent program
@@ -47,7 +48,7 @@ func TestKVMAgentProgramLoadsFromItsDisk(t *testing.T) {
 			Mounts:   []runtime.Mount{homeMount},
 			Programs: []runtime.Program{{Home: home, Target: "/root", Executable: "agent"}},
 		}
-		if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+		if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.start(t.Context(), key); err != nil {
@@ -144,7 +145,7 @@ func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
 		},
 		Programs: []runtime.Program{{Home: launcher, Target: "/root", Owner: owner, Executable: "agent", Dirs: map[string]string{".local/bin": bin}}},
 	}
-	if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {

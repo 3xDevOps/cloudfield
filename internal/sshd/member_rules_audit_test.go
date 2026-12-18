@@ -9,8 +9,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A member's rule and memory entries in the audit are listed to that
-// member only: not to a server admin, nor to the admin of the rule's
+// A member's rule, memory and setup entries in the audit are listed to
+// that member only: not to a server admin, nor to the admin of the rule's
 // workspace.
 func TestMemberRuleAuditListedOnlyToItsMember(t *testing.T) {
 	w := newQuestionAuditWorld(t)
@@ -19,13 +19,14 @@ func TestMemberRuleAuditListedOnlyToItsMember(t *testing.T) {
 		SaidAt: time.Now(), Workspace: w.wsA.ID, Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range []string{protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantPresent} {
+	for _, method := range []string{protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantPresent, store.AuditSetupSave} {
 		if err := w.e.db.AddAudit(ctx, &store.AuditEntry{At: time.Now(), Member: w.petra.ID, Via: ViaAssistant, Method: method,
 			WorkspaceID: string(w.wsA.ID), Target: "mem-1"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	personal := map[string]bool{store.AuditRuleAdd: true, protocol.MethodAssistantMyMemoryWrite: true, protocol.MethodAssistantPresent: true}
+	personal := map[string]bool{store.AuditRuleAdd: true, protocol.MethodAssistantMyMemoryWrite: true, protocol.MethodAssistantPresent: true,
+		store.AuditSetupSave: true}
 	for _, reader := range []*domain.Member{w.ada, w.uma} {
 		for _, method := range []string{"", store.AuditRuleAdd} {
 			for _, e := range w.auditRows(t, reader.ID, method, false) {

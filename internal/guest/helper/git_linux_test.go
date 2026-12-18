@@ -151,7 +151,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.checkout = filepath.Join(p.guestDir, string(testRun))
 	runGit(t, root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, p.checkout)
 	runGit(t, p.checkout, "checkout", "--quiet", "-b", gitengine.PreparedBranch, p.base)
-	if err := git.setup(ctx, []*guestpb.Checkout{{
+	if _, err := git.setup(ctx, []*guestpb.Checkout{{
 		Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, Base: p.base, BaseBranch: "main",
 		Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()),
 	}}); err != nil {

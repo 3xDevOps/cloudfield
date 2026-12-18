@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -57,8 +58,14 @@ func (s *Server) fillWaitConditions(ctx context.Context, member domain.MemberID,
 	if err != nil {
 		return err
 	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for i, r := range runs {
 		waits := slices.DeleteFunc(byRun[r.ID], func(w protocol.WaitCondition) bool { return !visible(w, r.MemberID) })
+		for j := range waits {
+			if err := s.readWaitDetail(ctx, reads, &waits[j]); err != nil {
+				return err
+			}
+		}
 		if r.MemberID != member && (actorErr != nil || !workspaceAdmin(actor, r.WorkspaceID)) {
 			for j := range waits {
 				redactWait(&waits[j])
@@ -214,5 +221,33 @@ func (s *Server) runWaitCancel(ctx context.Context, member domain.MemberID, para
 	if !s.seesWaitDetails(ctx, member, run) {
 		redactWait(&w)
 	}
+	if err := s.readWaitDetail(ctx, s.cfg.Carry.Reads(carryViewer(ctx, member)), &w); err != nil {
+		return nil, rpcError(err)
+	}
 	return protocol.RunWaitCancelResult{Wait: w}, nil
+}
+
+// readWaitDetail reads w's detail as reads does: a condition on another
+// session's as that session's reason, and a pull request condition's,
+// check names from workflow files a session can write, as that of the
+// session behind the pull request (watchedSession).
+func (s *Server) readWaitDetail(ctx context.Context, reads *carry.Reads, w *protocol.WaitCondition) error {
+	if w.Detail == "" || reads == nil {
+		return nil
+	}
+	if w.RunID != "" {
+		w.Detail, _ = reads.Text(ctx, domain.RunID(w.RunID), w.Detail)
+		return nil
+	}
+	if w.Repo == "" {
+		return nil
+	}
+	_, line, err := watchedSession(ctx, reads, s.cfg.Store, protocol.WatchTarget{Kind: protocol.WatchTargetPR, Repo: w.Repo, Number: w.Number})
+	if err != nil {
+		return fmt.Errorf("read the session behind wait %s: %w", w.ID, err)
+	}
+	if line != "" {
+		w.Detail = line
+	}
+	return nil
 }

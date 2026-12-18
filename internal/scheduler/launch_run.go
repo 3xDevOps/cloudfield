@@ -36,7 +36,7 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 	case opts.Base != nil:
 		base = *opts.Base
 	case opts.FromCommit != "":
-		base = domain.LaunchBase{Commit: opts.FromCommit, Branch: opts.FromBranch, Source: "run", CheckedAt: time.Now().UTC()}
+		base = domain.LaunchBase{Commit: opts.FromCommit, Branch: opts.FromBranch, Source: domain.BaseFromRun, CheckedAt: time.Now().UTC()}
 	default:
 		base, err = captureBase(ctx, bases, workspace, opts.CachedBase)
 	}
@@ -65,6 +65,7 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		PromptPolicy:    prompts,
 		Limits:          opts.Limits,
 		Via:             domain.ViaFrom(ctx),
+		InPerson:        domain.InPersonFrom(ctx),
 		ACP:             acp,
 		Status:          domain.RunQueued,
 		BaseCommit:      base.Commit,

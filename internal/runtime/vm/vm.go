@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // idPrefix marks a VM's runtime.ID; Docker IDs are hex and never carry it.
@@ -114,46 +115,21 @@ func New(cfg Config) (*Runtime, error) {
 	return rt, nil
 }
 
-// kinds are the containers besides sessions that run in VMs, by the prefix
-// of the creation key the scheduler gives them and of their VM's name: the
-// rest of the key is the member, and for the agent updater the agent too.
-var kinds = []struct {
-	key, name string
-	opts      options
-}{
-	{terminalKind, "terminal-", options{}},
-	{"assistant:", "assistant-", options{}},
-	{"assistant-install:", "assistant-install-", options{}},
-	{"assistant-next:", "assistant-next-", options{}},
-	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
-	{"login-signin-", "login-signin-", options{Lifetime: signInLifetime}},
-}
-
-// terminalKind is the one kind whose Docker container holds anything.
-const terminalKind = "terminal:"
-
-// updaterLifetime ends an agent updater's VM that a server crash left
-// running: the container's own sleep 900 would have ended it.
-const updaterLifetime = 20 * time.Minute
-
-// signInLifetime ends a login's sign-in VM that a server crash left
-// running, after the 30 minutes protocol.AgentLoginSignIn* give a sign-in.
-const signInLifetime = 35 * time.Minute
-
 // isSession matches a session container, which carries its run ID both as
 // creation key and in AETHER_RUN_ID.
 func isSession(spec runtime.Spec) bool {
 	return spec.CreationKey != "" && spec.Env[coordtransport.RunIDEnv] == spec.CreationKey
 }
 
-// kindVM is the VM name and options of a creation key of one of the kinds.
+// kindVM is the VM name and options of a creation key of one of the kinds
+// the scheduler makes by key: the rest of the key is the member, and for
+// the agent updater the agent too.
 func kindVM(key string) (string, options, bool) {
-	for _, k := range kinds {
-		if rest, ok := strings.CutPrefix(key, k.key); ok {
-			return k.name + rest, k.opts, true
-		}
+	k, name, ok := vmkind.ByCreationKey(key)
+	if !ok {
+		return "", options{}, false
 	}
-	return "", options{}, false
+	return name, options{Kind: k.Kind, Lifetime: k.Lifetime}, true
 }
 
 // vmFor is the routing rule: sessions and the kinds run in VMs, everything
@@ -162,7 +138,7 @@ func vmFor(spec runtime.Spec) (string, options, bool) {
 	if name, opts, ok := kindVM(spec.CreationKey); ok {
 		return name, opts, true
 	}
-	return spec.CreationKey, options{Browser: true}, isSession(spec)
+	return spec.CreationKey, options{Kind: vmkind.Session, Browser: true}, isSession(spec)
 }
 
 func vmKey(id runtime.ID) (string, bool) {
@@ -216,7 +192,8 @@ func (r *Runtime) RetireDockerContainers(ctx context.Context, members []string) 
 		if !memberKind(key, members) {
 			continue
 		}
-		if !strings.HasPrefix(key, terminalKind) {
+		// A terminal's is the one such container that holds anything.
+		if k, _, _ := vmkind.ByCreationKey(key); k.Kind != vmkind.Terminal {
 			if err := r.Docker.Destroy(ctx, id); err != nil {
 				slog.Warn("vm runtime: remove a container a VM replaces", "creation_key", key, "container", id, "error", err)
 				continue
@@ -268,13 +245,9 @@ func (r *Runtime) RemoveReplacedContainer(ctx context.Context, key string, onlyS
 // containers of a kind that runs in a VM: after the kind's prefix comes the
 // member, alone or followed by a dash and the agent.
 func memberKind(key string, members []string) bool {
-	for _, k := range kinds {
-		rest, ok := strings.CutPrefix(key, k.key)
-		if ok && slices.ContainsFunc(members, func(m string) bool { return rest == m || strings.HasPrefix(rest, m+"-") }) {
-			return true
-		}
-	}
-	return false
+	k, name, ok := vmkind.ByCreationKey(key)
+	rest := strings.TrimPrefix(name, k.NamePrefix)
+	return ok && slices.ContainsFunc(members, func(m string) bool { return rest == m || strings.HasPrefix(rest, m+"-") })
 }
 
 func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {

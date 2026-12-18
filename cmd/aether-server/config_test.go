@@ -15,11 +15,14 @@ import (
 
 func TestApplyConfigFilePrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
-	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "min-free-disk": "9090"}); err != nil {
+	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "min-free-disk": "9090", "durable-commits": "true"}); err != nil {
 		t.Fatal(err)
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	o := serveFlags(fs)
+	if *o.durableCommits {
+		t.Fatal("durable-commits enabled by default")
+	}
 	if err := fs.Parse([]string{"-addr", ":2400"}); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +32,9 @@ func TestApplyConfigFilePrecedence(t *testing.T) {
 	}
 	if *o.addr != ":2400" {
 		t.Errorf("addr = %q, want the explicit flag to win", *o.addr)
+	}
+	if !*o.durableCommits {
+		t.Fatal("durable-commits ignored in config file")
 	}
 	if *o.minFreeDisk != 9090 {
 		t.Errorf("min-free-disk = %d, want the config file value 9090", *o.minFreeDisk)
@@ -498,5 +504,33 @@ func TestServeFlagsReadBothVariableNames(t *testing.T) {
 	o = serveFlags(flag.NewFlagSet("serve", flag.ContinueOnError))
 	if *o.browserImage != "new/browser:2" {
 		t.Errorf("browser image = %q, want the CLOUDFIELD_ value to win", *o.browserImage)
+	}
+}
+
+// TestAssistantCarryAnswersOptionDefaultsOff: carried answers start off,
+// and the flag and the config-file key both turn them on.
+func TestAssistantCarryAnswersOptionDefaultsOff(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if *o.assistantCarry {
+		t.Fatal("assistant-carry-answers defaults on")
+	}
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"assistant-carry-answers": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	fs = flag.NewFlagSet("serve", flag.ContinueOnError)
+	o = serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := applyConfigFile(fs, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if !*o.assistantCarry {
+		t.Fatal("assistant-carry-answers from the config file is off")
 	}
 }
