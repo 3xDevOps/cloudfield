@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
+	"sync"
 
+	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
@@ -32,12 +36,23 @@ type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
 	teams    *hostvm.Teams
+
+	mu sync.Mutex
+	// outlets is how to open a stream on each link's connection, from
+	// Linked until that connection's context ends.
+	outlets map[*workercheck.Link]outlet
+}
+
+// outlet opens a stream on one link's connection, which ends with ctx.
+type outlet struct {
+	ctx  context.Context
+	open func(extra []byte) (ssh.Channel, error)
 }
 
 // Residents is the Host service over teams, which is hostvm.NewTeams with
 // s.Team as its identity.
 func (s *Sessions) Residents(teams *hostvm.Teams) *Residents {
-	return &Residents{sessions: s, teams: teams}
+	return &Residents{sessions: s, teams: teams, outlets: map[*workercheck.Link]outlet{}}
 }
 
 var errNoSession = status.Error(codes.NotFound, "no such session")
@@ -119,13 +134,15 @@ type guests struct {
 }
 
 // own is the engine's key of the VM of run at generation, while the link
-// may reach it.
-func (g guests) own(run string, generation int64) (string, error) {
-	l, err := g.residents.sessions.link(g.ctx)
+// of ctx may reach it: the worker's checks record the session as the
+// link's team's and controller's at that generation, and so does the
+// machine.
+func (r *Residents) own(ctx context.Context, run string, generation int64) (string, error) {
+	l, err := r.sessions.link(ctx)
 	if err != nil {
 		return "", fmt.Errorf("this link speaks for no team: %w", err)
 	}
-	record, err := g.residents.sessions.worker.VM(l, run)
+	record, err := r.sessions.worker.VM(l, run)
 	switch {
 	case errors.Is(err, workercheck.ErrNoSuchSession):
 		return "", errors.New("no such session")
@@ -134,7 +151,7 @@ func (g guests) own(run string, generation int64) (string, error) {
 	case generation != record.Generation:
 		return "", fmt.Errorf("the session is at generation %d here, not %d", record.Generation, generation)
 	}
-	key, err := g.residents.teams.VMKey(g.ctx, run, generation)
+	key, err := r.teams.VMKey(ctx, run, generation)
 	if err != nil {
 		return "", fmt.Errorf("the session has no VM of generation %d on this machine", generation)
 	}
@@ -144,7 +161,7 @@ func (g guests) own(run string, generation int64) (string, error) {
 var errUnreachable = errors.New("this machine cannot reach the session's VM")
 
 func (g guests) Vsock(run string, generation int64) (string, error) {
-	key, err := g.own(run, generation)
+	key, err := g.residents.own(g.ctx, run, generation)
 	if err != nil {
 		return "", err
 	}
@@ -168,9 +185,72 @@ func (g guests) DialGuest(ctx context.Context, run string, generation int64, por
 	if err != nil {
 		return nil, errUnreachable
 	}
-	if _, err = g.own(run, generation); err != nil {
+	if _, err = g.residents.own(g.ctx, run, generation); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
 	return conn, nil
+}
+
+// Linked takes the way to open streams on l's connection until ctx ends,
+// which it does when the connection is shut. A VM's streams go out on it
+// only while the worker's checks hold l open.
+func (r *Residents) Linked(ctx context.Context, l *workercheck.Link, open func(extra []byte) (ssh.Channel, error)) {
+	r.mu.Lock()
+	r.outlets[l] = outlet{ctx: ctx, open: open}
+	r.mu.Unlock()
+	context.AfterFunc(ctx, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.outlets, l)
+	})
+}
+
+// Streams is the VMs of team for the hosttunnel.Host that listens for the
+// connections team's VMs make to this machine. team is what this machine
+// itself made the VM for: no controller names it. A connection of a VM
+// goes out on a link of the controller the worker's checks record for its
+// session, at the generation they and the machine record, and on no
+// other: with none it is closed. Nothing opens a stream into a VM on it.
+func (r *Residents) Streams(team teamkey.Key) hosttunnel.VMs {
+	return streams{residents: r, team: team}
+}
+
+type streams struct {
+	residents *Residents
+	team      teamkey.Key
+}
+
+func (streams) Vsock(string, int64) (string, error) {
+	return "", errors.New("no stream opens into a VM here")
+}
+
+// OpenStream opens the stream on a link of the VM's own controller. What
+// that link may reach is asked before the stream is opened and again once
+// it is: a VM that was replaced, or a link that ended, meanwhile gets no
+// stream.
+func (s streams) OpenStream(run string, generation int64, extra []byte) (ssh.Channel, context.Context, error) {
+	r := s.residents
+	r.mu.Lock()
+	outlets := maps.Clone(r.outlets)
+	r.mu.Unlock()
+	for l, out := range outlets {
+		ctx := WithLink(out.ctx, l)
+		if l.Team != s.team {
+			continue
+		}
+		if _, err := r.own(ctx, run, generation); err != nil {
+			continue
+		}
+		ch, err := out.open(extra)
+		if err != nil {
+			continue
+		}
+		if _, err = r.own(ctx, run, generation); err != nil {
+			_ = ch.Close()
+			continue
+		}
+		return ch, out.ctx, nil
+	}
+	return nil, nil, errors.New("the session's controller has no link to this machine")
 }

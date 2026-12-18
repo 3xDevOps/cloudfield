@@ -33,6 +33,13 @@ type Dialer interface {
 	DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error)
 }
 
+// Router is a VMs that opens the stream of a connection a VM made itself,
+// on the link that VM's streams go to, with extra as the stream's payload.
+// The stream ends with the context it returns.
+type Router interface {
+	OpenStream(run string, generation int64, extra []byte) (ssh.Channel, context.Context, error)
+}
+
 // Host is a host's end of the tunnel: hostlink.ServeOptions.Tunnel.
 type Host struct {
 	vms VMs
@@ -76,9 +83,9 @@ func (h *Host) Guest(ctx context.Context, nc ssh.NewChannel) {
 // dial connects to t's port in its VM, within dialTimeout, and names the
 // SSH reason of a refusal.
 func (h *Host) dial(ctx context.Context, t Target) (net.Conn, ssh.RejectionReason, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
-	defer cancel()
 	if d, ok := h.vms.(Dialer); ok {
+		ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+		defer cancel()
 		conn, err := d.DialGuest(ctx, t.RunID, t.Generation, t.Port)
 		return conn, ssh.Prohibited, err
 	}
@@ -86,8 +93,27 @@ func (h *Host) dial(ctx context.Context, t Target) (net.Conn, ssh.RejectionReaso
 	if err != nil {
 		return nil, ssh.Prohibited, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
 	conn, err := guest.DialVsock(ctx, vsock, t.Port)
 	return conn, ssh.ConnectionFailed, err
+}
+
+// stream opens the stream of a connection the VM of t made: on the link a
+// Router names, or on the host's one link. The stream ends with the
+// context it returns.
+func (h *Host) stream(t Target) (ssh.Channel, context.Context, error) {
+	if r, ok := h.vms.(Router); ok {
+		return r.OpenStream(t.RunID, t.Generation, t.payload())
+	}
+	h.mu.Lock()
+	open, ctx := h.open, h.linkCtx
+	h.mu.Unlock()
+	if open == nil {
+		return nil, nil, errors.New("hosttunnel: this host has no link")
+	}
+	ch, err := open(t.payload())
+	return ch, ctx, err
 }
 
 // Linked takes the way to open streams on a new link until ctx ends.
@@ -149,14 +175,7 @@ func (h *Host) accept(ln net.Listener, t Target) {
 }
 
 func (h *Host) carry(conn net.Conn, t Target) {
-	h.mu.Lock()
-	open, ctx := h.open, h.linkCtx
-	h.mu.Unlock()
-	if open == nil {
-		_ = conn.Close()
-		return
-	}
-	ch, err := open(t.payload())
+	ch, ctx, err := h.stream(t)
 	if err != nil {
 		_ = conn.Close()
 		return

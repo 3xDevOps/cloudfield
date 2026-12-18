@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
@@ -480,5 +482,253 @@ func TestAStreamReachesNoVMReplacedAsItConnects(t *testing.T) {
 	// what the checks record, which is still the one before.
 	if conn, _ := g.open(first, firstLink, "run-1", 3, guest.APIPort); conn != nil {
 		t.Error("a stream reached a VM at a generation the checks do not record")
+	}
+}
+
+// outlets is the streams VMs opened on one link's connection: each one's
+// controller end and payload.
+type outlets struct {
+	mu      sync.Mutex
+	far     []net.Conn
+	targets []hosttunnel.Target
+	// opening, when set, runs as a stream is opened.
+	opening func()
+}
+
+func (o *outlets) open(extra []byte) (ssh.Channel, error) {
+	var t hosttunnel.Target
+	if err := json.Unmarshal(extra, &t); err != nil {
+		return nil, err
+	}
+	near, far := net.Pipe()
+	o.mu.Lock()
+	o.far, o.targets = append(o.far, far), append(o.targets, t)
+	opening := o.opening
+	o.mu.Unlock()
+	if opening != nil {
+		opening()
+	}
+	return stream{near}, nil
+}
+
+// opened is the streams opened on the connection so far.
+func (o *outlets) opened() ([]net.Conn, []hosttunnel.Target) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.far), slices.Clone(o.targets)
+}
+
+// outbound is a link of the controller of team that holds host whose
+// connection takes the streams of VMs.
+func (g *guestHouse) outbound(team string, host ed25519.PrivateKey) (*workercheck.Link, *outlets) {
+	g.t.Helper()
+	ctx, l := g.linked(team, host)
+	o := &outlets{}
+	g.service.Linked(ctx, l, o.open)
+	return l, o
+}
+
+// listen is the socket on which the VM of session run of team at
+// generation reaches port on this machine.
+func (g *guestHouse) listen(team, run string, generation int64, port uint32) string {
+	g.t.Helper()
+	path := filepath.Join(g.t.TempDir(), "s")
+	closer, err := hosttunnel.NewHost(g.service.Streams(teamkey.Key(team))).Listen(run, generation, map[uint32]string{port: path})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.t.Cleanup(func() { _ = closer.Close() })
+	return path
+}
+
+// carried says whether a connection a VM makes to socket is carried: it
+// sends a line and reads it back from the controller's end that take
+// returns once the stream is open. A connection that is not carried is
+// closed.
+func (g *guestHouse) carried(socket string, take func() net.Conn) (vm, controller net.Conn, ok bool) {
+	g.t.Helper()
+	vm, err := net.Dial("unix", socket)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.t.Cleanup(func() { _ = vm.Close() })
+	go func() { _, _ = vm.Write([]byte("from the VM\n")) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if controller = take(); controller != nil {
+			got, readErr := line(controller)
+			return vm, controller, readErr == nil && got == "from the VM"
+		}
+		if err = vm.SetReadDeadline(time.Now().Add(5 * time.Millisecond)); err != nil {
+			return vm, nil, false
+		}
+		if _, err = vm.Read(make([]byte, 1)); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+			return vm, nil, false
+		}
+	}
+	g.t.Fatal("the VM's connection was neither carried nor closed")
+	return nil, nil, false
+}
+
+// next returns what takes the stream after the n already opened on o.
+func next(o *outlets) func() net.Conn {
+	before, _ := o.opened()
+	return func() net.Conn {
+		if far, _ := o.opened(); len(far) > len(before) {
+			return far[len(before)]
+		}
+		return nil
+	}
+}
+
+// ended says whether conn was closed, rather than left open and silent.
+func ended(conn net.Conn) bool {
+	_, err := line(conn)
+	return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+// A VM's connection goes out on a link of the controller the checks
+// record for its session, and on no other: not another team's with the
+// same session ID, and not its own team's other controller's. With no
+// such link it is closed.
+func TestAVMsStreamGoesToItsOwnController(t *testing.T) {
+	g := newGuestHouse(t)
+	_, first := g.outbound(teamA, firstOfA)
+	_, other := g.outbound(teamB, onlyOfB)
+	ofA := g.listen(teamA, "run-1", 2, 2000)
+	ofB := g.listen(teamB, "run-1", 2, 2000)
+
+	for _, c := range []struct {
+		name   string
+		socket string
+		to     *outlets
+	}{{"team A's VM", ofA, first}, {"team B's VM", ofB, other}} {
+		if _, _, ok := g.carried(c.socket, next(c.to)); !ok {
+			t.Errorf("the stream of %s was not carried to its controller", c.name)
+		}
+	}
+	want := []hosttunnel.Target{{RunID: "run-1", Generation: 2, Port: 2000}}
+	if _, got := first.opened(); !slices.Equal(got, want) {
+		t.Errorf("team A's controller was opened the streams %v", got)
+	}
+	if _, got := other.opened(); !slices.Equal(got, want) {
+		t.Errorf("team B's controller was opened the streams %v", got)
+	}
+
+	// A VM whose controller has no link, one at a generation nobody
+	// records, and one no checks record at all.
+	none := func() net.Conn { return nil }
+	for _, c := range []struct {
+		name       string
+		team       string
+		session    string
+		generation int64
+	}{
+		{"a VM of the team's other controller, which has no link", teamA, "run-2", 5},
+		{"a VM at an earlier generation", teamA, "run-1", 1},
+		{"a VM at the generation of the machine alone", teamA, "run-4", 3},
+		{"a VM at the generation of the checks alone", teamA, "run-4", 2},
+		{"a VM the checks do not record", teamA, "run-7", 1},
+		{"a VM of a team with no link's controller", "tcccccccccccc", "run-1", 2},
+	} {
+		if _, _, ok := g.carried(g.listen(c.team, c.session, c.generation, 2000), none); ok {
+			t.Errorf("the stream of %s was carried", c.name)
+		}
+	}
+	if far, _ := first.opened(); len(far) != 1 {
+		t.Errorf("team A's first controller was opened %d streams", len(far))
+	}
+	if far, _ := other.opened(); len(far) != 1 {
+		t.Errorf("team B's controller was opened %d streams", len(far))
+	}
+
+	// The other controller's link takes its own VM's streams alone.
+	_, second := g.outbound(teamA, secondOfA)
+	if _, _, ok := g.carried(g.listen(teamA, "run-2", 5, 2000), next(second)); !ok {
+		t.Error("the stream of the second controller's VM was not carried to it")
+	}
+	if _, _, ok := g.carried(ofA, next(first)); !ok {
+		t.Error("the stream of the first controller's VM was not carried to it")
+	}
+	if far, _ := second.opened(); len(far) != 1 {
+		t.Errorf("team A's second controller was opened %d streams", len(far))
+	}
+}
+
+// A VM's stream ends with its controller's link, and a VM that was
+// replaced, or whose link ended, as its stream was opened gets none.
+func TestAVMsStreamEndsWithItsControllersLink(t *testing.T) {
+	g := newGuestHouse(t)
+	_, first := g.outbound(teamA, firstOfA)
+	otherLink, other := g.outbound(teamB, onlyOfB)
+	ofA := g.listen(teamA, "run-1", 2, 2000)
+	ofB := g.listen(teamB, "run-1", 2, 2000)
+	ofThird := g.listen(teamB, "run-3", 1, 2000)
+
+	vm, controller, ok := g.carried(ofA, next(first))
+	if !ok {
+		t.Fatal("the stream of team A's VM was not carried")
+	}
+	kept, keptController, ok := g.carried(ofB, next(other))
+	if !ok {
+		t.Fatal("the stream of team B's VM was not carried")
+	}
+	if err := g.deny(g.s, 1, firstOfA); err != nil {
+		t.Fatal(err)
+	}
+	if !ended(controller) {
+		t.Error("the controller's end of a denied link's stream stayed open")
+	}
+	if !ended(vm) {
+		t.Error("the VM's end of a denied link's stream stayed open")
+	}
+	if _, _, ok = g.carried(ofA, func() net.Conn { return nil }); ok {
+		t.Error("a VM's stream was carried on a denied link")
+	}
+	if far, _ := first.opened(); len(far) != 1 {
+		t.Errorf("a denied controller was opened %d streams", len(far))
+	}
+	go func() { _, _ = keptController.Write([]byte("to the VM\n")) }()
+	if got, err := line(kept); err != nil || got != "to the VM" {
+		t.Errorf("another team's stream after the deny list carried %q, %v", got, err)
+	}
+
+	// Replaced as the stream opens: the stream is closed and the VM gets
+	// none.
+	other.mu.Lock()
+	other.opening = func() { g.replace(teamB, "run-3", 2) }
+	other.mu.Unlock()
+	if _, _, ok = g.carried(ofThird, func() net.Conn { return nil }); ok {
+		t.Error("a VM replaced as its stream opened was carried")
+	}
+	far, _ := other.opened()
+	if len(far) != 2 {
+		t.Fatalf("team B's controller was opened %d streams", len(far))
+	}
+	if !ended(far[1]) {
+		t.Error("the stream opened for a replaced VM stayed open")
+	}
+
+	// The link ends as the stream opens.
+	other.mu.Lock()
+	other.opening = func() { g.s.CloseLink(otherLink) }
+	other.mu.Unlock()
+	if _, _, ok = g.carried(ofB, func() net.Conn { return nil }); ok {
+		t.Error("a VM whose link ended as its stream opened was carried")
+	}
+	if !ended(kept) {
+		t.Error("a stream stayed open after its link was closed")
+	}
+	if far, _ = other.opened(); len(far) != 3 || !ended(far[2]) {
+		t.Errorf("the stream opened as its link ended stayed open, of %d", len(far))
+	}
+	other.mu.Lock()
+	other.opening = nil
+	other.mu.Unlock()
+	if _, _, ok = g.carried(ofB, func() net.Conn { return nil }); ok {
+		t.Error("a VM's stream was carried on a closed link")
+	}
+	if far, _ = other.opened(); len(far) != 3 {
+		t.Errorf("team B's controller was opened %d streams, the last on a closed link", len(far))
 	}
 }
