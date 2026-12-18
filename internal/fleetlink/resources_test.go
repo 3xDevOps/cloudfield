@@ -94,7 +94,13 @@ func (v *fakeViewer) subscribe(w http.ResponseWriter, r *http.Request) {
 		if status == http.StatusTemporaryRedirect {
 			w.Header().Set("Location", v.srv.URL+"/elsewhere")
 		}
+		// A demand in an answer that is not 200 is not one.
+		now := time.Now()
+		line, _ := json.Marshal(resources.Demand{Version: resources.Version, WorkerID: testWorker, SubscriptionID: proof.SubscriptionID, DemandID: testID('a'),
+			Challenge: testID(1), IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(maxChallengeLife))})
+		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(status)
+		_, _ = w.Write(append(line, '\n'))
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
