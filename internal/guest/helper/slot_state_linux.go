@@ -67,6 +67,19 @@ func recordState(rec *slotRecord, req *guestpb.StartHelperRequest) error {
 		}
 		rec.Through = append(rec.Through, path)
 	}
+	for _, dir := range req.GetConversations() {
+		switch {
+		case !viewPath(dir) || len(rec.Conversations) == maxConversations || !slices.ContainsFunc(rec.Overlay, func(o string) bool { return dir != o && beneath(dir, o) }):
+			return fmt.Errorf("%w: conversation directory %q is beneath no layered directory of the helper", errInvalid, dir)
+		case slices.ContainsFunc(rec.Private, func(p string) bool { return beneath(dir, p) || beneath(p, dir) }):
+			return fmt.Errorf("%w: conversation directory %q holds or lies in a private one", errInvalid, dir)
+		case slices.ContainsFunc(rec.Conversations, func(o string) bool { return beneath(dir, o) || beneath(o, dir) }):
+			return fmt.Errorf("%w: conversation directory %q lies in another", errInvalid, dir)
+		case slices.ContainsFunc(rec.Through, func(f string) bool { return beneath(f, dir) }):
+			return fmt.Errorf("%w: conversation directory %q holds a file the helper writes through", errInvalid, dir)
+		}
+		rec.Conversations = append(rec.Conversations, dir)
+	}
 	for _, file := range req.GetSeed() {
 		if !viewPath(file) || len(rec.Seed) == maxSeed || !slices.ContainsFunc(rec.Private, func(p string) bool { return file != p && beneath(file, p) }) {
 			return fmt.Errorf("%w: seed file %q is in no private directory of the helper", errInvalid, file)

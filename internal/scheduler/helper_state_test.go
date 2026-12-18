@@ -22,10 +22,14 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 	}
 	// What a helper beside its session gets, per agent that runs as one.
 	want := map[string]helperState{
-		"claude": {Overlay: at("."), Through: at(".claude/.credentials.json")},
+		"claude": {
+			Overlay: at("."), Through: at(".claude/.credentials.json"),
+			Conversations: at(".claude/projects", ".claude/file-history"),
+		},
 		"omp": {
 			Overlay: at("."), Private: at(".local/share/omp", ".local/state/omp", ".cache/omp"),
-			Loopbacks: []guest.Loopback{{Port: 47630, Path: "/run/aether-omp/broker.sock"}},
+			Conversations: at(".omp/agent/sessions", ".omp/agent/blobs"),
+			Loopbacks:     []guest.Loopback{{Port: 47630, Path: "/run/aether-omp/broker.sock"}},
 		},
 		"copilot": {
 			Overlay: at("."), Private: at(".copilot"),
@@ -59,7 +63,7 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 		}
 		delete(want, profile.Name)
 		if err != nil || !slices.Equal(got.Overlay, w.Overlay) || !slices.Equal(got.Private, w.Private) ||
-			!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Through, w.Through) || !slices.Equal(got.Loopbacks, w.Loopbacks) {
+			!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Through, w.Through) || !slices.Equal(got.Loopbacks, w.Loopbacks) || !slices.Equal(got.Conversations, w.Conversations) {
 			t.Errorf("%s: got %+v, %v, want %+v", profile.Name, got, err, w)
 		}
 		// A helper writes through nothing but a login file the session has

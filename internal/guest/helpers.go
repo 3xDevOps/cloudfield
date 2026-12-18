@@ -77,8 +77,12 @@ type HelperSpec struct {
 	// Through are regular files beneath an Overlay directory, each reached
 	// without a link, the helper writes as the session does, not into its
 	// layer.
-	Through  []string
-	UID, GID int
+	Through []string
+	// Conversations are directories beneath an Overlay directory the
+	// helper's agent keeps its conversations in: the helper writes them in
+	// its layer and CopyHelperHome copies their files into the VM's own.
+	Conversations []string
+	UID, GID      int
 }
 
 // HelperSample is what one helper's cgroup and trees hold.
@@ -101,7 +105,7 @@ type HelperSample struct {
 func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
 	req := &guestpb.StartHelperRequest{
 		Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID),
-		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed, Through: spec.Through,
+		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed, Through: spec.Through, Conversations: spec.Conversations,
 	}
 	for _, l := range spec.Loopbacks {
 		req.Loopbacks = append(req.Loopbacks, &guestpb.HelperLoopback{Port: uint32(l.Port), Path: l.Path})
@@ -138,8 +142,35 @@ func (c *Client) QuiesceHelper(ctx context.Context, ref HelperRef) error {
 	return nil
 }
 
+// HelperCopy is what CopyHelperHome did, by path in the VM: the files the
+// VM holds from the helper, those it held from someone else and kept, and
+// what was refused, each with its reason. Dropped is a copy that stands
+// for the helper's quiesce though it left something behind.
+type HelperCopy struct {
+	Copied, Kept []string
+	Refused      map[string]string
+	Dropped      bool
+}
+
+// CopyHelperHome copies the files of a quiesced helper's conversation
+// directories from its layer into the VM's own directories. With a
+// refusal the helper cannot be removed, unless discard says to leave
+// behind what was refused or failed.
+func (c *Client) CopyHelperHome(ctx context.Context, ref HelperRef, discard bool) (HelperCopy, error) {
+	reply, err := c.api.CopyHelperHome(ctx, &guestpb.CopyHelperHomeRequest{Helper: ref.proto(), Discard: discard})
+	if err != nil {
+		return HelperCopy{}, fmt.Errorf("guest: copy the conversations of helper %s: %w", ref.Run, err)
+	}
+	out := HelperCopy{Copied: reply.GetCopied(), Kept: reply.GetKept(), Dropped: reply.GetDropped(), Refused: map[string]string{}}
+	for _, r := range reply.GetRefused() {
+		out.Refused[r.GetPath()] = r.GetReason()
+	}
+	return out, nil
+}
+
 // RemoveHelper ends a quiesced helper and removes what StartHelper made.
-// It refuses while Git.Park has not parked every tree.
+// It refuses while Git.Park has not parked every tree, and while a helper
+// with conversation directories has no CopyHelperHome for its quiesce.
 func (c *Client) RemoveHelper(ctx context.Context, ref HelperRef) error {
 	if _, err := c.api.RemoveHelper(ctx, &guestpb.RemoveHelperRequest{Helper: ref.proto()}); err != nil {
 		return fmt.Errorf("guest: remove helper %s: %w", ref.Run, err)

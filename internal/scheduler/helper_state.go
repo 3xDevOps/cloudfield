@@ -20,6 +20,9 @@ type helperState struct {
 	Seed      []string
 	Through   []string
 	Loopbacks []guest.Loopback
+	// Conversations are copied from the helper's layer into the home once
+	// the helper is quiesced.
+	Conversations []string
 }
 
 // errHelperOwnVM is an agent whose helper cannot run beside its session.
@@ -45,6 +48,12 @@ func helperStateOf(profile harness.Profile, home string) (helperState, error) {
 		state.Private = append(state.Private, dir)
 		for _, f := range s.Seed {
 			state.Seed = append(state.Seed, path.Join(dir, f))
+		}
+	}
+	for _, rel := range profile.Conversations {
+		dir := path.Join(home, rel)
+		if !slices.ContainsFunc(state.Private, func(own string) bool { return dir == own || strings.HasPrefix(dir, own+"/") }) {
+			state.Conversations = append(state.Conversations, dir)
 		}
 	}
 	if profile.LoginBroker {

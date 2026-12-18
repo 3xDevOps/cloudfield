@@ -29,6 +29,8 @@ type countedSlots struct {
 	fail            error
 	// refuse is what the VM says of a new helper's record.
 	refuse error
+	// layers holds each helper's upper layers.
+	layers string
 }
 
 func (c *countedSlots) system() slotSystem {
@@ -50,6 +52,7 @@ func (c *countedSlots) system() slotSystem {
 			return nil
 		},
 		check: func(slotRecord) error { return c.refuse },
+		upper: func(s *slot, i int) string { return filepath.Join(c.layers, s.rec.Run, strconv.Itoa(i)) },
 	}
 }
 

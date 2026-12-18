@@ -83,6 +83,9 @@ type slotRecord struct {
 	// Through are the files beneath Overlay the slot writes as the session
 	// does.
 	Through []string `json:"through,omitempty"`
+	// Conversations are the directories beneath Overlay whose files a copy
+	// brings from the slot's layer into the VM's own.
+	Conversations []string `json:"conversations,omitempty"`
 	// Quiesces counts the times the slot went from active to quiesced. A
 	// parked marker names the one it was made in and stands for no other:
 	// the slot may have run in between.
@@ -282,6 +285,9 @@ type slotSystem struct {
 	// check refuses a new slot whose record names what the VM does not
 	// have, before anything of it is recorded.
 	check func(rec slotRecord) error
+	// upper is the upper directory of the slot's layer over the i-th of its
+	// record's Overlay.
+	upper func(s *slot, i int) string
 }
 
 // slots are the helpers of the VM's session.
@@ -670,6 +676,11 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 				return fmt.Errorf("%w: tree %s of helper %s is not parked since the helper was quiesced: %v", errPaused, tree.Key, s.rec.Run, readErr)
 			}
 		}
+		if len(s.rec.Conversations) > 0 {
+			if mark, readErr := readCopied(copiedPath(t.records, s.rec.Run)); readErr != nil || mark.Quiesces != s.quiesces {
+				return fmt.Errorf("%w: the conversations of helper %s are not copied since the helper was quiesced: %v", errPaused, s.rec.Run, readErr)
+			}
+		}
 		if err = writeSlotRecord(t.records, s.recorded(slotRemoving)); err != nil {
 			return err
 		}
@@ -703,6 +714,7 @@ func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 			_ = os.Remove(marker)
 		}
 	}
+	_ = os.Remove(copiedPath(t.records, s.rec.Run))
 	if err = os.Remove(slotRecordPath(t.records, s.rec.Run)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
