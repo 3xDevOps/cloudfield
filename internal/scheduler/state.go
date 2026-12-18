@@ -439,6 +439,7 @@ type sidecar struct {
 	CleanupError    string            `json:"cleanup_error,omitempty"`
 	RunUser         string            `json:"run_user,omitempty"`
 	Home            string            `json:"home,omitempty"`
+	Scoped          bool              `json:"scoped,omitempty"`
 	// LoginMember is the account owner whose login paths the container
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
@@ -614,6 +615,7 @@ func (e *supervised) sidecar() sidecar {
 		CleanupError:        publicCleanupError(e.cleanupError),
 		RunUser:             e.runUser,
 		Home:                e.home,
+		Scoped:              e.scoped,
 		LoginMember:         string(e.loginMember),
 		LoginID:             e.loginID,
 		VerifiedLogins:      e.verifiedLogins,

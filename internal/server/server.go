@@ -234,6 +234,9 @@ type Config struct {
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
+	// ScopedSessions and RepositoryTokens are the scheduler's.
+	ScopedSessions   bool
+	RepositoryTokens scheduler.RepositoryTokens
 	RunReleaseAfter  time.Duration
 	MinFreeDiskBytes int64
 	// Run budgets apply to runs and member environments. Zero selects
@@ -662,6 +665,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
+		ScopedSessions:       cfg.ScopedSessions,
+		RepositoryTokens:     cfg.RepositoryTokens,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,

@@ -543,6 +543,16 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		return woke{}, err
 	}
 	s.mu.Lock()
+	unscoped := s.cfg.ScopedSessions && !entry.scoped
+	s.mu.Unlock()
+	if unscoped {
+		return woke{}, fmt.Errorf("%w: %s", ErrNoLiveEnvironment, unscopedSandboxReason)
+	}
+	// Before anything in the sandbox runs again.
+	if tokenErr := s.freshRepositoryToken(ctx, run.ID); tokenErr != nil {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, fmt.Sprintf("This session woke with no GitHub token: %v", tokenErr))
+	}
+	s.mu.Lock()
 	held := entry.asleepHeld
 	s.mu.Unlock()
 	if held {
@@ -752,6 +762,9 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	cid, standard := entry.containerID, entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
 	if saver, saving := s.saver(cid); saving {
+		if s.cfg.ScopedSessions {
+			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
+		}
 		return s.resaveAsleep(ctx, entry, saver)
 	}
 	_ = s.entryDriver(entry).Stop(ctx, entry.runID)
@@ -1136,6 +1149,13 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		s.releaseForDisk(entry, fmt.Sprintf(diskReachedReason, protocol.DiskSize(parts.Own()), protocol.DiskSize(s.diskLimit())))
 		return nil
 	}
+	vms, pauses := s.cfg.Runtime.(runtime.HaltRuntime)
+	pauses = pauses && saving && s.vmUnloadAfter() > 0
+	if s.cfg.ScopedSessions && saving && !pauses && !unusable {
+		// No memory of a scoped session is saved to disk.
+		s.endSleep(entry, false)
+		return errStayAwake
+	}
 	if err := s.markAsleep(entry, since); err != nil {
 		s.endSleep(entry, false)
 		return err
@@ -1144,7 +1164,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		defer s.endSleep(entry, true)
 		return s.stopUnusable(ctx, entry, failingSince, probeErr)
 	}
-	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.vmUnloadAfter() > 0 {
+	if pauses {
 		return s.haltLive(ctx, entry, vms)
 	}
 	if saving {

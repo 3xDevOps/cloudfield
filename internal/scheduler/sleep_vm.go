@@ -188,6 +188,12 @@ func (s *Scheduler) stopVMKeepingDisks(ctx context.Context, entry *supervised, w
 	if err := s.whileLettingGo(stopCtx, entry, func() error { return s.stopSandbox(stopCtx, entry, cid) }); err != nil {
 		return fmt.Errorf("stop the idle session's VM, %s: %w", why, err)
 	}
+	if entry.scoped {
+		// No stopped VM keeps its token: the next wake asks for a new one.
+		if err := s.dropRepositoryToken(entry.runID); err != nil {
+			slog.Warn("scheduler: remove a stopped session's repository token", "run", entry.runID, "error", err)
+		}
+	}
 	if err := s.recordSaved(entry, false); err != nil {
 		return err
 	}
@@ -481,6 +487,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	}
 	slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
 	how := woke{restoreErr: restoreErr}
+	// A scoped session's memory is never saved, so a stopped one has none
+	// to restore: its start from the disk is the wake, not a failure.
+	if entry.scoped && errors.Is(restoreErr, runtime.ErrNotSaved) {
+		how.restoreErr = nil
+	}
 	// Stop discards the saved state and a half-restored VM alike.
 	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("discard the saved state: %w", err))

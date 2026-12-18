@@ -574,7 +574,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodMemberDeviceList: under("devices[].", "account approved_by fingerprint label provider"),
 		protocol.MethodAgentList: under("agents[].", `console_login_command default_mode display_name effort_levels[] enhanced
 			enhanced_install_script executable glyph install_script login_command login_kind login_problem name saved_login_kind
-			source unavailable wake_standard_refusal`),
+			sign_in_refused source unavailable wake_standard_refusal`),
 		protocol.MethodAuditList: under("entries[].", "client method target via workspace_id"),
 		protocol.MethodConnectorRevoke: under("connector.", `client_id client_name notice.date notice.state notice.url
 			redirect_host resource`),
