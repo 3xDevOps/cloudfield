@@ -236,7 +236,7 @@ func (s streams) OpenStream(run string, generation int64, extra []byte) (ssh.Cha
 	r.mu.Unlock()
 	for l, out := range outlets {
 		ctx := WithLink(out.ctx, l)
-		if l.Team != s.team {
+		if l.Team != s.team || out.ctx.Err() != nil {
 			continue
 		}
 		if _, err := r.own(ctx, run, generation); err != nil {
@@ -246,7 +246,7 @@ func (s streams) OpenStream(run string, generation int64, extra []byte) (ssh.Cha
 		if err != nil {
 			continue
 		}
-		if _, err = r.own(ctx, run, generation); err != nil {
+		if _, err = r.own(ctx, run, generation); err != nil || out.ctx.Err() != nil {
 			_ = ch.Close()
 			continue
 		}

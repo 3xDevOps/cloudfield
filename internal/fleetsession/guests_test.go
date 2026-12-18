@@ -529,11 +529,11 @@ func (g *guestHouse) outbound(team string, host ed25519.PrivateKey) (*workerchec
 }
 
 // listen is the socket on which the VM of session run of team at
-// generation reaches port on this machine.
-func (g *guestHouse) listen(team, run string, generation int64, port uint32) string {
+// generation reaches port 2000 on this machine.
+func (g *guestHouse) listen(team, run string, generation int64) string {
 	g.t.Helper()
 	path := filepath.Join(g.t.TempDir(), "s")
-	closer, err := hosttunnel.NewHost(g.service.Streams(teamkey.Key(team))).Listen(run, generation, map[uint32]string{port: path})
+	closer, err := hosttunnel.NewHost(g.service.Streams(teamkey.Key(team))).Listen(run, generation, map[uint32]string{2000: path})
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -595,8 +595,8 @@ func TestAVMsStreamGoesToItsOwnController(t *testing.T) {
 	g := newGuestHouse(t)
 	_, first := g.outbound(teamA, firstOfA)
 	_, other := g.outbound(teamB, onlyOfB)
-	ofA := g.listen(teamA, "run-1", 2, 2000)
-	ofB := g.listen(teamB, "run-1", 2, 2000)
+	ofA := g.listen(teamA, "run-1", 2)
+	ofB := g.listen(teamB, "run-1", 2)
 
 	for _, c := range []struct {
 		name   string
@@ -631,7 +631,7 @@ func TestAVMsStreamGoesToItsOwnController(t *testing.T) {
 		{"a VM the checks do not record", teamA, "run-7", 1},
 		{"a VM of a team with no link's controller", "tcccccccccccc", "run-1", 2},
 	} {
-		if _, _, ok := g.carried(g.listen(c.team, c.session, c.generation, 2000), none); ok {
+		if _, _, ok := g.carried(g.listen(c.team, c.session, c.generation), none); ok {
 			t.Errorf("the stream of %s was carried", c.name)
 		}
 	}
@@ -644,7 +644,7 @@ func TestAVMsStreamGoesToItsOwnController(t *testing.T) {
 
 	// The other controller's link takes its own VM's streams alone.
 	_, second := g.outbound(teamA, secondOfA)
-	if _, _, ok := g.carried(g.listen(teamA, "run-2", 5, 2000), next(second)); !ok {
+	if _, _, ok := g.carried(g.listen(teamA, "run-2", 5), next(second)); !ok {
 		t.Error("the stream of the second controller's VM was not carried to it")
 	}
 	if _, _, ok := g.carried(ofA, next(first)); !ok {
@@ -661,9 +661,9 @@ func TestAVMsStreamEndsWithItsControllersLink(t *testing.T) {
 	g := newGuestHouse(t)
 	_, first := g.outbound(teamA, firstOfA)
 	otherLink, other := g.outbound(teamB, onlyOfB)
-	ofA := g.listen(teamA, "run-1", 2, 2000)
-	ofB := g.listen(teamB, "run-1", 2, 2000)
-	ofThird := g.listen(teamB, "run-3", 1, 2000)
+	ofA := g.listen(teamA, "run-1", 2)
+	ofB := g.listen(teamB, "run-1", 2)
+	ofThird := g.listen(teamB, "run-3", 1)
 
 	vm, controller, ok := g.carried(ofA, next(first))
 	if !ok {
@@ -732,3 +732,69 @@ func TestAVMsStreamEndsWithItsControllersLink(t *testing.T) {
 		t.Errorf("team B's controller was opened %d streams, the last on a closed link", len(far))
 	}
 }
+
+// A connection that ended takes no VM's stream, though the worker's
+// checks still hold its link open: one that ends as the stream opens has
+// the stream closed. The stream goes out on another live link of the same
+// controller, and a stream already on that link carries on.
+func TestAVMsStreamSkipsAConnectionThatEnded(t *testing.T) {
+	g := newGuestHouse(t)
+	ofA := g.listen(teamA, "run-1", 2)
+	none := func() net.Conn { return nil }
+
+	parent, l := g.linked(teamA, firstOfA)
+	ctx, cancel := context.WithCancel(parent)
+	alone := &outlets{opening: cancel}
+	g.service.Linked(ctx, l, alone.open)
+	extra, err := json.Marshal(hosttunnel.Target{RunID: "run-1", Generation: 2, Port: 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch, _, openErr := g.service.Streams(teamkey.Key(teamA)).(hosttunnel.Router).OpenStream("run-1", 2, extra); openErr == nil {
+		_ = ch.Close()
+		t.Error("a VM's stream was opened on a connection that ended as it opened")
+	}
+	far, _ := alone.opened()
+	if len(far) != 1 || !ended(far[0]) {
+		t.Fatalf("the stream opened on a connection that ended stayed open, of %d", len(far))
+	}
+	g.service.Linked(ctx, l, alone.open)
+	if _, _, ok := g.carried(ofA, none); ok {
+		t.Error("a VM's stream was carried on a connection that had ended")
+	}
+	if far, _ = alone.opened(); len(far) != 1 {
+		t.Errorf("a connection that had ended was opened %d streams", len(far)-1)
+	}
+
+	_, working := g.outbound(teamA, firstOfA)
+	vm, controller, ok := g.carried(ofA, next(working))
+	if !ok {
+		t.Fatal("the stream was not carried on the controller's live link")
+	}
+	var ending []*outlets
+	for range 8 {
+		parent, l = g.linked(teamA, firstOfA)
+		ctx, cancel = context.WithCancel(parent)
+		o := &outlets{opening: cancel}
+		g.service.Linked(ctx, l, o.open)
+		ending = append(ending, o)
+	}
+	for range 4 {
+		if _, _, ok = g.carried(ofA, next(working)); !ok {
+			t.Fatal("the stream was not carried on the live link once the controller's others ended")
+		}
+	}
+	for _, o := range ending {
+		for _, c := range first(o.opened()) {
+			if !ended(c) {
+				t.Error("the stream opened on a connection that ended stayed open")
+			}
+		}
+	}
+	go func() { _, _ = controller.Write([]byte("to the VM\n")) }()
+	if got, err := line(vm); err != nil || got != "to the VM" {
+		t.Errorf("the live link's stream carried %q, %v after the others ended", got, err)
+	}
+}
+
+func first(far []net.Conn, _ []hosttunnel.Target) []net.Conn { return far }

@@ -84,18 +84,18 @@ func (h *Host) Guest(ctx context.Context, nc ssh.NewChannel) {
 // SSH reason of a refusal.
 func (h *Host) dial(ctx context.Context, t Target) (net.Conn, ssh.RejectionReason, error) {
 	if d, ok := h.vms.(Dialer); ok {
-		ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+		timed, cancel := context.WithTimeout(ctx, dialTimeout)
 		defer cancel()
-		conn, err := d.DialGuest(ctx, t.RunID, t.Generation, t.Port)
+		conn, err := d.DialGuest(timed, t.RunID, t.Generation, t.Port)
 		return conn, ssh.Prohibited, err
 	}
 	vsock, err := h.vms.Vsock(t.RunID, t.Generation)
 	if err != nil {
 		return nil, ssh.Prohibited, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	timed, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	conn, err := guest.DialVsock(ctx, vsock, t.Port)
+	conn, err := guest.DialVsock(timed, vsock, t.Port)
 	return conn, ssh.ConnectionFailed, err
 }
 
