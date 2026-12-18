@@ -17,7 +17,7 @@ import (
 func init() {
 	register(command{
 		name:  "member",
-		short: "list, color, set the git identity of, set your assistant's auto-approval and approval rules and resume them, change the role of, link, list or unlink the sign-ins of, merge, transfer server ownership to, or remove members",
+		short: "list, color, set the git identity of, set your assistant's auto-approval and approval rules and resume them, pull and push your assistant's memory as files, change the role of, link, list or unlink the sign-ins of, merge, transfer server ownership to, or remove members",
 		usage: "cloudfield member list\n" +
 			"cloudfield member remove <member-id>\n" +
 			"cloudfield member color <#rrggbb> [<member-id>]\n" +
@@ -25,6 +25,8 @@ func init() {
 			"cloudfield member assistant [--auto-approve <on|off>]\n" +
 			"cloudfield member assistant rules [--revoke <rule-id>]\n" +
 			"cloudfield member assistant resume [--digest <digest>]\n" +
+			"cloudfield member assistant memory pull [--private] <dir>\n" +
+			"cloudfield member assistant memory push [--yes] <dir>\n" +
 			"cloudfield member role <member-id> <super_admin|admin|collaborator|viewer>\n" +
 			"cloudfield member link --github <login> [--member <member-id>]\n" +
 			"cloudfield member link --email <address> [--member <member-id>]\n" +
