@@ -74,6 +74,10 @@ type PushState struct {
 	// Apart holds the paths of the member's quarantined entries.
 	Apart  map[string]bool
 	Counts Counts
+	// Now is when the plan is made; Happened holds each until event, of
+	// the files or the entries, that has already happened.
+	Now      time.Time
+	Happened map[string]bool
 }
 
 // Export is each entry Rendered at its path, in path order.
@@ -100,7 +104,21 @@ func PushIDs(files []File) []string {
 	return ids
 }
 
-// ParseUntil reads an until: a date (YYYY-MM-DD), an event, or empty.
+// PushEvents are the until events the files' headers name.
+func PushEvents(files []File) []string {
+	var out []string
+	for _, f := range files {
+		if h, _, err := Parse([]byte(lf(f.Content))); err == nil {
+			if _, ev, uerr := ParseUntil(h.Until); uerr == nil && ev != nil {
+				out = append(out, ev.String())
+			}
+		}
+	}
+	return out
+}
+
+// ParseUntil reads an until: a date (YYYY-MM-DD), an event on a session
+// id, or empty.
 func ParseUntil(s string) (time.Time, *UntilEvent, error) {
 	if s == "" {
 		return time.Time{}, nil, nil
@@ -112,7 +130,24 @@ func ParseUntil(s string) (time.Time, *UntilEvent, error) {
 	if err != nil {
 		return time.Time{}, nil, err
 	}
+	if !sessionID(string(ev.RunID)) {
+		return time.Time{}, nil, errors.New("until " + s + " does not name a session id")
+	}
 	return time.Time{}, &ev, nil
+}
+
+// sessionID is whether s has a session id's shape: letters, digits and
+// dashes, at most 40.
+func sessionID(s string) bool {
+	if len(s) > 40 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // SecretError refuses text shaped like a credential.
@@ -157,12 +192,9 @@ func PlanPush(files []File, st PushState) ([]PushStep, string) {
 	pushLimits(steps, st.Counts)
 	h := sha256.New()
 	for i, s := range steps {
-		cur := 0
-		if e, ok := st.Entries[s.ID]; ok {
-			cur = e.Version
-		}
+		cur := st.Entries[s.ID]
 		sum := sha256.Sum256([]byte(files[i].Content))
-		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%x\x00%s\n", st.Member, s.Path, s.Outcome, s.ID, s.From, cur, sum, s.Reason)
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%s\x00%x\x00%s\n", st.Member, s.Path, s.Outcome, s.ID, s.From, cur.Version, cur.State, sum, s.Reason)
 	}
 	return steps, hex.EncodeToString(h.Sum(nil))
 }
@@ -222,7 +254,7 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 	if h.Version < cur.Version {
 		return refused("changed since the export: version " + strconv.Itoa(cur.Version) + " is current; pull again")
 	}
-	return planEdit(f, cur, h, body)
+	return planEdit(f, cur, h, body, st)
 }
 
 func folderRefusal(k Kind) string {
@@ -291,18 +323,18 @@ func serverField(path string, want, got Header) string {
 }
 
 // textChecks refuses an empty body, a body or reason over its limit, and
-// text shaped like a secret.
-func textChecks(body, reason string) error {
+// a body, reason or until shaped like a secret.
+func textChecks(body, reason, until string) error {
 	if n := len(body); n == 0 || n > MaxBody {
 		return &LimitError{Limit: LimitBody, Count: n}
 	}
 	if n := len(reason); n > MaxReason {
 		return fmt.Errorf("the reason is %d bytes; the limit is %d", n, MaxReason)
 	}
-	return secretIn(body, reason)
+	return secretIn(body, reason, until)
 }
 
-func planEdit(f File, cur Entry, h Header, body string) PushStep {
+func planEdit(f File, cur Entry, h Header, body string, st PushState) PushStep {
 	if cur.State == StateQuarantined {
 		return refused(ErrEditQuarantined.Error())
 	}
@@ -317,7 +349,7 @@ func planEdit(f File, cur Entry, h Header, body string) PushStep {
 	} else if body != cur.Body && cur.ReasonBy != ByPerson {
 		next.Reason, next.ReasonBy = "", ""
 	}
-	if err := textChecks(next.Body, next.Reason); err != nil {
+	if err := textChecks(next.Body, next.Reason, h.Until); err != nil {
 		return refused(err.Error())
 	}
 	if h.Until != shown.Until {
@@ -325,12 +357,15 @@ func planEdit(f File, cur Entry, h Header, body string) PushStep {
 		if err != nil {
 			return refused(err.Error())
 		}
+		if (!untilAt.IsZero() && !untilAt.After(st.Now)) || (untilEvent != nil && st.Happened[untilEvent.String()]) {
+			return refused("until " + h.Until + " has already passed; a push does not retire an entry")
+		}
 		next.UntilAt, next.UntilEvent = untilAt, untilEvent
 	}
 	next.WrittenBy, next.Trust, next.Confirmed = ByPerson, LevelPerson, true
 	next.SourceKind, next.SourceRef = SourceImport, ""
 	patch, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: difflib.SplitLines(string(Render(cur))),
-		B: difflib.SplitLines(f.Content), FromFile: "a/" + f.Path, ToFile: "b/" + f.Path, Context: 3})
+		B: difflib.SplitLines(string(Render(next))), FromFile: "a/" + f.Path, ToFile: "b/" + f.Path, Context: 3})
 	if err != nil {
 		return refused(err.Error())
 	}
@@ -342,7 +377,7 @@ func planNew(path string, kind Kind, slug string, h Header, body string, st Push
 	if st.Apart[path] {
 		return refused(path + " already has an entry kept apart for your review; keep or drop it first")
 	}
-	if err := textChecks(body, h.Reason); err != nil {
+	if err := textChecks(body, h.Reason, h.Until); err != nil {
 		return refused(err.Error())
 	}
 	untilAt, untilEvent, err := ParseUntil(h.Until)

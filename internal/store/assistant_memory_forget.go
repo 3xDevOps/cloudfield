@@ -239,6 +239,11 @@ func (d *DB) MemoryForgetPreview(ctx context.Context, member domain.MemberID, id
 	return p, nil
 }
 
+// untilHappened is whether m.until_event names the run r and r has
+// ended, or merged.
+const untilHappened = `(m.until_event = 'session_ended:' || r.id AND r.status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted'))
+	OR (m.until_event = 'session_merged:' || r.id AND r.status = 'merged')`
+
 // ExpireMemory retires every active entry whose until date has passed or
 // whose until event has happened: its session ended, or merged. A rule's
 // entry lapses with its rule, through lapseDue, in the same transaction.
@@ -249,9 +254,7 @@ func (d *DB) ExpireMemory(ctx context.Context, now time.Time) (int, error) {
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	rows, err := tx.QueryContext(ctx, `SELECT `+memoryColumns+` FROM assistant_memory m
-		WHERE m.state = 'active' AND (m.until_at <= ?1 OR EXISTS (SELECT 1 FROM visible_runs r
-			WHERE (m.until_event = 'session_ended:' || r.id AND r.status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted'))
-			   OR (m.until_event = 'session_merged:' || r.id AND r.status = 'merged')))`, now.UnixMilli())
+		WHERE m.state = 'active' AND (m.until_at <= ?1 OR EXISTS (SELECT 1 FROM visible_runs r WHERE `+untilHappened+`))`, now.UnixMilli())
 	if err != nil {
 		return 0, fmt.Errorf("store: expire memory: %w", err)
 	}

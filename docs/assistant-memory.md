@@ -123,13 +123,14 @@ cloudfield member assistant memory pull --private ./memory
 cloudfield member assistant memory push ./memory
 ```
 
-`pull` writes into a new or empty folder only. `push` reads every file
+`pull` writes into a new or empty folder only, never through a link. `push` reads every file
 under the folder whose name does not start with `.`, prints `PATH
 OUTCOME DETAIL` for each file that changes, and asks `Push these changes?
 [y/N]` unless you pass `--yes`.
 
-In a file you change the body, `reason` and `until` (a date such as
-`2026-12-31`, or `session_ended:<run id>`). Cloudfield sets every other
+In a file you change the body, `reason` and `until` (a date still ahead
+such as `2026-12-31`, or `session_ended:<run id>` for a session that has
+not ended). Cloudfield sets every other
 header line. Windows line endings (CRLF) read as plain line breaks, so
 saving a file in a Windows editor changes nothing by itself. A new file starts with two `---` lines, or a header with
 `reason` and `until`, then its body.
@@ -427,3 +428,6 @@ a backup restore and removing a member do are in
 | `assistant.memory.push: <path>: changed since the export: version <n> is current; pull again` | Pull into a new folder and make the change there |
 | `assistant.memory.push: <path>: the push would keep <n> entries apart for review; at most 50 can wait` | Keep or drop entries in **Quarantined**, or push fewer new files |
 | `assistant.memory.push: your memory or the folder changed since the preview; preview again` | Push the folder again to see a new preview |
+| `assistant.memory.push: <path>: until <value> has already passed; a push does not retire an entry` | Set a later `until`, or put the line back as exported |
+| `assistant.memory.push: <path>: until <value> does not name a session id` | Write the session's run id after `session_ended:` or `session_merged:` |
+| `<dir> is a link; pull into a new folder` | Pass a path that does not exist yet |

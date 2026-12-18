@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
@@ -36,7 +37,44 @@ func (d *DB) MemoryExportEntries(ctx context.Context, member domain.MemberID, pr
 	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: export memory: %w", err)
 	}
+	enforced, err := enforcedRules(ctx, d.db, member)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if enforced[out[i].RuleID] {
+			out[i].Effect = "enforced"
+		}
+	}
 	return out, nil
+}
+
+// enforcedRules are the ids of the member's enforced rules.
+func enforcedRules(ctx context.Context, q queryer, member domain.MemberID) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id FROM member_rules WHERE member_id = ? AND enforcement = 'enforced'`, member)
+	if err != nil {
+		return nil, fmt.Errorf("store: enforced rules: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: enforced rules: %w", err)
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// untilHappenedTx is whether the until event ev has happened.
+func untilHappenedTx(ctx context.Context, tx *sql.Tx, ev string) (bool, error) {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT ? AS until_event) m
+		JOIN visible_runs r ON r.id = substr(m.until_event, instr(m.until_event, ':') + 1) WHERE `+untilHappened, ev).Scan(&n); err != nil {
+		return false, fmt.Errorf("store: push memory: %w", err)
+	}
+	return n > 0, nil
 }
 
 // PushMemoryFolder plans the member's pushed files in one transaction and,
@@ -94,7 +132,7 @@ func (d *DB) PushMemoryFolder(ctx context.Context, member domain.MemberID, files
 // paths and the counts against the limits.
 func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files []memstore.File) (memstore.PushState, error) {
 	st := memstore.PushState{Member: member, Entries: map[string]memstore.Entry{}, Versions: map[string][]memstore.Version{},
-		Purged: map[string]memstore.PurgedEntry{}, Apart: map[string]bool{}}
+		Purged: map[string]memstore.PurgedEntry{}, Apart: map[string]bool{}, Now: time.Now(), Happened: map[string]bool{}}
 	ids := memstore.PushIDs(files)
 	if len(ids) > 0 {
 		args := []any{member}
@@ -116,6 +154,25 @@ func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files 
 		}
 		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 			return st, fmt.Errorf("store: push memory: %w", err)
+		}
+		enforced, err := enforcedRules(ctx, tx, member)
+		if err != nil {
+			return st, err
+		}
+		for id, e := range st.Entries {
+			if enforced[e.RuleID] {
+				e.Effect = "enforced"
+			}
+			if e.UntilEvent != nil && e.State == memstore.StateActive {
+				happened, herr := untilHappenedTx(ctx, tx, e.UntilEvent.String())
+				if herr != nil {
+					return st, herr
+				}
+				if happened {
+					e.State = memstore.StateRetired
+				}
+			}
+			st.Entries[id] = e
 		}
 		versions, err := memoryVersions(ctx, tx, member, ids...)
 		if err != nil {
@@ -142,6 +199,15 @@ func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files 
 		}
 		if err = errors.Join(purges.Err(), purges.Close()); err != nil {
 			return st, fmt.Errorf("store: push memory: %w", err)
+		}
+	}
+	for _, ev := range memstore.PushEvents(files) {
+		if _, seen := st.Happened[ev]; !seen {
+			happened, err := untilHappenedTx(ctx, tx, ev)
+			if err != nil {
+				return st, err
+			}
+			st.Happened[ev] = happened
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT kind, slug FROM assistant_memory WHERE member_id = ? AND state = 'quarantined'`, member)

@@ -632,3 +632,115 @@ func TestPushReadsCRLFAsLF(t *testing.T) {
 		t.Fatalf("stored body = %q", got.Body)
 	}
 }
+
+func TestPushChecksTheUntilLikeThePage(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	seedFolder(t, db, a)
+	lesson := fileAt(t, exportFolder(t, db, a, false), "lessons/flaky-ci.md").Content
+	token := "ghp_" + strings.Repeat("Zx81Qm4Kp2", 4)[:36]
+	secret := "entry refused: it looks like a secret (gitleaks rule github-pat); memory never holds credentials"
+	cases := []struct{ name, path, content, want string }{
+		{"secret on an edit", "lessons/flaky-ci.md", replaceLine(t, lesson, "version:", "until: session_ended:"+token+"\nversion: 1"), secret},
+		{"secret on a new file", "context/new.md", "---\nuntil: session_ended:" + token + "\n---\nwords", secret},
+		{"no session id on an edit", "lessons/flaky-ci.md", replaceLine(t, lesson, "version:", "until: session_ended:not a run\nversion: 1"),
+			"until session_ended:not a run does not name a session id"},
+		{"no session id on a new file", "context/new.md", "---\nuntil: session_merged:" + strings.Repeat("r", 41) + "\n---\nwords",
+			"until session_merged:" + strings.Repeat("r", 41) + " does not name a session id"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := preview(t, db, a, []memstore.File{{Path: c.path, Content: c.content}})
+			pushRefused(t, itemAt(t, p, c.path), "assistant.memory.push: "+c.path+": "+c.want)
+		})
+	}
+}
+
+func TestPushNeverRetiresAnEntry(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	ended := mustCreateRun(t, db, ws, a, domain.RunCompleted)
+	seedFolder(t, db, a)
+	lesson := fileAt(t, exportFolder(t, db, a, false), "lessons/flaky-ci.md").Content
+	for _, until := range []string{"2020-01-01", "session_ended:" + string(ended.ID)} {
+		t.Run(until, func(t *testing.T) {
+			versions := memoryVersionCount(t, db, a)
+			files := []memstore.File{{Path: "lessons/flaky-ci.md", Content: replaceLine(t, lesson, "version:", "until: "+until+"\nversion: 1")}}
+			p := preview(t, db, a, files)
+			pushRefused(t, p.Items[0], "assistant.memory.push: lessons/flaky-ci.md: until "+until+" has already passed; a push does not retire an entry")
+			w, err := db.PushMemoryFolder(ctx, a, files, memstore.Push{Plan: p.Hash})
+			if err != nil || w.Written || memoryVersionCount(t, db, a) != versions {
+				t.Fatalf("a push that would retire wrote: %+v, %v", w, err)
+			}
+			e, err := db.GetMemoryEntryByPath(ctx, a, memstore.KindLesson, "flaky-ci", memstore.AudiencePage)
+			if err != nil || e.State != memstore.StateActive || e.Version != 1 {
+				t.Fatalf("entry = %s v%d, %v; want active v1", e.State, e.Version, err)
+			}
+		})
+	}
+}
+
+func TestPushPlanCoversTheEntrysEnd(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	run := mustCreateRun(t, db, ws, a, domain.RunRunning)
+	ev, err := memstore.ParseUntilEvent("session_ended:" + string(run.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := personWrite(memstore.KindContext, "this-run", "the run's context")
+	w.UntilEvent = &ev
+	mustPut(t, db, a, w)
+	file := fileAt(t, exportFolder(t, db, a, false), "context/this-run.md")
+	files := []memstore.File{{Path: file.Path, Content: withBody(t, file.Content, "the run's new context")}}
+	p := preview(t, db, a, files)
+	if p.Items[0].Outcome != memstore.PushEdit {
+		t.Fatalf("before the end = %+v, want an edit", p.Items[0])
+	}
+	if _, err = db.db.Exec(`UPDATE runs SET status = 'completed' WHERE id = ?`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	versions := memoryVersionCount(t, db, a)
+	if _, err = db.PushMemoryFolder(ctx, a, files, memstore.Push{Plan: p.Hash}); !errors.Is(err, memstore.ErrStalePlan) {
+		t.Fatalf("a write after the entry's end = %v, want ErrStalePlan", err)
+	}
+	if memoryVersionCount(t, db, a) != versions {
+		t.Fatal("a stale plan wrote")
+	}
+}
+
+func TestPushPatchShowsWhatIsStored(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	seedFolder(t, db, a)
+	file := fileAt(t, exportFolder(t, db, a, false), "lessons/summary.md")
+	p := preview(t, db, a, []memstore.File{{Path: file.Path, Content: withBody(t, file.Content, "the person's lesson")}})
+	if it := p.Items[0]; it.Outcome != memstore.PushEdit || !strings.Contains(it.Patch, "\n-reason: seen twice (the Assistant's summary)\n") {
+		t.Fatalf("patch of a body edit that clears the Assistant's reason:\n%s", it.Patch)
+	}
+}
+
+func TestExportCarriesTheRulesEffect(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	if _, err := db.AddMemberRule(context.Background(), enforced(a, "never touch migrations", `{"path_glob":["**/migrations/**"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	files := exportFolder(t, db, a, false)
+	if len(files) != 1 || !strings.Contains(files[0].Content, "\neffect: enforced\n") {
+		t.Fatalf("export = %+v, want one rule with effect: enforced", files)
+	}
+	p := preview(t, db, a, files)
+	if p.Items[0].Outcome != memstore.PushUnchanged {
+		t.Fatalf("an enforced rule pushed back = %+v, want unchanged", p.Items[0])
+	}
+}
