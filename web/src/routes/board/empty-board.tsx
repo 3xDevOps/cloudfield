@@ -42,11 +42,11 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   const workspace = useStore((s) => s.workspaces[s.activeWorkspace])
   const openDialog = useStore((s) => s.openPaletteDialog)
   const mobile = useIsMobile()
-  const base = useSourceCheck(api, workspace?.id)
+  const { last: base, retry } = useSourceCheck(api, workspace?.id)
   useEffect(() => {
-    window.addEventListener('focus', base.retry)
-    return () => window.removeEventListener('focus', base.retry)
-  }, [base.retry])
+    window.addEventListener('focus', retry)
+    return () => window.removeEventListener('focus', retry)
+  }, [retry])
   const assistant = useAssistantAvailable()
   const ask = assistant && (
     <Button variant="secondary" onClick={() => useStore.getState().setAssistantOpen(true)}>
@@ -96,8 +96,8 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
       </EmptyState>
     )
   }
-  if (workspace && !base.checked) return null
-  if (workspace && base.error && !base.missing) {
+  if (workspace && !base) return null
+  if (workspace && base?.error && !base.missing) {
     return (
       <div className="p-4">
         <Callout role="alert" tone="failed" title="The base branch is not ready" actions={
@@ -108,7 +108,7 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
       </div>
     )
   }
-  if (workspace && base.missing) {
+  if (workspace && base?.missing) {
     return (
       <EmptyState
         title="Base branch missing"

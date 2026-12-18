@@ -59,7 +59,7 @@ export function useSourceCheck(client: Api, workspaceID: string | undefined, giv
   const current = check?.workspace === workspaceID ? check : null
   const settled = current?.pending ? null : current
   return {
-    checked: settled !== null, checking: !!current?.pending, retry,
+    checked: settled !== null, checking: !!current?.pending, retry, last: current,
     branch: current?.branch, missing: current?.missing ?? false,
     error: settled?.error ?? null, treeError: settled?.treeError,
   }

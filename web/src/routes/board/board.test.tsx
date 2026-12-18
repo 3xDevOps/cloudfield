@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api, ApiError } from '@/lib/api'
-import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage } from '@/lib/types'
+import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage, WorkspaceMirrorResult } from '@/lib/types'
 import { Board } from '@/routes/board'
 import { useReply } from '@/routes/board/card-action'
 import { virtualizeAbove } from '@/routes/board/card-list'
@@ -874,7 +874,12 @@ describe('empty board', () => {
     renderBoard()
     expect(await screen.findByRole('heading', { name: 'Base branch missing' })).toBeDefined()
 
+    const recheck = Promise.withResolvers<WorkspaceMirrorResult>()
+    vi.mocked(api.workspaceMirrorStatus).mockReturnValueOnce(recheck.promise)
     act(() => window.dispatchEvent(new Event('focus')))
+    expect(screen.getByRole('button', { name: 'Push your base branch' })).toBeDefined()
+    expect(screen.getByText(/workspace has no repository yet/)).toBeDefined()
+    await act(async () => recheck.resolve({ enabled: false }))
     expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
   })
 
