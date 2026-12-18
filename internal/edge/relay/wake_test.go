@@ -284,7 +284,7 @@ func TestWakeFindsAServerThatJustEnrolled(t *testing.T) {
 	e.r.waker = w
 	s := newAsleep(t, e, "1")
 	a := claimedAgentWith(t, e, s.signer)
-	if !e.r.awaitWake(t.Context(), a.id) {
+	if !e.r.awaitWake(t.Context(), a.id, account("1")) {
 		t.Fatal("a server with a control channel is not enrolled")
 	}
 	if got := w.called(); len(got) != 0 {

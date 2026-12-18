@@ -215,7 +215,7 @@ func (r *Relay) open(ctx context.Context, kind, serverID string, account edgepro
 		}
 		if kind == edgeproto.KindSSH && !sent && !woken && errors.Is(err, edgeproto.RefusalNotConnected) {
 			woken = true
-			if r.awaitWake(ctx, serverID) {
+			if r.awaitWake(ctx, serverID, account) {
 				continue
 			}
 		}

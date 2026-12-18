@@ -29,6 +29,9 @@ const (
 	wakeHold = 10 * time.Second
 	// maxWakes bounds the servers being woken at once, edge-wide.
 	maxWakes = 64
+	// maxWakesPerAccount bounds the servers being woken at once for the
+	// connections of one account.
+	maxWakesPerAccount = 4
 	// PathWake is the path a SocketWaker posts to.
 	PathWake = "/v1/wake"
 )
@@ -40,8 +43,10 @@ type WakeRequest struct {
 
 // wake is one server's start under way, from its Wake call until the
 // server enrolls, the call fails or wakeHold passes. back is closed when
-// it ends; waiters and enrolled are guarded by Relay.mu.
+// it ends; waiters and enrolled are guarded by Relay.mu. by is the account
+// whose connection began it.
 type wake struct {
+	by       edgeproto.Principal
 	until    time.Time
 	back     chan struct{}
 	waiters  int
@@ -49,13 +54,16 @@ type wake struct {
 }
 
 // awaitWake holds an ssh connection that authenticated and was admitted
-// to serverID, which holds no control channel, while a Waker starts the
-// server, and reports whether it enrolled. Connections to one server share
+// to serverID as account, which holds no control channel, while a Waker
+// starts the server, and reports whether it enrolled. Connections to one server share
 // one Wake call and its wakeHold: one that arrives late waits only for the
 // rest of it. A server that enrolled since the connection was refused has
 // enrolled. It reports false at once without a Waker, while the relay
-// closes, and past maxWakes or the server's connection limit.
-func (r *Relay) awaitWake(ctx context.Context, serverID string) bool {
+// closes, past the server's connection limit, and for a server nobody is
+// starting yet past maxWakes or the account's maxWakesPerAccount. A wake
+// counts against the account that began it until it ends, whether or not
+// that account's connection still waits.
+func (r *Relay) awaitWake(ctx context.Context, serverID string, account edgeproto.Account) bool {
 	if r.waker == nil {
 		return false
 	}
@@ -67,11 +75,17 @@ func (r *Relay) awaitWake(ctx context.Context, serverID string) bool {
 	}
 	w := r.wakes[serverID]
 	if w == nil {
-		if len(r.wakes) >= maxWakes {
+		by, mine := edgeproto.AccountPrincipal(account), 0
+		for _, other := range r.wakes {
+			if other.by == by {
+				mine++
+			}
+		}
+		if len(r.wakes) >= maxWakes || mine >= maxWakesPerAccount {
 			r.mu.Unlock()
 			return false
 		}
-		w = &wake{until: time.Now().Add(r.wakeHold), back: make(chan struct{})}
+		w = &wake{by: by, until: time.Now().Add(r.wakeHold), back: make(chan struct{})}
 		r.wakes[serverID] = w
 		go r.runWake(serverID, w)
 	}
