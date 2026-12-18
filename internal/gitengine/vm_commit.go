@@ -35,18 +35,18 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 			err = errors.Join(err, e.markFailedCommit(run, err))
 		}
 	}()
-	staged, err := g.StageCommit(ctx, string(run))
+	stage, err := g.StageCommit(ctx, string(run))
 	if err != nil {
 		return "", vmErr(err)
 	}
-	tree, head, before := staged.Tree, staged.Head, ""
+	tree, head, before := stage.Tree, stage.Head, ""
 	if e.cfg.CarryGitWork {
-		if staged.IndexError != "" {
-			return "", fmt.Errorf("%w: %s", ErrStagingUnkept, staged.IndexError)
+		if stage.IndexError != "" {
+			return "", fmt.Errorf("%w: %s", ErrStagingUnkept, stage.IndexError)
 		}
 		// The tree stays in the VM until the checkout's carry asks for it.
-		if validObjectID(staged.Index) && staged.Index != tree {
-			before = staged.Index
+		if validObjectID(stage.Index) && stage.Index != tree {
+			before = stage.Index
 		}
 	}
 	for _, id := range []string{tree, head} {

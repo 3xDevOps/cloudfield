@@ -136,7 +136,7 @@ func (e *Engine) ForgetCheckoutHistory(ctx context.Context, key domain.RunID) er
 // commit it stages over a copy of the checkout's own index, as commitAll
 // stages into that index, and keeps the copy for CommitIndex.
 func (e *Engine) StageCheckout(ctx context.Context, key domain.RunID, evidence bool) (tree, head string, err error) {
-	tree, head, _, err = e.stageCheckout(ctx, key, evidence)
+	tree, head, _, err = e.stageGuestCheckout(ctx, key, evidence)
 	return tree, head, err
 }
 
@@ -148,10 +148,10 @@ type StagedBefore struct{ Tree, Problem string }
 // StageCommit is StageCheckout for a commit, with the index as it stood
 // before the stage.
 func (e *Engine) StageCommit(ctx context.Context, key domain.RunID) (tree, head string, before StagedBefore, err error) {
-	return e.stageCheckout(ctx, key, false)
+	return e.stageGuestCheckout(ctx, key, false)
 }
 
-func (e *Engine) stageCheckout(ctx context.Context, key domain.RunID, evidence bool) (tree, head string, before StagedBefore, err error) {
+func (e *Engine) stageGuestCheckout(ctx context.Context, key domain.RunID, evidence bool) (tree, head string, before StagedBefore, err error) {
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
 		return "", "", before, err
