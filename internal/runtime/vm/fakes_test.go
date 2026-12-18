@@ -350,9 +350,12 @@ type startCall struct {
 	argv       []string
 	properties []string
 	launch     launch
+	// at is when the call came in.
+	at time.Time
 }
 
 func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []string) error {
+	at := time.Now()
 	data, err := os.ReadFile(filepath.Join(argv[len(argv)-1], launchFile))
 	if err != nil {
 		return err
@@ -387,7 +390,7 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.started = append(u.started, startCall{name, argv, properties, l})
+	u.started = append(u.started, startCall{name, argv, properties, l, at})
 	if u.failNext {
 		u.failNext = false
 		for _, p := range properties {

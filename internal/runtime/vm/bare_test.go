@@ -125,8 +125,11 @@ func TestAStartCountsWhatIsLeftAsTheUnitStarts(t *testing.T) {
 	if err := host.Start(t.Context(), "bare-tlocal-a"); err != nil {
 		t.Fatal(err)
 	}
-	if left := runtimeMax(t, h.units.last().properties); left > time.Until(spec.EndsAt)+h.units.versionTakes/2 {
-		t.Errorf("the unit runs %s, and the VM ends in %s", left, time.Until(spec.EndsAt))
+	// What is left is read before the unit is asked for, in whole
+	// milliseconds, and well within the time the version took.
+	call := h.units.last()
+	if left, atStart := runtimeMax(t, call.properties), spec.EndsAt.Sub(call.at); left < atStart-time.Millisecond || left > atStart+h.units.versionTakes/2 {
+		t.Errorf("the unit runs %s, and the VM ended %s after the unit was asked for", left, atStart)
 	}
 	starts := len(h.units.started)
 
