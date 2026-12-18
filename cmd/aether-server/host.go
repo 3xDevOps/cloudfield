@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
@@ -31,8 +32,11 @@ import (
 
 const hostUsage = `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
        cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
+       cloudfield-server host join --fleet <file> [--token-file <file>] [--data-dir <dir>] [--no-service]
        cloudfield-server host serve [--data-dir <dir>]
        cloudfield-server host status [--data-dir <dir>]
+       cloudfield-server host selftest [--data-dir <dir>] [--profile shared|control|own]
+       cloudfield-server host drain [--data-dir <dir>] [--cancel]
        cloudfield-server host list [--config <file>]
        cloudfield-server host remove <host-id> [--config <file>]
        cloudfield-server host freeze-group [--data-dir <dir>] [--reason stopped|sleep]`
@@ -62,10 +66,18 @@ func hostCmd(args []string) error {
 	}
 	fset := flag.NewFlagSet("host "+sub, flag.ExitOnError)
 	dataDir := fset.String("data-dir", server.DefaultDataDir, "this machine's host data directory: its key, its link and the link's status")
-	var yes, noService *bool
-	if sub == "join" {
+	var yes, noService, cancel *bool
+	var fleet, tokenFile, profile *string
+	switch sub {
+	case "join":
 		yes = fset.Bool("yes", false, "join without asking; the code is still read from stdin")
 		noService = fset.Bool("no-service", false, "do not install and start "+serversetup.HostServiceName+".service; run `"+selfupdate.ServerCommand()+" host serve` yourself")
+		fleet = fset.String("fleet", "", "join the fleet service this JSON file names (url, pin, identity) instead of one server")
+		tokenFile = fset.String("token-file", "", "with --fleet: the file that holds the join token; without it the token is read from stdin")
+	case "drain":
+		cancel = fset.Bool("cancel", false, "end a drain that this command started")
+	case "selftest":
+		profile = fset.String("profile", "", "the host profile to hold this machine to: shared, control or own (the default); a machine that joined a fleet uses the fleet's")
 	}
 	if err := fset.Parse(args); err != nil {
 		return err
@@ -79,18 +91,33 @@ func hostCmd(args []string) error {
 	}
 	switch sub {
 	case "join":
-		if primary == "" {
+		if (primary == "") == (*fleet == "") || (*fleet == "" && *tokenFile != "") {
 			return errors.New(named(hostUsage))
+		}
+		if *fleet != "" {
+			return hostFleetJoin(context.Background(), os.Stdout, os.Stdin, dir, *fleet, *tokenFile, *noService)
 		}
 		return hostJoin(context.Background(), os.Stdout, os.Stdin, dir, primary, *yes, *noService)
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if _, err := fleetlink.ReadJoined(dir); err == nil {
+			return hostFleetServe(ctx, dir)
+		} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+			return err
+		}
 		return hostServe(ctx, dir)
 	case "status":
 		return hostStatus(os.Stdout, dir, time.Now())
+	case "selftest":
+		return hostSelfTest(context.Background(), os.Stdout, dir, *profile)
+	case "drain":
+		if *cancel {
+			return hostDrainCancel(os.Stdout, dir)
+		}
+		return hostDrain(os.Stdout, dir, time.Now())
 	}
-	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status or freeze-group)", sub)
+	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status, selftest, drain, list, remove or freeze-group)", sub)
 }
 
 func hostJoinCodeCmd(args []string) error {
@@ -211,6 +238,9 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	if err := hostlink.RefuseServerDataDir(dataDir); err != nil {
 		return err
 	}
+	if joined, err := fleetlink.ReadJoined(dataDir); err == nil {
+		return fmt.Errorf("this machine is worker %s of the fleet at %s and cannot also be a host of one Cloudfield server: use another machine", joined.WorkerID, joined.URL)
+	}
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
 	}
@@ -287,9 +317,17 @@ func startHostService(w io.Writer, dataDir string) error {
 
 // hostStatus prints the link as `host serve` last wrote it.
 func hostStatus(w io.Writer, dataDir string, now time.Time) error {
+	if joined, err := fleetlink.ReadJoined(dataDir); err == nil {
+		return fleetStatus(w, dataDir, joined, now)
+	} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+		return err
+	}
 	link, err := hostlink.ReadLink(dataDir)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errHostNotLinked, err)
+	}
+	if err = drainStatus(w, dataDir); err != nil {
+		return err
 	}
 	st, err := hostlink.ReadStatus(dataDir)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -295,7 +295,7 @@ func exitOn(err error) {
 	switch {
 	case errors.Is(err, serverupdate.ErrRestartUnit):
 		os.Exit(75)
-	case errors.Is(err, errNotConnected), errors.Is(err, errHostNotLinked):
+	case errors.Is(err, errNotConnected), errors.Is(err, errHostNotLinked), errors.Is(err, errFleetNotReporting):
 		os.Exit(3)
 	}
 	os.Exit(1)
