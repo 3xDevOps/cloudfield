@@ -109,6 +109,9 @@ func serveGit() error {
 	if err != nil {
 		return err
 	}
+	if cfg.Helpers {
+		svc.slots = slotPaths{records: slotRecordsDir, disks: disksDir, trees: slotTreesDir}
+	}
 	listener, err := vsock.Listen(guest.GitPort, nil)
 	if err != nil {
 		return fmt.Errorf("listen on vsock port %d: %w", guest.GitPort, err)
@@ -206,6 +209,11 @@ type gitService struct {
 	// targets are where the session sees each checkout; the checkout's
 	// owner cannot reach dir.
 	targets map[string]string
+	// slots is where the helpers' records and trees are; its records are
+	// empty in a guest booted without helpers.
+	slots slotPaths
+	// cutting serializes Cut and Park.
+	cutting sync.Mutex
 	// syncFS syncs the filesystem a directory is on.
 	syncFS func(dir string) error
 

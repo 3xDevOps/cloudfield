@@ -6,3 +6,4 @@
 !go.sum
 !cmd/aether-edge/
 !internal/
+!wire/

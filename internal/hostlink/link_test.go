@@ -341,7 +341,7 @@ func TestJoinKeepsTheLinkWhenHelloFails(t *testing.T) {
 	if err = writeJSON(statusPath(dir), Status{State: StateRefused, HostID: "host-removed"}); err != nil {
 		t.Fatal(err)
 	}
-	j, err := Join(context.Background(), dir, p.ln.Addr().String(), code)
+	j, err := Join(context.Background(), dir, p.ln.Addr().String(), code, false)
 	if err != nil || j.HelloErr == nil || j.HostID != "" {
 		t.Fatalf("join = %+v, %v; want joined with the hello error", j, err)
 	}
@@ -406,7 +406,7 @@ func TestRefusedJoinLeavesNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code); err == nil || !strings.Contains(err.Error(), "is not the Cloudfield server the join code named") {
+	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, false); err == nil || !strings.Contains(err.Error(), "is not the Cloudfield server the join code named") {
 		t.Fatalf("join with another server's code = %v", err)
 	}
 	if _, err = os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {

@@ -31,6 +31,8 @@ type forward struct {
 	mu sync.Mutex
 	// listener is nil while the host socket does not answer.
 	listener net.Listener
+	// stopped keeps a forward that stop ended from listening again.
+	stopped bool
 }
 
 // forwardSockets listens on every configured socket and relays each
@@ -81,6 +83,9 @@ func (f *forward) listen() error {
 func (f *forward) open() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stopped {
+		return nil
+	}
 	if f.overlay && f.bound() {
 		if err := unix.Unmount(f.Path, unix.MNT_DETACH); err != nil {
 			return fmt.Errorf("unbind the previous socket: %w", err)
@@ -107,6 +112,18 @@ func (f *forward) open() error {
 	f.listener = listener
 	go f.serve(listener)
 	return nil
+}
+
+// stop closes the listener for good. Connections it accepted end with
+// their clients.
+func (f *forward) stop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = true
+	if f.listener != nil {
+		_ = f.listener.Close()
+		f.listener = nil
+	}
 }
 
 func (f *forward) bind() error {
@@ -212,6 +229,12 @@ func (f *forward) hostDown() {
 			if probe, err := vsock.Dial(vsock.Host, f.Port, nil); err == nil {
 				_ = probe.Close()
 				break
+			}
+			f.mu.Lock()
+			stopped := f.stopped
+			f.mu.Unlock()
+			if stopped {
+				return
 			}
 			time.Sleep(delay)
 		}

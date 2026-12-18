@@ -127,6 +127,9 @@ type engine struct {
 	captured map[string]bool
 	events   map[string]runtime.MemoryEvents
 	relays   map[string]*relay
+	// helperRelays holds each VM's relays for its helpers' sockets, by
+	// vsock port.
+	helperRelays map[string]map[uint32]*helperRelay
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
 	// startPriority ends the raised CPU weight of each VM this server
@@ -153,7 +156,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
-		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
+		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
@@ -271,6 +274,9 @@ type options struct {
 	// Lifetime has systemd end the VM after it, even when no server is
 	// left to: the VM of a check that a crash interrupted.
 	Lifetime time.Duration
+	// EndsAt has systemd end the VM at that time, however often the VM or
+	// this machine started before it.
+	EndsAt time.Time
 	// OwnedDirs are made in the VM, owned by the spec's user, before the
 	// main process starts.
 	OwnedDirs []string
@@ -289,6 +295,11 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	}
 	if _, ok := vmkind.Of(opts.Kind); !ok {
 		return "", fmt.Errorf("vm runtime: create %s: %q is not a kind of VM", key, opts.Kind)
+	}
+	if opts.Kind == vmkind.Bare {
+		if err = checkBare(key, spec, opts, time.Now()); err != nil {
+			return "", fmt.Errorf("vm runtime: create %s: %w", key, err)
+		}
 	}
 	memMiB, err := memoryMiB(spec.MemoryLimitBytes)
 	if err != nil {
@@ -323,13 +334,16 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", fmt.Errorf("vm runtime: root disk: %w", err)
 	}
-	size := int64(dataDiskBytes)
-	if opts.Kind == vmkind.Session {
-		size = sessionDataDiskBytes
-	}
-	data, err := e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent)
-	if err != nil {
-		return "", fmt.Errorf("vm runtime: data disk: %w", err)
+	// A bare VM is its image alone: it has no disk of its own to write.
+	var data vmimage.Disk
+	if opts.Kind != vmkind.Bare {
+		size := int64(dataDiskBytes)
+		if opts.Kind == vmkind.Session {
+			size = sessionDataDiskBytes
+		}
+		if data, err = e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent); err != nil {
+			return "", fmt.Errorf("vm runtime: data disk: %w", err)
+		}
 	}
 	var cache vmimage.Disk
 	if m, ok := cacheMount(spec.Mounts); ok {
@@ -356,7 +370,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		SetupScript: spec.SetupScript, SecretEnv: spec.SecretEnv, NestedDocker: spec.NestedDocker, Sudo: spec.Sudo,
 		CPUs: cpus, CPULimit: limit, MemoryMiB: memMiB, PidsLimit: spec.PidsLimit, Checkouts: shared, CheckoutDisks: disks, Mounts: spec.Mounts, Programs: spec.Programs, Net: index, Egress: spec.Egress,
 		CacheUnpublished: spec.CacheUnpublished,
-		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
+		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
 	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
@@ -512,7 +526,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	rec.Booted, rec.Exited, rec.Frozen = true, false, false
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
-	if err = e.store(rec); err != nil {
+	if err = e.reserveWake(rec); err != nil {
 		return err
 	}
 	if err = e.launch(ctx, rec, l); err != nil {
@@ -543,6 +557,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	if err != nil {
 		return launch{}, err
 	}
+	e.stopHelperRelays(rec.Key)
 	if err = linkSockets(e.dir(rec.Key), p.links); err != nil {
 		return launch{}, err
 	}
@@ -554,7 +569,10 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	if err != nil {
 		return launch{}, fmt.Errorf("vm runtime: helper disk: %w", err)
 	}
-	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}, {rec.Data, "data", false}}
+	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}}
+	if rec.Data.Path != "" {
+		disks = append(disks, attached{rec.Data, "data", false})
+	}
 	checkouts := make([]guest.CheckoutMount, len(rec.CheckoutDisks))
 	for i, c := range rec.CheckoutDisks {
 		disks = append(disks, attached{c.Disk, checkoutSerial(i), false})
@@ -575,7 +593,8 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	}
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
-		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)),
+		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
+		Helpers: e.cfg.Helpers && rec.session(),
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})
@@ -706,7 +725,7 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err := writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
+	if err = writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -721,9 +740,6 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	}
 	if rec.CPULimit > 0 {
 		properties = append(properties, fmt.Sprintf("CPUQuota=%d%%", int(math.Ceil(rec.CPULimit*100))))
-	}
-	if rec.Lifetime > 0 {
-		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
 	}
 	// A spare no member has claimed starts beside the launch it follows,
 	// and nobody waits for it.
@@ -762,6 +778,31 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	}
 	if ahead {
 		e.limitStartPriority(rec.Key)
+	}
+	// Worked out last: what came before can take long, and a VM never
+	// starts past its end.
+	now := time.Now()
+	// A lifetime beside an end runs from the first boot. The end it gives
+	// is written down before the boot, so that no later start moves it.
+	if rec.Lifetime > 0 && !rec.EndsAt.IsZero() {
+		if end := now.Add(rec.Lifetime); end.Before(rec.EndsAt) {
+			rec.EndsAt = end
+		}
+		rec.Lifetime = 0
+		if storeErr := e.store(rec); storeErr != nil {
+			return storeErr
+		}
+	}
+	// Read again: writing the end down took time too.
+	lifetime, endErr := lifetimeLeft(rec, time.Now())
+	if endErr != nil {
+		return endErr
+	}
+	switch {
+	case !rec.EndsAt.IsZero():
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%dms", lifetime.Milliseconds()))
+	case lifetime > 0:
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(lifetime.Seconds())))
 	}
 	return e.units.Start(ctx, unitName(rec.Key), argv, properties)
 }
