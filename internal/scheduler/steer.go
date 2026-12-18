@@ -764,6 +764,15 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 			slog.Warn("scheduler: read the terminal before the pause", "run", run, "error", err)
 		}
 	}
+	// The session holds its awake session until its sandbox is frozen.
+	s.mu.Lock()
+	entry.pausing = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		entry.pausing = false
+		s.mu.Unlock()
+	}()
 	if s.cfg.Control != nil {
 		if _, err := s.cfg.Control.RevokeRunSurfaces(string(run), func() error { s.setPaused(entry, true); return nil }); err != nil {
 			return err

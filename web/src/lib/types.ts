@@ -2879,11 +2879,15 @@ export interface AwakeSettings {
 export interface ServerAwakeSettings {
   settings: AwakeSettings
   effective: AwakeSettings
+  /** What `effective` would be with nothing saved: what an empty field leaves in force. */
+  defaults: AwakeSettings
   awake: number
   cores: number
   cores_are_threads?: boolean
   /** The operator owns the settings: `effective` is what to show, and a set is refused. */
   managed?: boolean
+  /** The most new sessions that may begin in each window before `start_brakes` holds an unattended one, on or off. */
+  start_limits: { minute: number; hour: number; day: number }
 }
 
 /** server.awake: the awake sessions the caller may read, the one awake

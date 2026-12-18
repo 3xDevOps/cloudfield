@@ -59,7 +59,7 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 		case w.MaxAwakeSessions < 0 || w.MaxWaitingStarts < 0 || w.StartWaitSeconds < 0 || w.MaxSpares < 0:
 			return nil, invalidParams(method + ": max_awake_sessions, max_waiting_starts, start_wait_seconds and max_spares must be 0 or more")
 		case w.StartWaitSeconds > int64(domain.MaxStartWait/time.Second):
-			return nil, invalidParams(fmt.Sprintf("%s: start_wait_seconds must be at most %d (30 days), not %d", method, int64(domain.MaxStartWait/time.Second), w.StartWaitSeconds))
+			return nil, invalidParams(fmt.Sprintf("%s: start_wait_seconds must be at most %d, not %d", method, int64(domain.MaxStartWait/time.Second), w.StartWaitSeconds))
 		case !cpus(w.CPUFloor) || !cpus(w.HostCPUReserve):
 			return nil, invalidParams(fmt.Sprintf("%s: cpu_floor and host_cpu_reserve must be between 0 and the server's %d cores", method, cores))
 		case w.SessionSliceWeight != 0 && (w.SessionSliceWeight < 1 || w.SessionSliceWeight > 10000):
@@ -82,11 +82,19 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	effective := scheduler.EffectiveAwake(settings, s.cfg.Operator.Status())
+	operator := s.cfg.Operator.Status()
+	effective, defaults := scheduler.EffectiveAwake(settings, operator), scheduler.EffectiveAwake(domain.AwakeSettings{}, operator)
+	builders, err := s.cfg.Store.CountBuilders(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	var limits protocol.StartLimits
+	limits.Minute, limits.Hour, limits.Day = scheduler.StartLimits(effective.MaxAwakeSessions, builders)
 	effective.MaxWaitingStarts, effective.StartWait, effective.MaxSpares = effective.WaitingStarts(), effective.Wait(), effective.Spares()
+	defaults.MaxWaitingStarts, defaults.StartWait, defaults.MaxSpares = defaults.WaitingStarts(), defaults.Wait(), defaults.Spares()
 	return protocol.ServerAwakeSettings{
-		Settings: wireAwakeSettings(settings), Effective: wireAwakeSettings(effective),
-		Awake: len(s.cfg.Runs.AwakeSessions()), Cores: cores, CoresAreThreads: !physical, Managed: managed,
+		Settings: wireAwakeSettings(settings), Effective: wireAwakeSettings(effective), Defaults: wireAwakeSettings(defaults),
+		Awake: len(s.cfg.Runs.AwakeSessions()), Cores: cores, CoresAreThreads: !physical, Managed: managed, StartLimits: limits,
 	}, nil
 }
 

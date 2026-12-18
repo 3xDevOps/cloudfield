@@ -400,6 +400,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if claimed != nil && !opts.Scheduled {
 			target = &kind
 		}
+		if claimed != nil {
+			awake.name(claimed.ID)
+		}
 		if claimed != nil || claimErr != nil {
 			return claimed, claimErr
 		}
@@ -1131,6 +1134,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		entry.killShown = true
 	}
 	s.mu.Unlock()
+	s.watchCreated(cid)
 	if unshown {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
 	}

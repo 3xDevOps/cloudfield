@@ -182,6 +182,10 @@ type Config struct {
 	// beyond the rule chip. It takes effect only while AssistantMemory is
 	// on.
 	AssistantScreens bool
+	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
+	// commit cannot hold goes to the session's private archive and comes
+	// back in its next sandbox. Off, its checkout is kept for that work.
+	CarryGitWork bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -230,6 +234,9 @@ type Config struct {
 	FirstEventGrace  time.Duration
 	StreamQuietGrace time.Duration
 	PollInterval     time.Duration
+	// LimitNotices is limit-notices: a session's agent is told of the
+	// limits the session runs into, and run.size answers.
+	LimitNotices     bool
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
@@ -493,6 +500,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:              s.bus,
 		EventLog:         s.log,
 		RemoveCheckout:   removeAgentFiles,
+		CarryGitWork:     cfg.CarryGitWork,
 		VM:               vmCheckouts,
 		View:             s.gitView,
 		Refusals:         s.db,
@@ -678,6 +686,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		FirstEventGrace:      cfg.FirstEventGrace,
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
+		LimitNotices:         cfg.LimitNotices,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,

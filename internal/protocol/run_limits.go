@@ -87,18 +87,31 @@ type ServerAwakeSettingsParams struct {
 
 // ServerAwakeSettings is the result of MethodServerAwakeSettings. Effective
 // is Settings under the operator's policy, where the server has one, with
-// each 0 that has a default replaced by it. Managed says the operator owns
-// the settings, so a set is refused. Awake is how
+// each 0 that has a default replaced by it. Defaults is what Effective
+// would be with nothing stored: what clearing a setting leaves in force.
+// Managed says the operator owns
+// the settings, so a set is refused. StartLimits are what start_brakes
+// allows, on or off, under the settings in force. Awake is how
 // many sessions are awake now. Cores is what the CPU floor divides: the
 // physical cores the server may run on, or with CoresAreThreads its logical
 // CPUs, where the host's cores could not be counted.
 type ServerAwakeSettings struct {
 	Settings        AwakeSettings `json:"settings"`
 	Effective       AwakeSettings `json:"effective"`
+	Defaults        AwakeSettings `json:"defaults"`
 	Awake           int           `json:"awake"`
 	Cores           int           `json:"cores"`
 	CoresAreThreads bool          `json:"cores_are_threads,omitempty"`
 	Managed         bool          `json:"managed,omitempty"`
+	StartLimits     StartLimits   `json:"start_limits"`
+}
+
+// StartLimits are the most new sessions that may begin in each window
+// before start_brakes holds an unattended one.
+type StartLimits struct {
+	Minute int `json:"minute"`
+	Hour   int `json:"hour"`
+	Day    int `json:"day"`
 }
 
 // MethodServerAwake lists the sessions awake now, for a member whose start

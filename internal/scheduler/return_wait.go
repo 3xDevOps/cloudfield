@@ -78,6 +78,8 @@ func (s *Scheduler) returnsWaiting() []returnAsk {
 		case e.returnWaits == nil || e.starting != nil:
 		case !e.gone || e.status.Terminal():
 			e.returnWaits = nil
+		case e.personPaused:
+			// Nothing builds it until its Resume, so it takes no place.
 		default:
 			asks = append(asks, returnAsk{
 				ask:     domain.StartAsk{Run: e.runID, Member: e.memberID, Unattended: e.returnWaits.Unattended, AskedAt: e.returnWaits.Since},

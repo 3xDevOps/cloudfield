@@ -55,6 +55,10 @@ func (diskInCheckout) InstallVMCheckoutHead(context.Context, domain.RunID, *gues
 
 func (diskInCheckout) CheckoutReset(domain.RunID, guest.Reset) error { return nil }
 
+func (diskInCheckout) RestoreVMCheckoutCarry(context.Context, domain.RunID, *guest.Git) error {
+	return nil
+}
+
 // TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack launches a VM of
 // every kind and inspects each disk the engine hands Cloud Hypervisor: each
 // names its format, every disk but the server's qcow2 overlays is raw with

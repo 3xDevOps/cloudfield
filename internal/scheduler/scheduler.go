@@ -168,6 +168,9 @@ type Config struct {
 	StreamQuietGrace     time.Duration // default 5m; see Config.stallLimit
 	PollInterval         time.Duration
 	StopGrace            time.Duration // default 10s
+	// LimitNotices tells a session's agent of the limits the session runs
+	// into and answers run.size.
+	LimitNotices bool
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -319,7 +322,8 @@ type Scheduler struct {
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
-	oom oomWatcher
+	oom  oomWatcher
+	held cpuHolds
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.
@@ -1045,6 +1049,8 @@ type supervised struct {
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
 	gone bool
+	// pausing is set while Pause freezes the sandbox.
+	pausing bool
 	// yielding marks the next sleep as one a start that waits asked for:
 	// it does not wait out the sleep delay.
 	yielding   bool
@@ -1335,6 +1341,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Before the spares are recovered, which the settings limit.
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		slog.Warn("scheduler: apply the awake settings", "error", err)
+	}
 	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
@@ -1344,16 +1354,14 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
-	s.noteUsage("recovery")
+	// Reconcile usage and rank waiting returns before admitting starts.
+	s.noteAwake("recovery")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
 	s.goMove(func() { s.takeUpHalted(s.superCtx) })
 	// Only now is every container that may mount a login known.
 	if err := s.ReconcileLogins(ctx, ""); err != nil {
 		slog.Warn("scheduler: reconcile member logins after recovery", "error", err)
-	}
-	if err := s.ApplyAwakeSettings(watchCtx); err != nil {
-		slog.Warn("scheduler: apply the awake settings", "error", err)
 	}
 	watched := make(chan struct{})
 	go func() {
@@ -1417,6 +1425,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
+			s.retellLimits(ctx)
 			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)

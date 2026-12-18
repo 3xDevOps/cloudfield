@@ -3,9 +3,11 @@ package templates
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -140,6 +142,81 @@ func TestScheduleMissedWhileDownIsSkippedNotCaughtUp(t *testing.T) {
 	}
 	if n := runs.count(); n != 1 {
 		t.Fatalf("launches after the next real slot = %d, want exactly one", n)
+	}
+}
+
+// waitingLauncher refuses its launches for want of an awake session until
+// free is set, and counts the tries and the launches.
+type waitingLauncher struct {
+	free            atomic.Bool
+	tries, launches atomic.Int32
+}
+
+func (l *waitingLauncher) LaunchWithOptions(_ context.Context, workspace domain.WorkspaceID, member, _ domain.MemberID, task, harness string, mode domain.LaunchMode, _ domain.LaunchOptions) (*domain.Run, error) {
+	l.tries.Add(1)
+	if !l.free.Load() {
+		return nil, fmt.Errorf("%w: 1 of 1 awake", domain.ErrNoAwakeSession)
+	}
+	l.launches.Add(1)
+	return &domain.Run{ID: "run_1", WorkspaceID: workspace, MemberID: member, Task: task, Harness: harness, Mode: mode, BaseBranch: "main"}, nil
+}
+
+// A fire refused for want of an awake session is not lost until the next
+// slot: it is tried at each scan and starts once, when a session is free.
+func TestAScheduledFireRefusedAnAwakeSessionStartsOnceWhenOneIsFree(t *testing.T) {
+	ctx := context.Background()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	bus, err := events.NewInProc(ctx, nil)
+	if err != nil {
+		t.Fatalf("bus: %v", err)
+	}
+	defer func() { _ = bus.Close() }()
+	m := &domain.Member{DisplayName: "Ada", PublicKey: testPublicKey, Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err = db.CreateMember(ctx, m); err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+	ws := &domain.Workspace{Name: "proj", Environment: domain.WorkspaceEnvironment{}, BaseBranch: domain.DefaultBaseBranch}
+	if err = db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	tpl := &store.Template{WorkspaceID: ws.ID, Name: "daily", Task: "sweep", Harness: "claude", Mode: domain.LaunchHeadless}
+	if err = db.SaveTemplate(ctx, tpl); err != nil {
+		t.Fatalf("save template: %v", err)
+	}
+	sc := &store.Schedule{TemplateID: tpl.ID, Cron: "0 4 * * *", MemberID: m.ID}
+	if err = db.SaveSchedule(ctx, sc, true); err != nil {
+		t.Fatalf("save schedule: %v", err)
+	}
+	clock := &fakeClock{t: time.Date(2026, 8, 13, 3, 30, 0, 0, time.UTC)}
+	runs := &waitingLauncher{}
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Interval: 5 * time.Millisecond, Now: clock.now})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err = svc.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	clock.set(time.Date(2026, 8, 13, 4, 0, 1, 0, time.UTC))
+	deadline := time.Now().Add(5 * time.Second)
+	for runs.tries.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if tries, launches := runs.tries.Load(), runs.launches.Load(); tries < 3 || launches != 0 {
+		t.Fatalf("with no awake session free: %d tries, %d launches; want the fire tried again at each scan and nothing launched", tries, launches)
+	}
+	runs.free.Store(true)
+	for runs.launches.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if launches := runs.launches.Load(); launches != 1 {
+		t.Fatalf("launches once a session is free = %d; want exactly one", launches)
 	}
 }
 

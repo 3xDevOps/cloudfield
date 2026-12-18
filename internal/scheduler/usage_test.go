@@ -75,6 +75,12 @@ func TestUsageAwakeChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	hold.release()
+	launch, err := e.sched.admitLaunch(ctx, domain.StartAsk{Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch.name("named")
+	launch.release()
 	e.sched.noteAwake("observed")
 	mu.Lock()
 	defer mu.Unlock()
@@ -87,6 +93,8 @@ func TestUsageAwakeChanges(t *testing.T) {
 		{r.ID, "asleep", "awake"},
 		{"other", "none", "awake"},
 		{"other", "awake", "none"},
+		{"named", "none", "awake"},
+		{"named", "awake", "none"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("changes: %+v", got)
@@ -113,10 +121,10 @@ func TestUsageRecoveryReplacesStaleSlots(t *testing.T) {
 		s.runs[id] = &supervised{runID: id, memberID: "owner", status: domain.RunRunning}
 	}
 	s.mu.Unlock()
-	s.noteUsage("recovery")
+	s.noteAwake("recovery")
 	s.recovering.Store(false)
 	s.noteAwake("observed")
-	if len(got) != 2 || got[0].Run != "stale" || got[0].To != "none" || got[1].Run != "new" || got[1].To != "awake" || got[0].At != got[1].At {
+	if len(got) != 2 || got[0].Cause != "recovery" || got[0].Run != "stale" || got[0].To != "none" || got[1].Run != "new" || got[1].To != "awake" || got[0].At != got[1].At {
 		t.Fatalf("recovery: %+v", got)
 	}
 }
