@@ -844,6 +844,9 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	e.mu.Lock()
 	delete(e.captureIDs, run)
 	e.mu.Unlock()
+	if err = e.forgetForkPoint(ctx, run); err != nil {
+		return fmt.Errorf("gitengine: forget the fork point of session %s: %w", run, err)
+	}
 	if metaErr := os.Remove(meta); metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, metaErr)
 	}

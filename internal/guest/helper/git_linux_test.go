@@ -126,6 +126,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.bus, p.diffs = bus, sub.Events()
 	p.host, err = gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"), Bus: bus,
+		CarryGitWork: pairCarriesGitWork,
 		VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
 			if p.gone.Load() {
 				return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, runtime.ErrNotFound)

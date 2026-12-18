@@ -35,6 +35,10 @@ func (c gitCheckouts) InstallVMCheckoutHead(ctx context.Context, key domain.RunI
 	return c.s.git.InstallVMCheckoutHead(ctx, key, g)
 }
 
+func (c gitCheckouts) RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g *guest.Git) error {
+	return c.s.git.RestoreVMCheckoutCarry(ctx, key, g)
+}
+
 // DefaultVMKernel is where the guest kernel a release ships is installed.
 const DefaultVMKernel = "/usr/local/lib/aether/vmlinux"
 

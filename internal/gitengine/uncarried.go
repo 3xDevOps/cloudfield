@@ -231,6 +231,11 @@ func checkoutOperationsIn(gitDir *os.Root, dir, where string) ([]UncarriedWork, 
 // a packed one, leaving out any whose value is not a commit id, and those
 // at or below one of the names in skip, which are not read.
 func checkoutRefs(gitDir *os.Root, root string, skip ...string) (map[string]string, error) {
+	return checkoutRefsWithin(gitDir, root, maxUncarriedRefs, skip)
+}
+
+// checkoutRefsWithin is checkoutRefs that reads at most limit entries.
+func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip []string) (map[string]string, error) {
 	refs := map[string]string{}
 	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -254,18 +259,18 @@ func checkoutRefs(gitDir *os.Root, root string, skip ...string) (map[string]stri
 	}
 	defer func() { _ = dir.Close() }()
 	seen := 0
-	return refs, looseRefs(dir, root, "", &seen, refs, skip)
+	return refs, looseRefs(dir, root, "", limit, &seen, refs, skip)
 }
 
 // looseRefs adds the loose refs under dir, root/prefix in the git folder,
-// named from prefix, to refs. seen counts the entries read, which
-// maxUncarriedRefs bounds. An entry named in skip is passed over.
-func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]string, skip []string) error {
+// named from prefix, to refs. seen counts the entries read, which limit
+// bounds. An entry named in skip is passed over.
+func looseRefs(dir *os.Root, root, prefix string, limit int, seen *int, refs map[string]string, skip []string) error {
 	list, err := dir.Open(".")
 	if err != nil {
 		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
 	}
-	entries, err := list.ReadDir(maxUncarriedRefs + 1)
+	entries, err := list.ReadDir(limit + 1)
 	_ = list.Close()
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
@@ -276,8 +281,8 @@ func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]str
 			continue
 		}
 		*seen++
-		if *seen > maxUncarriedRefs {
-			return fmt.Errorf("gitengine: the checkout has more than %d entries under %s", maxUncarriedRefs, root)
+		if *seen > limit {
+			return fmt.Errorf("gitengine: the checkout has more than %d entries under %s", limit, root)
 		}
 		switch {
 		case entry.IsDir():
@@ -285,7 +290,7 @@ func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]str
 			if openErr != nil {
 				return fmt.Errorf("gitengine: open checkout %s/%s: %w", root, name, openErr)
 			}
-			err = looseRefs(sub, root, name+"/", seen, refs, skip)
+			err = looseRefs(sub, root, name+"/", limit, seen, refs, skip)
 			_ = sub.Close()
 			if err != nil {
 				return err
@@ -370,20 +375,44 @@ func (e *Engine) worktreeDirty(ctx context.Context, key domain.RunID, checkout, 
 // returned: guest.ErrGuestCheckOutdated for a guest older than the check,
 // and ctx's error, around git's, for one ctx ended.
 func (e *Engine) CheckUncarried(ctx context.Context, run domain.RunID) error {
+	_, err := e.CheckAndCarry(ctx, run)
+	return err
+}
+
+// CheckoutCarry is what this check carried of one checkout: the session's,
+// or an extra repository's. Carry is nil when the check found, and proved,
+// that the checkout has no git work to carry.
+type CheckoutCarry struct {
+	Key   domain.RunID
+	Carry *Carry
+}
+
+// CheckAndCarry is CheckUncarried, and returns one CheckoutCarry for each
+// checkout whose git work this very check listed with the carry option on:
+// never an earlier check's carry. A checkout that is gone, one the check
+// could not list and one whose carry failed or could not be verified have
+// none, and the last two are in the error.
+func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]CheckoutCarry, error) {
+	var carries []CheckoutCarry
 	one := func(key domain.RunID) error {
 		found, checked, err := e.uncarried(ctx, key)
 		if !checked {
 			return err
 		}
 		if err == nil && e.cfg.CarryGitWork {
-			found, err = e.carryUncarried(ctx, key, found)
+			var carried *Carry
+			var listed bool
+			if found, carried, listed, err = e.carryUncarried(ctx, key, found); err == nil && listed {
+				carries = append(carries, CheckoutCarry{Key: key, Carry: carried})
+			}
 		}
 		if err != nil && ctx.Err() != nil {
 			err = fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
 		return errors.Join(err, e.recordUncarried(key, found, err))
 	}
-	return errors.Join(one(run), e.eachExtra(run, false, one))
+	err := errors.Join(one(run), e.eachExtra(run, false, one))
+	return carries, err
 }
 
 // uncarried is what key's checkout holds that a commit cannot carry and no
@@ -467,33 +496,34 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	}), true, nil
 }
 
-// carryUncarried carries the git work of key's checkout, a folder on this
-// machine, and drops from found what its carry holds: each stash, each
-// linked worktree's head and each operation in progress, whose position
-// no release keeps. A checkout whose files a linked worktree or a nested
-// repository holds is kept for them as before.
-func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []UncarriedWork) ([]UncarriedWork, error) {
+// carryUncarried carries the git work of key's checkout and drops from
+// found what its carry holds: each stash, each linked worktree's head and
+// each operation in progress, whose position no release keeps. A checkout
+// whose files a linked worktree or a nested repository holds is kept for
+// them as before. listed is false for a checkout whose workspace
+// repository is gone, which has nothing to carry into.
+func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []UncarriedWork) (_ []UncarriedWork, carried *Carry, listed bool, err error) {
 	meta, err := e.readRunMeta(key)
-	if err != nil || meta.VM {
-		return found, err
+	if err != nil {
+		return found, nil, false, err
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if errors.Is(err, ErrRepoNotFound) {
-		return found, nil
+		return found, nil, false, nil
 	}
 	if err != nil {
-		return found, err
+		return found, nil, false, err
 	}
-	carried, err := e.carryCheckout(ctx, key, meta, repo)
+	carried, err = e.carryCheckout(ctx, key, meta, repo)
 	if err != nil {
-		return found, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
+		return found, nil, false, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}
-	if !carried {
-		return found, nil
+	if carried == nil {
+		return found, nil, true, nil
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
-		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedOperation}, w.Kind)
-	}), nil
+		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedDirtyWorktree, uncarriedOperation}, w.Kind)
+	}), carried, true, nil
 }
 
 // recordUncarried writes found, and failure when the check failed or ran

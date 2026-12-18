@@ -831,6 +831,11 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 			gitErr = g.Setup(setupCtx, checkouts)
 			cancel()
 		}
+		for _, c := range checkouts {
+			if gitErr == nil && c.Head != "" {
+				gitErr = e.cfg.CheckoutDisks.RestoreVMCheckoutCarry(upCtx, domain.RunID(c.Key), g)
+			}
+		}
 		if gitErr != nil {
 			return fmt.Errorf("vm runtime: set up the checkouts of VM %s: %w", rec.Key, gitErr)
 		}

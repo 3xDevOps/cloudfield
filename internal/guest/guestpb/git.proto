@@ -87,6 +87,11 @@ service Git {
   // does not hold, a linked worktree with uncommitted files, and a merge,
   // rebase, cherry-pick or revert in progress.
   rpc Uncarried(UncarriedRequest) returns (UncarriedReply);
+  // Carry lists the checkout's git work that a commit of its files does
+  // not hold: its HEAD, its refs, its stashes, the heads of its linked
+  // worktrees and of an operation in progress. The listing comes in parts,
+  // each within one message's size; the first holds the HEAD.
+  rpc Carry(CarryRequest) returns (stream CarryReply);
 }
 
 // GitFailure is the status detail of a call that failed for a reason the
@@ -252,6 +257,11 @@ message StageRequest {
 message StageReply {
   string tree = 1;
   string head = 2;
+  // staged, for a commit, is the tree of the checkout's index as it stood
+  // before the stage. When git cannot write one, as for an index with
+  // conflicts, staged is empty and staged_error is git's reason.
+  string staged = 3;
+  string staged_error = 4;
 }
 
 message RefUpdate {
@@ -273,6 +283,15 @@ message InstallChunk {
   // them to disk before it applies updates. A helper from before the field
   // syncs every pack.
   bool unsynced = 6;
+  // stashes are stored, in this order, as git stash store does, after the
+  // updates: the last is the checkout's newest stash.
+  repeated Stash stashes = 7;
+}
+
+// Stash is one stash for Install to store: its commit and its message.
+message Stash {
+  string commit = 1;
+  string message = 2;
 }
 
 message InstallReply {}
@@ -405,4 +424,33 @@ message UncarriedWork {
 
 message UncarriedReply {
   repeated UncarriedWork work = 1;
+}
+
+message CarryRequest {
+  string key = 1;
+}
+
+// CarriedRef is one name Carry found and the object it names.
+message CarriedRef {
+  string name = 1;
+  string id = 2;
+}
+
+message CarryReply {
+  // head_ref is the ref HEAD names, or "HEAD" when it is detached.
+  string head_ref = 1;
+  string head = 2;
+  // refs are named below refs/, without the stash, the remote-tracking
+  // refs of origin and refs/aether/.
+  repeated CarriedRef refs = 3;
+  // stashes are the stash commits, newest first.
+  repeated string stashes = 4;
+  // worktrees are the linked worktrees by their records, with their heads.
+  repeated CarriedRef worktrees = 5;
+  // operations are the commits an unfinished merge, rebase, cherry-pick or
+  // revert names, each by the file that holds it.
+  repeated CarriedRef operations = 6;
+  // staged are, by linked worktree, the tree of its own index when the
+  // worktree's entry, a commit made of its files, holds another.
+  repeated CarriedRef staged = 7;
 }
