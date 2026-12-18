@@ -2,8 +2,8 @@
 // fleet: it puts the worker's checks behind the fleet link's hooks, and
 // names the team a controller's call acts for from the link the call came
 // on. It opens no connection and listens for none: whatever carries a
-// controller's calls opens a link with the worker's checks and hands it
-// over with WithLink.
+// controller's calls opens a link with OpenLink and hands it over with
+// WithLink.
 package fleetsession
 
 import (
@@ -34,6 +34,11 @@ type Parts struct {
 	// Enforcer holds each team on this machine to what the operator's
 	// documents say.
 	Enforcer workercheck.Enforcer
+	// Ready is nil while this machine's own self-test, run by the fleet
+	// link that serves it now, says it may take a new VM: not before that
+	// test, not once it refused, not while the machine drains. It answers
+	// from this process, never from a file an earlier one left.
+	Ready func() error
 }
 
 func (p Parts) check() error {
@@ -47,6 +52,9 @@ func (p Parts) check() error {
 	if p.Enforcer == nil {
 		missing = append(missing, "what holds a team to its limits")
 	}
+	if p.Ready == nil {
+		missing = append(missing, "what says its self-test passed")
+	}
 	if len(missing) != 0 {
 		return fmt.Errorf("fleet sessions: this machine lacks %s", strings.Join(missing, ", "))
 	}
@@ -57,14 +65,18 @@ func (p Parts) check() error {
 type Sessions struct {
 	worker *workercheck.Worker
 	limits *applied
+	ready  func() error
 	// keys is set by StartLinked: the keys the fleet link's Serve trusts.
 	keys *fleetlink.LiveKeys
 
+	// mu is held while a link is opened, so a deny list is never marked
+	// owed between the check for it and the link.
 	mu sync.Mutex
 	// denyOwed is set while the checks have not taken the deny list the
 	// fleet link holds: the link writes a list before it hands it on, so
 	// what the checks hold may be older.
 	denyOwed bool
+	closed   bool
 }
 
 // applied is the Enforcer the checks act through, and which teams it now
@@ -130,16 +142,16 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if err = w.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("fleet sessions: put back in force what this machine holds: %w", err)
 	}
-	return &Sessions{worker: w, limits: limits, denyOwed: joined.DenyListEnvelope != ""}, nil
+	return &Sessions{worker: w, limits: limits, ready: parts.Ready, denyOwed: joined.DenyListEnvelope != ""}, nil
 }
 
 // StartLinked is Start with the keys the fleet link's Serve trusts, for
 // the one Serve at a time that runs with the Options of what it returns.
-// While none runs, or the one that does could not keep its keys, no call
-// names a team and no VM starts.
-func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer) (*Sessions, error) {
+// While none runs, or the one that does could not keep its keys, no
+// controller opens a link. A link opened earlier goes on.
+func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, ready func() error) (*Sessions, error) {
 	keys := &fleetlink.LiveKeys{}
-	s, err := Start(ctx, dataDir, joined, Parts{Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer})
+	s, err := Start(ctx, dataDir, joined, Parts{Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer, Ready: ready})
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +172,9 @@ func (s *Sessions) Options(opts fleetlink.Options) fleetlink.Options {
 }
 
 func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
+	s.mu.Lock()
+	s.denyOwed = true
+	s.mu.Unlock()
 	err := s.worker.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -167,40 +182,68 @@ func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, en
 	return err
 }
 
-// linked is nil while the fleet link serves this machine with an identity
-// key in force, and the checks hold the deny list the link holds.
-func (s *Sessions) linked() error {
-	if s.keys != nil && len(s.keys.Identity(time.Now())) == 0 {
-		return errors.New("fleet sessions: this machine's fleet link is not serving it, or holds no identity key in force")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.denyOwed {
+// open is nil until Close, while the checks hold the deny list the fleet
+// link holds. s.mu is held.
+func (s *Sessions) open() error {
+	switch {
+	case s.closed:
+		return errors.New("fleet sessions: this machine's session service is shut down")
+	case s.denyOwed:
 		return errors.New("fleet sessions: the deny list this machine's fleet link holds is not in force")
 	}
 	return nil
 }
 
-// Worker is the checks a controller's connection opens its link with.
-func (s *Sessions) Worker() *workercheck.Worker { return s.worker }
+// Close shuts the session path down: every later call, link and start is
+// refused.
+func (s *Sessions) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+}
+
+// OpenLink opens a link for the controller that presents certificate with
+// the host key hostKey, as the worker's checks do, and cut holds the links
+// that closed. It asks them only while the deny list the fleet link holds
+// is in force and an identity key is: a certificate refused here raises no
+// team's epoch and closes no link.
+func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time) (link *workercheck.Link, cut []*workercheck.Link, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = s.open(); err != nil {
+		return nil, nil, err
+	}
+	if s.keys != nil && len(s.keys.Identity(now)) == 0 {
+		return nil, nil, errors.New("fleet sessions: this machine's fleet link is not serving it, or holds no identity key in force")
+	}
+	return s.worker.OpenLink(certificate, hostKey, now)
+}
+
+// CloseLink ends l. Every later call on it is refused.
+func (s *Sessions) CloseLink(l *workercheck.Link) { s.worker.CloseLink(l) }
 
 type linkKey struct{}
 
-// WithLink is ctx for a call that came on l, a link the worker's checks
-// opened for the connection the call came on.
+// WithLink is ctx for a call that came on l, a link OpenLink returned for
+// the connection the call came on.
 func WithLink(ctx context.Context, l *workercheck.Link) context.Context {
 	return context.WithValue(ctx, linkKey{}, l)
 }
 
 // Team is the team a call acts for: that of the link it came on, while
-// the worker's checks hold that link open and the fleet link serves. Nothing a call carries names
-// the team.
+// the worker's checks hold that link open. Nothing a call carries names
+// the team. A link outlasts the fleet link's Serve and its keys: a
+// controller goes on with what it has here until it is denied, its
+// team's epoch rises or the session path is closed.
 func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 	l, _ := ctx.Value(linkKey{}).(*workercheck.Link)
 	if l == nil {
 		return "", errors.New("fleet sessions: the call came on no link of a team's controller")
 	}
-	if err := s.linked(); err != nil {
+	s.mu.Lock()
+	err := s.open()
+	s.mu.Unlock()
+	if err != nil {
 		return "", err
 	}
 	if !s.worker.Current(l) {
@@ -211,11 +254,19 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 
 // MayStart is nil once this machine holds team to limits: the last time
 // the checks set them, since this start, it took them, and it took the
-// cell's settings whole the last time the checks set those. Whatever
-// makes a team's VM asks first, for an assigned team as for any other.
+// cell's settings whole the last time the checks set those, and its
+// self-test says it may take a new VM. Whatever makes a team's VM asks
+// first, for an assigned team as for any other; what answers a create
+// again from its record does not.
 func (s *Sessions) MayStart(team teamkey.Key) error {
-	if err := s.linked(); err != nil {
+	s.mu.Lock()
+	err := s.open()
+	s.mu.Unlock()
+	if err != nil {
 		return err
+	}
+	if err = s.ready(); err != nil {
+		return fmt.Errorf("fleet sessions: this machine takes no new VM: %w", err)
 	}
 	s.limits.mu.Lock()
 	defer s.limits.mu.Unlock()

@@ -104,6 +104,8 @@ type bench struct {
 	placement ed25519.PrivateKey
 	machine   *machine
 	now       time.Time
+	// unready is what the machine's self-test says against a new VM.
+	unready error
 }
 
 func newBench(t *testing.T) *bench {
@@ -118,7 +120,7 @@ func newBench(t *testing.T) *bench {
 }
 
 func (b *bench) parts() Parts {
-	return Parts{Identity: keys(b.identity), Placement: keys(b.placement), Enforcer: b.machine}
+	return Parts{Identity: keys(b.identity), Placement: keys(b.placement), Enforcer: b.machine, Ready: func() error { return b.unready }}
 }
 
 func (b *bench) start() *Sessions {
@@ -192,13 +194,17 @@ func (b *bench) open(s *Sessions, team string, host ed25519.PrivateKey) (*worker
 
 // openUnder is open with a team certificate that identity signed.
 func (b *bench) openUnder(identity ed25519.PrivateKey, s *Sessions, team string, host ed25519.PrivateKey) (*workercheck.Link, error) {
-	public := host.Public().(ed25519.PublicKey)
-	certificate := checktest.Sign(identity, signed.TeamCertificate, workercheck.TeamCertificate{
-		Version: 1, Operator: testOperator, CellID: testCell, TeamID: team, Epoch: 3,
-		PublicKey: encodeKey(public), IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)),
-	})
-	l, _, err := s.Worker().OpenLink(certificate, public, b.now)
+	l, _, err := s.OpenLink(b.certificate(identity, team, 3, host), host.Public().(ed25519.PublicKey), b.now)
 	return l, err
+}
+
+// certificate is the team certificate, signed by identity, of the
+// controller of team that holds host, at epoch.
+func (b *bench) certificate(identity ed25519.PrivateKey, team string, epoch int64, host ed25519.PrivateKey) string {
+	return checktest.Sign(identity, signed.TeamCertificate, workercheck.TeamCertificate{
+		Version: 1, Operator: testOperator, CellID: testCell, TeamID: team, Epoch: epoch,
+		PublicKey: encodeKey(host.Public().(ed25519.PublicKey)), IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)),
+	})
 }
 
 func encodeKey(key ed25519.PublicKey) string { return base64.RawURLEncoding.EncodeToString(key) }
@@ -209,6 +215,7 @@ func TestAMachineThatLacksAPartHasNoSessionPath(t *testing.T) {
 		"the identity keys in force":      func(p *Parts) { p.Identity = nil },
 		"the placement keys in force":     func(p *Parts) { p.Placement = nil },
 		"what holds a team to its limits": func(p *Parts) { p.Enforcer = nil },
+		"what says its self-test passed":  func(p *Parts) { p.Ready = nil },
 	} {
 		parts := b.parts()
 		strip(&parts)
@@ -216,7 +223,7 @@ func TestAMachineThatLacksAPartHasNoSessionPath(t *testing.T) {
 			t.Errorf("start without %s = %v", name, err)
 		}
 	}
-	if _, err := Start(t.Context(), b.dir, b.joined, Parts{}); err == nil || strings.Count(err.Error(), ",") != 2 {
+	if _, err := Start(t.Context(), b.dir, b.joined, Parts{}); err == nil || strings.Count(err.Error(), ",") != 3 {
 		t.Errorf("start with no part = %v", err)
 	}
 	unnamed := &fleetlink.Joined{WorkerID: testWorker}
@@ -282,7 +289,7 @@ func TestACallActsForTheTeamOfItsLink(t *testing.T) {
 	if team, err = s.Team(WithLink(t.Context(), other)); err != nil || team != teamB {
 		t.Errorf("team B's link after team A's epoch rose: %q, %v", team, err)
 	}
-	s.Worker().CloseLink(other)
+	s.CloseLink(other)
 	if team, err = s.Team(WithLink(t.Context(), other)); !errors.Is(err, workercheck.ErrLinkClosed) {
 		t.Errorf("a call on a closed link acts for %q, %v", team, err)
 	}
@@ -345,6 +352,12 @@ func TestNoVMStartsForATeamHeldToNoLimits(t *testing.T) {
 	if err := s.MayStart(teamB); err == nil {
 		t.Error("team A's limits let team B start")
 	}
+	// The limits stand and the machine's self-test does not.
+	b.unready = errors.New("the self-test has not run")
+	if err := s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "the self-test has not run") {
+		t.Errorf("a VM on a machine whose self-test did not pass: %v", err)
+	}
+	b.unready = nil
 
 	// Limits the machine did not take hold the team to nothing.
 	b.machine.mu.Lock()
