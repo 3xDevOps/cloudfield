@@ -121,28 +121,31 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 			return err
 		}
 		next := w.assess(ctx)
-		if drainStarted || next.State != state.State || next.Reason != state.Reason || next.OrderID != state.OrderID {
-			state = next
-			continue
+		if !drainStarted && next.State == state.State && next.Reason == state.Reason && next.OrderID == state.OrderID {
+			wait := reportInterval
+			if w.denied {
+				wait = deniedInterval
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(wait):
+			}
+			// A report says what is true when it is signed: a drain may
+			// have begun or ended, or a check failed, during the wait.
+			next = w.assess(ctx)
 		}
-		state.Failures, state.MaxRTTMicros, state.VMs = next.Failures, next.MaxRTTMicros, next.VMs
-		wait := reportInterval
-		if w.denied {
-			wait = deniedInterval
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(wait):
-		}
+		state = next
 	}
 }
 
 // assess is the state this machine is in now: draining once it is marked,
 // and otherwise ready or refused by its self-test.
 func (w *worker) assess(ctx context.Context) Status {
-	vms, countErr := w.opts.VMs(ctx)
 	drain, err := ReadDrain(w.dataDir)
+	// Counted after the mark is read: a VM let start before the drain
+	// began is counted, and none is let start after.
+	vms, countErr := w.opts.VMs(ctx)
 	if err != nil {
 		// A mark that cannot be read may be a drain: take no new work.
 		return Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms,
@@ -208,9 +211,9 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	token, err := seal(w.key, signed.WorkerReport, r)
 	// A report has a longest size. The teams that do not fit are left
-	// out: the service still learns that this worker has some.
+	// out, and the report says that some were.
 	for named := len(r.StaleLimits); err != nil && len(r.StaleLimits) > 0; {
-		r.StaleLimits = r.StaleLimits[:len(r.StaleLimits)/2]
+		r.StaleLimits, r.StaleLimitsOverflow = r.StaleLimits[:len(r.StaleLimits)/2], true
 		if token, err = seal(w.key, signed.WorkerReport, r); err == nil {
 			slog.Warn("fleet report: not every team with stale limits fits a report", "teams", named, "reported", len(r.StaleLimits))
 		}
@@ -220,7 +223,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	var reply fleet.ReportReply
 	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply)
-	s.Accepted, s.Error, s.UpdatedAt = postErr == nil, "", time.Now().UTC()
+	s.Accepted, s.Error, s.Unapplied, s.UpdatedAt = postErr == nil, "", "", time.Now().UTC()
 	w.denied = false
 	if postErr != nil {
 		var refusal *Refusal
@@ -231,7 +234,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	drainStarted, applyErr := w.apply(ctx, reply, time.Now())
 	if applyErr != nil {
-		s.Error = applyErr.Error()
+		s.Unapplied = applyErr.Error()
 		slog.Warn("fleet report: the reply was not applied", "error", applyErr)
 	} else {
 		j.AckSeq = j.Seq
@@ -353,7 +356,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		}
 		// The mark is the record of the order: written whole or not at
 		// all, so an order lost to a crash is taken when it comes again.
-		started, err := orderDrain(w.dataDir, mark, Drain{Since: now.UTC().Truncate(time.Second), OrderID: order.OrderID, Deadline: order.Deadline.Time})
+		started, err := orderDrain(w.dataDir, Drain{Since: now.UTC().Truncate(time.Second), OrderID: order.OrderID, Deadline: order.Deadline.Time})
 		if err != nil {
 			keep(err)
 			continue

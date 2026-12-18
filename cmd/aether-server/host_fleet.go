@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,8 @@ func hostFleetJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, c
 	}
 	if _, linkErr := hostlink.ReadLink(dataDir); linkErr == nil {
 		return fmt.Errorf("this machine is a host of one Cloudfield server (%s/host/link.json) and cannot also join a fleet: use another machine", dataDir)
+	} else if !errors.Is(linkErr, hostlink.ErrNotJoined) {
+		return fmt.Errorf("cannot tell whether this machine is a host of a Cloudfield server, so it does not join a fleet: %w", linkErr)
 	}
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
@@ -129,22 +132,25 @@ func readSecretLine(stdin io.Reader, prompt string) (string, error) {
 }
 
 // residentVMs counts the session VMs that have a directory under
-// dataDir/vm, running or not: a drain is over only when none is left.
+// dataDir/vm, running or not, and those being made that have none yet: a
+// drain is over only when none is left.
 func residentVMs(dataDir string) (int, error) {
-	entries, err := os.ReadDir(filepath.Join(dataDir, "vm"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
+	// Read before the directories: a VM whose start ends between the two
+	// reads is in one of them.
+	runs, err := fleetlink.Starting(dataDir)
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	entries, err := os.ReadDir(filepath.Join(dataDir, "vm"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 0, err
+	}
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), "run-") {
-			n++
+		if e.IsDir() && strings.HasPrefix(e.Name(), "run-") && !slices.Contains(runs, e.Name()) {
+			runs = append(runs, e.Name())
 		}
 	}
-	return n, nil
+	return len(runs), nil
 }
 
 // neverHeldVMs is nil on a machine that has taken no VM call: an empty
@@ -179,7 +185,7 @@ func hostFleetServe(ctx context.Context, dir string) error {
 		VMs:      func(context.Context) (int, error) { return residentVMs(dir) },
 		Released: func() error { return neverHeldVMs(dir) },
 		Capacity: func() (int, uint64, uint64) {
-			m := scheduler.MeasureMachine(0, dir, 0, 0)
+			m := scheduler.MeasureMachine(0, fleetlink.VMStore(dir), 0, 0)
 			var disk uint64
 			if len(m.Filesystems) > 0 {
 				disk = m.Filesystems[0].TotalBytes
@@ -288,18 +294,6 @@ func hostDrainCancel(w io.Writer, dataDir string) error {
 	return nil
 }
 
-// drainGate refuses a new session VM on a machine that is draining.
-func drainGate(dataDir string) error {
-	mark, err := fleetlink.ReadDrain(dataDir)
-	if err != nil {
-		return err
-	}
-	if mark != nil {
-		return fmt.Errorf("this machine has been draining since %s and takes no new session VM", mark.Since.UTC().Format(time.RFC3339))
-	}
-	return nil
-}
-
 // drainStatus prints the drain of a machine that is draining.
 func drainStatus(w io.Writer, dataDir string) error {
 	mark, err := fleetlink.ReadDrain(dataDir)
@@ -344,6 +338,9 @@ func fleetStatus(w io.Writer, dataDir string, joined *fleetlink.Joined, now time
 	}
 	if st.Error != "" {
 		_, _ = fmt.Fprintf(w, "the fleet service did not take the last report: %s\n", st.Error)
+	}
+	if st.Unapplied != "" {
+		_, _ = fmt.Fprintf(w, "the fleet service took the last report, and this machine did not apply its reply: %s\n", st.Unapplied)
 	}
 	if !st.Accepted || now.Sub(st.UpdatedAt) > time.Minute {
 		return errFleetNotReporting

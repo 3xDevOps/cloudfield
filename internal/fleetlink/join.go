@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
@@ -61,10 +62,20 @@ func loadKey(dataDir string) (ed25519.PrivateKey, error) {
 	return *key, nil
 }
 
+// A join whose answer did not arrive is sent again, joinRetry apart, until
+// joinBudget has passed since the first.
+var (
+	joinBudget = 2 * time.Minute
+	joinRetry  = 5 * time.Second
+)
+
 // Join joins the fleet service at e with cred and writes what `host serve`
 // reports under. Nothing of cred is sent before the service has shown the
 // pinned key. The service spends the credential when it answers, so an
-// answer this machine cannot accept is not retried with it.
+// answer this machine cannot accept is not retried with it. A join the
+// service did not answer, or answered that it cannot take now, is sent
+// again with the same key and credential, which the service answers as it
+// did the first time; any other refusal ends the join.
 func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now time.Time) (*Joined, error) {
 	if err := hostlink.RefuseServerDataDir(dataDir); err != nil {
 		return nil, err
@@ -94,12 +105,31 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		req.IdentitySignature = base64.RawURLEncoding.EncodeToString(cred.IdentitySignature)
 		credential = sha256.Sum256(cred.IdentityDocument)
 	}
-	if req.Proof, err = seal(key, signed.WorkerJoin, fleet.WorkerJoin{Version: fleet.Version, PublicKey: req.PublicKey, CredentialSHA256: hex.EncodeToString(credential[:]), IssuedAt: signed.At(now)}); err != nil {
-		return nil, err
-	}
 	var reply fleet.JoinReply
-	if err = e.post(ctx, client, fleet.JoinPath, req, &reply); err != nil {
-		return nil, fmt.Errorf("join %s: %w", e.URL, err)
+	for first, started := now, time.Now(); ; {
+		// The proof is dated for each try, so a late one is not too old.
+		now = first.Add(time.Since(started))
+		if req.Proof, err = seal(key, signed.WorkerJoin, fleet.WorkerJoin{Version: fleet.Version, PublicKey: req.PublicKey, CredentialSHA256: hex.EncodeToString(credential[:]), IssuedAt: signed.At(now)}); err != nil {
+			return nil, err
+		}
+		if err = e.post(ctx, client, fleet.JoinPath, req, &reply); err == nil {
+			break
+		}
+		var refusal *Refusal
+		var lost unanswered
+		unavailable := errors.As(err, &refusal) && refusal.Status == http.StatusServiceUnavailable
+		if !unavailable && (!errors.As(err, &lost) || errors.Is(err, errWrongKey)) {
+			return nil, fmt.Errorf("join %s: %w", e.URL, err)
+		}
+		if time.Since(started)+joinRetry > joinBudget {
+			return nil, fmt.Errorf("join %s: no answer in %s, the last error: %w", e.URL, joinBudget, err)
+		}
+		slog.Warn("fleet join: no answer, trying again with the same key", "error", err)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("join %s: %w", e.URL, ctx.Err())
+		case <-time.After(joinRetry):
+		}
 	}
 	j := &Joined{Endpoint: e, WorkerID: reply.WorkerID, trust: trust{Anchor: reply.OperatorAnchor}, MachineCertificate: reply.MachineCertificate, Settings: reply.Settings}
 	spent := func(err error) error {

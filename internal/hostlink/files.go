@@ -30,11 +30,14 @@ type Link struct {
 }
 
 // ReadLink reads the link a join wrote.
+// ErrNotJoined is ReadLink's error on a machine that joined no server.
+var ErrNotJoined = errors.New("this machine has not joined a Cloudfield server")
+
 func ReadLink(dataDir string) (Link, error) {
 	var l Link
 	b, err := os.ReadFile(linkPath(dataDir))
 	if errors.Is(err, fs.ErrNotExist) {
-		return l, fmt.Errorf("this machine has not joined a Cloudfield server: no %s; run `sudo cloudfield-server host join <address>` first", linkPath(dataDir))
+		return l, fmt.Errorf("%w: no %s; run `sudo cloudfield-server host join <address>` first", ErrNotJoined, linkPath(dataDir))
 	}
 	if err != nil {
 		return l, err

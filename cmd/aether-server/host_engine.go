@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -76,7 +77,11 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if _, err = proxy.Prepare(ctx); err != nil {
 		return opts, closeCalls, fmt.Errorf("host serve: start the egress proxy: %w", err)
 	}
-	svc, err := hostvm.New(engine, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now(), func() error { return drainGate(dir) })
+	if err = fleetlink.ClearStarting(dir); err != nil {
+		return opts, closeCalls, err
+	}
+	svc, err := hostvm.New(engine, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now(),
+		func(run string) (func(), error) { return fleetlink.Admit(dir, run) })
 	if err != nil {
 		return opts, closeCalls, err
 	}

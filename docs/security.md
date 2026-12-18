@@ -1548,7 +1548,8 @@ for it. In this release it runs none: it joins and keeps a link.
   connected host is disconnected within a few seconds.
 
 A machine can instead join a [fleet service](machines.md#join-a-fleet-service)
-as a worker (`sudo cfd-server host join --fleet <file>`):
+as a worker (`sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join --fleet <file>`;
+the command is [off by default](machines.md#commands-that-are-off-by-default)):
 
 - It dials the service over TLS 1.3 and accepts only the public key pinned
   in the file it was given. It listens on nothing and follows no redirect.

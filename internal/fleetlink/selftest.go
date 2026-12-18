@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,13 +57,11 @@ type Machine struct {
 	Dial func(ctx context.Context, target string) (time.Duration, error)
 }
 
-// BinarySHA256 is the SHA-256 of this process's binary, in hex.
+// BinarySHA256 is the SHA-256, in hex, of the binary this process was
+// started from. It reads the process's own image and not the path the
+// binary was at, which an update gives to another build.
 func BinarySHA256() (string, error) {
-	path, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	f, err := os.Open(path)
+	f, err := os.Open("/proc/self/exe")
 	if err != nil {
 		return "", err
 	}
@@ -90,7 +90,18 @@ func DialTCP(ctx context.Context, target string) (time.Duration, error) {
 // minimums of s. A profile this build does not know holds the machine to
 // every check.
 func (m Machine) Probe(s fleet.Settings) []hostprobe.Finding {
-	return m.Host.Probe(hostprobe.Policy{Profile: hostprobe.Profile(s.Profile), DataDir: m.DataDir, MinMicrocode: s.MinMicrocode})
+	return m.Host.Probe(hostprobe.Policy{Profile: hostprobe.Profile(s.Profile), DataDir: VMStore(m.DataDir), MinMicrocode: s.MinMicrocode})
+}
+
+// VMStore is the directory whose filesystem holds the session VMs of the
+// machine with data directory dataDir: dataDir/vm, which may be a
+// filesystem of its own, or dataDir on a machine that has not made it yet.
+func VMStore(dataDir string) string {
+	store := filepath.Join(dataDir, "vm")
+	if _, err := os.Stat(store); errors.Is(err, fs.ErrNotExist) {
+		return dataDir
+	}
+	return store
 }
 
 // Local checks everything a worker can check without the network: the
@@ -162,7 +173,10 @@ func (m Machine) RoundTrip(ctx context.Context, s fleet.Settings) (time.Duration
 			samples = append(samples, took)
 		}
 		slices.Sort(samples)
-		if median := samples[len(samples)/2]; median > worst {
+		// Up to the next microsecond, the unit of a report and of the
+		// limit: a round trip over the limit by less never reads as the
+		// limit.
+		if median := (samples[len(samples)/2] + time.Microsecond - 1).Truncate(time.Microsecond); median > worst {
 			worst, worstTarget = median, target
 		}
 	}
