@@ -132,6 +132,7 @@ func (c *runScopes) reaches(ctx context.Context, actor permissions.Actor, id dom
 // eventScope is what one read of the event log may show actor.
 func (s *Server) eventScope(ctx context.Context, actor permissions.Actor) events.Scope {
 	runs := newRunScopes(s.cfg.Store)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
 	var sees func(domain.MemberID) bool
 	return events.Scope{
 		Workspace: actor.Reaches,
@@ -142,6 +143,7 @@ func (s *Server) eventScope(ctx context.Context, actor permissions.Actor) events
 			}
 			return sees(id)
 		},
+		Carried: func(ev events.Event) events.Event { return reads.Event(ctx, ev) },
 	}
 }
 

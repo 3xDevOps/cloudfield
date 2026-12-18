@@ -508,3 +508,15 @@ func TestAFreshReadWaitsForAReadAtTheVendor(t *testing.T) {
 		t.Fatalf("fresh read = %+v; want the vendor's 99%% from the read it waited for", got[0])
 	}
 }
+
+func TestOperatorDisablesUsageReadsBeforeCredentials(t *testing.T) {
+	disabled := true
+	s := &Service{Disabled: func() bool { return disabled }}
+	if _, err := s.Read(t.Context(), "member", true); err == nil || !strings.Contains(err.Error(), "disabled by your operator") {
+		t.Fatal(err)
+	}
+	disabled = false
+	if _, err := s.Read(t.Context(), "member", true); err == nil || !strings.Contains(err.Error(), "member homes") {
+		t.Fatal(err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,7 +44,7 @@ func TestVMUnitsWriteOnlyTheirOwnPathsAndKeepFewCapabilities(t *testing.T) {
 	}
 	h.createStarted("run-a", spec)
 	session := h.units.last().properties
-	if _, err := h.engine.create(t.Context(), "check-a", runtime.Spec{Image: "aether/standard:1", Command: []string{"/bin/sh"}, MemoryLimitBytes: 1 << 30}, options{Offline: true}); err != nil {
+	if _, err := h.engine.create(t.Context(), "check-a", runtime.Spec{Image: "aether/standard:1", Command: []string{"/bin/sh"}, MemoryLimitBytes: 1 << 30}, options{Kind: vmkind.ImageCheck, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.engine.start(t.Context(), "check-a"); err != nil {
@@ -548,7 +549,7 @@ func TestVMLaunchTakesOnlyAUnitIDOfItsOwn(t *testing.T) {
 func TestVMLaunchNeedsEveryRecordToGiveAUnitID(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
-	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(h.engine.recordPath("run-a"), []byte("{"), 0o600); err != nil {
@@ -575,7 +576,7 @@ func TestVMUnitIDSkipsTheHostsUsersAndGroups(t *testing.T) {
 	}
 	lookup := errors.New("getent passwd: exit status 1")
 	h.engine.hostHasID = func(context.Context, int) (bool, error) { return false, lookup }
-	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.engine.start(t.Context(), "run-b"); !errors.Is(err, lookup) {
@@ -617,7 +618,7 @@ func TestVMWakeMovesOffAUnitIDTheHostCameToName(t *testing.T) {
 func TestVMUnitIDLookupHoldsUpOnlyItsOwnLaunch(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
-	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	asked, release := make(chan struct{}), make(chan struct{})
@@ -678,7 +679,7 @@ func TestVMUnitIDNeedsEveryRecordToBeListed(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
 	h.createStarted("run-c", sessionSpec("run-c"))
-	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	path := h.engine.recordPath("run-a")

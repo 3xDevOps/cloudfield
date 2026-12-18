@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 
@@ -48,6 +49,20 @@ func (s *Server) prCheckLog(ctx context.Context, member domain.MemberID, raw jso
 	case l.LogError != "":
 		out.NoLog = "log not read: " + l.LogError
 	}
+	line, perr := s.prLine(ctx, member, target.repository, target.number)
+	if perr != nil {
+		return nil, perr
+	}
+	if line != "" {
+		for _, text := range []*string{&out.Title, &out.Summary, &out.LogTail} {
+			if *text != "" {
+				*text = line
+			}
+		}
+		for i := range out.Annotations {
+			out.Annotations[i].Path, out.Annotations[i].Message = "", line
+		}
+	}
 	return out, nil
 }
 
@@ -70,7 +85,15 @@ func (s *Server) prQueue(ctx context.Context, member domain.MemberID, raw json.R
 		out.Removal = &protocol.PRQueueRemoval{At: q.Removal.At, Reason: q.Removal.Reason}
 	}
 	for _, e := range q.Entries {
-		out.Entries = append(out.Entries, protocol.PRQueueEntry{Position: e.Position, Number: e.Number, State: e.State, EnqueuedAt: e.EnqueuedAt, Title: e.Title})
+		title := e.Title
+		if title != "" {
+			line, perr := s.prLine(ctx, member, target.repository, e.Number)
+			if perr != nil {
+				return nil, perr
+			}
+			title = cmp.Or(line, title)
+		}
+		out.Entries = append(out.Entries, protocol.PRQueueEntry{Position: e.Position, Number: e.Number, State: e.State, EnqueuedAt: e.EnqueuedAt, Title: title})
 	}
 	return out, nil
 }

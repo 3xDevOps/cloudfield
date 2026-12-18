@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // A session takes no more of the host through /tmp and nested Docker than
@@ -32,7 +33,7 @@ func TestANewVMsDataDiskHoldsTheSessionsRoomAndItsSwap(t *testing.T) {
 		key  string
 		spec runtime.Spec
 		opts options
-	}{{"run-a", small, options{}}, {"run-b", large, options{}}, {"run-c", sessionSpec("run-c"), options{NoSwap: true}}, {"terminal-m1", env, options{}}} {
+	}{{"run-a", small, options{Kind: vmkind.Session}}, {"run-b", large, options{Kind: vmkind.Session}}, {"run-c", sessionSpec("run-c"), options{Kind: vmkind.Session, NoSwap: true}}, {"terminal-m1", env, options{Kind: vmkind.Terminal}}} {
 		if _, err := h.engine.create(t.Context(), vm.key, vm.spec, vm.opts); err != nil {
 			t.Fatal(err)
 		}

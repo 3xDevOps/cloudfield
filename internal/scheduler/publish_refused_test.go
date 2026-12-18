@@ -463,7 +463,7 @@ func TestARetryOfAGoneCheckoutDoesNotSayItPublished(t *testing.T) {
 	if rows := e.refusals(t, run.ID); len(rows) != 0 {
 		t.Fatalf("rows after the checkout went = %+v, want none", rows)
 	}
-	if note := timelineNote(t, sub, run.ID, run.Branch); !strings.HasPrefix(note, "Cloudfield no longer tries to publish branch ") {
+	if note := agentNote(t, sub, run.ID, run.Branch); !strings.HasPrefix(note, "Cloudfield no longer tries to publish branch ") {
 		t.Fatalf("the timeline says %q, want that the branch is no longer tried", note)
 	}
 	if got := runGit(t, bare, "rev-parse", run.Branch); got != base {

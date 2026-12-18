@@ -103,8 +103,10 @@ caching.
 Caches no session or environment is using are removed whole, oldest first, hourly
 and before refusing work for disk pressure: after 7 days unused, above 4 GiB
 per pool, or once all caches together pass 16 GiB. Other tools' caches break
-when single files disappear, so they shrink only this way. A cache path you
-set yourself is never cleaned. Logins, CLIs and keys stay in the home.
+when single files disappear, so they shrink only this way. A pool is in use
+only while a session that mounts it is open: an ordinary session keeps your
+sessions' pool, a carried one its workspace's carried pool. A cache path
+you set yourself is never cleaned. Logins, CLIs and keys stay in the home.
 
 A session in a VM writes that disk as its own copy-on-write layer over a
 copy of the member's caches, which the member's VM sessions share. The layer

@@ -95,7 +95,7 @@ func (s *Scheduler) forgetConversation(ctx context.Context, entry *supervised, a
 	if old != "" {
 		note += "; the earlier one was " + old
 	}
-	s.publishTimeline(ctx, run.WorkspaceID, run.ID, actor, events.TimelineNote, note)
+	s.publishAgentNote(ctx, run.WorkspaceID, run.ID, actor, note)
 	if err = s.acp.persist(entry, func() { entry.agentSessionID, entry.conversationLeft, entry.conversationChosen = "", true, true }); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}

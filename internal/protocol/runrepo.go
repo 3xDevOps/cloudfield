@@ -461,6 +461,27 @@ func GitHubRemoteRepository(url string) string {
 	return ""
 }
 
+// SameRepository compares owner/name the way GitHub does: A-Z and a-z are
+// the same letter, and every other character is itself.
+func SameRepository(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
 // DefaultPushTarget is the dashboard's defaultPushTarget: the branch's
 // upstream, else origin when the workspace sets an Origin. Repository is
 // empty unless that remote has exactly one push URL.

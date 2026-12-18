@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -612,6 +613,35 @@ func TestEqualCallsShareOneCardUnlessTheRowChanged(t *testing.T) {
 			t.Fatal("a call on a newer version of the row reused the older card")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestAnEqualCallWithAnotherReasonGetsItsOwnCard: a call equal to one
+// whose card waits, but held for another reason, raises its own card,
+// which reads that reason.
+func TestAnEqualCallWithAnotherReasonGetsItsOwnCard(t *testing.T) {
+	svc, m := newCardService(t)
+	shown := time.Now().UTC()
+	call := func(notAlone string) {
+		go func() {
+			_ = svc.approver(m)(t.Context(), protocol.AssistantConfirmation{Method: protocol.MethodAssistantForget, Summary: "Forget p1",
+				Params: json.RawMessage(`{"id":"p1"}`), Shown: shown, NotAlone: notAlone})
+		}()
+	}
+	call("I couldn't check this: your grant changed while I read it.")
+	pendingCards(t, svc, m)
+	call("I couldn't check this: your ceiling changed while I read it.")
+	deadline := time.Now().Add(5 * time.Second)
+	for pendingCount(t, svc, m) != 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("an equal call held for another reason reused the older card")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !slices.ContainsFunc(pendingCards(t, svc, m), func(c protocol.AssistantConfirmation) bool {
+		return c.NotAlone == "I couldn't check this: your ceiling changed while I read it."
+	}) {
+		t.Fatalf("pending cards %+v, want one with the newer reason", pendingCards(t, svc, m))
 	}
 }
 

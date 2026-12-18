@@ -105,7 +105,7 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 		}
 		// No record, no automatic answer.
 		_, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
-			Kind: events.TimelineNote, Message: "allowed automatically (Always allow, " + why + "): " + req.Title,
+			Kind: events.TimelineNote, Message: "allowed automatically (Always allow, " + why + "): " + req.Title, AgentNamed: true,
 		}})
 		return err
 	}

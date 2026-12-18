@@ -80,19 +80,22 @@ type memberNaming interface {
 // reaches a workspace. Run, when set, reports whether it reaches every
 // workspace of a run, its extra repositories' included. Sees, when set,
 // reports whether it sees a member. Typing also requires a live watch.
+// Carried, when set, is an event as the reader reads what a carried session
+// wrote.
 type Scope struct {
 	Workspace func(domain.WorkspaceID) bool
 	Run       func(domain.RunID) bool
 	Sees      func(domain.MemberID) bool
 	Watching  func(domain.MemberID, domain.WorkspaceID, domain.RunID) bool
+	Carried   func(Event) Event
 }
 
 // StreamWire pumps a subscription onto write in wire form, until the
 // subscription ends (nil), the buffer dropped (ErrDropped), or a write or
 // encode fails. A private event goes to its recipient alone, a ServerScope
 // event to everyone who sees the members it names, and any other event
-// only when it is Reachable. Framing belongs to the caller; ordering
-// belongs here.
+// only when it is Reachable; a carried session's report goes only to who
+// reads it. Framing belongs to the caller; ordering belongs here.
 func StreamWire(sub Subscription, member domain.MemberID, scope Scope, write func(protocol.Event) error) error {
 	for ev := range sub.Events() {
 		// Check for drops before writing: an event already dequeued was
@@ -106,7 +109,11 @@ func StreamWire(sub Subscription, member domain.MemberID, scope Scope, write fun
 		if !deliverable(ev, member, scope) {
 			continue
 		}
-		we, err := wireEvent(Scoped(ev, scope))
+		ev = Scoped(ev, scope)
+		if p, ok := ev.Payload.(TimelinePayload); ok && p.SummaryRedacted {
+			continue
+		}
+		we, err := wireEvent(ev)
 		if err != nil {
 			return err
 		}
@@ -124,10 +131,13 @@ type peerScoped interface {
 }
 
 // Scoped is ev with the peers its payload names that scope cannot reach
-// removed.
+// removed, and what a carried session wrote as scope reads it.
 func Scoped(ev Event, scope Scope) Event {
 	if p, ok := ev.Payload.(peerScoped); ok && scope.Run != nil {
 		ev.Payload = p.ScopedTo(scope.Run)
+	}
+	if scope.Carried != nil {
+		ev = scope.Carried(ev)
 	}
 	return ev
 }

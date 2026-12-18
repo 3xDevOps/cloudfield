@@ -332,6 +332,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
         )}
         footer={(
           <RequestFooter className="static">
+            {q.not_alone && !done && <p className="text-ui text-text">{q.not_alone}</p>}
             {holder && <p className="text-ui-sm text-muted">{holderName} controls this session, so the question is theirs to answer.</p>}
             {done && <p role="status" className="text-ui-sm text-muted">{done}</p>}
             {answers && <Answer key={q.id} item={item} question={q} followUp={q.ended === true && !q.to_parent} dismiss={q.ended === true && !wentAhead} onDone={setDone} />}

@@ -1,13 +1,17 @@
 package vm
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
+)
 
 func TestOfflineSpecMapsToAnOfflineVM(t *testing.T) {
 	h := newHarness(t)
 	spec := sessionSpec("assistant-m1")
 	spec.Env = map[string]string{"HOME": "/root"}
 	spec.Offline = true
-	if _, err := h.engine.create(t.Context(), "assistant-m1", spec, options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "assistant-m1", spec, options{Kind: vmkind.Assistant}); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := h.engine.load("assistant-m1")

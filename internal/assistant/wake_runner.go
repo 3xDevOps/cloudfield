@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/wake"
@@ -72,7 +73,11 @@ func (r WakeRunner) AssistantSignedIn(_ context.Context, member domain.MemberID,
 	return r.S.cfg.Host.AssistantLoginFound(member, agent)
 }
 
-// WakePack is a wake turn's prompt: the state pack of its batch.
-func WakePack(_ context.Context, _ domain.MemberID, s *store.WakeState) (string, error) {
-	return statePack(s, time.Now()).Text(), nil
+// WakePack is a wake turn's prompt: the state pack of its batch, with what
+// a carried session wrote as carried.Reads shows it to the member.
+func WakePack(carried *carry.Service) func(context.Context, domain.MemberID, *store.WakeState) (string, error) {
+	return func(ctx context.Context, member domain.MemberID, s *store.WakeState) (string, error) {
+		readCarried(ctx, carried, member, s)
+		return statePack(s, time.Now()).Text(), nil
+	}
 }

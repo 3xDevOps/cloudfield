@@ -328,7 +328,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			if removed {
 				said = leftSavedNote
 			}
-			s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, leftNote+fmt.Sprintf(said, r.Branch))
+			s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", leftNote+fmt.Sprintf(said, r.Branch))
 		}
 		if releasing {
 			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
@@ -493,9 +493,8 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 	return freeVM, saved, stopped
 }
 
-// errEndWaits is a boot for an end that host memory refused: the end waits
-// for drainOne to run it again once its backoff passes.
-var errEndWaits = errors.New("scheduler: the end waits for host memory")
+var errBootHeld = errors.New("scheduler: capture boot on hold")
+var errEndWaits = errors.New("scheduler: the end waits for a capture boot")
 
 // bootForEnd boots entry's VM, which does not run, for the end to save its
 // work. Short of memory, it makes room as a wake does: it removes the
@@ -518,6 +517,14 @@ func (s *Scheduler) bootForEnd(entry *supervised, booter runtime.CaptureRuntime,
 		if saved {
 			release, err = s.bootOnce(booter, entry.runID, cid, urgent)
 		}
+	}
+	// A hold can outlast any retry budget. Keep the VM and the pending
+	// commit until compute returns, without spending a memory retry.
+	if errors.Is(err, errBootHeld) {
+		s.updateEnd(entry, func(i *endIntent) {
+			i.BootError, i.RetryAt = publicRunStatusReason(err.Error()), s.cfg.Now().Add(30*time.Second)
+		})
+		return nil, errEndWaits
 	}
 	if err == nil || s.superCtx.Err() != nil ||
 		!errors.Is(err, ErrMemoryPressure) && !errors.Is(err, ErrCapacityUnknown) && !errors.Is(err, ErrServerUpdating) {

@@ -3,12 +3,15 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -30,7 +33,8 @@ func cardItems(t *testing.T, e *testEnv, member domain.MemberID) []protocol.Atte
 
 // TestDailyCardIsANeedsYouItemOfItsMemberOnly: a waiting card with a daily
 // payload is a Needs you item of its member, from the moment it is stored,
-// naming the card to open; another member, a card without the payload and
+// naming the card to open and why the member's level did not pass it
+// alone; another member, a card without the payload and
 // a decided card list none.
 func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 	t.Parallel()
@@ -47,7 +51,7 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 		{"card-plain", protocol.AssistantCardPending, nil},
 		{"card-declined", protocol.AssistantCardDeclined, daily},
 	} {
-		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: c.id, Method: "test.daily", Daily: c.daily})
+		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: c.id, Method: "test.daily", Daily: c.daily, NotAlone: "Ada controls this session, so it is theirs to answer."})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +62,8 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 	}
 	items := cardItems(t, e, e.member.ID)
 	want := protocol.AttentionItem{Kind: protocol.AttentionKindAssistantCard, Title: "Commit in session run-1", Reason: "Fix login",
-		Since: now.Format(time.RFC3339), Card: &protocol.AttentionCard{ID: "card-daily", ExpiresAt: now.Add(10 * time.Minute).Format(time.RFC3339)}}
+		Since: now.Format(time.RFC3339), Card: &protocol.AttentionCard{ID: "card-daily", ExpiresAt: now.Add(10 * time.Minute).Format(time.RFC3339),
+			NotAlone: "Ada controls this session, so it is theirs to answer."}}
 	if len(items) != 1 || items[0].Title != want.Title || items[0].Reason != want.Reason || *items[0].Card != *want.Card {
 		t.Fatalf("the member's card items = %+v, want %+v", items, want)
 	}
@@ -149,8 +154,9 @@ func TestDailyAnswerCardLeavesOneNeedsYouRow(t *testing.T) {
 	e := newDailyEnv(t, true)
 	id := askOwner(t, questionService(t, e), e.run.ID, "k1", protocol.CoordQuestionChoice{})
 	now := time.Now().UTC()
+	notAlone := grants.HeldSentence(reason.Level, string(store.LevelAnswerRoutine))
 	for card, target := range map[string]string{"card-answer": id, "card-gone": "q-not-listed"} {
-		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: card, Method: protocol.MethodQuestionAnswer,
+		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: card, Method: protocol.MethodQuestionAnswer, NotAlone: notAlone,
 			Daily: &protocol.DailyCard{Title: "Answer Fix login's question", Target: protocol.DailyTarget{Kind: protocol.DailyTargetQuestion, ID: target, Label: "Fix login"}}})
 		if err != nil {
 			t.Fatal(err)
@@ -169,11 +175,26 @@ func TestDailyAnswerCardLeavesOneNeedsYouRow(t *testing.T) {
 		switch {
 		case it.Kind == protocol.AttentionKindAsk && it.Question != nil:
 			asks = append(asks, it.Question.ID)
+			if it.Question.NotAlone != notAlone {
+				t.Fatalf("question %s's row has the reason %q, want its card's %q", it.Question.ID, it.Question.NotAlone, notAlone)
+			}
 		case it.Kind == protocol.AttentionKindAssistantCard:
 			cards = append(cards, it.Card.ID)
 		}
 	}
 	if len(asks) != 1 || asks[0] != id || len(cards) != 1 || cards[0] != "card-gone" {
 		t.Fatalf("Needs you lists questions %v and cards %v; want question %s alone and the card of an unlisted question", asks, cards, id)
+	}
+	for name, l := range map[string]*Local{
+		"assistant": e.srv.AssistantLocal(e.member.ID),
+		"connector": e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead}),
+	} {
+		raw, perr := l.Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+		if perr != nil {
+			t.Fatalf("%s: %+v", name, perr)
+		}
+		if !strings.Contains(string(raw), id) || strings.Contains(string(raw), "not_alone") {
+			t.Fatalf("the %s's read of question %s: %s; want it listed with no card's reason", name, id, raw)
+		}
 	}
 }
