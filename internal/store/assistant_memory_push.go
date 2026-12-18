@@ -93,7 +93,7 @@ func (d *DB) PushMemoryFolder(ctx context.Context, member domain.MemberID, files
 // entries, versions and purges the files' ids name, the quarantined
 // paths and the counts against the limits.
 func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files []memstore.File) (memstore.PushState, error) {
-	st := memstore.PushState{Entries: map[string]memstore.Entry{}, Versions: map[string][]memstore.Version{},
+	st := memstore.PushState{Member: member, Entries: map[string]memstore.Entry{}, Versions: map[string][]memstore.Version{},
 		Purged: map[string]memstore.PurgedEntry{}, Apart: map[string]bool{}}
 	ids := memstore.PushIDs(files)
 	if len(ids) > 0 {

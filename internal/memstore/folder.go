@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pmezard/go-difflib/difflib"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
 
@@ -61,6 +63,8 @@ type PushStep struct {
 // PushState is what a plan reads of the member's memory: only the member's
 // own rows, so another member's id reads as unknown.
 type PushState struct {
+	// Member is the caller: a plan holds only for the member it was made for.
+	Member domain.MemberID
 	// Entries are the member's entries a file's id names.
 	Entries map[string]Entry
 	// Versions are their stored versions.
@@ -82,11 +86,14 @@ func Export(entries []Entry) []File {
 	return out
 }
 
+// lf reads a file's CRLF line endings as LF.
+func lf(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+
 // PushIDs are the ids the files' headers name.
 func PushIDs(files []File) []string {
 	var ids []string
 	for _, f := range files {
-		if h, _, err := Parse([]byte(f.Content)); err == nil && h.ID != "" {
+		if h, _, err := Parse([]byte(lf(f.Content))); err == nil && h.ID != "" {
 			ids = append(ids, h.ID)
 		}
 	}
@@ -128,6 +135,9 @@ func secretIn(texts ...string) error {
 // decides. It writes nothing.
 func PlanPush(files []File, st PushState) ([]PushStep, string) {
 	files = append([]File(nil), files...)
+	for i := range files {
+		files[i].Content = lf(files[i].Content)
+	}
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	steps := make([]PushStep, 0, len(files))
 	seenPath := map[string]int{}
@@ -152,7 +162,7 @@ func PlanPush(files []File, st PushState) ([]PushStep, string) {
 			cur = e.Version
 		}
 		sum := sha256.Sum256([]byte(files[i].Content))
-		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%d\x00%x\x00%s\n", s.Path, s.Outcome, s.ID, s.From, cur, sum, s.Reason)
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%x\x00%s\n", st.Member, s.Path, s.Outcome, s.ID, s.From, cur, sum, s.Reason)
 	}
 	return steps, hex.EncodeToString(h.Sum(nil))
 }
@@ -194,11 +204,11 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 	if known && f.Path == at.Path() && HeaderOf(at) == h && at.Body == body {
 		return PushStep{PushItem: PushItem{Outcome: PushUnchanged, ID: cur.ID}}
 	}
-	if kind == KindRule || kind == KindDecision {
-		return refused(folderRefusal(kind))
-	}
 	if !known {
 		return refused("changed since the export: version " + strconv.Itoa(cur.Version) + " is current; pull again")
+	}
+	if kind == KindRule || kind == KindDecision {
+		return refused(folderRefusal(kind))
 	}
 	if field := serverField(f.Path, HeaderOf(at), h); field != "" {
 		switch field {
@@ -222,13 +232,19 @@ func folderRefusal(k Kind) string {
 	return "decisions are written by Cloudfield; a push changes none"
 }
 
-// entryAt is cur as it stood at version v, from its stored versions.
+// entryAt is cur as it stood at version v: the entry itself at its
+// current version, with the stored state, which a passed until does not
+// change; an older version from its stored row.
 func entryAt(cur Entry, versions []Version, v int) (Entry, bool) {
 	for _, s := range versions {
 		if s.Version != v {
 			continue
 		}
 		e := cur
+		if v == cur.Version {
+			e.State = s.State
+			return e, true
+		}
 		e.Version, e.Body, e.Reason, e.ReasonBy = s.Version, s.Body, s.Reason, s.ReasonBy
 		e.State, e.Share, e.WrittenBy, e.SourceKind, e.SourceRef = s.State, s.Share, s.WrittenBy, s.SourceKind, s.SourceRef
 		e.Trust, e.TouchedPrivate, e.WorkspaceID, e.UntilAt, e.UntilEvent = s.Trust, s.TouchedPrivate, s.WorkspaceID, s.UntilAt, s.UntilEvent
@@ -301,7 +317,7 @@ func planEdit(f File, cur Entry, h Header, body string) PushStep {
 	} else if body != cur.Body && cur.ReasonBy != ByPerson {
 		next.Reason, next.ReasonBy = "", ""
 	}
-	if err := textChecks(next.Body, h.Reason); err != nil {
+	if err := textChecks(next.Body, next.Reason); err != nil {
 		return refused(err.Error())
 	}
 	if h.Until != shown.Until {

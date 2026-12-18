@@ -130,17 +130,18 @@ OUTCOME DETAIL` for each file that changes, and asks `Push these changes?
 
 In a file you change the body, `reason` and `until` (a date such as
 `2026-12-31`, or `session_ended:<run id>`). Cloudfield sets every other
-header line. A new file starts with two `---` lines, or a header with
+header line. Windows line endings (CRLF) read as plain line breaks, so
+saving a file in a Windows editor changes nothing by itself. A new file starts with two `---` lines, or a header with
 `reason` and `until`, then its body.
 
 | File | What a push does |
 | --- | --- |
-| The same as your entry now, or as an older version of it | Nothing |
+| The same as your entry now, or as an older version of it that Cloudfield still holds | Nothing |
 | A changed body, `reason` or `until`, at the entry's current `version` | Saves a new version, written by you, with source `import` |
 | No `id` line, or an `id` that is not one of your entries | Keeps it apart in **Quarantined** until you keep it |
 | Any change or new file in `rules/` or `decisions/` | Refused |
 | Another header line changed | Refused |
-| Changes at an older `version` | Refused: pull again |
+| Changes at an older `version`, or any file at a `version` Cloudfield no longer holds | Refused: pull again |
 | The `id` of an entry you forgot or dropped | Refused |
 
 Edits to your entries are saved as new versions. New files are kept apart

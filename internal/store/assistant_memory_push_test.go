@@ -540,3 +540,95 @@ func TestExportLeavesOutPrivateUnlessTicked(t *testing.T) {
 		t.Fatalf("with %d files, without %d", len(with), len(without))
 	}
 }
+
+func TestExportPushedBackChangesNothingAfterSharingChanged(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	if err := db.GrantWorkspace(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	w := personWrite(memstore.KindProcedure, "deploys", "deploy on green")
+	w.WorkspaceID = ws
+	e := mustPut(t, db, a, w)
+	if _, err := db.SetMemoryShare(ctx, a, e.ID, memstore.ShareShareable, e.Version, "d"); err != nil {
+		t.Fatal(err)
+	}
+	mustPut(t, db, a, personWrite(memstore.KindLesson, "flaky-ci", "retry once"))
+	if err := db.RevokeWorkspaceGrant(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	files := exportFolder(t, db, a, false)
+	for _, it := range preview(t, db, a, files).Items {
+		if it.Outcome != memstore.PushUnchanged {
+			t.Fatalf("%s = %s %q, want unchanged", it.Path, it.Outcome, it.Reason)
+		}
+	}
+	fileAt(t, files, "lessons/flaky-ci.md").Content = withBody(t, fileAt(t, files, "lessons/flaky-ci.md").Content, "retry twice")
+	p := preview(t, db, a, files)
+	if itemAt(t, p, "procedures/deploys.md").Outcome != memstore.PushUnchanged || itemAt(t, p, "lessons/flaky-ci.md").Outcome != memstore.PushEdit {
+		t.Fatalf("preview = %+v", p.Items)
+	}
+}
+
+func TestPushChecksTheReasonItWouldStore(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	e := mustPut(t, db, a, memstore.Write{Kind: memstore.KindLesson, Slug: "long-why", Body: "retry once", Reason: strings.Repeat("r", 490),
+		ReasonBy: memstore.ByAssistant, WrittenBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelPerson})
+	file := memstore.File{Path: "lessons/long-why.md", Content: withBody(t, string(memstore.Render(e)), "retry twice")}
+	if it := preview(t, db, a, []memstore.File{file}).Items[0]; it.Outcome != memstore.PushEdit {
+		t.Fatalf("got %s %q, want edit", it.Outcome, it.Reason)
+	}
+}
+
+func TestPushRefusesAVersionNoLongerHeld(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, _ := memoryMembers(t, db)
+	for _, w := range []memstore.Write{personWrite(memstore.KindLesson, "flaky-ci", "retry once"), personWrite(memstore.KindRule, "merges", "ask me before merging")} {
+		old := mustPut(t, db, a, w)
+		file := memstore.File{Path: old.Path(), Content: string(memstore.Render(old))}
+		w.Body, w.ExpectedVersion = w.Body+" again", 1
+		mustPut(t, db, a, w)
+		if _, err := db.db.Exec(`DELETE FROM assistant_memory_versions WHERE entry_id = ? AND version = 1`, old.ID); err != nil {
+			t.Fatal(err)
+		}
+		pushRefused(t, preview(t, db, a, []memstore.File{file}).Items[0],
+			"assistant.memory.push: "+old.Path()+": changed since the export: version 2 is current; pull again")
+	}
+}
+
+func TestPushPlanIsTheMembersOwn(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	a, b := memoryMembers(t, db)
+	files := []memstore.File{{Path: "context/new.md", Content: "---\n---\nnew"}}
+	p := preview(t, db, a, files)
+	if _, err := db.PushMemoryFolder(context.Background(), b, files, memstore.Push{Plan: p.Hash}); !errors.Is(err, memstore.ErrStalePlan) {
+		t.Fatalf("a's plan for b = %v, want ErrStalePlan", err)
+	}
+}
+
+func TestPushReadsCRLFAsLF(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	e := mustPut(t, db, a, personWrite(memstore.KindLesson, "flaky-ci", "retry once\nthen ask"))
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	file := memstore.File{Path: "lessons/flaky-ci.md", Content: crlf(string(memstore.Render(e)))}
+	if it := preview(t, db, a, []memstore.File{file}).Items[0]; it.Outcome != memstore.PushUnchanged {
+		t.Fatalf("an unchanged file saved with CRLF = %s %q", it.Outcome, it.Reason)
+	}
+	file.Content = crlf(withBody(t, string(memstore.Render(e)), "retry twice\nthen ask"))
+	if p := push(t, db, a, []memstore.File{file}); !p.Written || p.Items[0].Outcome != memstore.PushEdit {
+		t.Fatalf("an edit saved with CRLF = %+v", p)
+	}
+	if got, _ := db.GetMemoryEntry(ctx, a, e.ID, memstore.AudiencePage); got.Body != "retry twice\nthen ask" {
+		t.Fatalf("stored body = %q", got.Body)
+	}
+}
