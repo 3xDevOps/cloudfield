@@ -250,3 +250,26 @@ func TestADefaultSignInAStoppedServerLeftIsRemoved(t *testing.T) {
 		t.Fatalf("the default login after the sweep = %s; want what the finished sign-in saved", got)
 	}
 }
+
+// A sign-in the server knows keeps its transcript, whatever the host
+// lists: only one no sign-in answers for is a stopped server's.
+func TestARunningSignInKeepsItsTranscript(t *testing.T) {
+	e := newScopedSignInEnv(t)
+	running, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const left = domain.LoginID("lgn-left000000")
+	e.pty.mu.Lock()
+	e.pty.leftSignIns = []domain.LoginID{running, left}
+	e.pty.mu.Unlock()
+	if err = e.sched.removeLeftDefaultSignIn(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.pty.mu.Lock()
+	removed := slices.Clone(e.pty.removedTranscripts)
+	e.pty.mu.Unlock()
+	if want := []ptyhost.SessionKey{ptyhost.LoginSignInSession(e.member.ID, left)}; !slices.Equal(removed, want) {
+		t.Fatalf("transcripts removed: %v; want %v", removed, want)
+	}
+}

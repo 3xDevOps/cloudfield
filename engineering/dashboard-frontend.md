@@ -8993,6 +8993,11 @@ launch access show "Login found" in place of "Ready". A usage limit or
 login warning marks the row that needs attention. "Signed out" and
 "Sign-in refused" keep `login_problem` below unless it repeats the status.
 On older servers the Codex row offers only the default login.
+Where `agent.list` gives `sign_in_sandbox` or `sign_in_refused`,
+`DefaultSignIn` and `AgentSetup` render `SignInElsewhere` (the CLI command,
+or the server's reason) in place of every default sign-in: no terminal tab
+opens and no API key is sent. `DefaultSignIn` keeps that for the open
+dialog whatever a later read says.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 

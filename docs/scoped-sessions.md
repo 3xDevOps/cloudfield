@@ -103,8 +103,8 @@ that saved nothing leaves the login unchanged.
   entry.
 - `cloudfield agent login codex --with-api-key` is refused: the key would
   pass through the terminal.
-- The dashboard's sign-in of a default login still types the command in
-  the terminal, where it cannot save a login. Sign in with the CLI.
+- The dashboard starts no sign-in of a default login and sends no default
+  API key. It shows the CLI command, or the reason the agent is refused.
 
 The environment terminal keeps the home writable, so installs and dotfile
 edits persist. These paths are hidden from it:

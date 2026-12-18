@@ -416,7 +416,11 @@ dialog names. Opening **Sign in** again starts a new one. **Done** shows the log
 On a server with [scoped sessions](scoped-sessions.md#what-a-scoped-session-sees-of-the-home),
 `cloudfield agent login claude` and `cloudfield agent login codex` run the
 default login's sign-in in a sandbox of its own, and every other agent's
-sign-in is refused.
+sign-in is refused. The dashboard starts no default sign-in there: **Sign
+in** and setup show `Sign in from the CLI with cloudfield agent login
+<agent>. This server runs sign-in in a separate sandbox.`, or the server's
+reason for an agent it does not sign in. Added logins sign in from the
+dashboard as before.
 
 The CLI does the same:
 

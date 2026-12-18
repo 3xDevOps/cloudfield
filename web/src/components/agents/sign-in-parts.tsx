@@ -16,6 +16,7 @@ import { message } from '@/lib/format'
 import type { AgentInfo, AgentLogin, AgentLoginSignIn } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 import { sameIdentity } from '@/store'
+import { useCommandName } from '@/store/hooks'
 import { unanswered } from '@/store/optimistic'
 
 export type SignInOutcome = { login: AgentLogin } | { refused: string }
@@ -161,6 +162,26 @@ export function NothingAdded({ text, onAgain, onClose, below }: { text: string; 
         {onAgain && <Button onClick={onAgain}>Start again</Button>}
       </div>
     </>
+  )
+}
+
+type ElsewhereSignIn = Pick<AgentInfo, 'name' | 'sign_in_sandbox' | 'sign_in_refused'>
+
+/** Whether the server keeps `agent`'s default sign-in out of the dashboard: it runs in a sandbox the CLI starts, or nowhere. */
+export function signsInElsewhere(agent: ElsewhereSignIn): boolean {
+  return !!(agent.sign_in_refused || agent.sign_in_sandbox)
+}
+
+/** What stands in for a default sign-in where signsInElsewhere: the server's refusal verbatim, else the command that signs in. */
+export function SignInElsewhere({ agent }: { agent: ElsewhereSignIn }) {
+  const cli = useCommandName()
+  if (agent.sign_in_refused) {
+    return <Callout tone="failed" role="alert"><span className="font-code"><ServerText text={agent.sign_in_refused} /></span></Callout>
+  }
+  return (
+    <Callout tone="needs-you">
+      Sign in from the CLI with <Code className="select-all">{cli} agent login {agent.name}</Code>. This server runs sign-in in a separate sandbox.
+    </Callout>
   )
 }
 

@@ -1978,6 +1978,10 @@ export interface AgentInfo {
   login_command?: string
   /** The caller can save an API key as the shipped Codex default login. */
   api_key_login?: boolean
+  /** The server signs the caller's default login in in a sandbox of its own, which the CLI starts; the dashboard starts no sign-in of it. */
+  sign_in_sandbox?: boolean
+  /** Why the server signs the caller's default login in nowhere, in its own words. */
+  sign_in_refused?: string
   saved_login_kind?: 'API key' | 'ChatGPT sign-in'
   /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
   console_login_command?: string

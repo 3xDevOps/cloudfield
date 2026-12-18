@@ -975,3 +975,61 @@ describe('sign-in dialog: switching the default login', () => {
     expect(within(dialog).getByRole('status').textContent).toContain('Console · ivy@example.test')
   })
 })
+
+describe('sign-in dialog: default login the server signs in outside the dashboard', () => {
+  const sentence = (agent: string) => `Sign in from the CLI with cloudfield agent login ${agent}. This server runs sign-in in a separate sandbox.`
+  const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: false, sign_in_sandbox: true })
+  const started = /^Start (device )?sign-in$|^Save API key$/
+
+  it.each([
+    { name: 'Claude Code', agent: claude, target: { agent: 'claude', mode: 'first' as const } },
+    { name: 'Claude Code switching accounts', agent: { ...claude, login_found: true }, target: { agent: 'claude', mode: 'again' as const, switching: true } },
+    {
+      name: 'Codex with an API key login',
+      agent: agentInfo({ name: 'codex', display_name: 'Codex', login_command: 'codex login --device-auth', login_found: false, api_key_login: true, sign_in_sandbox: true }),
+      target: { agent: 'codex', mode: 'first' as const },
+    },
+  ])('gives the CLI command for $name, and starts no terminal tab and sends no key', async ({ agent, target }) => {
+    const client = show({ agentList: vi.fn(async () => [agent]) })
+    act(() => openSignIn(target))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.textContent).toContain(sentence(agent.name)))
+    expect(within(dialog).queryByRole('button', { name: started })).toBeNull()
+    expect(within(dialog).queryByRole('textbox')).toBeNull()
+    expect(dialog.textContent).not.toContain('Environment terminal')
+    expect(within(dialog).getByText('Close', { selector: 'button' })).toBeDefined()
+    expect(tabSockets()).toHaveLength(0)
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+    expect(client.agentLoginAdd).not.toHaveBeenCalled()
+  })
+
+  it("shows the server's reason verbatim for an agent it signs in nowhere", async () => {
+    const gemini = agentInfo({ name: 'gemini', display_name: 'Gemini CLI', login_command: 'NO_BROWSER=true gemini', login_found: false, sign_in_refused: 'test: this server signs gemini in nowhere' })
+    const client = show({ agentList: vi.fn(async () => [gemini]) })
+    act(() => openSignIn({ agent: 'gemini', mode: 'first' }))
+    const dialog = await screen.findByRole('dialog')
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('test: this server signs gemini in nowhere')
+    expect(within(dialog).queryByRole('button', { name: started })).toBeNull()
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+  })
+
+  it('stays so for the open dialog when a later read of the agents no longer says it', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'first' }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.textContent).toContain(sentence('claude')))
+    act(() => useStore.getState().setAgentList(useStore.getState().identityKey, [{ ...claude, sign_in_sandbox: undefined }]))
+    expect(dialog.textContent).toContain(sentence('claude'))
+    expect(within(dialog).queryByRole('button', { name: started })).toBeNull()
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+  })
+
+  it('leaves an added login to its own sign-in', async () => {
+    show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toBeDefined()
+    expect(dialog.textContent).not.toContain('This server runs sign-in in a separate sandbox.')
+  })
+})
