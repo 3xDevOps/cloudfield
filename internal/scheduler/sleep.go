@@ -646,6 +646,7 @@ func (s *Scheduler) syncWoken(ctx context.Context, entry *supervised) {
 // recordAwake records that entry woke, and leaves it asleep when the record
 // cannot be written.
 func (s *Scheduler) recordAwake(entry *supervised) error {
+	defer s.noteUsage("woke")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	asleepSince, memorySaved, loadErr, endedBefore := entry.asleepSince, entry.memorySaved, entry.loadErr, entry.endedBefore
@@ -1263,6 +1264,9 @@ func (s *Scheduler) stopSleeping(ctx context.Context, entry *supervised) error {
 // as before. markAsleep already recorded the sleep; recovery adopts a
 // sleeping run paused.
 func (s *Scheduler) endSleep(entry *supervised, asleep bool) {
+	if asleep {
+		s.noteUsage("asleep")
+	}
 	s.mu.Lock()
 	entry.sleeping, entry.abortSleep, entry.wakeWaits = false, nil, false
 	if asleep {

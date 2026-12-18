@@ -74,6 +74,9 @@ const peopleBeforeUnattended = 4
 // starts that wait, so that one order serves every queue. Its lock is taken
 // before Scheduler.mu, never under it.
 type awakeGate struct {
+	// Serialize observations through delivery without holding either
+	// admission or scheduler state locks during a database write.
+	records  sync.Mutex
 	mu       sync.Mutex
 	admitted map[*domain.AwakeSession]struct{}
 	waiting  map[domain.RunID]awakeWait
@@ -161,6 +164,7 @@ func (h awakeHold) name(run domain.RunID) {
 	h.s.awake.mu.Lock()
 	h.session.Run = run
 	h.s.awake.mu.Unlock()
+	h.s.noteUsage("admitted")
 }
 
 // release ends the hold: the session's state shows it awake, or its start
@@ -283,24 +287,45 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 // the sweep calls it for the changes no path reports. A session that
 // stopped being awake frees room for the wakes that wait.
 func (s *Scheduler) noteAwake(cause string) {
-	now := time.Now().UTC()
+	if s.observeAwake(cause) {
+		s.wakeWaiting()
+	}
+}
+
+func (s *Scheduler) observeAwake(cause string) bool {
 	g := &s.awake
+	if s.cfg.AwakeChanged != nil {
+		g.records.Lock()
+		defer g.records.Unlock()
+	}
+	var entered, left []AwakeChange
 	g.mu.Lock()
+	now := time.Now().UTC()
 	awake := map[domain.RunID]domain.AwakeSession{}
 	for _, h := range s.awakeLocked() {
-		if h.Run == "" {
+		if _, seen := awake[h.Run]; h.Run == "" || seen {
 			continue
 		}
 		h.Since = now
 		if was, ok := g.known[h.Run]; ok {
 			h.Since = was.Since
 		} else {
+			if s.cfg.AwakeChanged != nil {
+				from := s.inactiveState(h.Run)
+				if cause == "woke" || cause == "resumed" {
+					from = "asleep"
+				}
+				entered = append(entered, AwakeChange{Run: h.Run, Member: h.Member, From: from, To: "awake", Cause: cause, At: now})
+			}
 			slog.Debug("scheduler: awake: a session is awake", "run", h.Run, "member", h.Member, "cause", cause)
 		}
 		awake[h.Run] = h
 	}
 	for run, was := range g.known {
 		if _, still := awake[run]; !still {
+			if s.cfg.AwakeChanged != nil {
+				left = append(left, AwakeChange{Run: run, Member: was.Member, From: "awake", To: s.inactiveState(run), Cause: cause, At: now})
+			}
 			slog.Debug("scheduler: awake: a session is no longer awake", "run", run, "member", was.Member, "cause", cause)
 		}
 	}
@@ -318,9 +343,14 @@ func (s *Scheduler) noteAwake(cause string) {
 		wakes = wakes || w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap
 	}
 	g.mu.Unlock()
-	if wakes {
-		s.wakeWaiting()
+	// A replacement seen in the same observation must not inflate the peak.
+	for _, change := range left {
+		s.cfg.AwakeChanged(change)
 	}
+	for _, change := range entered {
+		s.cfg.AwakeChanged(change)
+	}
+	return wakes
 }
 
 // wakeWaiting wakes the sleeping sessions whose wake waited and whose turn

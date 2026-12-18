@@ -143,7 +143,13 @@ func (u *usageMeter) serve(ctx context.Context, s *scheduler.Scheduler, rt runti
 	u.mu.Lock()
 	err := u.flush(ctx)
 	if err == nil {
-		err = reconcileUsage(ctx, u.db, s.UsageAwake())
+		var live []domain.RunID
+		for _, h := range s.AwakeSessions() {
+			if h.Run != "" {
+				live = append(live, h.Run)
+			}
+		}
+		err = reconcileUsage(ctx, u.db, live)
 	}
 	u.mu.Unlock()
 	if err != nil {

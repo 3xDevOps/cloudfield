@@ -7,16 +7,20 @@ import (
 
 type AwakeChange = store.AwakeChange
 
-// UsageAwake is the set to reconcile after recovery has adopted surviving
-// sandboxes. The owner of a session can differ from its mounted home.
-func (s *Scheduler) UsageAwake() []domain.RunID {
+// Capture short transitions even when admission has no limit to enforce.
+// Observing usage must not dispatch waiting starts.
+func (s *Scheduler) noteUsage(cause string) {
+	if s.cfg.AwakeChanged != nil {
+		s.observeAwake(cause)
+	}
+}
+
+func (s *Scheduler) inactiveState(id domain.RunID) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var live []domain.RunID
-	for id, e := range s.runs {
-		if e.containerID != "" && e.spare == nil && !e.gone && !e.paused && e.asleepSince.IsZero() && !e.status.Terminal() {
-			live = append(live, id)
-		}
+	e := s.runs[id]
+	if e != nil && !e.gone && !e.status.Terminal() && (e.paused || !e.asleepSince.IsZero()) {
+		return "asleep"
 	}
-	return live
+	return "none"
 }

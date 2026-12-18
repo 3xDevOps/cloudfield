@@ -204,6 +204,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
 	}
 	s.mu.Unlock()
+	s.noteUsage("claimed")
 	if err == nil {
 		// updateHarness writes the member's cache records, under their
 		// cache lock. It is never waited for: an update that is due and
