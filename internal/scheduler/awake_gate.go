@@ -125,7 +125,7 @@ func EffectiveAwake(local domain.AwakeSettings, op operator.Status) domain.Awake
 		local.MaxWaitingStarts = set.WaitingPerMember
 	}
 	if set.WaitSeconds > 0 {
-		local.StartWait = time.Duration(set.WaitSeconds) * time.Second
+		local.StartWait = min(time.Duration(set.WaitSeconds), domain.MaxStartWait/time.Second) * time.Second
 	}
 	if set.Spares > 0 {
 		local.MaxSpares = set.Spares

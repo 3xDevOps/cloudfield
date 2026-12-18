@@ -2,6 +2,7 @@ package domain
 
 import (
 	"cmp"
+	"math"
 	"time"
 )
 
@@ -37,8 +38,9 @@ const (
 	DefaultMaxWaitingStarts = 8
 	DefaultStartWait        = 24 * time.Hour
 	DefaultMaxSpares        = 16
-	// MaxStartWait is the longest start wait a server takes.
-	MaxStartWait = 30 * 24 * time.Hour
+	// MaxStartWait is the longest start wait a server takes: the most
+	// whole seconds a time.Duration holds.
+	MaxStartWait = math.MaxInt64 / time.Second * time.Second
 )
 
 // WaitingStarts is s.MaxWaitingStarts or its default, and never less than

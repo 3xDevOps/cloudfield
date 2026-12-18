@@ -3,7 +3,6 @@ package sshd
 import (
 	"encoding/json"
 	"errors"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,10 +45,25 @@ func TestServerAwakeSettings(t *testing.T) {
 		got.Effective != (protocol.AwakeSettings{MaxWaitingStarts: 8, StartWaitSeconds: 86400, MaxSpares: 16}) {
 		t.Fatalf("read on a new server = %s, %v; want every setting off and the three defaults", raw, perr)
 	}
-	for _, bad := range []protocol.AwakeSettings{{MaxAwakeSessions: -1}, {CPUFloor: -0.5}, {SessionSliceWeight: 10001}, {StartWaitSeconds: math.MaxInt64 / 2}} {
+	for _, bad := range []protocol.AwakeSettings{{MaxAwakeSessions: -1}, {CPUFloor: -0.5}, {SessionSliceWeight: 10001}, {StartWaitSeconds: 9223372037}} {
 		if _, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, protocol.ServerAwakeSettingsParams{Settings: &bad}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 			t.Fatalf("set %+v = %v; want CodeInvalidParams", bad, perr)
 		}
+	}
+	// The longest wait is the most whole seconds the server can count, and
+	// a fraction of a second is refused, not rounded.
+	longest := protocol.ServerAwakeSettingsParams{Settings: &protocol.AwakeSettings{StartWaitSeconds: 9223372036}}
+	if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, longest); perr != nil || json.Unmarshal(raw, &got) != nil ||
+		got.Effective.StartWaitSeconds != 9223372036 {
+		t.Fatalf("set of the longest wait = %s, %v; want it kept", raw, perr)
+	}
+	fraction := json.RawMessage(`{"settings":{"max_awake_sessions":0,"max_waiting_starts":0,"start_wait_seconds":1.5,"cpu_floor":0,"host_cpu_reserve":0,"session_slice_weight":0,"max_spares":0,"start_brakes":false}}`)
+	if _, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, fraction); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("set of 1.5 seconds = %v; want it refused", perr)
+	}
+	if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, struct{}{}); perr != nil || json.Unmarshal(raw, &got) != nil ||
+		got.Settings.StartWaitSeconds != 9223372036 {
+		t.Fatalf("settings after the refused fraction = %s, %v; want the longest wait kept", raw, perr)
 	}
 	if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, set); perr != nil || json.Unmarshal(raw, &got) != nil || got.Settings != *set.Settings {
 		t.Fatalf("set as a super admin = %s, %v; want %+v", raw, perr, *set.Settings)

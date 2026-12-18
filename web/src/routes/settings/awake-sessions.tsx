@@ -16,6 +16,8 @@ type NumberKey = Exclude<keyof AwakeSettings, 'start_brakes'>
 type Draft = Record<NumberKey, string> & { start_brakes: boolean }
 
 const hour = 3600
+/** The longest start wait the server takes: the most whole seconds it can count. */
+const maxWaitSeconds = 9223372036
 
 type Field = { key: NumberKey; label: string; help: (cores: number) => string; unset: string; whole?: boolean; unit?: number; max?: number }
 
@@ -24,7 +26,8 @@ const fits = (cores: number, kept: number, floor: number) => Math.floor((cores -
 
 /**
  * Each number the row edits, by what it bounds: `whole` refuses a fraction,
- * `unit` is what one typed unit is in the setting's own, and `unset` is
+ * `unit` is what one typed unit is in the setting's own, which takes whole
+ * numbers of its own unit, `max` is the most the setting takes, and `unset` is
  * what an empty field does where the server has no number in force for it.
  */
 const groups: { title: string; fields: Field[] }[] = [
@@ -58,7 +61,7 @@ const groups: { title: string; fields: Field[] }[] = [
     title: 'Starts that wait',
     fields: [
       { key: 'max_waiting_starts', label: 'Waiting launches per member', help: () => 'Never fewer than the sessions awake at once.', unset: '', whole: true },
-      { key: 'start_wait_seconds', label: 'Hours a start waits', help: () => 'After that it gives up and says why. At most 720.', unset: '', unit: hour, max: 720 },
+      { key: 'start_wait_seconds', label: 'Hours a start waits', help: () => 'After that it gives up and says why. A fraction is fine where it comes to whole seconds.', unset: '', unit: hour, max: maxWaitSeconds },
     ],
   },
   {
@@ -80,10 +83,13 @@ function parse(draft: Draft): { settings?: AwakeSettings; error?: string } {
   for (const f of fields) {
     const text = draft[f.key].trim()
     const n = text === '' ? 0 : Number(text)
-    if (!Number.isFinite(n) || n < 0 || (f.whole && !Number.isInteger(n)) || (f.max !== undefined && n > f.max)) {
-      return { error: `${f.label} must be ${f.whole ? 'a whole number' : 'a number'}, 0 or more${f.max ? ` and at most ${f.max}` : ''}.` }
+    const value = n * (f.unit ?? 1)
+    if (!Number.isFinite(n) || n < 0 || (f.whole && !Number.isInteger(n)) || (f.max !== undefined && value > f.max)) {
+      return { error: `${f.label} must be ${f.whole ? 'a whole number' : 'a number'}, 0 or more${f.max ? ` and at most ${Math.floor(f.max / (f.unit ?? 1))}` : ''}.` }
     }
-    out[f.key] = Math.round(n * (f.unit ?? 1) * 1000) / 1000
+    // 1.1 hours is 3960.0000000000005 seconds in floating point.
+    if (f.unit && Math.abs(value - Math.round(value)) > 1e-6) return { error: `${f.label} must come to a whole number of seconds.` }
+    out[f.key] = f.unit ? Math.round(value) : Math.round(value * 1000) / 1000
   }
   return { settings: out }
 }
