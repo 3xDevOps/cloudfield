@@ -155,11 +155,14 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 				},
 			})
 		}()
+		// Serve is stopped and waited for also when the wait gives up.
+		defer func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("Serve: %v", err)
+			}
+		}()
 		waitFor(t, what, until)
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
 	}
 	ackSeq := func() uint64 {
 		t.Helper()
@@ -208,7 +211,7 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 	w := start(store)
 	serve(w, "the reply to be refused", func() bool {
 		s, err := ReadStatus(dir)
-		return err == nil && strings.Contains(s.Error, "the slice did not take it")
+		return err == nil && strings.Contains(s.Unapplied, "the slice did not take it")
 	})
 	if ackSeq() != 0 {
 		t.Fatal("a reply the machine did not take was acknowledged")
