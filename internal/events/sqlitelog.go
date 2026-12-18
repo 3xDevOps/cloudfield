@@ -57,10 +57,20 @@ var sqliteURIPath = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23")
 // OpenSQLiteLog opens (creating if needed) the event log database at path
 // and ensures the events table exists.
 func OpenSQLiteLog(path string) (*SQLiteLog, error) {
+	return OpenSQLiteLogWithDurability(path, false)
+}
+
+// OpenSQLiteLogWithDurability sets the event writer's commit policy. SQLite
+// applies synchronous per connection, even when the store shares this file.
+func OpenSQLiteLogWithDurability(path string, durable bool) (*SQLiteLog, error) {
+	synchronous := "NORMAL"
+	if durable {
+		synchronous = "FULL"
+	}
 	file := "file:" + sqliteURIPath.Replace(path)
 	// secure_delete overwrites the file lists CompactOverlaps takes out of
 	// rows, as the store overwrites what it deletes. Appends free nothing.
-	db, err := sql.Open("sqlite", file+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=secure_delete(1)")
+	db, err := sql.Open("sqlite", file+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous("+synchronous+")&_pragma=secure_delete(1)")
 	if err != nil {
 		return nil, fmt.Errorf("events: open sqlite log: %w", err)
 	}

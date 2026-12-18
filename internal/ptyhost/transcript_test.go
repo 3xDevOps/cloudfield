@@ -581,7 +581,9 @@ func TestLateMarkerAppendsAfterClose(t *testing.T) {
 	if err := w.close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	w.lateMarker("inject by Ana: ship it")
+	if err := w.lateMarker("inject by Ana: ship it"); err != nil {
+		t.Fatal(err)
+	}
 
 	_, events := parseCast(t, path)
 	var markers []string
