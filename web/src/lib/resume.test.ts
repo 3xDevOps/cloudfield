@@ -1,11 +1,12 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { toast } from 'sonner'
-import { api, ApiError, codeUnavailable } from '@/lib/api'
+import { api, ApiError, codeInvalidState, codeUnavailable } from '@/lib/api'
 import { canResume, resumeLabel, useResumeRun } from '@/lib/resume'
 import type { Run } from '@/lib/types'
 import { ResumeChoice, useResumeAction } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
+import { optimisticDeadlineMs } from '@/store/optimistic'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
 
@@ -173,6 +174,42 @@ describe('useResumeRun', () => {
     const { result } = renderHook(() => useResumeRun())
     await act(() => result.current(ended))
     expect(failed).toHaveBeenCalledWith(`Resume failed: ${refused.slice('run.resume: '.length)}`)
+  })
+
+  it('shows a Resume answered after the deadline as kept or as failed by its mark, with no Retry left on either', async () => {
+    const reason = 'Waiting for a free session. 1 of 1 awake.'
+    const refused = `run.resume: ${reason} The session resumes by itself when one is free; pausing it stops the wait.`
+    const paused = toRecord(run({ status: 'running', state: 'working', paused: true, sandbox: { state: 'awake' } }))
+    vi.mocked(api.runGet).mockResolvedValue(paused)
+    const failed = vi.spyOn(toast, 'error')
+    const noticed = vi.spyOn(toast, 'info')
+    for (const [answer, shown] of [
+      [new ApiError(200, refused, codeUnavailable, { resume_waits: true, waiting: `run.resume: ${reason}` }), () => noticed],
+      [new ApiError(200, 'run.resume: docker unpause failed', codeInvalidState), () => failed],
+    ] as const) {
+      useStore.setState({ runs: { run_1: paused }, pausedRuns: { run_1: true } })
+      let refuse = (_: Error) => {}
+      vi.mocked(api.runResume).mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)))
+      const { result } = renderHook(() => useResumeRun())
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        let pressed!: Promise<void>
+        act(() => { pressed = result.current(paused) })
+        await act(async () => { await vi.advanceTimersByTimeAsync(optimisticDeadlineMs) })
+        await act(() => pressed)
+      } finally {
+        vi.useRealTimers()
+      }
+      // Unanswered at the deadline, it is a failure that can be tried again.
+      await waitFor(() => expect(failed).toHaveBeenCalledWith(
+        expect.stringMatching(/^Resume failed: The server did not answer/), expect.objectContaining({ duration: Infinity, action: expect.objectContaining({ label: 'Retry' }) })))
+      failed.mockClear()
+      noticed.mockClear()
+      await act(async () => refuse(answer))
+      const text = shown() === noticed ? `${reason} This session will resume automatically.` : 'Resume failed: docker unpause failed'
+      await waitFor(() => expect(shown()).toHaveBeenCalledWith(text, expect.objectContaining({ action: undefined, duration: undefined })))
+      expect(shown() === noticed ? failed : noticed).not.toHaveBeenCalled()
+    }
   })
 
   it('turns the session\'s Resume into Stop waiting, which pauses nothing, while its Resume waits', async () => {

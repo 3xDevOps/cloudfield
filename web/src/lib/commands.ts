@@ -1037,8 +1037,12 @@ async function settle(done: string, failed: string, runID: string, attempt: () =
     : undefined
   if (id !== undefined) dismissOnIdentityChange(id, press.same)
   press.toast = id
-  void outcome.refused?.then((error) => {
-    if (!press.confirmed && press.same()) toast.error(`${failed} failed: ${error}`, { id, action: undefined, duration: undefined })
+  void outcome.refusedWith?.then((cause) => {
+    if (press.confirmed || !press.same()) return
+    const waits = resumeWaitNotice(cause)
+    // A Resume the server kept is no failure and has nothing to retry, however late it answers.
+    if (waits) toast.info(waits, { id, action: undefined, duration: undefined })
+    else toast.error(`${failed} failed: ${errorSentence(cause)}`, { id, action: undefined, duration: undefined })
   })
 }
 
