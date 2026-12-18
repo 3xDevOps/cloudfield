@@ -113,12 +113,12 @@ function HeaderFields({ entry, workspace }: { entry: MemoryEntry; workspace: str
   )
 }
 
-export function PathHeading({ entry, heading }: { entry: MemoryEntry; heading: RefObject<HTMLHeadingElement | null> }) {
+export function PathHeading({ entry, heading, showBadges = true }: { entry: MemoryEntry; heading: RefObject<HTMLHeadingElement | null>; showBadges?: boolean }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <h3 ref={heading} tabIndex={-1} data-path-heading className="min-w-0 font-code text-ui font-medium break-all text-text outline-none">{entry.path}</h3>
       <CopyButton text={entry.path} label="Copy path" source={heading} />
-      {entryBadges(entry).map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'needs-you' : 'neutral'}>{b}</Badge>)}
+      {showBadges && entryBadges(entry).map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'needs-you' : 'neutral'}>{b}</Badge>)}
     </div>
   )
 }
@@ -148,7 +148,7 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
   lookups: boolean
   preview: boolean
   /** A newer version was written since this one opened. */
-  changed: boolean
+  changed: 'push' | 'list' | undefined
   editing: boolean
   setEditing: (editing: boolean) => void
   heading: RefObject<HTMLHeadingElement | null>
@@ -219,7 +219,7 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
         </Callout>
       )}
       <div className="flex flex-col gap-1">
-        <PathHeading entry={entry} heading={heading} />
+        <PathHeading entry={entry} heading={heading} showBadges={changed !== 'push' || entry.share !== 'shareable'} />
         <p className="text-ui-sm text-muted">{caption}</p>
         {phone && source && <Button variant="link" className="self-start text-ui-sm" onClick={() => actions.onOpen(source)}><ExternalLink />Open the source</Button>}
       </div>
@@ -253,15 +253,17 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
               <Button variant="link" className="text-ui-sm" onClick={actions.onShowNew}>Show the new version</Button>
             </p>
           )}
-          <ShareControl
-            key={`${entry.id}@${entry.version}`}
-            entry={entry}
-            workspace={workspace}
-            lookups={lookups}
-            preview={preview && !changed}
-            readOnly={readOnly || !current || entry.kind === 'rule'}
-            onShare={actions.onShare}
-          />
+          {changed !== 'push' && (
+            <ShareControl
+              key={`${entry.id}@${entry.version}`}
+              entry={entry}
+              workspace={workspace}
+              lookups={lookups}
+              preview={preview && !changed}
+              readOnly={readOnly || !current || entry.kind === 'rule'}
+              onShare={actions.onShare}
+            />
+          )}
           <div className="border-t border-seam pt-4">
             <Markdown text={entry.body} overrides={bodyOverrides} />
           </div>

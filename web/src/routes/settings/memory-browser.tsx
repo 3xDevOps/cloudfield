@@ -103,6 +103,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   // The entry opened from a list: its id, and the list it was opened from, since a path names only its active entry.
   const [opened, setOpened] = useState<{ id: string; path: string; from?: string } | null>(null)
   const [shownVersion, setShownVersion] = useState<{ id: string; version: number } | null>(null)
+  const [pushedFrom, setPushedFrom] = useState<{ id: string; version: number } | null>(null)
+  const [searchRevision, setSearchRevision] = useState(0)
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
   const [enabled, setEnabled] = useState<boolean | null>(null)
@@ -211,6 +213,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const entry = doc.kind === 'ready' && path && doc.value.path === path ? doc.value : undefined
   const listedHere = listed && listed.key === listKey ? listed : undefined
   const newer = entry && listedHere?.entries?.find((e) => e.id === entry.id && e.version > (shownVersion?.version ?? entry.version))
+  const changedByPush = team && entry && pushedFrom?.id === entry.id && entry.version <= pushedFrom.version
   const folderCount = listedHere?.entries?.filter((e) => e.state === 'active').length ?? folder?.count
   const missing = doc.kind === 'failed' && doc.missing && path
 
@@ -395,7 +398,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
         workspace={workspaceName(entry)}
         lookups={lookups}
         preview={preview && !!scope && scope.role !== 'viewer' && !entry.unreached && enabled !== false}
-        changed={!!newer && !editing}
+        changed={changedByPush ? 'push' : newer && !editing ? 'list' : undefined}
         editing={editing}
         setEditing={setEditing}
         heading={heading}
@@ -419,7 +422,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
 
   const listPane = (() => {
     if (query) {
-      return <div className="p-3"><SearchResults client={client} query={query} onOpen={(e) => open(e)} /></div>
+      return <div className="p-3"><SearchResults key={searchRevision} client={client} query={query} onOpen={(e) => open(e)} /></div>
     }
     if (!folder) return null
     const rows = listedHere?.entries
@@ -453,7 +456,13 @@ export function MemoryBrowser({ client }: { client: Api }) {
     </>
   )
   const search = <MemorySearchBox onQuery={setQuery} />
-  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={reload} onReview={(pushed) => {
+  const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={(items) => {
+    reload()
+    if (!team || !items.some((item) => item.outcome === 'edit')) return
+    setSearchRevision((n) => n + 1)
+    const edit = items.find((item) => item.outcome === 'edit' && item.path === path)
+    if (edit?.id && edit.from_version) setPushedFrom({ id: edit.id, version: edit.from_version })
+  }} onReview={(pushed) => {
     go(quarantinedKey)
     if (phone) return
     pendingOpen.current = pushed ?? null
