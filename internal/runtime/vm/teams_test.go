@@ -203,7 +203,16 @@ func TestOnlyAFolderWhereItsKeyIsKeptIsAVM(t *testing.T) {
 // of it is.
 func TestATeamsVMWhoseSocketsHaveNoPathIsRefusedBeforeItIsMade(t *testing.T) {
 	h := newTeamHarness(t, "teams")
-	dataDir := filepath.Dir(h.engine.root)
+	// A short data directory of the test's own: the harness makes its one
+	// under TMPDIR, which may leave a socket no path at all.
+	dataDir, err := os.MkdirTemp("/tmp", "vmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
+	e := h.newEngine(dataDir)
+	layout := *h.engine.cfg.Teams
+	e.cfg.Teams = &layout
 	// The folder of the teams and the run's name share what the data
 	// directory, the team's folder and the socket's name leave of a path.
 	left := sunPathMax - socketRoom - len(filepath.Join(dataDir, "d", teamA, "vm", "r")) + 1
@@ -211,20 +220,20 @@ func TestATeamsVMWhoseSocketsHaveNoPathIsRefusedBeforeItIsMade(t *testing.T) {
 		t.Fatalf("the test's data directory %s leaves no path for a socket of a team's VM", dataDir)
 	}
 	run := min(left-1, 48)
-	h.engine.cfg.Teams.Root = filepath.Join(dataDir, strings.Repeat("d", left-run))
+	layout.Root = filepath.Join(dataDir, strings.Repeat("d", left-run))
 	fits, over := teamA+"-"+strings.Repeat("r", run), teamA+"-"+strings.Repeat("r", run+1)
-	longest := func(key string) int { return len(h.engine.path(key, vsockSocket+"_4294967295")) }
+	longest := func(key string) int { return len(e.path(key, vsockSocket+"_4294967295")) }
 	if longest(fits) != 107 || longest(over) != 108 {
 		t.Fatalf("the test's longest socket paths are %d and %d bytes, want 107 and 108", longest(fits), longest(over))
 	}
-	_, err := h.engine.create(t.Context(), over, sessionSpec(over), options{Kind: vmkind.Session})
+	_, err = e.create(t.Context(), over, sessionSpec(over), options{Kind: vmkind.Session})
 	if err == nil || !strings.Contains(err.Error(), "the path of a socket") {
 		t.Fatalf("create with a socket path of 108 bytes = %v", err)
 	}
-	if exists(t, h.engine.cfg.Teams.Root) {
+	if exists(t, layout.Root) {
 		t.Error("the refused VM left files")
 	}
-	if _, err = h.engine.create(t.Context(), fits, sessionSpec(fits), options{Kind: vmkind.Session}); err != nil {
+	if _, err = e.create(t.Context(), fits, sessionSpec(fits), options{Kind: vmkind.Session}); err != nil {
 		t.Fatalf("create with a socket path of 107 bytes = %v", err)
 	}
 }
