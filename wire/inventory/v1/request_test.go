@@ -131,6 +131,7 @@ func TestOpenRequestRefuses(t *testing.T) {
 		"no cell":                           {change(`"cell":"c1"`, `"cell":""`), "both set"},
 		"a worker id in capitals":           {change(`"worker":"w1"`, `"worker":"W1"`), "worker id"},
 		"a worker id of 64 bytes":           {change(`"worker":"w1"`, `"worker":"`+strings.Repeat("w", 64)+`"`), "worker id"},
+		"a worker id that starts with -":    {change(`"worker":"w1"`, `"worker":"-w"`), "worker id"},
 		"a certificate digest in capitals":  {change(digest(0xc1), strings.ToUpper(digest(0xc1))), "certificate"},
 		"a short certificate digest":        {change(digest(0xc1), digest(0xc1)[:62]), "certificate"},
 		"a nonce of 31 bytes":               {change(nonce(0xa1), base64.RawURLEncoding.EncodeToString(make([]byte, 31))), "nonce"},
