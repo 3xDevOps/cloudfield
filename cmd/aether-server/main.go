@@ -381,6 +381,7 @@ type serveOptions struct {
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
+	carryGitWork         *bool
 	agentUpdate          *bool
 	gitView              *bool
 	stallThreshold       *time.Duration
@@ -453,6 +454,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let Assistants ask about work the asker can see and notes teammates shared in the workspace (off by default, requires -assistant-memory and active Assistant context checks)")
 	o.assistantTeamResponder = fs.Bool("assistant-team-responder", false,
 		"let members use their model account to answer teammates' lookups (off by default, requires -assistant-team and the Assistant sandbox)")
+	o.carryGitWork = fs.Bool("carry-git-work", false,
+		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
@@ -614,6 +617,7 @@ func serve(args []string) error {
 		AssistantScreens:       *o.assistantScreens,
 		AssistantTeam:          *o.assistantTeam,
 		AssistantTeamResponder: *o.assistantTeamResponder,
+		CarryGitWork:           *o.carryGitWork,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
