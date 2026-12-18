@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -50,6 +51,19 @@ func epochPath(dataDir string) string { return filepath.Join(dataDir, "host", "e
 // one below the highest: a pinned machine takes no link of an earlier
 // controller, at a join or after a restart.
 func sawEpoch(dataDir string, shown int64) error {
+	// A join and a serve of one machine may both be here. Each write
+	// replaces the file, so their turn is taken on one beside it.
+	if err := os.MkdirAll(filepath.Dir(epochPath(dataDir)), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(epochPath(dataDir)+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() //nolint:errcheck // closing it gives the turn up
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("lock %s: %w", lock.Name(), err)
+	}
 	var seen int64
 	b, err := os.ReadFile(epochPath(dataDir))
 	switch {
