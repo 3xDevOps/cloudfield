@@ -34,11 +34,11 @@ type cpuHold struct {
 	counted bool
 }
 
-// tellLimit records count hits of run at limit and, the first time for
-// that limit, writes its agent one notice that starts no turn. With
+// tellLimit records count hits of run at limit and, until a notice for
+// that limit is in its inbox, writes its agent one that starts no turn. With
 // LimitNotices off it does nothing; with conflict coordination off the hits
 // are recorded and the agent is not told.
-func (s *Scheduler) tellLimit(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, kind store.LimitKind, limit, count int64, notice func(cli string) string) {
+func (s *Scheduler) tellLimit(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, kind store.LimitKind, limit, count int64) {
 	if !s.cfg.LimitNotices {
 		return
 	}
@@ -49,9 +49,14 @@ func (s *Scheduler) tellLimit(ctx context.Context, workspace domain.WorkspaceID,
 		slog.Warn("scheduler: record a session's limit episode", "run", run, "kind", kind, "error", err)
 		return
 	}
-	if ep.NoticeID != "" {
-		return
+	if ep.NoticeID == "" {
+		s.tellEpisode(ctx, *ep)
 	}
+}
+
+// tellEpisode writes the notice of ep, which has none. The message's key is
+// the episode's, so a notice whose record failed is found, not sent twice.
+func (s *Scheduler) tellEpisode(ctx context.Context, ep store.LimitEpisode) {
 	c, err := s.RequireCoordination()
 	inbox, ok := c.(interface {
 		NotifyQuiet(ctx context.Context, run domain.RunID, body, key string) (string, error)
@@ -59,30 +64,53 @@ func (s *Scheduler) tellLimit(ctx context.Context, workspace domain.WorkspaceID,
 	if err != nil || !ok {
 		return
 	}
-	id, err := inbox.NotifyQuiet(ctx, run, notice(s.RunCLI(ctx, run)), fmt.Sprintf("limit:%s:%d", kind, limit))
+	notice := memoryLimitNotice
+	if ep.Kind == store.LimitCPU {
+		notice = cpuLimitNotice
+	}
+	id, err := inbox.NotifyQuiet(ctx, ep.RunID, notice(ep.Limit, s.RunCLI(ctx, ep.RunID)), fmt.Sprintf("limit:%s:%d", ep.Kind, ep.Limit))
 	if err == nil && id != "" {
-		err = s.cfg.Store.SetLimitEpisodeNotice(ctx, run, kind, limit, id)
+		err = s.cfg.Store.SetLimitEpisodeNotice(ctx, ep.RunID, ep.Kind, ep.Limit, id)
 	}
 	if err != nil {
-		slog.Warn("scheduler: tell a session's agent of a limit", "run", run, "kind", kind, "error", err)
+		slog.Warn("scheduler: tell a session's agent of a limit", "run", ep.RunID, "kind", ep.Kind, "error", err)
 	}
 }
 
-func memoryLimitNotice(limit uint64) func(string) string {
-	return func(cli string) string {
-		return "Out of memory: the kernel killed a process in this session at its " + formatGiB(limit) + " memory limit. " +
-			"Check what still runs: it may have been a command, a terminal's job or a nested container. " +
-			"This server has no larger size for a running session: use less memory at once, or ask a person, since an admin can raise the limit of new sessions.\n" +
-			"Next: " + cli + " size"
+// retellLimits writes the notices that could not be written when their
+// limit was hit, as with the session's inbox full, for the sessions that
+// still run. It adds no hit.
+func (s *Scheduler) retellLimits(ctx context.Context) {
+	if !s.cfg.LimitNotices {
+		return
+	}
+	untold, err := s.cfg.Store.ListUntoldLimitEpisodes(ctx)
+	if err != nil {
+		slog.Warn("scheduler: list untold limit episodes", "error", err)
+		return
+	}
+	for _, ep := range untold {
+		s.mu.Lock()
+		entry := s.runs[ep.RunID]
+		live := entry != nil && !entry.finalizing
+		s.mu.Unlock()
+		if live {
+			s.tellEpisode(ctx, ep)
+		}
 	}
 }
 
-func cpuLimitNotice(limit int64) func(string) string {
-	return func(cli string) string {
-		return "Held: this session's team is at its " + strconv.FormatFloat(float64(limit)/1000, 'f', -1, 64) + " vCPUs, and has been for " +
-			strconv.Itoa(int(cpuHeldBeforeTold.Minutes())) + " minutes. Nothing failed: commands run slower until the team uses less CPU.\n" +
-			"Next: " + cli + " size"
-	}
+func memoryLimitNotice(limit int64, cli string) string {
+	return "Out of memory: the kernel killed a process in this session at its " + formatGiB(uint64(limit)) + " memory limit. " +
+		"Check what still runs: it may have been a command, a terminal's job or a nested container. " +
+		"This server has no larger size for a running session: use less memory at once, or ask a person, since an admin can raise the limit of new sessions.\n" +
+		"Next: " + cli + " size"
+}
+
+func cpuLimitNotice(limit int64, cli string) string {
+	return "Held: this session's team is at its " + strconv.FormatFloat(float64(limit)/1000, 'f', -1, 64) + " vCPUs, and has been for " +
+		strconv.Itoa(int(cpuHeldBeforeTold.Minutes())) + " minutes. Nothing failed: commands run slower until the team uses less CPU.\n" +
+		"Next: " + cli + " size"
 }
 
 // CPUHeld takes one sample of whether run is held at a limit of vcpus: its
@@ -113,7 +141,7 @@ func (s *Scheduler) CPUHeld(ctx context.Context, run domain.RunID, vcpus float64
 	s.held.runs[run] = hold
 	s.held.mu.Unlock()
 	if due {
-		s.tellLimit(ctx, entry.workspaceID, run, store.LimitCPU, limit, 1, cpuLimitNotice(limit))
+		s.tellLimit(ctx, entry.workspaceID, run, store.LimitCPU, limit, 1)
 	}
 }
 

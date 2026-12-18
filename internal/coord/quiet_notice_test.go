@@ -2,10 +2,12 @@ package coord
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // A quiet notice to an idle session the server prompts starts no turn, also
@@ -160,5 +162,101 @@ func TestAQuietNoticeReachesAnInboxWait(t *testing.T) {
 	}
 	if got := <-done; got.err != nil || len(got.inbox.Messages) != 1 || got.inbox.Messages[0].Body != "a limit notice" {
 		t.Fatalf("the waiting read = %+v, %v, want the notice", got.inbox, got.err)
+	}
+}
+
+// listedMail runs listed after each listing of unread mail, and fails the
+// reading of which of it is quiet while failing is set.
+type listedMail struct {
+	store.MessageStore
+	db      *store.DB
+	listed  func()
+	failing bool
+}
+
+func (m *listedMail) ListUnackedRunMessageIDs(ctx context.Context, run domain.RunID, limit int) ([]string, error) {
+	ids, err := m.db.ListUnackedRunMessageIDs(ctx, run, limit)
+	if m.listed != nil {
+		m.listed()
+	}
+	return ids, err
+}
+
+func (m *listedMail) ListQuietRunMessageIDs(ctx context.Context, ids []string) (map[string]struct{}, error) {
+	if m.failing {
+		return nil, errors.New("the store is busy")
+	}
+	return m.db.ListQuietRunMessageIDs(ctx, ids)
+}
+
+// typedWaker types its wakes into run's terminal.
+type typedWaker struct {
+	*fakeWaker
+	run domain.RunID
+}
+
+func (w *typedWaker) TypedWake(run domain.RunID) bool { return run == w.run }
+
+// Which unread mail is quiet is read for the one listing a wake took: a
+// failed reading, or a notice read just after the listing, prompts no idle
+// session, and a notice arriving just after it holds back no typed line for
+// other mail.
+func TestAWakeReadsQuietMailForItsOwnListing(t *testing.T) {
+	waker := &typedWaker{fakeWaker: newFakeWaker()}
+	mail := &listedMail{}
+	h := newHarness(t, 3, func(c *Config) {
+		mail.MessageStore, mail.db = c.Mail, c.Mail.(*store.DB)
+		c.Mail, c.WakeAdmission, c.Waker = mail, allowHookWake, waker
+	})
+	a, idle, typed := h.run(0), h.run(1), h.run(2)
+	h.peers.pair(a, typed, "shared.go")
+	waker.run = typed
+	waker.endTurn(idle)
+	ctx := context.Background()
+
+	if _, err := h.svc.NotifyQuiet(ctx, idle, "a limit notice", "limit:1"); err != nil {
+		t.Fatal(err)
+	}
+	mail.failing = true
+	h.svc.wakeEnhanced(idle)
+	if n := waker.count(); n != 0 {
+		t.Fatalf("a wake that could not read which mail is quiet prompted the idle session %d times", n)
+	}
+	mail.failing = false
+	mail.listed = func() {
+		mail.listed = nil
+		if _, token, _, err := mail.db.DeliverRunMessages(ctx, idle, "", protocol.CoordMaxUnread); err != nil {
+			t.Error(err)
+		} else if _, _, err = mail.db.AckRunMessages(ctx, idle, token); err != nil {
+			t.Error(err)
+		}
+	}
+	h.svc.wakeEnhanced(idle)
+	if n := waker.count(); n != 0 {
+		t.Fatalf("a quiet notice read after the wake's listing prompted the idle session %d times", n)
+	}
+
+	if _, err := h.svc.Send(ctx, a, sendParams(typed, "peer mail")); err != nil {
+		t.Fatal(err)
+	}
+	mail.failing = true
+	if _, err := h.svc.TypeHeldWake(ctx, typed); err == nil {
+		t.Fatal("a typed wake that could not read which mail is quiet returned no error")
+	}
+	mail.failing = false
+	mail.listed = func() {
+		mail.listed = nil
+		if _, err := h.svc.NotifyQuiet(ctx, typed, "a second notice", "limit:2"); err != nil {
+			t.Error(err)
+		}
+		// Idle only now, so no other wake listed its mail first.
+		waker.endTurn(typed)
+	}
+	line, err := h.svc.TypeHeldWake(ctx, typed)
+	if err != nil || !line {
+		t.Fatalf("the typed wake for peer mail = %t, %v, want a line typed", line, err)
+	}
+	if got, want := waker.next(t), protocol.CoordInboxContext(1); got != want {
+		t.Fatalf("the typed line = %q, want %q", got, want)
 	}
 }

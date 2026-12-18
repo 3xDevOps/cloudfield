@@ -119,7 +119,7 @@ func (s *Scheduler) checkOOMKills(ctx context.Context) {
 func (s *Scheduler) checkOOMKill(ctx context.Context, t oomTarget) (limit uint64, killedAt time.Time) {
 	limit, killedAt, kills := s.readOOMKill(ctx, t)
 	if kills > 0 && limit > 0 {
-		s.tellLimit(ctx, t.workspace, t.run, store.LimitMemory, int64(limit), int64(kills), memoryLimitNotice(limit))
+		s.tellLimit(ctx, t.workspace, t.run, store.LimitMemory, int64(limit), int64(kills))
 	}
 	return limit, killedAt
 }

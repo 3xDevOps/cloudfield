@@ -70,21 +70,11 @@ func TestQuietMailIsUnreadAndNotOwed(t *testing.T) {
 	if err = db.AppendRunMessage(ctx, loud, 100); err != nil {
 		t.Fatal(err)
 	}
-	quietIDs, err := db.ListUnackedQuietRunMessageIDs(ctx, run.ID)
+	quietIDs, err := db.ListQuietRunMessageIDs(ctx, []string{quiet.ID, loud.ID})
 	if _, ok := quietIDs[quiet.ID]; err != nil || len(quietIDs) != 1 || !ok {
-		t.Fatalf("quiet unread = %v, %v, want only the quiet message", quietIDs, err)
+		t.Fatalf("the quiet of both messages = %v, %v, want only the quiet message", quietIDs, err)
 	}
 	if owed, err = db.OldestOwedMail(ctx, run.ID, time.Time{}); err != nil || owed == nil || owed.Body != "a wake" || owed.Unread != 1 {
 		t.Fatalf("owed mail = %+v, %v, want the other message alone", owed, err)
-	}
-	_, token, _, err := db.DeliverRunMessages(ctx, run.ID, "", 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err = db.AckRunMessages(ctx, run.ID, token); err != nil {
-		t.Fatal(err)
-	}
-	if quietIDs, err = db.ListUnackedQuietRunMessageIDs(ctx, run.ID); err != nil || len(quietIDs) != 0 {
-		t.Fatalf("quiet unread after the read = %v, %v, want none", quietIDs, err)
 	}
 }
