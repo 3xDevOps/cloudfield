@@ -197,6 +197,11 @@ func TestACreateThatIsNotItsStatementsTakesNothing(t *testing.T) {
 		{"another generation's egress list", good, ask(func(r *hostpb.CallRequest) {
 			r.Spec.EgressList = &hostpb.EgressRequest{RunId: "run-8", Generation: 2}
 		})},
+		{"a statement whose end has come", other(func(s *placementv1.Statement) {
+			s.IssuedAt, s.EndBy, s.CreateBy = signed.At(h.now.Add(-50*time.Second)), signed.At(h.now.Add(-40*time.Second)), signed.At(h.now.Add(5*time.Second))
+		}), asks("run-8", 1)},
+		{"another call's name", good, ask(func(r *hostpb.CallRequest) { r.Op = "stop" })},
+		{"no call's name", good, ask(func(r *hostpb.CallRequest) { r.Op = "" })},
 		{"no call ID", good, ask(func(r *hostpb.CallRequest) { r.OpId = "" })},
 		{"the generation's first sequence", good, ask(func(r *hostpb.CallRequest) { r.Seq = 1 })},
 	} {
@@ -315,10 +320,21 @@ func TestACreateAskedAgainMakesNothingAgain(t *testing.T) {
 	if record, ok := h.record(l, "run-8"); !ok || record.Generation != 1 || record.Admission != made.Admission {
 		t.Errorf("the checks record the VM as %+v, first as %+v", record, made)
 	}
-	// Starts are held, and the answer is still the record's.
+	// Starts are held and the team is withdrawn, and the answer is still
+	// the record's.
 	h.s.LocalReady(false)
-	if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
-		t.Errorf("the create asked again while the machine starts no VM: %v", reply)
+	if err := h.order(h.s, teamA, workercheck.ActionWithdraw, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	changed := asks("run-8", 1)
+	changed.Spec.Image, changed.Spec.Env = "another", []string{"AETHER_RUN_ID=run-8"}
+	for _, req := range []*hostpb.CallRequest{asks("run-8", 1), changed} {
+		if reply := h.create(first, statement, req); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+			t.Errorf("the create asked again of a withdrawn team while the machine starts no VM: %v", reply)
+		}
+	}
+	if got := h.did(); !slices.Equal(got, want) {
+		t.Errorf("the machine's VMs were asked %v, want %v", got, want)
 	}
 }
 
@@ -393,40 +409,62 @@ func TestACreateThatFailedIsNotMadeAgain(t *testing.T) {
 	}
 }
 
-// A create cut short by a restart after the machine admitted it and
-// before it began is not begun on the admission of the agent before: its
-// controller states another.
-func TestACreateAdmittedBeforeARestartIsStatedAgain(t *testing.T) {
-	h := newCreateHouse(t)
-	first, l := h.on(teamA, firstOfA)
-	statement := h.stated(firstOfA, teamA, "run-8", 1, 1, nil)
-	if _, err := h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
-		Session: "run-8", Kind: kindSession, Class: "standard", Shape: placementv1.Shape{CPUMillis: 2000, MemoryBytes: 1 << 30}, EndsAt: h.now.Add(time.Hour),
-	}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	admit, err := h.teams.Call(first, &hostpb.CallRequest{
-		OpId: callID("admit", l.Controller, "run-8", 1, "create0000000001"), RunId: "run-8", Generation: 1, Seq: 1, Op: "admit",
-	})
-	if err != nil || admit.GetStatus() != hostcall.StatusDone {
-		t.Fatalf("admit: %v, %v", admit, err)
-	}
+// A create the checks recorded and the machine never answered, cut short
+// by a restart, is not begun when asked again: with or without the
+// machine's admission of it, and with the team withdrawn since or not.
+// Its controller states another.
+func TestACreateCutShortIsStatedAgain(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		admitted, withdraw bool
+	}{
+		{"before the machine took it", false, false},
+		{"before the machine took it, the team withdrawn since", false, true},
+		{"after the machine admitted it", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newCreateHouse(t)
+			first, l := h.on(teamA, firstOfA)
+			statement := h.stated(firstOfA, teamA, "run-8", 1, 1, nil)
+			if _, err := h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
+				Session: "run-8", Kind: kindSession, Class: "standard", Shape: placementv1.Shape{CPUMillis: 2000, MemoryBytes: 1 << 30}, EndsAt: h.now.Add(time.Hour),
+			}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if c.admitted {
+				admit, err := h.teams.Call(first, &hostpb.CallRequest{
+					OpId: callID("admit", l.Controller, "run-8", 1, "create0000000001"), RunId: "run-8", Generation: 1, Seq: 1, Op: "admit",
+				})
+				if err != nil || admit.GetStatus() != hostcall.StatusDone {
+					t.Fatalf("admit: %v, %v", admit, err)
+				}
+			}
 
-	h.reopen()
-	first, l = h.on(teamA, firstOfA)
-	for range 2 {
-		if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused {
-			t.Errorf("the create on an admission of the agent before: %v", reply)
-		}
-	}
-	if got := h.did(); len(got) != 0 {
-		t.Fatalf("the create reached the machine's VMs: %v", got)
-	}
-	if reply := h.create(first, h.stated(firstOfA, teamA, "run-8", 2, 2, nil), asks("run-8", 2)); reply.GetStatus() != hostcall.StatusDone {
-		t.Errorf("the next create: %v", reply)
-	}
-	if record, ok := h.record(l, "run-8"); !ok || record.Generation != 2 {
-		t.Errorf("the checks record the VM as %+v, %t", record, ok)
+			h.reopen()
+			first, l = h.on(teamA, firstOfA)
+			if c.withdraw {
+				if err := h.order(h.s, teamA, workercheck.ActionWithdraw, 3, 2); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if reply := h.create(first, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusRefused || reply.GetRepeat() {
+					t.Errorf("the create cut short, asked again: %v", reply)
+				}
+			}
+			if got := h.did(); len(got) != 0 {
+				t.Fatalf("the create reached the machine's VMs: %v", got)
+			}
+			if c.withdraw {
+				return
+			}
+			if reply := h.create(first, h.stated(firstOfA, teamA, "run-8", 2, 2, nil), asks("run-8", 2)); reply.GetStatus() != hostcall.StatusDone {
+				t.Errorf("the next create: %v", reply)
+			}
+			if record, ok := h.record(l, "run-8"); !ok || record.Generation != 2 {
+				t.Errorf("the checks record the VM as %+v, %t", record, ok)
+			}
+		})
 	}
 }
 

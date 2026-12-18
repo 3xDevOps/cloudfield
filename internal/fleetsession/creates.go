@@ -14,12 +14,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 )
 
 // kindSession is the kind a create statement gives a session's VM.
-const kindSession = "session"
+const kindSession = string(vmkind.Session)
 
 // Create makes the VM of a session for the controller of ctx's link, under
 // the create statement that controller signed for it and the serve order
@@ -33,8 +34,9 @@ const kindSession = "session"
 // record the create, and the machine admits and makes the VM as it does
 // any, in the room every team shares.
 //
-// A repeat of a create is answered from the records and makes nothing
-// again. A create the machine then refused stays refused: its controller
+// A repeat of a create is answered from the records, and nothing is held
+// or made for it: not where the machine never answered the create, which
+// then stays refused, as does one the machine refused. Its controller
 // states another.
 func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	l, err := r.sessions.link(ctx)
@@ -55,11 +57,14 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	cpu := spec.GetCpuLimit() * 1000
 	shape := workercheck.Shape{CPUMillis: int64(math.Round(cpu)), MemoryBytes: spec.GetMemoryLimitBytes()}
 	switch {
-	case req.GetOpId() == "" || req.GetSeq() < 2:
-		reply.Error = "a create names its ID and is its generation's second call or a later one: the machine's own admission is the one before"
+	case req.GetOp() != "create" || req.GetOpId() == "" || req.GetSeq() < 2:
+		reply.Error = "a create names itself and its ID and is its generation's second call or a later one: the machine's own admission is the one before"
 		return reply, nil
 	case s.Team != l.Team.String() || s.Session != run || s.Generation != generation || s.Kind != kindSession:
 		reply.Error = "the create statement is for something else"
+		return reply, nil
+	case !s.EndBy.After(time.Now()):
+		reply.Error = "the create statement's end has come"
 		return reply, nil
 	case !(cpu > 0) || math.Abs(cpu-float64(shape.CPUMillis)) > 1e-6 || shape != s.Shape:
 		reply.Error = "the VM asked for is not of the create statement's shape"
@@ -83,7 +88,7 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	case made != 0 && (!again || made != generation):
 		reply.Error = "the session already has a VM on this machine"
 		return reply, nil
-	case made == 0 && r.sessions.MayStart(l.Team) != nil:
+	case !again && r.sessions.MayStart(l.Team) != nil:
 		reply.Error = "this machine starts no VM for the team now"
 		return reply, nil
 	}
@@ -100,6 +105,20 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	}
 
 	controller := l.Controller
+	id := callID("create", controller, run, generation, s.CreateID)
+	if again {
+		// Asked with no operation, the machine reads its answer to the
+		// create and begins nothing.
+		create, lookErr := r.teams.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: run, Generation: generation})
+		switch {
+		case lookErr != nil:
+			return nil, status.Error(codes.Unavailable, "this machine cannot take the create")
+		case !create.GetRepeat():
+			reply.Error = "this machine did not finish the create, and does not begin it again: state another"
+			return reply, nil
+		}
+		return relayed(reply, create, id), nil
+	}
 	admit, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: callID("admit", controller, run, generation, s.CreateID), RunId: run, Generation: generation, Seq: req.GetSeq() - 1, Op: "admit",
 	})
@@ -109,7 +128,6 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	if admit.GetStatus() != hostcall.StatusDone {
 		return relayed(reply, admit, ""), nil
 	}
-	id := callID("create", controller, run, generation, s.CreateID)
 	create, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: id, RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "create", Spec: spec, Reservation: admit.GetReservation(),
 	})
