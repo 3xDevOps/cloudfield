@@ -181,6 +181,7 @@ the server runs a root process in the guest that writes it.
 | `aether.serve=<port>,<path>` | Listen on vsock port `<port>` for the host and relay each connection to `<path>` (below). |
 | `aether.loopback=<port>,<path>` | Listen on `127.0.0.1:<port>` and relay each connection to the socket at `<path>` in the VM, for a program that reaches a server only by an HTTP address, such as omp's auth broker. |
 | `aether.memory=<limit>,<swap>` | The session cgroup's memory limit and the swap file's size, in bytes. |
+| `aether.helpers=1` | Run the session's helpers beside it ([Helpers](#helpers)). |
 | `aether.seed=<target>,<file>` | Follows the state mount at `<target>`: at every boot, before binding it, copy `<target>/<file>` as the home shows it into the mount's directory, or remove the copy when the home has none. |
 
 Paths are escaped per segment as in a URL, so a space or a comma in a path
@@ -1240,7 +1241,11 @@ answer, which a frozen guest never gives.
 
 The session's process limit from `Boot` is the `pids.max` of
 `/sys/fs/cgroup/session/procs`; the session cgroup's own is 256 above it,
-which only the agent's cgroup can use (see below).
+which only the agent's cgroup can use (see below). A guest that runs
+[helpers](#helpers) gives `session/helpers` the same limit again, for all
+helpers together with their agents, and the session cgroup the sum of both
+plus the 256: with `procs` and the helpers both full, the session's agent
+still starts. Unlimited stays unlimited for all three.
 Its `memory.max` is the session's memory limit from `aether.memory`, as a
 container's: the server boots the guest with that limit plus a 32nd of it
 plus 432 MiB, so what the kernel and the helper hold, the free memory the
@@ -1832,6 +1837,232 @@ snapshots added beyond the fork point, which it keeps borrowing from the
 workspace repository under the ref `refs/aether/sessions/<run-id>`, so
 `git gc` there never prunes it
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
+
+## Helpers
+
+A helper is a session that works for the VM's session and runs beside it in
+the same VM. The VM stays the wall around both: what follows keeps two
+helpers of one session, and the session itself, from tripping over each
+other. It does not keep a hostile process of one out of another's, so only
+helpers of the VM's own session run this way.
+
+The switch is `vm.Config.Helpers`, which is off unless a caller sets it. A
+session's VM booted with it gets `aether.helpers=1`; a VM of another
+kind, such as a bare VM, has no session for a helper to run beside and
+never gets it. A VM that got it reports the capability
+`helpers` in `Info` (`guest.Info.Helpers`). Any other guest refuses every
+call below with `FAILED_PRECONDITION` and its git service refuses `Cut`
+and `Park`; `vm.Runtime.HelperClient` returns `vm.ErrNoHelpers` for it, and
+for a VM on another machine. A VM booted before the switch was set keeps
+refusing until its next cold boot.
+
+`Info` also lists, in `helper_lacks` (`guest.Info.HelperLacks`), what a
+helper does not get from this guest. A helper that needs one of them gets
+a VM of its own:
+
+| `helper_lacks` | What is missing |
+| --- | --- |
+| `home` | A helper reads the session's home and writes none of it. A directory it is given as private starts empty, so an agent that keeps its conversation there starts a new one, and one that reads its login from a file it must also write cannot sign in. |
+| `login-broker` | A loopback relay (`aether.loopback`) listens in the VM's network namespace, which a helper does not reach. |
+| `docker` | The nested Docker socket is hidden from a helper. With nested Docker in the VM, Docker's own forwarding rules may also drop a helper's traffic. |
+| `live-diff` | The git engine does not watch a helper's tree. The server gets a helper's work as its parked branch; before that it reads the tree by running git as a process of the helper. |
+
+### One helper
+
+`StartHelper` names the helper by run, the VM's generation and an
+incarnation, and lists its trees, sockets and files. PID 1 writes a record
+of it to `helpers/<run>.json` on the data disk, which the session cannot
+read, then makes:
+
+| Part | What the helper gets |
+| --- | --- |
+| Tree | Per tree, a directory on the disk of the checkout it is cut from, beside that checkout: `tree`, the worktree; `git`, the repository the worktree is linked to; `objects`, a copy of the checkout's objects. PID 1 binds it at `/run/cloudfield-helpers/<key>`. |
+| Cgroup | `/sys/fs/cgroup/session/helpers/<n>` with the `procs` and `agent` leaves a session has, inside the session's cgroup: the session's memory limit and pause cover it, and all helpers together hold as many processes as the session's own limit allows its work ([limits](#limits-stats-and-the-clock)). A helper's agent has no reserve of its own within that. |
+| Namespaces | A holder process, the helper binary as `helper-holder`, in new PID, network and IPC namespaces. Killing it ends every process of the helper, also one that left its session or its cgroup. |
+| Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, masquerades what leaves and drops what one helper sends another. |
+| `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
+| Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM, an empty one on the data disk, the helper's user's. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
+| Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). |
+
+`Spawn` with `Process.helper` set starts a process of the helper. PID 1
+forks the helper binary as `helper-enter` into the helper's cgroup and a
+new mount namespace. It joins the holder's network, IPC and PID
+namespaces and forks `helper-exec`, which only a child can be in the PID
+namespace, passes signals on and exits as that child does. `helper-exec`
+mounts the helper's view, denies vsock, becomes the process's user and
+executes the program, which it looks up in the view. On a terminal the
+program gets a foreground process group of its own.
+
+The view is the VM's filesystem, all of it read-only to the helper, with
+these over it, writable unless noted:
+
+- each tree over the target of the checkout it is cut from, and every
+  checkout the helper has no tree of read-only;
+- its own `/tmp` and `/dev/shm`, and its private directories;
+- its own directory, read-only, over `/run/aether`, `/run/cloudfield` and
+  every directory of a forwarded socket, so it reaches its own sockets
+  under the session's paths and none of the session's;
+- its cgroup over `/sys/fs/cgroup/session`, so an agent keeper, which names
+  the session's cgroup by path, moves within the helper's;
+- its own `/proc`;
+- empty directories over the guest's own `/run/aether-guest` and over
+  `/run/cloudfield-helpers`, where only its trees' `git` and `objects`
+  show, the second read-only; the Docker socket hidden.
+
+A process is refused until the git service cut every tree of the helper,
+and while the helper is frozen or quiesced.
+
+### Trees
+
+A tree is a linked worktree. Its repository is the helper's own, so the
+helper writes no git state of the checkout. `Cut`, in the git service:
+
+1. gives the checkout the tree's branch at the tree's commit, and refuses
+   when the checkout has that branch at another commit. The branch keeps
+   the commit from a prune and the name from another use;
+2. hard-links every object file of the checkout into the tree's `objects`,
+   loose objects first and packs last, again while a pack vanished
+   meanwhile. The directory is root's, and read-only in the helper. Object
+   files never change once named, so a repack or prune in the checkout
+   leaves the copy whole;
+3. makes the bare repository `git`, whose `objects/info/alternates` names
+   that copy, copies the checkout's `origin` URL, and adds the worktree on
+   the branch at the commit.
+
+`Cut` leaves the marker `helpers/<run>.cut.<key>`; a repeat finds it and
+does nothing, and one without it starts the tree from nothing.
+
+Until a tree is parked the server reaches it by `Spawn` with
+`Process.helper`: git run there reads and writes the tree as the helper
+does. A caller that needs the branch in the checkout while the helper goes
+on quiesces it, parks, and thaws it; the branch stays where the park put
+it.
+
+`Park` works on a quiesced helper. It refuses a tree with uncommitted
+files or with commits its branch does not hold, unless `discard` is set.
+Then, as the checkout's owner, it reads where the checkout has the branch
+and fetches the branch's objects from the tree's repository. It reads a
+checkout's ref by its exact full name (`git for-each-ref`), so a branch
+whose name ends with that name is not taken for it:
+
+- Where the git service left it at the cut or the last park, `Park` moves
+  it with `git update-ref <ref> <new> <old>`, which git refuses once the
+  checkout put the branch elsewhere meanwhile. `ParkReply.head` is the
+  commit.
+- Anywhere else, or gone, the copy is the session's: `Park` leaves it as
+  it is and puts the tree's commit under
+  `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, a ref of this
+  helper's life: nothing else writes it, a later life of the run gets
+  another, and a carry of the checkout takes it with the other refs.
+  `ParkReply.kept` names that ref. The write is
+  `git update-ref --no-deref`: a symbolic ref of that name is replaced
+  and what it pointed at stays. After the fetch, a kept ref that already
+  is a plain ref at the commit is left as it is, with no write.
+
+Either way it leaves the marker `helpers/<run>.parked.<key>` with the
+helper's incarnation, the quiesce it parked in, the commit and the kept
+ref. A park whose checkout does not take the objects or the ref, as on a
+full disk or with the branch locked, fails and changes nothing of the
+tree. With `discard` no later park follows, so the commit goes under the
+kept ref too when the branch could not be moved, and when git cannot read
+where the checkout has the branch; only when the checkout takes neither
+the objects nor that ref does the park end with no commit in the marker
+and `ParkReply.dropped` set, so `RemoveHelper` can free the tree.
+
+A park leaves no marker and stays repeatable when its call ended before it
+did, whatever git said by then and also for a tree that was never cut, when the tree's own repository or a record
+of the guest cannot be read, and, without `discard`, when the checkout
+took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
+lock files it holds, and is killed five seconds later. A guest that stops
+inside a ref write, or git killed there, can leave git's lock
+(`<ref>.lock`) in the checkout, and nothing of the guest removes it. Until
+the session does, a write of that ref is refused: with the lock on the
+checkout's branch a park fails, or with `discard` keeps the commit under
+the kept ref; with it on the kept ref a park fails, or with `discard` ends
+as dropped, unless that ref already is at the commit.
+
+Before it moves the checkout's branch the git service writes the commit it
+moves the branch to in `helpers/<run>.landing.<key>`. A park after one
+that stopped between the move and its records finds the branch at that
+commit and goes on from there, also when the helper worked on in between.
+
+### Fencing and removal
+
+The guest holds one incarnation of a run. A repeated `StartHelper` for it
+goes on from what stands. One for another incarnation of a run it holds,
+or for an incarnation it removed, is refused, and so is every call whose
+generation or incarnation is not the recorded one: a late call for a
+helper that was replaced cannot touch its replacement. `Spawn`, `Cut` and
+`Park` name the helper by the same `HelperRef` and are refused the same
+way; a call that waited for a removal to end is refused once it ended.
+
+`FreezeHelper` freezes or thaws the helper's cgroup alone; a freeze of a
+frozen helper does nothing. `QuiesceHelper` freezes the helper first,
+while no new process of it can start, and only then records that it takes
+no more processes and counts the quiesce: `Park`, which reads the record,
+is refused until the trees hold still. A repeat for a helper that is
+quiesced and frozen does nothing.
+
+A helper is recorded quiesced only while it is frozen by a freeze that
+was confirmed, or has no process: not placed, or placed by a boot. PID 1
+holds it frozen only after a confirmed freeze, and no longer from the
+moment a thaw is tried, whatever the thaw returns. Memory and record
+change together, the record first:
+
+- A freeze that fails leaves the record and the count as they were.
+- A quiesce whose record cannot be written returns the error and leaves
+  the helper frozen and active: it takes no process, nothing parks or
+  removes it, and a repeat writes the record without a second freeze.
+- A thaw of a quiesced helper removes its park markers and records it
+  active before the cgroup thaws. If either fails the thaw returns the
+  error and the helper stays frozen and quiesced. A thaw that fails
+  after the record leaves the helper active, and its next quiesce
+  freezes it again as a new one.
+- After a boot a quiesced helper has no process: PID 1 places it and
+  freezes it. If that freeze fails the helper stays quiesced and takes
+  no process, and the next `QuiesceHelper` freezes it.
+
+The record counts the helper's quiesces, and a park marker names the one
+its park read from the record. PID 1 and the git service are two
+processes, so a park may end after its caller gave up and the helper ran
+on: its marker then names an earlier quiesce, `RemoveHelper` does not
+take it, and the next `Park` parks again. A marker is one life's: `Park`
+and `RemoveHelper` take none of another incarnation, and `StartHelper` for
+a new life removes the files the git service left of the run's trees
+(`.parked.`, `.cut.`, `.branch.`, `.landing.`).
+
+`RemoveHelper` needs a quiesced helper and, for every tree, a park marker
+of its incarnation and the quiesce it is in.
+It records `removing`, kills the helper's cgroup and holder, waits for the
+cgroup to empty, closes the sockets, removes the link, mounts, trees and
+directories, and lists the incarnation in `helpers/retired.json`. A
+failure keeps the record; a repeat, or the next boot, ends the same
+removal. Nothing removes a helper without that call, and no call removes
+more than one.
+
+On the host the VM's monitor finds a vsock port's socket in the VM's own
+directory, and its unit sees little else. `vm.Runtime.LinkHelperSockets`
+has the server listen there for each of a helper's ports and pass every
+connection on to the host socket the caller names, until
+`UnlinkHelperSockets`, the VM's next boot or its removal.
+
+After a boot PID 1 places every recorded helper again, with new
+namespaces and no processes. The caller links the sockets again and
+repeats `StartHelper`.
+
+The session's end still ends its helpers: its main process's exit kills
+the session cgroup, which holds theirs.
+
+`HelperStats` returns, per placed helper, its cgroup's CPU time, memory
+without inactive file pages and process count, and the disk its trees
+take, measured once a minute.
+
+The order of calls for one helper:
+
+```
+LinkHelperSockets, StartHelper, Cut per tree, Spawn ...
+QuiesceHelper, Park per tree, RemoveHelper, UnlinkHelperSockets
+```
 
 ## Versions
 
