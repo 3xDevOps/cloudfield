@@ -2042,8 +2042,27 @@ Each line of the output is one of three kinds:
   or the load did not do it, such as team A starting 29 sandboxes or a
   plan with no `counts`.
 
-The test passes only with none of the last two. A pass shows the rule
-for that load on that machine, not for another.
+The test passes only with none of the last two.
+
+A pass by itself does not show that the wall holds. The test reads
+counters; it cannot tell whether the run was the one the rule describes.
+Check each of these by other means and record it beside the output:
+
+- Saturation: every CPU of the worker was busy for the whole G13 run,
+  and for G15 the worker was as short of memory as the rule's line
+  supposes. The logged CPU figures have no line to meet.
+- Load: each slot of team B asked for more than its floor throughout,
+  and team A's VMs were filling memory, not idle.
+- One VM throughout: each unit named in the plan was the same VM from
+  the first reading to the last. A unit stopped and started under one
+  name is caught only where its CPU count falls, and not at all for
+  `awake_a`.
+- Complete worker events: the counts file holds every freeze, stop,
+  save and operator fault the worker did to team B in the run, taken
+  from the worker's own record after the last reading. Four zeros typed
+  by hand show nothing.
+
+A pass also holds only for that load on that machine.
 
 `TestJudgeCPU`, `TestJudgeMemory`, `TestPressureReading` and
 `TestPressurePlan` run everywhere, on folders a test lays out as a
