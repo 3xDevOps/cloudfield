@@ -106,9 +106,10 @@ type GuestClient interface {
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
 	// ConnectHelper is Connect to the socket at path as the helper the
 	// request names sees it, only inside one of its root_private directories
-	// or its /tmp. FAILED_PRECONDITION reports a ref the guest does not hold
-	// and INVALID_ARGUMENT a path outside those directories or one that holds
-	// a link.
+	// or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+	// ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+	// directories or one that holds a link. RemoveHelper hangs up the
+	// connections it made to that helper.
 	ConnectHelper(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
 	// StartHelper makes a session of its own inside this VM for a helper of
 	// the VM's session: trees cut from the session's checkouts, a cgroup,
@@ -462,9 +463,10 @@ type GuestServer interface {
 	Connect(context.Context, *ConnectRequest) (*ConnectReply, error)
 	// ConnectHelper is Connect to the socket at path as the helper the
 	// request names sees it, only inside one of its root_private directories
-	// or its /tmp. FAILED_PRECONDITION reports a ref the guest does not hold
-	// and INVALID_ARGUMENT a path outside those directories or one that holds
-	// a link.
+	// or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+	// ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+	// directories or one that holds a link. RemoveHelper hangs up the
+	// connections it made to that helper.
 	ConnectHelper(context.Context, *ConnectRequest) (*ConnectReply, error)
 	// StartHelper makes a session of its own inside this VM for a helper of
 	// the VM's session: trees cut from the session's checkouts, a cgroup,

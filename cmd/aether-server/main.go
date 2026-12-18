@@ -390,6 +390,7 @@ type serveOptions struct {
 	limitNotices         *bool
 	sharedHelpers        *bool
 	helpersPerVM         *int
+	sleepWaiting         *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -475,6 +476,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
 		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
 			"the server saves it sooner when the host runs short of memory")
+	o.sleepWaiting = fs.Bool("sleep-waiting-sessions", false,
+		"let a session VM that only waits fall asleep after -run-sleep-after: one whose Enhanced agent is disconnected, and an Enhanced one whose agent waits for an answer to a request, "+
+			"which stays paused in memory with the request until the answer wakes it (default off)")
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
@@ -645,6 +649,7 @@ func serve(args []string) error {
 		RunSleepAfter:    *o.runSleepAfter,
 		VMSleepAfter:     vmSleepAfter,
 		VMUnloadAfter:    *o.vmUnloadAfter,
+		SleepWaiting:     *o.sleepWaiting,
 		RunReleaseAfter:  *o.runReleaseAfter,
 		MinFreeDiskBytes: *o.minFreeDisk,
 		RunCPULimit:      float64(*o.runCPUs),

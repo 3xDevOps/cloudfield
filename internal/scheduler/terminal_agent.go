@@ -21,7 +21,8 @@ const agentNotRunningReason = domain.AgentNotRunningReasonPrefix
 const terminalReadTimeout = 10 * time.Second
 
 // shellWake marks the context of a wake whose caller starts the agent
-// itself: a Standard session it starts from its disk boots a login shell.
+// itself: a Standard session it starts from its disk boots a login shell,
+// and an Enhanced one opens no conversation.
 type shellWake struct{}
 
 // conversationReturns reports whether Cloudfield can bring the conversation

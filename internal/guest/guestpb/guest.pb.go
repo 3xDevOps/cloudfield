@@ -2543,7 +2543,9 @@ type StartHelperRequest struct {
 	Gid uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
 	// private are directories of the VM the helper gets an empty one of its
 	// own over, which it may write. Everything else it sees of the VM,
-	// beyond its trees, /tmp and /dev/shm, is read-only to it.
+	// beyond its trees, /tmp and /dev/shm, is read-only to it. None is,
+	// holds or lies in /tmp, /dev/shm or a root_private directory once the
+	// VM's links are followed, nor does a layered directory.
 	Private []string `protobuf:"bytes,7,rep,name=private,proto3" json:"private,omitempty"`
 	// overlay are directories of the VM, such as the home, that the helper
 	// sees through a layer of its own: it reads what the VM has there and
@@ -2566,9 +2568,10 @@ type StartHelperRequest struct {
 	// helper's agent keeps its conversations in. The helper writes them in
 	// its layer; CopyHelperHome copies their files into the VM's own.
 	Conversations []string `protobuf:"bytes,12,rep,name=conversations,proto3" json:"conversations,omitempty"`
-	// root_private are directories beneath /run the helper gets an empty
-	// one of its own over, which root owns with mode 0700: an agent keeper
-	// listens there. PID 1 makes one the VM lacks with that owner and mode.
+	// root_private are directories directly beneath /run the helper gets an
+	// empty one of its own over, which root owns with mode 0700: an agent
+	// keeper listens there. PID 1 makes one the VM lacks with that owner and
+	// mode.
 	RootPrivate   []string `protobuf:"bytes,13,rep,name=root_private,json=rootPrivate,proto3" json:"root_private,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

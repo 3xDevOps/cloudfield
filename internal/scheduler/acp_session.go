@@ -83,15 +83,27 @@ func (s *Scheduler) ACPSubscribe(run domain.RunID, afterSeq int64) (ACPStream, e
 	}
 	out.Replay, out.Reset, out.TruncatedBefore = replay.Items, replay.Reset, replay.TruncatedBefore
 	out.Epoch, out.Seq, out.OldestSeq = replay.Epoch, replay.Seq, replay.OldestSeq
+	if s.holdsCard(run) {
+		out.State = &acphost.State{Pending: acphost.PendingRequests(log)}
+	}
 	return out, nil
 }
 
-func (s *Scheduler) ACPPending(run domain.RunID) []acphost.Request {
-	sess := s.acp.session(run)
-	if sess == nil {
-		return nil
+// ACPPending lists the requests run's agent waits on. For a session that
+// sleeps with one while no agent session is attached, saved to disk or not
+// yet taken up after a restart, they are the ones its history shows
+// unanswered.
+func (s *Scheduler) ACPPending(run domain.RunID) (pending []acphost.Request) {
+	if sess := s.acp.session(run); sess != nil {
+		return sess.State().Pending
 	}
-	return sess.State().Pending
+	if s.holdsCard(run) {
+		_ = s.withItemLog(run, func(log *acphost.Log) error {
+			pending = acphost.PendingRequests(log)
+			return nil
+		})
+	}
+	return pending
 }
 
 func (s *Scheduler) ACPPendingReplayed(ctx context.Context, run domain.RunID) ([]acphost.Request, error) {
@@ -571,14 +583,15 @@ func (s *Scheduler) attachedAppServer(run domain.RunID) bool {
 
 // IdleEnhanced counts an open Enhanced session that sleeps or has no
 // sandbox as idle: a prompt wakes it, or builds its sandbox. One a person
-// paused is never idle.
+// paused is never idle, nor is one that sleeps with a request its agent
+// waits on.
 func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	s.mu.Lock()
 	entry := s.runs[run]
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
 	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "" || s.heldLocked(run) != nil)
-	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone)
+	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone) && !holdsCardLocked(entry) && (!entry.sleeping || len(entry.pendingInputs) == 0)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()
 	if owed {

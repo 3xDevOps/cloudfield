@@ -88,10 +88,10 @@ type HelperSpec struct {
 	// helper's agent keeps its conversations in: the helper writes them in
 	// its layer and CopyHelperHome copies their files into the VM's own.
 	Conversations []string
-	// RootPrivate are directories beneath /run the helper gets an empty one
-	// of its own over, root's with mode 0700, for an agent keeper's socket.
-	// The guest makes one the VM lacks with that owner and mode; its parent
-	// must exist.
+	// RootPrivate are directories directly beneath /run the helper gets an
+	// empty one of its own over, root's with mode 0700, for an agent
+	// keeper's socket. The guest makes one the VM lacks with that owner and
+	// mode.
 	RootPrivate []string
 	UID, GID    int
 }
