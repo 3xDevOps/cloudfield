@@ -26,7 +26,7 @@ const maxBytes = 4 << 20
 const tooBig = 'assistant.memory.push: a push takes at most 1,050 files and 4 MiB'
 
 const exportWords = 'Downloads your memory as Markdown files on this device. Cloudfield keeps no copy of the download.'
-const pushWords = 'Edits to your entries are saved as new versions. New files are kept apart until you keep them. Rules and decisions are changed only on their pages. Push never deletes or forgets anything.'
+const pushWords = 'Upload an edited export to update your memory. Edits to your entries are saved as new versions. New files are kept apart until you keep them. Rules and decisions are changed only on their pages. Push never deletes or forgets anything.'
 
 /** A file name or folder starting with a dot, such as .git or .DS_Store, is not part of the memory. */
 const hidden = (path: string) => path.split('/').some((part) => part.startsWith('.') || part === '__MACOSX')
@@ -203,7 +203,7 @@ export function MemoryFilesSection({ client, phone, onPushed, onReview }: { clie
               <Checkbox id={privateID} checked={privateToo} onCheckedChange={(checked) => setPrivateToo(checked === true)} />
               <label htmlFor={privateID} className="text-ui text-text">Include private notes</label>
             </span>
-            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void exportFolder()}>Export as folder</Button>
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void exportFolder()}>Export as .zip</Button>
           </div>
         )}
       />

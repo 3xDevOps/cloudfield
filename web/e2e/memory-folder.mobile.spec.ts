@@ -22,7 +22,7 @@ test('a phone exports its memory and pushes a zip with an edit and a new file', 
   const section = page.locator('#memory-files')
   await expect(section.getByRole('heading', { name: 'Memory as files' })).toBeVisible()
   const download = page.waitForEvent('download')
-  await section.getByRole('button', { name: 'Export as folder' }).tap()
+  await section.getByRole('button', { name: 'Export as .zip' }).tap()
   const files = unzipSync(readFileSync(await (await download).path()))
   const release = strFromU8(files['procedures/release.md']!)
 

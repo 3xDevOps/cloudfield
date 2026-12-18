@@ -101,7 +101,7 @@ With the server option `assistant-actions` also on
 **Memory as files** below the folders; on a phone it is a row of the
 Memory list.
 
-**Export as folder** downloads your memory as Markdown files on this
+**Export as .zip** downloads your memory as Markdown files on this
 device, in `cloudfield-memory-<date>.zip`. Cloudfield keeps no copy of the
 download. Each active entry is one file at `<folder>/<name>.md`, its header
 between two `---` lines, then its body. Quarantined, retired and replaced

@@ -24,7 +24,7 @@ test('export, push unchanged, then push an edit beside a refused rule change', a
   const section = page.locator('#memory-files')
   await expect(section.getByRole('heading', { name: 'Memory as files' })).toBeVisible()
   const download = page.waitForEvent('download')
-  await section.getByRole('button', { name: 'Export as folder' }).click()
+  await section.getByRole('button', { name: 'Export as .zip' }).click()
   const zip = await download
   expect(zip.suggestedFilename()).toMatch(/^cloudfield-memory-\d{4}-\d{2}-\d{2}\.zip$/)
   const files = unzipSync(readFileSync(await zip.path()))

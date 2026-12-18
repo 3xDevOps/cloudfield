@@ -118,8 +118,9 @@ describe('Memory as files', () => {
     const client = show([])
     const section = (await screen.findByRole('heading', { name: 'Memory as files' })).closest('section')!
     expect(within(section).getByText('Downloads your memory as Markdown files on this device. Cloudfield keeps no copy of the download.')).toBeDefined()
+    expect(within(section).getByText('Upload an edited export to update your memory. Edits to your entries are saved as new versions. New files are kept apart until you keep them. Rules and decisions are changed only on their pages. Push never deletes or forgets anything.')).toBeDefined()
     fireEvent.click(within(section).getByRole('checkbox', { name: 'Include private notes' }))
-    fireEvent.click(within(section).getByRole('button', { name: 'Export as folder' }))
+    fireEvent.click(within(section).getByRole('button', { name: 'Export as .zip' }))
     await waitFor(() => expect(saveFile).toHaveBeenCalled())
     expect(client.assistantMemoryExport).toHaveBeenCalledWith({ private: true })
     const [blob, name] = vi.mocked(saveFile).mock.calls[0]!
