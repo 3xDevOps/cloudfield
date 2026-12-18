@@ -119,6 +119,14 @@ func TestCarriedSandboxReachesNoOutsider(t *testing.T) {
 			t.Errorf("the Assistant of a member the owner shares their account with calls %s = %v, want the line", m, perr)
 		}
 	}
+	c.srv.cfg.AssistantActions = true
+	for _, action := range []string{protocol.DailyDriveTerminalStart, protocol.DailyDriveBrowserOpen} {
+		card, _ := json.Marshal(protocol.DailyDriveParams{Action: action, RunID: string(run), URL: "http://localhost:3000/"})
+		_, perr := c.srv.AssistantLocal(eve.ID).Call(t.Context(), protocol.MethodDailyDriveCard, card)
+		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, line) {
+			t.Errorf("the Assistant of a member the owner shares their account with asks for a %s card = %v, want the line", action, perr)
+		}
+	}
 	if !slices.Equal(dev.members, []domain.MemberID{c.member.ID}) {
 		t.Fatalf("a shared-account member's Assistant reached the sandbox: %v", dev.members)
 	}

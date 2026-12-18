@@ -48,6 +48,8 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunGitCommit:          "runRepoAuthority with checkout: transcriptRefusal",
 	protocol.MethodRunGitPush:            "runRepoAuthority with checkout: transcriptRefusal",
 	protocol.MethodDailyCheckoutCard:     "readCheckoutChange: transcriptRefusal",
+	protocol.MethodDailyDriveCard:        "the card's page, terminal and captures: devCallErr and startCard, developmentAuthority: transcriptRefusal",
+	protocol.MethodDailyDrive:            "each step and its error: devCallErr, developmentAuthority: transcriptRefusal",
 	protocol.MethodDailyCheckoutChange:   "readCheckoutChange: transcriptRefusal",
 	protocol.MethodFilesTree:             "readRepo: transcriptRefusal",
 	protocol.MethodFilesRead:             "readRepo: transcriptRefusal",
@@ -203,7 +205,7 @@ func init() {
 			protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest,
 			protocol.MethodLaunchWaitingList, protocol.MethodLaunchWaitingCancel,
 			protocol.MethodRunRoomList, protocol.MethodRunRoomPost, protocol.MethodRunRoomStatus, protocol.MethodRunRoomDecide,
-			protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack,
+			protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack, protocol.MethodDailyDriveStop,
 		},
 		"one room message, which people, their Assistants, connectors and the server write; no session writes one": {
 			protocol.MethodDailyRoomMessage,
