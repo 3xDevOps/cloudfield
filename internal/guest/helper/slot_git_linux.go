@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -222,8 +221,9 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 	reply := func(mark parkedMark) *guestpb.ParkReply {
 		return &guestpb.ParkReply{Head: mark.Head, Kept: mark.Kept, Dropped: mark.Dropped}
 	}
-	// A marker of an earlier quiesce says nothing of the tree now.
-	if parked, readErr := readParked(marker); readErr == nil && parked.Quiesces == rec.Quiesces {
+	// A marker of an earlier quiesce, or of an earlier life of the helper,
+	// says nothing of the tree now.
+	if parked, readErr := readParked(marker); readErr == nil && parked.Incarnation == rec.Incarnation && parked.Quiesces == rec.Quiesces {
 		return reply(parked), nil
 	} else if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
 		return nil, status.Errorf(codes.Internal, "read %s: %v", marker, readErr)
@@ -232,14 +232,16 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 	// No process ran in a tree that was never cut.
 	if _, statErr := os.Stat(cutPath(s.slots.records, rec.Run, tree.Key)); statErr == nil {
 		mark, err = s.park(ctx, rec, tree, req.GetDiscard())
-		if errors.Is(err, errNotTaken) && req.GetDiscard() {
+		// A park whose call ended says nothing of what the checkout takes:
+		// it leaves no marker, so a repeat parks the tree.
+		if ctx.Err() == nil && errors.Is(err, errNotTaken) && req.GetDiscard() {
 			mark, err = parkedMark{Dropped: true}, nil
 		}
 		if err != nil {
 			return nil, status.Errorf(codes.FailedPrecondition, "park tree %s: %v", tree.Key, err)
 		}
 	}
-	mark.Quiesces = rec.Quiesces
+	mark.Incarnation, mark.Quiesces = rec.Incarnation, rec.Quiesces
 	if err = writeParked(marker, mark); err != nil {
 		return nil, status.Errorf(codes.Internal, "record that tree %s is parked: %v", tree.Key, err)
 	}
@@ -294,32 +296,45 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 		return parkedMark{}, err
 	}
 	landing := landingPath(s.slots.records, rec.Run, tree.Key)
-	meant, err := stoppedLanding(ctx, parent, ref, landing)
-	if err != nil {
-		return parkedMark{}, err
-	}
-	if meant != "" {
-		// Recorded before the next move's intent takes this one's place,
-		// so a move that fails leaves nothing unknown.
-		if err = replaceAtomically(given, []byte(meant)); err != nil {
-			return parkedMark{}, err
-		}
-		expected = []byte(meant)
-	}
-	current, err := branchAt(ctx, parent, ref)
-	if err != nil {
+	meant, err := os.ReadFile(landing)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return parkedMark{}, err
 	}
 	keep := func() (parkedMark, error) {
 		kept := keptRef(rec, tree.Branch)
+		// A park that stopped after it wrote the ref left the commit kept.
+		if at, symbolic, atErr := refAt(ctx, parent, kept); atErr == nil && at == head && !symbolic {
+			return parkedMark{Head: head, Kept: kept}, nil
+		}
 		keepErr := fetchBranch(ctx, parent, git, ref)
 		if keepErr == nil {
-			keepErr = ownerGit(ctx, parent, nil, "update-ref", kept, head)
+			// The name may be a symbolic ref in the checkout: the write
+			// replaces it and moves nothing it points at.
+			keepErr = ownerGit(ctx, parent, nil, "update-ref", "--no-deref", kept, head)
 		}
 		if keepErr != nil {
 			return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, keepErr)
 		}
 		return parkedMark{Head: head, Kept: kept}, nil
+	}
+	current, _, err := refAt(ctx, parent, ref)
+	if err != nil {
+		if discard {
+			// No later park follows a discard, so a checkout that cannot
+			// say where its branch is gets the commits beside it, or
+			// nothing.
+			return keep()
+		}
+		return parkedMark{}, err
+	}
+	if len(meant) > 0 && current == string(meant) {
+		// A park stopped after it moved the branch. Recorded before the
+		// next move's intent takes this one's place, so a move that fails
+		// leaves nothing unknown.
+		if err = replaceAtomically(given, meant); err != nil {
+			return parkedMark{}, err
+		}
+		expected = meant
 	}
 	if current != string(expected) {
 		// The checkout moved or removed its copy of the branch: that copy
@@ -360,37 +375,18 @@ func landBranch(ctx context.Context, parent, git, ref, head, expected string) er
 	return ownerGit(ctx, parent, nil, "update-ref", ref, head, expected)
 }
 
-// branchAt returns the commit ref names in the checkout parent, or "" when
-// the checkout has no such ref.
-func branchAt(ctx context.Context, parent, ref string) (string, error) {
-	current, err := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	// Git exits with 1 for a ref that is not there; anything else says
-	// nothing of where the ref is.
-	var exit *exec.ExitError
-	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		return "", err
-	}
-	return strings.TrimSpace(current), nil
-}
-
-// stoppedLanding returns the commit a park that stopped after it moved
-// parent's ref left the ref at: the one its landing record names, when the
-// ref is there. It returns "" when no park stopped so or the ref is
-// elsewhere.
-func stoppedLanding(ctx context.Context, parent, ref, landing string) (string, error) {
-	meant, err := os.ReadFile(landing)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
+// refAt returns the object the ref of exactly that name is at in the
+// checkout parent and whether it is a symbolic ref, or "" when the checkout
+// has no such ref. Git completes no name here, as it does for a revision.
+func refAt(ctx context.Context, parent, ref string) (at string, symbolic bool, err error) {
+	out, err := ownerGitOutput(ctx, parent, nil, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", ref)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	current, err := branchAt(ctx, parent, ref)
-	if err != nil {
-		return "", err
+	for line := range strings.Lines(out) {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == ref {
+			return fields[1], len(fields) > 2, nil
+		}
 	}
-	if current == string(meant) {
-		return string(meant), nil
-	}
-	return "", nil
+	return "", false, nil
 }

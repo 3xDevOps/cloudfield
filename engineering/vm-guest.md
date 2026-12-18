@@ -1939,7 +1939,9 @@ it.
 `Park` works on a quiesced helper. It refuses a tree with uncommitted
 files or with commits its branch does not hold, unless `discard` is set.
 Then, as the checkout's owner, it reads where the checkout has the branch
-and fetches the branch's objects from the tree's repository:
+and fetches the branch's objects from the tree's repository. It reads a
+checkout's ref by its exact full name (`git for-each-ref`), so a branch
+whose name ends with that name is not taken for it:
 
 - Where the git service left it at the cut or the last park, `Park` moves
   it with `git update-ref <ref> <new> <old>`, which git refuses once the
@@ -1950,16 +1952,26 @@ and fetches the branch's objects from the tree's repository:
   `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, a ref of this
   helper's life: nothing else writes it, a later life of the run gets
   another, and a carry of the checkout takes it with the other refs.
-  `ParkReply.kept` names that ref.
+  `ParkReply.kept` names that ref. The write is
+  `git update-ref --no-deref`: a symbolic ref of that name is replaced
+  and what it pointed at stays. A kept ref that already is a plain ref
+  at the commit is left as it is.
 
 Either way it leaves the marker `helpers/<run>.parked.<key>` with the
-quiesce it parked in, the commit and the kept ref. A park whose checkout
-does not take the objects or the ref, as on a full disk or with the branch
-locked, fails and changes nothing of the tree. With `discard` no later
-park follows, so a branch that could not be moved gets its commit under
-the kept ref too; only when the checkout takes neither the objects nor
-that ref does the park end with no commit in the marker and
-`ParkReply.dropped` set, so `RemoveHelper` can free the tree.
+helper's incarnation, the quiesce it parked in, the commit and the kept
+ref. A park whose checkout does not take the objects or the ref, as on a
+full disk or with the branch locked, fails and changes nothing of the
+tree. With `discard` no later park follows, so the commit goes under the
+kept ref too when the branch could not be moved, and when git cannot read
+where the checkout has the branch; only when the checkout takes neither
+the objects nor that ref does the park end with no commit in the marker
+and `ParkReply.dropped` set, so `RemoveHelper` can free the tree.
+
+A park leaves no marker and stays repeatable when its call ended before it
+did, whatever git said by then, when the tree's own repository or a record
+of the guest cannot be read, and, without `discard`, when the checkout
+took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
+lock files it holds, and is killed five seconds later.
 
 Before it moves the checkout's branch the git service writes the commit it
 moves the branch to in `helpers/<run>.landing.<key>`. A park after one
@@ -1985,10 +1997,13 @@ The record counts the helper's quiesces, and a park marker names the one
 its park read from the record. PID 1 and the git service are two
 processes, so a park may end after its caller gave up and the helper ran
 on: its marker then names an earlier quiesce, `RemoveHelper` does not
-take it, and the next `Park` parks again.
+take it, and the next `Park` parks again. A marker is one life's: `Park`
+and `RemoveHelper` take none of another incarnation, and `StartHelper` for
+a new life removes the files the git service left of the run's trees
+(`.parked.`, `.cut.`, `.branch.`, `.landing.`).
 
 `RemoveHelper` needs a quiesced helper and, for every tree, a park marker
-of the quiesce it is in.
+of its incarnation and the quiesce it is in.
 It records `removing`, kills the helper's cgroup and holder, waits for the
 cgroup to empty, closes the sockets, removes the link, mounts, trees and
 directories, and lists the incarnation in `helpers/retired.json`. A

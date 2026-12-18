@@ -120,16 +120,17 @@ func slotRecordPath(dir, run string) string { return filepath.Join(dir, run+".js
 // last gave that checkout's copy of the branch.
 func parkedPath(dir, run, key string) string { return filepath.Join(dir, run+".parked."+key) }
 
-// parkedMark is what a parked marker holds: the quiesce the tree was parked
-// in and what the park left in the checkout. Head is the commit of the
-// tree's branch there, on the checkout's copy of the branch or, when the
+// parkedMark is what a parked marker holds: the life of the helper and the
+// quiesce the tree was parked in, and what the park left in the checkout.
+// Head is the commit of the tree's branch there, on the checkout's copy of the branch or, when the
 // checkout had moved that, under the ref Kept. Dropped is a park with
 // discard whose checkout took nothing.
 type parkedMark struct {
-	Quiesces uint64 `json:"quiesces"`
-	Head     string `json:"head,omitempty"`
-	Kept     string `json:"kept,omitempty"`
-	Dropped  bool   `json:"dropped,omitempty"`
+	Incarnation string `json:"incarnation"`
+	Quiesces    uint64 `json:"quiesces"`
+	Head        string `json:"head,omitempty"`
+	Kept        string `json:"kept,omitempty"`
+	Dropped     bool   `json:"dropped,omitempty"`
 }
 
 func writeParked(path string, mark parkedMark) error {
@@ -158,6 +159,11 @@ func branchPath(dir, run, key string) string { return filepath.Join(dir, run+".b
 // landingPath holds the commit a park is about to move that branch to,
 // from before the move until branchPath holds it.
 func landingPath(dir, run, key string) string { return filepath.Join(dir, run+".landing."+key) }
+
+// treeNotes are the files the git service keeps of one tree of a run.
+func treeNotes(dir, run, key string) []string {
+	return []string{parkedPath(dir, run, key), cutPath(dir, run, key), branchPath(dir, run, key), landingPath(dir, run, key)}
+}
 
 var branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 
@@ -507,7 +513,7 @@ func (t *slots) startHeld(ctx context.Context, s *slot, repeat bool) error {
 		if s.ready {
 			return nil
 		}
-	} else if err := writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
+	} else if err := t.recordNew(s); err != nil {
 		s.gone = true
 		t.mu.Lock()
 		delete(t.byRun, s.rec.Run)
@@ -518,6 +524,20 @@ func (t *slots) startHeld(ctx context.Context, s *slot, repeat bool) error {
 		return fmt.Errorf("place helper %s: %w", s.rec.Run, err)
 	}
 	return nil
+}
+
+// recordNew writes the record of a life that starts. A call of the git
+// service for an earlier life of the run may have ended after that life's
+// removal, and what it left of a tree says nothing of this life's.
+func (t *slots) recordNew(s *slot) error {
+	for _, tree := range s.rec.Trees {
+		for _, note := range treeNotes(t.records, s.rec.Run, tree.Key) {
+			if err := os.Remove(note); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return writeSlotRecord(t.records, s.recorded(slotActive))
 }
 
 // freeIndex is the lowest slot number no helper holds, -1 for none. The
@@ -641,9 +661,10 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 		return fmt.Errorf("%w: quiesce helper %s first", errPaused, s.rec.Run)
 	case slotQuiesced:
 		for _, tree := range s.rec.Trees {
-			// A park that began before the helper last ran may end late:
-			// what it left stands for another quiesce.
-			if parked, readErr := readParked(parkedPath(t.records, s.rec.Run, tree.Key)); readErr != nil || parked.Quiesces != s.quiesces {
+			// A park that began before the helper last ran, or in an earlier
+			// life of it, may end late: what it left stands for another
+			// quiesce.
+			if parked, readErr := readParked(parkedPath(t.records, s.rec.Run, tree.Key)); readErr != nil || parked.Incarnation != s.rec.Incarnation || parked.Quiesces != s.quiesces {
 				return fmt.Errorf("%w: tree %s of helper %s is not parked since the helper was quiesced: %v", errPaused, tree.Key, s.rec.Run, readErr)
 			}
 		}
@@ -676,8 +697,8 @@ func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 		return fmt.Errorf("retire helper %s: %w", s.rec.Run, err)
 	}
 	for _, tree := range s.rec.Trees {
-		for _, marker := range []string{parkedPath(t.records, s.rec.Run, tree.Key), cutPath(t.records, s.rec.Run, tree.Key), branchPath(t.records, s.rec.Run, tree.Key), landingPath(t.records, s.rec.Run, tree.Key)} {
-			_ = os.Remove(marker)
+		for _, note := range treeNotes(t.records, s.rec.Run, tree.Key) {
+			_ = os.Remove(note)
 		}
 	}
 	if err = os.Remove(slotRecordPath(t.records, s.rec.Run)); err != nil && !errors.Is(err, fs.ErrNotExist) {
