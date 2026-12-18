@@ -414,6 +414,16 @@ var errACPBusy = errors.New("scheduler: the Enhanced agent is busy")
 // which the server does on its own once: not after a start that failed, and
 // for a Standard session only when the boot starts its agent again.
 func (s *Scheduler) Wakeable(run domain.RunID) bool {
+	ok, err := s.WakeableWithin(s.superCtx, run)
+	if err != nil {
+		slog.Warn("scheduler: read whether a new sandbox would start the session's agent", "run", run, "error", err)
+	}
+	return ok
+}
+
+// WakeableWithin is Wakeable within ctx, with the error of a read that
+// left the answer unknown.
+func (s *Scheduler) WakeableWithin(ctx context.Context, run domain.RunID) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
 	stored := entry != nil && (entry.shellLocked() || entry.personPaused || entry.gone && entry.startErr != "")
@@ -421,32 +431,41 @@ func (s *Scheduler) Wakeable(run domain.RunID) bool {
 	s.mu.Unlock()
 	switch {
 	case stored:
-		return false
+		return false, nil
 	case rebuilt:
-		return s.bootStartsAgent(entry)
+		return s.bootStartsAgentWithin(ctx, entry)
 	}
 	if s.asleepStandardVM(run) || s.TypedWake(run) {
-		return true
+		return true, nil
 	}
 	if s.attachedAppServer(run) {
-		return s.appServer.connected(run) != nil
+		return s.appServer.connected(run) != nil, nil
 	}
-	return s.IdleEnhanced(run)
+	return s.IdleEnhanced(run), nil
 }
 
 // bootStartsAgent reports whether the sandbox built next for entry's
 // Standard session boots its agent on the conversation the session records,
 // and not a login shell.
 func (s *Scheduler) bootStartsAgent(entry *supervised) bool {
-	ctx, cancel := context.WithTimeout(s.superCtx, terminalReadTimeout)
+	returns, err := s.bootStartsAgentWithin(s.superCtx, entry)
+	if err != nil {
+		slog.Warn("scheduler: read whether a new sandbox would start the session's agent", "run", entry.runID, "error", err)
+	}
+	return returns
+}
+
+// bootStartsAgentWithin is bootStartsAgent within ctx, with the error of
+// the read that left it unknown.
+func (s *Scheduler) bootStartsAgentWithin(ctx context.Context, entry *supervised) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
 	defer cancel()
 	run, profile, session, err := s.recordedConversation(ctx, entry)
 	if err != nil {
-		slog.Warn("scheduler: read whether a new sandbox would start the session's agent", "run", entry.runID, "error", err)
-		return false
+		return false, err
 	}
 	returns, _ := conversationReturns(profile, run.Harness, session, s.wentWithSandbox(run, profile))
-	return returns
+	return returns, nil
 }
 
 // wakeNamed is prompt naming the command run's container has. Prompts name

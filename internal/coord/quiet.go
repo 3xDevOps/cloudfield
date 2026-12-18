@@ -10,11 +10,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// boundedWaker is a SessionWaker that answers Wakeable within a limit and
+// says when it could not tell, as the scheduler does.
+type boundedWaker interface {
+	WakeableWithin(ctx context.Context, run domain.RunID) (bool, error)
+}
+
 // SleepHolds reports what a stopped server would leave owed here, one
 // line each: the sessions with unread mail that the server still means to
 // start a turn for, as sweepEnhancedWakes would try again. Mail a turn was
 // started for, that an agent took, or that is kept for a protected
-// session holds nothing. Mail or a session it cannot read is a hold.
+// session holds nothing. Mail or a session it cannot read within ctx is a
+// hold.
 func (s *Service) SleepHolds(ctx context.Context) []string {
 	mail, ok := s.cfg.Mail.(store.UnackedRunMessageIDsStore)
 	if !ok || s.cfg.Waker == nil || s.cfg.WakeAdmission == nil {
@@ -26,11 +33,12 @@ func (s *Service) SleepHolds(ctx context.Context) []string {
 		runs[key.run] = struct{}{}
 	}
 	s.mu.Unlock()
+	wakeable := func(_ context.Context, run domain.RunID) (bool, error) { return s.cfg.Waker.Wakeable(run), nil }
+	if w, bounded := s.cfg.Waker.(boundedWaker); bounded {
+		wakeable = w.WakeableWithin
+	}
 	owed := 0
 	for run := range runs {
-		if !s.cfg.Waker.Wakeable(run) {
-			continue
-		}
 		ids, err := mail.ListUnackedRunMessageIDs(ctx, run, protocol.CoordMaxUnread)
 		if err != nil {
 			return []string{"state unknown: unread mail could not be read: " + err.Error()}
@@ -49,7 +57,13 @@ func (s *Service) SleepHolds(ctx context.Context) []string {
 		case rerr != nil:
 			return []string{"state unknown: a session with unread mail could not be read: " + rerr.Error()}
 		case !r.Protected:
-			owed++
+			takes, werr := wakeable(ctx, run)
+			if werr != nil {
+				return []string{"state unknown: a session with unread mail could not be read: " + werr.Error()}
+			}
+			if takes {
+				owed++
+			}
 		}
 	}
 	switch owed {
