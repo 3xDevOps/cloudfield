@@ -715,7 +715,7 @@ func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, root
 				return fmt.Errorf("store: read session %s: %w", root, err)
 			}
 			var continued string
-			err = tx.QueryRowContext(ctx, `SELECT continued_branch FROM runs WHERE id = ? AND continued_branch <> ''`, root).Scan(&continued)
+			err = tx.QueryRowContext(ctx, `SELECT continued_branch FROM visible_runs WHERE id = ? AND continued_branch <> ''`, root).Scan(&continued)
 			switch {
 			case err == nil:
 				return &CarryContinuesError{Run: root, Branch: continued}
@@ -750,7 +750,7 @@ func (d *DB) UncarriedLiveRoots(ctx context.Context, member domain.MemberID) (in
 		AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
 		AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = r.id)
 		AND NOT EXISTS (SELECT 1 FROM carried_trees WHERE member_id = ?1 AND root_run_id = r.id)
-		AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = r.id AND c.continued_branch <> '')`, member).Scan(&n)
+		AND r.continued_branch = ''`, member).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: count uncarried sessions: %w", err)
 	}
