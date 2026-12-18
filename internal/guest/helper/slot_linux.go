@@ -80,7 +80,7 @@ type slotRecord struct {
 	Overlay   []string         `json:"overlay,omitempty"`
 	Seed      []string         `json:"seed,omitempty"`
 	Loopbacks []guest.Loopback `json:"loopbacks,omitempty"`
-	// Through are the paths beneath Overlay the slot writes as the session
+	// Through are the files beneath Overlay the slot writes as the session
 	// does.
 	Through []string `json:"through,omitempty"`
 	// Quiesces counts the times the slot went from active to quiesced. A
@@ -279,6 +279,9 @@ type slotSystem struct {
 	freeze func(ctx context.Context, s *slot, frozen bool) error
 	// clear ends the slot's processes and removes what place made.
 	clear func(ctx context.Context, t *slots, s *slot) error
+	// check refuses a new slot whose record names what the VM does not
+	// have, before anything of it is recorded.
+	check func(rec slotRecord) error
 }
 
 // slots are the helpers of the VM's session.
@@ -519,12 +522,20 @@ func (t *slots) startHeld(ctx context.Context, s *slot, repeat bool) error {
 		if s.ready {
 			return nil
 		}
-	} else if err := writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
-		s.gone = true
-		t.mu.Lock()
-		delete(t.byRun, s.rec.Run)
-		t.mu.Unlock()
-		return fmt.Errorf("record helper %s: %w", s.rec.Run, err)
+	} else {
+		err := t.system.check(s.rec)
+		if err == nil {
+			if err = writeSlotRecord(t.records, s.recorded(slotActive)); err != nil {
+				err = fmt.Errorf("record helper %s: %w", s.rec.Run, err)
+			}
+		}
+		if err != nil {
+			s.gone = true
+			t.mu.Lock()
+			delete(t.byRun, s.rec.Run)
+			t.mu.Unlock()
+			return err
+		}
 	}
 	if err := t.place(ctx, s); err != nil {
 		return fmt.Errorf("place helper %s: %w", s.rec.Run, err)
@@ -831,13 +842,8 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	for i, dir := range s.rec.Overlay {
 		view.Binds = append(view.Binds, viewBind{Source: s.overlay(i), Target: dir})
 	}
-	open := slices.Clone(s.rec.Overlay)
-	for _, path := range s.rec.Through {
-		// One the VM lacks is the layer's to make.
-		if exists(path) {
-			open = append(open, path)
-			view.Binds = append(view.Binds, viewBind{Source: path, Target: path})
-		}
+	for i, path := range s.rec.Through {
+		view.Binds = append(view.Binds, viewBind{Source: s.through(i), Target: path})
 	}
 	for _, m := range t.checkouts {
 		i := slices.IndexFunc(s.rec.Trees, func(tree slotTree) bool { return tree.ParentKey == m.Key })
@@ -876,7 +882,7 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	// The keeper and its command wrapper name the session's cgroup by
 	// path: here that path is the slot's own.
 	view.Binds = append(view.Binds, viewBind{Source: s.cgroup, Target: "/sys/fs/cgroup" + sessionCgroupParent})
-	view.Binds = append(view.Binds, boundAgain(view.Binds, open, mounts)...)
+	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts)...)
 	shallowFirst(view.Binds)
 	for _, mask := range []string{privateDir, slotTreesDir, dockerSocket} {
 		if exists(mask) {

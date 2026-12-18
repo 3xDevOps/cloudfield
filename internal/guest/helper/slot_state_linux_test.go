@@ -4,14 +4,17 @@ package helper
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"golang.org/x/sys/unix"
 )
 
 // homeStart is a helper that gets the home /home/dev as its own layer, with
@@ -23,7 +26,7 @@ func homeStart(run string) *guestpb.StartHelperRequest {
 	req.Private = []string{"/home/dev/.agent/state"}
 	req.Seed = []string{"/home/dev/.agent/state/config.json"}
 	req.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/agent-broker/broker.sock"}}
-	req.Through = []string{"/home/dev/.agent/login.json", "/home/dev/.agent/talks", "/home/dev/.agent/absent"}
+	req.Through = []string{"/home/dev/.agent/login.json", "/home/dev/.agent/other.json"}
 	return req
 }
 
@@ -50,11 +53,10 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 		"/", "/home/dev", "/home/dev/.agent/login.json", "/home/dev/.local/bin",
 		"/home/dev/.agent/state", "/home/dev/.agent/state/inner",
 		"/home/dev/project", "/home/dev/project/vendor", privateDir + "/data", "/tmp",
-		"/home/dev/.agent/talks/shared",
 	} {
 		mounts[point] = true
 	}
-	view := table.viewOf(s, 7, func(path string) bool { return path != "/home/dev/.agent/absent" }, mounts)
+	view := table.viewOf(s, 7, func(string) bool { return true }, mounts)
 	at := map[string]viewBind{}
 	for i, b := range view.Binds {
 		if _, twice := at[b.Target]; twice {
@@ -70,20 +72,15 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	if home := at["/home/dev"]; home.Source != s.overlay(0) || home.ReadOnly {
 		t.Errorf("the home is bound as %+v, want the helper's own layer %s", home, s.overlay(0))
 	}
-	// What is passed through is the VM's own, to write; one the VM lacks is
-	// left to the layer.
-	for _, through := range []string{"/home/dev/.agent/login.json", "/home/dev/.agent/talks"} {
-		if b := at[through]; b.Source != through || b.ReadOnly {
-			t.Errorf("%s is bound as %+v, want the VM's own, writable", through, b)
+	// A file passed through is the one the guest opened and bound for the
+	// helper, to write, also where the VM has it mounted in place.
+	for i, through := range []string{"/home/dev/.agent/login.json", "/home/dev/.agent/other.json"} {
+		if b := at[through]; b.Source != s.through(i) || b.ReadOnly {
+			t.Errorf("%s is bound as %+v, want %s, writable", through, b, s.through(i))
 		}
 	}
-	if b, bound := at["/home/dev/.agent/absent"]; bound {
-		t.Errorf("a path the VM lacks is bound as %+v", b)
-	}
-	for _, again := range []string{"/home/dev/.agent/talks/shared", "/home/dev/.local/bin"} {
-		if b := at[again]; b.Source != again || !b.ReadOnly {
-			t.Errorf("the VM's mount %s is bound as %+v, want itself, read-only", again, b)
-		}
+	if b := at["/home/dev/.local/bin"]; b.Source != "/home/dev/.local/bin" || !b.ReadOnly {
+		t.Errorf("the VM's mount /home/dev/.local/bin is bound as %+v, want itself, read-only", b)
 	}
 	if state := at["/home/dev/.agent/state"]; state.Source != s.private(0) || state.ReadOnly {
 		t.Errorf("the state directory is bound as %+v, want the helper's own %s", state, s.private(0))
@@ -130,8 +127,8 @@ func TestStartHelperRefusesStateOutsideWhatItNames(t *testing.T) {
 		"a path through outside every layer": func(r *guestpb.StartHelperRequest) { r.Through = []string{"/etc/agent"} },
 		"a path through that is not clean":   func(r *guestpb.StartHelperRequest) { r.Through = []string{"/home/dev/x/../../../etc"} },
 		"a path through in a private one":    func(r *guestpb.StartHelperRequest) { r.Through = []string{"/home/dev/.agent/state/db"} },
-		"a path through inside another": func(r *guestpb.StartHelperRequest) {
-			r.Through = []string{"/home/dev/.agent/talks", "/home/dev/.agent/talks/one"}
+		"a path through named twice": func(r *guestpb.StartHelperRequest) {
+			r.Through = []string{"/home/dev/.agent/login.json", "/home/dev/.agent/login.json"}
 		},
 		"a path through without a layer at all": func(r *guestpb.StartHelperRequest) { r.Overlay = nil },
 		"a loopback to the session's socket": func(r *guestpb.StartHelperRequest) {
@@ -233,5 +230,73 @@ func TestSeedsFillAHelpersPrivateDirectoryOnce(t *testing.T) {
 	_ = seedPrivate(rec, private)
 	if _, err := os.Lstat(filepath.Join(outside, "onboarding.json")); err == nil {
 		t.Fatal("a seed was written through a link out of the private directory")
+	}
+}
+
+func TestAPathThroughIsARegularFileNoLinkLeadsTo(t *testing.T) {
+	root := t.TempDir()
+	home, outside := filepath.Join(root, "home"), filepath.Join(root, "outside")
+	for _, dir := range []string{filepath.Join(home, ".agent", "talks"), outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{filepath.Join(home, ".agent", "login.json"), filepath.Join(outside, "login.json")} {
+		if err := os.WriteFile(file, []byte("made-up login"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		filepath.Join(home, ".agent", "link.json"): filepath.Join(home, ".agent", "login.json"),
+		filepath.Join(home, ".agent", "out.json"):  filepath.Join(outside, "login.json"),
+		filepath.Join(home, "elsewhere"):           outside,
+		filepath.Join(home, "same"):                filepath.Join(home, ".agent"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := slotRecord{Overlay: []string{home}}
+	fd, err := openThrough(rec, filepath.Join(home, ".agent", "login.json"))
+	if err != nil {
+		t.Fatalf("a regular file: %v", err)
+	}
+	data, err := os.ReadFile("/proc/self/fd/" + strconv.Itoa(fd))
+	_ = unix.Close(fd)
+	if err != nil || string(data) != "made-up login" {
+		t.Fatalf("the opened file reads %q, %v", data, err)
+	}
+	for name, rel := range map[string]string{
+		"a directory":                   ".agent/talks",
+		"a link to a file":              ".agent/link.json",
+		"a link out of the directory":   ".agent/out.json",
+		"a file behind a link out":      "elsewhere/login.json",
+		"a file behind a link inside":   "same/login.json",
+		"a file the directory lacks":    ".agent/absent.json",
+		"a file in a missing directory": ".other/login.json",
+		"a file beneath a regular file": ".agent/login.json/x",
+	} {
+		rec.Through = []string{filepath.Join(home, rel)}
+		if err = checkSlot(rec); !errors.Is(err, errInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAStartTheVMRefusesLeavesNoHelper(t *testing.T) {
+	records, vm := t.TempDir(), &countedSlots{refuse: fmt.Errorf("%w: no such file", errInvalid)}
+	table, err := newSlots(records, nil, slotCheckouts, vm.system())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = table.start(t.Context(), homeStart("a")); !errors.Is(err, errInvalid) {
+		t.Fatalf("a start the VM refuses: %v", err)
+	}
+	if _, statErr := os.Stat(slotRecordPath(records, "a")); statErr == nil || len(table.byRun) != 0 || len(vm.placed) != 0 {
+		t.Fatalf("the refused start left a record, a helper or a placement: %v, %v", table.byRun, vm.placed)
+	}
+	vm.refuse = nil
+	if err = table.start(t.Context(), homeStart("a")); err != nil || len(vm.placed) != 1 {
+		t.Fatalf("the same helper once the VM takes it: %v, placed %v", err, vm.placed)
 	}
 }

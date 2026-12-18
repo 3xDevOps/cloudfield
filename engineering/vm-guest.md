@@ -1880,7 +1880,7 @@ read, then makes:
 | Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM, an empty one on the data disk, the helper's user's. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
 | Seeds | Per file `StartHelper` lists in `seed`, which must lie in a private directory, a copy of the VM's file at that path in the helper's own directory, with the file's owner. PID 1 copies a file the helper's directory lacks and never replaces one, so a repeat and a boot keep the helper's. A source that is missing or no regular file is passed over. |
 | Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory or the guest's own, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>`. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
-| Paths through | Per file or directory `StartHelper` lists in `through`, at most 32, each beneath a layered directory, outside every private one and none inside another, the VM's own at that path, which the helper writes as the session does: an agent's login and its conversations. A file the VM has mounted in place is that mount, so a rewrite of it reaches every reader, and a file replaced by rename inside a directory is replaced for all. One the VM lacks when the helper is placed stays the layer's. |
+| Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
 | Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |
 | Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). |
 
@@ -1897,10 +1897,11 @@ The view is the VM's filesystem, all of it read-only to the helper, with
 these over it, writable unless noted, each mounted after the one it lies
 in:
 
-- each layered directory and each path through, and over them, read-only,
-  every mount the VM has beneath one that nothing below covers: an
-  overlay, like a bind, shows its directory's own files, not what is
-  mounted in it. A file is bound as a file;
+- each layered directory, and over it, read-only, every mount the VM has
+  beneath it that nothing below covers: an overlay shows its directory's
+  own files, not what is mounted in it. A mount of a file is bound as a
+  file;
+- each file it writes through, from where PID 1 bound it;
 - each tree over the target of the checkout it is cut from, and every
   checkout the helper has no tree of read-only;
 - its own `/tmp` and `/dev/shm`, and its private directories;

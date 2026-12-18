@@ -2545,11 +2545,11 @@ type StartHelperRequest struct {
 	// loopbacks are ports of the helper's own 127.0.0.1, each relayed to
 	// one of the helper's sockets.
 	Loopbacks []*HelperLoopback `protobuf:"bytes,10,rep,name=loopbacks,proto3" json:"loopbacks,omitempty"`
-	// through are files and directories beneath an overlay directory that
-	// the helper writes as the session does, not into its layer: an agent's
-	// login and its conversations. One the VM lacks when the helper starts
-	// is left to the layer. What the VM has mounted beneath one the helper
-	// sees read-only.
+	// through are files beneath an overlay directory that the helper writes
+	// as the session does, not into its layer: an agent's login files. Each
+	// is a regular file the VM has, reached without a link beneath the
+	// overlay directory; the guest refuses a start that names anything else
+	// and binds the file as it opened it.
 	Through       []string `protobuf:"bytes,11,rep,name=through,proto3" json:"through,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

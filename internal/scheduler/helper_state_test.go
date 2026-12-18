@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -19,64 +20,60 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 		}
 		return out
 	}
+	// What a helper beside its session gets, per agent that runs as one.
 	want := map[string]helperState{
-		"claude": {Overlay: at("."), Through: at(".claude/.credentials.json", ".claude/projects", ".claude/file-history")},
-		"codex": {
-			Overlay: at("."), Private: at(".codex/vm-sqlite"),
-			Through: at(".codex/auth.json", ".codex/sessions", ".codex/archived_sessions"),
-		},
+		"claude": {Overlay: at("."), Through: at(".claude/.credentials.json")},
 		"omp": {
 			Overlay: at("."), Private: at(".local/share/omp", ".local/state/omp", ".cache/omp"),
-			Through:   at(".omp/agent/sessions", ".omp/agent/blobs"),
 			Loopbacks: []guest.Loopback{{Port: 47630, Path: "/run/aether-omp/broker.sock"}},
 		},
 		"copilot": {
 			Overlay: at("."), Private: at(".copilot"),
 			Seed: at(".copilot/config.json", ".copilot/settings.json", ".copilot/mcp-config.json"),
 		},
+		"antigravity": {
+			Overlay: at("."), Private: at(".gemini/antigravity-cli"),
+			Seed: at(".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/cache/onboarding.json"),
+		},
+		"custom": {Overlay: at(".")},
+	}
+	// The agents that get a VM of their own, each with the login file the
+	// profile does not say the agent rewrites in place.
+	ownVM := map[string]string{
+		"codex": ".codex/auth.json", "pi": ".pi/agent/auth.json", "opencode": ".local/share/opencode/auth.json",
+		"gemini": ".gemini/.env", "cursor": ".config/cursor/auth.json",
 	}
 	for _, profile := range harness.Profiles() {
 		got, err := helperStateOf(profile, home)
-		if err != nil {
-			t.Fatalf("%s: %v", profile.Name, err)
-		}
-		if w, named := want[profile.Name]; named {
-			delete(want, profile.Name)
-			if !slices.Equal(got.Overlay, w.Overlay) || !slices.Equal(got.Private, w.Private) ||
-				!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Through, w.Through) || !slices.Equal(got.Loopbacks, w.Loopbacks) {
-				t.Errorf("%s: got %+v, want %+v", profile.Name, got, w)
+		if file, own := ownVM[profile.Name]; own {
+			delete(ownVM, profile.Name)
+			if !errors.Is(err, errHelperOwnVM) || !strings.Contains(err.Error(), file) {
+				t.Errorf("%s: %+v, %v, want a VM of its own for %s", profile.Name, got, err, file)
 			}
+			continue
 		}
-		// What every agent's lists hold, as the guest checks them: the home
-		// alone is layered, each private directory lies in it and each seed
-		// in a private directory.
-		if !slices.Equal(got.Overlay, []string{home}) {
-			t.Errorf("%s: layered %v, want the home alone", profile.Name, got.Overlay)
+		w, named := want[profile.Name]
+		if !named {
+			t.Errorf("%s: no case; got %+v, %v", profile.Name, got, err)
+			continue
 		}
-		if len(got.Private) != len(profile.VMState) {
-			t.Errorf("%s: %d private directories for %d state directories", profile.Name, len(got.Private), len(profile.VMState))
+		delete(want, profile.Name)
+		if err != nil || !slices.Equal(got.Overlay, w.Overlay) || !slices.Equal(got.Private, w.Private) ||
+			!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Through, w.Through) || !slices.Equal(got.Loopbacks, w.Loopbacks) {
+			t.Errorf("%s: got %+v, %v, want %+v", profile.Name, got, err, w)
 		}
-		for _, dir := range got.Private {
-			if !strings.HasPrefix(dir, home+"/") {
-				t.Errorf("%s: private directory %s is outside the home", profile.Name, dir)
+		// A helper writes through nothing but a login file the session has
+		// mounted in place.
+		for _, through := range got.Through {
+			if !slices.Contains(profile.PinnedLogins, strings.TrimPrefix(through, home+"/")) {
+				t.Errorf("%s: %s is no pinned login of the agent", profile.Name, through)
 			}
-		}
-		for _, file := range got.Seed {
-			if !slices.ContainsFunc(got.Private, func(dir string) bool { return strings.HasPrefix(file, dir+"/") }) {
-				t.Errorf("%s: seed %s is in no private directory", profile.Name, file)
-			}
-		}
-		for i, through := range got.Through {
-			in := func(dir string) bool { return through == dir || strings.HasPrefix(through, dir+"/") }
-			if !strings.HasPrefix(through, home+"/") || slices.ContainsFunc(got.Private, in) || slices.ContainsFunc(got.Through[:i], in) {
-				t.Errorf("%s: %s is outside the home, in a private directory or in another path", profile.Name, through)
-			}
-		}
-		if (len(got.Loopbacks) > 0) != profile.LoginBroker {
-			t.Errorf("%s: loopbacks %v with LoginBroker %v", profile.Name, got.Loopbacks, profile.LoginBroker)
 		}
 	}
 	for name := range want {
+		t.Errorf("no profile %s", name)
+	}
+	for name := range ownVM {
 		t.Errorf("no profile %s", name)
 	}
 }

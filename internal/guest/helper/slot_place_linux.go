@@ -19,7 +19,7 @@ import (
 )
 
 // vmSlots is how PID 1 places, freezes and clears a slot.
-var vmSlots = slotSystem{place: placeSlot, freeze: freezeSlot, clear: clearSlot}
+var vmSlots = slotSystem{place: placeSlot, freeze: freezeSlot, clear: clearSlot, check: checkSlot}
 
 // holderID names a slot's holder in the process table.
 func holderID(run string) string { return "helper-holder-" + run }
@@ -54,6 +54,9 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 		}
 	}
 	if err = s.placeOverlays(); err != nil {
+		return err
+	}
+	if err = s.placeThrough(); err != nil {
 		return err
 	}
 	if err = seedPrivate(s.rec, s.private); err != nil {
@@ -254,6 +257,9 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 	targets := []string{filepath.Join(s.dir(), "shm")}
 	for i := range s.rec.Overlay {
 		targets = append(targets, s.overlay(i))
+	}
+	for i := range s.rec.Through {
+		targets = append(targets, s.through(i))
 	}
 	for _, tree := range s.rec.Trees {
 		targets = append(targets, tree.shown(slotTreesDir))

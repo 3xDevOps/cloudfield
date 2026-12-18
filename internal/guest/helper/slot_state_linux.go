@@ -62,8 +62,8 @@ func recordState(rec *slotRecord, req *guestpb.StartHelperRequest) error {
 			return fmt.Errorf("%w: %q is beneath no layered directory of the helper", errInvalid, path)
 		case slices.ContainsFunc(rec.Private, func(p string) bool { return beneath(path, p) }):
 			return fmt.Errorf("%w: %q lies in a private directory", errInvalid, path)
-		case slices.ContainsFunc(rec.Through, func(o string) bool { return beneath(path, o) || beneath(o, path) }):
-			return fmt.Errorf("%w: %q lies in another path the helper writes through", errInvalid, path)
+		case slices.Contains(rec.Through, path):
+			return fmt.Errorf("%w: %q is named twice", errInvalid, path)
 		}
 		rec.Through = append(rec.Through, path)
 	}
@@ -123,6 +123,84 @@ func (s *slot) placeOverlays() error {
 		_ = unix.Close(lower)
 		if err != nil {
 			return fmt.Errorf("layer over %s: %w", dir, err)
+		}
+	}
+	return nil
+}
+
+// through is where PID 1 binds the i-th file of the slot's record's Through
+// for the slot's processes to take.
+func (s *slot) through(i int) string {
+	return filepath.Join(s.dir(), "through", strconv.Itoa(i))
+}
+
+// checkSlot refuses a record that names, as a file its slot writes through,
+// anything but a regular file the VM has, reached by no link.
+func checkSlot(rec slotRecord) error {
+	for _, path := range rec.Through {
+		fd, err := openThrough(rec, path)
+		if err != nil {
+			return err
+		}
+		_ = unix.Close(fd)
+	}
+	return nil
+}
+
+// openThrough opens the file at path, which the record says lies beneath a
+// layered directory, without reading or writing it. It follows no link
+// beneath that directory, so a path a process of the VM made cannot lead
+// out of it, and refuses whatever is no regular file.
+func openThrough(rec slotRecord, path string) (int, error) {
+	i := slices.IndexFunc(rec.Overlay, func(o string) bool { return beneath(path, o) })
+	dir, err := unix.Open(rec.Overlay[i], unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("%w: layered directory %s: %v", errInvalid, rec.Overlay[i], err)
+	}
+	defer func() { _ = unix.Close(dir) }()
+	fd, err := unix.Openat2(dir, strings.TrimPrefix(path, rec.Overlay[i]+"/"), &unix.OpenHow{
+		Flags: unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	switch {
+	case errors.Is(err, unix.ELOOP):
+		return -1, fmt.Errorf("%w: %s is reached through a link", errInvalid, path)
+	case err != nil:
+		return -1, fmt.Errorf("%w: the VM has no file %s: %v", errInvalid, path, err)
+	}
+	var st unix.Stat_t
+	if err = unix.Fstat(fd, &st); err == nil && st.Mode&unix.S_IFMT != unix.S_IFREG {
+		err = fmt.Errorf("%w: %s is no regular file", errInvalid, path)
+	}
+	if err != nil {
+		_ = unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+// placeThrough binds each file the slot writes through, as openThrough
+// opened it, where the slot's processes take it: what they get is the file
+// that was checked, whatever the path names later.
+func (s *slot) placeThrough() error {
+	for i, path := range s.rec.Through {
+		target := s.through(i)
+		mounted, err := isMountPoint(target)
+		if err != nil {
+			return err
+		}
+		if mounted {
+			continue
+		}
+		fd, err := openThrough(s.rec, path)
+		if err != nil {
+			return err
+		}
+		if err = ensureTarget(target, false); err == nil {
+			err = unix.Mount("/proc/self/fd/"+strconv.Itoa(fd), target, "", unix.MS_BIND, "")
+		}
+		_ = unix.Close(fd)
+		if err != nil {
+			return fmt.Errorf("bind %s: %w", path, err)
 		}
 	}
 	return nil

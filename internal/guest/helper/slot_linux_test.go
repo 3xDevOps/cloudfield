@@ -27,6 +27,8 @@ type countedSlots struct {
 	placed, cleared []string
 	frozen          map[string]bool
 	fail            error
+	// refuse is what the VM says of a new helper's record.
+	refuse error
 }
 
 func (c *countedSlots) system() slotSystem {
@@ -47,6 +49,7 @@ func (c *countedSlots) system() slotSystem {
 			c.cleared = append(c.cleared, s.rec.Run+"/"+s.rec.Incarnation)
 			return nil
 		},
+		check: func(slotRecord) error { return c.refuse },
 	}
 }
 
@@ -562,6 +565,7 @@ func pausedClear(t *testing.T, records string) (table *slots, entered chan strin
 			<-resume
 			return nil
 		},
+		check: func(slotRecord) error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)

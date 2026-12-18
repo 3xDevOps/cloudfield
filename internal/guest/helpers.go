@@ -74,8 +74,9 @@ type HelperSpec struct {
 	// Loopbacks are ports of the helper's own 127.0.0.1, each relayed to
 	// the one of Sockets its Path names.
 	Loopbacks []Loopback
-	// Through are files and directories beneath an Overlay directory the
-	// helper writes as the session does, not into its layer.
+	// Through are regular files beneath an Overlay directory, each reached
+	// without a link, the helper writes as the session does, not into its
+	// layer.
 	Through  []string
 	UID, GID int
 }
