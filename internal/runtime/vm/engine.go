@@ -123,12 +123,10 @@ type engine struct {
 	booting map[string]bool
 	fresh   map[string]bool
 	capture map[string]bool
-	// captured holds each VM from BootForCapture until EndCapture, and
-	// coldCapture those of them it started with captureMain.
-	captured    map[string]bool
-	coldCapture map[string]bool
-	events      map[string]runtime.MemoryEvents
-	relays      map[string]*relay
+	// captured holds each VM from BootForCapture until EndCapture.
+	captured map[string]bool
+	events   map[string]runtime.MemoryEvents
+	relays   map[string]*relay
 	// helperRelays holds each VM's relays for its helpers' sockets, by
 	// vsock port.
 	helperRelays map[string]map[uint32]*helperRelay
@@ -158,7 +156,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
-		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, coldCapture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
+		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
@@ -474,6 +472,10 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 			return err
 		}
 	} else if st.Active {
+		rec.CaptureMain = e.flag(e.capture, key)
+		if err = e.store(rec); err != nil {
+			return err
+		}
 		return e.boot(ctx, rec)
 	}
 	// No monitor is left: whatever the record says, a saved state or the
@@ -526,6 +528,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	}
 	runtime.Step(ctx, "network")
 	rec.Booted, rec.Exited, rec.Frozen = true, false, false
+	rec.CaptureMain = e.flag(e.capture, key)
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
 	if err = e.reserveWake(rec); err != nil {

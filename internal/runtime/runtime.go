@@ -211,12 +211,15 @@ type CaptureRuntime interface {
 	EndCapture(ID)
 }
 
-// ColdCaptureRuntime optionally reports, until EndCapture, whether the last
-// BootForCapture of a container started it with that main process: its
-// processes are none of the session's, unlike those of a saved container it
-// restored or a halted one it ran again.
+// ColdCaptureRuntime optionally reports whether a container runs the main
+// process a BootForCapture started it with, which it records with the
+// container, so a server restart reads it too: its processes are none of
+// the session's, unlike those of a saved container it restored or a halted
+// one it ran again, and such a container is never saved. StopCold stops
+// one and ends it at once, keeping nothing up for its checkout.
 type ColdCaptureRuntime interface {
 	CaptureCold(ID) bool
+	StopCold(context.Context, ID, time.Duration) error
 }
 
 type captureKey struct{}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -41,7 +42,6 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", key)
 	}
 	r.vms.setFlag(r.vms.captured, key, true)
-	r.vms.setFlag(r.vms.coldCapture, key, false)
 	r.vms.setFlag(r.vms.capture, key, true)
 	defer r.vms.setFlag(r.vms.capture, key, false)
 	if rec.Saved {
@@ -76,24 +76,41 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		}
 		return nil
 	}
-	if err = r.vms.startLocked(ctx, key); err != nil {
-		return err
-	}
-	r.vms.setFlag(r.vms.coldCapture, key, true)
-	return nil
+	return r.vms.startLocked(ctx, key)
 }
 
-// CaptureCold reports whether the last BootForCapture of id started it from
-// its disks with captureMain, until EndCapture.
+// CaptureCold reports whether id runs captureMain, as its record says.
 func (r *Runtime) CaptureCold(id runtime.ID) bool {
 	key, ok := vmKey(id)
-	return ok && r.vms.flag(r.vms.coldCapture, key)
+	if !ok {
+		return false
+	}
+	if _, remote := r.onHost(id); remote {
+		return false
+	}
+	rec, err := r.vms.load(key)
+	return err == nil && rec.CaptureMain && !rec.Exited
+}
+
+// StopCold stops id, which runs captureMain, and powers it off rather than
+// let it linger: its checkout was the capture's to finish, and is.
+func (r *Runtime) StopCold(ctx context.Context, id runtime.ID, grace time.Duration) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("stop")
+	}
+	key, ok := vmKey(id)
+	if !ok {
+		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", id)
+	}
+	if err := r.vms.stop(ctx, key, grace); err != nil {
+		return err
+	}
+	return r.vms.powerOffExited(ctx, key)
 }
 
 // EndCapture lets id's VM serve git to every caller again, and be frozen.
 func (r *Runtime) EndCapture(id runtime.ID) {
 	if key, ok := vmKey(id); ok {
 		r.vms.setFlag(r.vms.captured, key, false)
-		r.vms.setFlag(r.vms.coldCapture, key, false)
 	}
 }
