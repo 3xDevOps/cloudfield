@@ -65,9 +65,11 @@ type Sessions struct {
 	mu sync.Mutex
 	// denyOwed is set from when the fleet link hands the checks a deny
 	// list until they took it: one they could not take may name any link.
-	// denyAgain hands them that list again.
-	denyOwed  bool
-	denyAgain func(now time.Time) error
+	// denyAgain hands them that list again, and denyTaking is set while
+	// the fleet link's own hand-on has not returned.
+	denyOwed   bool
+	denyTaking bool
+	denyAgain  func(now time.Time) error
 	// denyPending is what DenyListPending last took.
 	denyPending bool
 	// localReady is what LocalReady last took. Nothing else sets it.
@@ -173,12 +175,12 @@ func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, en
 		return s.worker.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
 	}
 	s.mu.Lock()
-	s.denyOwed, s.denyAgain = true, again
+	s.denyOwed, s.denyTaking, s.denyAgain = true, true, again
 	s.mu.Unlock()
 	err := again(now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.denyOwed = err != nil
+	s.denyOwed, s.denyTaking = err != nil, false
 	return err
 }
 
@@ -209,7 +211,8 @@ func (s *Sessions) open(now time.Time) error {
 	if s.closed {
 		return errors.New("fleet sessions: this machine's session service is shut down")
 	}
-	if s.denyOwed {
+	// A call does not wait behind a hand-on that is still under way.
+	if s.denyOwed && !s.denyTaking {
 		s.denyOwed = s.denyAgain(now) != nil
 	}
 	if s.denyOwed {

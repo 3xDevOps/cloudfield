@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -541,5 +542,151 @@ func TestNoLinkOpensWhileADenyListIsPending(t *testing.T) {
 	}
 	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
 		t.Errorf("while a deny list is pending a call on an open link acts for %q, %v", team, teamErr)
+	}
+	s.LocalReady(true)
+	if err = b.limit(s, teamA, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.MayStart(teamA); err != nil {
+		t.Errorf("while a deny list is pending a VM for a team with an open link: %v", err)
+	}
+}
+
+// heldStore keeps the checks' state in memory. Once held is set, a Save
+// says on saving that it began and returns when release is closed.
+type heldStore struct {
+	mu      sync.Mutex
+	state   workercheck.State
+	held    bool
+	saving  chan struct{}
+	release chan struct{}
+}
+
+func (h *heldStore) Load() (workercheck.State, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state, nil
+}
+
+func (h *heldStore) Save(s workercheck.State) error {
+	h.mu.Lock()
+	held := h.held
+	h.mu.Unlock()
+	if held {
+		h.saving <- struct{}{}
+		<-h.release
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.state = s
+	return nil
+}
+
+// within fails the test unless do returns before a deadline.
+func within(t *testing.T, what string, do func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		do()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not return", what)
+	}
+}
+
+// While the checks are storing a deny list they were handed, it is not in
+// force and not refused either. No link opens, before a key is asked for
+// or an epoch written, no call goes on and no VM starts, and none of them
+// waits for the store.
+func TestADenyListBeingStoredHoldsTheSessionPath(t *testing.T) {
+	b := newBench(t)
+	store := &heldStore{saving: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(sync.OnceFunc(func() { close(store.release) }))
+	var asked atomic.Int32
+	limits := &applied{Enforcer: b.machine, teams: map[teamkey.Key]bool{}}
+	w, err := workercheck.New(workercheck.Config{
+		Operator: testOperator, Cell: testCell, Worker: testWorker, Store: store, Enforcer: limits, Placement: keys(b.placement),
+		Identity: func(now time.Time) []ed25519.PublicKey {
+			asked.Add(1)
+			return keys(b.identity)(now)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Sessions{worker: w, limits: limits, localReady: true}
+	if err = b.assign(s, teamA, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.limit(s, teamA, 1); err != nil {
+		t.Fatal(err)
+	}
+	l, err := b.open(s, teamA, testKey(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	denied := testKey(11)
+	list := checktest.Sign(b.identity, signed.DenyList, workercheck.DenyList{
+		Version: 1, Operator: testOperator, CellID: testCell, Seq: 1, IssuedAt: signed.At(b.now),
+		Controllers: []string{encodeKey(denied.Public().(ed25519.PublicKey))}, Workers: []string{}, Teams: []string{},
+	})
+	store.mu.Lock()
+	store.held = true
+	store.mu.Unlock()
+	taken := make(chan error, 1)
+	go func() {
+		taken <- s.Options(fleetlink.Options{}).ApplyDenyList(context.Background(), testOperator, testCell, string(signed.DenyList), list, keys(b.identity)(b.now), b.now)
+	}()
+	select {
+	case <-store.saving:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the checks did not begin to store the deny list")
+	}
+
+	before := asked.Load()
+	within(t, "a link while the deny list is being stored", func() {
+		if _, _, openErr := s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now); openErr == nil || !strings.Contains(openErr.Error(), "deny list") {
+			t.Errorf("the denied controller's link while the deny list is being stored: %v", openErr)
+		}
+	})
+	if asked.Load() != before {
+		t.Error("a link refused for a deny list being stored asked for the identity keys")
+	}
+	within(t, "a call while the deny list is being stored", func() {
+		if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr == nil || !strings.Contains(teamErr.Error(), "deny list") {
+			t.Errorf("while the deny list is being stored a call acts for %q, %v", team, teamErr)
+		}
+	})
+	within(t, "a start while the deny list is being stored", func() {
+		if startErr := s.MayStart(teamA); startErr == nil || !strings.Contains(startErr.Error(), "deny list") {
+			t.Errorf("a VM while the deny list is being stored: %v", startErr)
+		}
+	})
+
+	store.mu.Lock()
+	store.held = false
+	store.mu.Unlock()
+	store.release <- struct{}{}
+	select {
+	case err = <-taken:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the checks did not finish storing the deny list")
+	}
+	if err != nil {
+		t.Fatalf("the deny list: %v", err)
+	}
+	stored, _ := store.Load()
+	if epoch := stored.Epochs[teamA]; epoch != 3 {
+		t.Errorf("the team is at epoch %d: the denied controller raised it", epoch)
+	}
+	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
+		t.Errorf("once the deny list is in force a call on the link it does not name acts for %q, %v", team, teamErr)
+	}
+	if _, _, err = s.OpenLink(b.certificate(b.identity, teamA, 4, denied), denied.Public().(ed25519.PublicKey), b.now); !errors.Is(err, workercheck.ErrDenied) {
+		t.Errorf("the denied controller's link once the list is in force: %v", err)
 	}
 }
