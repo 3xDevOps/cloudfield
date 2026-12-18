@@ -135,6 +135,14 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		if _, err := os.Stat(s.sidecarPath(domain.RunID(strings.TrimSuffix(name, carriedScratchSuffix)))); err == nil {
 			continue
 		}
+		if member, ok := strings.CutPrefix(name, signInScratchTag); ok {
+			// A default sign-in's home, named for its member, outlived
+			// its server: its sandbox goes first.
+			if err := s.removeByCreationKey(ctx, defaultSignInCreationKey(domain.MemberID(member))); err != nil {
+				slog.Warn("scheduler: remove a sign-in's sandbox", "name", name, "error", err)
+				continue
+			}
+		}
 		s.removeScratch(name)
 	}
 	for _, entry := range configs {

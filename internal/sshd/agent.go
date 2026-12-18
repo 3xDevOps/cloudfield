@@ -142,6 +142,9 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 				}
 			}
 		}
+		if member == account && s.cfg.LoginSignIns != nil && info.LoginCommand != "" {
+			info.SignInSandbox, info.SignInRefused = s.cfg.LoginSignIns.DefaultSignIn(ctx, member, profile.Name)
+		}
 		if info.Switchable {
 			if info.Switchable, err = s.cfg.Runs.AgentSwitchable(ctx, member, account, profile.Name); err != nil {
 				return protocol.AgentInfo{}, fmt.Errorf("check agent %q switch: %w", profile.Name, err)

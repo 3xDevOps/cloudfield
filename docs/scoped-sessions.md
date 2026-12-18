@@ -84,6 +84,28 @@ A sign-in gets the agent's program and the login it creates, and nothing
 else of the home: no copy of the member's `~/.claude.json` either. Its own
 home is removed when the sign-in ends.
 
+The terminal holds no login, so `cloudfield agent login claude` and
+`cloudfield agent login codex` sign the default login in in a sandbox of
+their own, as `--as` signs in an added one. The sandbox holds the agent's
+program and no login. When the sign-in command ends and its sandbox is
+gone, the server writes the login it saved into the member's home: the
+login file, and for Claude Code the account keys of `~/.claude.json`. The
+login is replaced only if its file still reads as it did when the sign-in
+started; a symlink or a file with a second hard link is refused. A sign-in
+that saved nothing leaves the login unchanged.
+
+- `--console` is refused for the default login. Add the Anthropic Console
+  sign-in as a login of its own:
+  `cloudfield agent login claude --as <name> --console`.
+- Every other agent's sign-in runs in the terminal, which holds no login
+  here, so `cloudfield agent login <name>` is refused for it with that
+  reason. So is Claude Code or Codex run from a `--agent-definitions`
+  entry.
+- `cloudfield agent login codex --with-api-key` is refused: the key would
+  pass through the terminal.
+- The dashboard's sign-in of a default login still types the command in
+  the terminal, where it cannot save a login. Sign in with the CLI.
+
 The environment terminal keeps the home writable, so installs and dotfile
 edits persist. These paths are hidden from it:
 

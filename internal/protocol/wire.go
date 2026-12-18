@@ -1432,6 +1432,11 @@ type AgentInfo struct {
 	// of a subscription; empty when the agent offers no such choice.
 	ConsoleLoginCommand string `json:"console_login_command,omitempty"`
 	APIKeyLogin         bool   `json:"api_key_login,omitempty"`
+	// SignInSandbox: the caller's default login signs in in a sandbox of
+	// its own, which agent.login.add starts with replace "default", not in
+	// their terminal. SignInRefused is why this server signs it in nowhere.
+	SignInSandbox bool   `json:"sign_in_sandbox,omitempty"`
+	SignInRefused string `json:"sign_in_refused,omitempty"`
 	// SavedLoginKind describes the caller's saved Codex login in person.
 	SavedLoginKind string `json:"saved_login_kind,omitempty"`
 	// Why a launch on a shared account would be refused; at most one is set,

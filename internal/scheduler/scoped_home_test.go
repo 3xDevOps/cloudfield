@@ -826,7 +826,7 @@ func TestATerminalBuiltBeforeScopedSessionsIsReplaced(t *testing.T) {
 	for name, scoped := range map[string]bool{"scoped sessions turned on": true, "scoped sessions still off": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
+			e := newTestEnv(t, func(c *Config) { c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)} })
 			first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
 			if err != nil {
 				t.Fatalf("EnsureTerminal: %v", err)
@@ -835,7 +835,7 @@ func TestATerminalBuiltBeforeScopedSessionsIsReplaced(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.cfg.ScopedSessions, e.cfg.VMUnloadAfter = scoped, time.Hour
-			next := e.newScheduler(t, e.rt, newFakePTY())
+			next := e.newScheduler(t, vmFakeRuntime{e.rt}, newFakePTY())
 			startScheduler(t, next)
 			terminal, err := next.EnsureTerminal(t.Context(), e.member.ID)
 			if err != nil {

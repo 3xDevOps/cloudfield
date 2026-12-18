@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -275,7 +276,9 @@ func (s *Scheduler) scopedHomeLayer(ctx context.Context, run *domain.Run, purpos
 	}
 	name := filepath.Join(string(run.ID), "home")
 	if purpose == EnvironmentPurposeLogin {
-		name = signInScratchTag + string(run.AccountLogin)
+		// A sign-in of the default login has no login id; a member runs
+		// one sign-in at a time.
+		name = signInScratchTag + cmp.Or(string(run.AccountLogin), string(run.MemberID))
 		if err := s.cfg.RemoveAll(ctx, filepath.Join(s.scratchRoot(), name)); err != nil {
 			return runtime.Mount{}, fmt.Errorf("scheduler: remove an earlier sign-in's home: %w", err)
 		}
