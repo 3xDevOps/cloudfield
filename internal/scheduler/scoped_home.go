@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -359,6 +360,9 @@ func (s *Scheduler) scopedHomeMounts(member domain.MemberID, scope homeScope, pr
 	if err != nil {
 		return nil, err
 	}
+	if err = deniedOutsideMounts(scope.denied, mounts, homePath); err != nil {
+		return nil, err
+	}
 	for i, m := range mounts {
 		if info, statErr := os.Lstat(filepath.Join(homePath, m.Subpath)); statErr == nil && info.Mode().IsRegular() && !m.ReadOnly {
 			mounts[i] = s.pinned(m)
@@ -372,6 +376,36 @@ func (s *Scheduler) scopedHomeMounts(member domain.MemberID, scope homeScope, pr
 		return nil, err
 	}
 	return append(mounts, config...), nil
+}
+
+// deniedOutsideMounts refuses the start when a path in denied is a symlink,
+// or lies beyond one, to a file or directory of the home at homePath that
+// mounts export: the session would read the login under its other name,
+// with no symlink on the way to it.
+func deniedOutsideMounts(denied []string, mounts []runtime.Mount, homePath string) error {
+	realHome, err := filepath.EvalSymlinks(homePath)
+	if err != nil {
+		return fmt.Errorf("scheduler: read the member home: %w", err)
+	}
+	for _, rel := range denied {
+		target, evalErr := filepath.EvalSymlinks(filepath.Join(realHome, rel))
+		if errors.Is(evalErr, fs.ErrNotExist) || errors.Is(evalErr, syscall.ENOTDIR) {
+			continue
+		}
+		if evalErr != nil {
+			return fmt.Errorf("scheduler: %w cannot start while it cannot read where ~/%s leads: %w", ErrScopedSessions, rel, evalErr)
+		}
+		at, relErr := filepath.Rel(realHome, target)
+		if relErr != nil || !filepath.IsLocal(at) || at == rel {
+			continue
+		}
+		for _, m := range mounts {
+			if m.HostPath == homePath && (m.Subpath == at || beneath(at, m.Subpath) || beneath(m.Subpath, at)) {
+				return fmt.Errorf("scheduler: %w cannot start while a login this session does not get has another name: ~/%s is a symlink to ~/%s", ErrScopedSessions, rel, at)
+			}
+		}
+	}
+	return nil
 }
 
 // scopedGitConfig mounts read-only, at ~/.gitconfig, a copy made now in
