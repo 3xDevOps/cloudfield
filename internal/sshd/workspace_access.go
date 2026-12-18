@@ -246,6 +246,8 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+	defer cancel()
 	s.publishAccess(ctx, member, ws, id, events.AccessRevoked)
 	s.accessChanged()
 	slog.Info("sshd: workspace access revoked", "actor", member, "workspace", ws, "member", id)
@@ -300,6 +302,8 @@ func (s *Server) workspaceOwnerSet(ctx context.Context, member domain.MemberID, 
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+	defer cancel()
 	s.publishAccess(ctx, member, ws, owner.ID, events.AccessOwner)
 	s.accessChanged()
 	slog.Info("sshd: workspace owner set", "actor", member, "workspace", ws, "owner", owner.ID, "previous", previous)

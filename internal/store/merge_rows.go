@@ -79,6 +79,13 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"account links", `DELETE FROM identity_invitations WHERE consumed_at IS NULL AND member_id IN (?1, ?2)`},
 		{"identities", `UPDATE member_identities SET member_id = ?2 WHERE member_id = ?1`},
 		{"devices", `UPDATE member_devices SET member_id = ?2 WHERE member_id = ?1`},
+		// A start request of a tree the absorbed member owned waits on the
+		// survivor once its sessions move, and is pushed to them anew.
+		{"start requests' pushes", `UPDATE carry_requests SET pushes = 0, first_pushed_at = NULL
+			WHERE kind = 'unconfined_start' AND state = 'waiting' AND run_id IN (
+				SELECT r.id FROM visible_runs r LEFT JOIN run_children c ON c.run_id = r.id AND c.detached = 0
+				JOIN visible_runs root ON root.id = COALESCE(c.root_run_id, r.id)
+				WHERE COALESCE(NULLIF(root.home_member_id, ''), root.member_id) = ?1)`},
 		{"runs", `UPDATE runs SET member_id = ?2 WHERE member_id = ?1`},
 		{"questions", `UPDATE questions SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
 		{"pictures requests", `UPDATE questions SET pictures_requested_by = ?2 WHERE pictures_requested_by = ?1`},
@@ -88,7 +95,9 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"run fallback order", `UPDATE runs SET fallback_order = replace(fallback_order, '"' || ?1 || '"', '"' || ?2 || '"')
 			WHERE instr(fallback_order, '"' || ?1 || '"') > 0`},
 		{"run child settings", `UPDATE runs SET children_set_by = ?2 WHERE children_set_by = ?1`},
+		{"carried writers", `UPDATE runs SET carried_writer = ?2 WHERE carried_writer = ?1`},
 		{"subsessions", `UPDATE run_children SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
+		{"subsessions' carried writers", `UPDATE run_children SET parent_writer = ?2 WHERE parent_writer = ?1`},
 		// A key the survivor has used stays its own: a launch under it must
 		// not answer the survivor's request, so it moves without the key.
 		{"waiting launches' keys", `UPDATE launch_intents SET idempotency_key = ''
@@ -120,6 +129,9 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"pushed cards", `UPDATE OR IGNORE push_cards SET member_id = ?2 WHERE member_id = ?1`},
 		{"pushed cards", `DELETE FROM push_cards WHERE member_id = ?1`},
 		{"assistant preferences", `UPDATE member_preferences SET member_id = ?2 WHERE member_id = ?1`},
+		// The survivor's Assistant level stays its own; the absorbed
+		// member's changes stay as its history.
+		{"assistant level", `DELETE FROM assistant_levels WHERE member_id = ?1`},
 		{"assistant memory paths", `UPDATE assistant_memory SET slug = rtrim(substr(slug, 1, 41), '-') || '-' || substr(id, -6)
 			WHERE member_id = ?1 AND EXISTS (SELECT 1 FROM assistant_memory s
 				WHERE s.member_id = ?2 AND s.kind = assistant_memory.kind AND s.slug = assistant_memory.slug)`},

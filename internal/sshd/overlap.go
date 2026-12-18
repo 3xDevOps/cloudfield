@@ -32,32 +32,50 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	entries, err := idx.Overlaps(ctx)
-	if err != nil {
-		return nil, rpcError(err)
-	}
 	reached := map[domain.RunID]bool{}
 	reaches := func(id domain.RunID) (bool, error) {
 		if ok, seen := reached[id]; seen {
 			return ok, nil
 		}
-		run, err := s.cfg.Store.GetRun(ctx, id)
+		run, gerr := s.cfg.Store.GetRun(ctx, id)
 		switch {
-		case errors.Is(err, store.ErrNotFound):
+		case errors.Is(gerr, store.ErrNotFound):
 			reached[id] = false
-		case err != nil:
-			return false, err
+		case gerr != nil:
+			return false, gerr
 		default:
 			reached[id] = reachesRun(actor, run)
 		}
 		return reached[id], nil
+	}
+	// A session whose checkout the caller does not read is refused when
+	// the pair names it, and otherwise left out as one it does not reach.
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	shown := func(id domain.RunID) (bool, error) {
+		ok, rerr := reaches(id)
+		return ok && reads.Line(ctx, id) == "", rerr
+	}
+	if pair {
+		for _, id := range []domain.RunID{domain.RunID(p.RunID), domain.RunID(p.PeerRunID)} {
+			ok, rerr := reaches(id)
+			if rerr != nil {
+				return nil, rpcError(rerr)
+			}
+			if line := reads.Line(ctx, id); ok && line != "" {
+				return nil, &protocol.Error{Code: protocol.CodeDenied, Message: line}
+			}
+		}
+	}
+	entries, err := idx.Overlaps(ctx)
+	if err != nil {
+		return nil, rpcError(err)
 	}
 	out := make([]protocol.Overlap, 0, len(entries))
 	for _, e := range entries {
 		if pair && string(e.RunID) != p.RunID {
 			continue
 		}
-		ok, err := reaches(e.RunID)
+		ok, err := shown(e.RunID)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -70,7 +88,7 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params
 			if pair && string(peer.RunID) != p.PeerRunID {
 				continue
 			}
-			ok, err := reaches(peer.RunID)
+			ok, err := shown(peer.RunID)
 			if err != nil {
 				return nil, rpcError(err)
 			}

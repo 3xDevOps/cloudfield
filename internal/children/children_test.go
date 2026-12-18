@@ -866,6 +866,39 @@ func TestSubsessionsRunOnTheParentsOrASharedAccount(t *testing.T) {
 	}
 }
 
+// A subsession its parent's agent starts on an account shared with the
+// owner is the owner's own session in the parent's carried tree: it is
+// marked and writes under the tree's owner.
+func TestASubsessionOnASharedAccountIsOfItsCarriedTree(t *testing.T) {
+	h := newHarness(t)
+	h.db.SetCarryLaunch(h.db.LaunchRule(time.Now))
+	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	if _, err := h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{parent.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	shared := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", AccountMemberID: string(h.bob.ID), Task: "on Bob's account"})
+	h.settle()
+	child, err := h.db.GetRun(h.ctx, domain.RunID(shared.RunID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.AccountMember() != h.bob.ID || child.MemberID != h.ada.ID || child.HomeMember() != h.ada.ID {
+		t.Fatalf("the subsession is %s's on %s's account in %s's home; want Ada's on Bob's account in Ada's home", child.MemberID, child.AccountMember(), child.HomeMember())
+	}
+	if marked, err := h.db.Marked(h.ctx, child.ID); err != nil || !marked {
+		t.Errorf("the subsession on a shared account is marked %v, %v; want it marked by its carried tree", marked, err)
+	}
+	if writer, err := h.db.WroteCarried(h.ctx, child.ID); err != nil || writer != h.ada.ID {
+		t.Errorf("the subsession on a shared account writes as carried for %q, %v; want Ada", writer, err)
+	}
+}
+
 func TestOwnersTurnSubsessionAgentsOff(t *testing.T) {
 	h := newHarness(t)
 	carol := h.member("Carol", domain.RoleCollaborator)

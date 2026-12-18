@@ -108,7 +108,7 @@ func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (
 	ended := false
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		s, ended, err = readWakeState(ctx, tx, d.runTable(), member, id)
+		s, ended, err = readWakeState(ctx, tx, d.runTable(), d.StepsOn(), member, id)
 		return err
 	})
 	if err != nil {
@@ -122,7 +122,7 @@ func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (
 
 // readWakeState is WakeState in tx, and reports true when it ended the
 // started wake instead.
-func readWakeState(ctx context.Context, tx *sql.Tx, runs string, member domain.MemberID, id string) (*WakeState, bool, error) {
+func readWakeState(ctx context.Context, tx *sql.Tx, runs string, stepsOn []int, member domain.MemberID, id string) (*WakeState, bool, error) {
 	b, err := scanWakeBatch(tx.QueryRowContext(ctx, `SELECT `+wakeBatchCols+` FROM wake_batches WHERE id = ? AND member_id = ?`, id, member))
 	if err != nil {
 		return nil, false, mapNoRows(err)
@@ -191,7 +191,7 @@ func readWakeState(ctx context.Context, tx *sql.Tx, runs string, member domain.M
 		if ws == "" {
 			continue
 		}
-		a, aerr := readAuthority(ctx, tx, member, ws)
+		a, aerr := readAuthority(ctx, tx, member, ws, stepsOn)
 		switch {
 		case aerr == nil:
 			s.Authority[ws] = a

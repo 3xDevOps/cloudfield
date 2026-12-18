@@ -129,7 +129,22 @@ type AttentionItem struct {
 	Request     *AttentionRequest  `json:"request,omitempty"`
 	Message     *AttentionMessage  `json:"message,omitempty"`
 	Question    *AttentionQuestion `json:"question,omitempty"`
+	Hold        *AttentionHold     `json:"hold,omitempty"`
 	Card        *AttentionCard     `json:"card,omitempty"`
+}
+
+// AttentionHold is the push of the caller's own item while it waits on
+// what their Assistant may answer, and after. State is holding or
+// released. Until, while holding, is the latest the push goes, in RFC
+// 3339. Waited is the seconds from when the need arose to its release,
+// Why the release in server words, and Error the error a wake ended
+// with, as it was after credential redaction.
+type AttentionHold struct {
+	State  string `json:"state"`
+	Until  string `json:"until,omitempty"`
+	Waited int    `json:"waited,omitempty"`
+	Why    string `json:"why,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // AttentionCard is an assistant_card item's card, opened at
@@ -137,6 +152,8 @@ type AttentionItem struct {
 type AttentionCard struct {
 	ID        string `json:"id"`
 	ExpiresAt string `json:"expires_at"`
+	// NotAlone is the card's AssistantConfirmation.NotAlone.
+	NotAlone string `json:"not_alone,omitempty"`
 }
 
 // AttentionQuestion is an ask item's question, answered with
@@ -177,6 +194,10 @@ type AttentionQuestion struct {
 	// PicturesRequested is set once new pictures were asked for this
 	// version.
 	PicturesRequested *QuestionPicturesRequested `json:"pictures_requested,omitempty"`
+	// NotAlone is the AssistantConfirmation.NotAlone of the viewer's own
+	// waiting card that answers this question, which the question's row
+	// stands for.
+	NotAlone string `json:"not_alone,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with
@@ -199,6 +220,17 @@ type AttentionRequest struct {
 	// are its answers, given by the member it is for whoever controls the
 	// session.
 	Carry bool `json:"carry,omitempty"`
+	// CarryKind is a carried session's request's kind: force_push, merge,
+	// publish, protected, github_login or unconfined_start.
+	CarryKind string `json:"carry_kind,omitempty"`
+	// CarryQuestion, CarryReason and CarryFailed are a start request's
+	// title in parts, sent only to a person's own read: the question, why
+	// the session cannot start carried, and the error of the start its
+	// owner allowed before, empty when none failed. CarryFailed is text
+	// from git or a tool, shown as text.
+	CarryQuestion string `json:"carry_question,omitempty"`
+	CarryReason   string `json:"carry_reason,omitempty"`
+	CarryFailed   string `json:"carry_failed,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,

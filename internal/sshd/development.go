@@ -147,6 +147,11 @@ func (s *Server) developmentAccess(ctx context.Context, member domain.MemberID, 
 				err = runLoginDenied{err}
 			}
 		}
+		if err == nil {
+			if refusal := s.transcriptRefusal(ctx, member, current.ID); refusal != nil {
+				err = refusal
+			}
+		}
 		if err != nil {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {
 				return nil, memberErr

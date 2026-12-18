@@ -27,6 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Images is the image store, *vmimage.Store.
@@ -260,6 +261,8 @@ func (e *engine) flag(m map[string]bool, key string) bool {
 
 // options are what a VM of one kind needs beyond its spec.
 type options struct {
+	// Kind is the VM's row in vmkind's table, which its record keeps.
+	Kind vmkind.Kind
 	// Offline gives the VM no network device.
 	Offline bool
 	// NoSwap gives the VM no swap, as the dictation engine's container has
@@ -268,6 +271,9 @@ type options struct {
 	// Lifetime has systemd end the VM after it, even when no server is
 	// left to: the VM of a check that a crash interrupted.
 	Lifetime time.Duration
+	// EndsAt has systemd end the VM at that time, however often the VM or
+	// this machine started before it.
+	EndsAt time.Time
 	// OwnedDirs are made in the VM, owned by the spec's user, before the
 	// main process starts.
 	OwnedDirs []string
@@ -283,6 +289,14 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	}
 	if err = checkKey(key); err != nil {
 		return "", err
+	}
+	if _, ok := vmkind.Of(opts.Kind); !ok {
+		return "", fmt.Errorf("vm runtime: create %s: %q is not a kind of VM", key, opts.Kind)
+	}
+	if opts.Kind == vmkind.Bare {
+		if err = checkBare(key, spec, opts, time.Now()); err != nil {
+			return "", fmt.Errorf("vm runtime: create %s: %w", key, err)
+		}
 	}
 	memMiB, err := memoryMiB(spec.MemoryLimitBytes)
 	if err != nil {
@@ -317,13 +331,16 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", fmt.Errorf("vm runtime: root disk: %w", err)
 	}
-	size := int64(dataDiskBytes)
-	if isSession(spec) {
-		size = sessionDataDiskBytes
-	}
-	data, err := e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent)
-	if err != nil {
-		return "", fmt.Errorf("vm runtime: data disk: %w", err)
+	// A bare VM is its image alone: it has no disk of its own to write.
+	var data vmimage.Disk
+	if opts.Kind != vmkind.Bare {
+		size := int64(dataDiskBytes)
+		if opts.Kind == vmkind.Session {
+			size = sessionDataDiskBytes
+		}
+		if data, err = e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent); err != nil {
+			return "", fmt.Errorf("vm runtime: data disk: %w", err)
+		}
 	}
 	var cache vmimage.Disk
 	if m, ok := cacheMount(spec.Mounts); ok {
@@ -343,14 +360,14 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	}
 	cpus, limit := vcpus(spec.CPULimit, e.hostCPUs)
 	rec := &record{
-		Key: key, CreationKey: spec.CreationKey, Fingerprint: spec.Fingerprint, Image: spec.Image, Base: base, Root: root, Data: data, Cache: cache, State: state,
+		Key: key, Kind: opts.Kind, CreationKey: spec.CreationKey, Fingerprint: spec.Fingerprint, Image: spec.Image, Base: base, Root: root, Data: data, Cache: cache, State: state,
 		User:       spec.User,
 		Env:        overrideEnv(base.Config.Env, runtime.EnvList(runtime.TrustCheckouts(spec.Env, spec.WorktreeMountPath, spec.ExtraWorktrees))),
 		WorkingDir: cmp.Or(spec.WorkingDir, base.Config.WorkingDir, "/"), Command: spec.Command, TTY: spec.TTY,
 		SetupScript: spec.SetupScript, SecretEnv: spec.SecretEnv, NestedDocker: spec.NestedDocker, Sudo: spec.Sudo,
 		CPUs: cpus, CPULimit: limit, MemoryMiB: memMiB, PidsLimit: spec.PidsLimit, Checkouts: shared, CheckoutDisks: disks, Mounts: spec.Mounts, Programs: spec.Programs, Net: index, Egress: spec.Egress,
 		CacheUnpublished: spec.CacheUnpublished,
-		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
+		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
 	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
@@ -548,7 +565,10 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	if err != nil {
 		return launch{}, fmt.Errorf("vm runtime: helper disk: %w", err)
 	}
-	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}, {rec.Data, "data", false}}
+	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}}
+	if rec.Data.Path != "" {
+		disks = append(disks, attached{rec.Data, "data", false})
+	}
 	checkouts := make([]guest.CheckoutMount, len(rec.CheckoutDisks))
 	for i, c := range rec.CheckoutDisks {
 		disks = append(disks, attached{c.Disk, checkoutSerial(i), false})
@@ -569,7 +589,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	}
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
-		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)),
+		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})
@@ -700,7 +720,7 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err := writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
+	if err = writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -715,9 +735,6 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	}
 	if rec.CPULimit > 0 {
 		properties = append(properties, fmt.Sprintf("CPUQuota=%d%%", int(math.Ceil(rec.CPULimit*100))))
-	}
-	if rec.Lifetime > 0 {
-		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
 	}
 	// A spare no member has claimed starts beside the launch it follows,
 	// and nobody waits for it.
@@ -756,6 +773,31 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	}
 	if ahead {
 		e.limitStartPriority(rec.Key)
+	}
+	// Worked out last: what came before can take long, and a VM never
+	// starts past its end.
+	now := time.Now()
+	// A lifetime beside an end runs from the first boot. The end it gives
+	// is written down before the boot, so that no later start moves it.
+	if rec.Lifetime > 0 && !rec.EndsAt.IsZero() {
+		if end := now.Add(rec.Lifetime); end.Before(rec.EndsAt) {
+			rec.EndsAt = end
+		}
+		rec.Lifetime = 0
+		if storeErr := e.store(rec); storeErr != nil {
+			return storeErr
+		}
+	}
+	// Read again: writing the end down took time too.
+	lifetime, endErr := lifetimeLeft(rec, time.Now())
+	if endErr != nil {
+		return endErr
+	}
+	switch {
+	case !rec.EndsAt.IsZero():
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%dms", lifetime.Milliseconds()))
+	case lifetime > 0:
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(lifetime.Seconds())))
 	}
 	return e.units.Start(ctx, unitName(rec.Key), argv, properties)
 }
@@ -828,8 +870,19 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		}
 		if gitErr == nil {
 			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
-			gitErr = g.Setup(setupCtx, checkouts)
+			var resets map[string]guest.Reset
+			resets, gitErr = g.Setup(setupCtx, checkouts)
 			cancel()
+			for key, reset := range resets {
+				if gitErr == nil {
+					gitErr = e.cfg.CheckoutDisks.CheckoutReset(domain.RunID(key), reset)
+				}
+			}
+		}
+		for _, c := range checkouts {
+			if gitErr == nil && c.Head != "" {
+				gitErr = e.cfg.CheckoutDisks.RestoreVMCheckoutCarry(upCtx, domain.RunID(c.Key), g)
+			}
 		}
 		if gitErr != nil {
 			return fmt.Errorf("vm runtime: set up the checkouts of VM %s: %w", rec.Key, gitErr)

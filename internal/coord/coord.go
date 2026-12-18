@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -199,6 +200,9 @@ type Config struct {
 	// Branches names a session's own branch (the scheduler); nil leaves
 	// run.branch.name unavailable.
 	Branches BranchNamer
+	// Sizes reads a session's size and limit episodes (the scheduler); nil
+	// leaves run.size not found.
+	Sizes SizeReader
 	// Until keeps the conditions a waiting report registers with until.
 	// Nil refuses until.
 	Until UntilRegistry
@@ -208,6 +212,9 @@ type Config struct {
 	// CarryMail refuses a confined carried session's mail to a session that is
 	// not; nil refuses none.
 	CarryMail CarryMail
+	// CarriedReads hides from a session what a carried session outside its
+	// tree wrote; nil hides nothing.
+	CarriedReads *carry.Service
 	// Evidence captures and durably retains the run state before coord.report
 	// accepts an outcome. It is required for coord.report.
 	Evidence EvidenceCapture

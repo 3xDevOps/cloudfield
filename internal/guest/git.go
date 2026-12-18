@@ -120,22 +120,50 @@ type Checkout struct {
 	UID, GID   int
 	Spare      bool
 	Head       string
+	// Settings and Exclude are the .git/config and .git/info/exclude the
+	// boot puts in place after a confined sandbox
+	// (gitengine.ResetCarriedGit), or "". A VM's record never keeps them.
+	Settings string `json:"-"`
+	Exclude  string `json:"-"`
+	// ResetToken is the token of that reset (gitengine.FreshSettings).
+	ResetToken string `json:"-"`
+	// ResetAgent is the harness of the session's agent, which decides what
+	// that reset sets aside (gitengine.FreshSettings).
+	ResetAgent string `json:"-"`
+}
+
+// Reset is what the reset of a checkout's git directory removed, by key
+// or path, and the sentences it adds, such as where it moved something.
+type Reset struct {
+	Removed, Notes []string
 }
 
 // Setup sets up the checkouts, which must come before the session's first
 // process: each gets its run branch on its first boot and its diff watch.
-func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
+// It returns, by checkout key, the reset of each checkout given Settings;
+// a checkout given Settings that the helper did not reset is an error.
+func (g *Git) Setup(ctx context.Context, checkouts []Checkout) (map[string]Reset, error) {
 	req := &guestpb.SetupRequest{}
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head,
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings), Exclude: []byte(c.Exclude), ResetToken: c.ResetToken, ResetAgent: c.ResetAgent,
 		})
 	}
-	if _, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) }); err != nil {
-		return fmt.Errorf("guest: set up checkouts: %w", err)
+	reply, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) })
+	if err != nil {
+		return nil, fmt.Errorf("guest: set up checkouts: %w", err)
 	}
-	return nil
+	resets := map[string]Reset{}
+	for _, r := range reply.GetResets() {
+		resets[r.GetKey()] = Reset{Removed: append([]string{}, r.GetRemoved()...), Notes: append([]string{}, r.GetNotes()...)}
+	}
+	for _, c := range checkouts {
+		if _, ok := resets[c.Key]; c.Settings != "" && !ok {
+			return nil, fmt.Errorf("guest: set up checkouts: the VM's helper did not reset the git settings of checkout %s", c.Key)
+		}
+	}
+	return resets, nil
 }
 
 // WatchEvent is one event of a checkout's diff watch. Exactly one of Diff,
@@ -345,6 +373,25 @@ func (g *Git) Stage(ctx context.Context, key string, evidence bool) (tree, head 
 	return truncate(reply.GetTree()), truncate(reply.GetHead()), nil
 }
 
+// CommitStage is what StageCommit returns: Tree and Head as Stage does, and
+// Index, the tree of the checkout's index as it stood before the stage.
+// When git could not write one, as for an index with conflicts, Index is
+// empty and IndexError is git's reason. A guest from before the field
+// leaves both empty.
+type CommitStage struct{ Tree, Head, Index, IndexError string }
+
+// StageCommit is Stage for the server's final commit.
+func (g *Git) StageCommit(ctx context.Context, key string) (CommitStage, error) {
+	reply, err := g.api.Stage(ctx, &guestpb.StageRequest{Key: key, Purpose: guestpb.StageRequest_PURPOSE_COMMIT})
+	if err != nil {
+		return CommitStage{}, gitErr("stage", key, err)
+	}
+	return CommitStage{
+		Tree: truncate(reply.GetTree()), Head: truncate(reply.GetHead()),
+		Index: truncate(reply.GetStaged()), IndexError: truncate(reply.GetStagedError()),
+	}, nil
+}
+
 // StageEvidence writes a tree of the whole checkout within the evidence
 // bound, which counts only the blobs held says the workspace repository
 // lacks, and returns it with the commit HEAD names.
@@ -398,6 +445,22 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
 	for _, u := range updates {
 		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
+	}
+	return g.install(ctx, first, pack)
+}
+
+// Stash is one stash for InstallCarried to store: its commit and message.
+type Stash struct{ Commit, Message string }
+
+// InstallCarried is Install that also stores stashes, oldest first, as git
+// stash store does, after the updates.
+func (g *Git) InstallCarried(ctx context.Context, key string, updates []RefUpdate, stashes []Stash, reflogMessage string, pack io.Reader) error {
+	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage}
+	for _, u := range updates {
+		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
+	}
+	for _, s := range stashes {
+		first.Stashes = append(first.Stashes, &guestpb.Stash{Commit: s.Commit, Message: s.Message})
 	}
 	return g.install(ctx, first, pack)
 }
@@ -609,6 +672,69 @@ func (g *Git) Uncarried(ctx context.Context, key string) ([]UncarriedWork, error
 	}
 	return out, nil
 }
+
+// CarriedRef is one name a checkout gave an object.
+type CarriedRef struct{ Name, ID string }
+
+// CarryListing is the git work of a checkout that a commit of its files
+// does not hold. Refs are named below refs/, without the stash, the
+// remote-tracking refs of origin and refs/aether/. Stashes are newest
+// first. Worktrees are named by their records, and Operations by the file
+// that holds each commit. What a VM sends is untrusted.
+type CarryListing struct {
+	HeadRef, Head               string
+	Refs, Worktrees, Operations []CarriedRef
+	Stashes                     []string
+	// Staged is, by linked worktree, the tree of its own index when the
+	// worktree's entry, a commit made of its files, holds another.
+	Staged []CarriedRef
+}
+
+// Carry lists the checkout's git work that a commit does not hold, read in
+// parts and refused over MaxCarryListingBytes. A guest from before the call
+// answers ErrGuestCheckOutdated.
+func (g *Git) Carry(ctx context.Context, key string) (CarryListing, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := g.api.Carry(ctx, &guestpb.CarryRequest{Key: key})
+	if err != nil {
+		return CarryListing{}, newerCallErr("carry", key, err, ErrGuestCheckOutdated)
+	}
+	var l CarryListing
+	size := 0
+	add := func(to *[]CarriedRef, in []*guestpb.CarriedRef) {
+		for _, r := range in {
+			size += len(r.GetName()) + len(r.GetId())
+			*to = append(*to, CarriedRef{Name: r.GetName(), ID: r.GetId()})
+		}
+	}
+	for first := true; ; first = false {
+		reply, recvErr := stream.Recv()
+		if errors.Is(recvErr, io.EOF) {
+			return l, nil
+		}
+		if recvErr != nil {
+			return CarryListing{}, newerCallErr("carry", key, recvErr, ErrGuestCheckOutdated)
+		}
+		if first {
+			l.HeadRef, l.Head = reply.GetHeadRef(), reply.GetHead()
+		}
+		add(&l.Refs, reply.GetRefs())
+		add(&l.Worktrees, reply.GetWorktrees())
+		add(&l.Operations, reply.GetOperations())
+		add(&l.Staged, reply.GetStaged())
+		for _, id := range reply.GetStashes() {
+			size += len(id)
+			l.Stashes = append(l.Stashes, id)
+		}
+		if size > MaxCarryListingBytes {
+			return CarryListing{}, fmt.Errorf("guest: carry %s: the checkout lists more than %d bytes of names", key, MaxCarryListingBytes)
+		}
+	}
+}
+
+// MaxCarryListingBytes bounds the names and ids of one checkout's listing.
+const MaxCarryListingBytes = 32 << 20
 
 // ErrGuestCheckOutdated reports a VM whose guest predates Uncarried.
 var ErrGuestCheckOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot look for work a commit cannot carry, such as a stash or another branch")

@@ -232,7 +232,7 @@ func (s *Service) sendDigest(ctx context.Context, member domain.MemberID) error 
 	if err != nil {
 		return err
 	}
-	results, err := s.deliverPayload(ctx, member, payload, topicOf("digest:"+string(member)), urgencyNormal)
+	results, err := s.deliverPayload(ctx, member, payload, topicOf("digest:"+string(member)), urgencyNormal, nil)
 	if failed(results, err) {
 		s.mu.Lock()
 		s.digestAttempts[member]++

@@ -126,6 +126,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.bus, p.diffs = bus, sub.Events()
 	p.host, err = gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"), Bus: bus,
+		CarryGitWork: pairCarriesGitWork,
 		VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
 			if p.gone.Load() {
 				return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, runtime.ErrNotFound)
@@ -151,7 +152,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.checkout = filepath.Join(p.guestDir, string(testRun))
 	runGit(t, root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, p.checkout)
 	runGit(t, p.checkout, "checkout", "--quiet", "-b", gitengine.PreparedBranch, p.base)
-	if err := git.setup(ctx, []*guestpb.Checkout{{
+	if _, err := git.setup(ctx, []*guestpb.Checkout{{
 		Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, Base: p.base, BaseBranch: "main",
 		Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()),
 	}}); err != nil {

@@ -559,11 +559,27 @@ func TestAStopWaitsNoLongerThanAnEndsCheck(t *testing.T) {
 // timelineNote returns the first note published for run that contains want.
 func timelineNote(t *testing.T, sub events.Subscription, run domain.RunID, want string) string {
 	t.Helper()
+	return timelineNoteOf(t, sub, run, want).Message
+}
+
+// agentNote is timelineNote of a note that names what run's agent chose,
+// which must be tagged AgentNamed.
+func agentNote(t *testing.T, sub events.Subscription, run domain.RunID, want string) string {
+	t.Helper()
+	p := timelineNoteOf(t, sub, run, want)
+	if !p.AgentNamed {
+		t.Errorf("the note %q names what the agent chose and is not tagged AgentNamed", p.Message)
+	}
+	return p.Message
+}
+
+func timelineNoteOf(t *testing.T, sub events.Subscription, run domain.RunID, want string) events.TimelinePayload {
+	t.Helper()
 	for {
 		select {
 		case ev := <-sub.Events():
 			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run && p.Kind == events.TimelineNote && strings.Contains(p.Message, want) {
-				return p.Message
+				return p
 			}
 		case <-time.After(waitTimeout):
 			t.Fatalf("no timeline note for %s containing %q", run, want)

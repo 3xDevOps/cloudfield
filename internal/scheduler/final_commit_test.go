@@ -816,7 +816,7 @@ func TestAFailedFinalCommitOfAGoneCheckoutIsDropped(t *testing.T) {
 	if rows := e.refusals(t, run.ID); len(rows) != 0 {
 		t.Fatalf("rows after the checkout went = %+v, want none", rows)
 	}
-	if note := timelineNote(t, sub, run.ID, run.Branch); !strings.HasPrefix(note, "Cloudfield no longer tries to publish branch ") {
+	if note := agentNote(t, sub, run.ID, run.Branch); !strings.HasPrefix(note, "Cloudfield no longer tries to publish branch ") {
 		t.Fatalf("the timeline says %q, want that the branch is no longer tried", note)
 	}
 }
@@ -848,7 +848,7 @@ func TestAnExtraRepositorysFailedPublishKeepsItsOwnWorkspace(t *testing.T) {
 	if rows = e.refusals(t, run.ID); len(rows) != 0 {
 		t.Fatalf("rows after the retry %+v, want none", rows)
 	}
-	if note := timelineNote(t, sub, run.ID, extra.Branch); !strings.HasPrefix(note, "Cloudfield published branch ") {
+	if note := agentNote(t, sub, run.ID, extra.Branch); !strings.HasPrefix(note, "Cloudfield published branch ") {
 		t.Fatalf("the timeline says %q, want that %s was published", note, extra.Branch)
 	}
 }

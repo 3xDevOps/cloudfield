@@ -167,6 +167,9 @@ func (s *Server) templateLaunch(ctx context.Context, member domain.MemberID, par
 	if replayOnly && key == "" {
 		return nil, invalidParams("replay_only needs the idempotency_key of the launch to return")
 	}
+	if _, person := s.PersonPresent(ctx); person {
+		ctx = domain.WithInPerson(ctx)
+	}
 	run, replayed, perr := s.idempotentLaunch(ctx, member, key, protocol.MethodTemplateLaunch, p, nil, func(created func(domain.RunID)) (*domain.Run, *protocol.Error) {
 		if replayOnly {
 			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: no session was launched under idempotency_key %q", protocol.MethodTemplateLaunch, key)}
@@ -181,7 +184,7 @@ func (s *Server) templateLaunch(ctx context.Context, member domain.MemberID, par
 		return nil, perr
 	}
 	out := protocol.TemplateLaunchResult{
-		Run:        s.runSnapshot(run),
+		Run:        s.runSnapshot(ctx, member, run),
 		BaseCommit: run.BaseCommit,
 		BaseBranch: run.BaseBranch,
 		BaseSource: run.BaseSource,
