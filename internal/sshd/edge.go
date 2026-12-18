@@ -9,6 +9,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -1042,9 +1043,9 @@ func (s *Server) closeConns(match func(connIdentity) bool) {
 }
 
 // closeConnsAfterReply closes the connections match picks, except the
-// caller's own, which closes once the caller has the reply. watchDevice
-// closes a revoked device's connection within revalidateInterval even if
-// that reply's write never returns.
+// caller's own, which closes once the caller has the reply, or
+// defaultOwnCloseLimit after markOwnClose if that reply's write never
+// returns.
 func (s *Server) closeConnsAfterReply(ctx context.Context, match func(connIdentity) bool) {
 	own, _ := ctx.Value(ownConnKey{}).(net.Conn)
 	var doomed []net.Conn
@@ -1109,7 +1110,9 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 // process, such as `aether-server device review`, which cannot reach this
 // server's connections, or its lease ran out on a direct or tailnet
 // connection. A revocation through this server closes them at once instead.
-func (s *Server) watchDevice(ctx context.Context, id connIdentity, abort func()) {
+// A connection whose own request ends its sign-in (markOwnClose) is closed
+// once that reply is written, or by the mark's limit.
+func (s *Server) watchDevice(ctx context.Context, id connIdentity, marks *ownClose, abort func()) {
 	ticker := time.NewTicker(s.cfg.revalidateInterval)
 	defer ticker.Stop()
 	for {
@@ -1119,9 +1122,66 @@ func (s *Server) watchDevice(ctx context.Context, id connIdentity, abort func())
 		case <-ticker.C:
 			if err := s.checkConnIdentity(ctx, id); err != nil && ctx.Err() == nil {
 				slog.Info("sshd: device no longer admitted; closing connection", "member", id.member, "device", id.device, "error", err)
+				marks.mu.Lock()
+				cleared, marked := marks.cleared, marks.n > 0
+				marks.mu.Unlock()
+				if marked {
+					select {
+					case <-cleared:
+					case <-ctx.Done():
+					}
+				}
 				abort()
 				return
 			}
 		}
+	}
+}
+
+// defaultOwnCloseLimit bounds how long a connection whose own request ends
+// its sign-in stays open for that request's reply.
+const defaultOwnCloseLimit = 5 * time.Second
+
+// ownClose counts a connection's requests that end its own sign-in and
+// have not written their reply yet. From the first mark until none is
+// counted, limit aborts the connection when it fires.
+type ownClose struct {
+	abort   func()
+	after   time.Duration
+	mu      sync.Mutex
+	n       int
+	cleared chan struct{}
+	limit   *time.Timer
+}
+
+type ownCloseKey struct{}
+
+// markOwnClose marks the caller's connection, when match picks it, until
+// this request's reply is written. Call it right before the commit that
+// ends the connection's sign-in.
+func markOwnClose(ctx context.Context, match func(connIdentity) bool) {
+	m, marks := ctx.Value(ownCloseKey{}).(*ownClose)
+	slot, inLoop := ctx.Value(afterResponseKey{}).(*afterResponse)
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if !marks || !inLoop || slot.unmark != nil || !match(id) {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.n == 0 {
+		m.cleared = make(chan struct{})
+		m.limit = time.AfterFunc(m.after, m.abort)
+	}
+	m.n++
+	slot.unmark = m.unmark
+}
+
+func (m *ownClose) unmark() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.n--
+	if m.n == 0 {
+		m.limit.Stop()
+		close(m.cleared)
 	}
 }

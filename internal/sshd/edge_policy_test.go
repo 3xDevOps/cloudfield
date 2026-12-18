@@ -1,10 +1,14 @@
 package sshd
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +18,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/dictation"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -377,6 +382,80 @@ func TestDeviceRevokedElsewhereClosesItsConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitClosed(t, live)
+}
+
+// Revoking a connection's own device answers on that connection, though its
+// sign-in is checked every millisecond.
+func TestOwnDeviceRevokeRepliesWhileTheSignInIsChecked(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Millisecond })
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	live := e.mustDialEdge(t, octo, laptop, "laptop")
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controlClientOn(t, live).Call(protocol.MethodMemberDeviceRevoke,
+		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, nil); err != nil {
+		t.Fatalf("revoke the device of this connection: %v", err)
+	}
+	waitClosed(t, live)
+}
+
+// A connection whose sign-in ended without a request of its own ending it
+// closes at the check: a request in flight gets no reply and an open stream
+// ends, though the limit for a connection's own request is a minute.
+func TestEndedSignInClosesAtTheCheck(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := &blockingEngine{started: make(chan struct{}, 8), release: make(chan struct{})}
+	e := newTestEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.ownCloseLimit = time.Minute
+		c.Services.Dictation = dictation.New(dictation.NewLocal(dir, engine))
+	})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	live := e.mustDialEdge(t, octo, laptop, "laptop")
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := openSubsystem(t, live, protocol.SubsystemEvents, nil)
+	if _, err := stream.Write([]byte("{}\n")); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(stream)
+	var ack protocol.SubscribeResponse
+	if readJSONLine(t, r, &ack); !ack.OK {
+		t.Fatalf("subscribe: %+v", ack)
+	}
+	streamEnded := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, r)
+		close(streamEnded)
+	}()
+	results := make(chan error, 1)
+	go func() {
+		results <- controlClientOn(t, live).Call(protocol.MethodDictationTranscribe, protocol.DictationTranscribeParams{AudioBase64: testWAV(16000, 1, 32000)}, nil)
+	}()
+	<-engine.started
+	if err := identities(t, e).RevokeDevice(context.Background(), dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, live)
+	if err := <-results; err == nil || errors.As(err, new(*protocol.Error)) {
+		t.Fatalf("the request in flight at the check = %v, want the connection closed under it", err)
+	}
+	select {
+	case <-streamEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the events stream still open 5s after the connection closed")
+	}
 }
 
 type fakeEdgeOwner struct {
