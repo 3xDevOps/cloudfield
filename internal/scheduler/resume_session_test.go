@@ -86,8 +86,13 @@ func TestResumeRestoreBeforeCheckout(t *testing.T) {
 	if err := e.db.ReconcileRestore(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "Start a new session") {
+	_, err := e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{})
+	if !errors.Is(err, ErrInvalidTransition) || !strings.HasPrefix(err.Error(), ErrInvalidTransition.Error()+": ") {
 		t.Fatalf("resume before checkout: %v", err)
+	}
+	var wire *protocol.Error
+	if !errors.As(err, &wire) || wire.Code != protocol.CodeInvalidState || wire.Message != "The backup was taken before checkout finished. Start a new session." {
+		t.Fatalf("resume message: %v", err)
 	}
 	got, err := e.db.GetRun(ctx, run.ID)
 	if err != nil || got.Status != domain.RunInterrupted || got.SandboxReleasedAt == nil || got.FinishedAt == nil {
