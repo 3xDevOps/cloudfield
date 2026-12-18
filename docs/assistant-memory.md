@@ -141,7 +141,7 @@ header line. A new file starts with two `---` lines, or a header with
 | Any change or new file in `rules/` or `decisions/` | Refused |
 | Another header line changed | Refused |
 | Changes at an older `version` | Refused: pull again |
-| The `id` of an entry you forgot | Refused |
+| The `id` of an entry you forgot or dropped | Refused |
 
 Edits to your entries are saved as new versions. New files are kept apart
 until you keep them. Rules and decisions are changed only on their pages.
@@ -422,7 +422,7 @@ a backup restore and removing a member do are in
 | `assistant.memory.push: <path>: rules are changed on the Rules page; a push changes no rule` | Change the rule in Settings → Rules, then pull again |
 | `assistant.memory.push: <path>: decisions are written by Cloudfield; a push changes none` | Put the decision file back as exported, or remove it from the folder |
 | `assistant.memory.push: <path>: <field> is set by Cloudfield; change it on the Memory page` | Put the header line back as exported |
-| `assistant.memory.push: <path>: this entry was forgotten on <date>; push does not bring it back. Remove its id line to add it as a new entry` | Remove the file's `id` line, or the file |
+| `assistant.memory.push: <path>: this entry was forgotten on <date>; push does not bring it back. Remove its id line to add it as a new entry`, or `dropped on <date>` | Remove the file's `id` line, or the file |
 | `assistant.memory.push: <path>: changed since the export: version <n> is current; pull again` | Pull into a new folder and make the change there |
 | `assistant.memory.push: <path>: the push would keep <n> entries apart for review; at most 50 can wait` | Keep or drop entries in **Quarantined**, or push fewer new files |
 | `assistant.memory.push: your memory or the folder changed since the preview; preview again` | Push the folder again to see a new preview |

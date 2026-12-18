@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
@@ -95,7 +94,7 @@ func (d *DB) PushMemoryFolder(ctx context.Context, member domain.MemberID, files
 // paths and the counts against the limits.
 func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files []memstore.File) (memstore.PushState, error) {
 	st := memstore.PushState{Entries: map[string]memstore.Entry{}, Versions: map[string][]memstore.Version{},
-		Purged: map[string]time.Time{}, Apart: map[string]bool{}}
+		Purged: map[string]memstore.PurgedEntry{}, Apart: map[string]bool{}}
 	ids := memstore.PushIDs(files)
 	if len(ids) > 0 {
 		args := []any{member}
@@ -125,21 +124,21 @@ func pushStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, files 
 		for _, v := range versions {
 			st.Versions[v.EntryID] = append(st.Versions[v.EntryID], v)
 		}
-		purges, err := tx.QueryContext(ctx, `SELECT entry_id, purged_at FROM assistant_memory_purges
+		purges, err := tx.QueryContext(ctx, `SELECT entry_id, why, purged_at FROM assistant_memory_purges
 			WHERE member_id = ? AND entry_id IN (`+in+`)`, args...)
 		if err != nil {
 			return st, fmt.Errorf("store: push memory: %w", err)
 		}
 		for purges.Next() {
 			var (
-				id string
-				at int64
+				id, why string
+				at      int64
 			)
-			if err = purges.Scan(&id, &at); err != nil {
+			if err = purges.Scan(&id, &why, &at); err != nil {
 				purges.Close() //nolint:errcheck,gosec // the scan error is returned
 				return st, fmt.Errorf("store: push memory: %w", err)
 			}
-			st.Purged[id] = msTime(at)
+			st.Purged[id] = memstore.PurgedEntry{EntryID: id, Member: member, Why: why, At: msTime(at)}
 		}
 		if err = errors.Join(purges.Err(), purges.Close()); err != nil {
 			return st, fmt.Errorf("store: push memory: %w", err)

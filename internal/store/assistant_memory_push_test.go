@@ -298,7 +298,25 @@ func TestPushNeverBringsBackAForgottenEntry(t *testing.T) {
 	}
 }
 
-func TestPushRunsThePageChecks(t *testing.T) {
+func TestPushNeverBringsBackADroppedEntry(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	w := personWrite(memstore.KindContext, "apart", "kept apart")
+	w.Trust = memstore.LevelOutside
+	e := mustPut(t, db, a, w)
+	file := memstore.File{Path: "context/apart.md", Content: string(memstore.Render(e))}
+	purged, _, err := db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeDrop, "d", noPurgeCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := preview(t, db, a, []memstore.File{file})
+	pushRefused(t, p.Items[0], "assistant.memory.push: context/apart.md: this entry was dropped on "+purged[0].At.UTC().Format("2006-01-02")+
+		"; push does not bring it back. Remove its id line to add it as a new entry")
+}
+
+func TestPushRunsTheEntryChecks(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	a, _ := memoryMembers(t, db)

@@ -65,8 +65,8 @@ type PushState struct {
 	Entries map[string]Entry
 	// Versions are their stored versions.
 	Versions map[string][]Version
-	// Purged holds when each purged id a file names was purged.
-	Purged map[string]time.Time
+	// Purged holds the purge of each purged id a file names.
+	Purged map[string]PurgedEntry
 	// Apart holds the paths of the member's quarantined entries.
 	Apart  map[string]bool
 	Counts Counts
@@ -171,8 +171,12 @@ func planFile(f File, st PushState, seenPath map[string]int, seenID map[string]s
 	if seenPath[f.Path] > 1 {
 		return refused("the folder holds " + f.Path + " twice")
 	}
-	if at, ok := st.Purged[h.ID]; ok && h.ID != "" {
-		return refused("this entry was forgotten on " + at.UTC().Format(time.DateOnly) +
+	if p, ok := st.Purged[h.ID]; ok && h.ID != "" {
+		how := "forgotten"
+		if p.Why == PurgeDrop {
+			how = "dropped"
+		}
+		return refused("this entry was " + how + " on " + p.At.UTC().Format(time.DateOnly) +
 			"; push does not bring it back. Remove its id line to add it as a new entry")
 	}
 	cur, mine := st.Entries[h.ID]
@@ -270,7 +274,8 @@ func serverField(path string, want, got Header) string {
 	return ""
 }
 
-// textChecks are the page's checks on a body and a reason.
+// textChecks refuses an empty body, a body or reason over its limit, and
+// text shaped like a secret.
 func textChecks(body, reason string) error {
 	if n := len(body); n == 0 || n > MaxBody {
 		return &LimitError{Limit: LimitBody, Count: n}
