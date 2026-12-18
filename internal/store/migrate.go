@@ -4801,7 +4801,8 @@ CREATE TABLE awake_settings (
 	host_reserve_millis  INTEGER NOT NULL DEFAULT 0 CHECK (host_reserve_millis >= 0),
 	session_slice_weight INTEGER NOT NULL DEFAULT 0 CHECK (session_slice_weight = 0 OR session_slice_weight BETWEEN 1 AND 10000),
 	max_spares           INTEGER NOT NULL DEFAULT 0 CHECK (max_spares >= 0),
-	start_brakes         INTEGER NOT NULL DEFAULT 0 CHECK (start_brakes IN (0, 1))
+	start_brakes         INTEGER NOT NULL DEFAULT 0 CHECK (start_brakes IN (0, 1)),
+	slice_weight_before  INTEGER NOT NULL DEFAULT 0 CHECK (slice_weight_before >= 0)
 );
 `,
 }

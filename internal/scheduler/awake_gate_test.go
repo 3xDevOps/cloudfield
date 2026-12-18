@@ -548,15 +548,22 @@ func operatorPolicy(t *testing.T, file string) *operator.Policy {
 	return policy
 }
 
+// sliceWeightRuntime holds a slice weight as systemd does, and fails each
+// set while fail is set.
 type sliceWeightRuntime struct {
 	runtime.Runtime
 	weight int
+	fail   error
 }
 
 func (r *sliceWeightRuntime) SetSessionSliceWeight(_ context.Context, weight int) error {
-	r.weight = weight
-	return nil
+	if r.fail == nil {
+		r.weight = weight
+	}
+	return r.fail
 }
+
+func (r *sliceWeightRuntime) SessionSliceWeight(context.Context) (int, error) { return r.weight, nil }
 
 func TestTheOperatorsPolicyCapsTheAwakeLimitAndReplacesTheSettingsItSets(t *testing.T) {
 	t.Parallel()
@@ -587,18 +594,43 @@ func TestTheOperatorsPolicyCapsTheAwakeLimitAndReplacesTheSettingsItSets(t *test
 		t.Fatalf("third start at the operator's limit of 2 = %v; want it to wait for a free session", err)
 	}
 
-	// A new generation changes the spares and the weight in force, and one
-	// that sets neither puts the stored ones back.
-	slice := &sliceWeightRuntime{Runtime: e.sched.cfg.Runtime}
+	// A new generation changes the spares and the weight in force. One the
+	// runtime refuses is not marked done, and the next call tries it again.
+	slice := &sliceWeightRuntime{Runtime: e.sched.cfg.Runtime, weight: 50, fail: errors.New("no systemd")}
 	e.sched.cfg.Runtime = slice
-	e.setAwake(t, domain.AwakeSettings{MaxSpares: 5, SessionSliceWeight: 200})
-	e.sched.applyOperator(ctx)
+	e.setAwake(t, domain.AwakeSettings{MaxSpares: 5})
+	if changed, err := e.sched.ApplyOperator(ctx); err == nil || changed || slice.weight != 50 {
+		t.Fatalf("apply the runtime refuses = %t, %v, weight %d; want the error and the weight left at 50", changed, err, slice.weight)
+	}
+	slice.fail = nil
+	if changed, err := e.sched.ApplyOperator(ctx); err != nil || !changed {
+		t.Fatalf("apply tried again = %t, %v; want it in force", changed, err)
+	}
 	if spares := e.sched.maxSpares.Load(); spares != 3 || slice.weight != 300 {
 		t.Fatalf("under the operator's settings: %d spares, weight %d; want 3 and 300", spares, slice.weight)
 	}
+	if changed, err := e.sched.ApplyOperator(ctx); err != nil || changed {
+		t.Fatalf("apply of the generation in force = %t, %v; want nothing done", changed, err)
+	}
+
+	// A generation that sets neither puts the stored spares back and, with
+	// no weight stored, the weight the slice had before the server set one.
 	e.sched.cfg.Operator = operatorPolicy(t, `{"seq":2,"team_id":"tabcdefghijkl","operator-owns":false,"compute":"active","limits":{},"settings":{}}`)
-	e.sched.applyOperator(ctx)
-	if spares := e.sched.maxSpares.Load(); spares != 5 || slice.weight != 200 {
-		t.Fatalf("after the operator set neither: %d spares, weight %d; want the stored 5 and 200", spares, slice.weight)
+	if changed, err := e.sched.ApplyOperator(ctx); err != nil || !changed {
+		t.Fatalf("apply of the next generation = %t, %v; want it in force", changed, err)
+	}
+	if spares := e.sched.maxSpares.Load(); spares != 5 || slice.weight != 50 {
+		t.Fatalf("after the operator set neither: %d spares, weight %d; want the stored 5 and the 50 from before", spares, slice.weight)
+	}
+
+	// A stored weight is set and, once cleared, gives way to the one before.
+	for _, c := range []struct{ stored, want int }{{200, 200}, {400, 400}, {0, 50}} {
+		e.setAwake(t, domain.AwakeSettings{SessionSliceWeight: c.stored})
+		if err := e.sched.ApplyAwakeSettings(ctx); err != nil || slice.weight != c.want {
+			t.Fatalf("a stored weight of %d: %v, weight %d; want %d", c.stored, err, slice.weight, c.want)
+		}
+	}
+	if before, err := e.db.SliceWeightBefore(ctx); err != nil || before != 0 {
+		t.Fatalf("weight kept for a restore after the restore = %d, %v; want none", before, err)
 	}
 }
