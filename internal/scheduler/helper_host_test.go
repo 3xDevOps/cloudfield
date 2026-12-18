@@ -291,10 +291,11 @@ func TestASavingEndThawsAHelperAnEarlierEndHeldStill(t *testing.T) {
 	}
 }
 
-// A saving end whose commit the guest refuses, also after a thaw, ends the
-// helper without one and leaves behind what the checkout cannot take: the
-// helper's tree was never cut, so nothing ran in it.
-func TestASavingEndDoesNotWaitOnAHelperThatTakesNoProcess(t *testing.T) {
+// A saving end whose commit the guest refuses, also after a thaw, parks
+// the tree as it is and leaves nothing behind: a park the guest refuses
+// holds the end. Only an end whose tries are spent goes on, and says on
+// the subsession that its uncommitted files were not kept.
+func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
 	commits := 0
@@ -302,32 +303,159 @@ func TestASavingEndDoesNotWaitOnAHelperThatTakesNoProcess(t *testing.T) {
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, helperCommitScript) {
 			commits++
-			return 0, "", status.Error(codes.FailedPrecondition, "tree of helper "+string(child.ID)+" is not cut")
+			return 0, "", status.Error(codes.FailedPrecondition, "helper "+string(child.ID)+" takes no process")
 		}
 		return 0, "", nil
 	}
 	rt.mu.Unlock()
+	tree := string(child.ID)
 	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
-		if call == "park "+string(child.ID) {
-			return errors.New("guest: the checkout cannot take the branch")
+		if call == "park "+tree {
+			return errors.New("guest: the tree has uncommitted files")
 		}
 		return nil
 	}
 	vms.guest.mu.Unlock()
 
-	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	tree := string(child.ID)
-	if got, want := vms.guest.made()[2:], []string{"thaw", "quiesce", "park " + tree, "park-discard " + tree, "copy", "remove"}; !slices.Equal(got, want) || commits != 2 {
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	if got, want := vms.guest.made()[2:], []string{"thaw", "quiesce", "park " + tree}; !slices.Equal(got, want) || commits != 2 {
 		t.Fatalf("guest calls of the end = %v after %d tries of the commit; want %v after one try before the thaw and one after", got, commits, want)
+	}
+	if got := e.slot(t, child.ID); got.State != store.HelperEnding {
+		t.Fatalf("slot after the refused park = %+v, want ending", got)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[parent.ID]
+	e.sched.mu.Unlock()
+	if entry == nil || entry.end == nil || entry.end.Failures != 1 {
+		t.Fatalf("the session's end = %+v, want one that waits for its next try", entry)
+	}
+
+	sub := e.subscribe(t)
+	e.sched.updateEnd(entry, func(i *endIntent) { i.Failures, i.RetryAt = captureTries, time.Time{} })
+	e.sched.mu.Lock()
+	done := e.sched.goEndLocked(entry)
+	e.sched.mu.Unlock()
+	<-done
+	if got, want := vms.guest.made(), []string{"park " + tree, "park-discard " + tree, "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
+		t.Fatalf("guest calls of the end whose tries are spent = %v, want it to end with %v", got, want)
 	}
 	if got := e.slot(t, child.ID); got.State != store.HelperRemoved {
 		t.Fatalf("slot after the session's end = %+v, want removed", got)
 	}
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "had not committed were not kept") {
+		t.Fatalf("note on the subsession = %q, want it to name the commit and say its uncommitted files were not kept", note)
+	}
 	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+}
+
+// A commit that fails in a helper's tree holds a saving end, which tries
+// again, and nothing is left behind.
+func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, helperCommitScript) {
+			return 128, "fatal: Unable to create index.lock: File exists", nil
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	calls := len(vms.guest.made())
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	if got := vms.guest.made()[calls:]; len(got) != 0 {
+		t.Fatalf("guest calls after a commit that failed = %v, want none", got)
+	}
+	if got := e.slot(t, child.ID); got.State != store.HelperPlaced {
+		t.Fatalf("slot after the commit failed = %+v, want placed", got)
+	}
+	e.sched.mu.Lock()
+	end := e.sched.runs[parent.ID].end
+	e.sched.mu.Unlock()
+	if end == nil || end.Failures != 1 || !strings.Contains(end.RemoveError, "git exited 128") {
+		t.Fatalf("the session's end = %+v, want one that waits for its next try with git's error", end)
+	}
+}
+
+// A thaw that fails leaves nothing behind either: the end parks the tree
+// as it is, waits when the guest refuses that, and its next try commits.
+func TestAFailedThawLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	commits := 0
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, helperCommitScript) {
+			if commits++; commits == 1 {
+				return 0, "", status.Error(codes.FailedPrecondition, "helper "+string(child.ID)+" takes no process")
+			}
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, n int) error {
+		switch {
+		case call == "thaw" && n == 0:
+			return errors.New("guest: thaw the helper: deadline exceeded")
+		case call == "park "+tree && n == 0:
+			return errors.New("guest: the tree has uncommitted files")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	if got := e.slot(t, child.ID); got.State != store.HelperEnding {
+		t.Fatalf("slot after the refused park = %+v, want ending", got)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[parent.ID]
+	e.sched.mu.Unlock()
+	e.sched.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+	e.sched.mu.Lock()
+	done := e.sched.goEndLocked(entry)
+	e.sched.mu.Unlock()
+	<-done
+	got := vms.guest.made()
+	if slices.Contains(got, "park-discard "+tree) || got[len(got)-1] != "remove" || commits != 2 {
+		t.Fatalf("guest calls = %v after %d commits; want nothing left behind, and the second try to commit and remove the helper", got, commits)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %+v, want removed", slot)
+	}
+}
+
+// No call of a helper's end waits without a limit: finding the guest and
+// the commit in the helper's tree have one, as the guest calls do.
+func TestTheCallsOfAHelpersEndAreBounded(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, _ := withHelper(t)
+	var budget time.Duration
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, helperCommitScript) {
+			budget = time.Duration(rt.execBudget.Load())
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	rt.execBudget.Store(0)
+	vms.unbounded.Store(0)
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if budget <= 0 || budget > finalCommitTimeout {
+		t.Errorf("the commit in the helper's tree ran with %v, want a limit of at most %v", budget, finalCommitTimeout)
+	}
+	if n := vms.unbounded.Load(); n != 0 {
+		t.Errorf("%d lookups of the guest had no limit", n)
 	}
 }
 
@@ -461,6 +589,7 @@ func TestAnEndFinishesARemovalThatFailedMidway(t *testing.T) {
 	e, _, vms, parent, child := withHelper(t)
 	removing := false
 	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
 		switch {
 		case call == "remove" && !removing:
@@ -477,11 +606,15 @@ func TestAnEndFinishesARemovalThatFailedMidway(t *testing.T) {
 		t.Fatalf("slot after the removal failed = %+v, want ending", slot)
 	}
 
+	sub := e.subscribe(t)
 	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := vms.guest.made(); got[len(got)-1] != "remove" {
 		t.Fatalf("guest calls = %v, want the removal made again last", got)
+	}
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") {
+		t.Fatalf("note on the subsession = %q, want the commit its park left", note)
 	}
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the session's end = %+v, want removed", slot)

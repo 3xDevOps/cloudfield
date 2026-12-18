@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,9 +38,14 @@ type fakeHelperVMs struct {
 	// down reports a session whose VM does not run: its guest answers
 	// nothing.
 	down func(domain.RunID) bool
+	// unbounded counts the lookups of a guest made with no deadline.
+	unbounded atomic.Int32
 }
 
-func (f *fakeHelperVMs) HelperGuest(_ context.Context, host domain.RunID) (HelperGuest, error) {
+func (f *fakeHelperVMs) HelperGuest(ctx context.Context, host domain.RunID) (HelperGuest, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		f.unbounded.Add(1)
+	}
 	if f.down != nil && f.down(host) {
 		return nil, errors.New("fake vm runtime: the VM is not running")
 	}
@@ -363,7 +369,8 @@ func TestASessionsEndLeavesBehindWhatAnEarlierServersSubsessionDidNotCommit(t *t
 	})
 	tree := string(child.ID)
 	vms.guest.mu.Lock()
-	vms.guest.parked = guest.Parked{Dropped: true}
+	// The guest's reply to a discard that left the branch as it was.
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "park "+tree {
 			return errors.New("guest: the tree has uncommitted files")
@@ -388,8 +395,8 @@ func TestASessionsEndLeavesBehindWhatAnEarlierServersSubsessionDidNotCommit(t *t
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the session's end = %s, want removed", slot.State)
 	}
-	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "had not committed when the server restarted were not kept") {
-		t.Fatalf("note on the subsession = %q, want it to say its uncommitted files were not kept", note)
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "had not committed were not kept") {
+		t.Fatalf("note on the subsession = %q, want it to name the commit and say its uncommitted files were not kept", note)
 	}
 	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || !got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want ended", got, getErr)

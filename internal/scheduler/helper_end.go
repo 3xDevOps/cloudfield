@@ -16,15 +16,17 @@ import (
 
 // helperLimits bound the guest calls that end a helper. No call is made
 // without one: CopyHelperHome has no size cap of its own, and a guest that
-// stops answering must not hold the end of a session for ever.
+// stops answering must not hold the end of a session for ever. Reach is
+// for finding the guest, and Commit for the commit made in the helper.
 type helperLimits struct {
-	Quiesce, Thaw, Park, Copy, Remove time.Duration
+	Reach, Commit, Quiesce, Thaw, Park, Copy, Remove time.Duration
 	// Tries is how often a call that its limit cut short, or that did not
 	// reach the guest, is made before the end gives up.
 	Tries int
 }
 
 var defaultHelperLimits = helperLimits{
+	Reach: 30 * time.Second, Commit: finalCommitTimeout,
 	Quiesce: 30 * time.Second, Thaw: 30 * time.Second, Park: 2 * time.Minute, Copy: 5 * time.Minute, Remove: 2 * time.Minute,
 	Tries: 3,
 }
@@ -63,9 +65,13 @@ type helperEnded struct {
 	// NoRecord is a helper the guest held no record of: nothing of it was
 	// parked or removed.
 	NoRecord bool
-	// Uncommitted is a saving end that could start no commit in the
-	// helper and left behind what its tree held uncommitted.
+	// Uncommitted is a saving end that left behind what a tree held
+	// uncommitted.
 	Uncommitted bool
+	// Discarded is an end that parked a tree with discard after the guest
+	// refused to park it without: the guest then leaves behind what the
+	// tree held uncommitted, and says so only when the branch is lost too.
+	Discarded bool
 	// NoVM is an end on a server that reaches no VM: the place was closed
 	// and the guest was not asked.
 	NoVM bool
@@ -103,10 +109,11 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	}
 	var ended helperEnded
 	for i, key := range trees {
-		parked, err := e.park(ctx, ref, key, discard)
+		parked, discarded, err := e.park(ctx, ref, key, discard)
 		if err != nil {
 			return ended, err
 		}
+		ended.Discarded = ended.Discarded || discarded
 		if parked.Dropped {
 			ended.Dropped = append(ended.Dropped, key)
 		}
@@ -130,21 +137,21 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 }
 
 // park parks one tree, first without discard so that the checkout takes
-// the work wherever it can.
-func (e helperEnder) park(ctx context.Context, ref guest.HelperRef, key string, discard bool) (guest.Parked, error) {
+// the work wherever it can. It reports a park that needed discard.
+func (e helperEnder) park(ctx context.Context, ref guest.HelperRef, key string, discard bool) (guest.Parked, bool, error) {
 	var parked guest.Parked
 	err := e.call(ctx, e.limits.Park, func(ctx context.Context) (err error) {
 		parked, err = e.git.Park(ctx, ref, key, false)
 		return err
 	})
 	if err == nil || !discard || ctx.Err() != nil {
-		return parked, err
+		return parked, false, err
 	}
 	err = e.call(ctx, e.limits.Park, func(ctx context.Context) (err error) {
 		parked, err = e.git.Park(ctx, ref, key, true)
 		return err
 	})
-	return parked, err
+	return parked, err == nil, err
 }
 
 // copyHome copies the helper's conversations into the home. A copy that

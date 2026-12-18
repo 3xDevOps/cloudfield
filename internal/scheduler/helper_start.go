@@ -234,13 +234,16 @@ const helperCommitScript = `git add -A && { git diff --cached --quiet || git com
 // that work behind. up is false for a helper whose session's VM is gone,
 // which went with it.
 func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit string) (ended helperEnded, up bool, err error) {
-	return s.endHelperWhere(ctx, run, commit, false)
+	return s.endHelperWhere(ctx, run, commit, false, false)
 }
 
 // endHelperWhere is endHelper, and with lost it frees the place of a
 // helper whose session's VM stands but will not run again, as it does for
-// one whose VM is gone.
-func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost bool) (ended helperEnded, up bool, err error) {
+// one whose VM is gone. An end that saves leaves nothing behind: a commit
+// that fails, or a tree the guest refuses to park as it is, ends the call
+// with an error for the caller to try again. spent says the caller's tries
+// have run out, and only then is what cannot be saved left behind.
+func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost, spent bool) (ended helperEnded, up bool, err error) {
 	slots := s.cfg.HelperSlots
 	slot, err := slots.GetHelperSlot(ctx, run)
 	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
@@ -279,9 +282,11 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	} else {
 		var g HelperGuest
 		var git HelperGit
-		if g, err = hr.HelperGuest(ctx, slot.Host); err == nil {
-			git, err = hr.HelperGit(ctx, slot.Host)
+		reach, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+		if g, err = hr.HelperGuest(reach, slot.Host); err == nil {
+			git, err = hr.HelperGit(reach, slot.Host)
 		}
+		cancel()
 		if err != nil {
 			return helperEnded{}, up, err
 		}
@@ -310,7 +315,11 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		}
 		if commits {
 			commitIn := func() error {
-				code, _, errOut, execErr := s.cfg.Runtime.Exec(ctx, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
+				// The runtime stops in the guest a commit this limit cuts
+				// short, so the next try's does not run beside it.
+				bounded, cancel := context.WithTimeout(ctx, ender.limits.Commit)
+				defer cancel()
+				code, _, errOut, execErr := s.cfg.Runtime.Exec(bounded, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
 				if execErr == nil && code != 0 {
 					execErr = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
 				}
@@ -329,22 +338,27 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 				// The guest holds no such helper: the quiesce below says so
 				// too, and closes the row.
 			case codes.FailedPrecondition:
-				// Nothing ran in a tree that was never cut, so it holds no
-				// work.
-				save = false
+				// The helper takes no process. The park decides: the guest
+				// parks a tree that was never cut as empty, and refuses
+				// one that holds uncommitted files.
 			default:
-				return helperEnded{}, up, fmt.Errorf("commit the subsession's work in its tree: %w", err)
+				if !spent {
+					return helperEnded{}, up, fmt.Errorf("commit the subsession's work in its tree: %w", err)
+				}
 			}
 		}
-		// What no commit can save does not hold the end: it is left behind.
-		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save || !ours)
-		ended.Uncommitted = save && !ours && len(ended.Dropped) > 0
+		// No commit can be started in a helper an earlier server left, so
+		// no later try saves what its tree holds uncommitted.
+		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save || !ours || spent)
+		ended.Uncommitted = save && ended.Discarded
 		if errors.Is(err, errQuiesce) && status.Code(err) == codes.NotFound {
 			// NOT_FOUND is the guest's answer for a helper it holds no
 			// record of, as when its start wrote none or its removal ended
 			// before the row moved: nothing of it is left to park or remove.
 			hr.UnlinkHelperSockets(slot.Host, ports)
-			ended.NoRecord = true
+			// A removal ended only after a park, whose commit the row holds.
+			ended.Head, ended.KeptRef = slot.Head, slot.KeptRef
+			ended.NoRecord = slot.Head == ""
 			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
 		}
 		if errors.Is(err, errQuiesce) && status.Code(err) == codes.FailedPrecondition {
@@ -355,6 +369,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// other helper it gives this code for, and the end waits.
 			if ender.call(ctx, ender.limits.Remove, func(ctx context.Context) error { return g.RemoveHelper(ctx, ref) }) == nil {
 				hr.UnlinkHelperSockets(slot.Host, ports)
+				ended.Head, ended.KeptRef = slot.Head, slot.KeptRef
 				err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
 			}
 		}
@@ -407,11 +422,14 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 			}
 			// Stopped while the helper is there to ask: its own end, which
 			// follows, finds its agent stopped and the helper gone.
-			if stopErr := s.entryDriver(helper).Stop(ctx, slot.Run); stopErr != nil {
+			stopCtx, cancel := context.WithTimeout(ctx, recoveryStepTimeout)
+			stopErr := s.entryDriver(helper).Stop(stopCtx, slot.Run)
+			cancel()
+			if stopErr != nil {
 				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
 			}
 		}
-		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost)
+		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, cleanupRetry{attempts: intent.Failures}.spent())
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}

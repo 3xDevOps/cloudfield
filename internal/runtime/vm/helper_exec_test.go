@@ -1,8 +1,13 @@
 package vm
 
 import (
+	"context"
+	"errors"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -129,5 +134,57 @@ func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
 	}
 	if !main.exited() || session.exited() {
 		t.Fatalf("helper's main process exited = %v, session's = %v; want only the helper's ended", main.exited(), session.exited())
+	}
+}
+
+// A command in a helper whose caller stops waiting is stopped in the
+// guest: it does not run on beside the caller's next.
+func TestACommandOfAHelperIsStoppedWhenItsCallerStopsWaiting(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.output = map[string]string{"hang": "hang"}
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	place, _ := helperPlace(HelperID("run-a", ref))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, _, _, err := h.engine.execIn(ctx, place, []string{"hang"}, ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("exec = %v, want the deadline", err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var killed int
+	for _, p := range g.procs {
+		p.mu.Lock()
+		if p.spec.Helper == ref && slices.Contains(p.signals, syscall.SIGKILL) {
+			killed++
+		}
+		p.mu.Unlock()
+	}
+	if killed != 1 {
+		t.Fatalf("%d of the helper's commands were killed, want the one that was cut short", killed)
+	}
+}
+
+// A command for a helper in a paused VM is refused before the guest is
+// asked for anything.
+func TestACommandOfAHelperInAPausedVMDoesNotReachTheGuest(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.pause(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	g := h.guest("run-a")
+	g.mu.Lock()
+	before := len(g.procs)
+	g.mu.Unlock()
+	place, _ := helperPlace(HelperID("run-a", guest.HelperRef{Run: "run-b", Incarnation: "life"}))
+	if _, _, _, err := h.engine.execIn(t.Context(), place, []string{"true"}, ""); err == nil || !strings.Contains(err.Error(), "it is paused") {
+		t.Fatalf("exec = %v, want the refusal of a paused VM", err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.procs) != before {
+		t.Fatalf("the guest was asked to start %d processes in a paused VM", len(g.procs)-before)
 	}
 }
