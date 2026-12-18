@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +29,8 @@ type linked struct {
 	primary *testprimary.Primary
 	dir     string
 	engine  *baretest.Engine
+	// stop ends the host's serving.
+	stop func()
 }
 
 func joinAndServe(t *testing.T) *linked {
@@ -36,6 +40,15 @@ func joinAndServe(t *testing.T) *linked {
 	if err != nil || joined.HelloErr != nil {
 		t.Fatalf("join = %v, hello %v", err, joined.HelloErr)
 	}
+	l.stop = l.serve(t, nil)
+	t.Cleanup(l.stop)
+	return l
+}
+
+// serve runs the host from what it has on disk, as `host serve` does at
+// each start, until the func it returns is called.
+func (l *linked) serve(t *testing.T, guard hostlink.Guard) (stop func()) {
+	t.Helper()
 	link, err := hostlink.ReadLink(l.dir)
 	if err != nil || !link.Pinned() || !link.BareVMs || link.HostID != testprimary.HostID {
 		t.Fatalf("link after the join = %+v, %v", link, err)
@@ -53,20 +66,74 @@ func joinAndServe(t *testing.T) *linked {
 	go svc.Run(ctx, 200*time.Millisecond)
 	go func() {
 		served <- hostlink.Serve(ctx, l.dir, 0, hostlink.ServeOptions{
-			Calls: hostpb.UnimplementedHostServer{},
+			Calls: hostpb.UnimplementedHostServer{}, Guard: guard, Epoch: svc.Linked,
 			Services: func(g grpc.ServiceRegistrar) {
 				workerv1.RegisterVMsServer(g, svc)
 				workerv1.RegisterProcessesServer(g, svc)
 			},
 		})
 	}()
-	t.Cleanup(func() {
+	return sync.OnceFunc(func() {
 		cancel()
 		if err := <-served; err != nil {
 			t.Errorf("serve: %v", err)
 		}
 	})
-	return l
+}
+
+// links is a Guard that counts the links it was told were up.
+type links struct{ up atomic.Int64 }
+
+func (g *links) Up() error {
+	g.up.Add(1)
+	return nil
+}
+func (g *links) Answered() error     { return nil }
+func (g *links) Down()               {}
+func (g *links) Unconfirmed() string { return "" }
+func (g *links) Link() uint64        { return uint64(g.up.Load()) }
+
+// The highest epoch a primary showed in a Hello is on disk before the
+// link is used: after a link of epoch 3 that made no VM and a restart, a
+// link of epoch 2 is not brought up and sends no heartbeat, and one of
+// epoch 3 is taken again.
+func TestAHostTakesNoLinkOfALowerEpochThanItSaw(t *testing.T) {
+	l := joinAndServe(t)
+	const limit = 30 * time.Second
+	list := func() {
+		t.Helper()
+		if _, err := workerv1.NewVMsClient(l.primary.Conn(t, limit)).List(t.Context(), &workerv1.ListRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list()
+	l.primary.Show(3)
+	l.primary.Cut(t, limit)
+	list()
+
+	l.stop()
+	l.primary.Show(2)
+	beats := l.primary.Beats()
+	guard := &links{}
+	stop := l.serve(t, guard)
+	t.Cleanup(stop)
+	for deadline := time.Now().Add(limit); ; time.Sleep(50 * time.Millisecond) {
+		status, err := hostlink.ReadStatus(l.dir)
+		if err == nil && strings.Contains(status.Error, "showed epoch 2 and this machine has seen 3") || guard.up.Load() != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the host neither took nor refused the link of epoch 2: status %+v, %v", status, err)
+		}
+	}
+	if guard.up.Load() != 0 || l.primary.Beats() != beats {
+		t.Fatalf("on a link of epoch 2 the host brought %d links up and sent %d heartbeats", guard.up.Load(), l.primary.Beats()-beats)
+	}
+	l.primary.Show(3)
+	list()
+	if guard.up.Load() == 0 {
+		t.Error("the link of epoch 3 was not brought up")
+	}
 }
 
 // A host that joined with bare VMs on passes the worker's conformance

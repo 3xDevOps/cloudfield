@@ -28,11 +28,22 @@ type Engine struct {
 	Creates, Starts map[string]int
 	// FailStart, when set, is the error of every Start.
 	FailStart error
+	// Now, when set, is the engine's clock.
+	Now func() time.Time
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
 }
 
 type machine struct {
-	vm    vm.VM
-	guest *Guest
+	vm vm.VM
+	// lifetime is what the VM runs from its first start.
+	lifetime time.Duration
+	guest    *Guest
 }
 
 func NewEngine() *Engine {
@@ -46,10 +57,10 @@ func (e *Engine) CreateBare(_ context.Context, key string, s vm.BareSpec) error 
 	if e.vms[key] != nil {
 		return fmt.Errorf("a VM named %s already exists", key)
 	}
-	if !s.EndsAt.After(time.Now()) {
+	if !s.EndsAt.After(e.now()) {
 		return errors.New("a bare VM has an end, after now")
 	}
-	e.vms[key] = &machine{vm: vm.VM{Key: key, Kind: vmkind.Bare, Image: s.Image, EndsAt: s.EndsAt}, guest: &Guest{procs: map[string]*process{}}}
+	e.vms[key] = &machine{vm: vm.VM{Key: key, Kind: vmkind.Bare, Image: s.Image, EndsAt: s.EndsAt}, lifetime: s.Lifetime, guest: &Guest{procs: map[string]*process{}}}
 	return nil
 }
 
@@ -63,6 +74,14 @@ func (e *Engine) Start(_ context.Context, key string) error {
 	}
 	if e.FailStart != nil {
 		return e.FailStart
+	}
+	now := e.now()
+	if end := now.Add(m.lifetime); m.lifetime > 0 && end.Before(m.vm.EndsAt) {
+		m.vm.EndsAt = end
+	}
+	m.lifetime = 0
+	if !m.vm.EndsAt.After(now) {
+		return fmt.Errorf("VM %s ended at %s", key, m.vm.EndsAt.UTC().Format(time.RFC3339))
 	}
 	m.vm.Booted, m.vm.UnitActive = true, true
 	return nil

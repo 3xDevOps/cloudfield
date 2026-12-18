@@ -60,6 +60,7 @@ type worker struct {
 func newWorker(t *testing.T) *worker {
 	w := &worker{t: t, engine: baretest.NewEngine(), journal: filepath.Join(t.TempDir(), "host", "bare.json"), controller: "srv1", key: placementKey}
 	w.epoch.Store(2)
+	w.engine.Now = w.now
 	w.start()
 	t.Cleanup(func() { w.stop() })
 	return w
@@ -119,15 +120,15 @@ func (w *worker) conn() *grpc.ClientConn {
 
 func (w *worker) vms() workerv1.VMsClient { return workerv1.NewVMsClient(w.conn()) }
 
-func (w *worker) grant(id string, spec *workerv1.VMSpec, generation int64, edit func(*placementv1.Grant)) string {
+func (w *worker) grant(spec *workerv1.VMSpec, generation int64, edit func(*placementv1.Grant)) string {
 	w.t.Helper()
 	now := w.now()
 	g := placementv1.Grant{
 		Version: placementv1.Version, Worker: "host1", Team: workerv1.TeamLocal, Controller: w.controller, Epoch: w.epoch.Load(),
-		Session: id, Kind: placementv1.KindBare, Generation: generation,
+		Session: "vm1", Kind: placementv1.KindBare, Generation: generation,
 		Shape:   placementv1.Shape{CPUMillis: int64(spec.GetCpuMillis()), MemoryBytes: spec.GetMemoryBytes()},
 		EndBy:   signed.At(now.Add(time.Duration(spec.GetLifetimeSeconds()+60) * time.Second)),
-		GrantID: "grant" + id + "generation" + string(rune('a'+generation)), IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)),
+		GrantID: "grantvm1generation" + string(rune('a'+generation)), IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)),
 	}
 	if edit != nil {
 		edit(&g)
@@ -143,7 +144,7 @@ func (w *worker) grant(id string, spec *workerv1.VMSpec, generation int64, edit 
 func (w *worker) request(generation int64) *workerv1.CreateRequest {
 	const id = "vm1"
 	spec := &workerv1.VMSpec{Kind: workerv1.Kind_KIND_BARE, Image: image, CpuMillis: 1000, MemoryBytes: 1 << 30, LifetimeSeconds: 600}
-	return &workerv1.CreateRequest{VmId: id, Spec: spec, Grant: w.grant(id, spec, generation, nil)}
+	return &workerv1.CreateRequest{VmId: id, Spec: spec, Grant: w.grant(spec, generation, nil)}
 }
 
 func (w *worker) listed() map[string]*workerv1.VM {
@@ -267,7 +268,7 @@ func TestEpochOfTheLinkAndOfTheGrant(t *testing.T) {
 	req := w.request(1)
 	spec := req.GetSpec()
 	for name, epoch := range map[string]int64{"an epoch below the link's": 2, "an epoch above the link's": 4} {
-		_, err := w.vms().Create(t.Context(), &workerv1.CreateRequest{VmId: "vm1", Spec: spec, Grant: w.grant("vm1", spec, 1, func(g *placementv1.Grant) { g.Epoch = epoch })})
+		_, err := w.vms().Create(t.Context(), &workerv1.CreateRequest{VmId: "vm1", Spec: spec, Grant: w.grant(spec, 1, func(g *placementv1.Grant) { g.Epoch = epoch })})
 		wantCode(t, "a grant of "+name, err, codes.PermissionDenied)
 	}
 	created, err := w.vms().Create(t.Context(), req)

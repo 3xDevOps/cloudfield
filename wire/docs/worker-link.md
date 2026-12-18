@@ -100,13 +100,16 @@ A create carries:
 - `grant`: a [placement grant](signed-documents.md#the-placement-grant) for
   this worker, the pinned team, the link's controller at the epoch its
   `Hello` showed, `session` equal to `vm_id`, `kind` `bare`, a shape that
-  covers the spec and an `end_by` not before the VM's end.
+  covers the spec and an `end_by` not before the lifetime's end, counted
+  from the call.
 
 The answer's VM carries the grant's `generation`. Every later call on a
 process in the VM names it.
 
-The worker ends the VM when its lifetime has passed, whether or not the link
-is up, and a restart of the worker never moves that time.
+The lifetime runs from the VM's boot. The worker ends the VM when it has
+passed, or at the grant's `end_by` if that is sooner, whether or not the
+link is up. The answer's `ends_at_unix` is that time, and a restart of the
+worker never moves it.
 
 | Answer | When |
 | --- | --- |

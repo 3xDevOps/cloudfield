@@ -22,12 +22,13 @@ const bareSweep = 10 * time.Second
 // hostBare starts what ends this host's bare VMs at their ends, which
 // runs whether or not the host still serves them: a machine whose join
 // turned them off, or pinned no placement key, makes no new one and still
-// removes the ones it has. services is nil on such a machine, and
-// otherwise registers the calls the primary makes for them.
-func hostBare(ctx context.Context, dir string, engine *vm.Host, measure func() scheduler.MachineStatus) (services func(grpc.ServiceRegistrar), err error) {
+// removes the ones it has. services and epoch are nil on such a machine;
+// otherwise services registers the calls the primary makes for them, and
+// epoch takes the epoch each link's Hello showed.
+func hostBare(ctx context.Context, dir string, engine *vm.Host, measure func() scheduler.MachineStatus) (services func(grpc.ServiceRegistrar), epoch func(int64) error, err error) {
 	link, err := hostlink.ReadLink(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	svc, err := hostbare.New(ctx, hostbare.Config{
 		Engine: engine,
@@ -53,16 +54,16 @@ func hostBare(ctx context.Context, dir string, engine *vm.Host, measure func() s
 		Journal: filepath.Join(dir, "host", "bare.json"), Now: time.Now,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	go svc.Run(ctx, bareSweep)
 	if !link.BareVMs || !link.Pinned() || link.HostID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	return func(g grpc.ServiceRegistrar) {
 		workerv1.RegisterVMsServer(g, svc)
 		workerv1.RegisterProcessesServer(g, svc)
-	}, nil
+	}, svc.Linked, nil
 }
 
 // sessionVMs is the engine as the service for session VMs sees it: the

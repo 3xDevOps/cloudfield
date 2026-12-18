@@ -250,7 +250,7 @@ From then on the host:
   answer and a changed one is refused;
 - answers a call about a VM only on a link of the primary it joined, at the
   VM's generation;
-- ends each bare VM at its end, at most 24 hours after it was made, with
+- ends each bare VM at its end, at most 24 hours after it booted, with
   or without a link, and after a restart ends one whose creation it had
   written down and not finished;
 - keeps a process's output in the VM, so the primary reads on from the

@@ -14,14 +14,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
 
 const vm1 = "bare-tlocal-vm1"
 
 // slow is the stand-in engine with a call that can be made to wait: a
-// List before it looks, a Start before it starts, or a Destroy once the VM
-// is gone.
+// List before it looks, a CreateBare before it makes the VM, a Start
+// before it starts, or a Destroy once the VM is gone.
 type slow struct {
 	*baretest.Engine
 	mu     sync.Mutex
@@ -59,6 +60,11 @@ func (e *slow) at(call string) {
 func (e *slow) List(ctx context.Context) ([]vm.VM, error) {
 	e.at("list")
 	return e.Engine.List(ctx)
+}
+
+func (e *slow) CreateBare(ctx context.Context, key string, s vm.BareSpec) error {
+	e.at("create")
+	return e.Engine.CreateBare(ctx, key, s)
 }
 
 func (e *slow) Start(ctx context.Context, key string) error {
@@ -237,7 +243,7 @@ func TestAnIDTakesNoGenerationItHad(t *testing.T) {
 		w.start()
 	}
 	again := w.request(7)
-	again.Grant = w.grant("vm1", again.GetSpec(), 7, func(g *placementv1.Grant) { g.GrantID = "anothergrantforvm1" })
+	again.Grant = w.grant(again.GetSpec(), 7, func(g *placementv1.Grant) { g.GrantID = "anothergrantforvm1" })
 	_, err := w.vms().Create(t.Context(), again)
 	wantCode(t, "a new grant of generation 7", err, codes.PermissionDenied)
 	if _, err = w.vms().Create(t.Context(), w.request(8)); err != nil {
@@ -285,4 +291,57 @@ func TestAVMIsListedOnlyWhileItIs(t *testing.T) {
 	}
 	_, err := w.vms().Create(t.Context(), req)
 	wantCode(t, "a repeat of the create of a VM that is gone", err, codes.PermissionDenied)
+}
+
+// A VM's lifetime runs from its boot, however long its image took to
+// make ready, and the VM never outlives the end its grant gave it.
+func TestALifetimeRunsFromTheBoot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lifetime int64
+		prepare  time.Duration
+		// endBy, when set, is how long after the create the grant ends.
+		endBy time.Duration
+	}{
+		"one second":      {lifetime: 1, prepare: 6 * time.Second},
+		"five seconds":    {lifetime: 5, prepare: 6 * time.Second},
+		"the grant's end": {lifetime: 5, prepare: 2 * time.Second, endBy: 6 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, engine := newSlowWorker(t)
+			preparing := engine.pause(t, "create")
+			go func() {
+				<-preparing.reached
+				time.Sleep(tc.prepare)
+				preparing.resume()
+			}()
+			req := w.request(1)
+			req.Spec.LifetimeSeconds = tc.lifetime
+			var bound time.Time
+			req.Grant = w.grant(req.GetSpec(), 1, func(g *placementv1.Grant) {
+				if tc.endBy != 0 {
+					g.EndBy = signed.At(time.Now().Add(tc.endBy))
+				}
+				bound = g.EndBy.Time
+			})
+			asked := time.Now()
+			created, err := w.vms().Create(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ends, lifetime := time.Unix(created.GetVm().GetEndsAtUnix(), 0), time.Duration(tc.lifetime)*time.Second
+			earliest, latest := asked.Add(tc.prepare+lifetime-time.Second), time.Now().Add(lifetime)
+			if tc.endBy != 0 {
+				earliest, latest = bound.Add(-time.Second), bound
+			}
+			if created.GetVm().GetState() != workerv1.VMState_VM_STATE_RUNNING || ends.Before(earliest) || ends.After(latest) {
+				t.Fatalf("a VM of %s made ready in %s is %v and ends at %s, want it running with its end from %s to %s",
+					lifetime, tc.prepare, created.GetVm().GetState(), ends, earliest, latest)
+			}
+			time.Sleep(time.Until(ends.Add(time.Second)))
+			if got := w.listed()["vm1"]; got.GetState() != workerv1.VMState_VM_STATE_ENDED {
+				t.Errorf("past its end the VM is %v", got)
+			}
+		})
+	}
 }

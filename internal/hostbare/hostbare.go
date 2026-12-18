@@ -292,6 +292,27 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// Linked takes the epoch the primary showed in a link's Hello, and
+// returns once the highest one is on disk: a link of a lower epoch is
+// refused from then on, across restarts and whatever it is used for.
+func (s *Service) Linked(epoch int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := s.journal.Epoch
+	if epoch < seen {
+		return fmt.Errorf("the primary showed epoch %d and this machine has seen %d: it takes no link of a lower one", epoch, seen)
+	}
+	if epoch == seen {
+		return nil
+	}
+	s.journal.Epoch = epoch
+	if err := s.save(); err != nil {
+		s.journal.Epoch = seen
+		return err
+	}
+	return nil
+}
+
 // link refuses a call on a link whose primary showed no epoch, or one
 // below the highest this host has seen.
 func (s *Service) link(ctx context.Context) (int64, error) {
@@ -374,7 +395,7 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 	defer unlock()
 
 	now := s.cfg.Now()
-	ends := now.Add(time.Duration(spec.GetLifetimeSeconds()) * time.Second).Truncate(time.Second)
+	lifetime := time.Duration(spec.GetLifetimeSeconds()) * time.Second
 	s.mu.Lock()
 	old := s.journal.VMs[id]
 	var held entry
@@ -396,7 +417,7 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 		Worker: s.cfg.Pin.Worker, Team: s.cfg.Pin.Team, Controller: s.cfg.Pin.Controller, MinEpoch: floor,
 		Session: id, Kind: placementv1.KindBare, MinGeneration: generation + 1,
 		Shape:  placementv1.Shape{CPUMillis: int64(spec.GetCpuMillis()), MemoryBytes: spec.GetMemoryBytes()},
-		EndsAt: ends,
+		EndsAt: now.Add(lifetime),
 	}, now)
 	if err != nil {
 		return nil, status.Error(codes.PermissionDenied, err.Error())
@@ -410,10 +431,12 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 		}
 	}
 
-	// From here the grant is spent, whatever becomes of the VM.
+	// From here the grant is spent, whatever becomes of the VM. The
+	// lifetime runs from the boot, however long the image takes, and never
+	// past the grant's end.
 	e := &entry{
 		Generation: grant.Generation, GrantID: grant.GrantID, Request: sum, Controller: grant.Controller, Image: spec.GetImage(),
-		EndsAt: ends, GrantUntil: grant.CreateBy.Add(2 * signed.ClockTolerance), State: stateJournaled,
+		EndsAt: grant.EndBy.Time, GrantUntil: grant.CreateBy.Add(2 * signed.ClockTolerance), State: stateJournaled,
 	}
 	s.mu.Lock()
 	s.journal.Epoch = max(s.journal.Epoch, grant.Epoch)
@@ -425,9 +448,15 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	key := s.key(id)
-	err = s.cfg.Engine.CreateBare(ctx, key, vm.BareSpec{Image: spec.GetImage(), CPUMillis: int64(spec.GetCpuMillis()), MemoryBytes: spec.GetMemoryBytes(), EndsAt: ends})
+	err = s.cfg.Engine.CreateBare(ctx, key, vm.BareSpec{
+		Image: spec.GetImage(), CPUMillis: int64(spec.GetCpuMillis()), MemoryBytes: spec.GetMemoryBytes(), EndsAt: e.EndsAt, Lifetime: lifetime,
+	})
 	if err == nil {
 		err = s.cfg.Engine.Start(ctx, key)
+	}
+	var booted vm.VM
+	if err == nil {
+		booted, err = s.cfg.Engine.State(ctx, key)
 	}
 	if err != nil {
 		// The caller may be gone; the VM must go all the same.
@@ -437,7 +466,7 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 		return nil, status.Errorf(codes.Unavailable, "create VM %s: %v", id, err)
 	}
 	s.mu.Lock()
-	e.State = stateCreated
+	e.State, e.EndsAt = stateCreated, booted.EndsAt
 	err = s.save()
 	created := *e
 	s.mu.Unlock()
