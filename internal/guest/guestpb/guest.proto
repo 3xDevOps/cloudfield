@@ -54,8 +54,16 @@ service Guest {
   // socket sends as stdout, Write sends to it, closing the input closes the
   // connection's write side, and Status reports exit code 0 once the
   // socket's peer closed the connection. NOT_FOUND reports a socket nobody
-  // listens on.
+  // listens on. A request that names a helper is refused with
+  // INVALID_ARGUMENT: ConnectHelper takes it.
   rpc Connect(ConnectRequest) returns (ConnectReply);
+  // ConnectHelper is Connect to the socket at path as the helper the
+  // request names sees it, only inside one of its root_private directories
+  // or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+  // ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+  // directories or one that holds a link. RemoveHelper hangs up the
+  // connections it made to that helper.
+  rpc ConnectHelper(ConnectRequest) returns (ConnectReply);
   // StartHelper makes a session of its own inside this VM for a helper of
   // the VM's session: trees cut from the session's checkouts, a cgroup,
   // namespaces, a temporary directory and its own forwarded sockets. A
@@ -95,7 +103,8 @@ message InfoReply {
   // boot_error is the first PID 1 duty that failed, empty when all succeeded.
   string boot_error = 4;
   // capabilities names what this helper does beyond its protocol number.
-  // "helpers": it answers the Helper calls.
+  // "helpers": it answers the Helper calls. "helper-keepers": a helper
+  // gets root_private directories and the guest answers ConnectHelper.
   repeated string capabilities = 5;
   // helper_lacks names what a helper beside the session does not get from
   // this guest, each a reason to give a helper that needs it a VM of its
@@ -330,6 +339,9 @@ message BrowserReply {}
 message ConnectRequest {
   string id = 1;
   string path = 2;
+  // helper names the helper ConnectHelper dials in. The guest resolves the
+  // path in the directory it keeps for the helper and follows no link.
+  HelperRef helper = 3;
 }
 
 message ConnectReply {}
@@ -375,7 +387,9 @@ message StartHelperRequest {
   uint32 gid = 6;
   // private are directories of the VM the helper gets an empty one of its
   // own over, which it may write. Everything else it sees of the VM,
-  // beyond its trees, /tmp and /dev/shm, is read-only to it.
+  // beyond its trees, /tmp and /dev/shm, is read-only to it. None is,
+  // holds or lies in /tmp, /dev/shm or a root_private directory once the
+  // VM's links are followed, nor does a layered directory.
   repeated string private = 7;
   // overlay are directories of the VM, such as the home, that the helper
   // sees through a layer of its own: it reads what the VM has there and
@@ -398,6 +412,11 @@ message StartHelperRequest {
   // helper's agent keeps its conversations in. The helper writes them in
   // its layer; CopyHelperHome copies their files into the VM's own.
   repeated string conversations = 12;
+  // root_private are directories directly beneath /run the helper gets an
+  // empty one of its own over, which root owns with mode 0700: an agent
+  // keeper listens there. PID 1 makes one the VM lacks with that owner and
+  // mode.
+  repeated string root_private = 13;
 }
 
 // HelperLoopback makes the guest listen on 127.0.0.1:port inside the

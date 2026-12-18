@@ -75,9 +75,9 @@ type process struct {
 	// reported is set once a caller has been told the exit.
 	reported atomic.Bool
 	exit     uint64
-	// socket marks a connection to a Unix socket (connect): stdin is the
-	// connection, which its output also reads, and there is no PID.
-	socket bool
+	// conn is a connection to a Unix socket (connect): stdin is the same
+	// file, which its output also reads, and there is no PID.
+	conn *os.File
 }
 
 // settled reports that no caller has more to read of p: its exit was
@@ -666,15 +666,19 @@ func (t *processes) retire(p *process) {
 	t.exited = kept
 }
 
-// forget drops an exited process, so its ID can be used again.
-func (t *processes) forget(id string) {
+// forget drops p once it exited, so its ID can be used again. A later
+// process under that ID stays, and nothing of p's is left among the exited
+// that retire would take for it.
+func (t *processes) forget(p *process) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if p := t.byID[id]; p != nil && p.exited() {
-		p.stdout.close()
-		p.stderr.close()
-		delete(t.byID, id)
+	if t.byID[p.id] != p || !p.exited() {
+		return
 	}
+	p.stdout.close()
+	p.stderr.close()
+	delete(t.byID, p.id)
+	t.exited = slices.DeleteFunc(t.exited, func(id string) bool { return id == p.id })
 }
 
 func (t *processes) get(id string) (*process, error) {
@@ -751,7 +755,7 @@ func (p *process) closeInput() error {
 		return nil
 	}
 	var err error
-	if p.socket {
+	if p.conn != nil {
 		err = shutdownWrite(p.stdin)
 	} else {
 		err = p.stdin.Close()
