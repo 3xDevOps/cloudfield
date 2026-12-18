@@ -429,11 +429,13 @@ func (s *Store) DropOwner(ctx context.Context, id string) error {
 	return err
 }
 
-// ServerOwned reports whether server id has an owner. A server that is
-// not claimed has none.
+// ServerOwned reports whether a claim cannot give server id an owner: it
+// has one, or it is a hosted server, whose owner only ProvisionServer
+// records. A server that is not claimed has none.
 func (s *Store) ServerOwned(ctx context.Context, id string) (bool, error) {
 	var owned bool
-	err := s.rdb.QueryRowContext(ctx, `SELECT owner_account_id IS NOT NULL FROM servers WHERE id = ?`, id).Scan(&owned)
+	err := s.rdb.QueryRowContext(ctx, `SELECT owner_account_id IS NOT NULL OR kind = ? FROM servers WHERE id = ?`,
+		edgeproto.ServerHosted, id).Scan(&owned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

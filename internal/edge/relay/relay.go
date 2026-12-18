@@ -48,7 +48,8 @@ type Directory interface {
 	// AdmitClaim returns nil when account, connecting from addr, may open
 	// a claim connection to serverID: edgeproto.RefusalTooMany past a
 	// limit per account, per address or per server, and
-	// edgeproto.RefusalClaimed when serverID has an owner.
+	// edgeproto.RefusalClaimed when serverID has an owner or a record a
+	// signed order made.
 	AdmitClaim(ctx context.Context, serverID string, account edgeproto.Account, addr netip.Addr) error
 	// Enroll reports whether serverID is claimed and, for a server that
 	// is, since when it signs its control messages to this edge (zero

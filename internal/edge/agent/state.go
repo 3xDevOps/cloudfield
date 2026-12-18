@@ -427,11 +427,27 @@ func (s *State) Owner() (*edgeproto.Account, error) {
 }
 
 // ClearOwner forgets the owner, which leaves the server unclaimed at the
-// edge. Members keep their access to the server itself.
+// edge. Members keep their access to the server itself. It first marks
+// taken a FirstOwnerUse that recorded this owner and stopped before its
+// own mark, so the use stays spent whichever command removes the owner.
 func (s *State) ClearOwner() error {
 	name, err := s.ownerName()
 	if err != nil || name == "" {
 		return err
+	}
+	owner, err := s.Owner()
+	if err != nil {
+		return err
+	}
+	use, begun, err := s.FirstOwnerUse()
+	if err != nil {
+		return err
+	}
+	if owner != nil && begun && !use.Taken {
+		use.Taken = true
+		if err = s.write(firstOwnerFile, use); err != nil {
+			return err
+		}
 	}
 	return s.remove(name)
 }
@@ -634,8 +650,8 @@ func (s *State) FirstOwnerUse() (FirstOwnerUse, bool, error) {
 // from an owner statement, and the use an earlier enrollment began and
 // did not finish, nil when there is none. A server with an owner or a
 // taken use may not. An owner beside a use that is not taken is a stop
-// between finishFirstOwner's two writes, and marks the use taken here:
-// an owner is removed only on a connection, which this precedes.
+// between finishFirstOwner's two writes, and marks the use taken here,
+// as ClearOwner does before it removes that owner.
 func (s *State) firstOwnerOpen() (bool, *FirstOwnerUse, error) {
 	unlock, err := s.lock()
 	if err != nil {
