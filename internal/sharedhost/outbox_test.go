@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,9 +22,12 @@ type fakeSink struct {
 	down    bool
 	flows   []FlowRecord
 	events  []Event
+	notices []Batch
 	batches int
 	// offered is every batch of records the sink was given, taken or not.
 	offered []Batch
+	// calls counts the calls of Flows, at their start.
+	calls atomic.Int32
 	// during runs inside Flows, as a record that arrives while a batch is
 	// on its way.
 	during func()
@@ -35,20 +39,17 @@ type fakeSink struct {
 // lines decodes a batch as its receiver would.
 func lines[T any](b Batch) ([]T, error) {
 	var out []T
-	for line := range bytes.Lines(b.Body) {
-		var item T
-		if err := json.Unmarshal(line, &item); err != nil {
-			return nil, err
-		}
-		out = append(out, item)
+	if err := json.Unmarshal(b.Body, &out); err != nil {
+		return nil, err
 	}
-	if len(out) != b.Count || b.ID == "" {
-		return nil, fmt.Errorf("batch %q says %d lines and holds %d", b.ID, b.Count, len(out))
+	if len(out) != b.Count || len(out) == 0 || len(out) > BatchRecords || len(b.Body) > BatchBytes || len(b.ID) != 32 {
+		return nil, fmt.Errorf("batch %q says %d elements and holds %d in %d bytes", b.ID, b.Count, len(out), len(b.Body))
 	}
 	return out, nil
 }
 
 func (s *fakeSink) Flows(_ context.Context, b Batch) error {
+	s.calls.Add(1)
 	if s.stuck != nil {
 		<-s.stuck
 	}
@@ -80,6 +81,7 @@ func (s *fakeSink) Events(_ context.Context, b Batch) error {
 	if err != nil {
 		return err
 	}
+	s.notices = append(s.notices, b)
 	s.events = append(s.events, events...)
 	return nil
 }
@@ -332,8 +334,8 @@ func TestEventsAreBounded(t *testing.T) {
 }
 
 // A sink that hangs on records, deaf to its context, holds neither the
-// events nor the flush past the send timeout, and its records are offered
-// again.
+// events nor the flush past the send timeout, is not called again while
+// it hangs, and is offered its records again once it has returned.
 func TestFlushDoesNotWaitForAStuckSink(t *testing.T) {
 	o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.SendTimeout = 300 * time.Millisecond })
 	sink.stuck = make(chan struct{})
@@ -353,17 +355,97 @@ func TestFlushDoesNotWaitForAStuckSink(t *testing.T) {
 	if events != 1 || flows != 0 {
 		t.Fatalf("%d events and %d records in the sink, want 1 and 0", events, flows)
 	}
+	for range 3 {
+		if err := o.Flush(context.Background()); !errors.Is(err, errStillSending) {
+			t.Fatalf("Flush while the sink hangs = %v", err)
+		}
+	}
+	if calls := sink.calls.Load(); calls != 1 {
+		t.Fatalf("the hanging sink was called %d times", calls)
+	}
 	close(sink.stuck)
-	if err := o.Flush(context.Background()); err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(10 * time.Second)
+	for o.Flush(context.Background()) != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the records were not offered again")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 	if len(sink.events) != 1 {
 		t.Fatalf("%d events after the second flush, want 1", len(sink.events))
 	}
-	if n := len(sink.flows); n < 1 || n > 2 || sink.flows[n-1].DstPort != 1 {
+	if n := len(sink.flows); n != 2 || sink.flows[0].DstPort != 1 || sink.flows[1].DstPort != 1 || sink.offered[0].ID != sink.offered[1].ID {
 		t.Fatalf("flows = %+v", sink.flows)
+	}
+}
+
+// A batch holds no more than its limits, and what is left goes in the
+// batches after it within the same flush.
+func TestFlushCutsBatchesAtTheirLimits(t *testing.T) {
+	o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.MaxRecords, cfg.SendTimeout = 4000, time.Minute })
+	for port := range uint16(2500) {
+		o.Record(flow(teamA, fmt.Sprint("s", port%500), "203.0.113.1", port))
+	}
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := []int{sink.offered[0].Count, sink.offered[1].Count, sink.offered[2].Count}; len(sink.offered) != 3 || !slices.Equal(got, []int{1024, 1024, 452}) {
+		t.Fatalf("%d batches of %v", len(sink.offered), got)
+	}
+	for i, r := range sink.flows {
+		if r.DstPort != uint16(i) {
+			t.Fatalf("record %d has port %d", i, r.DstPort)
+		}
+	}
+
+	sink.offered, sink.flows = nil, nil
+	long := strings.Repeat("s", 2000)
+	for port := range uint16(1000) {
+		o.Record(flow(teamA, fmt.Sprint(long, port%500), "203.0.113.1", port))
+	}
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.offered) < 3 || len(sink.flows) != 1000 {
+		t.Fatalf("%d batches, %d records", len(sink.offered), len(sink.flows))
+	}
+	for _, b := range sink.offered {
+		if len(b.Body) > BatchBytes || len(b.Body) < BatchBytes-4096 && b.Count == sink.offered[0].Count {
+			t.Fatalf("a batch of %d records in %d bytes", b.Count, len(b.Body))
+		}
+	}
+}
+
+func TestBatchBodyIsACompactArrayInFieldOrder(t *testing.T) {
+	o, sink, c := testOutbox(t, nil)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	c.at = at
+	id := strings.Repeat("0123456789abcdef", 2)
+	o.Record(FlowRecord{
+		FlowID: id, Time: at, Team: teamA, Session: "s1", Protocol: "tcp", SourcePort: 40001,
+		Dst: netip.MustParseAddr("203.0.113.9"), DstPort: 443,
+	})
+	o.Record(FlowRecord{
+		FlowID: id, Time: at, Team: teamA, Session: "s1", Protocol: "tcp", SourcePort: 40001,
+		Dst: netip.MustParseAddr("203.0.113.9"), DstPort: 443, Bytes: 1200, End: at.Add(time.Second),
+	})
+	o.Dropped("aether-vm net.flood ", "aethervm1")
+	if err := o.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"flow_id":"0123456789abcdef0123456789abcdef","time":"2026-01-02T03:04:05Z","team":"taaaaaaaaaaaa","session":"s1","protocol":"tcp","source_port":40001,"dst":"203.0.113.9","dst_port":443,"bytes":0,"end":"0001-01-01T00:00:00Z"},` +
+		`{"flow_id":"0123456789abcdef0123456789abcdef","time":"2026-01-02T03:04:05Z","team":"taaaaaaaaaaaa","session":"s1","protocol":"tcp","source_port":40001,"dst":"203.0.113.9","dst_port":443,"bytes":1200,"end":"2026-01-02T03:04:06Z"}]`
+	if got := string(sink.offered[0].Body); got != want {
+		t.Fatalf("records = %s", got)
+	}
+	if id := sink.offered[0].ID; len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
+		t.Fatalf("batch ID = %q", id)
+	}
+	want = `[{"kind":"net.flood","team":"taaaaaaaaaaaa","session":"s1","at":"2026-01-02T03:04:05Z"}]`
+	if got := string(sink.notices[0].Body); got != want {
+		t.Fatalf("events = %s", got)
 	}
 }
 
@@ -441,6 +523,18 @@ func TestRunFlushesOnTimeAndAtTheEnd(t *testing.T) {
 	}
 	if err := o.Run(short, 0, nil); err == nil {
 		t.Fatal("no interval: no error")
+	}
+	// A record that comes in as a 9 s send begins would wait for it and
+	// then for a second one.
+	slow, _, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.SendTimeout = 9 * time.Second })
+	if err := slow.Run(short, time.Second, nil); err == nil {
+		t.Fatal("a 9 s send every second: no error")
+	}
+	even, _, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.SendTimeout = 5 * time.Second })
+	over, end := context.WithCancel(context.Background())
+	end()
+	if err := even.Run(over, 5*time.Second, nil); err != nil {
+		t.Fatalf("a 5 s send every 5 s: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

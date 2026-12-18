@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
@@ -256,21 +255,6 @@ func TestEventOf(t *testing.T) {
 		if got, ok := EventOf(prefix); ok {
 			t.Errorf("EventOf(%q) = %q", prefix, got)
 		}
-	}
-}
-
-func TestFlowRecordLineHoldsNoNameAndNoPayload(t *testing.T) {
-	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	line, err := FlowRecord{
-		Time: at, Team: teamA, Session: "s1", Protocol: "tcp", SourcePort: 40001,
-		Dst: netip.MustParseAddr("203.0.113.9"), DstPort: 443, Bytes: 1200, End: at.Add(time.Second),
-	}.Line()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"time":"2026-01-02T03:04:05Z","team":"taaaaaaaaaaaa","session":"s1","protocol":"tcp","source_port":40001,"dst":"203.0.113.9","dst_port":443,"bytes":1200,"end":"2026-01-02T03:04:06Z"}` + "\n"
-	if string(line) != want {
-		t.Fatalf("line = %s", line)
 	}
 }
 

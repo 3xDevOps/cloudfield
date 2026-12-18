@@ -76,43 +76,251 @@ func TestReadDropsReturnsTheReadError(t *testing.T) {
 	}
 }
 
-func TestTrackerRecordsAStartAndAnEnd(t *testing.T) {
-	o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.MaxRecords = 100 })
-	owners := map[netip.Addr]VMRef{
-		netip.MustParseAddr("10.200.0.6"):  {teamA, "s1"},
-		netip.MustParseAddr("10.200.0.10"): {teamB, "s1"},
-	}
-	tr := NewTracker(o, func(a netip.Addr) (VMRef, bool) { vm, ok := owners[a]; return vm, ok })
-	at := time.Unix(200000, 0).UTC()
-	a := Conn{Protocol: 6, Src: netip.MustParseAddr("10.200.0.6"), SrcPort: 51000, NATPort: 40001, Dst: netip.MustParseAddr("203.0.113.9"), DstPort: 443, Bytes: 100, Start: at.Add(-time.Second)}
-	b := Conn{Protocol: 17, Src: netip.MustParseAddr("10.200.0.10"), SrcPort: 52000, NATPort: 40002, Dst: netip.MustParseAddr("203.0.113.53"), DstPort: 53}
-	host := Conn{Protocol: 6, Src: netip.MustParseAddr("192.0.2.77"), SrcPort: 1, Dst: netip.MustParseAddr("203.0.113.9"), DstPort: 22}
+type lease struct {
+	vm    VMRef
+	since time.Time
+}
 
-	tr.Observe([]Conn{a, b, host}, at)
-	a.Bytes = 9000
-	tr.Observe([]Conn{a, b, host}, at.Add(5*time.Second))
-	tr.Observe([]Conn{b, host}, at.Add(10*time.Second))
-	if err := o.Flush(context.Background()); err != nil {
-		t.Fatal(err)
+type leases map[netip.Addr]lease
+
+func (l leases) owner(addr netip.Addr, at time.Time) (VMRef, bool) {
+	held, ok := l[addr]
+	return held.vm, ok && !at.Before(held.since)
+}
+
+var (
+	trackStart = time.Unix(200000, 0).UTC()
+	addrA      = netip.MustParseAddr("10.200.0.6")
+	addrB      = netip.MustParseAddr("10.200.0.10")
+	farSide    = netip.MustParseAddr("203.0.113.9")
+)
+
+func testTracker(t *testing.T) (*Tracker, leases, func() []FlowRecord) {
+	t.Helper()
+	o, sink, _ := testOutbox(t, func(cfg *OutboxConfig) { cfg.MaxRecords, cfg.DistinctDst, cfg.DistinctPorts = 100, 100, 100 })
+	held := leases{addrA: {VMRef{teamA, "s1"}, trackStart.Add(-time.Hour)}, addrB: {VMRef{teamB, "s1"}, trackStart.Add(-time.Hour)}}
+	return NewTracker(o, held.owner), held, func() []FlowRecord {
+		t.Helper()
+		if err := o.Flush(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		out := sink.flows
+		sink.flows = nil
+		return out
 	}
-	want := []FlowRecord{
-		{Time: at.Add(-time.Second), Team: teamA, Session: "s1", Protocol: "tcp", SourcePort: 40001, Dst: a.Dst, DstPort: 443, Bytes: 100},
-		{Time: at, Team: teamB, Session: "s1", Protocol: "udp", SourcePort: 40002, Dst: b.Dst, DstPort: 53},
-		{Time: at.Add(-time.Second), Team: teamA, Session: "s1", Protocol: "tcp", SourcePort: 40001, Dst: a.Dst, DstPort: 443, Bytes: 9000, End: at.Add(10 * time.Second)},
+}
+
+func conn(id uint32, src netip.Addr, srcPort uint16) Conn {
+	return Conn{ID: id, Protocol: 6, Src: src, SrcPort: srcPort, NATPort: 40000 + srcPort, Dst: farSide, DstPort: 443}
+}
+
+// brief is a record without its random ID.
+func brief(r FlowRecord) FlowRecord {
+	r.FlowID = ""
+	return r
+}
+
+func TestTrackerRecordsAStartAndAnEndFromNotices(t *testing.T) {
+	tr, _, flush := testTracker(t)
+	c := conn(1, addrA, 1)
+	tr.Opened(c, trackStart)
+	tr.Opened(Conn{ID: 2, Protocol: 6, Src: netip.MustParseAddr("192.0.2.77"), SrcPort: 1, Dst: farSide, DstPort: 22}, trackStart)
+	started := flush()
+	if len(started) != 1 || len(started[0].FlowID) != 32 {
+		t.Fatalf("records at the start = %+v", started)
 	}
-	if !slices.Equal(sink.flows, want) {
-		t.Fatalf("flows = %+v\nwant    %+v", sink.flows, want)
+	want := FlowRecord{Time: trackStart, Team: teamA, Session: "s1", Protocol: "tcp", SourcePort: 40001, Dst: farSide, DstPort: 443}
+	if brief(started[0]) != want {
+		t.Fatalf("start = %+v\nwant    %+v", started[0], want)
 	}
-	// The same five values again are a new connection.
-	tr.Observe([]Conn{a, b, host}, at.Add(15*time.Second))
-	if err := o.Flush(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(sink.flows) != 4 || !sink.flows[3].End.IsZero() {
-		t.Fatalf("flows = %+v", sink.flows)
+	c.Bytes, c.Start = 9000, trackStart.Add(-time.Millisecond)
+	tr.Closed(c, trackStart.Add(40*time.Millisecond))
+	ended := flush()
+	want.Bytes, want.End = 9000, trackStart.Add(40*time.Millisecond)
+	if len(ended) != 1 || brief(ended[0]) != want || ended[0].FlowID != started[0].FlowID {
+		t.Fatalf("end = %+v\nwant  %+v under %s", ended, want, started[0].FlowID)
 	}
 	if got := protocolName(47); got != "ip-47" {
 		t.Fatalf("protocolName(47) = %q", got)
+	}
+}
+
+// A connection that was gone before its first notice was read is still
+// recorded, as a start and an end of one flow, when its start is known.
+func TestTrackerRecordsAConnectionItNeverSawOpen(t *testing.T) {
+	tr, _, flush := testTracker(t)
+	c := conn(1, addrB, 7)
+	c.Bytes, c.Start = 120, trackStart
+	tr.Closed(c, trackStart.Add(3*time.Millisecond))
+	got := flush()
+	if len(got) != 2 || got[0].FlowID != got[1].FlowID || got[0].Team != teamB {
+		t.Fatalf("records = %+v", got)
+	}
+	if !got[0].End.IsZero() || got[0].Bytes != 0 || !got[1].End.Equal(trackStart.Add(3*time.Millisecond)) || got[1].Bytes != 120 || !got[1].Time.Equal(trackStart) {
+		t.Fatalf("records = %+v", got)
+	}
+	c = conn(2, addrB, 8)
+	tr.Closed(c, trackStart)
+	tr.Reconcile([]Conn{conn(3, addrB, 9)}, trackStart.Add(time.Second))
+	if got := flush(); len(got) != 0 || tr.Unstamped() != 2 {
+		t.Fatalf("with no start: %+v, %d unstamped", got, tr.Unstamped())
+	}
+}
+
+// The same addresses and ports come back from the VM of another team
+// that was given the address: its connection is its own, and the one
+// before it ends.
+func TestTrackerGivesAReusedTupleToItsNewTeam(t *testing.T) {
+	for name, reopen := range map[string]func(*Tracker, Conn, time.Time){
+		"by a notice":  func(tr *Tracker, c Conn, at time.Time) { tr.Opened(c, at) },
+		"by a reading": func(tr *Tracker, c Conn, at time.Time) { c.Start = at; tr.Reconcile([]Conn{c}, at.Add(time.Second)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr, held, flush := testTracker(t)
+			tr.Opened(conn(1, addrA, 1), trackStart)
+			first := flush()[0]
+			held[addrA] = lease{VMRef{teamB, "s9"}, trackStart.Add(10 * time.Second)}
+			reopen(tr, conn(2, addrA, 1), trackStart.Add(11*time.Second))
+			got := flush()
+			if len(got) != 2 {
+				t.Fatalf("records = %+v", got)
+			}
+			if got[0].FlowID != first.FlowID || got[0].Team != teamA || got[0].End.IsZero() {
+				t.Fatalf("the first connection's end = %+v", got[0])
+			}
+			if got[1].FlowID == first.FlowID || got[1].Team != teamB || got[1].Session != "s9" || !got[1].End.IsZero() {
+				t.Fatalf("the second connection's start = %+v", got[1])
+			}
+		})
+	}
+}
+
+// A connection the table still holds from before an address changed
+// hands is not the new VM's.
+func TestTrackerKeepsAnOldConnectionFromANewOwner(t *testing.T) {
+	tr, held, flush := testTracker(t)
+	old := conn(1, addrA, 1)
+	tr.Opened(old, trackStart)
+	tr.Ended(VMRef{teamA, "s1"}, trackStart.Add(5*time.Second))
+	if got := flush(); len(got) != 2 || !got[1].End.Equal(trackStart.Add(5*time.Second)) {
+		t.Fatalf("records = %+v", got)
+	}
+	held[addrA] = lease{VMRef{teamB, "s9"}, trackStart.Add(10 * time.Second)}
+	old.Start, old.Bytes = trackStart, 500
+	tr.Reconcile([]Conn{old}, trackStart.Add(20*time.Second))
+	tr.Closed(old, trackStart.Add(30*time.Second))
+	if got := flush(); len(got) != 0 {
+		t.Fatalf("the new owner got %+v", got)
+	}
+}
+
+// The table can give a new connection the number of one that is gone:
+// with another start it is another connection.
+func TestTrackerTellsAReusedNumberByItsStart(t *testing.T) {
+	tr, _, flush := testTracker(t)
+	c := conn(1, addrA, 1)
+	c.Start = trackStart
+	tr.Reconcile([]Conn{c}, trackStart.Add(time.Second))
+	tr.Reconcile([]Conn{c}, trackStart.Add(2*time.Second))
+	if got := flush(); len(got) != 1 {
+		t.Fatalf("one connection read twice = %+v", got)
+	}
+	c.Start = trackStart.Add(3 * time.Second)
+	tr.Reconcile([]Conn{c}, trackStart.Add(4*time.Second))
+	got := flush()
+	if len(got) != 2 || got[0].End.IsZero() || !got[1].End.IsZero() || got[0].FlowID == got[1].FlowID {
+		t.Fatalf("records = %+v", got)
+	}
+}
+
+// The end of one VM ends no connection of another session of its team.
+func TestEndedEndsOneVM(t *testing.T) {
+	tr, held, flush := testTracker(t)
+	held[addrB] = lease{VMRef{teamA, "s2"}, trackStart.Add(-time.Hour)}
+	tr.Opened(conn(1, addrA, 1), trackStart)
+	tr.Opened(conn(2, addrB, 2), trackStart)
+	flush()
+	tr.Ended(VMRef{teamA, "s1"}, trackStart.Add(time.Second))
+	if got := flush(); len(got) != 1 || got[0].Session != "s1" {
+		t.Fatalf("ended = %+v", got)
+	}
+}
+
+func TestTrackerReconcilesAReading(t *testing.T) {
+	tr, _, flush := testTracker(t)
+	lostEnd, kept := conn(1, addrA, 1), conn(2, addrA, 2)
+	tr.Opened(lostEnd, trackStart)
+	tr.Opened(kept, trackStart)
+	flush()
+
+	taken := trackStart.Add(10 * time.Second)
+	// After the reading began, one connection opened and one closed.
+	late, closing := conn(4, addrB, 4), conn(5, addrB, 5)
+	tr.Opened(closing, trackStart.Add(time.Second))
+	tr.Opened(late, taken.Add(time.Millisecond))
+	closing.Start = trackStart.Add(time.Second)
+	tr.Closed(closing, taken.Add(2*time.Millisecond))
+	flush()
+
+	lostStart := conn(3, addrB, 3)
+	lostStart.Start, lostStart.Bytes = trackStart.Add(2*time.Second), 70
+	kept.Start, kept.Bytes = trackStart.Add(-time.Millisecond), 800
+	tr.Reconcile([]Conn{kept, lostStart, closing}, taken)
+	got := flush()
+	if len(got) != 2 {
+		t.Fatalf("records = %+v", got)
+	}
+	slices.SortFunc(got, func(a, b FlowRecord) int { return int(a.SourcePort) - int(b.SourcePort) })
+	if got[0].SourcePort != 40001 || !got[0].End.Equal(taken) {
+		t.Fatalf("the connection the reading lacks = %+v", got[0])
+	}
+	if got[1].SourcePort != 40003 || !got[1].Time.Equal(lostStart.Start) || got[1].Bytes != 70 || !got[1].End.IsZero() {
+		t.Fatalf("the connection only the reading has = %+v", got[1])
+	}
+
+	// The next reading has none of them.
+	tr.Reconcile(nil, taken.Add(10*time.Second))
+	got = flush()
+	slices.SortFunc(got, func(a, b FlowRecord) int { return int(a.SourcePort) - int(b.SourcePort) })
+	var ports []uint16
+	for _, r := range got {
+		if r.End.IsZero() {
+			t.Fatalf("an end with no time: %+v", r)
+		}
+		ports = append(ports, r.SourcePort)
+	}
+	if !slices.Equal(ports, []uint16{40002, 40003, 40004}) || got[0].Bytes != 800 {
+		t.Fatalf("ends = %+v", got)
+	}
+}
+
+func TestCheckConnStamps(t *testing.T) {
+	proc := t.TempDir()
+	dir := filepath.Join(proc, "sys/net/netfilter")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CheckConnStamps(proc); err == nil {
+		t.Fatal("no files: no error")
+	}
+	write("nf_conntrack_acct", "1\n")
+	write("nf_conntrack_timestamp", "0\n")
+	if err := CheckConnStamps(proc); err == nil || !strings.Contains(err.Error(), "nf_conntrack_timestamp") {
+		t.Fatalf("no stamps: %v", err)
+	}
+	write("nf_conntrack_timestamp", "1\n")
+	if err := CheckConnStamps(proc); err != nil {
+		t.Fatal(err)
+	}
+	write("nf_conntrack_acct", "0\n")
+	if err := CheckConnStamps(proc); err == nil || !strings.Contains(err.Error(), "nf_conntrack_acct") {
+		t.Fatalf("no byte counts: %v", err)
 	}
 }
 
