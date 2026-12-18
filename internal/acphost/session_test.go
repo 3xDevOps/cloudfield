@@ -2125,3 +2125,41 @@ func TestDurableImageFailureHoldsKeeperAck(t *testing.T) {
 		t.Fatal("acknowledged a missing image")
 	}
 }
+
+func TestDurableHistoryRefusesIdlePromptBeforeStartingAnotherTurn(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
+		t.Error("agent received a prompt after a history error")
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, _ := startMock(t, m, Config{DurableHistory: true})
+	before, _, _ := s.log.state()
+	s.mu.Lock()
+	s.historyErr = fs.ErrPermission
+	s.mu.Unlock()
+	if sent, err := s.PromptIdle(t.Context(), textPrompt("reminder"), nil); sent || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("sent = %t, err = %v", sent, err)
+	}
+	if after, _, open := s.log.state(); open || after.Seq != before.Seq {
+		t.Fatalf("refused prompt changed the log: %d to %d, open = %t", before.Seq, after.Seq, open)
+	}
+}
+
+func TestDurableHistoryRecordsAnOversizedItemOnce(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	s, rec := startMock(t, m, Config{DurableHistory: true})
+	if err := s.Record(Notice{Title: "large", Description: strings.Repeat("x", MaxItemBytes)}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.flushText() {
+		t.Fatal("the keeper cannot advance past the truncated item")
+	}
+	notices := ofKind(items(t, s), KindNotice)
+	if len(notices) == 0 || !notices[len(notices)-1].Truncated {
+		t.Fatal("no record of the oversized item")
+	}
+	if _, err := s.Prompt(t.Context(), textPrompt("next"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+}

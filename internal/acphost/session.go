@@ -952,6 +952,15 @@ func (s *Session) emitLocked(it Item) {
 
 func (s *Session) appendHistoryLocked(it *Item) error {
 	err := s.log.Append(it)
+	// Replaying an unencodable frame cannot make it fit. Record the gap
+	// itself so the keeper can advance past it after a successful sync.
+	if s.cfg.DurableHistory && errors.Is(err, errItemPayload) {
+		s.logger.Warn("acphost: truncated conversation item", "kind", it.Kind, "error", err)
+		*it = Item{Turn: it.Turn, Kind: KindNotice, Truncated: true, Notice: &Notice{
+			Severity: "warning", Title: "A conversation item could not be recorded in full",
+		}}
+		err = s.log.Append(it)
+	}
 	if err != nil && s.cfg.DurableHistory && s.historyErr == nil {
 		s.historyErr = err
 	}

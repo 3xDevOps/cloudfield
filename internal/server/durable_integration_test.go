@@ -45,86 +45,88 @@ func BenchmarkDatabaseCommit(b *testing.B) {
 // Run with -benchtime=100x. The parent owns the acknowledgement stream.
 // SIGKILL leaves the WAL and terminal recording exactly as the writer left them.
 func BenchmarkControllerRestart(b *testing.B) {
-	root := b.TempDir()
 	count := 0
 	for b.Loop() {
-		func() {
-			dir, err := os.MkdirTemp(root, "restart-")
-			if err != nil {
-				b.Fatal(err)
-			}
-			cmd := exec.CommandContext(b.Context(), os.Args[0], "-test.run=^TestControllerWriter$", "--", dir)
-			cmd.Stderr = os.Stderr
-			pipe, err := cmd.StdoutPipe()
-			if err != nil {
-				b.Fatal(err)
-			}
-			if err := cmd.Start(); err != nil {
-				b.Fatal(err)
-			}
-			scan := bufio.NewScanner(pipe)
-			var acks []string
-			var killed bool
-			for scan.Scan() {
-				line := scan.Text()
-				if !strings.HasPrefix(line, "ack ") {
-					b.Log(line)
-					continue
-				}
-				acks = append(acks, line)
-				if !killed && len(acks) >= 6+count%7 {
-					if err := cmd.Process.Kill(); err != nil {
-						b.Fatal(err)
-					}
-					killed = true
-				}
-			}
-			err = cmd.Wait()
-			var exit *exec.ExitError
-			if !killed || scan.Err() != nil || !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-				b.Fatalf("writer exit %v, reading acknowledgements: %v", err, scan.Err())
-			}
-			s, err := New(b.Context(), Config{DataDir: dir, Runtime: workspaceDeletionRuntime{}, DurableCommits: true})
-			if err != nil {
-				b.Fatal(err)
-			}
-			defer func() { _ = s.Close() }()
-			win, err := s.pty.Replay("writer")
-			if err != nil {
-				b.Fatal(err)
-			}
-			out, err := io.ReadAll(win.Reader)
-			_ = win.Reader.Close()
-			if err != nil {
-				b.Fatal(err)
-			}
-			var expected strings.Builder
-			for _, line := range acks {
-				parts := strings.Fields(line)
-				switch parts[1] {
-				case "member":
-					m, err := s.db.GetMember(b.Context(), domain.MemberID(parts[2]))
-					if err != nil || m.DisplayName != parts[3] {
-						b.Fatalf("%s missing after restart: %v", line, err)
-					}
-				case "event":
-					e, err := s.log.Get(b.Context(), parts[2])
-					if err != nil || e.RunID != "writer" || e.Type != events.TypeRunTitle {
-						b.Fatalf("%s missing after restart: %v", line, err)
-					}
-				case "terminal":
-					expected.WriteString(parts[2] + "\r\n")
-				default:
-					b.Fatalf("unexpected acknowledgement %q", line)
-				}
-			}
-			if !strings.HasPrefix(string(out), expected.String()) {
-				b.Fatalf("terminal got %q, want prefix %q", out, expected.String())
-			}
-			count += len(acks)
-		}()
+		count += checkControllerRestart(b, 6+count%7)
 	}
 	b.ReportMetric(float64(count), "acks")
+}
+
+func TestDurableControllerRestart(t *testing.T) {
+	checkControllerRestart(t, 6)
+}
+
+func checkControllerRestart(t testing.TB, stopAfter int) int {
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestControllerWriter$", "--", dir)
+	cmd.Stderr = os.Stderr
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	scan := bufio.NewScanner(pipe)
+	var acks []string
+	var killed bool
+	for scan.Scan() {
+		line := scan.Text()
+		if !strings.HasPrefix(line, "ack ") {
+			t.Log(line)
+			continue
+		}
+		acks = append(acks, line)
+		if !killed && len(acks) >= stopAfter {
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			killed = true
+		}
+	}
+	err = cmd.Wait()
+	var exit *exec.ExitError
+	if !killed || scan.Err() != nil || !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("writer exit %v, reading acknowledgements: %v", err, scan.Err())
+	}
+	s, err := New(t.Context(), Config{DataDir: dir, Runtime: workspaceDeletionRuntime{}, DurableCommits: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	win, err := s.pty.Replay("writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(win.Reader)
+	_ = win.Reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected strings.Builder
+	for _, line := range acks {
+		parts := strings.Fields(line)
+		switch parts[1] {
+		case "member":
+			m, err := s.db.GetMember(t.Context(), domain.MemberID(parts[2]))
+			if err != nil || m.DisplayName != parts[3] {
+				t.Fatalf("%s missing after restart: %v", line, err)
+			}
+		case "event":
+			e, err := s.log.Get(t.Context(), parts[2])
+			if err != nil || e.RunID != "writer" || e.Type != events.TypeRunTitle {
+				t.Fatalf("%s missing after restart: %v", line, err)
+			}
+		case "terminal":
+			expected.WriteString(parts[2] + "\r\n")
+		default:
+			t.Fatalf("unexpected acknowledgement %q", line)
+		}
+	}
+	if !strings.HasPrefix(string(out), expected.String()) {
+		t.Fatalf("terminal got %q, want prefix %q", out, expected.String())
+	}
+	return len(acks)
 }
 
 func TestControllerWriter(t *testing.T) {

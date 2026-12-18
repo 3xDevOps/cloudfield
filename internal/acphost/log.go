@@ -17,6 +17,7 @@ import (
 	"time"
 )
 
+var errItemPayload = errors.New("acphost: invalid history item")
 var ErrLogClosed = errors.New("acphost: item log closed")
 var ErrLogReadOnly = errors.New("acphost: item log opened read-only")
 var ErrHistoryExpired = errors.New("acphost: requested conversation history has expired")
@@ -220,10 +221,10 @@ func (l *Log) Append(it *Item) error {
 	}
 	b, err := it.encode()
 	if err != nil {
-		return fmt.Errorf("acphost: encode item: %w", err)
+		return fmt.Errorf("%w: encode item: %w", errItemPayload, err)
 	}
 	if len(b) > MaxItemBytes {
-		return fmt.Errorf("acphost: encoded item exceeds %d bytes", MaxItemBytes)
+		return fmt.Errorf("%w: encoded item exceeds %d bytes", errItemPayload, MaxItemBytes)
 	}
 	b = append(b, '\n')
 	if n, appendErr := l.f.Write(b); appendErr != nil || n != len(b) {
