@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -507,7 +508,7 @@ var g5 = []ruleCase{
 		withdraw := b.order(b.b.team, workercheck.ActionWithdraw, 7, 2)
 		order := b.removal("remove-b", b.b.team, 7, 2)
 		deny := b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.b.team.String()} })
-		lower := b.limitsOf(b.b.team, 2, func(d *operator.LimitsDocument) { d.Limits.VCPUs = 1 })
+		lower := b.limitsOf(b.b.team, 2, func(d *limitsv1.Document) { d.Limits.VCPUs = 1 })
 
 		// A controller link takes a certificate when it opens and a grant,
 		// a lease or a statement with a create. None of the fleet's
@@ -536,8 +537,8 @@ var g5 = []ruleCase{
 		refused(t, "a deny list signed by a controller", b.denied(own(signed.DenyList, workercheck.DenyList{
 			Version: 1, Operator: operatorName, CellID: cell, Seq: 1, IssuedAt: signed.At(start), Teams: []string{b.b.team.String()},
 		})), workercheck.ErrDocument)
-		refused(t, "limits signed by a controller", b.policy(signed.Limits, own(signed.Limits, operator.LimitsDocument{
-			Version: 1, MinReader: 1, Operator: operatorName, TeamID: b.a.team.String(), Seq: 2, IssuedAt: start, NotAfter: start.Add(time.Hour),
+		refused(t, "limits signed by a controller", b.policy(signed.Limits, own(signed.Limits, limitsv1.Document{
+			Version: 1, MinReader: 1, Operator: operatorName, TeamID: b.a.team.String(), Seq: 2, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Hour)),
 			Limits: operator.Limits{VCPUs: 64},
 		})), workercheck.ErrDocument)
 
