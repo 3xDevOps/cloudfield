@@ -862,7 +862,9 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	// path: here that path is the slot's own.
 	view.Binds = append(view.Binds, viewBind{Source: s.cgroup, Target: "/sys/fs/cgroup" + sessionCgroupParent})
 	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts, func(point string) string {
-		if isFile(point) {
+		// The copy at a quiesce reads the layer, not a file of the slot's
+		// own, so a file in a conversation directory stays the VM's.
+		if isFile(point) && !slices.ContainsFunc(s.rec.Conversations, func(dir string) bool { return beneath(point, dir) }) {
 			return s.file(point)
 		}
 		return ""

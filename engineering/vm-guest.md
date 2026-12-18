@@ -1905,7 +1905,10 @@ in:
   the helper's own copy, to write: PID 1 copies the VM's file once, with
   its owner and mode, to `helpers/<run>.files/` on the data disk, as it
   copies a seed. A boot keeps the copy and `RemoveHelper` removes it. The
-  session's file and another helper's copy do not change with it;
+  session's file and another helper's copy do not change with it. A file
+  mounted inside a conversation directory is bound read-only instead: the
+  copy at a quiesce reads the helper's layer and would pass over a copy of
+  the helper's own;
 - each file it writes through, from where PID 1 bound it, in place of such
   a copy;
 - each tree over the target of the checkout it is cut from, and every
@@ -2098,7 +2101,10 @@ PID 1 runs for a quiesced helper, copies them into the VM's own directories:
   the layer.
 - A file goes where the VM has none: PID 1 writes it beside its place
   under `.<name>.helper-<run>-<random>`, made with `O_EXCL`, and links it
-  there, which fails if the VM got a file there meanwhile. Where the
+  there, which fails if the VM got an entry there meanwhile: PID 1 then
+  looks at the place again without following a link, keeps a regular
+  file, refuses anything else, and fails, for a repeat, when the place is
+  free again. Where the
   helper's marker, `helpers/<run>.copied`, lists the path from an earlier
   copy of this helper and the place still holds that copy, the new file
   replaces it by rename. A regular file the VM holds from anyone else,
@@ -2113,22 +2119,36 @@ PID 1 runs for a quiesced helper, copies them into the VM's own directories:
   a regular file with that content: the home's file service numbers its
   files anew after a boot and a file can be given another's times, so
   neither tells the two apart. A place that holds something else is kept,
-  and the marker forgets it. Between that comparison and the rename the
-  session can still put a file there, which the rename then replaces.
+  and the marker forgets it. PID 1 compares again once its own file is
+  written beside the place, right before the rename; between that
+  comparison and the rename the session can still put a file there, which
+  the rename then replaces.
 - Before anything of a file reaches the VM's directory, PID 1 appends the
   file's path, the name beside it and the size and SHA-256 of what it is
-  about to be to `helpers/<run>.copying` and syncs that. Every copy first
-  settles each line an earlier one left there, which is one of three: a
-  file that never reached the VM's directory leaves nothing to remove and
-  its place as it was; a file written beside its place and not yet there
-  is removed; a file that reached its place, which then holds exactly the
-  recorded content, is taken as the helper's, and what is left beside it
-  is removed. A line the guest stopped in is passed over: nothing of its
-  file was written yet. Then the copy writes the marker and removes the
-  record. So after a guest that stopped, a repeat leaves every file either
-  the helper's and listed, or untouched, and nothing beside a place. The
-  copy removes and replaces no file but these: the name beside a place has
-  a part no process of the VM knows before the file exists.
+  about to be to `helpers/<run>.copying`, on a line of its own, and syncs
+  that. It appends and syncs a second line for the file, published, once
+  the link to the place succeeded and before the name beside it is
+  removed, or right before a rename over the helper's earlier copy. The
+  place is the helper's from the link on, in the marker too, whatever the
+  removal of the name beside it returns.
+- Every copy first settles each file an earlier one left in that record.
+  It removes the name beside the place, and takes the place as the
+  helper's in two cases only: the name beside it was still there and was
+  the same file as the place, by device and inode read together; or the
+  file has its published line and the place holds exactly the recorded
+  content. A file with neither never reached its place as far as the
+  record says, and what the place holds is kept: content alone does not
+  tell, since the session can write the same bytes, such as an empty
+  file. Equal content at a place after a published line may be a file the
+  session put there since, and a later copy that replaces it loses no
+  bytes of it. A line the guest stopped in is passed over: nothing of its
+  step was done yet.
+- A copy that ended writes the marker and removes the record; a copy
+  that failed keeps the record for the next one. So after a guest that
+  stopped, a repeat leaves every file either the helper's and listed, or
+  untouched, and nothing beside a place. The copy removes and replaces
+  no file but these: the name beside a place has a part no process of
+  the VM knows before the file exists.
 - It reads at most 4,096 entries of the layer, a batch at a time, and
   paths of at most 900 KiB together, so that its reply fits the client's
   limit of 1 MiB; past either the copy fails before it stands for the

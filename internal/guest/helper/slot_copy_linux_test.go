@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -336,6 +337,130 @@ func TestACopyThatStoppedIsEndedByTheNext(t *testing.T) {
 	}
 }
 
+func TestACopyWritesDownItsNextFileAfterALineItStoppedIn(t *testing.T) {
+	h := newCopyHost(t)
+	talks, layer := filepath.Join(h.home, ".agent/talks"), filepath.Join(h.upper, ".agent/talks")
+	one := filepath.Join(talks, "one.jsonl")
+	h.write(t, h.intents, `{"path":"`+one+`","temp":".one`)
+	h.write(t, filepath.Join(layer, "one.jsonl"), "one")
+	if got := h.copy(t); !slices.Equal(got.Copied, []string{one}) {
+		t.Fatalf("the copy after a line the guest stopped in: %+v", got)
+	}
+	// Each later copy stops too, the second after it replaced its own file.
+	for _, more := range []string{"one and more", "one, once more"} {
+		h.stopped()
+		h.write(t, filepath.Join(layer, "one.jsonl"), more)
+		if got := h.copy(t); !slices.Equal(got.Copied, []string{one}) || h.read(one) != more {
+			t.Fatalf("the copy after one that stopped too: %+v, and the home reads %q", got, h.read(one))
+		}
+	}
+}
+
+// actsOnce is a context under which act runs once, when the file at path
+// holds something.
+type actsOnce struct {
+	context.Context
+	path string
+	act  func() error
+	done *bool
+}
+
+func (a actsOnce) Err() error {
+	if info, err := os.Stat(a.path); err == nil && info.Size() > 0 && !*a.done {
+		*a.done = true
+		return a.act()
+	}
+	return nil
+}
+
+func (h *copyHost) copyWhile(t *testing.T, act func() error) copied {
+	t.Helper()
+	got, err := copyConversations(actsOnce{t.Context(), h.intents, act, new(bool)}, h.rec, func(int) string { return h.upper }, &h.mark, h.intents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestACopyLooksAgainAtAPlaceTakenWhileItReadTheLayer(t *testing.T) {
+	for kind, enter := range map[string]func(place string) error{
+		"a file":      func(place string) error { return os.WriteFile(place, []byte("the session's"), 0o600) },
+		"a directory": func(place string) error { return os.Mkdir(place, 0o755) },
+		"a link":      func(place string) error { return os.Symlink("elsewhere", place) },
+	} {
+		h := newCopyHost(t)
+		talks, layer := filepath.Join(h.home, ".agent/talks"), filepath.Join(h.upper, ".agent/talks")
+		one := filepath.Join(talks, "one.jsonl")
+		h.write(t, filepath.Join(layer, "one.jsonl"), "one")
+		// The entry is made once the copy wrote down what it is about to do.
+		got := h.copyWhile(t, func() error { return enter(one) })
+		kept, refused := slices.Equal(got.Kept, []string{one}), len(got.Refused) == 1 && got.Refused[0].Path == one
+		if len(got.Copied) != 0 || kept != (kind == "a file") || refused == kept {
+			t.Errorf("a place that got %s: %+v", kind, got)
+		}
+		if names := h.names(t, talks); len(names) != 1 || len(h.mark.Files) != 0 {
+			t.Errorf("a place that got %s: the copy left %v in the home and %v in its marker", kind, names, h.mark.Files)
+		}
+	}
+}
+
+func TestACopyKeepsAFileTheSessionWroteWhileItReadTheLayer(t *testing.T) {
+	h := newCopyHost(t)
+	talks, layer := filepath.Join(h.home, ".agent/talks"), filepath.Join(h.upper, ".agent/talks")
+	one := filepath.Join(talks, "one.jsonl")
+	h.write(t, filepath.Join(layer, "one.jsonl"), "one")
+	h.copy(t)
+	if err := os.Remove(h.intents); err != nil {
+		t.Fatal(err)
+	}
+	h.write(t, filepath.Join(layer, "one.jsonl"), "one and more")
+	// The session writes the place once the copy wrote down what it is
+	// about to do.
+	got := h.copyWhile(t, func() error { return os.WriteFile(one, []byte("the session's"), 0o600) })
+	if len(got.Copied) != 0 || !slices.Equal(got.Kept, []string{one}) || h.read(one) != "the session's" {
+		t.Fatalf("the copy: %+v, and the home reads %q", got, h.read(one))
+	}
+	if names := h.names(t, talks); len(names) != 1 || len(h.mark.Files) != 0 {
+		t.Fatalf("the copy left %v in the home and %v in its marker", names, h.mark.Files)
+	}
+}
+
+func TestACopyThatStoppedTakesOnlyThePlacesItReached(t *testing.T) {
+	h := newCopyHost(t)
+	talks, layer := filepath.Join(h.home, ".agent/talks"), filepath.Join(h.upper, ".agent/talks")
+	one, two := filepath.Join(talks, "one.jsonl"), filepath.Join(talks, "two.jsonl")
+	var lines []byte
+	for path, temp := range map[string]string{one: ".one.jsonl.helper-a-never", two: ".two.jsonl.helper-a-linked"} {
+		line, err := json.Marshal(copyIntent{Path: path, Temp: temp, File: copiedFile{Sum: sumOf(t, "")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(append(lines, line...), '\n')
+	}
+	h.write(t, h.intents, string(lines))
+	// The guest stopped before anything of the first file reached the home,
+	// and the session then wrote a file of the same content there. It
+	// stopped right after it linked the second to its place.
+	h.write(t, one, "")
+	h.write(t, two, "")
+	if err := os.Link(two, filepath.Join(talks, ".two.jsonl.helper-a-linked")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one.jsonl", "two.jsonl"} {
+		h.write(t, filepath.Join(layer, name), "the helper's")
+	}
+	got := h.copy(t)
+	if !slices.Equal(got.Copied, []string{two}) || !slices.Equal(got.Kept, []string{one}) {
+		t.Fatalf("the copy after one that stopped: %+v", got)
+	}
+	if got := []string{h.read(one), h.read(two)}; !slices.Equal(got, []string{"", "the helper's"}) {
+		t.Fatalf("the home reads %q", got)
+	}
+	if names := h.names(t, talks); !slices.Equal(names, []string{"one.jsonl", "two.jsonl"}) {
+		t.Fatalf("the directory holds %v", names)
+	}
+}
+
 func sumOf(t *testing.T, content string) string {
 	t.Helper()
 	sum, err := contentSum(t.Context(), strings.NewReader(content))
@@ -520,6 +645,101 @@ func TestACopyWithDiscardLeavesBehindWhatIsRefused(t *testing.T) {
 		if _, statErr := os.Stat(left); statErr == nil {
 			t.Fatalf("the removed helper left %s", filepath.Base(left))
 		}
+	}
+}
+
+func TestACopyThatFailedKeepsWhatItWroteDown(t *testing.T) {
+	ctx, home, vm := t.Context(), t.TempDir(), &countedSlots{layers: t.TempDir()}
+	table, err := newSlots(t.TempDir(), nil, slotCheckouts, vm.system())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := talksStart(home)
+	ref := req.GetHelper()
+	if err = table.start(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	layer := filepath.Join(vm.layers, "a", "0", ".agent/talks")
+	if err = os.MkdirAll(layer, 0o755); err == nil {
+		err = os.WriteFile(filepath.Join(layer, "one.jsonl"), []byte("one"), 0o600)
+	}
+	if err == nil {
+		err = table.quiesce(ctx, ref)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	intents := copyingPath(table.records, "a")
+	for _, discard := range []bool{false, true} {
+		// The call ends once the copy wrote down what it is about to do.
+		_, copyErr := table.copyHome(endsOnce{ctx, intents}, ref, discard)
+		if discard == (copyErr != nil) {
+			t.Fatalf("a copy whose call ended, with discard %v: %v", discard, copyErr)
+		}
+		if info, statErr := os.Stat(intents); statErr != nil || info.Size() == 0 {
+			t.Fatalf("after a copy that failed, with discard %v, what it wrote down: %v", discard, statErr)
+		}
+	}
+	if _, err = table.copyHome(ctx, ref, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(intents); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("after a copy that ended, what it wrote down: %v", err)
+	}
+}
+
+func TestAFileIsTheHelpersOnceItIsLinkedToItsPlace(t *testing.T) {
+	ctx, home, vm := t.Context(), t.TempDir(), &countedSlots{layers: t.TempDir()}
+	table, err := newSlots(t.TempDir(), nil, slotCheckouts, vm.system())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := talksStart(home)
+	ref := req.GetHelper()
+	if err = table.start(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	layer, talks := filepath.Join(vm.layers, "a", "0", ".agent/talks"), filepath.Join(home, ".agent/talks")
+	one := filepath.Join(talks, "one.jsonl")
+	if err = os.MkdirAll(layer, 0o755); err == nil {
+		err = os.WriteFile(filepath.Join(layer, "one.jsonl"), []byte("one"), 0o600)
+	}
+	if err == nil {
+		err = table.quiesce(ctx, ref)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file the copy wrote beside the place cannot be removed, once.
+	removeBeside = func(int, string, int) error { return unix.EIO }
+	t.Cleanup(func() { removeBeside = unix.Unlinkat })
+	if _, err = table.copyHome(ctx, ref, false); !errors.Is(err, unix.EIO) {
+		t.Fatalf("a copy that could not remove its own file: %v", err)
+	}
+	removeBeside = unix.Unlinkat
+	if mark, readErr := readCopied(copiedPath(table.records, "a")); readErr != nil || mark.Files[one].Sum == "" {
+		t.Fatalf("after that copy the marker lists %v: %v", mark.Files, readErr)
+	}
+	if _, err = os.Stat(copyingPath(table.records, "a")); err != nil {
+		t.Fatalf("after that copy, what it wrote down: %v", err)
+	}
+	// The helper runs on and is quiesced again.
+	if err = table.setFrozen(ctx, ref, false); err == nil {
+		err = os.WriteFile(filepath.Join(layer, "one.jsonl"), []byte("one and more"), 0o600)
+	}
+	if err == nil {
+		err = table.quiesce(ctx, ref)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := table.copyHome(ctx, ref, false)
+	data, _ := os.ReadFile(one)
+	if err != nil || !slices.Equal(got.Copied, []string{one}) || len(got.Kept) != 0 || string(data) != "one and more" {
+		t.Fatalf("the copy after more work: %+v, %v, and the home reads %q", got, err, data)
+	}
+	if entries, _ := os.ReadDir(talks); len(entries) != 1 {
+		t.Fatalf("the home holds %v", entries)
 	}
 }
 

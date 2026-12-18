@@ -67,12 +67,18 @@ func (f copiedFile) from(st *unix.Stat_t) bool {
 
 // copyIntent is what a copy writes down, and syncs, before anything of a
 // file reaches the VM's directory: the file's path there, the name beside
-// it that the copy writes first, and the file it is about to be.
+// it that the copy writes first, and the file it is about to be. A second
+// line with Published set says the file reached its place by a link, or is
+// about to by a rename over the slot's earlier copy.
 type copyIntent struct {
-	Path string     `json:"path"`
-	Temp string     `json:"temp"`
-	File copiedFile `json:"file"`
+	Path      string     `json:"path"`
+	Temp      string     `json:"temp"`
+	File      copiedFile `json:"file"`
+	Published bool       `json:"published,omitempty"`
 }
+
+// removeBeside removes the file a copy wrote beside a place it then linked.
+var removeBeside = unix.Unlinkat
 
 func copiedPath(dir, run string) string { return filepath.Join(dir, run+".copied") }
 
@@ -189,8 +195,9 @@ func (c *homeCopy) holds(dir int, name string, want copiedFile) (bool, error) {
 }
 
 // settle ends what a copy that stopped left: it removes the files that
-// copy wrote beside their places, and takes a place as the slot's when it
-// holds exactly what that copy was about to put there.
+// copy wrote beside their places, and takes a place as the slot's when
+// that copy put its file there. Content alone does not say so: the VM can
+// write the same bytes to a place the copy never reached.
 func (c *homeCopy) settle(intents string) error {
 	data, err := os.ReadFile(intents)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -199,20 +206,29 @@ func (c *homeCopy) settle(intents string) error {
 	if err != nil {
 		return err
 	}
+	var left []copyIntent
+	published := map[string]bool{}
 	for line := range bytes.Lines(data) {
 		var in copyIntent
 		// Nothing of a file reached the VM before its line was whole.
 		if json.Unmarshal(line, &in) != nil {
 			continue
 		}
-		if err = c.settleFile(in); err != nil {
+		if in.Published {
+			published[in.Temp] = true
+		} else {
+			left = append(left, in)
+		}
+	}
+	for _, in := range left {
+		if err = c.settleFile(in, published[in.Temp]); err != nil {
 			return fmt.Errorf("%s: %w", in.Path, err)
 		}
 	}
 	return nil
 }
 
-func (c *homeCopy) settleFile(in copyIntent) error {
+func (c *homeCopy) settleFile(in copyIntent, published bool) error {
 	i := slices.IndexFunc(c.rec.Overlay, func(o string) bool { return beneath(in.Path, o) })
 	if i < 0 {
 		return nil
@@ -230,21 +246,39 @@ func (c *homeCopy) settleFile(in copyIntent) error {
 		return err
 	}
 	defer func() { _ = unix.Close(dir) }()
-	if err = unix.Unlinkat(dir, in.Temp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+	name := filepath.Base(in.Path)
+	// linked is a place that is the file the copy wrote beside it.
+	linked := false
+	var beside, place unix.Stat_t
+	if err = unix.Fstatat(dir, in.Temp, &beside, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		if err = unix.Fstatat(dir, name, &place, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+			linked = beside.Mode&unix.S_IFMT == unix.S_IFREG && beside.Dev == place.Dev && beside.Ino == place.Ino
+		} else if !errors.Is(err, unix.ENOENT) {
+			return err
+		}
+		err = unix.Unlinkat(dir, in.Temp, 0)
+	}
+	if err != nil && !errors.Is(err, unix.ENOENT) {
 		return err
 	}
-	held, err := c.holds(dir, filepath.Base(in.Path), in.File)
+	held := linked
+	if !held && published {
+		if held, err = c.holds(dir, name, in.File); err != nil {
+			return err
+		}
+	}
 	if held {
 		c.mark.Files[in.Path] = in.File
 	}
-	return err
+	return nil
 }
 
-// intend writes in down before the copy acts on it.
+// intend writes in down before the copy acts on it, on a line of its own
+// whatever the last write left.
 func (c *homeCopy) intend(in copyIntent) error {
 	line, err := json.Marshal(in)
 	if err == nil {
-		_, err = c.intents.Write(append(line, '\n'))
+		_, err = c.intents.Write(append(append([]byte{'\n'}, line...), '\n'))
 	}
 	if err == nil {
 		err = c.intents.Sync()
@@ -515,32 +549,61 @@ func (c *homeCopy) file(src int, name string, to *homeDir, at string, st *unix.S
 	if closeErr := into.Close(); err == nil {
 		err = closeErr
 	}
-	// taken is a place the VM got a file at since this copy looked.
-	taken := false
-	if err == nil {
-		if exists {
-			err = unix.Renameat(dir, own, dir, name)
-		} else {
-			err = unix.Linkat(dir, own, dir, name, 0)
-			if taken = errors.Is(err, unix.EEXIST); err == nil || taken {
-				err = unix.Unlinkat(dir, own, 0)
+	// taken is a place the VM got a regular file at since this copy
+	// looked, and other one it got anything else at.
+	taken, other := false, false
+	done := copyIntent{Path: at, Temp: own, File: next, Published: true}
+	switch {
+	case err != nil:
+	case exists:
+		// The read of the layer's file gave the VM time to write the place.
+		if ours, err = c.holds(dir, name, earlier); err == nil && ours {
+			if err = c.intend(done); err == nil {
+				err = unix.Renameat(dir, own, dir, name)
+			}
+		} else if taken = err == nil; taken {
+			delete(c.mark.Files, at)
+		}
+	default:
+		if err = unix.Linkat(dir, own, dir, name, 0); err == nil {
+			// The place is the slot's from here, whatever follows.
+			c.mark.Files[at] = next
+			c.out.Copied = append(c.out.Copied, at)
+			if err = c.intend(done); err == nil {
+				err = removeBeside(dir, own, 0)
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", at, err)
+			}
+			return nil
+		}
+		if errors.Is(err, unix.EEXIST) {
+			var now unix.Stat_t
+			if err = unix.Fstatat(dir, name, &now, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+				taken = now.Mode&unix.S_IFMT == unix.S_IFREG
+				other = !taken
 			}
 		}
 	}
-	switch {
-	case err == nil && taken:
-		c.out.Kept = append(c.out.Kept, at)
-		return nil
-	case errors.Is(err, unix.EISDIR) || errors.Is(err, unix.ENOTEMPTY):
-		_ = unix.Unlinkat(dir, own, 0)
-		c.refuse(at, "no regular file in the VM")
-		return nil
-	case err != nil:
-		_ = unix.Unlinkat(dir, own, 0)
-		return fmt.Errorf("%s: %w", at, err)
+	if errors.Is(err, unix.EISDIR) || errors.Is(err, unix.ENOTEMPTY) {
+		other, err = true, nil
 	}
-	c.mark.Files[at] = next
-	c.out.Copied = append(c.out.Copied, at)
+	if err == nil && !taken && !other {
+		c.mark.Files[at] = next
+		c.out.Copied = append(c.out.Copied, at)
+		return nil
+	}
+	if unlinkErr := unix.Unlinkat(dir, own, 0); err == nil && !errors.Is(unlinkErr, unix.ENOENT) {
+		err = unlinkErr
+	}
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s: %w", at, err)
+	case taken:
+		c.out.Kept = append(c.out.Kept, at)
+	default:
+		c.refuse(at, "no regular file in the VM")
+	}
 	return nil
 }
 
@@ -564,7 +627,8 @@ func (t *slots) copyHome(ctx context.Context, ref *guestpb.HelperRef, discard bo
 		return copied{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	got, err := copyConversations(ctx, s.rec, func(i int) string { return t.system.upper(s, i) }, &mark, intents)
-	if err != nil {
+	failed := err != nil
+	if failed {
 		if !discard {
 			err = fmt.Errorf("copy the conversations of helper %s: %w", s.rec.Run, err)
 		} else {
@@ -580,8 +644,8 @@ func (t *slots) copyHome(ctx context.Context, ref *guestpb.HelperRef, discard bo
 	if marshalErr == nil {
 		marshalErr = replaceAtomically(path, data)
 	}
-	// The marker lists what the intents were for.
-	if marshalErr == nil {
+	// The marker lists what the intents were for, unless the copy failed.
+	if marshalErr == nil && !failed {
 		if marshalErr = os.Remove(intents); errors.Is(marshalErr, fs.ErrNotExist) {
 			marshalErr = nil
 		}

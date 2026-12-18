@@ -445,7 +445,8 @@ func listenIn(pid int, port uint16) (net.Listener, error) {
 // each bound again: a layer shows its directory's own files, not what is
 // mounted beneath it. A directory is bound read-only. A file is one the
 // session's agent rewrites in place, so the slot gets a copy of its own to
-// write, which own names; own returns "" for a directory. A mount that
+// write, which own names; own returns "" for a directory, and for
+// a file the slot gets no copy of. A mount that
 // binds already cover, such as a file the slot writes through, or that lies
 // beneath one of them that is no layer, such as a private directory or a
 // tree, stays out, as does the guest's own.

@@ -40,6 +40,7 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	// comes after that mount.
 	req := homeStart("a")
 	req.Private = append(req.Private, "/home/dev/.local/bin/cache")
+	req.Conversations = []string{"/home/dev/.agent/talks"}
 	if err = table.start(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +52,7 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	mounts := map[string]bool{}
 	for _, point := range []string{
 		"/", "/home/dev", "/home/dev/.agent/login.json", "/home/dev/.agent/account.json", "/home/dev/.local/bin",
+		"/home/dev/.agent/talks/index.json",
 		"/home/dev/.agent/state", "/home/dev/.agent/state/inner",
 		"/home/dev/project", "/home/dev/project/vendor", privateDir + "/data", "/tmp",
 	} {
@@ -84,6 +86,11 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	// through is the helper's own copy, to write.
 	if b := at["/home/dev/.agent/account.json"]; b.Source != s.file("/home/dev/.agent/account.json") || b.ReadOnly || b.Source == s.file("/home/dev/.agent/login.json") {
 		t.Errorf("the VM's file /home/dev/.agent/account.json is bound as %+v, want the helper's own %s, writable", b, s.file("/home/dev/.agent/account.json"))
+	}
+	// One in a conversation directory stays the VM's: the copy at a quiesce
+	// reads the helper's layer.
+	if b := at["/home/dev/.agent/talks/index.json"]; b.Source != "/home/dev/.agent/talks/index.json" || !b.ReadOnly {
+		t.Errorf("the VM's file /home/dev/.agent/talks/index.json is bound as %+v, want itself, read-only", b)
 	}
 	if b := at["/home/dev/.local/bin"]; b.Source != "/home/dev/.local/bin" || !b.ReadOnly {
 		t.Errorf("the VM's mount /home/dev/.local/bin is bound as %+v, want itself, read-only", b)
