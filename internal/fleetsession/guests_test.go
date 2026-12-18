@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,8 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
@@ -67,12 +70,23 @@ type vms struct {
 	asked  []string
 	dialed []string
 	ended  chan string
+	// asking, when set, runs as a device's path is asked for. A device in
+	// held says on connecting that it was dialed and answers once its
+	// channel is closed, and one in refusing answers that it refuses.
+	asking     func(key string)
+	held       map[string]chan struct{}
+	connecting chan string
+	refusing   map[string]bool
 }
 
 func (v *vms) path(key string) (string, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.asked = append(v.asked, key)
+	asking := v.asking
+	v.mu.Unlock()
+	if asking != nil {
+		asking(key)
+	}
 	return filepath.Join(v.dir, key+".sock"), nil
 }
 
@@ -99,7 +113,16 @@ func (v *vms) serve(t *testing.T, key string) {
 				}
 				v.mu.Lock()
 				v.dialed = append(v.dialed, key+" "+strings.TrimSpace(line))
+				held, refusing := v.held[key], v.refusing[key]
 				v.mu.Unlock()
+				if held != nil {
+					v.connecting <- key
+					<-held
+				}
+				if refusing {
+					_, _ = io.WriteString(conn, "NO\n")
+					return
+				}
 				if _, writeErr := fmt.Fprintf(conn, "OK 1\n%s\n", key); writeErr != nil {
 					return
 				}
@@ -124,11 +147,45 @@ type guestHouse struct {
 
 func newGuestHouse(t *testing.T) *guestHouse {
 	t.Helper()
-	g := &guestHouse{house: newHouse(t), vms: &vms{dir: t.TempDir(), ended: make(chan string, 16)}}
+	g := &guestHouse{house: newHouse(t), vms: &vms{dir: t.TempDir(), ended: make(chan string, 16), connecting: make(chan string, 1)}}
 	for _, key := range []string{"run-9", teamA + "-run-1", teamA + "-run-2", teamA + "-run-4", teamB + "-run-1", teamB + "-run-3"} {
 		g.vms.serve(t, key)
 	}
 	return g
+}
+
+// replace puts the VM of session run of team at generation on the machine,
+// as its own records have it. It takes the locks a stream takes after it
+// asked for a device and before it asks its link again.
+func (g *guestHouse) replace(team, run string, generation int64) {
+	g.t.Helper()
+	g.vms.mu.Lock()
+	defer g.vms.mu.Unlock()
+	g.s.mu.Lock()
+	defer g.s.mu.Unlock()
+	if err := g.teams.Close(); err != nil {
+		g.t.Fatal(err)
+	}
+	path := filepath.Join(g.dir, "teams", team, "host", "generations.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	generations := map[string]int64{}
+	if err = json.Unmarshal(data, &generations); err != nil {
+		g.t.Fatal(err)
+	}
+	generations[run] = generation
+	if data, err = json.Marshal(generations); err != nil {
+		g.t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		g.t.Fatal(err)
+	}
+	g.teams = hostvm.NewTeams(g.engine, g.egress, g.group, func() scheduler.MachineStatus { return scheduler.MachineStatus{} }, g.dir, g.s.Team,
+		func(string) (func(), error) { return func() {}, nil })
+	g.t.Cleanup(func() { _ = g.teams.Close() })
+	g.service.teams = g.teams
 }
 
 // linked is a link of the controller of team that holds host, on a
@@ -331,5 +388,97 @@ func TestAStreamEndsWithItsLink(t *testing.T) {
 	}
 	if _, after := g.vms.reached(); !slices.Equal(after, before) {
 		t.Errorf("the refused streams reached %v, before them %v", after, before)
+	}
+}
+
+// A stream that cannot reach its VM's device, or that the device refuses,
+// is refused without the machine's reason.
+func TestAStreamThatCannotReachItsVMSaysNoPath(t *testing.T) {
+	g := newGuestHouse(t)
+	first, firstLink := g.linked(teamA, firstOfA)
+	other, otherLink := g.linked(teamB, onlyOfB)
+	if err := os.Remove(filepath.Join(g.vms.dir, teamA+"-run-1.sock")); err != nil {
+		t.Fatal(err)
+	}
+	g.vms.mu.Lock()
+	g.vms.refusing = map[string]bool{teamB + "-run-1": true}
+	g.vms.mu.Unlock()
+
+	var refusals []string
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		link *workercheck.Link
+	}{{"a VM with no device", first, firstLink}, {"a VM whose device refuses", other, otherLink}} {
+		conn, why := g.open(c.ctx, c.link, "run-1", 2, guest.APIPort)
+		if conn != nil || why == "" {
+			t.Errorf("a stream to %s was taken", c.name)
+		}
+		for _, told := range []string{g.vms.dir, ".sock", "connect", "refused", "no such file"} {
+			if strings.Contains(why, told) {
+				t.Errorf("a stream to %s was refused with %q", c.name, why)
+			}
+		}
+		refusals = append(refusals, why)
+	}
+	if refusals[0] != refusals[1] {
+		t.Errorf("the two refusals differ: %q", refusals)
+	}
+}
+
+// A stream reaches no VM that was replaced while it connected: not one
+// replaced before the device is dialed, and not one replaced before the
+// device answered. The connection it made is closed.
+func TestAStreamReachesNoVMReplacedAsItConnects(t *testing.T) {
+	g := newGuestHouse(t)
+	first, firstLink := g.linked(teamA, firstOfA)
+	other, otherLink := g.linked(teamB, onlyOfB)
+	ended := func(name, want string) {
+		t.Helper()
+		select {
+		case key := <-g.vms.ended:
+			if key != want {
+				t.Errorf("%s: the connection into %s ended, want %s", name, key, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: the connection into the replaced VM stayed open", name)
+		}
+	}
+
+	g.vms.mu.Lock()
+	g.vms.asking = func(key string) {
+		if key == teamA+"-run-1" {
+			g.replace(teamA, "run-1", 3)
+		}
+	}
+	g.vms.mu.Unlock()
+	if conn, why := g.open(first, firstLink, "run-1", 2, guest.APIPort); conn != nil {
+		t.Error("a stream reached a VM replaced before its device was dialed")
+	} else if strings.Contains(why, g.vms.dir) {
+		t.Errorf("a stream to a replaced VM was refused with %q", why)
+	}
+	ended("a VM replaced before its device was dialed", teamA+"-run-1")
+
+	release := make(chan struct{})
+	g.vms.mu.Lock()
+	g.vms.asking = nil
+	g.vms.held = map[string]chan struct{}{teamB + "-run-1": release}
+	g.vms.mu.Unlock()
+	go func() {
+		<-g.vms.connecting
+		g.replace(teamB, "run-1", 3)
+		close(release)
+	}()
+	if conn, why := g.open(other, otherLink, "run-1", 2, guest.APIPort); conn != nil {
+		t.Error("a stream reached a VM replaced before its device answered")
+	} else if strings.Contains(why, g.vms.dir) {
+		t.Errorf("a stream to a replaced VM was refused with %q", why)
+	}
+	ended("a VM replaced before its device answered", teamB+"-run-1")
+
+	// The VM that took its place is reached at its own generation only by
+	// what the checks record, which is still the one before.
+	if conn, _ := g.open(first, firstLink, "run-1", 3, guest.APIPort); conn != nil {
+		t.Error("a stream reached a VM at a generation the checks do not record")
 	}
 }

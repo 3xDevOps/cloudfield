@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
@@ -116,7 +118,9 @@ type guests struct {
 	vsock     func(key string) (string, error)
 }
 
-func (g guests) Vsock(run string, generation int64) (string, error) {
+// own is the engine's key of the VM of run at generation, while the link
+// may reach it.
+func (g guests) own(run string, generation int64) (string, error) {
 	l, err := g.residents.sessions.link(g.ctx)
 	if err != nil {
 		return "", fmt.Errorf("this link speaks for no team: %w", err)
@@ -134,9 +138,39 @@ func (g guests) Vsock(run string, generation int64) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the session has no VM of generation %d on this machine", generation)
 	}
+	return key, nil
+}
+
+var errUnreachable = errors.New("this machine cannot reach the session's VM")
+
+func (g guests) Vsock(run string, generation int64) (string, error) {
+	key, err := g.own(run, generation)
+	if err != nil {
+		return "", err
+	}
 	path, err := g.vsock(key)
 	if err != nil {
-		return "", errors.New("this machine cannot reach the session's VM")
+		return "", errUnreachable
 	}
 	return path, nil
+}
+
+// DialGuest connects to port in the link's own VM of run at generation.
+// The device's path outlasts the VM, so what the link may reach is asked
+// again once the device answered: a VM that was replaced, or a link that
+// ended, while the stream connected is not reached.
+func (g guests) DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error) {
+	path, err := g.Vsock(run, generation)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := guest.DialVsock(ctx, path, port)
+	if err != nil {
+		return nil, errUnreachable
+	}
+	if _, err = g.own(run, generation); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
