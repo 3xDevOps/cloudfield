@@ -27,6 +27,15 @@ terminal the same way before the definition is saved: it was made before
 those paths were hidden. `cloudfield agent add` is refused, with the
 reason, while that terminal cannot be stopped.
 
+A session is not stopped for a definition. `cloudfield agent add` is
+refused while a session or sign-in of another agent is open on your home
+and was started able to read the new login path, such as one under
+`~/.local/lib`, which every session reads. The refusal names the agent and
+the path. End those sessions, asleep ones included, or keep the login
+elsewhere, then add the agent again. A sign-in counts for ten minutes
+after it ends. An agent whose login no open session reads is added beside
+them.
+
 ## What a scoped session sees of the home
 
 The session's home is a directory of its own that the server keeps with

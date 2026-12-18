@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -256,12 +257,69 @@ func terminalHidden(homePath, home string, logins map[string][]string) ([]string
 	return hidden, nil
 }
 
+// reaches reports whether a session with the scope is exported rel, a
+// part of it, or a directory that holds it.
+func (h homeScope) reaches(rel string) bool {
+	if slices.ContainsFunc(h.denied, func(d string) bool { return rel == d || beneath(rel, d) }) {
+		return false
+	}
+	return slices.ContainsFunc(slices.Concat(h.write, h.read), func(p string) bool { return rel == p || beneath(rel, p) || beneath(p, rel) })
+}
+
+// sessionScopes is the scope of a session of each agent in logins that
+// member can run with one, by agent name.
+func (s *Scheduler) sessionScopes(ctx context.Context, member domain.MemberID, logins map[string][]string) map[string]homeScope {
+	scopes := map[string]homeScope{}
+	for agent := range logins {
+		profile, _, err := s.launchProfile(ctx, member, member, agent)
+		if err != nil {
+			continue
+		}
+		if scope, scopeErr := scopeFor(profile, false, false, false, logins); scopeErr == nil {
+			scopes[agent] = scope
+		}
+	}
+	return scopes
+}
+
+// loginInReachLocked refuses a definition of the agent name that keeps
+// its login at rels while a session or sign-in of another agent is open on
+// member's home and reaches one of them, or has no scope in scopes to
+// tell: its mounts were planned before rels held a login, and stay as
+// planned while it lives. One that is still starting counts, whatever it
+// has planned so far. s.mu is held.
+func (s *Scheduler) loginInReachLocked(member domain.MemberID, name string, rels []string, scopes map[string]homeScope) error {
+	open := map[string]bool{}
+	for _, e := range s.runs {
+		if e.memberID == member {
+			open[e.harness] = true
+		}
+	}
+	for _, sign := range s.loginSignIns {
+		if sign.member == member {
+			open[sign.agent] = true
+		}
+	}
+	delete(open, name)
+	for _, agent := range slices.Sorted(maps.Keys(open)) {
+		scope, known := scopes[agent]
+		for _, rel := range rels {
+			if !known || scope.reaches(rel) {
+				return fmt.Errorf("scheduler: %w cannot define %s while a session or sign-in of %s is open, which was started able to read ~/%s, where %s would keep its login; end it or keep the login elsewhere, then define %s again", ErrScopedSessions, name, agent, rel, name, name)
+			}
+		}
+	}
+	return nil
+}
+
 // DefineAgent runs store, which saves member's definition of the agent
 // name that keeps its login at credentialPaths. With scoped sessions, a
 // definition that changes the login paths a terminal hides first stops
 // member's terminal, which was made without them, and no terminal opens
 // until store returns: the next open makes one that hides them. A
-// terminal that cannot be stopped refuses the definition.
+// terminal that cannot be stopped refuses the definition, and so does an
+// open session or sign-in that reaches the login (loginInReachLocked):
+// none starts between that check and store.
 func (s *Scheduler) DefineAgent(ctx context.Context, member domain.MemberID, name string, credentialPaths []string, store func() error) error {
 	if !s.cfg.ScopedSessions {
 		return store()
@@ -273,15 +331,27 @@ func (s *Scheduler) DefineAgent(ctx context.Context, member domain.MemberID, nam
 	if err != nil {
 		return err
 	}
-	before := scopedTerminalPrefix(logins)
+	scopes, before := s.sessionScopes(ctx, member, logins), scopedTerminalPrefix(logins)
 	if logins[name], err = (harness.Profile{Name: name, CredentialPaths: credentialPaths}).LoginPaths(); err != nil {
 		return fmt.Errorf("scheduler: %w", err)
+	}
+	// Refused before the terminal is stopped for nothing.
+	s.mu.Lock()
+	err = s.loginInReachLocked(member, name, logins[name], scopes)
+	s.mu.Unlock()
+	if err != nil {
+		return err
 	}
 	if scopedTerminalPrefix(logins) != before {
 		if err = s.stopTerminalLocked(ctx, member); err != nil {
 			return fmt.Errorf("scheduler: %w cannot define %s while your environment terminal, which would show its login, cannot be stopped: %w", ErrScopedSessions, name, err)
 		}
 		s.touchTerminalCache(member)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = s.loginInReachLocked(member, name, logins[name], scopes); err != nil {
+		return err
 	}
 	return store()
 }
