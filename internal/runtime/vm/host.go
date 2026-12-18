@@ -182,7 +182,12 @@ func (h *Host) groupFrozen() bool {
 // earlier release that was refused (migrate): only Destroy and End act on
 // it.
 type VM struct {
-	Key          string
+	Key string
+	// Kind is empty for a partial VM and for one made before VMs kept
+	// their kind, which is a session's.
+	Kind vmkind.Kind
+	// EndsAt is set for a VM with an end.
+	EndsAt       time.Time
 	Partial      bool
 	UnitActive   bool
 	Frozen       bool
@@ -236,6 +241,7 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	}
 	_, err = os.Stat(filepath.Join(h.e.path(key, snapshotDir), "config.json"))
 	vm.Snapshot = err == nil
+	vm.Kind, vm.EndsAt = rec.Kind, rec.EndsAt
 	vm.Booted, vm.Booting, vm.Boots = rec.Booted, h.e.flag(h.e.booting, key), rec.Boots
 	// A frozen monitor takes the API's connection and never answers.
 	halted := up && !vm.Frozen && !h.groupFrozen() && h.e.halted(ctx, key)
