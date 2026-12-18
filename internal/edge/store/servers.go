@@ -59,15 +59,16 @@ func (s *Store) OwnedBy(ctx context.Context, id string, owner edgeproto.Principa
 }
 
 // ProvisionedOwner returns the account that owns the hosted server id, a
-// record only ProvisionServer writes, and nil when id has no such record
-// or the record has no owner. Like OwnedBy it reads the record and the
-// account in one statement.
+// record only ProvisionServer writes, and nil when id has no such record,
+// the record has no owner or the owner's account is blocked. Like OwnedBy
+// it reads the record and the account in one statement.
 func (s *Store) ProvisionedOwner(ctx context.Context, id string) (*edgeproto.Account, error) {
 	var owner edgeproto.AccountInfo
 	var rowID int64
 	err := s.rdb.QueryRowContext(ctx, `SELECT `+accountCols+` FROM servers s
 		JOIN accounts a ON a.id = s.owner_account_id
-		WHERE s.id = ? AND s.kind = ? AND s.owner_type = ?`,
+		WHERE s.id = ? AND s.kind = ? AND s.owner_type = ?
+			AND NOT EXISTS (SELECT 1 FROM blocked_accounts b WHERE b.provider = a.provider AND b.subject = a.subject)`,
 		id, edgeproto.ServerHosted, edgeproto.PrincipalAccount).Scan(accountDest(&rowID, &owner)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
