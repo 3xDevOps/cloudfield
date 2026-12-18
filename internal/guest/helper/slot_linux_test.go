@@ -796,12 +796,53 @@ func TestParkEndsWhatAnEarlierParkLeftHalfDone(t *testing.T) {
 	if err := os.Remove(parkedPath(records, "a", "a-tree")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(branchPath(records, "a", "a-tree"), []byte(h.base), 0o600); err != nil {
-		t.Fatal(err)
+	for path, commit := range map[string]string{branchPath(records, "a", "a-tree"): h.base, landingPath(records, "a", "a-tree"): want} {
+		if err := os.WriteFile(path, []byte(commit), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	reply, err := h.svc.Park(ctx, h.park("a", false))
 	if err != nil || reply.GetHead() != want {
 		t.Fatalf("the repeated park: %v, head %s, want %s", err, reply.GetHead(), want)
+	}
+
+	// The same stop again, and this time the helper works on before the
+	// next park.
+	if err = os.Remove(parkedPath(records, "a", "a-tree")); err != nil {
+		t.Fatal(err)
+	}
+	for path, commit := range map[string]string{branchPath(records, "a", "a-tree"): h.base, landingPath(records, "a", "a-tree"): want} {
+		if err = os.WriteFile(path, []byte(commit), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.state(t, "a", slotActive)
+	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "more work")
+	want = runGit(t, h.files("a"), "rev-parse", "HEAD")
+	h.state(t, "a", slotQuiesced)
+	if reply, err = h.svc.Park(ctx, h.park("a", false)); err != nil || reply.GetHead() != want {
+		t.Fatalf("the park after a stopped one and more work: %v, head %s, want %s", err, reply.GetHead(), want)
+	}
+	if at := runGit(t, h.parent, "rev-parse", "task/a"); at != want {
+		t.Fatalf("the checkout holds task/a at %s, want %s", at, want)
+	}
+
+	// What a stopped park left lets no other move of the branch pass: the
+	// session's own commit on it stays.
+	h.state(t, "a", slotActive)
+	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "still more")
+	h.state(t, "a", slotQuiesced)
+	if err = os.WriteFile(landingPath(records, "a", "a-tree"), []byte(h.base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, h.parent, "commit", "--quiet", "--allow-empty", "-m", "the session's own")
+	theirs := runGit(t, h.parent, "rev-parse", "HEAD")
+	runGit(t, h.parent, "branch", "--force", "task/a", theirs)
+	if _, err = h.svc.Park(ctx, h.park("a", false)); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a park onto a branch the session moved: %v", err)
+	}
+	if at := runGit(t, h.parent, "rev-parse", "task/a"); at != theirs {
+		t.Fatalf("the checkout's branch is at %s, want its own commit %s", at, theirs)
 	}
 }
 

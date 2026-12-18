@@ -141,6 +141,10 @@ func readParked(path string) (quiesces uint64, head string, err error) {
 func cutPath(dir, run, key string) string    { return filepath.Join(dir, run+".cut."+key) }
 func branchPath(dir, run, key string) string { return filepath.Join(dir, run+".branch."+key) }
 
+// landingPath holds the commit a park is about to move that branch to,
+// from before the move until branchPath holds it.
+func landingPath(dir, run, key string) string { return filepath.Join(dir, run+".landing."+key) }
+
 var branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 
 var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -658,7 +662,7 @@ func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 		return fmt.Errorf("retire helper %s: %w", s.rec.Run, err)
 	}
 	for _, tree := range s.rec.Trees {
-		for _, marker := range []string{parkedPath(t.records, s.rec.Run, tree.Key), cutPath(t.records, s.rec.Run, tree.Key), branchPath(t.records, s.rec.Run, tree.Key)} {
+		for _, marker := range []string{parkedPath(t.records, s.rec.Run, tree.Key), cutPath(t.records, s.rec.Run, tree.Key), branchPath(t.records, s.rec.Run, tree.Key), landingPath(t.records, s.rec.Run, tree.Key)} {
 			_ = os.Remove(marker)
 		}
 	}

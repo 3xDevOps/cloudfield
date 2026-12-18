@@ -270,14 +270,25 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 	if err != nil {
 		return "", err
 	}
-	if err = landBranch(ctx, parent, git, ref, head, string(expected)); err != nil {
+	// A park that stopped after it moved the branch left where it meant to
+	// put it: a branch found there is where the git service left it.
+	landing := landingPath(s.slots.records, rec.Run, tree.Key)
+	if meant, readErr := os.ReadFile(landing); readErr == nil {
 		current, _ := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-		if strings.TrimSpace(current) != head {
-			return "", fmt.Errorf("checkout %s has its branch %s at %q, not where the tree was cut or last parked: %w", tree.ParentKey, tree.Branch, strings.TrimSpace(current), err)
+		if strings.TrimSpace(current) == string(meant) {
+			expected = meant
 		}
-		// A park that stopped before it recorded so put the branch there.
 	}
-	return head, replaceAtomically(given, []byte(head))
+	if err = replaceAtomically(landing, []byte(head)); err != nil {
+		return "", err
+	}
+	if err = landBranch(ctx, parent, git, ref, head, string(expected)); err != nil {
+		return "", fmt.Errorf("checkout %s does not have its branch %s where the tree was cut or last parked: %w", tree.ParentKey, tree.Branch, err)
+	}
+	if err = replaceAtomically(given, []byte(head)); err != nil {
+		return "", err
+	}
+	return head, os.Remove(landing)
 }
 
 // landBranch gives parent the objects of head from the repository git and

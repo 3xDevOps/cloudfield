@@ -1944,8 +1944,11 @@ the tree's repository and moves the checkout's branch with
 `git update-ref <ref> <new> <old>`, which git refuses once the checkout
 put the branch elsewhere, and leaves the marker
 `helpers/<run>.parked.<key>` with the quiesce it parked in and the commit. A park that fails changes
-nothing of the tree. A repeat after one that stopped between the move and
-the marker finds the branch at the tree's commit and ends there.
+nothing of the tree. Before the move the git service writes the commit it
+moves the branch to in `helpers/<run>.landing.<key>`. A park after one
+that stopped between the move and its records finds the branch at that
+commit and goes on from there, also when the helper worked on in between;
+a branch anywhere else is the checkout's own move and is refused.
 
 ### Fencing and removal
 
