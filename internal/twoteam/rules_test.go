@@ -46,7 +46,7 @@ var required = map[string][]string{
 	"G13": nil,
 	"G14": {"full-machine-refuses-with-class"},
 	"G15": nil,
-	"G16": nil,
+	"G16": {"full-team-gives-and-neighbour-keeps", "no-release-without-a-receipt", "full-team-on-a-short-worker"},
 	"G17": {
 		"create-over-the-limits", "wake-every-slot", "limits-document-as-signed", "limits-reach-only-their-team", "lost-reply-across-restart",
 		"hold-and-newer-reader", "settings-document-as-signed", "limits-a-grant-was-checked-against", "limits-on-the-teams-slice", "memory-cap-is-checked-first",
@@ -87,7 +87,7 @@ var rules = []rule{
 	{id: "G13", elsewhere: needsWorker},
 	{id: "G14", cases: g14},
 	{id: "G15", elsewhere: needsWorker},
-	{id: "G16", elsewhere: needsWorker},
+	{id: "G16", cases: g16},
 	{id: "G17", cases: slices.Concat(g17, policyCases, limitsOrderCases, capCases, afterCapCases, guardCases)},
 	{id: "G18", cases: g18},
 	{id: "G19", cases: g19},
