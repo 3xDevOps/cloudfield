@@ -11,6 +11,7 @@ team reaches them. Nothing calls it yet, so no server behaves differently.
 | -- | -- |
 | `Settings.Shape` | The `teamslice.Shape` for the slice: the reserved weight always, a CPU quota only with `CPUQuota`, a memory cap only with `MemoryCap`. |
 | `Settings.Guard` | With `MemoryCap`, at `GuardPercent` of the memory limit: the team's paused VMs to stop, the longest paused first, then its VMs that grew, to freeze. `Over` holds the team's starts and wakes. |
+| `CapGuard.BeforeCap` | Acts on `Guard` for one team through the runtime's `VMs` callbacks: one paused VM stopped a call, then the VMs that grew since the last call frozen. It returns nil only when a reading taken in that call is under the line, and an error that is `ErrPending` otherwise. |
 | `Held.Observe` | From the slice's `cpu.stat`: whether the quota stopped the slice in half of the last periods or more, since when, and once a stretch that it lasted `HeldAfter`. |
 
 Both switches are off in the zero `Settings`. Keep `CPUQuota` off on any
@@ -21,15 +22,17 @@ The guard exists because the machine has no swap. A slice at its hard cap
 cannot reclaim, so the kernel ends a process in it. The guard frees memory
 below the cap instead, and takes it only from the team that is at its limit.
 
-The caller applies each decision:
+Call `BeforeCap` before a cap is set or lowered, and on a timer with the cap
+a slice has:
 
-1. Read the slice with `teamslice.Manager.Usage` and pass `MemoryBytes` and
-   the machine's VMs to `Guard`.
-2. Stop the first VM of `Stop` with its disks kept, then read and ask again.
-3. With `Stop` empty, freeze each VM of `Freeze`.
-4. Thaw them when a later reading has `Over` false.
-5. Lower a cap only after the team holds less than it:
-   `teamslice.Manager.Apply` refuses with `ErrOverCap` otherwise.
+1. nil: set the cap. `teamslice.Manager.Apply` still refuses with
+   `ErrOverCap` when the slice holds more than it at that moment.
+2. `ErrPending`: keep the cap the slice has and call again. A step it took,
+   a failed callback and a slice it could not read all end here.
+3. It thaws what it froze once a reading is under the line.
+
+It holds no lock while a callback runs, and refuses a second call for a
+team while one acts.
 
 `Guard` stops no VM marked `KeepPaused` and reads no other team's VMs.
 
