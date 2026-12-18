@@ -385,11 +385,15 @@ func TestRunSurfacesLosses(t *testing.T) {
 
 func TestRunFlushesOnTimeAndAtTheEnd(t *testing.T) {
 	o, sink, _ := testOutbox(t, nil)
+	// A Run that wrongly took one of these would end with this context
+	// and no error, not hang the test.
+	short, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
 	// 2 s to send leaves 8 s between flushes.
-	if err := o.Run(context.Background(), 8*time.Second+time.Millisecond, nil); err == nil {
+	if err := o.Run(short, 8*time.Second+time.Millisecond, nil); err == nil {
 		t.Fatal("an interval and a send that pass the limit together: no error")
 	}
-	if err := o.Run(context.Background(), 0, nil); err == nil {
+	if err := o.Run(short, 0, nil); err == nil {
 		t.Fatal("no interval: no error")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -426,7 +430,13 @@ func TestRunFlushesOnTimeAndAtTheEnd(t *testing.T) {
 	}
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
-	if len(sink.flows) != 2 || sink.flows[1].DstPort != 2 {
-		t.Fatalf("flows = %+v", sink.flows)
+	// The end of Run can land while the sink takes a batch, which is then
+	// offered again: each record arrives, in order, at least once.
+	var ports []uint16
+	for _, r := range sink.flows {
+		ports = append(ports, r.DstPort)
+	}
+	if got := slices.Compact(ports); !slices.Equal(got, []uint16{1, 2}) {
+		t.Fatalf("ports in the sink = %v", ports)
 	}
 }

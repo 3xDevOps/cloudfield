@@ -164,10 +164,9 @@ func testNetwork() Network {
 	return Network{
 		Taps: "aethervm", Subnet: netip.MustParsePrefix("10.200.0.0/16"),
 		Proxy: netip.MustParseAddr("10.200.0.1"), DNSUDP: 5353, DNSTCP: 5354, ProxyPort: 3128,
-		Own:      []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("10.0.5.9")},
-		Fleet:    []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
-		LogGroup: 9,
-		Limits:   Limits{NewConnPerSecond: 50, Connections: 4096, BytesPerSecond: 12500000, SMTPPerMinute: 6},
+		Own:    []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("10.0.5.9")},
+		Fleet:  []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
+		Limits: Limits{NewConnPerSecond: 50, Connections: 4096, BytesPerSecond: 12500000, SMTPPerMinute: 6},
 	}
 }
 
@@ -182,16 +181,25 @@ func TestFirewall(t *testing.T) {
 		`iifname "aethervm*" meta nfproto ipv6 drop`,
 		`iifname "aethervm*" ip daddr @blocked drop`,
 		`iifname "aethervm*" tcp dport { 25, 465 } drop`,
-		`iifname "aethervm*" tcp dport 587 ct state new add @smtp { iifname limit rate over 6/minute } log prefix "aether-vm net.smtp " group 9 drop`,
-		`iifname "aethervm*" ct state new add @newconn { iifname limit rate over 50/second } log prefix "aether-vm net.flood " group 9 drop`,
-		`iifname "aethervm*" ct state new add @conns { iifname ct count over 4096 } log prefix "aether-vm net.flood " group 9 drop`,
-		`iifname "aethervm*" add @rate { iifname limit rate over 12500000 bytes/second } log prefix "aether-vm net.rate " group 9 drop`,
+		`iifname "aethervm*" tcp dport 587 ct state new add @smtp { iifname limit rate over 6/minute } jump over_smtp`,
+		`iifname "aethervm*" ct state new add @newconn { iifname limit rate over 50/second } jump over_flood`,
+		`iifname "aethervm*" ct state new add @conns { iifname ct count over 4096 } jump over_flood`,
+		`iifname "aethervm*" add @rate { iifname limit rate over 12500000 bytes/second } jump over_rate`,
+		"chain over_smtp {\n\t\tadd @logged_smtp { iifname limit rate 6/minute } log prefix \"aether-vm net.smtp \"\n\t\tdrop\n\t}",
+		"chain over_flood {\n\t\tadd @logged_flood { iifname limit rate 6/minute } log prefix \"aether-vm net.flood \"\n\t\tdrop\n\t}",
+		"chain over_rate {\n\t\tadd @logged_rate { iifname limit rate 6/minute } log prefix \"aether-vm net.rate \"\n\t\tdrop\n\t}",
+		"set logged_flood {",
 		`iifname "aethervm*" ip daddr 10.200.0.1 udp dport 5353 accept`,
 		`iifname "aethervm*" ip daddr 10.200.0.1 tcp dport { 5354, 3128 } accept`,
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the rules lack %q", want)
 		}
+	}
+	// The drop of a VM over a limit does not depend on its log line: it
+	// is a rule of its own, after it.
+	if strings.Count(rules, "\t\tdrop\n\t}") != 3 {
+		t.Fatalf("not every limit's chain ends with a bare drop:\n%s", rules)
 	}
 	// On the machine itself a VM reaches the relay and the proxy and
 	// nothing else: the last input rule drops what the two before it did

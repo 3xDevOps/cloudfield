@@ -24,7 +24,9 @@ type Event struct {
 }
 
 // Sink takes what leaves the machine. An error means none of the batch
-// was taken; the Outbox offers it again.
+// was taken; the Outbox offers it again. A batch the sink is still taking
+// when its context ends is offered again too, so a sink may be given a
+// record or an event twice and must take that.
 type Sink interface {
 	Flows(ctx context.Context, records []FlowRecord) error
 	Events(ctx context.Context, events []Event) error
@@ -202,6 +204,18 @@ func (o *Outbox) Flush(ctx context.Context) error {
 	defer cancel()
 	var flowErr, eventErr error
 	var wg sync.WaitGroup
+	if err := ctx.Err(); err != nil {
+		// Nothing is offered on a context that is already over, so
+		// nothing can be taken and then offered again.
+		if len(records) > 0 {
+			flowErr = err
+		}
+		if len(events) > 0 {
+			eventErr = err
+		}
+		o.keep(records, events, flowErr, eventErr)
+		return errors.Join(flowErr, eventErr)
+	}
 	if len(records) > 0 {
 		wg.Go(func() { flowErr = send(ctx, func() error { return o.cfg.Sink.Flows(ctx, records) }) })
 	}
@@ -209,6 +223,13 @@ func (o *Outbox) Flush(ctx context.Context) error {
 		wg.Go(func() { eventErr = send(ctx, func() error { return o.cfg.Sink.Events(ctx, events) }) })
 	}
 	wg.Wait()
+	o.keep(records, events, flowErr, eventErr)
+	return errors.Join(flowErr, eventErr)
+}
+
+// keep puts back, ahead of what came in meanwhile, the batches that an
+// error says were not taken.
+func (o *Outbox) keep(records []FlowRecord, events []Event, flowErr, eventErr error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if flowErr != nil {
@@ -217,7 +238,6 @@ func (o *Outbox) Flush(ctx context.Context) error {
 	if eventErr != nil {
 		o.events, o.lostEvents = requeue(events, o.events, o.cfg.MaxEvents, o.lostEvents)
 	}
-	return errors.Join(flowErr, eventErr)
 }
 
 // send runs call and returns when it does or when ctx ends, whichever is
@@ -231,6 +251,11 @@ func send(ctx context.Context, call func() error) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
+		select {
+		case err := <-done:
+			return err
+		default:
+		}
 		return fmt.Errorf("shared host: the sink did not take a batch: %w", ctx.Err())
 	}
 }
