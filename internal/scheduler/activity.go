@@ -363,6 +363,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	if entry != nil {
 		d.warning = entry.warning
 	}
+	if note := s.operatorNoteLocked(run, entry); note != "" {
+		d.warning = note
+	}
 	return d, nil
 }
 
