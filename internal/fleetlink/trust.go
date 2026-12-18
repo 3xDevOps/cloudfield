@@ -54,10 +54,13 @@ func (t *trust) addKeyCertificate(token string) error {
 		return err
 	}
 	// A certificate issued again for a key replaces the one held when it
-	// lasts longer, so one key is held once.
+	// lasts longer, so one key is held once. One for another operator or
+	// cell is not the same certificate issued again: it is kept, and
+	// refused with the rest once the worker's own operator and cell are
+	// known.
 	for i, held := range t.KeyCertificates {
 		have, err := t.keyCertificate(held)
-		if err != nil || have.Purpose != c.Purpose || have.Seq != c.Seq || have.PublicKey != c.PublicKey {
+		if err != nil || have.Operator != c.Operator || have.CellID != c.CellID || have.Purpose != c.Purpose || have.Seq != c.Seq || have.PublicKey != c.PublicKey {
 			continue
 		}
 		if c.NotAfter.After(have.NotAfter.Time) {

@@ -11,6 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -19,7 +22,10 @@ import (
 // KeyPath is where a host keeps its SSH key, as a server keeps its host key.
 func KeyPath(dataDir string) string { return filepath.Join(dataDir, "ssh", "host_ed25519_key") }
 
-func linkPath(dataDir string) string   { return filepath.Join(dataDir, "host", "link.json") }
+func linkPath(dataDir string) string { return filepath.Join(dataDir, "host", "link.json") }
+
+// LinkPath is where a host keeps the link its join wrote.
+func LinkPath(dataDir string) string   { return linkPath(dataDir) }
 func statusPath(dataDir string) string { return filepath.Join(dataDir, "host", "status.json") }
 
 // Link is what a host keeps of the primary it joined.
@@ -27,12 +33,89 @@ type Link struct {
 	Primary  string `json:"primary"`
 	ServerID string `json:"server_id"`
 	HostID   string `json:"host_id"`
+	// Team and PlacementKey are what the primary showed when this machine
+	// joined it: the team it speaks for and the public half of the key
+	// that signs its placement grants. Only a join writes them, and none
+	// replaces them. A primary that signs no grants leaves both empty.
+	Team         string `json:"team,omitempty"`
+	PlacementKey []byte `json:"placement_key,omitempty"`
+	// BareVMs is this machine's own choice, made at its join, to run bare
+	// VMs for the primary. It runs none without a pinned placement key.
+	BareVMs bool `json:"bare_vms,omitempty"`
 }
 
-// ReadLink reads the link a join wrote.
-// ErrNotJoined is ReadLink's error on a machine that joined no server.
+func epochPath(dataDir string) string { return filepath.Join(dataDir, "host", "epoch") }
+
+// sawEpoch takes the epoch a pinned machine's primary showed in a Hello,
+// and returns once the highest one shown is on disk. It refuses none, and
+// one below the highest: a pinned machine takes no link of an earlier
+// controller, at a join or after a restart.
+func sawEpoch(dataDir string, shown int64) error {
+	// A join and a serve of one machine may both be here. Each write
+	// replaces the file, so their turn is taken on one beside it.
+	if err := os.MkdirAll(filepath.Dir(epochPath(dataDir)), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(epochPath(dataDir)+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() //nolint:errcheck // closing it gives the turn up
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("lock %s: %w", lock.Name(), err)
+	}
+	seen, err := seenEpoch(dataDir)
+	if err != nil {
+		return err
+	}
+	switch {
+	case shown < 1:
+		return errors.New("the primary showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
+	case shown < seen:
+		return fmt.Errorf("the primary showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
+	case shown == seen:
+		return nil
+	}
+	return selfupdate.WriteFileAtomic(epochPath(dataDir), []byte(strconv.FormatInt(shown, 10)+"\n"))
+}
+
+// seenEpoch is the highest epoch on disk, 0 when there is none.
+func seenEpoch(dataDir string) (int64, error) {
+	b, err := os.ReadFile(epochPath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	seen, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("read %s: %w", epochPath(dataDir), err)
+	}
+	return seen, nil
+}
+
+// passed is an error once this machine has seen an epoch above the one a
+// link's Hello showed: a join to a later controller ends the links of an
+// earlier one.
+func passed(dataDir string, epoch int64) error {
+	seen, err := seenEpoch(dataDir)
+	if err != nil {
+		return err
+	}
+	if seen > epoch {
+		return fmt.Errorf("this link is of epoch %d and this machine has seen %d: it keeps no link of a lower one", epoch, seen)
+	}
+	return nil
+}
+
+// Pinned reports whether the join pinned a team and a placement key.
+func (l Link) Pinned() bool { return l.Team != "" && len(l.PlacementKey) != 0 }
+
+// ErrNotJoined is in ReadLink's error for a machine with no link.
 var ErrNotJoined = errors.New("this machine has not joined a Cloudfield server")
 
+// ReadLink reads the link a join wrote.
 func ReadLink(dataDir string) (Link, error) {
 	var l Link
 	b, err := os.ReadFile(linkPath(dataDir))

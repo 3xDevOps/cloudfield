@@ -18,6 +18,7 @@ when it gains a dependency outside the list in that file.
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
 | `fleet/v1` | What a worker and the fleet service that admits it say to each other | [docs/fleet.md](docs/fleet.md) |
+| `helper/v1` | The calls the reference worker makes to the helper in a VM to run a program | [docs/helper-calls.md](docs/helper-calls.md) |
 | `strict` | The check that refuses a message with an unknown field | [Rules for every protocol](#rules-for-every-protocol) |
 | `conformance` | The tests a worker passes | [Testing a worker](#testing-a-worker) |
 
@@ -26,8 +27,8 @@ when it gains a dependency outside the list in that file.
 - A receiver refuses a request that carries a field or an enum value it does
   not know: every request field decides what the receiver does. `strict.Check`
   is that check. A caller skips reply fields it does not know.
-- The messages of `link/v1` are the exception. They were in use before this
-  module, and a reader skips a field it does not know.
+- The messages of `link/v1` and `helper/v1` are the exception. They were in
+  use before this module, and a reader skips a field it does not know.
 - No field name or number is used twice, in a message or after a field is
   removed.
 - Each side says the newest version it speaks and the oldest it accepts. A

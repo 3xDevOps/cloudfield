@@ -189,3 +189,34 @@ func TestCommittedVectorsVerify(t *testing.T) {
 		t.Errorf("%s is in the file and not checked here", name)
 	}
 }
+
+// The two reports with stale limits end as the protocol says: the complete
+// one has no overflow member, and the partial one has it, true, right
+// after the teams that fitted.
+func TestStaleLimitsVectors(t *testing.T) {
+	raw, err := os.ReadFile(vectorsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v vectors
+	if err = json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	key, err := base64.RawURLEncoding.DecodeString(v.PublicKeys["worker"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, end := range map[string]string{
+		"worker_report_stale_limits":          `"ack_seq":3,"stale_limits":["tabcdefghijkl","tzyxwvutsrqpo"]}`,
+		"worker_report_stale_limits_overflow": `"ack_seq":4,"stale_limits":["tabcdefghijkl"],"stale_limits_overflow":true}`,
+	} {
+		payload, openErr := signed.Open(v.Documents[name], signed.WorkerReport, key)
+		if openErr != nil {
+			t.Errorf("%s: %v", name, openErr)
+			continue
+		}
+		if !bytes.HasSuffix(payload, []byte(end)) {
+			t.Errorf("%s is %s, want it to end %s", name, payload, end)
+		}
+	}
+}

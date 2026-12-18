@@ -120,16 +120,26 @@ func (m Machine) Local(s fleet.Settings) (build string, failures []Failure) {
 	if err := m.Clock(); err != nil {
 		failures = append(failures, Failure{Code: fleet.ReasonClock, Detail: err.Error()})
 	}
+	build, failure := m.build(s)
+	if failure != nil {
+		failures = append(failures, *failure)
+	}
+	return build, failures
+}
+
+// build reads the digest of the running binary and holds it to the build
+// s names.
+func (m Machine) build(s fleet.Settings) (string, *Failure) {
 	build, err := m.Build()
 	switch {
 	case err != nil:
-		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("cannot read this machine's binary: %v", err)})
+		return build, &Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("cannot read this machine's binary: %v", err)}
 	case s.BuildSHA256 == "":
-		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: "the fleet service named no build for this machine to run"})
+		return build, &Failure{Code: fleet.ReasonBuild, Detail: "the fleet service named no build for this machine to run"}
 	case !strings.EqualFold(build, s.BuildSHA256):
-		failures = append(failures, Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("this machine runs the binary with SHA-256 %s and must run %s", build, s.BuildSHA256)})
+		return build, &Failure{Code: fleet.ReasonBuild, Detail: fmt.Sprintf("this machine runs the binary with SHA-256 %s and must run %s", build, s.BuildSHA256)}
 	}
-	return build, failures
+	return build, nil
 }
 
 // limit is the round-trip limit s sets: MaxJoinRTT unless it names a lower
