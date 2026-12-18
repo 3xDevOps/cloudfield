@@ -15,8 +15,9 @@ import (
 
 type peerLeaseStore struct {
 	*store.DB
-	device domain.Device
-	write  func(context.Context) error
+	device  domain.Device
+	write   func(context.Context) error
+	reading func()
 }
 
 func (s *peerLeaseStore) GetDevice(context.Context, domain.DeviceID) (*domain.Device, error) {
@@ -25,12 +26,15 @@ func (s *peerLeaseStore) GetDevice(context.Context, domain.DeviceID) (*domain.De
 }
 
 func (s *peerLeaseStore) GetMember(context.Context, domain.MemberID) (*domain.Member, error) {
+	if s.reading != nil {
+		s.reading()
+	}
 	return &domain.Member{ID: s.device.Member, Role: domain.RoleCollaborator,
 		Access: domain.WorkspaceAccess{Granted: map[domain.WorkspaceID]bool{"ws-a": true}}}, nil
 }
 
 func (s *peerLeaseStore) SetMemoryShare(ctx context.Context, _ domain.MemberID, id string, share memstore.Share, version int, _ string) (memstore.Entry, error) {
-	return memstore.Entry{ID: id, Kind: memstore.KindContext, Share: share, Version: version + 1}, s.write(ctx)
+	return memstore.Entry{ID: id, Body: "Short queue", Kind: memstore.KindContext, Share: share, Version: version + 1}, s.write(ctx)
 }
 
 func TestTeamShareWithinDeviceLease(t *testing.T) {
@@ -152,4 +156,26 @@ func TestTeamQuotesRequireApprovalAtRelease(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTeamShareReceiptAfterCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		id := connIdentity{member: "member-a", device: "dev-a", direct: true}
+		ctx := context.WithValue(t.Context(), connIdentityKey{}, id)
+		s := &peerLeaseStore{device: domain.Device{ID: id.device, Member: id.member, Status: domain.DeviceApproved, SignedInAt: time.Now().Add(time.Second - deviceLease)}}
+		srv := &Server{cfg: Config{Store: s, AssistantMemory: true, PeerPreview: func(context.Context, peer.Device, domain.WorkspaceID, string, int) (*protocol.PeerPreviewQuote, error) {
+			t.Fatal("expected only a share")
+			return nil, nil
+		}}}
+		s.write = func(context.Context) error {
+			s.reading = func() { time.Sleep(2 * time.Second); synctest.Wait() }
+			return nil
+		}
+		share := memoryHandler(protocol.MethodAssistantMemoryShare, memoryShare)
+		out, err := share(srv, ctx, id.member, []byte(`{"id":"mem-a","expected_version":1,"share":"shareable"}`))
+		got, ok := out.(protocol.AssistantMemoryEntryResult)
+		if err != nil || !ok || !got.Refresh || got.Entry.ID != "mem-a" || got.Entry.Version != 2 || got.Entry.Share != "shareable" || got.Entry.Body != "" {
+			t.Fatalf("receipt = %+v, %v", out, err)
+		}
+	})
 }

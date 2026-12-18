@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
@@ -63,6 +64,14 @@ func (d *DB) ReachedWorkspaces(ctx context.Context, member domain.MemberID) ([]d
 	return out, nil
 }
 
+type teamShareDeadlineKey struct{}
+
+// WithTeamShareDeadline bounds the version selection for future Team
+// lookups without cancelling a personal memory write while Team is off.
+func WithTeamShareDeadline(ctx context.Context, until time.Time) context.Context {
+	return context.WithValue(ctx, teamShareDeadlineKey{}, until)
+}
+
 // SetMemoryShare sets the person's share of an entry to mine or
 // shareable. Shareable is refused for an entry NeverShareable names and
 // for a workspace the owner does not reach now.
@@ -87,18 +96,17 @@ func (d *DB) memoryShareChange(ctx context.Context, member domain.MemberID, shar
 			if err := memstore.NeverShareable(e); err != nil {
 				return e, "", err
 			}
-			if d.memory.team.Load() {
-				if e.Kind == memstore.KindRule {
-					return e, "", &memstore.ShareRefusal{Reason: "rules stay personal"}
-				}
-				var approved bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM member_devices
-					WHERE id = ? AND member_id = ? AND status = 'approved')`, device, member).Scan(&approved); err != nil {
-					return e, "", fmt.Errorf("store: check sharing device: %w", err)
-				}
-				if !approved {
-					return e, "", memstore.ErrNoDevice
-				}
+			team := d.memory.team.Load()
+			if team && e.Kind == memstore.KindRule {
+				return e, "", &memstore.ShareRefusal{Reason: "rules stay personal"}
+			}
+			var approved bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM member_devices
+				WHERE id = ? AND member_id = ? AND status = 'approved')`, device, member).Scan(&approved); err != nil {
+				return e, "", fmt.Errorf("store: check sharing device: %w", err)
+			}
+			if team && !approved {
+				return e, "", memstore.ErrNoDevice
 			}
 			ok, err := memberReachesTx(ctx, tx, member, e.WorkspaceID)
 			if err != nil {
@@ -108,6 +116,9 @@ func (d *DB) memoryShareChange(ctx context.Context, member domain.MemberID, shar
 				return e, "", errShareUnreached
 			}
 			e.Share = share
+			if !approved {
+				return e, memstore.ChangeShare, nil
+			}
 			return e, changeShareSelected, nil
 		}
 		return e, "", &memstore.ShareRefusal{Reason: "share must be mine or shareable"}

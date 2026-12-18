@@ -406,7 +406,10 @@ export function MemoryBrowser({ client }: { client: Api }) {
         heading={heading}
         actions={{
           onEdit: async (body) => replace((await client.assistantMemoryEdit({ id: entry.id, body, expected_version: entry.version })).entry),
-          onShare: async (share) => replace((await client.assistantMemoryShare({ id: entry.id, share, expected_version: entry.version })).entry),
+          onShare: async (share) => {
+            const saved = await client.assistantMemoryShare({ id: entry.id, share, expected_version: entry.version })
+            replace(saved.refresh ? { ...entry, share, version: saved.entry.version } : saved.entry)
+          },
           onKeep: async () => {
             await client.assistantMemoryQuarantineKeep({ id: entry.id, expected_version: entry.version })
             leave(entry)

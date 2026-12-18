@@ -144,3 +144,18 @@ it('ends the preview after five seconds with the share control still usable', as
     vi.useRealTimers()
   }
 })
+
+it('applies a share receipt to the displayed note and its next version', async () => {
+  const { server } = show([team], { ...note, share: 'mine', body: 'Keep a short queue.' })
+  const share = server.api.assistantMemoryShare
+  const save = share.getMockImplementation()!
+  share.mockImplementationOnce(async (params) => {
+    const { entry } = await save(params)
+    return { refresh: true, entry: { ...entry, body: '', path: '' } }
+  })
+  fireEvent.click(await screen.findByRole('radio', { name: 'Shareable' }))
+  await waitFor(() => expect(share).toHaveBeenCalledTimes(1))
+  expect((await screen.findByRole('article', { name: note.path })).textContent).toContain('Keep a short queue.')
+  fireEvent.click(screen.getByRole('radio', { name: 'Mine' }))
+  await waitFor(() => expect(share).toHaveBeenLastCalledWith({ id: note.id, share: 'mine', expected_version: 3 }))
+})

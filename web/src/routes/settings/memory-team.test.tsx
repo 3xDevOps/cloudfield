@@ -141,3 +141,18 @@ it('uses the owner’s share access to withdraw a decision without fetching a qu
   expect(request).not.toHaveBeenCalled()
   expect(server.api.assistantMemoryShare).not.toHaveBeenCalled()
 })
+
+it('returns a decision to Mine with share access alone', async () => {
+  useStore.setState({
+    info: { ...serverInfo, features: ['assistant-memory', 'assistant-team'] },
+    capabilities: { gateway: 'remote', methods: ['assistant.status', 'run.launch', 'assistant.memory.share'], ws: [] },
+  })
+  const server = openMemory(decision.path)
+  const doc = within(await screen.findByRole('article', { name: decision.path }))
+  fireEvent.click(doc.getByRole('button', { name: 'Mine' }))
+  await waitFor(() => expect(server.api.assistantMemoryShare).toHaveBeenCalledExactlyOnceWith({
+    id: decision.id, expected_version: decision.version, share: 'mine',
+  }))
+  expect(request).not.toHaveBeenCalled()
+  expect(server.api.assistantMemoryEdit).not.toHaveBeenCalled()
+})

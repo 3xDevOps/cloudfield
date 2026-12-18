@@ -12,7 +12,7 @@ import (
 )
 
 func TestPeerShareSelectedVersionAcrossEnable(t *testing.T) {
-	for _, choice := range []string{"current", "historical", "selected"} {
+	for _, choice := range []string{"current", "historical", "selected", "revoked", "expired", "live"} {
 		t.Run(choice, func(t *testing.T) {
 			f := newPeerMemory(t)
 			ctx, owner, device := t.Context(), f.r.To, string(f.bDevice.ID)
@@ -27,9 +27,26 @@ func TestPeerShareSelectedVersionAcrossEnable(t *testing.T) {
 			if choice == "current" {
 				version = -1
 			}
-			shared, err := f.DB.SetMemoryShare(ctx, owner, e.ID, memstore.ShareShareable, version, device)
+			if choice == "revoked" {
+				if _, err := f.DB.db.ExecContext(ctx, "UPDATE member_devices SET status='revoked' WHERE id=?", device); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeCtx := ctx
+			switch choice {
+			case "expired":
+				writeCtx = WithTeamShareDeadline(ctx, time.Now().Add(-time.Second))
+			case "live":
+				writeCtx = WithTeamShareDeadline(ctx, time.Now().Add(time.Hour))
+			}
+			shared, err := f.DB.SetMemoryShare(writeCtx, owner, e.ID, memstore.ShareShareable, version, device)
 			if err != nil || shared.Share != memstore.ShareShareable || shared.Version != 3 {
 				t.Fatalf("Team off share = %+v, %v", shared, err)
+			}
+			if choice == "revoked" {
+				if _, err := f.DB.db.ExecContext(ctx, "UPDATE member_devices SET status='approved' WHERE id=?", device); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if choice == "historical" {
 				enableTeamForTest(t, f.DB)
@@ -52,7 +69,7 @@ func TestPeerShareSelectedVersionAcrossEnable(t *testing.T) {
 				t.Fatalf("entry = %+v, %v", got, err)
 			}
 			id := f.reserve(t)
-			if choice == "selected" {
+			if choice == "selected" || choice == "live" {
 				f.lookup(t, id, e.ID)
 				return
 			}

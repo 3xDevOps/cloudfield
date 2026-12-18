@@ -7,6 +7,7 @@ import { errorSentence } from '@/lib/format'
 import type { MemoryEntry, MemoryShare } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
 import { PeerPreview } from '@/routes/settings/peer-preview'
+import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
 const names: Record<MemoryShare, string> = { private: 'Private', mine: 'Mine', shareable: 'Shareable' }
@@ -42,6 +43,7 @@ export function ShareControl({ entry, workspace, lookups, preview, readOnly, onS
 }) {
   const id = useId()
   const cap = useCapability()
+  const team = useStore((s) => s.info?.features?.includes('assistant-team'))
   const [shown, setShown] = useState<MemoryShare | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -70,7 +72,7 @@ export function ShareControl({ entry, workspace, lookups, preview, readOnly, onS
       <>
         <p className="flex items-center gap-2 text-ui text-text">
           Who can read it<Badge>{names[entry.share]}</Badge>
-          {sharedDecision && previewWorkspace && cap.hasMethod('assistant.memory.share') && (
+          {sharedDecision && team && cap.hasMethod('assistant.memory.share') && (
             <Button size="sm" variant="secondary" hint={who('mine', workspace, lookups)} disabled={saving} onClick={() => void choose('mine')}>{names.mine}</Button>
           )}
         </p>

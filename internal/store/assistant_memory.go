@@ -411,9 +411,16 @@ func (d *DB) changeMemoryEntry(ctx context.Context, member domain.MemberID, id s
 	if cur, err = writeMemoryVersionTx(ctx, tx, old, next, kind, changedBy, device); err != nil {
 		return old, cur, err
 	}
-	if kind == changeShareSelected && d.memory.team.Load() {
-		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
-			return old, cur, context.DeadlineExceeded
+	if kind == changeShareSelected {
+		if d.memory.team.Load() {
+			if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+				return old, cur, context.DeadlineExceeded
+			}
+		} else if until, ok := ctx.Value(teamShareDeadlineKey{}).(time.Time); ok && !time.Now().Before(until) {
+			if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory_versions SET share_selected = 0
+				WHERE entry_id = ? AND version = ?`, cur.ID, cur.Version); err != nil {
+				return old, cur, fmt.Errorf("store: record personal share: %w", err)
+			}
 		}
 	}
 	if err = tx.Commit(); err != nil {

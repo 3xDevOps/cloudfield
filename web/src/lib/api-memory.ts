@@ -29,7 +29,7 @@ export function memoryMethods(call: Call) {
     assistantMemoryEdit: (params: MemoryEditParams) => call<MemoryEntryResult>('assistant.memory.edit', params),
     assistantMemoryReview: (params: MemoryReviewParams) => call<MemoryEntryResult>('assistant.memory.review', params),
     assistantMemoryForget: (params: MemoryForgetParams) => call<MemoryForgetResult>('assistant.memory.forget', params),
-    assistantMemoryShare: (params: MemoryShareParams) => call<MemoryEntryResult>('assistant.memory.share', params),
+    assistantMemoryShare: (params: MemoryShareParams) => call<MemoryEntryResult & { refresh?: boolean }>('assistant.memory.share', params),
     assistantMemoryQuarantineKeep: (params: MemoryChangeParams) => call<MemoryEntryResult>('assistant.memory.quarantine_keep', params),
     assistantMemoryQuarantineDrop: (params: MemoryChangeParams) => call<MemoryForgetResult>('assistant.memory.quarantine_drop', params),
     assistantMemorySearch: (params: MemorySearchParams) => call<MemorySearchResult>('assistant.memory.search', params),

@@ -69,13 +69,6 @@ func addEntry(t *testing.T, call func(string, any, any) *protocol.Error, path, b
 func TestTeamShareUsesCurrentDevice(t *testing.T) {
 	e := newAssistantMemoryEnv(t, true)
 	ctx := t.Context()
-	if err := e.db.EnableAssistantTeam(ctx); err != nil {
-		t.Fatal(err)
-	}
-	e.srv.cfg.PeerPreview = func(context.Context, peer.Device, domain.WorkspaceID, string, int) (*protocol.PeerPreviewQuote, error) {
-		t.Fatal("share should not request a preview")
-		return nil, nil
-	}
 	if err := e.db.GrantWorkspace(ctx, e.ws.ID, e.member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +88,27 @@ func TestTeamShareUsesCurrentDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	direct := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: e.member.ID, device: dev, direct: true})
+	var receipt protocol.AssistantMemoryEntryResult
+	res, perr := e.srv.dispatch(direct, e.member.ID, protocol.MethodAssistantMemoryShare, raw)
+	if perr != nil || json.Unmarshal(res, &receipt) != nil || receipt.Entry.Share != "shareable" || receipt.Refresh {
+		t.Fatalf("personal choice = %+v, %v", receipt, perr)
+	}
+	if err := e.db.EnableAssistantTeam(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.cfg.PeerPreview = func(context.Context, peer.Device, domain.WorkspaceID, string, int) (*protocol.PeerPreviewQuote, error) {
+		t.Fatal("share should not request a preview")
+		return nil, nil
+	}
+	current, err := e.db.GetMemoryEntry(ctx, e.member.ID, added.Entry.ID, memstore.AudiencePage)
+	if err != nil || current.Share != memstore.ShareMine || current.Version != receipt.Entry.Version {
+		t.Fatalf("Team choice = %+v, %v", current, err)
+	}
+	share.ExpectedVersion = current.Version
+	raw, err = json.Marshal(share)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, perr := e.srv.dispatch(direct, e.member.ID, protocol.MethodAssistantMemoryShare, raw); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("direct share = %v", perr)
 	}
