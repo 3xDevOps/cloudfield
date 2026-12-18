@@ -554,6 +554,30 @@ func (s *Scheduler) sampleTimedWork(now time.Time) {
 	}
 }
 
+// sampleSleepingWork is sampleTimedWork for e alone, whose VM is about to
+// be marked asleep: no later pass samples a VM that sleeps, so the work of
+// its last minute is recorded now.
+func (s *Scheduler) sampleSleepingWork(e *supervised) {
+	if _, ok := s.cfg.Runtime.(cpuUseRuntime); !ok || !s.timedOn() {
+		return
+	}
+	s.mu.Lock()
+	cid, timed := e.containerID, !e.timed.Finished.IsZero()
+	s.mu.Unlock()
+	if !timed {
+		return
+	}
+	now := time.Now().UTC()
+	s.vmCPU.mu.Lock()
+	busy := cpuBusy(s.vmCPU.rings[cid], now)
+	s.vmCPU.mu.Unlock()
+	if busy {
+		s.mu.Lock()
+		s.noteWorkLocked(e, now)
+		s.mu.Unlock()
+	}
+}
+
 // cpuBusy reports whether ring, a VM's readings up to now, shows it asking
 // for more than guestBusyPercent of one core: the CPU time it used and the
 // longer of the time it waited for a CPU and the time its limit stopped

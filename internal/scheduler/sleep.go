@@ -1306,6 +1306,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 // that restarts from here on recovers the run asleep rather than finishing
 // it on the container's exit.
 func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
+	s.sampleSleepingWork(entry)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSince = since
