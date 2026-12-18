@@ -56,7 +56,10 @@ stays as it was.
 `epoch` is a number the controller raises when it is restored or replaced.
 A worker that pinned a key keeps the highest it has seen, from its join on
 and across restarts. It ends a link, before it uses it for anything else,
-whose `Hello` showed a lower one or none, and refuses a join that does.
+whose `Hello` showed a lower one or none, and refuses a join that does. A
+link that is up ends once the worker has seen a higher epoch than its
+`Hello` showed: the worker then answers each call on it with
+`FAILED_PRECONDITION` and sends no more heartbeats.
 
 A controller that signs no placement grants sends no team, key or epoch.
 A worker pins nothing from it and serves it no call of `worker/v1`.

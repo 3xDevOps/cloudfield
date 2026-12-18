@@ -64,16 +64,9 @@ func sawEpoch(dataDir string, shown int64) error {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("lock %s: %w", lock.Name(), err)
 	}
-	var seen int64
-	b, err := os.ReadFile(epochPath(dataDir))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	seen, err := seenEpoch(dataDir)
+	if err != nil {
 		return err
-	default:
-		if seen, err = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err != nil {
-			return fmt.Errorf("read %s: %w", epochPath(dataDir), err)
-		}
 	}
 	switch {
 	case shown < 1:
@@ -84,6 +77,36 @@ func sawEpoch(dataDir string, shown int64) error {
 		return nil
 	}
 	return selfupdate.WriteFileAtomic(epochPath(dataDir), []byte(strconv.FormatInt(shown, 10)+"\n"))
+}
+
+// seenEpoch is the highest epoch on disk, 0 when there is none.
+func seenEpoch(dataDir string) (int64, error) {
+	b, err := os.ReadFile(epochPath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	seen, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("read %s: %w", epochPath(dataDir), err)
+	}
+	return seen, nil
+}
+
+// passed is an error once this machine has seen an epoch above the one a
+// link's Hello showed: a join to a later controller ends the links of an
+// earlier one.
+func passed(dataDir string, epoch int64) error {
+	seen, err := seenEpoch(dataDir)
+	if err != nil {
+		return err
+	}
+	if seen > epoch {
+		return fmt.Errorf("this link is of epoch %d and this machine has seen %d: it keeps no link of a lower one", epoch, seen)
+	}
+	return nil
 }
 
 // Pinned reports whether the join pinned a team and a placement key.

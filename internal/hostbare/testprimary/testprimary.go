@@ -53,6 +53,30 @@ type Primary struct {
 	// open holds every connection a host has open.
 	open  map[net.Conn]struct{}
 	beats atomic.Int64
+	// held, when set, is the next bulk channel's wait.
+	held *Held
+}
+
+// Held is a bulk channel a host asked for and the primary has not taken
+// yet: the host has said Hello and brought no link up.
+type Held struct {
+	Reached chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+// Release lets the primary take the channel.
+func (h *Held) Release() { h.once.Do(func() { close(h.release) }) }
+
+// HoldBulk makes the primary wait before it takes the next bulk channel a
+// host opens, until Release or the test's end.
+func (p *Primary) HoldBulk(t testing.TB) *Held {
+	h := &Held{Reached: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(h.Release)
+	p.mu.Lock()
+	p.held = h
+	p.mu.Unlock()
+	return h
 }
 
 // Start listens on addr, such as 127.0.0.1:0, until the test ends.
@@ -169,6 +193,16 @@ func (p *Primary) serve(c net.Conn) {
 	defer sconn.Close() //nolint:errcheck // the link is over either way
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
+		if nc.ChannelType() == hostproto.ChannelBulk {
+			p.mu.Lock()
+			h := p.held
+			p.held = nil
+			p.mu.Unlock()
+			if h != nil {
+				close(h.Reached)
+				<-h.release
+			}
+		}
 		ch, chReqs, err := nc.Accept()
 		if err != nil {
 			return
