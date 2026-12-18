@@ -480,3 +480,54 @@ func TestAnOperatorPausesInMemoryAScopedVMAStopWouldLoseFrom(t *testing.T) {
 		t.Errorf("%d saves of a scoped session's memory; want none", hr.saveCount())
 	}
 }
+
+// A compute pause pauses a working scoped session's VM in memory mid-turn.
+// Its agent resumes conversations and has recorded one, so nothing but the
+// turn keeps the VM from its stop mark: the mark leaves it paused, nothing
+// is saved, and the wake after compute resumes runs the same VM on, its
+// turn still in flight.
+func TestAScopedVMPausedMidTurnKeepsItsTurnPastTheStopMark(t *testing.T) {
+	t.Parallel()
+	var paused atomic.Bool
+	e, hr, _ := newScopedStopEnv(t, time.Nanosecond, func(cfg *Config) {
+		cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
+	})
+	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
+	cid := e.launchVM(t, hr.memoryRuntime, acpmock.PromptWait, 1<<30)
+	run := e.runOf(t, cid)
+	agents := len(hr.all())
+	paused.Store(true)
+	if err := e.sched.SleepForOperator(t.Context()); err != nil {
+		t.Fatalf("SleepForOperator: %v", err)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	stays := e.sched.staysPausedLocked(entry)
+	e.sched.mu.Unlock()
+	if stays {
+		t.Fatal("the session would stay paused whatever its turn; this test wants only the turn to keep it")
+	}
+	if state := e.sched.Sleep(run); !state.InMemory || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("after the compute pause the working session reads %+v, halted %v; want it paused in memory", state, hr.Halted(t.Context(), cid))
+	}
+	if err := e.sched.unloadIdle(t.Context(), entry); err != errStayAwake {
+		t.Fatalf("unloadIdle at the stop mark = %v, want the VM left as it is", err)
+	}
+	if state := e.sched.Sleep(run); !state.InMemory || !hr.Halted(t.Context(), cid) || containerState(e.container(t, run)) == "stopped" {
+		t.Fatalf("at its stop mark the session paused mid-turn reads %+v with its VM %s; want it still paused in memory", state, containerState(e.container(t, run)))
+	}
+	paused.Store(false)
+	if err := e.sched.WakeRun(t.Context(), run, ""); err != nil {
+		t.Fatalf("WakeRun after compute resumed: %v", err)
+	}
+	sess := e.sched.acp.session(run)
+	if e.asleep(run) || hr.Halted(t.Context(), cid) || sess == nil || !sess.State().TurnInFlight {
+		t.Fatalf("after the wake: asleep %v, halted %v, session %v; want the VM running with its turn in flight", e.asleep(run), hr.Halted(t.Context(), cid), sess != nil)
+	}
+	if n := len(hr.all()); n != agents {
+		t.Fatalf("%d agents after the wake, %d before the pause; want the same VM run on, none started from disk", n, agents)
+	}
+	if hr.saveCount() != 0 {
+		t.Fatalf("%d saves of a scoped session's memory; want none", hr.saveCount())
+	}
+}
