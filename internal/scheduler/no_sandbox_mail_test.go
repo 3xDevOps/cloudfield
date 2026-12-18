@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -265,19 +266,55 @@ func TestAnUnreadableStartedCheckDoesNotTypeTheBootPromptAgain(t *testing.T) {
 		return e.sup.exec(cid, argv)
 	}
 	e.rt.mu.Unlock()
-	var d delivery
-	for _, text := range []string{"run the tests again", "then push"} {
-		e.send(t, run, text, &d)
+	r, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
-		t.Fatalf("Resume: %v", err)
-	}
-	waitFor(t, "the next message settled", func() bool { _, settled := d.got("then push"); return settled })
-	if err, ok := d.got("run the tests again"); !ok || err != nil {
-		t.Fatalf("the message that rode the boot is settled %v with %v; want it delivered", ok, err)
-	}
+	_, send, _ := protectedRoomAs(t, e.testEnv, r, e.member.ID)
+	first, next := queuedSend(t, send, "run the tests again"), queuedSend(t, send, "then push")
+	resume(t, e, run)
+	rodeTheCommand(t, e.testEnv, first)
+	waitCause(t, e.testEnv, next, "", store.AgentDelivered)
 	if typed := e.typed(run); !slices.Equal(typed, []string{"then push"}) {
 		t.Fatalf("typed %q into the agent; want only the message behind the one on the command", typed)
+	}
+}
+
+// A build stopped while it checks that the agent started gives the message
+// on its command back, as a failed start does: it waits for the sandbox and
+// the next start carries it.
+func TestAStartStoppedDuringItsStartedCheckGivesTheBootPromptBack(t *testing.T) {
+	t.Parallel()
+	e, r, id := startWithMessage(t)
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
+		if len(argv) == 6 && argv[3] == "aether-started" {
+			e.sched.mu.Lock()
+			stop := e.sched.runs[r.ID].startStop
+			e.sched.mu.Unlock()
+			stop(context.DeadlineExceeded)
+			return 0, "", context.Canceled
+		}
+		return e.sup.exec(cid, argv)
+	}
+	e.rt.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), r.ID, e.member.ID); err == nil {
+		t.Fatal("Resume of a build stopped during its started-check succeeded")
+	}
+	waitCause(t, e.testEnv, id, store.CauseSandbox, store.AgentQueued)
+	if cause := e.sched.Awaiting(r.ID, id); cause != store.CauseSandbox {
+		t.Fatalf("after the stopped build the message is held for %q; want the sandbox", cause)
+	}
+	e.rt.mu.Lock()
+	e.rt.execHandler = e.sup.exec
+	e.rt.mu.Unlock()
+	resume(t, e, r.ID)
+	if !bootCommandHolds(t, e, r.ID, "run the tests again") {
+		t.Fatalf("the next sandbox boots %q; want the given-back message on its command", e.rt.byName(string(r.ID)).spec.Command)
+	}
+	rodeTheCommand(t, e.testEnv, id)
+	if typed := e.typed(r.ID); len(typed) != 0 {
+		t.Fatalf("typed %q into the agent; want the message only on the command", typed)
 	}
 }
 

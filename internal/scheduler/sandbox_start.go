@@ -573,9 +573,10 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
 	// A started-check that could not be read leaves an agent that may have
-	// the message, so only a read exit gives it back.
+	// the message, so only a read exit, or a cancelled build whose sandbox
+	// is removed next, gives it back.
 	exited := errors.As(started, new(exitedAtStartError))
-	saved := rode(riding && err == nil && !exited)
+	saved := rode(riding && err == nil && !exited && context.Cause(ctx) == nil)
 	if riding && saved && exited {
 		// Off disk only once the give-back saved why the message waits, so a
 		// restart finds it named here or waiting, never neither.
