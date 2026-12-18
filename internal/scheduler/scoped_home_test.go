@@ -318,6 +318,51 @@ func TestAScopedSessionDoesNotStartBesideALoginWithAnotherName(t *testing.T) {
 	}
 }
 
+// A login another agent keeps may be a symlink to a file among what this
+// agent's session or sign-in mounts, where no symlink is on the way to it:
+// neither starts. A symlink that leads outside what they mount refuses
+// nothing.
+func TestAScopedSessionDoesNotStartBesideALoginLinkedIntoItsFiles(t *testing.T) {
+	t.Parallel()
+	s, member, homePath := scopedScheduler(t, ".claude/.credentials.json", ".claude/skills/review/SKILL.md", ".local/lib/codex-login.json", ".kept/codex-login.json", ".codex/")
+	claude, _ := harness.Lookup("claude")
+	plans := map[string]func() (*EnvironmentPlan, error){
+		"session": func() (*EnvironmentPlan, error) {
+			return s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+		},
+		"default sign-in": func() (*EnvironmentPlan, error) {
+			run := &domain.Run{MemberID: member.ID, AccountMemberID: member.ID, Harness: "claude"}
+			return s.BuildEnvironmentPlan(context.Background(), run, nil, member, claude, EnvironmentPurposeLogin)
+		},
+	}
+	login := filepath.Join(homePath, ".codex/auth.json")
+	for name, build := range plans {
+		if err := os.Symlink("../.kept/codex-login.json", login); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := build()
+		if err != nil {
+			t.Fatalf("%s beside a login linked outside what it mounts: %v", name, err)
+		}
+		mounted := fromHome(t, plan, s.cfg.Homes.Root())
+		if _, lib := mounted[".local/lib"]; !lib {
+			t.Fatalf("the %s does not mount ~/.local/lib, which this test links the login into: %v", name, mounted)
+		}
+		if err = os.Remove(login); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Symlink("../.local/lib/codex-login.json", login); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = build(); !errors.Is(err, ErrScopedSessions) {
+			t.Errorf("%s beside a login linked into ~/.local/lib: %v, want a refusal", name, err)
+		}
+		if err = os.Remove(login); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Copilot's login is a GitHub login, which no scoped session holds: it
 // does not start, where it would start signed out or on the member's login.
 func TestAScopedSessionRefusesAnAgentWhoseLoginIsAGitHubLogin(t *testing.T) {
