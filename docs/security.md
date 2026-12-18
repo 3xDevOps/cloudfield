@@ -1547,6 +1547,24 @@ for it. In this release it runs none: it joins and keeps a link.
 - Removing a host marks its row removed and its key stays refused; a
   connected host is disconnected within a few seconds.
 
+A machine can instead join a [fleet service](machines.md#join-a-fleet-service)
+as a worker (`sudo cfd-server host join --fleet <file>`):
+
+- It dials the service over TLS 1.3 and accepts only the public key pinned
+  in the file it was given. It listens on nothing and follows no redirect.
+- The join token is read from a file or stdin, never an argument. The
+  request carries a proof signed with the machine's key over the hash of
+  the token, which ties the token to that one key.
+- Every certificate, order and report is signed with Ed25519, and the
+  signature is checked before the content is read. The worker accepts a
+  certificate or an order only when it names this worker, is inside its
+  dates and is signed by a key the operator's key certified.
+- The service can renew the worker's certificate, change the operator's
+  keys and order a drain. No reply runs a command, starts a session VM or
+  removes the worker.
+- A report carries a reason code and numbers. The text of a failed check,
+  which can name a path or an address, stays on the machine.
+
 What a host cannot protect yet: a new host is in mode `joined` and the server
 sends it nothing, and a super admin compares the fingerprint `host join`
 printed with the one the server lists before turning it on; the list and
