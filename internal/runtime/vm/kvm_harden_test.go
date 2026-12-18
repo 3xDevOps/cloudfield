@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMGuestBootSettings checks the guest's boot-time settings. The
@@ -29,7 +30,7 @@ func TestKVMGuestBootSettings(t *testing.T) {
 		Env:      map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
 		CPULimit: 1, MemoryLimitBytes: 512 << 20, PidsLimit: 256,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {
@@ -83,7 +84,7 @@ func TestKVMShareKeepsDeviceNodesOffTheHost(t *testing.T) {
 		CPULimit: 1, MemoryLimitBytes: 512 << 20, PidsLimit: 256,
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {

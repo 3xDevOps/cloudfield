@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"golang.org/x/sys/unix"
 )
 
@@ -110,7 +111,7 @@ func TestVMRecordFromAnEarlierReleaseIsCopiedOnce(t *testing.T) {
 // launch file beside it is copied whatever it names: no unit ran.
 func TestVMRecordOfAVMNeverLaunchedIsCopiedAsItIs(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := h.engine.load("run-a")

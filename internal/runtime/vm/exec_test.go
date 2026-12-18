@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 func TestPipeExecutionClosesInputAndKeepsStdoutLossless(t *testing.T) {
@@ -500,7 +501,7 @@ func TestARestoredVMReadsRunningBeforeItsGuestAnswers(t *testing.T) {
 
 func TestStartEndsWhenTheVMDiesDuringSetup(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	h.guest("run-a").bootHangs = true
