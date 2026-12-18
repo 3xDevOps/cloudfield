@@ -3,8 +3,8 @@
 Draft for review. This copy is closed for signatures.
 
 The contributor is the individual signing below or the entity on whose
-behalf its authorized representative signs. The recipient is the legal
-entity identified in the signature record as the Cloudfield project owner.
+behalf its authorized representative signs. The recipient is
+**[approved legal entity]**.
 A contribution is code, documentation or other work the contributor
 intentionally submits for inclusion in Cloudfield in the pull request being
 reviewed or in a later submission.
@@ -39,5 +39,5 @@ representative sign for the employer before submission.
 - **Entity** — I agree for the entity. Record its legal name, my full name,
   my position and the GitHub account authorized to submit on its behalf.
 
-Keep the recipient, agreement revision, signer, covered account and date
-together in the acceptance record.
+Keep the complete signed text, revision, signer, covered account and
+date together in the acceptance record.

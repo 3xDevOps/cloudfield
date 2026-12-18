@@ -2,7 +2,7 @@
 
 ## Review the history
 
-Use a full clone and record the exact commit. Check author and committer
+Start at the root of a full clone and record the exact commit. Check author and committer
 aliases against assignment records. A fork, account name or email domain
 alone cannot establish who owns the work. Keep the results out of Git.
 
@@ -47,8 +47,8 @@ for [CLA Assistant](https://github.com/cla-assistant/cla-assistant).
 A maintainer needs approval of the final text, recipient identity, data
 handling and repository access before enabling the app.
 
-1. Have the approved recipient identified in the signing text. Replace the
-   draft warning with the approved version and effective date. Put that text
+1. Replace `[approved legal entity]` with the recipient's full legal name
+   in the agreement. Replace the draft warning with the approved version and effective date. Put that text
    and the file named `metadata` together in one GitHub Gist. Save its revision.
 2. Test the Gist in CLA Assistant on a separate test repository. Check all pull
    requests. Exempt only accounts with verified, applicable assignments.
@@ -57,7 +57,7 @@ handling and repository access before enabling the app.
    a new agreement revision requires fresh acceptance. Verify the check on
    the merge queue before making it required.
 4. Review the signature export against the exact text, account, date and
-   signing capacity. Confirm employer authority and covered accounts
+   signing capacity. Retain the signed text with the export. Confirm employer authority and covered accounts
    separately. Check co-authors and contributors whose identities GitHub
    cannot resolve. A green check alone cannot establish authority.
 5. Link the approved Gist to this repository alone and require the observed

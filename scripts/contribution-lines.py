@@ -16,7 +16,7 @@ def run(*args):
 def packages(*programs):
     template = "{{if .Module}}{{if .Module.Main}}{{.Dir}}{{end}}{{end}}"
     dirs = run("go", "list", "-deps", "-f", template, *programs)
-    return {str(Path(d).relative_to(Path.cwd())) for d in dirs if d}
+    return {str(Path(d).resolve().relative_to(Path.cwd())) for d in dirs if d}
 
 
 def main():
