@@ -251,6 +251,61 @@ func TestADefaultSignInAStoppedServerLeftIsRemoved(t *testing.T) {
 	}
 }
 
+// A default sign-in makes no login directory to find its transcript by.
+// When the transcript cannot be removed as the sign-in ends, its home
+// stays, emptied, and the next server's sweep removes the transcript by
+// it, and no transcript a login directory answers for.
+func TestADefaultSignInTranscriptThatCouldNotBeRemovedIsRemovedLater(t *testing.T) {
+	e := newScopedSignInEnv(t)
+	e.pty.mu.Lock()
+	e.pty.removeTranscriptErr = errors.New("test: transcript storage unavailable")
+	e.pty.mu.Unlock()
+	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var layer string
+	if _, err = e.runSignIn(t, id, func(spec runtime.Spec) {
+		layer = hostPathAt(t, spec, "")
+		writeHomeFile(t, layer, ".claude/.credentials.json", addedLoginFile)
+	}); err == nil {
+		t.Fatal("the sign-in whose transcript could not be removed reads as done")
+	}
+	if got := e.defaultLogin(t); got != defaultLoginFile {
+		t.Fatalf("the default login after the failed sign-in = %s; want it unchanged", got)
+	}
+	if entries, readErr := os.ReadDir(layer); readErr != nil || len(entries) != 0 {
+		t.Fatalf("the sign-in's home after it ended holds %v, %v; want it kept, and empty", entries, readErr)
+	}
+
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const added = domain.LoginID("lgn-added00000")
+	if _, err = e.logins.Add(e.member.ID, "claude", added); err != nil {
+		t.Fatal(err)
+	}
+	e.pty.mu.Lock()
+	e.pty.removeTranscriptErr = nil
+	e.pty.leftSignIns = []domain.LoginID{id, added}
+	e.pty.mu.Unlock()
+	next := e.newScheduler(t, vmFakeRuntime{e.rt}, e.pty)
+	old := time.Now().Add(-2 * scratchOrphanAge)
+	if err = os.Chtimes(layer, old, old); err != nil {
+		t.Fatal(err)
+	}
+	next.sweepScratch(t.Context())
+	e.pty.mu.Lock()
+	removed := slices.Clone(e.pty.removedTranscripts)
+	e.pty.mu.Unlock()
+	if want := []ptyhost.SessionKey{ptyhost.LoginSignInSession(e.member.ID, id)}; !slices.Equal(removed, want) {
+		t.Fatalf("transcripts the next server removed: %v; want %v", removed, want)
+	}
+	if _, err = os.Lstat(layer); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the sweep left the sign-in's home: %v", err)
+	}
+}
+
 // A sign-in the server knows keeps its transcript, whatever the host
 // lists: only one no sign-in answers for is a stopped server's.
 func TestARunningSignInKeepsItsTranscript(t *testing.T) {
