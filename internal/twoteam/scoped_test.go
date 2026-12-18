@@ -244,6 +244,9 @@ var g25 = []ruleCase{
 			t.Errorf("control: a session on a server with a stop mark: %v", err)
 		}
 	}},
+	// What a VM does at its stop mark is the scheduler's own tests, which
+	// make test-two-team runs by name.
+	{name: "memory-image-written-under-pressure", pending: "waits for the memory image a machine writes under memory pressure, which is not built"},
 }
 
 // broker stands in for a token broker: it records what each request

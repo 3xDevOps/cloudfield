@@ -62,7 +62,7 @@ var required = map[string][]string{
 		"one-agent-login-in-a-session", "helper-on-another-agent-has-its-own-home", "dotfile-write-stays-in-the-session",
 		"terminal-has-no-credential-path", "another-agents-login-read-in-a-vm-on-a-worker",
 	},
-	"G25": {"no-stop-mark-no-session"},
+	"G25": {"no-stop-mark-no-session", "memory-image-written-under-pressure"},
 	"G26": nil,
 	"G27": {"data-directory-inventory", "worker-image-inventory"},
 	"G31": {"no-key-at-rest", "rescue-boot-and-denied-reboot-on-a-worker"},

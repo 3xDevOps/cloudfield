@@ -328,6 +328,24 @@ test-edge-upgrade:
 # before every release build, never from the test cache.
 test-two-team:
 	go test -count=1 ./internal/workercheck/ ./internal/twoteam/
+	$(call go_test_named,./internal/fleetlink/,$(TWO_TEAM_LINK_TESTS))
+	$(call go_test_named,./internal/scheduler/,$(TWO_TEAM_STOP_TESTS))
+
+# Rows of the suite that are tests of another package. A -run pattern that
+# matches nothing passes, so go_test_named fails unless each test of $(2)
+# in package $(1) ran and passed: a renamed, removed or skipped one fails.
+TWO_TEAM_LINK_TESTS = TestAWorkersChecksTakeWhatTheFleetLinkHandsThem
+TWO_TEAM_STOP_TESTS = TestAScopedVMIsStoppedAtItsMarkAndWakesFromItsDisk \
+	TestAScopedVMStaysPausedWhereAStopWouldLoseSomething \
+	TestAScopedVMWhoseWakeFailsIsStoppedAgainAndNeverSaved \
+	TestARestartLeavesAScopedVMInMemory \
+	TestAScopedVMIsNeverSavedWithoutAStopMark \
+	TestAScopedVMLosesItsTokenAtItsStopAndHasANewOneBeforeItStarts \
+	TestAReleasedScopedSandboxLeavesNoHomeAndNoToken
+go_test_named = @out=$$(go test -count=1 -v -run '^($(subst $(space),|,$(strip $(2))))$$' $(1) 2>&1) || { printf '%s\n' "$$out"; exit 1; }; \
+	for t in $(2); do printf '%s\n' "$$out" | grep -q "^--- PASS: $$t " || \
+		{ printf '%s\n' "$$out"; echo "make test-two-team: $$t of $(1) did not run and pass" >&2; exit 1; }; done; \
+	echo "ok  	$(1) $(words $(2)) named tests"
 
 # The shell scripts in scripts/ have hermetic tests of their own: every
 # external command they call is stubbed, so nothing here touches the network,
