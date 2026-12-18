@@ -85,8 +85,8 @@ func teamLimitBench(t *testing.T) *teamBench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := b.slice.Remove(context.Background(), key); err != nil {
-			t.Errorf("remove the team slice: %v", err)
+		if removeErr := b.slice.Remove(context.Background(), key); removeErr != nil {
+			t.Errorf("remove the team slice: %v", removeErr)
 		}
 	})
 	b.apply(t, teamlimit.Settings{}, teamlimit.Limits{})
@@ -326,8 +326,8 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.apply(t, settings, teamlimit.Limits{CPUMilliCores: milli})
-	if data, err := os.ReadFile(filepath.Join(b.dir, "cpu.max")); err != nil || strings.TrimSpace(string(data)) != "40000 10000" {
-		t.Fatalf("the slice's cpu.max is %q, %v; want 40000 10000, 4 cores in a 10 ms period", data, err)
+	if got := strings.TrimSpace(string(mustRead(t, filepath.Join(b.dir, "cpu.max")))); got != "40000 10000" {
+		t.Fatalf("the slice's cpu.max is %q; want 40000 10000, 4 cores in a 10 ms period", got)
 	}
 	time.Sleep(5 * time.Second)
 
@@ -345,7 +345,7 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 			case <-stop:
 				return
 			case now := <-tick.C:
-				if u, err := b.slice.Usage(b.key); err == nil {
+				if u, usageErr := b.slice.Usage(b.key); usageErr == nil {
 					states = append(states, held.Observe(now, u.CPU, settings))
 				}
 			}
@@ -502,8 +502,8 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 		default:
 			for _, v := range d.Freeze {
 				t.Logf("at %d of %d bytes (line %d): freeze %s", used, limits.MemoryBytes, d.LineBytes, v.ID)
-				if ok, err := b.e.freeze(v.ID); err != nil || !ok {
-					t.Fatalf("freeze %s: %v, %v", v.ID, ok, err)
+				if ok, freezeErr := b.e.freeze(v.ID); freezeErr != nil || !ok {
+					t.Fatalf("freeze %s: %v, %v", v.ID, ok, freezeErr)
 				}
 				frozen = true
 			}
