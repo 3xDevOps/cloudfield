@@ -92,6 +92,8 @@ expect vm true internal/sshd/sync_vm.go
 expect vm true internal/runtime/managed_exec.go
 expect vm true internal/acpkeeper/term_linux.go
 expect vm true internal/egress/proxy.go
+expect vm true internal/fleetsession/creates.go
+expect vm true internal/workercheck/checktest/checktest.go
 expect vm true internal/gitengine/checkout_vm.go
 expect vm true internal/egress/proxy_vm_test.go
 expect vm true docs/testing.md go.sum
@@ -182,6 +184,28 @@ internal/macinstall: reached only through selfupdate
 internal/serverunit: reached only through the scheduler, for the restart command a hint prints
 internal/ops: reached only through a scheduler unit test of the assistant screen reads, with no VM
 internal/templates: reached only through ops
+internal/sshd: fleetlink and hostlink take only LoadOrCreateHostKey from it, which its unit tests cover
+internal/serversetup: hostlink takes only CheckKVM from it for the report of a host, which its unit tests cover
+internal/hostprobe: the self-test of fleetlink reads the machine through it, and the session path tests give it an empty folder, with no VM
+internal/approvals: reached only through sshd
+internal/assistant: reached only through sshd
+internal/assistant/setup: reached only through sshd
+internal/assistant/tools: reached only through sshd
+docs: reached only through the tools of the Assistant, by way of sshd
+internal/connection: reached only through sshd
+internal/dictation: reached only through sshd
+internal/edge/agent: reached only through sshd
+internal/edge/client: reached only through sshd
+internal/forgewrite: reached only through sshd
+internal/linear/api: reached only through sshd
+internal/memberrule: reached only through sshd
+internal/preference: reached only through sshd
+internal/present: reached only through sshd
+internal/runrepo: reached only through sshd
+internal/serverlog: reached only through sshd
+internal/serverupdate: reached only through sshd
+internal/timeline: reached only through sshd
+internal/wake: reached only through sshd
 '
 cd "$script_dir/.."
 kvm_files=$(grep -rl --include='*_test.go' -E '^//go:build .*kvm' internal)

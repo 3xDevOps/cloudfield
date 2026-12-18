@@ -13,7 +13,8 @@
 # file the cached browser and standard image builds copy in, and .github/
 # itself, which names the keys; any other path is outside it. vm covers what
 # make test-kvm builds, boots or runs: the VM packages, every package the
-# guest helper compiles, the guest kernel, the KVM tests, the runtime
+# guest helper compiles, the packages a host makes the VMs of its teams
+# through, the guest kernel, the KVM tests, the runtime
 # helpers the VM engine shares with Docker, the dependencies, the VM files
 # other packages name vm*.go or *_vm.go, the scheduler files that restart a
 # killed agent and start its keeper, vm.mk, kvm.yml and the vm install
@@ -85,6 +86,7 @@ vm() {
 		internal/acpkeeper/* | internal/version/* | internal/devexec/* | internal/disk/* | internal/egress/* | \
 		internal/gitengine/* | internal/gitview/* | internal/hostcall/* | internal/hostproto/hostpb/* | internal/hosthome/* | internal/rootfs/* | internal/sysstats/* | \
 		internal/teamkey/* | internal/teamslice/* | internal/teamlimit/* | \
+		internal/fleetsession/* | internal/hostvm/* | internal/hosttunnel/* | internal/workercheck/* | internal/fleetlink/* | internal/hostlink/* | \
 		internal/*/kvm*_test.go | internal/runtime/session.go | internal/runtime/stream.go | \
 		internal/runtime/managed_exec.go | internal/runtime/docker_image.go | internal/runtime/docker_cgroup.go | \
 		internal/*/vm*.go | internal/*/*_vm.go | internal/*/*_vm_test.go | go.mod | go.sum | \
