@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"syscall"
 
 	"google.golang.org/grpc"
@@ -89,11 +88,8 @@ func (p helperProcess) Write(ctx context.Context, b []byte) (int, error) {
 		return 0, gone(err)
 	}
 	n := int(reply.GetWritten())
-	switch {
-	case n > len(b):
+	if n > len(b) {
 		return 0, fmt.Errorf("the helper reports %d bytes written of %d", n, len(b))
-	case n < len(b):
-		return n, io.ErrShortWrite
 	}
 	return n, nil
 }

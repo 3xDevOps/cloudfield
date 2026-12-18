@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -96,27 +97,19 @@ type Service struct {
 	mu      sync.Mutex
 	journal *journal
 	guests  map[string]Guest
-	// busy holds the ids a create or an end is working on.
+	// busy holds the ids a create, an end or a sweep is working on.
 	busy map[string]chan struct{}
 }
 
 // New reads the journal and settles what a stop of the host interrupted: a
 // create that was written down and did not finish is ended, never made
-// again and never reported as made.
+// again and never reported as made, and so is a VM that is gone.
 func New(ctx context.Context, cfg Config) (*Service, error) {
 	j, err := readJournal(cfg.Journal)
 	if err != nil {
 		return nil, err
 	}
 	s := &Service{cfg: cfg, journal: j, guests: map[string]Guest{}, busy: map[string]chan struct{}{}}
-	for id, e := range j.VMs {
-		if e.State != stateJournaled {
-			continue
-		}
-		if err = s.remove(ctx, id); err != nil {
-			return nil, fmt.Errorf("hostbare: remove bare VM %s, whose create did not finish: %w", id, err)
-		}
-	}
 	if err = s.Sweep(ctx); err != nil {
 		return nil, err
 	}
@@ -129,23 +122,31 @@ func (s *Service) key(id string) string {
 	return bare.NamePrefix + s.cfg.Pin.Team + "-" + id
 }
 
+// tryLock takes the id's turn, or returns what closes when the one that
+// has it is done.
+func (s *Service) tryLock(id string) (unlock func(), busy <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wait := s.busy[id]; wait != nil {
+		return nil, wait
+	}
+	done := make(chan struct{})
+	s.busy[id] = done
+	return func() {
+		s.mu.Lock()
+		delete(s.busy, id)
+		s.mu.Unlock()
+		close(done)
+	}, nil
+}
+
 // lock waits for the id's turn.
 func (s *Service) lock(ctx context.Context, id string) (func(), error) {
 	for {
-		s.mu.Lock()
-		wait := s.busy[id]
+		unlock, wait := s.tryLock(id)
 		if wait == nil {
-			done := make(chan struct{})
-			s.busy[id] = done
-			s.mu.Unlock()
-			return func() {
-				s.mu.Lock()
-				delete(s.busy, id)
-				s.mu.Unlock()
-				close(done)
-			}, nil
+			return unlock, nil
 		}
-		s.mu.Unlock()
 		select {
 		case <-wait:
 		case <-ctx.Done():
@@ -158,10 +159,14 @@ func (s *Service) lock(ctx context.Context, id string) (func(), error) {
 func (s *Service) save() error { return s.journal.write(s.cfg.Journal) }
 
 // remove destroys the id's VM and marks its entry ended. The caller holds
-// the id's lock, or is New.
+// the id's lock. The entry is ending while the VM goes, so that no call
+// reaches for a helper the next VM of the same name could answer.
 func (s *Service) remove(ctx context.Context, id string) error {
 	key := s.key(id)
 	s.mu.Lock()
+	if e := s.journal.VMs[id]; e != nil && e.State != stateEnded {
+		e.State = stateEnding
+	}
 	g := s.guests[key]
 	delete(s.guests, key)
 	s.mu.Unlock()
@@ -180,32 +185,23 @@ func (s *Service) remove(ctx context.Context, id string) error {
 	return nil
 }
 
-// Sweep ends every bare VM whose end has passed or whose VM is gone,
-// removes a bare VM the journal does not know, and forgets ended entries
-// whose grants can no longer pass. It needs no link.
+// Sweep ends every bare VM whose end has passed, whose VM is gone or whose
+// create or end did not finish, removes a bare VM the journal does not
+// know, and forgets ended entries whose grants can no longer pass. It
+// needs no link.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.cfg.Now()
 	s.mu.Lock()
-	var due []string
 	forgot := false
 	for id, e := range s.journal.VMs {
-		switch {
-		case e.State == stateEnded && now.After(e.GrantUntil):
+		if e.State == stateEnded && now.After(e.GrantUntil) {
 			delete(s.journal.VMs, id)
 			forgot = true
-		case e.State == stateCreated && !now.Before(e.EndsAt):
-			due = append(due, id)
 		}
 	}
 	var err error
 	if forgot {
 		err = s.save()
-	}
-	known := map[string]bool{}
-	for id, e := range s.journal.VMs {
-		if e.State != stateEnded {
-			known[s.key(id)] = true
-		}
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -215,33 +211,66 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("hostbare: list VMs: %w", err)
 	}
+	ids := map[string]bool{}
 	for _, v := range vms {
-		if v.Kind == vmkind.Bare && !known[v.Key] {
-			slog.Warn("hostbare: removing a bare VM the journal does not know", "vm", v.Key)
-			if err = s.cfg.Engine.Destroy(ctx, v.Key); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-				return fmt.Errorf("hostbare: remove bare VM %s: %w", v.Key, err)
-			}
+		if v.Kind != vmkind.Bare {
+			continue
 		}
-		// A VM that stopped by itself, or that systemd ended, is over.
-		if v.Kind == vmkind.Bare && known[v.Key] && v.Booted && (!v.UnitActive || v.Exited) {
-			s.mu.Lock()
-			for id := range s.journal.VMs {
-				if s.key(id) == v.Key {
-					due = append(due, id)
-				}
-			}
-			s.mu.Unlock()
+		if id, ours := strings.CutPrefix(v.Key, s.key("")); ours {
+			ids[id] = true
+			continue
+		}
+		slog.Warn("hostbare: removing a bare VM that is not this team's", "vm", v.Key)
+		if err = s.cfg.Engine.Destroy(ctx, v.Key); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			return fmt.Errorf("hostbare: remove bare VM %s: %w", v.Key, err)
 		}
 	}
-	for _, id := range due {
-		unlock, err := s.lock(ctx, id)
-		if err != nil {
+	s.mu.Lock()
+	for id, e := range s.journal.VMs {
+		if e.State != stateEnded {
+			ids[id] = true
+		}
+	}
+	s.mu.Unlock()
+	for id := range ids {
+		if err = s.settle(ctx, id); err != nil {
 			return err
 		}
-		err = s.remove(ctx, id)
-		unlock()
-		if err != nil {
-			return fmt.Errorf("hostbare: remove bare VM %s past its end: %w", id, err)
+	}
+	return nil
+}
+
+// settle ends the id's VM if it is over and removes a VM the journal does
+// not hold. What it decides on is read under the id's lock: the list a
+// sweep began with may be of a VM that was since ended and made again. An
+// id a create or an end is working on is left to the next sweep.
+func (s *Service) settle(ctx context.Context, id string) error {
+	unlock, busy := s.tryLock(id)
+	if busy != nil {
+		return nil
+	}
+	defer unlock()
+	key := s.key(id)
+	v, err := s.cfg.Engine.State(ctx, key)
+	gone := errors.Is(err, runtime.ErrNotFound)
+	if err != nil && !gone {
+		return fmt.Errorf("hostbare: look at bare VM %s: %w", key, err)
+	}
+	s.mu.Lock()
+	e := s.journal.VMs[id]
+	held := e != nil && e.State != stateEnded
+	// A VM that stopped by itself, or that systemd ended, is over.
+	over := held && (e.State != stateCreated || !s.cfg.Now().Before(e.EndsAt) || gone || v.Booted && (!v.UnitActive || v.Exited))
+	s.mu.Unlock()
+	switch {
+	case over:
+		if err = s.remove(ctx, id); err != nil {
+			return fmt.Errorf("hostbare: remove bare VM %s, which is over: %w", key, err)
+		}
+	case !held && !gone:
+		slog.Warn("hostbare: removing a bare VM the journal does not know", "vm", key)
+		if err = s.cfg.Engine.Destroy(ctx, key); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			return fmt.Errorf("hostbare: remove bare VM %s: %w", key, err)
 		}
 	}
 	return nil
@@ -303,7 +332,7 @@ func digest(req *workerv1.CreateRequest) (string, error) {
 
 func (s *Service) message(id string, e *entry, now time.Time) *workerv1.VM {
 	state := workerv1.VMState_VM_STATE_RUNNING
-	if !now.Before(e.EndsAt) {
+	if e.State == stateEnding || !now.Before(e.EndsAt) {
 		state = workerv1.VMState_VM_STATE_ENDED
 	}
 	return &workerv1.VM{
@@ -352,7 +381,7 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 	if old != nil {
 		held = *old
 	}
-	floor := s.journal.Epoch
+	floor, generation := s.journal.Epoch, s.journal.Generations[id]
 	s.mu.Unlock()
 	if old != nil && held.GrantID == grant.GrantID {
 		if held.Request != sum || held.State != stateCreated {
@@ -365,7 +394,7 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 	}
 	err = grant.Check(placementv1.Create{
 		Worker: s.cfg.Pin.Worker, Team: s.cfg.Pin.Team, Controller: s.cfg.Pin.Controller, MinEpoch: floor,
-		Session: id, Kind: placementv1.KindBare, MinGeneration: held.Generation + 1,
+		Session: id, Kind: placementv1.KindBare, MinGeneration: generation + 1,
 		Shape:  placementv1.Shape{CPUMillis: int64(spec.GetCpuMillis()), MemoryBytes: spec.GetMemoryBytes()},
 		EndsAt: ends,
 	}, now)
@@ -388,6 +417,7 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 	}
 	s.mu.Lock()
 	s.journal.Epoch = max(s.journal.Epoch, grant.Epoch)
+	s.journal.Generations[id] = grant.Generation
 	s.journal.VMs[id] = e
 	err = s.save()
 	s.mu.Unlock()
@@ -463,7 +493,8 @@ func (s *Service) List(ctx context.Context, req *workerv1.ListRequest) (*workerv
 	defer s.mu.Unlock()
 	reply := &workerv1.ListReply{}
 	for id, e := range s.journal.VMs {
-		if e.State != stateEnded && e.Controller == s.cfg.Pin.Controller {
+		// A VM whose create has not finished is not yet one.
+		if (e.State == stateCreated || e.State == stateEnding) && e.Controller == s.cfg.Pin.Controller {
 			reply.Vms = append(reply.Vms, s.message(id, e, now))
 		}
 	}

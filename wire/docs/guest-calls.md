@@ -62,7 +62,8 @@ offset after the last byte it kept.
 ## Write, Signal, Status
 
 `Write` sends at most 65536 bytes of input, and with `close` set closes the
-input after them. `written` is how many bytes were taken.
+input after them. `written` is how many bytes were taken; a write that took
+fewer than it was sent leaves the input open.
 
 `Signal` sends the signal with the given Linux number to the process.
 

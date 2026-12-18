@@ -1,0 +1,288 @@
+package hostbare_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/hostbare"
+	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+)
+
+const vm1 = "bare-tlocal-vm1"
+
+// slow is the stand-in engine with a call that can be made to wait: a
+// List before it looks, a Start before it starts, or a Destroy once the VM
+// is gone.
+type slow struct {
+	*baretest.Engine
+	mu     sync.Mutex
+	pauses map[string]*pause
+}
+
+type pause struct {
+	reached, release chan struct{}
+	once             sync.Once
+}
+
+func (p *pause) resume() { p.once.Do(func() { close(p.release) }) }
+
+// pause makes the next call of that name wait until resume.
+func (e *slow) pause(t *testing.T, call string) *pause {
+	p := &pause{reached: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(p.resume)
+	e.mu.Lock()
+	e.pauses[call] = p
+	e.mu.Unlock()
+	return p
+}
+
+func (e *slow) at(call string) {
+	e.mu.Lock()
+	p := e.pauses[call]
+	delete(e.pauses, call)
+	e.mu.Unlock()
+	if p != nil {
+		close(p.reached)
+		<-p.release
+	}
+}
+
+func (e *slow) List(ctx context.Context) ([]vm.VM, error) {
+	e.at("list")
+	return e.Engine.List(ctx)
+}
+
+func (e *slow) Start(ctx context.Context, key string) error {
+	e.at("start")
+	return e.Engine.Start(ctx, key)
+}
+
+func (e *slow) Destroy(ctx context.Context, key string) error {
+	err := e.Engine.Destroy(ctx, key)
+	e.at("destroyed")
+	return err
+}
+
+// newSlowWorker is a worker on a slow engine that sweeps only when a test
+// tells it to.
+func newSlowWorker(t *testing.T) (*worker, *slow) {
+	w := newWorker(t)
+	w.stop()
+	engine := &slow{Engine: w.engine, pauses: map[string]*pause{}}
+	w.over, w.sweep = engine, time.Hour
+	w.start()
+	return w, engine
+}
+
+func (w *worker) end(generation int64) bool {
+	w.t.Helper()
+	reply, err := w.vms().End(w.t.Context(), &workerv1.EndRequest{VmId: "vm1", Generation: generation})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return reply.GetExisted()
+}
+
+func (w *worker) holds() bool {
+	_, err := w.engine.State(w.t.Context(), vm1)
+	return err == nil
+}
+
+// A sweep decides on what it reads once it has the VM's turn. A VM made
+// while the sweep listed the engine's VMs stays, and so does one that
+// replaced a VM the sweep had found past its end.
+func TestASweepLeavesAVMMadeWhileItLooked(t *testing.T) {
+	t.Run("new", func(t *testing.T) {
+		w, engine := newSlowWorker(t)
+		looking := engine.pause(t, "list")
+		swept := make(chan error, 1)
+		go func() { swept <- w.svc.Sweep(context.Background()) }()
+		<-looking.reached
+		if _, err := w.vms().Create(t.Context(), w.request(1)); err != nil {
+			t.Fatal(err)
+		}
+		looking.resume()
+		if err := <-swept; err != nil {
+			t.Fatal(err)
+		}
+		if got := w.listed()["vm1"]; !w.holds() || got.GetState() != workerv1.VMState_VM_STATE_RUNNING {
+			t.Errorf("after the sweep the engine holds the VM: %v, and it is listed as %v", w.holds(), got)
+		}
+	})
+	t.Run("replaced", func(t *testing.T) {
+		w, engine := newSlowWorker(t)
+		if _, err := w.vms().Create(t.Context(), w.request(1)); err != nil {
+			t.Fatal(err)
+		}
+		w.offset.Store(int64(11 * time.Minute))
+		looking := engine.pause(t, "list")
+		swept := make(chan error, 1)
+		go func() { swept <- w.svc.Sweep(context.Background()) }()
+		<-looking.reached
+		if !w.end(1) {
+			t.Fatal("the end of generation 1 found no VM")
+		}
+		if _, err := w.vms().Create(t.Context(), w.request(2)); err != nil {
+			t.Fatal(err)
+		}
+		looking.resume()
+		if err := <-swept; err != nil {
+			t.Fatal(err)
+		}
+		if got := w.listed()["vm1"]; !w.holds() || got.GetGeneration() != 2 || got.GetState() != workerv1.VMState_VM_STATE_RUNNING {
+			t.Errorf("after the sweep the engine holds the VM: %v, and it is listed as %v", w.holds(), got)
+		}
+	})
+}
+
+// late is a helper that is reached only when a call is made on it, as a
+// connection to a VM's socket is: it answers with whichever VM has the
+// name by then.
+type late struct {
+	hostbare.Guest
+	engine *baretest.Engine
+	key    string
+}
+
+func (l late) Close() error { return nil }
+
+func (l late) Spawn(ctx context.Context, spec guest.ProcessSpec) error {
+	for {
+		if g, err := l.engine.Dial(l.key); err == nil {
+			return g.Spawn(ctx, spec)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// A call for a VM that is being ended reaches no helper: the next VM of
+// the same id runs nothing an earlier generation's caller started.
+func TestACallForAVMThatIsEndingReachesNoLaterOne(t *testing.T) {
+	w, engine := newSlowWorker(t)
+	w.stop()
+	w.dial = func(key string) (hostbare.Guest, error) { return late{engine: w.engine, key: key}, nil }
+	w.start()
+	if _, err := w.vms().Create(t.Context(), w.request(1)); err != nil {
+		t.Fatal(err)
+	}
+	going := engine.pause(t, "destroyed")
+	ended := make(chan error, 1)
+	go func() {
+		_, err := w.vms().End(context.Background(), &workerv1.EndRequest{VmId: "vm1", Generation: 1})
+		ended <- err
+	}()
+	<-going.reached
+
+	started := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, err := workerv1.NewProcessesClient(w.conn()).Start(ctx, &workerv1.StartRequest{VmId: "vm1", Generation: 1, ProcessId: "p1", Argv: []string{"true"}})
+		started <- err
+	}()
+	var startErr error
+	answered := false
+	select {
+	case startErr = <-started:
+		answered = true
+	case <-time.After(500 * time.Millisecond):
+	}
+	going.resume()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.vms().Create(t.Context(), w.request(2)); err != nil {
+		t.Fatal(err)
+	}
+	if !answered {
+		startErr = <-started
+	}
+	wantCode(t, "a start for the VM that was ending", startErr, codes.NotFound)
+	next, err := w.engine.Dial(vm1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = next.Process("bare-p1").Status(t.Context()); !errors.Is(err, guest.ErrNotFound) {
+		t.Errorf("the next VM holds the earlier generation's process: status = %v", err)
+	}
+}
+
+// The highest generation of an id outlives the record of its VM: once the
+// host has forgotten an ended VM, and after a restart, the id still takes
+// no generation it had, and an end of the old generation ends nothing.
+func TestAnIDTakesNoGenerationItHad(t *testing.T) {
+	w := newWorker(t)
+	if _, err := w.vms().Create(t.Context(), w.request(7)); err != nil {
+		t.Fatal(err)
+	}
+	if !w.end(7) {
+		t.Fatal("the end of generation 7 found no VM")
+	}
+	for range 2 {
+		w.stop()
+		w.offset.Store(int64(time.Hour))
+		w.start()
+	}
+	again := w.request(7)
+	again.Grant = w.grant("vm1", again.GetSpec(), 7, func(g *placementv1.Grant) { g.GrantID = "anothergrantforvm1" })
+	_, err := w.vms().Create(t.Context(), again)
+	wantCode(t, "a new grant of generation 7", err, codes.PermissionDenied)
+	if _, err = w.vms().Create(t.Context(), w.request(8)); err != nil {
+		t.Fatal(err)
+	}
+	if w.end(7) {
+		t.Error("an end of generation 7 ended generation 8")
+	}
+	if got := w.listed()["vm1"]; got.GetGeneration() != 8 {
+		t.Errorf("after the end of generation 7 the VM is %v, want generation 8", got)
+	}
+}
+
+// A VM is listed only while there is one: not before its create has
+// finished, and not after a restart that finds it gone, when a repeat of
+// its create is refused and not answered with a running VM.
+func TestAVMIsListedOnlyWhileItIs(t *testing.T) {
+	w, engine := newSlowWorker(t)
+	starting := engine.pause(t, "start")
+	req := w.request(1)
+	created := make(chan error, 1)
+	go func() {
+		_, err := w.vms().Create(context.Background(), req)
+		created <- err
+	}()
+	<-starting.reached
+	if got := w.listed(); len(got) != 0 {
+		t.Errorf("before the VM started the list is %v", got)
+	}
+	starting.resume()
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+	if got := w.listed()["vm1"]; got.GetState() != workerv1.VMState_VM_STATE_RUNNING {
+		t.Fatalf("after the create the VM is %v", got)
+	}
+
+	w.stop()
+	if err := w.engine.Destroy(t.Context(), vm1); err != nil {
+		t.Fatal(err)
+	}
+	w.start()
+	if got := w.listed(); len(got) != 0 {
+		t.Errorf("after a restart that found the VM gone the list is %v", got)
+	}
+	_, err := w.vms().Create(t.Context(), req)
+	wantCode(t, "a repeat of the create of a VM that is gone", err, codes.PermissionDenied)
+}

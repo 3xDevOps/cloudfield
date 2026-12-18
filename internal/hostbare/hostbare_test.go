@@ -45,6 +45,11 @@ type worker struct {
 	// controller and key are the primary the host pinned at the next start.
 	controller string
 	key        ed25519.PrivateKey
+	// over and dial, when set, stand in for the engine and its Dial at the
+	// next start, and sweep for the time between two sweeps.
+	over  hostbare.Engine
+	dial  func(key string) (hostbare.Guest, error)
+	sweep time.Duration
 
 	mu   sync.Mutex
 	svc  *hostbare.Service
@@ -66,8 +71,18 @@ func (w *worker) now() time.Time { return time.Now().Add(time.Duration(w.offset.
 // does, and serves it.
 func (w *worker) start() {
 	w.t.Helper()
+	engine, dial, sweep := hostbare.Engine(w.engine), w.engine.Dial, 200*time.Millisecond
+	if w.over != nil {
+		engine = w.over
+	}
+	if w.dial != nil {
+		dial = w.dial
+	}
+	if w.sweep != 0 {
+		sweep = w.sweep
+	}
 	svc, err := hostbare.New(w.t.Context(), hostbare.Config{
-		Engine: w.engine, Dial: w.engine.Dial, Journal: w.journal, Now: w.now,
+		Engine: engine, Dial: dial, Journal: w.journal, Now: w.now,
 		Pin:   hostbare.Pin{Worker: "host1", Controller: w.controller, Team: workerv1.TeamLocal, PlacementKey: w.key.Public().(ed25519.PublicKey)},
 		Epoch: func(context.Context) int64 { return w.epoch.Load() },
 	})
@@ -80,7 +95,7 @@ func (w *worker) start() {
 	l := bufconn.Listen(1 << 20)
 	go func() { _ = g.Serve(l) }()
 	ctx, cancel := context.WithCancel(context.Background())
-	go svc.Run(ctx, 200*time.Millisecond)
+	go svc.Run(ctx, sweep)
 	cc, err := grpc.NewClient("passthrough:///worker", grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return l.DialContext(ctx) }))
 	if err != nil {

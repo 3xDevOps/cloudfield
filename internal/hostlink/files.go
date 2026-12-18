@@ -44,12 +44,15 @@ type Link struct {
 // Pinned reports whether the join pinned a team and a placement key.
 func (l Link) Pinned() bool { return l.Team != "" && len(l.PlacementKey) != 0 }
 
+// ErrNotJoined is in ReadLink's error for a machine with no link.
+var ErrNotJoined = errors.New("this machine has not joined a Cloudfield server")
+
 // ReadLink reads the link a join wrote.
 func ReadLink(dataDir string) (Link, error) {
 	var l Link
 	b, err := os.ReadFile(linkPath(dataDir))
 	if errors.Is(err, fs.ErrNotExist) {
-		return l, fmt.Errorf("this machine has not joined a Cloudfield server: no %s; run `sudo cloudfield-server host join <address>` first", linkPath(dataDir))
+		return l, fmt.Errorf("%w: no %s; run `sudo cloudfield-server host join <address>` first", ErrNotJoined, linkPath(dataDir))
 	}
 	if err != nil {
 		return l, err

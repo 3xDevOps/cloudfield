@@ -167,7 +167,8 @@ func (s *Service) Write(ctx context.Context, req *workerv1.WriteRequest) (*worke
 			return nil, callError("write", err)
 		}
 	}
-	if req.GetClose() {
+	// Input that took part of data is not closed before the rest.
+	if req.GetClose() && written == len(req.GetData()) {
 		if err = p.CloseStdin(ctx); err != nil {
 			return nil, callError("close input", err)
 		}

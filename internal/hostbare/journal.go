@@ -11,10 +11,11 @@ import (
 )
 
 // The states of an entry. A grant is spent from journaled on: an entry
-// never goes back, and a create that did not finish ends.
+// never goes back, and a create or an end that did not finish ends.
 const (
 	stateJournaled = "journaled"
 	stateCreated   = "created"
+	stateEnding    = "ending"
 	stateEnded     = "ended"
 )
 
@@ -41,10 +42,14 @@ type entry struct {
 type journal struct {
 	Epoch int64             `json:"epoch"`
 	VMs   map[string]*entry `json:"vms"`
+	// Generations is the highest generation written down for each vm_id.
+	// It outlives the entry, so that no id goes back to a generation it
+	// had.
+	Generations map[string]int64 `json:"generations"`
 }
 
 func readJournal(path string) (*journal, error) {
-	j := &journal{VMs: map[string]*entry{}}
+	j := &journal{VMs: map[string]*entry{}, Generations: map[string]int64{}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return j, nil
@@ -57,6 +62,12 @@ func readJournal(path string) (*journal, error) {
 	}
 	if j.VMs == nil {
 		j.VMs = map[string]*entry{}
+	}
+	if j.Generations == nil {
+		j.Generations = map[string]int64{}
+	}
+	for id, e := range j.VMs {
+		j.Generations[id] = max(j.Generations[id], e.Generation)
 	}
 	return j, nil
 }

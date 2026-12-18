@@ -47,12 +47,16 @@ func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joine
 	}
 	// What an earlier join pinned stays: another primary cannot take this
 	// machine over, and the same primary cannot change its team or key.
-	var pinned Link
-	if old, readErr := ReadLink(dataDir); readErr == nil && old.Pinned() {
-		if old.ServerID != serverID {
-			return nil, fmt.Errorf("join %s: this machine is pinned to the Cloudfield server %s and its placement key, in %s; it joins no other", addr, old.ServerID, linkPath(dataDir))
-		}
-		pinned = old
+	// Only a machine with no record has pinned nothing.
+	pinned, err := ReadLink(dataDir)
+	switch {
+	case errors.Is(err, ErrNotJoined):
+	case err != nil:
+		return nil, fmt.Errorf("join %s: what an earlier join of this machine pinned cannot be read: %w", addr, err)
+	case (pinned.Team != "") != (len(pinned.PlacementKey) != 0):
+		return nil, fmt.Errorf("join %s: %s holds a team or a placement key without the other, so what this machine pinned is not known", addr, linkPath(dataDir))
+	case pinned.Pinned() && pinned.ServerID != serverID:
+		return nil, fmt.Errorf("join %s: this machine is pinned to the Cloudfield server %s and its placement key, in %s; it joins no other", addr, pinned.ServerID, linkPath(dataDir))
 	}
 	_, statErr := os.Stat(KeyPath(dataDir))
 	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))

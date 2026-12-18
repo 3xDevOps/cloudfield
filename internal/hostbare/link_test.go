@@ -138,6 +138,37 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 	}
 }
 
+// A record of an earlier join that cannot be read, or that holds a team or
+// a placement key without the other, may be a pin: the machine joins no
+// primary, and the record stays as it was.
+func TestAJoinKeepsARecordItCannotRead(t *testing.T) {
+	for name, record := range map[string]string{
+		"malformed":  `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal", "placement`,
+		"key alone":  `{"primary": "192.0.2.1:22", "server_id": "srv0", "placement_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`,
+		"team alone": `{"primary": "192.0.2.1:22", "server_id": "srv0", "team": "tlocal"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Dir(hostlink.LinkPath(dir)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(hostlink.LinkPath(dir), []byte(record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			primary := testprimary.Start(t, "127.0.0.1:0")
+			if joined, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, true); err == nil {
+				t.Fatalf("the join made %+v", joined)
+			}
+			if primary.Joined() {
+				t.Error("the primary took this machine's key")
+			}
+			if after, err := os.ReadFile(hostlink.LinkPath(dir)); err != nil || string(after) != record {
+				t.Errorf("the record is %s, %v; it was %s", after, err, record)
+			}
+		})
+	}
+}
+
 // The same suite against a host on a second machine, which a person joins
 // by hand while this test waits. It runs only when asked:
 //
