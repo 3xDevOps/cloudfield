@@ -425,6 +425,17 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 		if err = os.Remove(filepath.Join(dir, carryLatest)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("gitengine: forget the carry of session %s: %w", key, err)
 		}
+		// With nothing of its own, the session's next checkout still needs
+		// its fork point after the workspace's branches moved off it.
+		if validObjectID(meta.Base) {
+			lock := e.repoLock(meta.Workspace)
+			lock.RLock()
+			_, err = e.git(ctx, repo, "update-ref", savedBaseRef(run, meta.Base), meta.Base)
+			lock.RUnlock()
+			if err != nil {
+				return nil, fmt.Errorf("gitengine: keep the fork point of session %s: %w", key, err)
+			}
+		}
 		return nil, nil
 	}
 	data, err := json.Marshal(m)

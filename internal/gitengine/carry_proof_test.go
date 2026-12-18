@@ -271,22 +271,44 @@ func TestRestoreProof(t *testing.T) {
 }
 
 // A checkout still at its fork point, with no git work, is proven to have
-// nothing to carry: the check says so and takes no carry.
-func TestACheckoutAtItsForkPointHasNothingToCarry(t *testing.T) {
+// nothing to carry. Its fork point is kept all the same: after every
+// branch of the workspace repository is deleted the next checkout is built
+// there, under the session's branch alone, and deleting the session lets
+// the fork point go.
+func TestACheckoutAtItsForkPointKeepsOnlyItsForkPoint(t *testing.T) {
 	e, _, repo := boundEngine(t)
 	e.cfg.CarryGitWork = true
-	if _, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", ""); err != nil {
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "a task", "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	carries, err := e.CheckAndCarry(t.Context(), "run1")
+	s := carriedSession{e: e, repo: repo, checkout: checkout, branch: branch, base: runCheckoutGit(t, checkout, "rev-parse", "HEAD")}
+	carries, err := e.CheckAndCarry(ctx, "run1")
 	if err != nil || len(carries) != 1 || carries[0].Key != "run1" || carries[0].Carry != nil {
 		t.Fatalf("CheckAndCarry = %+v, %v, want one entry with no carry", carries, err)
 	}
-	if _, err = os.Stat(filepath.Join(savedRepo(repo, "run1"), "carry")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a carry was written for a checkout with nothing to carry: %v", err)
+	if _, err = os.Stat(savedRepo(repo, "run1")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an archive was made for a checkout with nothing to carry: %v", err)
 	}
-	if err = e.RemoveRunCheckout(t.Context(), "run1"); err != nil {
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
 		t.Fatalf("cleanup = %v, want the checkout gone", err)
+	}
+	next := reopenProven(t, s, carryManifest{})
+	if got := runCheckoutGit(t, next, "rev-parse", "HEAD"); got != s.base {
+		t.Fatalf("the next checkout is at %s, want the fork point %s", got, s.base)
+	}
+	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/tags/"); got != "refs/heads/"+branch {
+		t.Fatalf("the workspace repository's branches and tags = %q, want the session's branch alone", got)
+	}
+	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aether/saved-base/"); got != savedBaseRef("run1", s.base)+" "+s.base {
+		t.Fatalf("the fork point's pin = %q", got)
+	}
+	if err = e.RemoveRunHistory(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/aether/saved-base/"); got != "" {
+		t.Fatalf("a deleted session left its fork point pinned: %s", got)
 	}
 }
 

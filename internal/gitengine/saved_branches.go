@@ -116,8 +116,43 @@ func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta 
 	}
 	// The fork is the only history left out of the private pack. Keep it
 	// through a rewrite of the workspace and through removal of diff history.
-	_, err := e.git(ctx, repo, "update-ref", "refs/aether/saved-base/"+string(run)+"/"+meta.Base, meta.Base)
+	_, err := e.git(ctx, repo, "update-ref", savedBaseRef(run, meta.Base), meta.Base)
 	return err
+}
+
+// savedBaseRef pins, in a workspace repository, the fork point base of the
+// session run: a commit of the workspace's own, under no branch.
+func savedBaseRef(run domain.RunID, base string) string {
+	return "refs/aether/saved-base/" + string(run) + "/" + base
+}
+
+// forgetForkPoint removes the pin of key's fork point from its workspace
+// repository when the session is deleted, unless the session's private
+// archive is there: its packs leave the fork out and go on needing it.
+func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
+	meta, err := e.readRunMeta(key)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if errors.Is(err, ErrRepoNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	run, _ := domain.ParentRun(key)
+	if _, err = os.Stat(savedRepo(repo, run)); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ref := savedBaseRef(run, meta.Base)
+	if !validObjectID(meta.Base) || readRefBestEffort(ctx, e, repo, ref) == "" {
+		return nil
+	}
+	return e.updateRefs(ctx, repo, "", deleteRefLines(ref, "")...)
 }
 
 // saveBranchPack streams from the same confined object reader on either
