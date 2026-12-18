@@ -87,11 +87,10 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	update := func() error { return s.cfg.Store.SetWorkspaceSteerOthers(ctx, id, policy) }
-	if s.cfg.Control == nil {
-		if updateErr := update(); updateErr != nil {
-			return nil, rpcError(updateErr)
+	apply := func() error {
+		if s.cfg.Control == nil {
+			return update()
 		}
-	} else {
 		updated := false
 		for _, run := range workspaceRuns {
 			if run.Status.Terminal() {
@@ -107,18 +106,24 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 				updated = true
 				return nil
 			}); updateErr != nil {
-				return nil, rpcError(updateErr)
+				return updateErr
 			}
 		}
 		if !updated {
-			if updateErr := update(); updateErr != nil {
-				return nil, rpcError(updateErr)
-			}
+			return update()
 		}
+		return nil
 	}
+	updateErr := apply()
 	sweepCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
 	defer cancel()
-	if sweepErr := s.endLostAutoAllow(sweepCtx, protocol.MethodWorkspaceSettings); sweepErr != nil {
+	// A write that reports an error may still be saved. The sweep ends only
+	// choices whose member lacks the right now, so it runs either way.
+	sweepErr := s.endLostAutoAllow(sweepCtx, protocol.MethodWorkspaceSettings)
+	if updateErr != nil {
+		return nil, rpcError(errors.Join(updateErr, sweepErr))
+	}
+	if sweepErr != nil {
 		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
 	if others {

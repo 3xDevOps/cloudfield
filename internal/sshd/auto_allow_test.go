@@ -994,9 +994,12 @@ func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
 // cancelAtCommit cancels the request it serves once the write that takes
 // a right to steer away has committed, as a caller whose connection closes
 // right then does.
+// With reports, SetWorkspaceSteerOthers, one statement, then returns the
+// cancelled request's error though it saved the row.
 type cancelAtCommit struct {
 	store.Store
-	cancel context.CancelFunc
+	cancel  context.CancelFunc
+	reports bool
 }
 
 func (c cancelAtCommit) SetMemberRole(ctx context.Context, id domain.MemberID, role domain.Role, by domain.MemberID) (domain.Role, error) {
@@ -1005,8 +1008,14 @@ func (c cancelAtCommit) SetMemberRole(ctx context.Context, id domain.MemberID, r
 }
 
 func (c cancelAtCommit) SetWorkspaceSteerOthers(ctx context.Context, id domain.WorkspaceID, steerOthers string) error {
-	defer c.cancel()
-	return c.Store.SetWorkspaceSteerOthers(ctx, id, steerOthers)
+	if err := c.Store.SetWorkspaceSteerOthers(ctx, id, steerOthers); err != nil {
+		return err
+	}
+	c.cancel()
+	if c.reports {
+		return ctx.Err()
+	}
+	return nil
 }
 
 func (c cancelAtCommit) RevokeWorkspaceGrant(ctx context.Context, ws domain.WorkspaceID, member, by domain.MemberID) error {
@@ -1020,12 +1029,12 @@ func (c cancelAtCommit) SetWorkspaceOwner(ctx context.Context, ws domain.Workspa
 }
 
 // cancelAtProtect is cancelAtCommit for protecting a session. With
-// publishing, Protect then fails as its publications on the cancelled
+// reports, Protect then fails as its publications on the cancelled
 // request do.
 type cancelAtProtect struct {
 	RoomService
-	cancel     context.CancelFunc
-	publishing bool
+	cancel  context.CancelFunc
+	reports bool
 }
 
 func (c cancelAtProtect) Protect(ctx context.Context, run domain.RunID, by domain.MemberID) error {
@@ -1033,7 +1042,7 @@ func (c cancelAtProtect) Protect(ctx context.Context, run domain.RunID, by domai
 		return err
 	}
 	c.cancel()
-	if c.publishing {
+	if c.reports {
 		return ctx.Err()
 	}
 	return nil
@@ -1059,14 +1068,16 @@ func TestEveryAccessChangeEndsLostAlwaysAllowChoicesAfterTheCallerDisconnects(t 
 		chooser   domain.MemberID
 		method    string
 		params    any
-		// publishing is whether protecting the session publishes after
-		// its commit.
-		publishing bool
+		// reports is whether the change returns the cancelled request's
+		// error after its commit.
+		reports bool
 	}{
 		{"Bob is a viewer", e.ws.ID, false, bob, protocol.MethodMemberRole,
 			protocol.MemberRoleParams{MemberID: string(bob), Role: string(domain.RoleViewer)}, false},
 		{"the workspace keeps steering to admins", e.ws.ID, false, bob, protocol.MethodWorkspaceSettings,
 			protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly)}, false},
+		{"the workspace keeps steering to admins, its write reporting an error", e.ws.ID, false, bob, protocol.MethodWorkspaceSettings,
+			protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly)}, true},
 		{"Bob's access to the workspace is revoked", e.ws.ID, false, bob, protocol.MethodWorkspaceAccessRevoke,
 			protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(bob)}, false},
 		{"Cy no longer owns the workspace of a protected session", cyws.ID, true, cy.ID, protocol.MethodWorkspaceOwnerSet,
@@ -1090,8 +1101,8 @@ func TestEveryAccessChangeEndsLostAlwaysAllowChoicesAfterTheCallerDisconnects(t 
 			}
 			reqCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
-			e.srv.cfg.Store = cancelAtCommit{Store: st, cancel: cancel}
-			e.srv.cfg.Services.Rooms = cancelAtProtect{RoomService: rooms, cancel: cancel, publishing: c.publishing}
+			e.srv.cfg.Store = cancelAtCommit{Store: st, cancel: cancel, reports: c.reports}
+			e.srv.cfg.Services.Rooms = cancelAtProtect{RoomService: rooms, cancel: cancel, reports: c.reports}
 			_, _ = e.srv.Local(ada).Call(reqCtx, c.method, raw)
 			e.srv.cfg.Store, e.srv.cfg.Services.Rooms = st, rooms
 			if reqCtx.Err() == nil {
