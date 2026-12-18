@@ -413,8 +413,9 @@ describe('the servers an account reaches', () => {
 
     await paste(joinLink)
 
-    expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByText('build-box')).toHaveLength(1)
+    // The link's row names the server by its ID until the list arrives.
     expect((await row('build-box')).textContent).toContain('Admin · Invite link')
+    expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByText('build-box')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Join build-box' }))
     await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
     expect(client.localEdgeJoin).toHaveBeenCalledWith(joinLink)
