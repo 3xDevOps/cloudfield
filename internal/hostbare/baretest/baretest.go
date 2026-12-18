@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -278,7 +279,16 @@ func (p *process) ReadAt(ctx context.Context, stderr bool, offset int64, max int
 }
 
 func (p *process) Write(_ context.Context, b []byte) (int, error) { return p.stdin.Write(b) }
-func (p *process) CloseStdin(context.Context) error               { return p.stdin.Close() }
+
+// CloseStdin closes the process's input. Input that is closed already, as
+// the wait for a process that exited closes it, is closed: the helper says
+// the same of a second close.
+func (p *process) CloseStdin(context.Context) error {
+	if err := p.stdin.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		return err
+	}
+	return nil
+}
 
 func (p *process) Signal(_ context.Context, sig syscall.Signal) error {
 	return p.cmd.Process.Signal(sig)
