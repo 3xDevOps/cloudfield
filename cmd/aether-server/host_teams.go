@@ -29,18 +29,76 @@ type hostCalls interface {
 	Close() error
 }
 
-// hostTeamSessions records a join's --team-sessions and says what it
-// means for this machine.
-func hostTeamSessions(w io.Writer, dataDir string, pinned bool, team string) error {
-	if err := hostlink.KeepTeamsApart(dataDir); err != nil {
-		return fmt.Errorf("joined, but --team-sessions is not recorded: %w", err)
+// teamSessionsMayChange refuses a join that would change whether this
+// machine keeps teams apart while it holds session VMs kept the other
+// way: host serve would refuse to start with them, and nothing would end
+// them. apart is the join's --team-sessions, nil when it gave none.
+func teamSessionsMayChange(dataDir string, apart *bool) error {
+	link, err := hostlink.ReadLink(dataDir)
+	if err != nil && !errors.Is(err, hostlink.ErrNotJoined) {
+		return err
 	}
-	if !pinned {
-		_, _ = fmt.Fprintf(w, "--team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it; %s keeps the choice\n", hostlink.LinkPath(dataDir))
+	if apart == nil || *apart == link.TeamSessions {
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "this machine keeps the session VMs of team %s apart from any other team's: their files are in %s and their units in the slice %s\n",
-		team, filepath.Join(dataDir, "teams", team), "aether-t-"+team+".slice")
+	if !*apart {
+		held, err := teamVMs(dataDir)
+		if err != nil {
+			return err
+		}
+		if len(held) != 0 {
+			return fmt.Errorf("--team-sessions=false: this machine still holds session VMs of its teams (%s): end them from the server first", strings.Join(held, ", "))
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(dataDir, "vm"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var held []string
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "run-") {
+			held = append(held, e.Name())
+		}
+	}
+	if len(held) != 0 {
+		return fmt.Errorf("--team-sessions: this machine still holds session VMs of no team (%s): end them from the server first", strings.Join(held, ", "))
+	}
+	return nil
+}
+
+// hostTeamSessions records a join's --team-sessions, when it gave one,
+// and says what this machine does from now on.
+func hostTeamSessions(w io.Writer, dataDir string, joined *hostlink.Joined, apart *bool) error {
+	on := joined.TeamSessions
+	if apart != nil {
+		on = *apart
+		if err := hostlink.SetTeamSessions(dataDir, on); err != nil {
+			return fmt.Errorf("joined, but --team-sessions is not recorded: %w", err)
+		}
+	}
+	switch {
+	case on && !joined.Pinned():
+		_, _ = fmt.Fprintf(w, "--team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it; %s keeps the choice\n", hostlink.LinkPath(dataDir))
+	case on:
+		_, _ = fmt.Fprintf(w, "this machine keeps the session VMs of team %s apart from any other team's: their files are in %s and their units in the slice %s\n",
+			joined.Team, filepath.Join(dataDir, "teams", joined.Team), "aether-t-"+joined.Team+".slice")
+	case joined.TeamSessions:
+		_, _ = fmt.Fprintf(w, "--team-sessions=false: this machine no longer keeps teams apart; what it kept of their calls stays in %s\n", filepath.Join(dataDir, "teams"))
+	}
+	return nil
+}
+
+// refuseTeamSessionsLeft is an error while a machine that does not keep
+// teams apart holds a team's session VMs: nothing it serves reaches them.
+func refuseTeamSessionsLeft(dataDir string) error {
+	held, err := teamVMs(dataDir)
+	if err != nil {
+		return err
+	}
+	if len(held) != 0 {
+		return fmt.Errorf("host serve: this machine does not keep teams apart and holds session VMs of its teams (%s): join again with --team-sessions, end them from the server, then turn it off", strings.Join(held, ", "))
+	}
 	return nil
 }
 

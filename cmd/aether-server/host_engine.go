@@ -67,6 +67,8 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 			return opts, closeCalls, err
 		}
 		cfg.Teams = teamLayout(dir)
+	} else if err = refuseTeamSessionsLeft(dir); err != nil {
+		return opts, closeCalls, err
 	}
 	engine, err := vm.NewHost(cfg)
 	if err != nil {
