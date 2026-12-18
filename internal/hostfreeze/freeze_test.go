@@ -250,6 +250,50 @@ func TestFreezeConfirmedByEveryVMUnit(t *testing.T) {
 	}
 }
 
+// A VM unit in a slice below the group counts as one beside it: the group
+// is not frozen while one of them runs, or while a slice cannot be read.
+func TestFreezeConfirmedByTheVMUnitsOfEverySlice(t *testing.T) {
+	f, _, group := newTestFreezer(t)
+	team := filepath.Join(group, "aether-t.slice", "aether-t-taaaaaaaaaaaa.slice")
+	units := []string{
+		filepath.Join(group, "aether-vm-run-a.service"),
+		filepath.Join(team, "aether-vm-taaaaaaaaaaaa-run-a.service"),
+		filepath.Join(group, "aether-t.slice", "aether-t-tbbbbbbbbbbbb.slice", "aether-vm-tbbbbbbbbbbbb-run-a.service"),
+	}
+	for _, unit := range units {
+		if err := os.MkdirAll(unit, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(unit, "cgroup.events"), "populated 1\nfrozen 1\n")
+	}
+	// A slice's own events read frozen 0 after a kill in it, as the
+	// group's do.
+	writeFile(t, filepath.Join(team, "cgroup.events"), "populated 1\nfrozen 0\n")
+	if err := f.Freeze(t.Context(), "stopped", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.State(t.Context()); !st.Frozen {
+		t.Fatal("not frozen with every VM unit frozen")
+	}
+	for _, unit := range units[1:] {
+		writeFile(t, filepath.Join(unit, "cgroup.events"), "populated 1\nfrozen 0\n")
+		if st := f.State(t.Context()); st.Frozen {
+			t.Fatalf("frozen with %s running", unit)
+		}
+		writeFile(t, filepath.Join(unit, "cgroup.events"), "populated 1\nfrozen 1\n")
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	if err := os.Chmod(team, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(team, 0o755) })
+	if st := f.State(t.Context()); st.Frozen {
+		t.Fatal("frozen with a slice that cannot be read")
+	}
+}
+
 func TestFreezeWithNoGroupHasNothingToDo(t *testing.T) {
 	f, h, group := newTestFreezer(t)
 	if err := os.RemoveAll(group); err != nil {

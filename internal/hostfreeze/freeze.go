@@ -240,13 +240,28 @@ func (f *Freezer) frozen() bool {
 	if b, err := os.ReadFile(filepath.Join(f.group, "cgroup.freeze")); err != nil || strings.TrimSpace(string(b)) != "1" {
 		return false
 	}
-	entries, err := os.ReadDir(f.group)
+	return unitsFrozen(f.group)
+}
+
+// unitsFrozen reports whether every VM unit in dir, and in each slice
+// below it, reads frozen. A slice that cannot be read is not frozen.
+func unitsFrozen(dir string) bool {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
 	}
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), vmUnit) && !eventsFrozen(filepath.Join(f.group, e.Name())) {
-			return false
+		path := filepath.Join(dir, e.Name())
+		switch {
+		case !e.IsDir():
+		case strings.HasPrefix(e.Name(), vmUnit):
+			if !eventsFrozen(path) {
+				return false
+			}
+		case strings.HasSuffix(e.Name(), ".slice"):
+			if !unitsFrozen(path) {
+				return false
+			}
 		}
 	}
 	return true
