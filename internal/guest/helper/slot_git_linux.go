@@ -276,6 +276,11 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 	if meant, readErr := os.ReadFile(landing); readErr == nil {
 		current, _ := ownerGitOutput(ctx, parent, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 		if strings.TrimSpace(current) == string(meant) {
+			// Recorded before the next move's intent takes this one's
+			// place, so a move that fails leaves nothing unknown.
+			if err = replaceAtomically(given, meant); err != nil {
+				return "", err
+			}
 			expected = meant
 		}
 	}

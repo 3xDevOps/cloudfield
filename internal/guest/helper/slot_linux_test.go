@@ -820,6 +820,18 @@ func TestParkEndsWhatAnEarlierParkLeftHalfDone(t *testing.T) {
 	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "more work")
 	want = runGit(t, h.files("a"), "rev-parse", "HEAD")
 	h.state(t, "a", slotQuiesced)
+	// The first try finds the branch locked for a moment and fails; the
+	// next one still knows where the stopped park left the branch.
+	lock := filepath.Join(h.parent, ".git", "refs", "heads", "task", "a.lock")
+	if err = os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.Park(ctx, h.park("a", false)); err == nil {
+		t.Fatal("a park onto a locked branch reported success")
+	}
+	if err = os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
 	if reply, err = h.svc.Park(ctx, h.park("a", false)); err != nil || reply.GetHead() != want {
 		t.Fatalf("the park after a stopped one and more work: %v, head %s, want %s", err, reply.GetHead(), want)
 	}
