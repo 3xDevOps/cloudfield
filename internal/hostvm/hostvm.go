@@ -87,7 +87,7 @@ const opTimeout = 30 * time.Minute
 
 // New opens the journal at journal and returns the service over engine;
 // holds may be nil. measure is the machine as admit sees it, and gate
-// refuses every admit while it returns an error.
+// refuses every admit and create while it returns an error.
 func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time, gate func() error) (*Service, error) {
 	s := &Service{engine: engine, egress: egress, holds: holds, admit: newAdmission(measure, time.Now), gate: gate}
 	runner, err := hostcall.Open(journal, s.do, now)
@@ -170,13 +170,15 @@ func (s *Service) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.List
 // session's secrets. The primary reads those from List.
 func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallReply {
 	run := req.GetRunId()
-	if req.GetOp() == "admit" {
-		err := s.gate()
-		var token []byte
-		var expires time.Time
-		if err == nil {
-			token, expires, err = s.admit.admit(run)
+	// A start admitted before the gate shut is refused at its create too,
+	// so no VM appears on a machine that has said it takes none.
+	if op := req.GetOp(); op == "admit" || op == "create" {
+		if err := s.gate(); err != nil {
+			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
 		}
+	}
+	if req.GetOp() == "admit" {
+		token, expires, err := s.admit.admit(run)
 		if err != nil {
 			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
 		}

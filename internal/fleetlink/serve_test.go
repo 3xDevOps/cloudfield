@@ -2,8 +2,10 @@ package fleetlink
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -331,10 +333,20 @@ func TestADrainOrder(t *testing.T) {
 	if err != nil || mark == nil || mark.OrderID != "order-1" || mark.Deadline.IsZero() {
 		t.Fatalf("drain mark = %+v, %v", mark, err)
 	}
-	joined, err := ReadJoined(dir)
-	if err != nil || joined.Orders["order-1"].IsZero() {
-		t.Fatalf("the order is not written down: %+v, %v", joined, err)
+	// A person on the machine cannot end the fleet's drain.
+	if _, err = StopDrain(dir); !errors.Is(err, ErrOrderedDrain) {
+		t.Fatalf("StopDrain of an ordered drain = %v", err)
 	}
+	// A mark lost before it reached the disk is written again when the
+	// order comes again.
+	if err = os.Remove(drainPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the order sent again to mark the drain again", func() bool {
+		again, _ := ReadDrain(dir)
+		return again != nil && again.OrderID == "order-1"
+	})
+	mark, _ = ReadDrain(dir)
 	// While VMs remain the worker never reports drained.
 	before := len(f.seen())
 	waitFor(t, "three more reports", func() bool { return len(f.seen()) >= before+3 })
@@ -350,6 +362,103 @@ func TestADrainOrder(t *testing.T) {
 	}
 	if again, _ := ReadDrain(dir); again == nil || !again.Since.Equal(mark.Since) {
 		t.Errorf("the order sent again replaced the drain mark: %+v, was %+v", again, mark)
+	}
+	if drained.AckSeq == 0 {
+		t.Error("replies that repeat an order this machine serves were never acknowledged")
+	}
+}
+
+func TestAnOrderTakesOverADrainStartedOnTheMachine(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	since := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	if _, err := StartDrain(dir, Drain{Since: since}); err != nil {
+		t.Fatal(err)
+	}
+	order := f.drainOrder(f.placement, "order-1", nil)
+	f.answer = func(Report) (int, any) { return http.StatusOK, ReportReply{Orders: []string{order}} }
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 1)
+	waitReport(t, f, "a report that names the order", func(r Report) bool { return r.State == StateDraining && r.OrderID == "order-1" })
+	mark, err := ReadDrain(dir)
+	if err != nil || mark.OrderID != "order-1" || !mark.Since.Equal(since) || mark.Deadline.IsZero() {
+		t.Fatalf("drain mark = %+v, %v; want the order's with the start it had", mark, err)
+	}
+	if _, err = StopDrain(dir); !errors.Is(err, ErrOrderedDrain) {
+		t.Fatalf("StopDrain after the order = %v", err)
+	}
+}
+
+func TestAnOrderThisMachineServesIsNotHeldToItsDatesAgain(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	if _, err := StartDrain(dir, Drain{Since: time.Now().UTC(), OrderID: "order-1", Deadline: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	past := f.drainOrder(f.placement, "order-1", func(o *MachineOrder) {
+		o.IssuedAt, o.NotAfter = At(time.Now().Add(-time.Hour)), At(time.Now().Add(-50*time.Minute))
+	})
+	f.answer = func(Report) (int, any) { return http.StatusOK, ReportReply{Orders: []string{past}} }
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 1)
+	waitReport(t, f, "an acknowledged reply", func(r Report) bool { return r.AckSeq > 0 })
+}
+
+func TestADocumentThisMachineDoesNotReadIsNotAcknowledged(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = func(Report) (int, any) {
+		return http.StatusOK, ReportReply{Documents: []Document{{Kind: "limits", Envelope: "not-for-this-reader"}}}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitFor(t, "the unread document in the status file", func() bool {
+		s, err := ReadStatus(dir)
+		return err == nil && strings.Contains(s.Error, `kind "limits", which this machine does not read`)
+	})
+	waitFor(t, "three reports", func() bool { return len(f.seen()) >= 3 })
+	for _, r := range f.seen() {
+		if r.AckSeq != 0 {
+			t.Fatalf("report %+v acknowledged a reply this machine did not apply", r)
+		}
+	}
+}
+
+func TestTheDenyList(t *testing.T) {
+	f := newFakeFleet(t)
+	list := func(key ed25519.PrivateKey, seq uint64, cell string, workers ...string) Document {
+		return Document{Kind: KindDenyList, Envelope: mustSign(t, key, KindDenyList, DenyList{Version: 1, Operator: testOperator, CellID: cell, Seq: seq,
+			IssuedAt: At(time.Now()), Controllers: []string{}, Workers: workers, Teams: []string{}})}
+	}
+	second, first := list(f.identity, 2, testCell, "worker-a", "worker-b"), list(f.identity, 1, testCell, "worker-a")
+	f.answer = func(r Report) (int, any) {
+		if r.Seq == 1 {
+			return http.StatusOK, ReportReply{Documents: []Document{second}}
+		}
+		return http.StatusOK, ReportReply{Documents: []Document{first}}
+	}
+	dir := joinTest(t, f)
+	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
+	waitReport(t, f, "the older list to be acknowledged", func(r Report) bool { return r.AckSeq >= 2 })
+	joined, err := ReadJoined(dir)
+	if err != nil || joined.DenyList == nil || joined.DenyList.Seq != 2 || len(joined.DenyList.Workers) != 2 {
+		t.Fatalf("deny list = %+v, %v; want number 2 kept over the older one", joined.DenyList, err)
+	}
+	for name, bad := range map[string]Document{
+		"signed by a placement key": list(f.placement, 3, testCell),
+		"for another cell":          list(f.identity, 3, "cell-other"),
+	} {
+		f.answerWith(func(Report) (int, any) { return http.StatusOK, ReportReply{Documents: []Document{bad}} })
+		acked := joined.AckSeq
+		waitFor(t, name+": the refusal in the status file", func() bool {
+			s, statusErr := ReadStatus(dir)
+			return statusErr == nil && s.Error != ""
+		})
+		f.answerWith(func(Report) (int, any) { return http.StatusOK, ReportReply{} })
+		waitFor(t, name+": a clean reply", func() bool {
+			s, statusErr := ReadStatus(dir)
+			return statusErr == nil && s.Error == ""
+		})
+		if joined, err = ReadJoined(dir); err != nil || joined.DenyList.Seq != 2 || joined.AckSeq <= acked {
+			t.Fatalf("%s: deny list number %d, ack %d (was %d), %v", name, joined.DenyList.Seq, joined.AckSeq, acked, err)
+		}
 	}
 }
 
@@ -376,6 +485,9 @@ func TestOrdersThisWorkerRefuses(t *testing.T) {
 		"no deadline": {func(f *fakeFleet) string {
 			return f.drainOrder(f.placement, "o", func(o *MachineOrder) { o.Deadline = Time{} })
 		}, "no deadline"},
+		"a deadline inside its dates": {func(f *fakeFleet) string {
+			return f.drainOrder(f.placement, "o", func(o *MachineOrder) { o.Deadline = At(o.IssuedAt.Add(time.Second)) })
+		}, "deadline is before"},
 		"signed under another kind": {func(f *fakeFleet) string {
 			now := time.Now()
 			return mustSign(f.t, f.placement, KindMachineCertificate, MachineOrder{Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker,
@@ -415,7 +527,6 @@ func TestAFloorRevokesAnOlderKey(t *testing.T) {
 			return http.StatusOK, ReportReply{Documents: []Document{
 				{Kind: KindFloor, Envelope: floor},
 				{Kind: KindKeyCertificate, Envelope: f.keyCertificate(PurposePlacement, 2, newer)},
-				{Kind: "limits", Envelope: "not-for-this-reader"},
 			}}
 		}
 		return http.StatusOK, ReportReply{Orders: []string{oldOrder}}

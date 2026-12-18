@@ -167,9 +167,10 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 }
 
 // apply takes what a reply carries: key certificates and floors first,
-// since an order may be signed by a key the same reply certifies, then a
-// renewed machine certificate, then orders. It applies all it can and
-// returns the first thing it could not.
+// since an order may be signed by a key the same reply certifies, then the
+// deny list and a renewed machine certificate, then orders. It applies all
+// it can and returns the first thing it could not, a document of a kind
+// it does not read included: such a reply is never acknowledged.
 func (w *worker) apply(reply ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
 	keep := func(err error) {
@@ -183,6 +184,14 @@ func (w *worker) apply(reply ReportReply, now time.Time) (drainStarted bool, fir
 			keep(j.addKeyCertificate(d.Envelope))
 		case KindFloor:
 			keep(j.addFloor(d.Envelope))
+		case KindDenyList:
+		default:
+			keep(fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", d.Kind))
+		}
+	}
+	for _, d := range reply.Documents {
+		if d.Kind == KindDenyList {
+			keep(j.addDenyList(d.Envelope, now))
 		}
 	}
 	if reply.MachineCertificate != "" {
@@ -192,35 +201,34 @@ func (w *worker) apply(reply ReportReply, now time.Time) (drainStarted bool, fir
 			j.MachineCertificate = reply.MachineCertificate
 		}
 	}
-	for id, notAfter := range j.Orders {
-		if now.After(notAfter.Add(clockSkew)) {
-			delete(j.Orders, id)
-		}
-	}
 	for _, token := range reply.Orders {
 		order, err := j.drainOrder(token, j.WorkerID, now)
 		if err != nil {
 			keep(err)
 			continue
 		}
-		if _, taken := j.Orders[order.OrderID]; taken {
-			continue
-		}
-		if j.Orders == nil {
-			j.Orders = map[string]time.Time{}
-		}
-		j.Orders[order.OrderID] = order.NotAfter.Time
-		// The order is written down before it is acted on.
-		if err = j.save(w.dataDir); err != nil {
-			keep(err)
-			continue
-		}
-		have, err := StartDrain(w.dataDir, Drain{Since: now.UTC().Truncate(time.Second), OrderID: order.OrderID, Deadline: order.Deadline.Time})
+		mark, err := ReadDrain(w.dataDir)
 		if err != nil {
 			keep(err)
 			continue
 		}
-		drainStarted = drainStarted || have.OrderID == order.OrderID
+		// The service sends an order until the drain is over, so one this
+		// machine already serves is not held to its dates again.
+		if mark != nil && mark.OrderID == order.OrderID {
+			continue
+		}
+		if err = checkWindow("machine order", order.IssuedAt.Time, order.NotAfter.Time, now); err != nil {
+			keep(err)
+			continue
+		}
+		// The mark is the record of the order: written whole or not at
+		// all, so an order lost to a crash is taken when it comes again.
+		started, err := orderDrain(w.dataDir, mark, Drain{Since: now.UTC().Truncate(time.Second), OrderID: order.OrderID, Deadline: order.Deadline.Time})
+		if err != nil {
+			keep(err)
+			continue
+		}
+		drainStarted = drainStarted || started
 	}
 	return drainStarted, first
 }

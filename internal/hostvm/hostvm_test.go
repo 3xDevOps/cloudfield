@@ -721,12 +721,17 @@ func TestAHalfMadeVMListsByTheCreateThatMadeIt(t *testing.T) {
 	}
 }
 
-func TestAdmitRefusedWhileTheGateIsShut(t *testing.T) {
+func TestNoStartWhileTheGateIsShut(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	admitted := f.call("run-b", "admit", nil)
 	f.gate = errors.New("this machine is draining")
 	if r := f.call("run-a", "admit", nil); r.GetStatus() != hostcall.StatusRefused || r.GetError() != "this machine is draining" || r.GetReservation() != nil {
 		t.Fatalf("admit behind a shut gate = %v", r)
+	}
+	create := &hostpb.CallRequest{RunId: "run-b", Op: "create", Spec: hostSpec("run-b"), Reservation: admitted.GetReservation()}
+	if r := f.send(create); r.GetStatus() != hostcall.StatusRefused || r.GetError() != "this machine is draining" || len(f.engine.vms) != 0 {
+		t.Fatalf("create of a start admitted before the gate shut = %v, %d VMs", r, len(f.engine.vms))
 	}
 	f.gate = nil
 	if r := f.call("run-a", "admit", nil); r.GetStatus() != hostcall.StatusDone {

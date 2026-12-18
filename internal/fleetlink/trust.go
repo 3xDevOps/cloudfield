@@ -19,6 +19,9 @@ type trust struct {
 	CellID          string            `json:"cell_id,omitempty"`
 	KeyCertificates []string          `json:"key_certificates,omitempty"`
 	Floors          map[string]uint64 `json:"floors,omitempty"`
+	// DenyList is the newest list the service sent of what this cell no
+	// longer trusts, kept once its signature was checked.
+	DenyList *DenyList `json:"deny_list,omitempty"`
 }
 
 func checkWindow(what string, issued, notAfter, now time.Time) error {
@@ -154,7 +157,9 @@ func (t *trust) machineCertificate(token string, own ed25519.PublicKey, workerID
 	return c, checkWindow("machine certificate", c.IssuedAt.Time, c.NotAfter.Time, now)
 }
 
-// drainOrder checks token as an order to drain this worker.
+// drainOrder checks token as an order to drain this worker, signed by a
+// placement key that is usable now. The caller checks the order's own
+// dates.
 func (t *trust) drainOrder(token, workerID string, now time.Time) (MachineOrder, error) {
 	var o MachineOrder
 	if _, err := t.openSigned(PurposePlacement, KindMachineOrder, token, &o, now); err != nil {
@@ -169,6 +174,28 @@ func (t *trust) drainOrder(token, workerID string, now time.Time) (MachineOrder,
 		return o, fmt.Errorf("the machine order asks for %q, which this machine does not do", o.Action)
 	case o.OrderID == "" || o.Deadline.IsZero():
 		return o, errors.New("the machine order has no id or no deadline")
+	case o.Deadline.Before(o.NotAfter.Time):
+		return o, errors.New("the machine order's deadline is before the end of its own dates")
 	}
-	return o, checkWindow("machine order", o.IssuedAt.Time, o.NotAfter.Time, now)
+	return o, nil
+}
+
+// addDenyList keeps token when it is a deny list for this cell newer than
+// the one held. An older or equal list is not an error: the service sends
+// the current one with every reply.
+func (t *trust) addDenyList(token string, now time.Time) error {
+	var d DenyList
+	if _, err := t.openSigned(PurposeIdentity, KindDenyList, token, &d, now); err != nil {
+		return err
+	}
+	if d.Version != documentVersion || d.Operator != t.Operator || d.CellID != t.CellID || d.Seq == 0 {
+		return fmt.Errorf("the deny list is for operator %q, cell %q, version %d, number %d: not one this machine reads", d.Operator, d.CellID, d.Version, d.Seq)
+	}
+	if d.IssuedAt.After(now.Add(clockSkew)) {
+		return fmt.Errorf("the deny list is dated %s, after this machine's clock", d.IssuedAt.UTC().Format(time.RFC3339))
+	}
+	if t.DenyList == nil || d.Seq > t.DenyList.Seq {
+		t.DenyList = &d
+	}
+	return nil
 }

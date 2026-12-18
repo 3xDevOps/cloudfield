@@ -31,9 +31,6 @@ type Joined struct {
 	// AckSeq that of the last one whose reply it applied.
 	Seq    uint64 `json:"seq"`
 	AckSeq uint64 `json:"ack_seq"`
-	// Orders are the ids of the machine orders this worker took, each kept
-	// until the order would be refused as expired anyway.
-	Orders map[string]time.Time `json:"orders,omitempty"`
 }
 
 // ErrNotJoined is ReadJoined's error on a machine that joined no fleet.
@@ -137,6 +134,19 @@ func StartDrain(dataDir string, d Drain) (*Drain, error) {
 		return nil, err
 	}
 	return &d, nil
+}
+
+// orderDrain marks the machine as draining by an order. A drain a person
+// started on the machine becomes the order's, with the start it had; a
+// drain another order started is kept. It says whether the mark changed.
+func orderDrain(dataDir string, have *Drain, d Drain) (bool, error) {
+	switch {
+	case have != nil && have.OrderID != "":
+		return false, nil
+	case have != nil:
+		d.Since = have.Since
+	}
+	return true, writeJSON(drainPath(dataDir), d)
 }
 
 // ErrOrderedDrain is StopDrain's refusal of a drain the fleet ordered.

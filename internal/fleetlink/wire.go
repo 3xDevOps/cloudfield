@@ -39,6 +39,7 @@ const (
 	KindFloor              = "floor"
 	KindMachineCertificate = "machine-certificate"
 	KindMachineOrder       = "machine-order"
+	KindDenyList           = "deny-list"
 	KindWorkerJoin         = "worker-join"
 	KindWorkerReport       = "worker-report"
 )
@@ -221,4 +222,17 @@ type MachineOrder struct {
 	NotAfter Time   `json:"not_after"`
 	// Deadline is when what a drain has not emptied is stopped.
 	Deadline Time `json:"deadline"`
+}
+
+// DenyList is the whole of what a cell no longer trusts: each list
+// replaces the one before it.
+type DenyList struct {
+	Version     int      `json:"version"`
+	Operator    string   `json:"operator"`
+	CellID      string   `json:"cell_id"`
+	Seq         uint64   `json:"seq"`
+	IssuedAt    Time     `json:"issued_at"`
+	Controllers []string `json:"controllers"`
+	Workers     []string `json:"workers"`
+	Teams       []string `json:"teams"`
 }

@@ -272,9 +272,10 @@ sudo cfd-server host drain
 ```
 
 It writes `<data-dir>/host/drain.json`. From then on the host refuses the
-`admit` call that precedes every new session VM, with `this machine has
-been draining since <time> and takes no new session VM`. The VMs already
-on it are untouched: each leaves when the primary stops and destroys it.
+`admit` call that precedes every new session VM, and the `create` of a
+start it admitted earlier, with `this machine has been draining since
+<time> and takes no new session VM`. The VMs already on it are untouched:
+each leaves when the primary stops and destroys it.
 `host status` counts them:
 
 ```text
@@ -289,7 +290,9 @@ again.
 A **fleet service** admits machines to a pool of **workers**, machines
 that run session VMs for more than one Cloudfield server. This repository
 holds the worker's side only: the commands below and the calls they make.
-A worker dials out to the service over HTTPS and listens on nothing.
+A worker dials out to the service over HTTPS and listens on nothing. In
+this release a worker joins, tests itself, reports and drains; it runs no
+session VM yet.
 
 A machine joins one server or one fleet, never both; each join refuses a
 data directory the other wrote.
@@ -381,21 +384,31 @@ profile the service set, and two more:
 On a joined worker `host selftest` takes no `--profile` and runs all of
 these.
 
-The service renews the machine's certificate in its replies. A report it
-denies is retried 5 minutes later; one it could not take is retried at
-the next interval.
+The service renews the machine's certificate in its replies, and can
+send the operator's newer signing keys and the cell's deny list: the
+workers, servers and teams the cell no longer trusts. The worker keeps
+the newest list in `<data-dir>/host/fleet.json`. Each report names the
+last reply the worker applied in full; a reply with a document it cannot
+check, or of a kind it does not read, is not applied in full, and `host
+status` prints why.
+
+A report the service denies is retried 5 minutes later; one it could not
+take is retried at the next interval.
 
 ### A drain the service orders
 
 A reply can carry a drain order, signed by the operator's key for this
-worker. The worker writes it down, marks itself draining as `host drain`
-does, and reports `draining` at once and `drained` when no session VM is
-left. It destroys nothing itself and never removes itself from the pool.
-An order is taken once; a repeated or expired one is ignored.
+worker. The worker marks itself draining as `host drain` does, with the
+order's id and deadline, and reports `draining` at once and `drained`
+when no session VM directory is left under `<data-dir>/vm`. It destroys
+nothing itself and never removes itself from the pool. An order past its
+dates starts no drain; the order a worker already serves can be sent
+again at any time and changes nothing.
 
 `host drain` starts the same drain on the machine. `host drain --cancel`
-ends only a drain started there: for an ordered one it answers `the fleet
-ordered this drain, and only the fleet ends it`.
+ends only a drain started there that no order has taken over: for an
+ordered one it answers `the fleet ordered this drain, and only the fleet
+ends it`.
 
 ## What a host is not
 
