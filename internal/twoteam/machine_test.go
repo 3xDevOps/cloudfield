@@ -1,7 +1,6 @@
 package twoteam
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,12 +38,11 @@ var g8 = []ruleCase{
 		}
 		write(t, filepath.Join(dirA, "stray"), "nobody has a record of it")
 
-		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.order(b.a.team, workercheck.ActionWithdraw, 7, 2), start); err != nil {
+		if err := b.assign(b.order(b.a.team, workercheck.ActionWithdraw, 7, 2)); err != nil {
 			t.Fatal(err)
 		}
-		cut, err := b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, b.removal("remove-a", b.a.team, 7, 2), start)
-		if err != nil || len(cut) != 1 || cut[0] != la {
-			t.Fatalf("the order: cut %v, %v; want team A's link", cut, err)
+		if err := b.remove(b.removal("remove-a", b.a.team, 7, 2), start); err != nil || b.w.Current(la) {
+			t.Fatalf("the order: %v, team A's link live %v; want it closed", err, b.w.Current(la))
 		}
 		if acts := b.e.done(); !slices.Equal(acts, []string{"removed " + b.a.team.String()}) {
 			t.Errorf("the machine was asked for %v, want team A's units and slice removed", acts)

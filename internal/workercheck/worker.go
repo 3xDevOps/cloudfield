@@ -126,8 +126,8 @@ func put[V any](m *map[string]V, key string, v V) {
 	(*m)[key] = v
 }
 
-// cut closes every live link that drop selects and returns them. The
-// caller ends their connections.
+// cut closes every live link that drop selects and returns them. Every
+// later call on one is refused.
 func (w *Worker) cut(drop func(*Link) bool) []*Link {
 	var cut []*Link
 	for l := range w.links {
@@ -238,47 +238,52 @@ func (w *Worker) live(l *Link) error {
 	return nil
 }
 
-// ServeOrder takes a serve order, on the fleet link only. The order held
-// for a team, its number and its epoch outlast a restart and the team's
+// ApplyAssignment takes a serve order from the fleet link. keys are the
+// identity keys in force for operator at now; cellID is the cell the link
+// is for. It returns nil only once the order is stored. The order held for
+// a team, its number and its epoch outlast a restart and the team's
 // removal, so no older order is taken after either. An order that raises
-// a team's epoch closes that team's links at a lower one. The same order
-// again changes nothing.
-func (w *Worker) ServeOrder(src Source, token string, now time.Time) (cut []*Link, err error) {
-	if src != SourceFleet {
-		return nil, fmt.Errorf("%w: serve order", ErrNotFleetLink)
+// a team's epoch closes that team's links at a lower one: every later call
+// on them is refused. The same order again changes nothing.
+func (w *Worker) ApplyAssignment(_ context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
+	if err := w.here(kind, operator, cellID, ""); err != nil {
+		return err
+	}
+	if signed.Kind(kind) != signed.ServeOrder {
+		return fmt.Errorf("%w: a document of kind %q is no serve order", ErrDocument, kind)
 	}
 	var o ServeOrder
-	if err = open(token, signed.ServeOrder, w.cfg.Identity(now), &o, func(o *ServeOrder) int { return o.Version }); err != nil {
-		return nil, err
+	if err := open(envelope, signed.ServeOrder, keys, &o, func(o *ServeOrder) int { return o.Version }); err != nil {
+		return err
 	}
 	team, err := teamkey.Parse(o.TeamID)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrDocument, err)
+		return fmt.Errorf("%w: %w", ErrDocument, err)
 	case o.Epoch < 1 || o.Seq < 1 || o.IssuedAt.IsZero() ||
 		o.Action != ActionAssign && o.Action != ActionWithdraw || (o.Action == ActionAssign) != (o.Address != ""):
-		return nil, fmt.Errorf("%w: a serve order assigns with an address or withdraws with none, at an epoch and a number from 1", ErrDocument)
+		return fmt.Errorf("%w: a serve order assigns with an address or withdraws with none, at an epoch and a number from 1", ErrDocument)
 	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
-		return nil, fmt.Errorf("%w: serve order issued at %s", ErrNotYetValid, o.IssuedAt.Format(time.RFC3339))
+		return fmt.Errorf("%w: serve order issued at %s", ErrNotYetValid, o.IssuedAt.Format(time.RFC3339))
 	}
 	if err = w.here("serve order", o.Operator, o.CellID, o.WorkerID); err != nil {
-		return nil, err
+		return err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	highest := w.state.Epochs[o.TeamID]
 	if held, ok := w.state.Serve[o.TeamID]; ok {
 		switch {
-		case o == held:
-			return nil, nil
+		case same(o, held):
+			return nil
 		case o.Seq == held.Seq:
-			return nil, fmt.Errorf("%w: serve order %d for %s", ErrConflict, o.Seq, team)
+			return fmt.Errorf("%w: serve order %d for %s", ErrConflict, o.Seq, team)
 		case o.Seq < held.Seq:
-			return nil, fmt.Errorf("%w: serve order %d for %s, holding %d", ErrStale, o.Seq, team, held.Seq)
+			return fmt.Errorf("%w: serve order %d for %s, holding %d", ErrStale, o.Seq, team, held.Seq)
 		}
 	}
 	if o.Epoch < highest {
-		return nil, fmt.Errorf("%w: serve order at epoch %d, team %s is at %d", ErrStaleEpoch, o.Epoch, team, highest)
+		return fmt.Errorf("%w: serve order at epoch %d, team %s is at %d", ErrStaleEpoch, o.Epoch, team, highest)
 	}
 	if err := w.update(func(s *State) {
 		put(&s.Serve, o.TeamID, o)
@@ -287,16 +292,16 @@ func (w *Worker) ServeOrder(src Source, token string, now time.Time) (cut []*Lin
 			delete(s.Removed, o.TeamID)
 		}
 	}); err != nil {
-		return nil, err
+		return err
 	}
 	if o.Epoch > highest {
-		cut = w.cut(func(l *Link) bool { return l.Team == team })
+		w.cut(func(l *Link) bool { return l.Team == team })
 	}
-	return cut, nil
+	return nil
 }
 
 // DenyList takes a deny list, on the fleet link only, and closes the live
-// links it names.
+// links it names: cut holds those, and the caller ends their connections.
 func (w *Worker) DenyList(src Source, token string, now time.Time) (cut []*Link, err error) {
 	if src != SourceFleet {
 		return nil, fmt.Errorf("%w: deny list", ErrNotFleetLink)
@@ -310,8 +315,11 @@ func (w *Worker) DenyList(src Source, token string, now time.Time) (cut []*Link,
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if d.Seq < w.state.Deny.Seq {
-		return nil, fmt.Errorf("%w: deny list %d, holding %d", ErrStale, d.Seq, w.state.Deny.Seq)
+	switch held := w.state.Deny; {
+	case d.Seq < held.Seq:
+		return nil, fmt.Errorf("%w: deny list %d, holding %d", ErrStale, d.Seq, held.Seq)
+	case d.Seq == held.Seq && !same(d, held):
+		return nil, fmt.Errorf("%w: deny list %d", ErrConflict, d.Seq)
 	}
 	if err := w.update(func(s *State) { s.Deny = d }); err != nil {
 		return nil, err

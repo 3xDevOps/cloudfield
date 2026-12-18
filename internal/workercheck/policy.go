@@ -191,33 +191,38 @@ func (w *Worker) policyFor(team string) (operator.Limits, error) {
 	return doc.Limits, nil
 }
 
-// RemoveTeam takes the machine order that ends what this machine holds of
-// a team, on the fleet link only. It acts only on the withdrawal the order
-// names, with no sandbox of the team left, and records the order before it
-// returns nil: cut holds the team's links, which the caller ends. The same
-// order again returns nil and does nothing, also after a restart and after
-// the team was assigned anew. The team's serve order number, epoch and
-// limits number are kept, so nothing older is taken later.
-func (w *Worker) RemoveTeam(ctx context.Context, src Source, order string, now time.Time) (cut []*Link, err error) {
-	if src != SourceFleet {
-		return nil, fmt.Errorf("%w: machine order", ErrNotFleetLink)
+// RemoveTeam takes, from the fleet link, the machine order that ends what
+// this machine holds of a team. keys are the placement keys in force for
+// operator at now; cellID is the cell the link is for. It acts only on the
+// withdrawal the order names, with no sandbox of the team left, and
+// records the order before it returns nil. The team's links are then
+// closed: every later call on them is refused. The same order again
+// returns nil and does nothing, also after its end, after a restart and
+// after the team was assigned anew. The team's serve order number, epoch
+// and limits number are kept, so nothing older is taken later.
+func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
+	if err := w.here(kind, operator, cellID, ""); err != nil {
+		return err
+	}
+	if signed.Kind(kind) != signed.MachineOrder {
+		return fmt.Errorf("%w: a document of kind %q is no machine order", ErrDocument, kind)
 	}
 	var o RemoveTeamOrder
-	if err = open(order, signed.MachineOrder, w.cfg.Placement(now), &o, func(o *RemoveTeamOrder) int { return o.Version }); err != nil {
-		return nil, err
+	if err := open(envelope, signed.MachineOrder, keys, &o, func(o *RemoveTeamOrder) int { return o.Version }); err != nil {
+		return err
 	}
 	team, err := teamkey.Parse(o.TeamID)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrDocument, err)
+		return fmt.Errorf("%w: %w", ErrDocument, err)
 	case o.Action != ActionRemoveTeam || o.OrderID == "" || o.Epoch < 1 || o.WithdrawalSeq < 1 ||
 		o.IssuedAt.IsZero() || !o.NotAfter.After(o.IssuedAt.Time):
-		return nil, fmt.Errorf("%w: an order to remove a team has an id, an epoch, a withdrawal number and an end", ErrDocument)
+		return fmt.Errorf("%w: an order to remove a team has an id, an epoch, a withdrawal number and an end", ErrDocument)
 	}
 	if err = w.here("machine order", o.Operator, o.CellID, o.WorkerID); err != nil {
-		return nil, err
+		return err
 	}
-	digest := sha256.Sum256([]byte(order))
+	digest := sha256.Sum256([]byte(envelope))
 
 	w.policy.Lock()
 	defer w.policy.Unlock()
@@ -248,22 +253,23 @@ func (w *Worker) RemoveTeam(ctx context.Context, src Source, order string, now t
 	}
 	w.mu.Unlock()
 	if err != nil || seen {
-		return nil, err
+		return err
 	}
 	if err = w.cfg.Enforcer.TeamRemoved(ctx, team); err != nil {
-		return nil, err
+		return err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err = ready(); err != nil {
-		return nil, err
+		return err
 	}
 	if err = w.update(func(s *State) {
 		put(&s.Orders, o.OrderID, digest)
 		put(&s.Removed, o.TeamID, o.OrderID)
 		delete(s.Leases, o.TeamID)
 	}); err != nil {
-		return nil, err
+		return err
 	}
-	return w.cut(func(l *Link) bool { return l.Team == team }), nil
+	w.cut(func(l *Link) bool { return l.Team == team })
+	return nil
 }

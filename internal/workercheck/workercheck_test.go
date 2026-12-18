@@ -26,9 +26,10 @@ var t0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 // team certificate writes it.
 var controller = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
 
-// The fleet link hands a limits or a settings document to a function of
-// this shape.
-var _ func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error = (*Worker)(nil).ApplyPolicy
+// check is the shape of the fleet link's three hooks for a document.
+type check = func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error
+
+var _ = []check{(*Worker)(nil).ApplyPolicy, (*Worker)(nil).ApplyAssignment, (*Worker)(nil).RemoveTeam}
 
 type signers struct{ identity, placement ed25519.PrivateKey }
 
@@ -105,7 +106,8 @@ func (s signers) serve(t *testing.T, w *Worker) {
 	order := checktest.Sign(s.identity, signed.ServeOrder, ServeOrder{
 		Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: "taaaaaaaaaaaa", Epoch: 1, Action: ActionAssign, Address: "a:1", Seq: 1, IssuedAt: signed.At(t0),
 	})
-	if _, err := w.ServeOrder(SourceFleet, order, t0); err != nil {
+	identity := []ed25519.PublicKey{s.identity.Public().(ed25519.PublicKey)}
+	if err := w.ApplyAssignment(context.Background(), "o", "c", string(signed.ServeOrder), order, identity, t0); err != nil {
 		t.Fatal(err)
 	}
 }

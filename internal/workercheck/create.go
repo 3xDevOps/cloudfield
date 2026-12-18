@@ -109,9 +109,9 @@ func (w *Worker) CreateUnderLease(l *Link, lease, statement string, r Request, n
 		return Created{}, err
 	}
 	switch {
-	case p.Class == "" || p.Residents < 1 || p.Seq < 1 || len(p.Workers) < 2 || p.IssuedAt.IsZero() ||
-		!p.NotAfter.After(p.IssuedAt.Time) || p.NotAfter.Sub(p.IssuedAt.Time) > LeaseLife:
-		return Created{}, fmt.Errorf("%w: a lease names a class, a count, at least two machines, and lives at most %s", ErrDocument, LeaseLife)
+	case p.Class == "" || p.Residents < 1 || p.Seq < 1 || len(p.Workers) < 2 || len(slices.Compact(slices.Sorted(slices.Values(p.Workers)))) != len(p.Workers) ||
+		p.IssuedAt.IsZero() || !p.NotAfter.After(p.IssuedAt.Time) || p.NotAfter.Sub(p.IssuedAt.Time) > LeaseLife:
+		return Created{}, fmt.Errorf("%w: a lease names a class, a count, at least two machines, each once, and lives at most %s", ErrDocument, LeaseLife)
 	case p.Cell != w.cfg.Cell || !slices.Contains(p.Workers, w.cfg.Worker):
 		return Created{}, fmt.Errorf("%w: the lease does not name this machine", ErrScope)
 	case now.Before(p.IssuedAt.Add(-signed.ClockTolerance)):
@@ -131,6 +131,8 @@ func (w *Worker) CreateUnderLease(l *Link, lease, statement string, r Request, n
 		return Created{}, fmt.Errorf("%w: the lease is for another team or epoch", ErrGrant)
 	case known && held.Epoch == p.Epoch && p.Seq < held.Seq:
 		return Created{}, fmt.Errorf("%w: lease %d, this machine has seen %d", ErrStale, p.Seq, held.Seq)
+	case known && held.Epoch == p.Epoch && p.Seq == held.Seq && !same(p, held):
+		return Created{}, fmt.Errorf("%w: lease %d", ErrConflict, p.Seq)
 	case r.Class != p.Class:
 		return Created{}, fmt.Errorf("%w: the lease is for class %q", ErrGrant, p.Class)
 	}

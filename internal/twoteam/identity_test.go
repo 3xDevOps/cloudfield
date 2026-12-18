@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
@@ -355,7 +356,7 @@ var g2 = []ruleCase{
 
 		// The next order replaces this one: statements under the old one
 		// end, and what exists stays.
-		if _, err = b.w.ServeOrder(workercheck.SourceFleet, b.serve(b.a.team, b.a.epoch, 2), start); err != nil {
+		if err = b.assign(b.serve(b.a.team, b.a.epoch, 2)); err != nil {
 			t.Fatal(err)
 		}
 		_, err = b.w.CreateUnderOrder(la, under(b.a, "s4", 1, nil), req("s4"), start)
@@ -445,7 +446,7 @@ var g4 = []ruleCase{
 			if _, _, err := b.w.OpenLink(token, b.a.hostKey, start); err == nil {
 				t.Errorf("a malformed certificate of %d bytes was taken", len(token))
 			}
-			if _, err := b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, token, start); err == nil {
+			if err := b.remove(token, start); err == nil {
 				t.Errorf("a malformed order of %d bytes was taken", len(token))
 			}
 		}
@@ -461,49 +462,85 @@ var g5 = []ruleCase{
 	{name: "refused-on-a-controller-link", run: func(t *testing.T) {
 		b := newBench(t)
 		la, lb := b.link(b.a), b.link(b.b)
+		// What the fleet link carries, each valid there.
 		withdraw := b.order(b.b.team, workercheck.ActionWithdraw, 7, 2)
 		order := b.removal("remove-b", b.b.team, 7, 2)
 		deny := b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.b.team.String()} })
+		lower := b.limitsOf(b.b.team, 2, func(d *operator.LimitsDocument) { d.Limits.VCPUs = 1 })
 
-		_, err := b.w.ServeOrder(workercheck.SourceController, withdraw, start)
-		refused(t, "a serve order on a controller link", err, workercheck.ErrNotFleetLink)
-		_, err = b.w.RemoveTeam(context.Background(), workercheck.SourceController, order, start)
-		refused(t, "a machine order on a controller link", err, workercheck.ErrNotFleetLink)
-		_, err = b.w.DenyList(workercheck.SourceController, deny, start)
+		// A controller link takes a certificate when it opens and a grant,
+		// a lease or a statement with a create. None of the fleet's
+		// documents passes as one of those.
+		for what, doc := range map[string]string{"a serve order": withdraw, "a machine order": order, "a deny list": deny, "limits": lower} {
+			_, _, err := b.w.OpenLink(doc, b.a.hostKey, start)
+			refused(t, what+" shown as a certificate", err, workercheck.ErrDocument)
+			_, err = b.w.Create(la, doc, req("s1"), start)
+			refused(t, what+" sent as a grant", err, workercheck.ErrDocument)
+			_, err = b.w.CreateUnderLease(la, doc, b.statement(b.a, "s1", workercheck.UnderLease, 9, nil), req("s1"), start)
+			refused(t, what+" sent as a lease", err, workercheck.ErrDocument)
+			_, err = b.w.CreateUnderLease(la, b.lease(b.a, 9, nil), doc, req("s1"), start)
+			refused(t, what+" sent as a create statement", err, workercheck.ErrDocument)
+		}
+		_, err := b.w.DenyList(workercheck.SourceController, deny, start)
 		refused(t, "a deny list on a controller link", err, workercheck.ErrNotFleetLink)
-		if !b.w.Current(la) || !b.w.Current(lb) {
-			t.Fatal("a refused order changed a link")
+
+		// Nor does a controller's own signature make one.
+		own := func(kind signed.Kind, payload any) string { return checktest.Sign(b.a.key, kind, payload) }
+		refused(t, "a serve order signed by a controller", b.assign(own(signed.ServeOrder, workercheck.ServeOrder{
+			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, TeamID: b.b.team.String(), Epoch: 7,
+			Action: workercheck.ActionWithdraw, Seq: 2, IssuedAt: signed.At(start),
+		})), workercheck.ErrDocument)
+		refused(t, "a machine order signed by a controller", b.remove(own(signed.MachineOrder, workercheck.RemoveTeamOrder{
+			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, OrderID: "remove-b", Action: workercheck.ActionRemoveTeam,
+			TeamID: b.b.team.String(), Epoch: 7, WithdrawalSeq: 2, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
+		}), start), workercheck.ErrDocument)
+		refused(t, "limits signed by a controller", b.policy(signed.Limits, own(signed.Limits, operator.LimitsDocument{
+			Version: 1, MinReader: 1, Operator: operatorName, TeamID: b.a.team.String(), Seq: 2, IssuedAt: start, NotAfter: start.Add(time.Hour),
+			Limits: operator.Limits{VCPUs: 64},
+		})), workercheck.ErrDocument)
+
+		// One purpose's key signs nothing of another's.
+		asKind := func(kind signed.Kind) error {
+			return b.w.ApplyAssignment(context.Background(), operatorName, cell, string(kind), withdraw, public(b.identity)(start), start)
+		}
+		refused(t, "a serve order handed over as a machine order", asKind(signed.MachineOrder), workercheck.ErrDocument)
+		refused(t, "a serve order taken as a removal", b.remove(withdraw, start), workercheck.ErrDocument)
+		refused(t, "a removal taken as a serve order", b.assign(order), workercheck.ErrDocument)
+		refused(t, "a serve order signed by the placement key", b.assign(checktest.Sign(b.placement, signed.ServeOrder, workercheck.ServeOrder{
+			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, TeamID: b.b.team.String(), Epoch: 7,
+			Action: workercheck.ActionWithdraw, Seq: 2, IssuedAt: signed.At(start),
+		})), workercheck.ErrDocument)
+		refused(t, "a machine order signed by the identity key", b.remove(checktest.Sign(b.identity, signed.MachineOrder, workercheck.RemoveTeamOrder{
+			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, OrderID: "remove-b", Action: workercheck.ActionRemoveTeam,
+			TeamID: b.b.team.String(), Epoch: 7, WithdrawalSeq: 2, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
+		}), start), workercheck.ErrDocument)
+		otherCell := b.w.ApplyAssignment(context.Background(), operatorName, "cell-b", string(signed.ServeOrder), withdraw, public(b.identity)(start), start)
+		refused(t, "a serve order handed over for another cell", otherCell, workercheck.ErrScope)
+		if !b.w.Current(la) || !b.w.Current(lb) || len(b.e.done()) != 0 {
+			t.Fatal("a refused document changed a link or the machine")
 		}
 		b.create(lb, b.b, "still-assigned")
 		if err = b.w.Destroy(lb, "still-assigned"); err != nil {
 			t.Fatal(err)
 		}
 
-		if _, err = b.w.ServeOrder(workercheck.SourceFleet, withdraw, start); err != nil {
-			t.Fatalf("control: the same serve order on the fleet link: %v", err)
+		// Control: each one as the fleet link hands it over.
+		if err = b.assign(withdraw); err != nil {
+			t.Fatalf("control: the serve order: %v", err)
 		}
-		cut, err := b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, order, start)
-		if err != nil || len(cut) != 1 || cut[0] != lb {
-			t.Fatalf("control: the same machine order on the fleet link: cut %v, %v", cut, err)
+		if err = b.policy(signed.Limits, lower); err != nil {
+			t.Fatalf("control: the limits: %v", err)
+		}
+		if err = b.remove(order, start); err != nil || b.w.Current(lb) {
+			t.Fatalf("control: the machine order: %v, team B's link live %v", err, b.w.Current(lb))
 		}
 		_, _, err = b.w.OpenLink(b.cert(b.b, nil), b.b.hostKey, start)
 		refused(t, "the removed team's next link", err, workercheck.ErrNotServed)
 		if !b.w.Current(la) {
 			t.Error("removing team B closed team A's link")
 		}
-		byIdentity := checktest.Sign(b.identity, signed.MachineOrder, workercheck.RemoveTeamOrder{
-			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, OrderID: "remove-a", Action: workercheck.ActionRemoveTeam,
-			TeamID: b.a.team.String(), Epoch: 7, WithdrawalSeq: 1, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
-		})
-		_, err = b.w.RemoveTeam(context.Background(), workercheck.SourceFleet, byIdentity, start)
-		refused(t, "a machine order signed by the identity key", err, workercheck.ErrDocument)
-		_, err = b.w.ServeOrder(workercheck.SourceFleet, checktest.Sign(b.placement, signed.ServeOrder, workercheck.ServeOrder{
-			Version: 1, Operator: operatorName, CellID: cell, WorkerID: worker, TeamID: "tcccccccccccc", Epoch: 1, Action: workercheck.ActionAssign,
-			Address: "ctl.test:22", Seq: 1, IssuedAt: signed.At(start),
-		}), start)
-		refused(t, "a serve order signed by the placement key", err, workercheck.ErrDocument)
 		if _, err = b.w.DenyList(workercheck.SourceFleet, deny, start); err != nil {
-			t.Errorf("control: the deny list on the fleet link: %v", err)
+			t.Errorf("control: the deny list: %v", err)
 		}
 	}},
 }

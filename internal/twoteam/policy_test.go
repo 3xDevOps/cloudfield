@@ -55,7 +55,7 @@ var policyCases = []ruleCase{
 		c := newController(t, signerTeam, 1)
 		envelope := seal(t, b, signed.Limits, signedLimits)
 		refused(t, "limits of a team this machine was never assigned", b.policy(signed.Limits, envelope), workercheck.ErrNotServed)
-		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.serve(signerTeam, 1, 1), start); err != nil {
+		if err := b.assign(b.serve(signerTeam, 1, 1)); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.policy(signed.Limits, envelope); err != nil {
@@ -137,7 +137,7 @@ var policyCases = []ruleCase{
 		// A team withdrawn from this machine still has sandboxes here: its
 		// limits keep arriving and keep holding.
 		b.create(b.link(b.a), b.a, "a2")
-		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.order(b.a.team, workercheck.ActionWithdraw, 7, 2), start); err != nil {
+		if err := b.assign(b.order(b.a.team, workercheck.ActionWithdraw, 7, 2)); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.policy(signed.Limits, b.limitsOf(b.a.team, 2, lower)); err != nil || b.e.limits[b.a.team].VCPUs != 2 {

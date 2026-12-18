@@ -215,7 +215,7 @@ func newBench(t *testing.T) *bench {
 	}
 	b.restart()
 	for _, c := range []controller{b.a, b.b} {
-		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.serve(c.team, c.epoch, 1), start); err != nil {
+		if err := b.assign(b.serve(c.team, c.epoch, 1)); err != nil {
 			t.Fatalf("serve order for %s: %v", c.team, err)
 		}
 		if err := b.policy(signed.Limits, b.limitsOf(c.team, 1, nil)); err != nil {
@@ -290,6 +290,18 @@ func (b *bench) limitsOf(team teamkey.Key, seq uint64, change func(*operator.Lim
 		change(&d)
 	}
 	return checktest.Sign(b.limits, signed.Limits, d)
+}
+
+// assign hands the worker a serve order as its fleet link does, with the
+// identity key in force.
+func (b *bench) assign(envelope string) error {
+	return b.w.ApplyAssignment(context.Background(), operatorName, cell, string(signed.ServeOrder), envelope, public(b.identity)(start), start)
+}
+
+// remove hands the worker a machine order as its fleet link does at now,
+// with the placement key in force.
+func (b *bench) remove(order string, now time.Time) error {
+	return b.w.RemoveTeam(context.Background(), operatorName, cell, string(signed.MachineOrder), order, public(b.placement)(now), now)
 }
 
 // policy hands the worker a document as its fleet link does, with the

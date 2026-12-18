@@ -50,6 +50,12 @@ var g2Lease = []ruleCase{
 			"for one machine": {func(b *bench) string {
 				return b.lease(b.a, 9, func(p *workercheck.PlacementLease) { p.Workers = []string{worker} })
 			}, workercheck.ErrDocument},
+			"for one machine named twice": {func(b *bench) string {
+				return b.lease(b.a, 9, func(p *workercheck.PlacementLease) { p.Workers = []string{worker, worker} })
+			}, workercheck.ErrDocument},
+			"with a machine named twice": {func(b *bench) string {
+				return b.lease(b.a, 9, func(p *workercheck.PlacementLease) { p.Workers = []string{worker, "w2", "w2"} })
+			}, workercheck.ErrDocument},
 			"for no resident": {func(b *bench) string {
 				return b.lease(b.a, 9, func(p *workercheck.PlacementLease) { p.Residents = 0 })
 			}, workercheck.ErrDocument},
@@ -158,12 +164,18 @@ var g2Lease = []ruleCase{
 		refused(t, "a used create id with another body", err, workercheck.ErrGrantUsed)
 		_, err = b.underLease(la, b.a, "s1", nine, 9, nil)
 		refusedFor(t, "a second statement for a generation that exists", err, "generation 1 is below 2")
+		// One number never means two leases, here with more room.
+		wider := b.lease(b.a, 9, func(p *workercheck.PlacementLease) { p.Residents = 40 })
+		_, err = b.underLease(la, b.a, "s2", wider, 9, nil)
+		refused(t, "another lease numbered 9", err, workercheck.ErrConflict)
 		// Team B's lease numbers are its own.
 		b.leased(lb, b.b, "b1", b.lease(b.b, 1, nil), 1)
 		b.restart()
 		la = b.link(b.a)
 		_, err = b.underLease(la, b.a, "s2", eight, 8, nil)
 		refused(t, "lease 8 after the agent restarts", err, workercheck.ErrStale)
+		_, err = b.underLease(la, b.a, "s2", wider, 9, nil)
+		refused(t, "another lease numbered 9 after the agent restarts", err, workercheck.ErrConflict)
 		b.leased(la, b.a, "s2", nine, 9)
 	}},
 	{name: "lease-epoch-change", run: func(t *testing.T) {
