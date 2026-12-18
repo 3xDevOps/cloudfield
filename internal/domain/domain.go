@@ -460,6 +460,10 @@ func ValidEffort(effort string) error {
 	return fmt.Errorf("effort %q must be a single argument: no whitespace or control characters, not starting with \"-\", at most 32 bytes", effort)
 }
 
+// HelpersOff is why a subsession takes a VM of its own on a server that
+// runs none beside its session: the one reason such a server does not log.
+const HelpersOff = "helpers beside a session are off on this server"
+
 // LaunchOptions carries launch controls that are not part of the strict
 // Launch seam. Model is the run's agent model and Effort its effort or
 // thinking level; empty keeps the agent's default. CachedBase pins a retry to the exact accepted mirror commit

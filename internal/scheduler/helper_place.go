@@ -99,7 +99,7 @@ func placeHelper(p helperPlacing) string {
 	parent := p.Parent
 	switch {
 	case !p.Enabled:
-		return "helpers beside a session are off on this server"
+		return domain.HelpersOff
 	case parent.Machine != "":
 		return "the parent's VM is on another machine"
 	case parent.HomeMember() != parent.MemberID:

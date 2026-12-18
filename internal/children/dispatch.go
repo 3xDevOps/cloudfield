@@ -185,8 +185,8 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 	// launch has recorded where the subsession runs.
 	if ownVM := s.cfg.Runs.HelperPlacement(ctx, lead, c.OwnerID, domain.Account{Member: account, Login: opts.AccountLogin}, c.Harness, c.Mode, p.limits.MaxLive); ownVM == "" {
 		opts.HelperHost = lead.ID
-	} else {
-		slog.Debug("subsessions: a subsession takes a VM of its own", "child", c.RunID, "parent", c.ParentRunID, "reason", ownVM)
+	} else if ownVM != domain.HelpersOff {
+		slog.Info("subsessions: subsession takes a VM of its own", "run", c.RunID, "session", c.ParentRunID, "reason", ownVM)
 	}
 	created := false
 	var startedAt time.Time

@@ -62,6 +62,9 @@ type fakeRuns struct {
 	// beside is how many times HelperPlacement answers that the
 	// subsession runs beside its parent, before it answers with a reason.
 	beside int
+	// ownVM is that reason; empty is a server that runs no subsession
+	// beside its session.
+	ownVM string
 	// childRefusal is what ChildLogin refuses with, when set.
 	childRefusal error
 	// payerReads counts LoginPayer's calls.
@@ -209,7 +212,10 @@ func (f *fakeRuns) HelperPlacement(_ context.Context, _ *domain.Run, _ domain.Me
 		f.beside--
 		return ""
 	}
-	return "helpers beside a session are off on this server"
+	if f.ownVM != "" {
+		return f.ownVM
+	}
+	return domain.HelpersOff
 }
 
 func (f *fakeRuns) DropReservedSpare(_ domain.MemberID, run domain.RunID) {
