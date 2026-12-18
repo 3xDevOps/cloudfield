@@ -13,9 +13,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
@@ -52,7 +54,36 @@ func (p Parts) check() error {
 }
 
 // Sessions is the session path of one machine.
-type Sessions struct{ worker *workercheck.Worker }
+type Sessions struct {
+	worker *workercheck.Worker
+	limits *applied
+}
+
+// applied is the Enforcer the checks act through, and which teams it now
+// holds to limits. An assignment alone holds a team to nothing: a team
+// with no limits document has had no call here.
+type applied struct {
+	workercheck.Enforcer
+
+	mu    sync.Mutex
+	teams map[teamkey.Key]bool
+}
+
+func (a *applied) TeamLimits(ctx context.Context, team teamkey.Key, l operator.Limits) error {
+	err := a.Enforcer.TeamLimits(ctx, team, l)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A call that failed leaves the slice as nobody knows.
+	a.teams[team] = err == nil
+	return err
+}
+
+func (a *applied) TeamRemoved(ctx context.Context, team teamkey.Key) error {
+	a.mu.Lock()
+	delete(a.teams, team)
+	a.mu.Unlock()
+	return a.Enforcer.TeamRemoved(ctx, team)
+}
 
 // Start loads the worker's checks of the machine that joined as joined
 // says, from dataDir, and puts back in force what they hold. A machine
@@ -64,9 +95,10 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if joined.Operator == "" || joined.CellID == "" || joined.WorkerID == "" {
 		return nil, errors.New("fleet sessions: no machine certificate has named this worker's operator and cell yet")
 	}
+	limits := &applied{Enforcer: parts.Enforcer, teams: map[teamkey.Key]bool{}}
 	w, err := workercheck.New(workercheck.Config{
 		Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID,
-		Identity: parts.Identity, Placement: parts.Placement, Enforcer: parts.Enforcer,
+		Identity: parts.Identity, Placement: parts.Placement, Enforcer: limits,
 		Store: workercheck.FileStore{Path: filepath.Join(dataDir, "host", "checks.json")},
 	})
 	if err != nil {
@@ -75,7 +107,7 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if err = w.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("fleet sessions: put back in force what this machine holds: %w", err)
 	}
-	return &Sessions{worker: w}, nil
+	return &Sessions{worker: w, limits: limits}, nil
 }
 
 // Options is opts with every document of the fleet link handed to the
@@ -109,4 +141,16 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 		return "", workercheck.ErrLinkClosed
 	}
 	return l.Team, nil
+}
+
+// MayStart is nil once this machine holds team to limits: the last time
+// the checks set them, since this start, it took them. Whatever makes a
+// team's VM asks first, for an assigned team as for any other.
+func (s *Sessions) MayStart(team teamkey.Key) error {
+	s.limits.mu.Lock()
+	defer s.limits.mu.Unlock()
+	if !s.limits.teams[team] {
+		return fmt.Errorf("fleet sessions: this machine holds team %s to no limits, and starts no VM for it", team)
+	}
+	return nil
 }

@@ -245,3 +245,55 @@ func TestARestartPutsBackWhatTheChecksHold(t *testing.T) {
 		t.Errorf("a start that cannot hold a team to its limits = %v", err)
 	}
 }
+
+// An assignment holds a team to nothing by itself: no VM starts for a
+// team until this machine has taken its limits, since this start.
+func TestNoVMStartsForATeamHeldToNoLimits(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	if err := s.MayStart(teamA); err == nil {
+		t.Fatal("a VM may start for a team this machine does not serve")
+	}
+	if err := b.assign(s, teamA, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.open(s, teamA, 3, testKey(11)); err != nil {
+		t.Fatalf("the assigned team's link: %v", err)
+	}
+	if got := b.machine.done(); len(got) != 0 {
+		t.Fatalf("an assignment with no limits document put in force %v", got)
+	}
+	if err := s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "holds team "+teamA+" to no limits") {
+		t.Fatalf("a VM for a team assigned and held to no limits: %v", err)
+	}
+	if err := b.limit(s, teamA, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MayStart(teamA); err != nil {
+		t.Errorf("a VM for a team held to its limits: %v", err)
+	}
+	if err := s.MayStart(teamB); err == nil {
+		t.Error("team A's limits let team B start")
+	}
+
+	// Limits the machine did not take hold the team to nothing.
+	b.machine.mu.Lock()
+	b.machine.fail = errors.New("the slice cannot be set")
+	b.machine.mu.Unlock()
+	if err := b.limit(s, teamA, 2); err == nil {
+		t.Fatal("limits the machine refused were taken")
+	}
+	if err := s.MayStart(teamA); err == nil {
+		t.Error("a VM may start after limits the machine did not take")
+	}
+
+	// A restart knows only what it put back in force itself.
+	b.machine = &machine{}
+	again := b.start()
+	if err := again.MayStart(teamA); err != nil {
+		t.Errorf("after a restart that put the limits back: %v", err)
+	}
+	if err := again.MayStart(teamB); err == nil {
+		t.Error("after a restart a VM may start for a team held to no limits")
+	}
+}
