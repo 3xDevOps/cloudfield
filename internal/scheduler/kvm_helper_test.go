@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
@@ -112,16 +114,47 @@ func (c answeringCoordinator) Provision(ctx context.Context, run domain.RunID, f
 	return dir, nil
 }
 
+// kvmCheckouts is the git engine the VM runtime asks for checkout disks,
+// which is made after the runtime, as on a server.
+type kvmCheckouts struct{ *gitengine.Engine }
+
+// kvmHelperImage has git and bash: a helper's work is committed in its
+// tree by a process of the helper.
+const kvmHelperImage = "docker.io/library/buildpack-deps:bookworm-scm"
+
+func kvmHostGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@localhost"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // kvmHelperPair launches an Isolated Enhanced session in a real VM and,
 // through the scheduler's own placement and start, a subsession beside it.
 // It returns once the subsession's first turn ended, which its agent's
 // keeper, reached through the guest's call for a helper's socket, carried.
-// The scheduler has the egress proxy a server gives it: an Isolated session
-// starts with egress control. The names of the tests are short because
+// The scheduler has the git engine and the egress proxy a server gives it:
+// the guest runs helpers only beside a session whose checkout is on a disk
+// of its own, and an Isolated session starts with egress control. The names of the tests are short because
 // each is part of the path of a socket in the test's directory.
 func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
 	t.Helper()
-	e, vms = kvmEnhancedEnv(t, func(c *vm.Config) { c.Helpers = true }, func(cfg *Config) {
+	repos, disks := t.TempDir(), &kvmCheckouts{}
+	var images gitengine.VMDisks
+	e, vms = kvmEnhancedEnv(t, func(c *vm.Config) {
+		c.Helpers, c.CheckoutDisks, images = true, disks, c.Images.(gitengine.VMDisks)
+	}, func(cfg *Config) {
+		git, err := gitengine.New(gitengine.Config{
+			ReposDir: repos, CheckoutsDir: t.TempDir(), Bus: cfg.Bus,
+			VM: &gitengine.VM{Disks: images, Guest: cfg.Runtime.(*vm.Runtime).Git},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = git.Close() })
+		disks.Engine, cfg.Git, cfg.StandardImage = git, git, kvmHelperImage
 		cfg.Helpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).DB.WithSpares(), cfg.Bus)
@@ -129,6 +162,18 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 		cfg.Egress = proxy
 	})
 	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
+	seed := t.TempDir()
+	kvmHostGit(t, seed, "init", "--quiet", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kvmHostGit(t, seed, "add", ".")
+	kvmHostGit(t, seed, "commit", "--quiet", "-m", "seed")
+	repo := filepath.Join(repos, string(e.ws.ID)+".git")
+	kvmHostGit(t, repos, "clone", "--quiet", "--bare", seed, repo)
+	e.base.mu.Lock()
+	e.base.result.Commit = kvmHostGit(t, repo, "rev-parse", "main")
+	e.base.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
