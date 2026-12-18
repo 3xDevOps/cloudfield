@@ -246,6 +246,24 @@ describe('a launched session whose agent failed to start', () => {
     expect(pause).toHaveBeenCalledTimes(1)
   })
 
+  it('says in shown words what wakes a sleeping session, and nothing of it for one that is awake', () => {
+    const session = failed('the agent exited: exit status 1', 'Enhanced agent exited')
+    const both = 'Retry Enhanced and Resume both wake the session and start the agent again.'
+    const one = 'Retry Enhanced wakes the session and starts the agent again.'
+    useStore.setState({ info: { member: { id: 'mem_admin', role: 'admin' } } } as never)
+    const awake = renderCallout(session)
+    expect(screen.queryByText(/wakes? the session/)).toBeNull()
+    awake.unmount()
+    const asleep = renderCallout(session, { asleep_since: '2026-11-27T10:05:00Z' })
+    expect(screen.getByText(both).hidden).toBe(false)
+    asleep.unmount()
+    // The sleep line offers no Resume to a member who cannot steer.
+    useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
+    renderCallout(session, { asleep_since: '2026-11-27T10:05:00Z' })
+    expect(screen.getByText(one)).toBeDefined()
+    expect(screen.queryByText(both)).toBeNull()
+  })
+
   it('leaves a session with no sandbox, or one starting, to the sandbox line under it', () => {
     const session = failed('the agent exited: signal: killed', 'Enhanced agent exited')
     for (const sandbox of [{ state: 'none', error: 'setup script exited with code 1' }, { state: 'starting', step: 'Running setup' }] as const) {
