@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
@@ -36,9 +37,11 @@ func NewHost(cfg Config) (*Host, error) {
 	return &Host{e: e}, nil
 }
 
-// Create makes the VM of a session's spec; a host runs nothing else.
+// Create makes the VM of a session's spec; a host runs nothing else. The
+// guest of a session carries its run ID, which is the VM's key and, on a
+// host that keeps teams apart, the key of a team's VM without its team.
 func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
-	if !isSession(spec) {
+	if run := h.e.place(spec.CreationKey).name; run == "" || spec.Env[coordtransport.RunIDEnv] != run {
 		return fmt.Errorf("vm runtime: %q is not a session; a host runs session VMs only", spec.CreationKey)
 	}
 	if err := h.e.cfg.HostCheck(); err != nil {
