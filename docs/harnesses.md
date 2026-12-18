@@ -270,7 +270,9 @@ server learns of it in two ways, for the account a session runs on:
   message is kept. It is forgotten when the login file or a Claude Code
   Console sign-in changes, which a token refresh also does, or a turn on the
   account ends normally, unless a workspace variable signed that turn
-  in. A server restart forgets it too.
+  in. A server restart forgets it too. If a teammate's session loses the
+  Claude subscription it borrowed, its refusal stays with that session:
+  it cannot use or check your own Anthropic Console sign-in.
 
 The other agents' files are only checked for presence, and a Standard session
 reports no refusal, so there a signed-out agent only shows in its own terminal
