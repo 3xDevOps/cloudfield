@@ -2,6 +2,7 @@ package fleetlink
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostprobe"
 
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // A drain started or ended on the machine waits for whoever is changing
@@ -406,4 +408,30 @@ func fileSHA256(t *testing.T, path string) string {
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// The service may issue a key's certificate again with later dates: the
+// worker then holds that key once, under the certificate that lasts longer.
+func TestAKeyCertificateIssuedAgainIsHeldOnce(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	joined, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	certificate := func(seq uint64, key ed25519.PrivateKey, lasts time.Duration) string {
+		return mustSign(t, f.root, signed.KeyCertificate, fleet.KeyCertificate{Version: 1, Operator: testOperator, Purpose: fleet.PurposeLimits, Seq: seq,
+			PublicKey: pub(key), IssuedAt: signed.At(now.Add(-time.Minute)), NotAfter: signed.At(now.Add(lasts))})
+	}
+	first, other := testKey(11), testKey(12)
+	for _, token := range []string{certificate(1, first, time.Hour), certificate(1, first, 3*time.Hour), certificate(1, first, 2*time.Hour), certificate(2, other, time.Hour)} {
+		if err = joined.addKeyCertificate(token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := joined.keys(fleet.PurposeLimits, now)
+	if len(keys) != 2 || keys[0].PublicKey != pub(first) || keys[1].PublicKey != pub(other) || !keys[0].NotAfter.Equal(now.Add(3*time.Hour).Truncate(time.Second)) {
+		t.Fatalf("limits keys held: %+v; want each key once, the first under the certificate that lasts 3 hours", keys)
+	}
 }

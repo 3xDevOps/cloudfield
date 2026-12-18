@@ -53,10 +53,17 @@ func (t *trust) addKeyCertificate(token string) error {
 	if err = t.inScope(c); err != nil {
 		return err
 	}
-	for _, have := range t.KeyCertificates {
-		if have == token {
-			return nil
+	// A certificate issued again for a key replaces the one held when it
+	// lasts longer, so one key is held once.
+	for i, held := range t.KeyCertificates {
+		have, err := t.keyCertificate(held)
+		if err != nil || have.Purpose != c.Purpose || have.Seq != c.Seq || have.PublicKey != c.PublicKey {
+			continue
 		}
+		if c.NotAfter.After(have.NotAfter.Time) {
+			t.KeyCertificates[i] = token
+		}
+		return nil
 	}
 	t.KeyCertificates = append(t.KeyCertificates, token)
 	return nil
