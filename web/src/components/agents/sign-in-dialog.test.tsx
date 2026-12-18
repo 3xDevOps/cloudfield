@@ -976,6 +976,49 @@ describe('sign-in dialog: switching the default login', () => {
   })
 })
 
+describe('sign-in dialog: a sign-in of the default login the CLI started', () => {
+  const sentence = 'Sign in from the CLI with cloudfield agent login claude. This server runs sign-in in a separate sandbox.'
+  const ends_at = new Date(Date.now() + 5 * 60_000).toISOString()
+  const pending = { login_id: 'lgn-run00000011', name: 'default', replaces: 'default', ends_at }
+
+  it.each([
+    { name: 'returned to from Agents', target: { agent: 'claude', mode: 'add' as const, login: pending.login_id, name: pending.name, replaces: pending.replaces, console: false } },
+    { name: 'met by Add login', target: { agent: 'claude', mode: 'add' as const } },
+    { name: 'met by Sign in again of an added login', target: { agent: 'claude', mode: 'again' as const, login: work.id } },
+  ])('gives the CLI command for one $name, and opens no sign-in socket and adds nothing', async ({ target }) => {
+    const client = show({
+      agentLoginState: vi.fn(async () => state({ sign_in: pending })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+    })
+    act(() => openSignIn(target))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.textContent).toContain(sentence))
+    expect(within(dialog).queryByRole('button', { name: /Return to the sign-in|Start sign-in|Start again|Cancel sign-in/ })).toBeNull()
+    expect(within(dialog).queryByRole('textbox')).toBeNull()
+    expect(within(dialog).getByText('Close', { selector: 'button' })).toBeDefined()
+    expect(signInSockets()).toHaveLength(0)
+    expect(tabSockets()).toHaveLength(0)
+    expect(client.agentLoginSocket).not.toHaveBeenCalled()
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+    expect(client.agentLoginAdd).not.toHaveBeenCalled()
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+    expect(client.agentLoginResult).not.toHaveBeenCalled()
+  })
+
+  it('still returns to a running sign-in again of an added login', async () => {
+    const again = { login_id: 'lgn-run00000012', name: work.name, replaces: work.id, ends_at }
+    const client = show({
+      agentLoginState: vi.fn(async () => state({ sign_in: again })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'add', login: again.login_id, name: again.name, replaces: again.replaces, console: false }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(signInSockets()).toHaveLength(1))
+    expect(dialog.textContent).not.toContain(sentence)
+    expect(client.agentLoginAdd).not.toHaveBeenCalled()
+  })
+})
+
 describe('sign-in dialog: default login the server signs in outside the dashboard', () => {
   const sentence = (agent: string) => `Sign in from the CLI with cloudfield agent login ${agent}. This server runs sign-in in a separate sandbox.`
   const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: false, sign_in_sandbox: true })
