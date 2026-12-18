@@ -282,7 +282,10 @@ func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
 	cgroup := func(string, teamkey.Key) string { return "" }
 	dataDir := filepath.Join(t.TempDir(), "data")
 	for root, ok := range map[string]bool{
-		"/data/teams": true, "/data/a/teams": true,
+		"/data/teams": true, "/data/a/teams": true, "/data/vm2": true,
+		// The machine's own VMs are in the data directory's vm folder: a
+		// team's folder there would be listed as one of them.
+		"/data/vm": false, "/data/vm/teams": false,
 		"/data": false, "/": false, "/srv/teams": false, "/data/../srv": false, "/database": false,
 	} {
 		root = filepath.Join(filepath.Dir(dataDir), root)
@@ -297,6 +300,17 @@ func TestATeamLayoutIsUnderTheDataDirectory(t *testing.T) {
 	}
 	if err := (*TeamLayout)(nil).check("/data"); err != nil {
 		t.Errorf("no layout: %v", err)
+	}
+}
+
+// A team layout is a host's: a server's runtime keeps no teams apart and
+// takes none.
+func TestAServersRuntimeTakesNoTeamLayout(t *testing.T) {
+	if _, err := New(Config{Teams: &TeamLayout{}}); err == nil || !strings.Contains(err.Error(), "team layout") {
+		t.Errorf("a runtime with a team layout: %v", err)
+	}
+	if _, err := New(Config{}); err == nil || strings.Contains(err.Error(), "team layout") {
+		t.Errorf("a runtime with no team layout and nothing else: %v", err)
 	}
 }
 
