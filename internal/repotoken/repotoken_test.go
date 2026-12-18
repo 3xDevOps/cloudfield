@@ -2,8 +2,7 @@ package repotoken
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -121,7 +120,7 @@ func TestTokenReachesOnlyItsRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if left := time.Until(token.ExpiresAt); left <= 0 || left > MaxLifetime+clockSkew {
+	if left := time.Until(token.ExpiresAt); left <= 0 || left > MaxLifetime {
 		t.Fatalf("lifetime %s, want within (0, %s]", left, MaxLifetime)
 	}
 	if got := f.forgeStatus(t, token.Value, "example/alpha"); got != http.StatusOK {
@@ -241,14 +240,14 @@ func TestNewRefusesOtherURLs(t *testing.T) {
 // writePair writes a made-up self-signed certificate and its key in dir.
 func writePair(t *testing.T, dir, name string) (certFile, keyFile string) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, public, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,6 +269,11 @@ func TestNewTLSPresentsItsCertificateAndTrustsOnlyItsAuthorities(t *testing.T) {
 	dir := t.TempDir()
 	var presented string
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, signs := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
+		if !signs || r.TLS.Version != tls.VersionTLS13 || r.Header.Get(TeamCertificateHeader) != "made-up.team-certificate" || r.Header.Get(KeyCertificateHeader) != "made-up.key-certificate" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		presented = r.TLS.PeerCertificates[0].Subject.CommonName
 		_, _ = fmt.Fprintf(w, `{"token":"test-token","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	})
@@ -282,7 +286,13 @@ func TestNewTLSPresentsItsCertificateAndTrustsOnlyItsAuthorities(t *testing.T) {
 		t.Fatal(err)
 	}
 	certFile, keyFile := writePair(t, dir, "controller")
-	c, err := NewTLS(server.URL, ca, certFile, keyFile)
+	team, keyCert := filepath.Join(dir, "team"), filepath.Join(dir, "key")
+	for file, document := range map[string]string{team: "made-up.team-certificate\n", keyCert: "made-up.key-certificate\n"} {
+		if err := os.WriteFile(file, []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := NewTLS(server.URL, ca, certFile, keyFile, team, keyCert)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,17 +300,46 @@ func TestNewTLSPresentsItsCertificateAndTrustsOnlyItsAuthorities(t *testing.T) {
 		t.Fatalf("the broker saw %q: %v", presented, err)
 	}
 	// Pinned to another authority, the same broker is not trusted.
-	if c, err = NewTLS(server.URL, certFile, certFile, keyFile); err != nil {
+	if c, err = NewTLS(server.URL, certFile, certFile, keyFile, team, keyCert); err != nil {
 		t.Fatal(err)
 	}
 	presented = ""
 	if _, err = c.Token(context.Background(), "example/alpha"); err == nil || presented != "" || !strings.Contains(err.Error(), "certificate") {
 		t.Fatalf("a broker its authorities did not sign: %v, want the connection refused", err)
 	}
-	if _, err = NewTLS(server.URL, certFile+".missing", certFile, keyFile); err == nil {
+	if _, err = NewTLS(server.URL, certFile+".missing", certFile, keyFile, team, keyCert); err == nil {
 		t.Error("NewTLS without certificate authorities succeeded")
 	}
-	if _, err = NewTLS(server.URL, ca, certFile, certFile); err == nil {
+	if _, err = NewTLS(server.URL, ca, certFile, certFile, team, keyCert); err == nil {
 		t.Error("NewTLS without a key succeeded")
+	}
+	if _, err = NewTLS(server.URL, ca, certFile, keyFile, team, certFile); err == nil {
+		t.Error("NewTLS with a key certificate of several lines succeeded")
+	}
+	// A renewed document is sent without a new client.
+	if c, err = NewTLS(server.URL, ca, certFile, keyFile, team, keyCert); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(team, []byte("made-up.another-team\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Token(context.Background(), "example/alpha"); !errors.Is(err, ErrDenied) {
+		t.Fatalf("with a team certificate the broker does not know: %v, want ErrDenied", err)
+	}
+}
+
+func TestATokenLastsAnHourAtMost(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for seconds, accepted := range map[int]bool{0: false, 1: true, 3600: true, 3601: false} {
+		f := newFixture(t)
+		f.reply = func(w http.ResponseWriter, _ string) bool {
+			_, _ = fmt.Fprintf(w, `{"token":"test-token","expires_at":%q}`, now.Add(time.Duration(seconds)*time.Second).Format(time.RFC3339))
+			return true
+		}
+		c := f.client(t, "tabcdefghijkl")
+		c.now = func() time.Time { return now }
+		if _, err := c.Token(context.Background(), "example/alpha"); (err == nil) != accepted {
+			t.Errorf("a token with %d s to live: %v, accepted should be %v", seconds, err, accepted)
+		}
 	}
 }

@@ -26,10 +26,14 @@ const (
 	// MaxLifetime is the longest a token may still have to live when it
 	// arrives.
 	MaxLifetime = time.Hour
-	// clockSkew is how far the broker's clock may run ahead of this one.
-	clockSkew = 30 * time.Second
-	maxReply  = 64 << 10
-	maxToken  = 4096
+	maxReply    = 64 << 10
+	maxToken    = 4096
+	// TeamCertificateHeader and KeyCertificateHeader carry the signed
+	// documents that bind the certificate a NewTLS client presents to its
+	// team.
+	TeamCertificateHeader = "Cloudfield-Team-Certificate"
+	KeyCertificateHeader  = "Cloudfield-Key-Certificate"
+	maxDocument           = 16 << 10
 )
 
 // ErrDenied reports that the broker refused the repository: it is not one
@@ -50,6 +54,9 @@ type Client struct {
 	endpoint string
 	http     *http.Client
 	now      func() time.Time
+	// documents maps a request header to the file its value is read from
+	// at each request.
+	documents map[string]string
 }
 
 // New returns a client of the broker at base, an https URL with no path,
@@ -74,9 +81,12 @@ func New(base string, client *http.Client) (*Client, error) {
 
 // NewTLS returns a client of the broker at base that trusts only the
 // certificate authorities in caFile to sign the broker's certificate, and
-// presents the certificate in certFile with the key in keyFile. The pair
-// is read at each connection, so a renewed one is used without a restart.
-func NewTLS(base, caFile, certFile, keyFile string) (*Client, error) {
+// presents the certificate in certFile with the key in keyFile over TLS
+// 1.3. Each request carries the signed documents in teamCertificateFile and
+// keyCertificateFile, which bind that key to its team. The pair and the
+// documents are read at each use, so renewed ones are used without a
+// restart.
+func NewTLS(base, caFile, certFile, keyFile, teamCertificateFile, keyCertificateFile string) (*Client, error) {
 	authorities, err := os.ReadFile(caFile)
 	if err != nil {
 		return nil, fmt.Errorf("repotoken: read the broker's certificate authorities: %w", err)
@@ -88,7 +98,7 @@ func NewTLS(base, caFile, certFile, keyFile string) (*Client, error) {
 	if _, err = tls.LoadX509KeyPair(certFile, keyFile); err != nil {
 		return nil, fmt.Errorf("repotoken: read the certificate presented to the broker: %w", err)
 	}
-	return New(base, &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+	c, err := New(base, &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
 		ForceAttemptHTTP2: true,
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool,
 			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
@@ -96,6 +106,30 @@ func NewTLS(base, caFile, certFile, keyFile string) (*Client, error) {
 				return &pair, pairErr
 			}},
 	}})
+	if err != nil {
+		return nil, err
+	}
+	c.documents = map[string]string{TeamCertificateHeader: teamCertificateFile, KeyCertificateHeader: keyCertificateFile}
+	for header := range c.documents {
+		if _, err = c.document(header); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// document reads the signed document sent in header: one line of printable
+// ASCII.
+func (c *Client) document(header string) (string, error) {
+	data, err := os.ReadFile(c.documents[header])
+	if err != nil {
+		return "", fmt.Errorf("repotoken: read the %s document: %w", header, err)
+	}
+	value := strings.TrimSpace(string(data))
+	if value == "" || len(value) > maxDocument || strings.ContainsFunc(value, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", fmt.Errorf("repotoken: %s is not one line of at most %d printable characters", c.documents[header], maxDocument)
+	}
+	return value, nil
 }
 
 // Token returns a token for repository, an owner/name. It refuses a reply
@@ -112,6 +146,13 @@ func (c *Client) Token(ctx context.Context, repository string) (Token, error) {
 		return Token{}, fmt.Errorf("repotoken: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for header := range c.documents {
+		value, documentErr := c.document(header)
+		if documentErr != nil {
+			return Token{}, documentErr
+		}
+		req.Header.Set(header, value)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return Token{}, fmt.Errorf("repotoken: ask for a token for %s: %w", repository, err)
@@ -151,7 +192,7 @@ func (c *Client) Token(ctx context.Context, repository string) (Token, error) {
 	if !expires.After(now) {
 		return Token{}, fmt.Errorf("repotoken: the token for %s expired at %s", repository, expires.UTC().Format(time.RFC3339))
 	}
-	if expires.Sub(now) > MaxLifetime+clockSkew {
+	if expires.Sub(now) > MaxLifetime {
 		return Token{}, fmt.Errorf("repotoken: the token for %s lasts until %s, over the %s limit", repository, expires.UTC().Format(time.RFC3339), MaxLifetime)
 	}
 	return Token{Value: reply.Token, ExpiresAt: expires.UTC()}, nil

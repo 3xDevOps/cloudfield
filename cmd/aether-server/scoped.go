@@ -13,7 +13,7 @@ func repositoryTokens(o *serveOptions) (scheduler.RepositoryTokens, error) {
 	if *o.scopedSessions && *o.vmUnloadAfter <= 0 {
 		return nil, errors.New("serve: -scoped-sessions needs -vm-unload-after above 0: a scoped session's VM is paused in memory, then stopped, and never saved to disk")
 	}
-	files := []string{*o.tokenBrokerCA, *o.tokenBrokerCert, *o.tokenBrokerKey}
+	files := []string{*o.tokenBrokerCA, *o.tokenBrokerCert, *o.tokenBrokerKey, *o.tokenTeamCert, *o.tokenKeyCert}
 	if *o.tokenBroker == "" {
 		for _, file := range files {
 			if file != "" {
@@ -27,10 +27,10 @@ func repositoryTokens(o *serveOptions) (scheduler.RepositoryTokens, error) {
 	}
 	for _, file := range files {
 		if file == "" {
-			return nil, errors.New("serve: -repository-token-broker needs -repository-token-ca, -repository-token-cert and -repository-token-key")
+			return nil, errors.New("serve: -repository-token-broker needs -repository-token-ca, -repository-token-cert, -repository-token-key, -repository-token-team-certificate and -repository-token-key-certificate")
 		}
 	}
-	client, err := repotoken.NewTLS(*o.tokenBroker, files[0], files[1], files[2])
+	client, err := repotoken.NewTLS(*o.tokenBroker, files[0], files[1], files[2], files[3], files[4])
 	if err != nil {
 		return nil, err
 	}

@@ -87,30 +87,34 @@ reply:    {"token":"...","expires_at":"2026-01-01T00:00:00Z"}
 ```
 
 It answers `403` for a repository it does not give and `503` when it cannot
-answer. The server authenticates with a client certificate and trusts only
-the authorities you name:
+answer. The server connects over TLS 1.3, trusts only the authorities you
+name, and presents its own certificate. Each request also carries two
+signed documents that bind that certificate's key to its team, in the
+headers `Cloudfield-Team-Certificate` and `Cloudfield-Key-Certificate`:
 
 ```sh
 sudo cfd-server config set repository-token-broker https://broker.example.com
 sudo cfd-server config set repository-token-ca /etc/cloudfield/broker-ca.pem
 sudo cfd-server config set repository-token-cert /etc/cloudfield/controller.pem
 sudo cfd-server config set repository-token-key /etc/cloudfield/controller.key
+sudo cfd-server config set repository-token-team-certificate /etc/cloudfield/team-certificate
+sudo cfd-server config set repository-token-key-certificate /etc/cloudfield/key-certificate
 sudo systemctl restart cloudfield-server
 ```
 
-All four go together and need `scoped-sessions`. The server refuses to
-start otherwise.
+All six go together and need `scoped-sessions`. The server refuses to
+start otherwise. Each document file holds one line.
 
-The certificate and key are read at each connection, so a renewed pair is
-used without a restart.
+The certificate and key are read at each connection and the documents at
+each request, so renewed ones are used without a restart.
 
 For each session whose workspace is a github.com repository the server asks
 for a token for that repository only, and the session reads it at
 `/run/repository-token`: `gh` through `GH_CONFIG_DIR`, git through a
 credential store. The server:
 
-- refuses a token that is expired or lasts over 1 hour, and follows no
-  redirect;
+- refuses a token that is expired or has over 3600 seconds to live, and
+  follows no redirect;
 - replaces the token 20 minutes before it expires while the session is
   awake;
 - removes it when the session's VM stops, and asks for a new one at the

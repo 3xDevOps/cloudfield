@@ -3,9 +3,15 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,7 +29,9 @@ import (
 )
 
 // tokenBroker is a broker with made-up data: it gives a token for
-// example/alpha and example/beta and denies every other repository.
+// example/alpha and example/beta and denies every other repository, to a
+// client that presents an Ed25519 certificate over TLS 1.3 with the two
+// signed documents.
 type tokenBroker struct {
 	mu     sync.Mutex
 	asked  []string
@@ -33,7 +41,7 @@ type tokenBroker struct {
 func newTokenBroker(t *testing.T) (*tokenBroker, *repotoken.Client) {
 	t.Helper()
 	b := &tokenBroker{}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Repository string `json:"repository"`
 		}
@@ -41,7 +49,9 @@ func newTokenBroker(t *testing.T) (*tokenBroker, *repotoken.Client) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.asked = append(b.asked, req.Repository)
-		if req.Repository != "example/alpha" && req.Repository != "example/beta" {
+		_, signs := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
+		known := signs && r.TLS.Version == tls.VersionTLS13 && r.Header.Get(repotoken.TeamCertificateHeader) == "made-up.team" && r.Header.Get(repotoken.KeyCertificateHeader) == "made-up.key"
+		if !known || req.Repository != "example/alpha" && req.Repository != "example/beta" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -49,8 +59,35 @@ func newTokenBroker(t *testing.T) (*tokenBroker, *repotoken.Client) {
 		b.minted = append(b.minted, token)
 		_ = json.NewEncoder(w).Encode(map[string]string{"token": token, "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
 	}))
+	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	server.StartTLS()
 	t.Cleanup(server.Close)
-	client, err := repotoken.New(server.URL, server.Client())
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, public, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	file := func(name string, data []byte) string {
+		name = filepath.Join(dir, name)
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	client, err := repotoken.NewTLS(server.URL,
+		file("ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})),
+		file("controller.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		file("controller.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
+		file("team", []byte("made-up.team\n")), file("key", []byte("made-up.key\n")))
 	if err != nil {
 		t.Fatal(err)
 	}

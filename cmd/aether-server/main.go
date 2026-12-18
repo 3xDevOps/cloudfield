@@ -382,6 +382,8 @@ type serveOptions struct {
 	tokenBrokerCA        *string
 	tokenBrokerCert      *string
 	tokenBrokerKey       *string
+	tokenTeamCert        *string
+	tokenKeyCert         *string
 	runReleaseAfter      *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
@@ -454,10 +456,12 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"give each session VM a home of its own with only its agent's login, conversations, settings and program from the member's home, "+
 			"stop it with its disks kept after -vm-unload-after instead of saving its memory to disk, and keep the member's own GitHub login out of it")
 	o.tokenBroker = fs.String("repository-token-broker", "",
-		"https://host[:port] of a token broker that gives each scoped session a GitHub token for its workspace's repository; needs -scoped-sessions and the three -repository-token flags")
+		"https://host[:port] of a token broker that gives each scoped session a GitHub token for its workspace's repository; needs -scoped-sessions and the five -repository-token flags")
 	o.tokenBrokerCA = fs.String("repository-token-ca", "", "PEM file of the only certificate authorities trusted to sign the token broker's certificate")
 	o.tokenBrokerCert = fs.String("repository-token-cert", "", "PEM file of the certificate this server presents to the token broker")
 	o.tokenBrokerKey = fs.String("repository-token-key", "", "PEM file of the private key of -repository-token-cert")
+	o.tokenTeamCert = fs.String("repository-token-team-certificate", "", "file of the signed team certificate sent to the token broker with each request")
+	o.tokenKeyCert = fs.String("repository-token-key-certificate", "", "file of the signed key certificate sent to the token broker with each request")
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")

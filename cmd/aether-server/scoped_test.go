@@ -12,9 +12,10 @@ func TestScopedSessionFlagsAreCheckedTogether(t *testing.T) {
 		"-scoped-sessions":                    "",
 		"-scoped-sessions -vm-unload-after 0": "-vm-unload-after above 0",
 		"-repository-token-ca ca.pem":         "need -repository-token-broker",
-		"-repository-token-broker https://b.example":                                              "needs -scoped-sessions",
-		"-scoped-sessions -repository-token-broker https://b.example":                             "needs -repository-token-ca",
-		"-scoped-sessions -repository-token-broker https://b.example -repository-token-ca ca.pem": "needs -repository-token-ca",
+		"-repository-token-broker https://b.example":                                                                                                       "needs -scoped-sessions",
+		"-scoped-sessions -repository-token-broker https://b.example":                                                                                      "needs -repository-token-ca",
+		"-scoped-sessions -repository-token-broker https://b.example -repository-token-ca ca.pem":                                                          "needs -repository-token-ca",
+		"-scoped-sessions -repository-token-broker https://b.example -repository-token-ca ca.pem -repository-token-cert c.pem -repository-token-key c.key": "-repository-token-team-certificate",
 	} {
 		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 		o := serveFlags(fs)
