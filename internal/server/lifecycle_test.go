@@ -18,12 +18,15 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // lifecycleRuntime holds no container and no image, which is all a served
 // server without sessions asks of its runtime.
 type lifecycleRuntime struct{ carryRuntime }
+
+func (lifecycleRuntime) Destroy(context.Context, runtime.ID) error { return nil }
 
 func (lifecycleRuntime) ListImageTags(context.Context, string) ([]string, error) { return nil, nil }
 
