@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -301,7 +300,8 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 			if statErr != nil {
 				return "", fmt.Errorf("%w: scheduler: stat prompt file: %w", domain.ErrPromptNotSent, statErr)
 			}
-			block := acp.ResourceLinkBlock(path.Base(reference), (&url.URL{Scheme: "file", Path: reference}).String())
+			// omp passes only the link name to the model, not the URI.
+			block := acp.ResourceLinkBlock(reference, (&url.URL{Scheme: "file", Path: reference}).String())
 			n := int(size)
 			block.ResourceLink.MimeType, block.ResourceLink.Size = &mimeType, &n
 			blocks = append(blocks, block)
