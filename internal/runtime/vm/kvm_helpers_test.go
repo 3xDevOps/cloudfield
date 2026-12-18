@@ -330,7 +330,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := h.sh(t, key, "git rev-parse --verify --quiet refs/heads/task/a-two; git show refs/cloudfield/helpers/ha/task/a-two:same.txt"); got != "a" {
+	if got := h.sh(t, key, "git rev-parse --verify --quiet refs/heads/task/a-two; git show refs/cloudfield/helpers/ha/two/task/a-two:same.txt"); got != "a" {
 		t.Fatalf("beside the branch it deleted the session reads %q", got)
 	}
 	if got := h.sh(t, key, "git show task/b-one:same.txt && test ! -e /workspace/same.txt && echo untouched"); got != "b\nuntouched" {

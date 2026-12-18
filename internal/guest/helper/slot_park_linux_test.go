@@ -49,7 +49,7 @@ func TestParkKeepsABranchBesideTheOneItsCheckoutMoved(t *testing.T) {
 	h.state(t, "b", slotQuiesced)
 	parked := func(run string) {
 		t.Helper()
-		kept := "refs/cloudfield/helpers/" + run + "/task/" + run
+		kept := "refs/cloudfield/helpers/" + run + "/one/task/" + run
 		for range 2 {
 			reply, err := h.svc.Park(ctx, h.park(run, false))
 			if err != nil || reply.GetHead() != heads[run] || reply.GetKept() != kept || reply.GetDropped() {
@@ -129,5 +129,65 @@ func TestParkWithDiscardEndsAHelperWhoseCheckoutTakesNoObjects(t *testing.T) {
 	}
 	if err := h.removes(t)("a"); err != nil {
 		t.Fatalf("a removal after a park with discard: %v", err)
+	}
+}
+
+func TestParkWithDiscardKeepsABranchItCannotMove(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	ctx, h := t.Context(), newTreeHost(t)
+	if _, err := h.svc.Cut(ctx, h.cut("a")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "work")
+	want := runGit(t, h.files("a"), "rev-parse", "HEAD")
+	h.state(t, "a", slotQuiesced)
+	// The checkout holds its copy of the branch locked while the park runs.
+	if err := os.WriteFile(filepath.Join(h.parent, ".git", "refs", "heads", "task", "a.lock"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const kept = "refs/cloudfield/helpers/a/one/task/a"
+	reply, err := h.svc.Park(ctx, h.park("a", true))
+	if err != nil || reply.GetHead() != want || reply.GetKept() != kept || reply.GetDropped() {
+		t.Fatalf("a park with discard beside a locked branch: %v, head %s kept %q dropped %v; want head %s kept %s", err, reply.GetHead(), reply.GetKept(), reply.GetDropped(), want, kept)
+	}
+	if at := runGit(t, h.parent, "rev-parse", kept, "refs/heads/task/a"); at != want+"\n"+h.base {
+		t.Fatalf("the checkout holds the kept ref and its branch at %q, want %s and %s", at, want, h.base)
+	}
+	if err = h.removes(t)("a"); err != nil {
+		t.Fatalf("the removal after the park: %v", err)
+	}
+}
+
+func TestALaterLifeOfAHelperKeepsItsBranchBesideAnEarlierLifes(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	ctx, h := t.Context(), newTreeHost(t)
+	heads := map[string]string{}
+	for _, life := range []string{"one", "two"} {
+		rec := h.recs["a"]
+		rec.Incarnation, rec.State, rec.Quiesces = life, slotActive, 0
+		h.recs["a"] = rec
+		h.state(t, "a", slotActive)
+		if _, err := h.svc.Cut(ctx, h.cut("a")); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "work of life "+life)
+		heads[life] = runGit(t, h.files("a"), "rev-parse", "HEAD")
+		runGit(t, h.parent, "branch", "-D", "task/a")
+		h.state(t, "a", slotQuiesced)
+		reply, err := h.svc.Park(ctx, h.park("a", false))
+		if want := "refs/cloudfield/helpers/a/" + life + "/task/a"; err != nil || reply.GetKept() != want {
+			t.Fatalf("the park of life %s: %v, kept %q, want %s", life, err, reply.GetKept(), want)
+		}
+		if err = h.removes(t)("a"); err != nil {
+			t.Fatalf("the removal of life %s: %v", life, err)
+		}
+	}
+	at := runGit(t, h.parent, "rev-parse", "refs/cloudfield/helpers/a/one/task/a", "refs/cloudfield/helpers/a/two/task/a")
+	if at != heads["one"]+"\n"+heads["two"] || heads["one"] == heads["two"] {
+		t.Fatalf("the checkout keeps %q, want %s and %s", at, heads["one"], heads["two"])
 	}
 }

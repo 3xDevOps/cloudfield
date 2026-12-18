@@ -3344,8 +3344,9 @@ type ParkReply struct {
 	// on its own copy of the branch, or under kept.
 	Head string `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`
 	// kept is the ref of the checkout that holds head when the checkout's
-	// copy of the branch was not where the tree was cut or last parked. That
-	// copy is left as it was.
+	// copy of the branch was not where the tree was cut or last parked, or
+	// could not be moved in a park with discard: a ref of this helper's
+	// life. That copy is left as it was.
 	Kept string `protobuf:"bytes,2,opt,name=kept,proto3" json:"kept,omitempty"`
 	// dropped reports a park with discard whose checkout could not take the
 	// branch: the checkout holds nothing of the tree, and head is empty.

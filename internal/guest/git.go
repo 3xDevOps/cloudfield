@@ -317,9 +317,9 @@ func (g *Git) Cut(ctx context.Context, helper HelperRef, key string) error {
 
 // Parked is what Park left in the checkout a tree was cut from. Head is the
 // commit of the tree's branch there: on the checkout's copy of the branch
-// or, when the checkout had moved or removed that copy, under the ref Kept.
-// Dropped is a park with discard whose checkout could take nothing: Head
-// is empty.
+// or, when the checkout had moved or removed that copy, under the ref Kept,
+// which is this life of the helper's alone. Dropped is a park with discard
+// whose checkout could take neither objects nor a ref: Head is empty.
 type Parked struct {
 	Head, Kept string
 	Dropped    bool

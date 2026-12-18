@@ -251,11 +251,13 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 var errNotTaken = errors.New("the checkout did not take the tree's branch")
 
 // keptRef names where a checkout keeps the branch of a helper's tree once
-// its own copy of the branch is no longer the helper's to move. Nothing but
-// Park writes below refs/cloudfield/helpers/, and a carry of the checkout
-// (gitengine's ListCarry) takes it as it takes any ref.
-func keptRef(run, branch string) string {
-	return "refs/cloudfield/helpers/" + run + "/" + branch
+// its own copy of the branch is no longer the helper's to move: a ref of
+// this life of the helper, so a later life cut on the same branch leaves it
+// alone. Nothing but Park writes below refs/cloudfield/helpers/, and a
+// carry of the checkout (gitengine's ListCarry) takes it as it takes any
+// ref.
+func keptRef(rec slotRecord, branch string) string {
+	return "refs/cloudfield/helpers/" + rec.Run + "/" + rec.Incarnation + "/" + branch
 }
 
 // park changes nothing of the tree, so a failure keeps all of it for a
@@ -308,22 +310,31 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 	if err != nil {
 		return parkedMark{}, err
 	}
+	keep := func() (parkedMark, error) {
+		kept := keptRef(rec, tree.Branch)
+		keepErr := fetchBranch(ctx, parent, git, ref)
+		if keepErr == nil {
+			keepErr = ownerGit(ctx, parent, nil, "update-ref", kept, head)
+		}
+		if keepErr != nil {
+			return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, keepErr)
+		}
+		return parkedMark{Head: head, Kept: kept}, nil
+	}
 	if current != string(expected) {
 		// The checkout moved or removed its copy of the branch: that copy
 		// is the session's now, and the tree's commits go beside it.
-		kept := keptRef(rec.Run, tree.Branch)
-		if err = fetchBranch(ctx, parent, git, ref); err == nil {
-			err = ownerGit(ctx, parent, nil, "update-ref", kept, head)
-		}
-		if err != nil {
-			return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, err)
-		}
-		return parkedMark{Head: head, Kept: kept}, nil
+		return keep()
 	}
 	if err = replaceAtomically(landing, []byte(head)); err != nil {
 		return parkedMark{}, err
 	}
 	if err = landBranch(ctx, parent, git, ref, head, string(expected)); err != nil {
+		if discard {
+			// No later park follows a discard, so the commits go beside a
+			// branch that could not be moved now.
+			return keep()
+		}
 		return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, err)
 	}
 	if err = replaceAtomically(given, []byte(head)); err != nil {

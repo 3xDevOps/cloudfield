@@ -1947,15 +1947,19 @@ and fetches the branch's objects from the tree's repository:
   commit.
 - Anywhere else, or gone, the copy is the session's: `Park` leaves it as
   it is and puts the tree's commit under
-  `refs/cloudfield/helpers/<run>/<branch>`, which nothing else writes and
-  which a carry of the checkout takes with the other refs.
+  `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, a ref of this
+  helper's life: nothing else writes it, a later life of the run gets
+  another, and a carry of the checkout takes it with the other refs.
   `ParkReply.kept` names that ref.
 
 Either way it leaves the marker `helpers/<run>.parked.<key>` with the
 quiesce it parked in, the commit and the kept ref. A park whose checkout
-does not take the objects or the ref, as on a full disk, fails and changes
-nothing of the tree. With `discard` it ends instead: the marker holds no
-commit, `ParkReply.dropped` is set, and `RemoveHelper` can free the tree.
+does not take the objects or the ref, as on a full disk or with the branch
+locked, fails and changes nothing of the tree. With `discard` no later
+park follows, so a branch that could not be moved gets its commit under
+the kept ref too; only when the checkout takes neither the objects nor
+that ref does the park end with no commit in the marker and
+`ParkReply.dropped` set, so `RemoveHelper` can free the tree.
 
 Before it moves the checkout's branch the git service writes the commit it
 moves the branch to in `helpers/<run>.landing.<key>`. A park after one
