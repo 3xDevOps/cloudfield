@@ -305,9 +305,28 @@ is the team the server showed with its placement key at the join,
 `tlocal` in the examples; see [Bare VMs on a host](#bare-vms-on-a-host)
 for what a join pins.
 
+No server release shows a placement key yet. Against a real server the
+join below therefore pins no team, still records the choice, and prints:
+
+```
+--team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it; /var/lib/aether/host/link.json keeps the choice
+```
+
+`host serve` then refuses to start, so the machine runs no session VMs at
+all, not even the way it did before the join:
+
+```
+host serve: this machine's join turned team sessions on, in /var/lib/aether/host/link.json, and pinned no team and placement key: join a server that shows both
+```
+
+Join again with `--team-sessions=false`, as shown further down, to go
+back.
+
 ```sh
 sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join server.example:2222 --team-sessions
 ```
+
+Against a server that shows both, the join prints:
 
 ```
 this machine keeps the session VMs of team tlocal apart from any other team's: their files are in /var/lib/aether/teams/tlocal and their units in the slice aether-t-tlocal.slice
@@ -330,22 +349,11 @@ From then on `host serve`:
   does not start when `<data-dir>/vm` or `<data-dir>/teams` is on another
   one.
 
-No server release shows a placement key yet, so today a host of a real
-server that joins with the flag runs no session VMs: see the message
-below.
-
-Check the result:
+Check the result. The link file is readable by root only:
 
 ```sh
-grep team_sessions /var/lib/aether/host/link.json
+sudo grep team_sessions /var/lib/aether/host/link.json
 systemctl status aether-host.service
-```
-
-A host whose server showed no team and placement key keeps the choice and
-runs no session VMs:
-
-```
---team-sessions: the server showed no team and placement key, so this machine runs no session VMs for it; /var/lib/aether/host/link.json keeps the choice
 ```
 
 A later join without the flag keeps the choice. To turn it off, end the
