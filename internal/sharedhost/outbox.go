@@ -46,7 +46,8 @@ type Batch struct {
 }
 
 // Sink takes what leaves the machine. An error means the batch was not
-// taken, and the Outbox offers the same batch again. A batch the sink is
+// taken, and the Outbox offers the same batch again, unless the error is
+// ErrRejected: that batch is dropped and counted as lost. A batch the sink is
 // still taking when its context ends is offered again too, so a sink may
 // be given a batch twice.
 type Sink interface {
@@ -210,7 +211,7 @@ func (o *Outbox) Forget(team teamkey.Key, session string) {
 }
 
 // Lost is how many records and events were pushed out, unsent, while the
-// sink took no batch.
+// sink took no batch, or were in a batch the sink rejected.
 func (o *Outbox) Lost() (records, events uint64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -269,11 +270,17 @@ func (o *Outbox) Flush(ctx context.Context) error {
 		}
 		wg.Wait()
 		o.mu.Lock()
-		if flows != nil && flowErr == nil {
+		if flows != nil && (flowErr == nil || errors.Is(flowErr, ErrRejected)) {
 			o.flows = nil
+			if flowErr != nil {
+				o.lostRecords += uint64(flows.Count)
+			}
 		}
-		if notices != nil && eventErr == nil {
+		if notices != nil && (eventErr == nil || errors.Is(eventErr, ErrRejected)) {
 			o.notices = nil
+			if eventErr != nil {
+				o.lostEvents += uint64(notices.Count)
+			}
 		}
 		o.mu.Unlock()
 		if err := errors.Join(flowErr, eventErr); err != nil {

@@ -3,8 +3,10 @@ package signed
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -196,6 +198,73 @@ func TestWorkerKinds(t *testing.T) {
 		}
 		if _, err = Seal(key, kind, make([]byte, MaxBytes)); err == nil {
 			t.Errorf("%s: a document over %d bytes was sealed", kind, MaxBytes)
+		}
+	}
+}
+
+// testdata/worker-batch.json is the vector a collector checks itself
+// against: one request for each route, signed with the key of the seed in
+// the file. docs/worker-batches.md describes each part.
+func TestWorkerBatchVector(t *testing.T) {
+	raw, err := os.ReadFile("testdata/worker-batch.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Seed      string `json:"seed"`
+		PublicKey string `json:"public_key"`
+		Context   string `json:"context"`
+		Batches   []struct {
+			Route              string `json:"route"`
+			MachineCertificate string `json:"machine_certificate"`
+			Records            string `json:"records"`
+			Payload            string `json:"payload"`
+			Batch              string `json:"batch"`
+			Request            string `json:"request"`
+		} `json:"batches"`
+	}
+	if err = json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	seed, err := hex.DecodeString(v.Seed)
+	if err != nil || len(seed) != ed25519.SeedSize {
+		t.Fatalf("seed %q: %v", v.Seed, err)
+	}
+	key := ed25519.NewKeyFromSeed(seed)
+	if got := encoding.EncodeToString(public(key)); got != v.PublicKey {
+		t.Fatalf("the public key is %s", got)
+	}
+	if got := hex.EncodeToString(message(WorkerBatch, nil)); got != v.Context {
+		t.Fatalf("the context is %s", got)
+	}
+	if len(v.Batches) != 2 {
+		t.Fatalf("%d batches", len(v.Batches))
+	}
+	sum := func(s string) string {
+		h := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(h[:])
+	}
+	for _, b := range v.Batches {
+		doc, err := Seal(key, WorkerBatch, []byte(b.Payload))
+		if err != nil || doc != b.Batch {
+			t.Fatalf("%s: Seal = %s, %v", b.Route, doc, err)
+		}
+		payload, err := Open(b.Batch, WorkerBatch, public(key))
+		if err != nil || string(payload) != b.Payload {
+			t.Fatalf("%s: Open = %q, %v", b.Route, payload, err)
+		}
+		if _, err := Open(b.Batch, WorkerReport, public(key)); err == nil {
+			t.Fatalf("%s: a batch opens as a report", b.Route)
+		}
+		for name, want := range map[string]string{
+			"certificate_sha256": sum(b.MachineCertificate), "records_sha256": sum(b.Records), "route": b.Route,
+		} {
+			if !strings.Contains(b.Payload, `"`+name+`":"`+want+`"`) {
+				t.Errorf("%s: the payload's %s is not %s", b.Route, name, want)
+			}
+		}
+		if want := `{"machine_certificate":"` + b.MachineCertificate + `","batch":"` + b.Batch + `","records":` + b.Records + `}`; b.Request != want {
+			t.Errorf("%s: the request is not its three parts in order", b.Route)
 		}
 	}
 }

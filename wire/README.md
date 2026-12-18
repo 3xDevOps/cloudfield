@@ -11,7 +11,7 @@ when it gains a dependency outside the list in that file.
 
 | Package | What it is | Described in |
 | --- | --- | --- |
-| `signed` | The envelope every signed document travels in | [docs/signed-documents.md](docs/signed-documents.md) |
+| `signed` | The envelope every signed document travels in, and the vector of a worker's batches | [docs/signed-documents.md](docs/signed-documents.md), [docs/worker-batches.md](docs/worker-batches.md) |
 | `placement/v1` | The placement grant, which lets a worker create one thing | [docs/signed-documents.md](docs/signed-documents.md#the-placement-grant) |
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
