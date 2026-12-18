@@ -58,6 +58,26 @@ func (s *Store) OwnedBy(ctx context.Context, id string, owner edgeproto.Principa
 	return owned, nil
 }
 
+// ProvisionedOwner returns the account that owns the hosted server id, a
+// record only ProvisionServer writes, and nil when id has no such record
+// or the record has no owner. Like OwnedBy it reads the record and the
+// account in one statement.
+func (s *Store) ProvisionedOwner(ctx context.Context, id string) (*edgeproto.Account, error) {
+	var owner edgeproto.AccountInfo
+	var rowID int64
+	err := s.rdb.QueryRowContext(ctx, `SELECT `+accountCols+` FROM servers s
+		JOIN accounts a ON a.id = s.owner_account_id
+		WHERE s.id = ? AND s.kind = ? AND s.owner_type = ?`,
+		id, edgeproto.ServerHosted, edgeproto.PrincipalAccount).Scan(accountDest(&rowID, &owner)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("edgestore: provisioned owner of server %s: %w", id, err)
+	}
+	return &owner.Account, nil
+}
+
 // Enrollment is where and when a server last enrolled, and the build it
 // reported. A zero Enrollment records nothing.
 type Enrollment struct {
@@ -242,11 +262,13 @@ func ownerAccount(ctx context.Context, tx *sql.Tx, owner edgeproto.Principal) (i
 
 // RecordClaim records owner, an existing account, as the owner of server
 // id, which has none: a server never claimed here, created with name and
-// policy as a self-hosted server, or a claimed server that is ownerless.
-// It records the enrollment e the claim was made on, and fails, recording
-// nothing, with ErrServerBlocked, ErrNoAccount, ErrAccountBlocked, or
-// ErrHasOwner when another account owns it. A server owner already owns
-// records nothing else and returns nil, so a repeated report succeeds.
+// policy as a self-hosted server, or a claimed self-hosted server that is
+// ownerless. It records the enrollment e the claim was made on, and
+// fails, recording nothing, with ErrServerBlocked, ErrNoAccount,
+// ErrAccountBlocked, or ErrHasOwner when another account owns it or it is
+// a hosted server, whose owner only ProvisionServer records. A server
+// owner already owns records nothing else and returns nil, so a repeated
+// report succeeds.
 // With signs set, the server sent a signed Signing on the connection the
 // claim came on, and the claim records, as RecordSigning does, that it
 // signs its control messages since now.
@@ -281,11 +303,11 @@ func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgepro
 			agent_version = COALESCE(excluded.agent_version, servers.agent_version),
 			enrolled_at = COALESCE(excluded.enrolled_at, servers.enrolled_at),
 			signs_since = COALESCE(servers.signs_since, excluded.signs_since)
-		WHERE servers.owner_account_id IS NULL`,
+		WHERE servers.owner_account_id IS NULL AND servers.kind = excluded.kind`,
 		id, name, edgeproto.ServerSelfHosted, policy, owner.Type, ownerID, unix(now), origin, build, at, signsSince))
 	if errors.Is(err, ErrNotFound) {
 		var same bool
-		if err = tx.QueryRowContext(ctx, `SELECT owner_type = ? AND owner_account_id = ? FROM servers WHERE id = ?`,
+		if err = tx.QueryRowContext(ctx, `SELECT owner_type IS ? AND owner_account_id IS ? FROM servers WHERE id = ?`,
 			owner.Type, ownerID, id).Scan(&same); err != nil {
 			return fmt.Errorf("edgestore: record claim: %w", err)
 		}

@@ -2,12 +2,14 @@ package edgetest
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/provision"
 	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
@@ -113,9 +115,70 @@ func TestProvisionedOwner(t *testing.T) {
 		t.Fatalf("members after a restart = %+v, %v", members, err)
 	}
 	provisiontest.Write(t, s.provisioning, iss.File(t, s.id, bob.account(), time.Now()))
-	if _, err = s.ssh.FirstOwner(s.provisioning)(ctx, bob.account()); err == nil || !strings.Contains(err.Error(), "an owner statement sets only a first owner") {
+	begin := func(edgeagent.FirstOwnerUse) error {
+		t.Error("a second owner statement was begun on a server with members")
+		return nil
+	}
+	if _, err = s.ssh.FirstOwner(s.provisioning)(ctx, bob.account(), nil, begin); err == nil || !strings.Contains(err.Error(), "an owner statement sets only a first owner") {
 		t.Fatalf("a second owner statement on a server with members: %v", err)
 	}
+}
+
+// A use that stopped after it made the first member is finished at the
+// next enrollment, for the account it made and no other, and needs no
+// statement then: the first use checked it.
+func TestProvisionedOwnerFinishesItsOwnStoppedUse(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	cs := h.login(alice, bob)
+	al, bo := cs[0], cs[1]
+	iss := provisiontest.New(t)
+	ctx := context.Background()
+
+	s := h.provisionedServer()
+	h.record(s, alice)
+	provisiontest.Write(t, s.provisioning, iss.File(t, s.id, alice.account(), time.Now()))
+	s.firstOwnerLost = errors.New("stopped after the first member was made")
+	s.start()
+	if m := s.memberOf(t, alice); m.Role != domain.RoleSuperAdmin {
+		t.Fatalf("alice is %s, want the super admin the stopped use made", m.Role)
+	}
+	if owner, err := s.state().Owner(); err != nil || owner != nil {
+		t.Fatalf("server owner = %+v, %v; want none yet", owner, err)
+	}
+
+	// The edge's record and the statement now name bob.
+	if err := h.edgeStore().DeleteServer(ctx, s.id); err != nil {
+		t.Fatal(err)
+	}
+	h.record(s, bob)
+	provisiontest.Write(t, s.provisioning, iss.File(t, s.id, bob.account(), time.Now()))
+	s.restart()
+	if st, _, err := s.state().Status(); err != nil || !strings.Contains(st.FirstOwnerRefusal,
+		"made github account 1001 this server's first member, but the edge now records github account 1002 as its owner") {
+		t.Fatalf("status says %q, %v", st.FirstOwnerRefusal, err)
+	}
+	if owner, err := s.state().Owner(); err != nil || owner != nil {
+		t.Fatalf("server owner = %+v, %v; want none", owner, err)
+	}
+	if members, err := s.db.ListMembers(ctx); err != nil || len(members) != 1 {
+		t.Fatalf("members = %+v, %v; want alice alone", members, err)
+	}
+	if _, err := h.dial(bo, h.link(s)); err == nil {
+		t.Fatal("bob connected on a statement that came after the one the server used")
+	}
+
+	// The edge's record names alice again; the file still names bob.
+	if err := h.edgeStore().DeleteServer(ctx, s.id); err != nil {
+		t.Fatal(err)
+	}
+	h.record(s, alice)
+	s.restart()
+	s.ownedBy(t, alice, 1)
+	if st, _, err := s.state().Status(); err != nil || st.FirstOwnerRefusal != "" {
+		t.Fatalf("status still says %q, %v", st.FirstOwnerRefusal, err)
+	}
+	h.mustDial(al, s)
 }
 
 func TestProvisionedOwnerNeedsStatementAndRecord(t *testing.T) {

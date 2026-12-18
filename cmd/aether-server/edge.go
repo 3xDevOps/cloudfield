@@ -118,7 +118,7 @@ func edgeCmd(args []string) error {
 	}
 	switch sub {
 	case "status":
-		err := edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, time.Now())
+		err := edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, *o.provisioningFile != "", time.Now())
 		_, statErr := os.Stat(reachability.DefaultTailscaledSocket)
 		return errors.Join(err, printWithoutSignIn(os.Stdout, *o.dataDir, *o.tailnetSignIn && statErr == nil))
 	case "claim-code":
@@ -159,7 +159,7 @@ func describeAccount(a edgeproto.Account) string {
 // still tell it from an error.
 var errNotConnected = errors.New("the server is not connected to the edge")
 
-func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time) error {
+func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned bool, now time.Time) error {
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
@@ -183,6 +183,10 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time)
 		return err
 	}
 	status, ran, err := state.Status()
+	if err != nil {
+		return err
+	}
+	firstOwner, _, err := state.FirstOwnerUse()
 	if err != nil {
 		return err
 	}
@@ -270,8 +274,12 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, now time.Time)
 	switch {
 	case owner != nil:
 		_, _ = fmt.Fprintf(tw, "owner\t%s\n", describeAccount(*owner))
-	case status.FirstOwnerRefusal != "":
+	case provisioned && firstOwner.Taken:
+		_, _ = fmt.Fprintf(tw, "owner\tnone; the server took its first owner from owner statement %s, and a statement is good once\n", firstOwner.StatementID)
+	case provisioned && status.FirstOwnerRefusal != "":
 		_, _ = fmt.Fprintf(tw, "owner\tnone; the owner statement in provisioning-file was not taken: %s\n", status.FirstOwnerRefusal)
+	case provisioned:
+		_, _ = fmt.Fprintln(tw, "owner\tnone; the server takes it from the owner statement in provisioning-file when it connects to the edge")
 	case hasClaim && claim.Usable(now):
 		_, _ = fmt.Fprintf(tw, "owner\tnone; claim code %s, %d attempts left\n", validFor(claim.ExpiresAt, now), claim.AttemptsLeft)
 	default:

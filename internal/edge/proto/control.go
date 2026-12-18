@@ -58,8 +58,9 @@ type Challenge struct {
 // every later message in a SignFrame envelope, numbered from 0, signed for
 // NoticeNonce and Version; an edge that does not know it, or gets a
 // NoticeNonce of another size, sends them plain. ProvisionedOwner, set
-// by a server that holds an owner statement and has no owner, asks the
-// edge to name in Ready.Owner the owner it records for the server.
+// by a server that takes its first owner from an owner statement and has
+// taken none yet, asks the edge to name in Ready.Owner the owner a signed
+// order gave the server.
 type Hello struct {
 	Version      int           `json:"version"`
 	HostKey      []byte        `json:"host_key"`
@@ -96,9 +97,9 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // it. SignFrames asks the server to send every later message in a
 // SignServerFrame envelope, numbered from 0, signed for the Challenge's
 // nonce, the transcript of this connection and the hello's Version; a
-// server that does not know it sends them plain. Owner is the account the
-// edge records as the owner of a claimed server, sent only to a server
-// whose hello set ProvisionedOwner.
+// server that does not know it sends them plain. Owner is the account a
+// signed order made the owner of the server, sent only to a server whose
+// hello set ProvisionedOwner; a record a claim made names none.
 type Ready struct {
 	ServerID         string            `json:"server_id"`
 	State            string            `json:"state"`

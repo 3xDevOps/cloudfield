@@ -38,11 +38,11 @@ func open(key ed25519.PublicKey, kind, token string, dst any) error {
 	if !ok {
 		return fmt.Errorf("%w: %s has no signature", ErrMalformed, kind)
 	}
-	payload, err := base64.RawURLEncoding.Strict().DecodeString(encPayload)
+	payload, err := decode(encPayload)
 	if err != nil {
 		return fmt.Errorf("%w: %s payload: %v", ErrMalformed, kind, err)
 	}
-	sig, err := base64.RawURLEncoding.Strict().DecodeString(encSig)
+	sig, err := decode(encSig)
 	if err != nil {
 		return fmt.Errorf("%w: %s signature: %v", ErrMalformed, kind, err)
 	}
@@ -60,6 +60,15 @@ func open(key ed25519.PublicKey, kind, token string, dst any) error {
 		return fmt.Errorf("%w: %s is not in its one accepted encoding", ErrMalformed, kind)
 	}
 	return nil
+}
+
+// decode decodes unpadded base64url in its one form. The strict decoder
+// alone passes over CR and LF.
+func decode(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("line break in base64url")
+	}
+	return base64.RawURLEncoding.Strict().DecodeString(s)
 }
 
 func signingContext(kind string) []byte {

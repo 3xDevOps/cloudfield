@@ -6,7 +6,6 @@ package provision
 
 import (
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,7 +84,8 @@ type KeyCertificate struct {
 
 // OwnerStatement is the identity key's statement that the first owner of
 // team TeamID, on the server ServerID, is the account Owner. It is good
-// once: a server takes its first owner only while it has no member.
+// once: a server takes its first owner only while it has no member, and
+// records the statement it used.
 type OwnerStatement struct {
 	Version     int                 `json:"version"`
 	Operator    string              `json:"operator"`
@@ -230,12 +230,16 @@ func (f File) Key(anchor ed25519.PublicKey, purpose string, now time.Time) (ed25
 	return bestKey, nil
 }
 
-// window checks the life of what at now: whole seconds, at most ttl long,
-// with ClockSkew allowed at both ends.
+// window checks the life of what at now: whole seconds of UTC, at most ttl
+// long, with ClockSkew allowed at both ends. A time written with an
+// offset other than zero encodes back unchanged, so open passes it.
 func window(what string, issued, notAfter time.Time, ttl time.Duration, now time.Time) error {
+	_, issuedOffset := issued.Zone()
+	_, notAfterOffset := notAfter.Zone()
 	switch {
-	case issued.IsZero() || issued.Nanosecond() != 0 || notAfter.Nanosecond() != 0 || !notAfter.After(issued):
-		return fmt.Errorf("%w: %s needs issued_at and a later not_after, in whole seconds", ErrMalformed, what)
+	case issued.IsZero() || issued.Nanosecond() != 0 || notAfter.Nanosecond() != 0 || !notAfter.After(issued) ||
+		issuedOffset != 0 || notAfterOffset != 0:
+		return fmt.Errorf("%w: %s needs issued_at and a later not_after, in UTC to the whole second", ErrMalformed, what)
 	case notAfter.Sub(issued) > ttl:
 		return fmt.Errorf("%w: %s lives %s, limit %s", ErrMalformed, what, notAfter.Sub(issued), ttl)
 	case now.Before(issued.Add(-ClockSkew)):
@@ -249,7 +253,7 @@ func window(what string, issued, notAfter time.Time, ttl time.Duration, now time
 // ParseKey parses an Ed25519 public key in unpadded base64url, and refuses
 // one of small order.
 func ParseKey(s string) (ed25519.PublicKey, error) {
-	key, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	key, err := decode(s)
 	if err != nil {
 		return nil, fmt.Errorf("public key is not unpadded base64url: %v", err)
 	}

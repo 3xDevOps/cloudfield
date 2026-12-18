@@ -29,8 +29,10 @@ import (
 // grants: no command approves a device or admits an account to a server,
 // so the edge's operator has no way to let anyone in that the servers did
 // not. servers provision records the owner an order names, which the
-// operator anchor's keys signed and the edge cannot, and the server takes
-// that owner only with the same signed statement.
+// operator anchor's keys signed and the edge cannot. The record keeps the
+// order's server id and account, nothing else of it, and the server takes
+// that owner only with an owner statement of its own that names the same
+// server id and account.
 // TestOperatorCommandsOnlyRemoveAndBlock holds the list.
 
 func serversUsage() string {
@@ -298,7 +300,8 @@ func checkOrderFile(path string) error {
 // provisionServer records the server the order at path names as claimed
 // by the account it names. The order is a provisioning file: only its key
 // certificates and owner statement are read, and they are checked under
-// anchor, never under the anchor the file itself carries.
+// anchor, never under the anchor the file itself carries. The record
+// keeps the statement's server id and account only.
 func provisionServer(ctx context.Context, s *edgestore.Store, path string, anchor ed25519.PublicKey, out io.Writer) error {
 	order, err := provision.Read(path)
 	if err != nil {
@@ -322,7 +325,7 @@ func provisionServer(ctx context.Context, s *edgestore.Store, path string, ancho
 	case err != nil:
 		return err
 	}
-	_, err = fmt.Fprintf(out, "server %s is recorded as claimed by %s (owner statement %s); it takes that owner when it connects with the same statement\n", id, owner, st.StatementID)
+	_, err = fmt.Fprintf(out, "server %s is recorded as claimed by %s (owner statement %s); it takes that owner when it connects with an owner statement that names the same account\n", id, owner, st.StatementID)
 	return err
 }
 

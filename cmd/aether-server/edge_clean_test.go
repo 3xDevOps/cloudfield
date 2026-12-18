@@ -118,7 +118,7 @@ func serveThenStatus(t *testing.T, dir, url string, out io.Writer) error {
 			t.Fatal("the server recorded no end of its edge connection")
 		}
 	}
-	return edgeStatus(out, dir, url, path, time.Now())
+	return edgeStatus(out, dir, url, path, false, time.Now())
 }
 
 // timingsThenStatus records a regional relay measurement as a running
@@ -138,7 +138,7 @@ func timingsThenStatus(t *testing.T, dir, url string, out io.Writer) error {
 	if err := os.WriteFile(filepath.Join(edgeagent.StateDir(dir), "status.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return edgeStatus(out, dir, url, path, now)
+	return edgeStatus(out, dir, url, path, false, now)
 }
 
 // certificateNamed is a TLS certificate valid only for name.

@@ -74,15 +74,8 @@ func (d relayDirectory) Enroll(ctx context.Context, serverID, name string, polic
 	return state == edgeproto.StateClaimed, signsSince, err
 }
 
-func (d relayDirectory) Owner(ctx context.Context, serverID string) (*edgeproto.Account, error) {
-	srv, err := d.s.store.Server(ctx, serverID)
-	if errors.Is(err, edgestore.ErrNotFound) || err == nil && srv.Owner == nil {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &srv.Owner.Account, nil
+func (d relayDirectory) ProvisionedOwner(ctx context.Context, serverID string) (*edgeproto.Account, error) {
+	return d.s.store.ProvisionedOwner(ctx, serverID)
 }
 
 func (d relayDirectory) RecordSigning(ctx context.Context, serverID string) (claimed, written bool, err error) {

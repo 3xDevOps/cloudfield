@@ -12,48 +12,65 @@ import (
 // errProvisioned refuses a claim code on a server a program made.
 var errProvisioned = errors.New("this server takes its owner from its provisioning file, not from a claim code")
 
-// provisionedOwner reports whether this server takes its first owner from
-// an owner statement and has no owner yet.
-func (a *Agent) provisionedOwner() (bool, error) {
+// firstOwnerOpen reports whether this server takes its first owner from
+// an owner statement and has taken none yet, with the use an earlier
+// enrollment began and did not finish.
+func (a *Agent) firstOwnerOpen() (bool, *FirstOwnerUse, error) {
 	if a.cfg.FirstOwner == nil {
-		return false, nil
+		return false, nil, nil
 	}
-	owner, err := a.state.Owner()
-	return owner == nil, err
+	return a.state.firstOwnerOpen()
 }
 
-// takeFirstOwner gives a server a program made, which has no owner, the
-// owner its owner statement and the edge's record both name. A refusal
-// leaves the server without an owner and is not an error of the
+func (a *Agent) firstOwnerRefused() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.firstOwnerRefusal
+}
+
+// takeFirstOwner gives a server a program made, which has taken no first
+// owner, the owner its owner statement and the edge's record both name.
+// A refusal makes nobody a member or an owner and is not an error of the
 // connection: the edge keeps its record, no claim code can stand in, and
-// the next enrollment tries again.
-func (a *Agent) takeFirstOwner(ctx context.Context, s *session, ready edgeproto.Ready) error {
-	owner, err := a.firstOwner(ctx, ready)
+// the next enrollment tries again. A first member whose record as the
+// owner failed is not a refusal: it ends the connection with that error,
+// and the next enrollment finishes it.
+func (a *Agent) takeFirstOwner(ctx context.Context, s *session, ready edgeproto.Ready, begun *FirstOwnerUse) error {
+	owner, refusal, err := a.firstOwner(ctx, ready, begun)
 	a.mu.Lock()
 	a.firstOwnerRefusal = ""
-	if err != nil {
-		a.firstOwnerRefusal = err.Error()
+	if refusal != nil {
+		a.firstOwnerRefusal = refusal.Error()
 	}
 	a.mu.Unlock()
-	if err != nil {
+	switch {
+	case refusal != nil:
 		slog.Error("edge: this server has no owner: its owner statement was not taken; it is checked again at the next connection to the edge",
-			"edge", a.origin, "server_id", a.serverID, "error", err)
+			"edge", a.origin, "server_id", a.serverID, "error", refusal)
 		return nil
+	case err != nil:
+		return err
 	}
 	slog.Info("edge: owner taken from the owner statement", "edge", a.origin, "provider", owner.Provider, "subject", owner.Subject)
 	return s.send(edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(owner)})
 }
 
-func (a *Agent) firstOwner(ctx context.Context, ready edgeproto.Ready) (edgeproto.Account, error) {
+// firstOwner returns the owner it recorded, or why the statement was not
+// taken, or the failure to record the first member as the owner.
+func (a *Agent) firstOwner(ctx context.Context, ready edgeproto.Ready, begun *FirstOwnerUse) (owner edgeproto.Account, refusal, err error) {
 	switch {
 	case ready.State != edgeproto.StateClaimed:
-		return edgeproto.Account{}, fmt.Errorf("%s has no claimed record of server %s; its record is written before the server first connects", a.origin, a.serverID)
+		return owner, fmt.Errorf("%s has no claimed record of server %s; its record is written before the server first connects", a.origin, a.serverID), nil
 	case ready.Owner == nil:
-		return edgeproto.Account{}, fmt.Errorf("%s named no owner for server %s: its record has none, or the edge is of a release that names none", a.origin, a.serverID)
+		return owner, fmt.Errorf("%s named no owner for server %s: its record of the server is not from a signed order or has no owner, or the edge is of a release that names none", a.origin, a.serverID), nil
 	}
-	owner, err := a.cfg.FirstOwner(ctx, *ready.Owner)
-	if err != nil {
-		return edgeproto.Account{}, err
+	owner, refusal = a.cfg.FirstOwner(ctx, *ready.Owner, begun, a.state.beginFirstOwner)
+	if refusal != nil {
+		return owner, refusal, nil
 	}
-	return owner, a.state.setFirstOwner(owner)
+	if err = a.state.finishFirstOwner(owner); err != nil {
+		return owner, nil, fmt.Errorf("edge: %s account %s is this server's first member, but recording it as the owner failed; the next connection to the edge finishes it: %w",
+			owner.Provider, owner.Subject, err)
+	}
+	return owner, nil, nil
 }

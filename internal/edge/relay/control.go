@@ -346,8 +346,8 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	}
 	var owner *edgeproto.Account
 	if claimed && hello.ProvisionedOwner {
-		if owner, err = r.dir.Owner(ctx, id); err != nil {
-			err = fmt.Errorf("relay: read the owner of %s: %w", id, err)
+		if owner, err = r.dir.ProvisionedOwner(ctx, id); err != nil {
+			err = fmt.Errorf("relay: read the provisioned owner of %s: %w", id, err)
 			r.unregister(reg, err)
 			return nil, err
 		}

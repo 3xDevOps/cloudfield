@@ -201,8 +201,9 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 // owner, or admit an account to a server. The edge is not a recovery path
 // (docs/plans/2026-09-28-edge-access-policies.md, rule 10). A command
 // added here needs that review. provision records only the owner a signed
-// order names, and the server admits that owner only with the same
-// signed statement (TestProvisionedOwner in internal/edge/edgetest).
+// order names, and the server admits that owner only with an owner
+// statement that names the same server id and account
+// (TestProvisionedOwner in internal/edge/edgetest).
 func TestOperatorCommandsOnlyRemoveAndBlock(t *testing.T) {
 	for _, tt := range []struct {
 		group string
