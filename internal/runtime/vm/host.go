@@ -187,22 +187,24 @@ type VM struct {
 	// their kind, which is a session's.
 	Kind vmkind.Kind
 	// EndsAt is set for a VM with an end.
-	EndsAt       time.Time
-	Partial      bool
-	UnitActive   bool
-	Frozen       bool
-	Booted       bool
-	Booting      bool
-	Boots        int
-	Exited       bool
-	ExitCode     int
-	Saved        bool
-	Snapshot     bool
-	Paused       bool
-	Image        string
-	Fingerprint  string
-	User         string
-	Env          []string
+	EndsAt      time.Time
+	Partial     bool
+	UnitActive  bool
+	Frozen      bool
+	Booted      bool
+	Booting     bool
+	Boots       int
+	Exited      bool
+	ExitCode    int
+	Saved       bool
+	Snapshot    bool
+	Paused      bool
+	Image       string
+	Fingerprint string
+	User        string
+	Env         []string
+	// SecretEnv names the variables of Env whose values are secrets.
+	SecretEnv    []string
 	WorkingDir   string
 	Sudo         bool
 	MountTargets []string
@@ -246,7 +248,7 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	// A frozen monitor takes the API's connection and never answers.
 	halted := up && !vm.Frozen && !h.groupFrozen() && h.e.halted(ctx, key)
 	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
-	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
+	vm.Image, vm.Fingerprint, vm.User, vm.Env, vm.SecretEnv = rec.Image, rec.Fingerprint, rec.User, rec.Env, rec.SecretEnv
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
 	return vm, nil
 }

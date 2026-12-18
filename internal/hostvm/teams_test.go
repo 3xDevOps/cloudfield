@@ -150,9 +150,12 @@ func TestTwoTeamsUseOneSessionCallAndGenerationApart(t *testing.T) {
 	}
 	for team, image := range map[teamkey.Key]string{teamA: "image/a:1", teamB: "image/b:1"} {
 		vms := f.list(team)
-		if len(vms) != 1 || vms[0].GetRunId() != "run-1" || vms[0].GetImage() != image || vms[0].GetGeneration() != 1 ||
-			!slices.Contains(vms[0].GetEnv(), "OWNER="+team.String()) {
+		if len(vms) != 1 || vms[0].GetRunId() != "run-1" || vms[0].GetImage() != image || vms[0].GetGeneration() != 1 {
 			t.Fatalf("team %s lists %v", team, vms)
+		}
+		// The secret variable is listed by its name alone.
+		if want := []string{"AETHER_RUN_ID=run-1", "OWNER=" + team.String(), "TOKEN"}; !slices.Equal(vms[0].GetEnv(), want) {
+			t.Fatalf("team %s lists the environment %q, want %q", team, vms[0].GetEnv(), want)
 		}
 	}
 
@@ -420,5 +423,70 @@ func TestOneGateIsShutForEveryTeam(t *testing.T) {
 	}
 	if !slices.Contains(f.gated, teamA.String()+"-run-1") {
 		t.Errorf("gate saw %v", f.gated)
+	}
+}
+
+func TestACallActsOnlyOnTheGenerationItNames(t *testing.T) {
+	f := newTeamsFixture(t)
+	f.start(teamA, "run-1", "image/a:1")
+	f.start(teamB, "run-1", "image/b:1")
+	const key = "taaaaaaaaaaaa-run-1"
+	before := f.engine.called()
+
+	// A generation this machine never made: nothing is there to end, and
+	// the VM of generation 1 keeps its unit, its list and its holds.
+	for i, op := range []string{"end", "destroy"} {
+		reply := f.call(teamA, &hostpb.CallRequest{OpId: "op-2-" + op, RunId: "run-1", Op: op, Generation: 2, Seq: int64(i + 1)})
+		if reply.GetStatus() != hostcall.StatusDone || reply.GetState() != nil {
+			t.Fatalf("%s of generation 2 = %v", op, reply)
+		}
+	}
+	if _, err := f.teams.Egress(onLink(t, teamA), &hostpb.EgressRequest{RunId: "run-1", Generation: 2, Version: 9}); err == nil {
+		t.Fatal("an egress list for generation 2 was taken for the VM of generation 1")
+	}
+	if held := f.call(teamA, &hostpb.CallRequest{OpId: "op-2-hold", RunId: "run-1", Op: "hold", Generation: 2, Seq: 3, HoldReason: "admin"}); held.GetStatus() != hostcall.StatusRefused {
+		t.Fatalf("hold of generation 2 = %v", held)
+	}
+	if after := f.engine.called(); !slices.Equal(before, after) {
+		t.Fatalf("a call of another generation reached the engine: %v", after[len(before):])
+	}
+	if vms := f.list(teamA); len(vms) != 1 || vms[0].GetGeneration() != 1 || vms[0].GetExited() || len(vms[0].GetHolds()) != 0 || f.egress.lists[key].GetVersion() != 3 {
+		t.Fatalf("the VM of generation 1 after calls of generation 2: %v, list %v", vms, f.egress.lists[key])
+	}
+
+	// The VM is replaced at generation 3. An end and a destroy of
+	// generation 1 that arrive late find nothing of theirs, and give up
+	// no room the new generation was admitted.
+	if reply := f.call(teamA, &hostpb.CallRequest{OpId: "op-1-destroy", RunId: "run-1", Op: "destroy", Generation: 1, Seq: 4}); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("destroy of generation 1 = %v", reply)
+	}
+	admitted := f.call(teamA, &hostpb.CallRequest{OpId: "op-3-admit", RunId: "run-1", Op: "admit", Generation: 3, Seq: 1})
+	for i, op := range []string{"end", "destroy"} {
+		reply := f.call(teamA, &hostpb.CallRequest{OpId: "op-1-late-" + op, RunId: "run-1", Op: op, Generation: 1, Seq: int64(5 + i)})
+		if reply.GetStatus() != hostcall.StatusDone || reply.GetState() != nil {
+			t.Fatalf("late %s of generation 1 = %v", op, reply)
+		}
+	}
+	spec := hostSpec("run-1")
+	spec.EgressList.Generation = 3
+	if created := f.call(teamA, &hostpb.CallRequest{OpId: "op-3-create", RunId: "run-1", Op: "create", Generation: 3, Seq: 2, Spec: spec, Reservation: admitted.GetReservation()}); created.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create of generation 3 after a late end of generation 1 = %v", created)
+	}
+	if booted := f.call(teamA, &hostpb.CallRequest{OpId: "op-3-boot", RunId: "run-1", Op: "boot", Generation: 3, Seq: 3}); booted.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("boot of generation 3 = %v", booted)
+	}
+	before = f.engine.called()
+	for i, op := range []string{"end", "destroy"} {
+		f.call(teamA, &hostpb.CallRequest{OpId: "op-1-later-" + op, RunId: "run-1", Op: op, Generation: 1, Seq: int64(7 + i)})
+	}
+	if after := f.engine.called(); !slices.Equal(before, after) {
+		t.Fatalf("a late call of generation 1 reached the VM of generation 3: %v", after[len(before):])
+	}
+	if vms := f.list(teamA); len(vms) != 1 || vms[0].GetGeneration() != 3 || vms[0].GetSeq() != 3 || vms[0].GetExited() || !f.egress.has(key) {
+		t.Fatalf("the VM of generation 3 after late calls of generation 1: %v", vms)
+	}
+	// Team B's VM of the same session ID and generation 1 saw none of it.
+	if vms := f.list(teamB); len(vms) != 1 || vms[0].GetGeneration() != 1 || vms[0].GetExited() || !vms[0].GetBooted() {
+		t.Fatalf("team B's VM: %v", vms)
 	}
 }
