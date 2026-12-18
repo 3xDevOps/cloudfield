@@ -858,6 +858,9 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 // thaw wakes a sleeping run or thaws a paused one. A run that is neither
 // gets errNotPaused.
 func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.MemberID) error {
+	if err := s.checkCompute(); err != nil {
+		return err
+	}
 	run := entry.runID
 	s.mu.Lock()
 	asleep := !entry.asleepSince.IsZero()

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -104,6 +105,60 @@ type awakeWait struct {
 	// returns marks an open session's new sandbox, which waits until it
 	// is built, the session ends or a build fails for another reason.
 	returns bool
+}
+
+// EffectiveAwake is local under one generation of the operator's policy:
+// the operator's limit on awake sessions caps the local one, and each
+// setting the operator sets takes the place of the local one.
+func EffectiveAwake(local domain.AwakeSettings, op operator.Status) domain.AwakeSettings {
+	if limit := op.Limits.AwakeSessions; limit > 0 && (local.MaxAwakeSessions == 0 || limit < local.MaxAwakeSessions) {
+		local.MaxAwakeSessions = limit
+	}
+	set := op.Settings
+	if set.CPUFloorMillicores > 0 {
+		local.CPUFloor = float64(set.CPUFloorMillicores) / 1000
+	}
+	if set.HostReserveMillicores > 0 {
+		local.HostCPUReserve = float64(set.HostReserveMillicores) / 1000
+	}
+	if set.SessionSliceWeight > 0 {
+		local.SessionSliceWeight = set.SessionSliceWeight
+	}
+	if set.WaitingPerMember > 0 {
+		local.MaxWaitingStarts = set.WaitingPerMember
+	}
+	if set.WaitSeconds > 0 {
+		local.StartWait = time.Duration(set.WaitSeconds) * time.Second
+	}
+	if set.Spares > 0 {
+		local.MaxSpares = set.Spares
+	}
+	return local
+}
+
+// AwakeSettings are the awake settings in force: the stored ones under the
+// operator's policy (EffectiveAwake).
+func (s *Scheduler) AwakeSettings(ctx context.Context) (domain.AwakeSettings, error) {
+	local, err := s.cfg.Store.AwakeSettings(ctx)
+	if err != nil {
+		return domain.AwakeSettings{}, fmt.Errorf("scheduler: read the awake settings: %w", err)
+	}
+	return EffectiveAwake(local, s.cfg.Operator.Status()), nil
+}
+
+// applyOperator puts a new generation of the operator's policy into force
+// for the settings that are not read at each admission. Only the sweep
+// calls it.
+func (s *Scheduler) applyOperator(ctx context.Context) {
+	digest := s.cfg.Operator.Current().Digest
+	if digest == s.operatorApplied {
+		return
+	}
+	s.operatorApplied = digest
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		slog.Warn("scheduler: awake: put the operator's settings into force", "error", err)
+	}
+	s.wakeWaiting()
 }
 
 // awakeLimit is the most sessions awake at once, 0 for no limit.
@@ -215,9 +270,9 @@ const (
 )
 
 func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awakeKind) (awakeHold, error) {
-	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	settings, err := s.AwakeSettings(ctx)
 	if err != nil {
-		return awakeHold{}, fmt.Errorf("scheduler: read the awake settings: %w", err)
+		return awakeHold{}, err
 	}
 	limit := awakeLimit(settings)
 	braked := settings.StartBrakes && kind == awakeLaunch
@@ -229,6 +284,7 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 	if err != nil {
 		return awakeHold{}, err
 	}
+	cores, physical := hostCores()
 	g := &s.awake
 	g.mu.Lock()
 	waited := g.waiting[ask.Run]
@@ -236,7 +292,6 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		ask.AskedAt = cmp.Or(waited.ask.AskedAt, now)
 	}
 	awake := s.awakeLocked()
-	cores, physical := hostCores()
 	refusal := &AwakeRefusal{Awake: len(awake), Limit: limit, Cores: cores, Threads: !physical, Floor: settings.CPUFloor, Reserve: settings.HostCPUReserve}
 	var over int
 	if braked {
@@ -381,7 +436,7 @@ func (s *Scheduler) observeAwake(cause string) {
 // has come: as many of the first starts in the order as awake sessions are
 // free. A start a queue holds keeps its turn for that queue.
 func (s *Scheduler) wakeWaiting() {
-	settings, err := s.cfg.Store.AwakeSettings(s.superCtx)
+	settings, err := s.AwakeSettings(s.superCtx)
 	if err != nil {
 		slog.Warn("scheduler: awake: read the settings to wake the sessions that wait", "error", err)
 		return
@@ -518,9 +573,9 @@ func orderStarts(asks []domain.StartAsk, awake map[domain.MemberID]int, people i
 // take no place in the order. With no limit, no CPU floor and no start
 // brakes set it returns them as given.
 func (s *Scheduler) StartOrder(ctx context.Context, asks []domain.StartAsk) ([]domain.RunID, error) {
-	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	settings, err := s.AwakeSettings(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("scheduler: read the awake settings: %w", err)
+		return nil, err
 	}
 	if limit := awakeLimit(settings); limit > 0 || settings.CPUFloor > 0 || settings.StartBrakes {
 		now := time.Now().UTC()
@@ -589,14 +644,14 @@ func (s *Scheduler) yieldAwake(ctx context.Context, n int) {
 	}
 }
 
-// ApplyAwakeSettings puts the stored settings that are not read at each
+// ApplyAwakeSettings puts the settings that are not read at each
 // admission into force: the most spares, and the session slice's CPU
 // weight when one is set. The server calls it at its start and after a
 // change.
 func (s *Scheduler) ApplyAwakeSettings(ctx context.Context) error {
-	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	settings, err := s.AwakeSettings(ctx)
 	if err != nil {
-		return fmt.Errorf("scheduler: read the awake settings: %w", err)
+		return err
 	}
 	s.maxSpares.Store(int32(min(settings.Spares(), math.MaxInt32)))
 	if settings.SessionSliceWeight == 0 {

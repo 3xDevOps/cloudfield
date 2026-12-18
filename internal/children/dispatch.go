@@ -26,7 +26,7 @@ func (s *Service) dispatch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	settings, err := s.cfg.Runs.AwakeSettings(ctx)
 	if err != nil {
 		return err
 	}

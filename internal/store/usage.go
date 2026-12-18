@@ -36,13 +36,6 @@ type usageRecord struct {
 
 const usageDay = 24 * time.Hour
 
-// Count each approved member once, even with access to several workspaces.
-const usageBuilders = `SELECT count(*) FROM members m
-	WHERE m.pending = 0 AND m.merged_into = '' AND (
-		(m.role = 'super_admin' AND EXISTS (SELECT 1 FROM workspaces)) OR
-		(m.role = 'admin' AND EXISTS (SELECT 1 FROM workspaces WHERE owner_member_id = m.id)) OR
-		(m.role IN ('admin','collaborator') AND EXISTS (SELECT 1 FROM workspace_grants WHERE member_id = m.id)))`
-
 func (d *DB) RecordAwake(ctx context.Context, c AwakeChange) error {
 	if c.Run == "" || c.Cause == "" || c.At.IsZero() || (c.From == "awake") == (c.To == "awake") {
 		return errors.New("store: invalid awake transition")
@@ -166,7 +159,7 @@ func (d *DB) CheckpointUsage(ctx context.Context, at time.Time) error {
 
 func advanceUsage(ctx context.Context, tx *sql.Tx, at time.Time, delta int) error {
 	var builders int
-	if err := tx.QueryRowContext(ctx, usageBuilders).Scan(&builders); err != nil {
+	if err := tx.QueryRowContext(ctx, buildersCount).Scan(&builders); err != nil {
 		return err
 	}
 	var day, through, ns int64
@@ -229,7 +222,7 @@ type UsageTotal struct {
 func (d *DB) UsageTotals(ctx context.Context, now time.Time) ([]UsageTotal, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT day, through, awake, peak, session_ns, builders,
 		coalesce(controller_bytes,0),coalesce(session_bytes,0),controller_bytes IS NOT NULL AND disk_partial=0,disk_partial,
-		(`+usageBuilders+`) FROM usage_daily ORDER BY day`)
+		(`+buildersCount+`) FROM usage_daily ORDER BY day`)
 	if err != nil {
 		return nil, fmt.Errorf("store: usage totals: %w", err)
 	}

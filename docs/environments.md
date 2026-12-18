@@ -541,7 +541,17 @@ before:
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
 | `start_wait_seconds` | How long a launch, a subsession or a wake from disk waits before it gives up, at most 30 days. | 24 hours |
 | `max_spares` | The most spare sessions the server keeps. | 16 |
-| `start_brakes` | `true` limits new sessions to `max(6, 3 × max_awake_sessions)` a minute, `max(30, 20 × members)` an hour and `max(120, 60 × members)` a day. An unattended start waits at a limit. A person's start goes ahead until twice the limit began in the window, waits until four times, and beyond that is refused with the time the next may begin. With it on, at most `max(20, 10 × max_awake_sessions)` new sessions wait in the order when an unattended one asks: one past that is refused with `Waiting for the start limit. 20 starts wait already, …`, keeps no place in the order and joins when its queue tries it again after one has started. A start a limit holds takes no turn from one that may go. A wake and a resume are never counted or held. The counts are in the server's memory: a restart forgets them. | No limit |
+| `start_brakes` | `true` limits new sessions to `max(6, 3 × max_awake_sessions)` a minute, `max(30, 20 × members)` an hour and `max(120, 60 × members)` a day, where `members` are the approved members who may start a session: viewers and members with access to no workspace are not counted. An unattended start waits at a limit. A person's start goes ahead until twice the limit began in the window, waits until four times, and beyond that is refused with the time the next may begin. With it on, at most `max(20, 10 × max_awake_sessions)` new sessions wait in the order when an unattended one asks: one past that is refused with `Waiting for the start limit. 20 starts wait already, …`, keeps no place in the order and joins when its queue tries it again after one has started. A start a limit holds takes no turn from one that may go. A wake and a resume are never counted or held. The counts are in the server's memory: a restart forgets them. | No limit |
+
+On an [operator-managed server](install.md#operator-managed-servers) the
+operator file's `awake_sessions` caps `max_awake_sessions`, and its
+`cpu_floor_millicores`, `host_reserve_millicores`, `session_slice_weight`,
+`waiting_per_member`, `wait_seconds` and `spares` each take the place of
+the setting here while set. The server puts a new file into force within
+about a minute; a setting the file no longer sets goes back to the one saved
+here, except that a slice weight already set stays until another is set
+or the host restarts. With `operator-owns` true the settings page shows
+what is in force and saving is refused with `set by your operator`.
 
 At the limit a start is refused with `Waiting for a free session. 2 of 2
 awake.`, and for want of CPU with `Waiting for room on the server. 4 awake

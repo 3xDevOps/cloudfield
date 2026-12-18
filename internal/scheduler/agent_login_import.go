@@ -24,6 +24,9 @@ var ErrLoginKept = errors.New("an imported login is only ever added, never writt
 // the same account, refuses it with ErrLoginKept. With dryRun it only
 // checks those.
 func (s *Scheduler) ImportLogin(ctx context.Context, member domain.MemberID, agent, name string, credentials []byte, recorded memberhome.LoginIdentity, dryRun bool) (domain.AgentLogin, error) {
+	if s.cfg.Operator.Current().Settings.KeysOnly(agent, true, false) {
+		return domain.AgentLogin{}, errors.New("added logins set by your operator")
+	}
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return domain.AgentLogin{}, err
 	}

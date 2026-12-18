@@ -24,9 +24,9 @@ type returnWait struct {
 // waiting: it does once a limit on awake sessions or a CPU floor is set,
 // and without one a refused build fails as it always has.
 func (s *Scheduler) returnsWait(ctx context.Context) (bool, error) {
-	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	settings, err := s.AwakeSettings(ctx)
 	if err != nil {
-		return false, fmt.Errorf("scheduler: read the awake settings: %w", err)
+		return false, err
 	}
 	return awakeLimit(settings) > 0 || settings.CPUFloor > 0, nil
 }

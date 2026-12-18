@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -79,5 +82,43 @@ func TestServerAwakeNamesTheSessionsTheMemberMayRead(t *testing.T) {
 	}
 	if perr != nil || json.Unmarshal(raw, &got) != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("server.awake = %s, %v; want %+v", raw, perr, want)
+	}
+}
+
+func TestServerAwakeSettingsUnderAnOperator(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := `{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{"awake_sessions":2},"settings":{"cpu_floor_millicores":500,"wait_seconds":60}}`
+	if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), []byte(file), 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := operator.Open(filepath.Join(dir, "missing"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEnv(t, func(cfg *Config) { cfg.AwakeSettings, cfg.Operator = true, policy })
+	asSuperAdmin(t, e)
+	stored := domain.AwakeSettings{MaxAwakeSessions: 8, CPUFloor: 1}
+	if err = e.store.SetAwakeSettings(t.Context(), "", stored); err != nil {
+		t.Fatal(err)
+	}
+
+	set := protocol.ServerAwakeSettingsParams{Settings: &protocol.AwakeSettings{MaxAwakeSessions: 9}}
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, set); perr == nil || perr.Code != protocol.CodeDenied ||
+		perr.Message != "server.awake_settings: set by your operator" {
+		t.Fatalf("set under an operator who owns the settings = %v; want it refused", perr)
+	}
+	if got, readErr := e.store.AwakeSettings(t.Context()); readErr != nil || got != stored {
+		t.Fatalf("stored settings after the refused set = %+v, %v; want them kept", got, readErr)
+	}
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, struct{}{})
+	var got protocol.ServerAwakeSettings
+	want := protocol.AwakeSettings{MaxAwakeSessions: 2, CPUFloor: 0.5, MaxWaitingStarts: 8, StartWaitSeconds: 60, MaxSpares: 16}
+	if perr != nil || json.Unmarshal(raw, &got) != nil || !got.Managed || got.Effective != want || got.Settings.MaxAwakeSessions != 8 {
+		t.Fatalf("settings under an operator = %s, %v; want %+v in force and the stored 8 kept", raw, perr, want)
+	}
+	var awake protocol.ServerAwake
+	if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwake, struct{}{}); perr != nil || json.Unmarshal(raw, &awake) != nil || awake.Limit != 2 {
+		t.Fatalf("server.awake under an operator = %s, %v; want the limit of 2", raw, perr)
 	}
 }

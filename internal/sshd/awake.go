@@ -49,7 +49,11 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 		return nil, perr
 	}
 	cores, physical := scheduler.HostCores()
+	managed := s.cfg.Operator.Current().Managed
 	if w := p.Settings; w != nil {
+		if managed {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": set by your operator"}
+		}
 		cpus := func(v float64) bool { return !math.IsNaN(v) && v >= 0 && v <= float64(cores) }
 		switch {
 		case w.MaxAwakeSessions < 0 || w.MaxWaitingStarts < 0 || w.StartWaitSeconds < 0 || w.MaxSpares < 0:
@@ -78,11 +82,11 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	effective := settings
-	effective.MaxWaitingStarts, effective.StartWait, effective.MaxSpares = settings.WaitingStarts(), settings.Wait(), settings.Spares()
+	effective := scheduler.EffectiveAwake(settings, s.cfg.Operator.Status())
+	effective.MaxWaitingStarts, effective.StartWait, effective.MaxSpares = effective.WaitingStarts(), effective.Wait(), effective.Spares()
 	return protocol.ServerAwakeSettings{
 		Settings: wireAwakeSettings(settings), Effective: wireAwakeSettings(effective),
-		Awake: len(s.cfg.Runs.AwakeSessions()), Cores: cores, CoresAreThreads: !physical,
+		Awake: len(s.cfg.Runs.AwakeSessions()), Cores: cores, CoresAreThreads: !physical, Managed: managed,
 	}, nil
 }
 
@@ -96,6 +100,7 @@ func (s *Server) serverAwake(ctx context.Context, member domain.MemberID, _ json
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	settings = scheduler.EffectiveAwake(settings, s.cfg.Operator.Status())
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return nil, rpcError(err)

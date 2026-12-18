@@ -78,15 +78,15 @@ func attemptOf(ctx context.Context) *launchAttempt {
 	return a
 }
 
-// awakeSettings reads the settings that say how many launches a member may
-// have waiting and for how long; one that cannot be read leaves the
-// defaults.
+// awakeSettings reads the settings in force that say how many launches a
+// member may have waiting and for how long; stored ones that cannot be
+// read leave the defaults.
 func (s *Server) awakeSettings(ctx context.Context) domain.AwakeSettings {
 	settings, err := s.cfg.Store.AwakeSettings(ctx)
 	if err != nil {
 		slog.Warn("launch: read the awake settings; waiting launches keep the defaults", "error", err)
 	}
-	return settings
+	return scheduler.EffectiveAwake(settings, s.cfg.Operator.Status())
 }
 
 // wireWaiting is in on the wire, expiring wait after it was made.

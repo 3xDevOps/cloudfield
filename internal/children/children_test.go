@@ -86,6 +86,10 @@ func (f *fakeRuns) tried() int {
 
 func (f *fakeRuns) CapacityRefused(err error) bool { return errors.Is(err, errNoRoom) }
 
+func (f *fakeRuns) AwakeSettings(ctx context.Context) (domain.AwakeSettings, error) {
+	return f.db.AwakeSettings(ctx)
+}
+
 func (f *fakeRuns) StartOrder(_ context.Context, asks []domain.StartAsk) ([]domain.RunID, error) {
 	ids := make([]domain.RunID, len(asks))
 	for i, ask := range asks {

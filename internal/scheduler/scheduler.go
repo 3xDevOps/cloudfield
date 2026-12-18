@@ -35,6 +35,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -111,6 +112,7 @@ type CarryStarts interface {
 type Config struct {
 	AwakeChanged   func(AwakeChange)
 	AwakeAtStart   map[domain.RunID]domain.MemberID
+	Operator       *operator.Policy
 	DurableHistory bool
 	Store          store.Store
 	Runtime        runtime.Runtime
@@ -359,6 +361,7 @@ type Scheduler struct {
 	// startsClosed refuses every admission once a server update is
 	// committed (CloseStarts). Guarded by capacityGate.
 	startsClosed bool
+	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and
 	// sparesLeft the spares whose removal failed, both guarded by mu.
@@ -375,6 +378,9 @@ type Scheduler struct {
 	sparesKept atomic.Int32
 	// maxSpares is the setting max_spares or its default, as last applied.
 	maxSpares atomic.Int32
+	// operatorApplied is the digest of the operator's policy whose
+	// settings applyOperator last put into force.
+	operatorApplied string
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
@@ -1396,6 +1402,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		case <-sweep.C:
 			s.checkStalls(ctx)
 			s.sleepIdle(ctx)
+			s.applyOperator(ctx)
 			s.noteAwake("observed")
 			s.sweepSpares()
 			s.refreshActivities(ctx)
