@@ -1,0 +1,331 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// fakeHelperGuest is a guest and its git service that record the helper
+// calls they get, in order. fail answers a call by its name and how many
+// times it was made before; hang makes a call wait for its deadline.
+type fakeHelperGuest struct {
+	mu    sync.Mutex
+	calls []string
+	fail  func(call string, made int) error
+	hang  func(call string, made int) bool
+	// refused is what a copy without discard refuses.
+	refused map[string]string
+	parked  guest.Parked
+	// quiesced tells a park or copy that came before a quiesce succeeded.
+	quiesced bool
+}
+
+func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
+	f.mu.Lock()
+	made := 0
+	for _, c := range f.calls {
+		if c == call {
+			made++
+		}
+	}
+	f.calls = append(f.calls, call)
+	fail, hang := f.fail, f.hang
+	f.mu.Unlock()
+	if hang != nil && hang(call, made) {
+		<-ctx.Done()
+		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(ctx.Err()).Err())
+	}
+	if fail != nil {
+		return fail(call, made)
+	}
+	return nil
+}
+
+func (f *fakeHelperGuest) made() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func (f *fakeHelperGuest) Ping(context.Context) (guest.Info, error) {
+	return guest.Info{Helpers: true}, nil
+}
+func (f *fakeHelperGuest) StartHelper(ctx context.Context, _ guest.HelperSpec) error {
+	return f.did(ctx, "start")
+}
+func (f *fakeHelperGuest) FreezeHelper(ctx context.Context, _ guest.HelperRef, frozen bool) error {
+	if frozen {
+		return f.did(ctx, "freeze")
+	}
+	return f.did(ctx, "thaw")
+}
+func (f *fakeHelperGuest) QuiesceHelper(ctx context.Context, _ guest.HelperRef) error {
+	err := f.did(ctx, "quiesce")
+	f.mu.Lock()
+	f.quiesced = f.quiesced || err == nil
+	f.mu.Unlock()
+	return err
+}
+func (f *fakeHelperGuest) CopyHelperHome(ctx context.Context, _ guest.HelperRef, discard bool) (guest.HelperCopy, error) {
+	call := "copy"
+	if discard {
+		call = "copy-discard"
+	}
+	if err := f.needsQuiesce(call); err != nil {
+		return guest.HelperCopy{}, err
+	}
+	if err := f.did(ctx, call); err != nil {
+		return guest.HelperCopy{}, err
+	}
+	return guest.HelperCopy{Kept: []string{"/home/dev/.agent/index"}, Refused: f.refused, Dropped: discard && len(f.refused) > 0}, nil
+}
+func (f *fakeHelperGuest) RemoveHelper(ctx context.Context, _ guest.HelperRef) error {
+	return f.did(ctx, "remove")
+}
+func (f *fakeHelperGuest) Cut(ctx context.Context, _ guest.HelperRef, key string) error {
+	return f.did(ctx, "cut "+key)
+}
+func (f *fakeHelperGuest) Park(ctx context.Context, _ guest.HelperRef, key string, discard bool) (guest.Parked, error) {
+	call := "park " + key
+	if discard {
+		call = "park-discard " + key
+	}
+	if err := f.needsQuiesce(call); err != nil {
+		return guest.Parked{}, err
+	}
+	if err := f.did(ctx, call); err != nil {
+		return guest.Parked{}, err
+	}
+	return f.parked, nil
+}
+
+func (f *fakeHelperGuest) needsQuiesce(call string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.quiesced {
+		f.calls = append(f.calls, call+" before a quiesce")
+		return status.Error(codes.FailedPrecondition, "the helper is not quiesced")
+	}
+	return nil
+}
+
+// fakeHelperSlots keeps one slot's state as the store would.
+type fakeHelperSlots struct {
+	mu     sync.Mutex
+	state  string
+	moves  []string
+	head   string
+	kept   string
+	failTo string
+}
+
+func (f *fakeHelperSlots) MoveHelperSlot(_ context.Context, _ domain.RunID, _ string, to string, _ time.Time, from ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Contains(from, f.state) || to == f.failTo {
+		return store.ErrConflict
+	}
+	f.state = to
+	f.moves = append(f.moves, to)
+	return nil
+}
+
+func (f *fakeHelperSlots) SetHelperSlotParked(_ context.Context, _ domain.RunID, _, head, kept string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.head, f.kept = head, kept
+	return nil
+}
+
+type helperEndCase struct {
+	guest    *fakeHelperGuest
+	slots    *fakeHelperSlots
+	unlinked []uint32
+	ender    helperEnder
+	slot     *store.HelperSlot
+}
+
+func newHelperEndCase(state string) *helperEndCase {
+	c := &helperEndCase{
+		guest: &fakeHelperGuest{parked: guest.Parked{Head: "c0ffee"}},
+		slots: &fakeHelperSlots{state: state},
+		slot:  &store.HelperSlot{Run: "run-helper", Host: "run-host", Incarnation: "life", State: state},
+	}
+	c.ender = helperEnder{
+		guest: c.guest, git: c.guest, slots: c.slots, now: time.Now,
+		limits: helperLimits{Quiesce: 20 * time.Millisecond, Thaw: 20 * time.Millisecond, Park: 20 * time.Millisecond, Copy: 20 * time.Millisecond, Remove: 20 * time.Millisecond, Tries: 3},
+		unlink: func(ports []uint32) { c.unlinked = append(c.unlinked, ports...) },
+	}
+	return c
+}
+
+func (c *helperEndCase) end(t *testing.T, discard bool) (helperEnded, error) {
+	t.Helper()
+	return c.ender.end(t.Context(), c.slot, []string{"main", "docs"}, []uint32{65536, 65537}, discard)
+}
+
+func TestAHelperEndsInTheGuestsOrder(t *testing.T) {
+	t.Parallel()
+	c := newHelperEndCase(store.HelperPlaced)
+	c.guest.parked = guest.Parked{Head: "c0ffee", Kept: "refs/cloudfield/helpers/run-helper/life/work"}
+	ended, err := c.end(t, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"quiesce", "park main", "park docs", "copy", "remove"}
+	if got := c.guest.made(); !slices.Equal(got, want) {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+	// The kept ref is the guest's answer, read and not built.
+	if ended.Head != "c0ffee" || ended.KeptRef != c.guest.parked.Kept || c.slots.head != "c0ffee" || c.slots.kept != c.guest.parked.Kept {
+		t.Fatalf("ended = %+v, slot head %q kept %q", ended, c.slots.head, c.slots.kept)
+	}
+	if !slices.Equal(ended.Kept, []string{"/home/dev/.agent/index"}) {
+		t.Fatalf("kept files = %v, want the guest's list for the session", ended.Kept)
+	}
+	if !slices.Equal(c.slots.moves, []string{store.HelperEnding, store.HelperRemoved}) || !slices.Equal(c.unlinked, []uint32{65536, 65537}) {
+		t.Fatalf("slot moves = %v, unlinked ports = %v", c.slots.moves, c.unlinked)
+	}
+}
+
+func TestAFailedQuiesceIsRepeatedThenThawedAndNeverParked(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		setup func(*fakeHelperGuest)
+		calls []string
+	}{
+		{"the guest refuses", func(g *fakeHelperGuest) {
+			g.fail = func(call string, _ int) error {
+				if call == "quiesce" {
+					return status.Error(codes.Internal, "write the helper's record: no space left on device")
+				}
+				return nil
+			}
+		}, []string{"quiesce", "thaw"}},
+		{"the guest does not answer", func(g *fakeHelperGuest) {
+			g.hang = func(call string, _ int) bool { return call == "quiesce" }
+		}, []string{"quiesce", "quiesce", "quiesce", "thaw"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newHelperEndCase(store.HelperPlaced)
+			tc.setup(c.guest)
+			_, err := c.end(t, true)
+			if !errors.Is(err, errQuiesce) {
+				t.Fatalf("end = %v, want errQuiesce", err)
+			}
+			if got := c.guest.made(); !slices.Equal(got, tc.calls) {
+				t.Fatalf("calls = %v, want %v", got, tc.calls)
+			}
+			if c.slots.state != store.HelperPlaced || len(c.unlinked) != 0 {
+				t.Fatalf("slot = %s, unlinked = %v; want a placed helper with its sockets", c.slots.state, c.unlinked)
+			}
+		})
+	}
+}
+
+func TestAHelperCallCutShortIsRepeatedNotSkipped(t *testing.T) {
+	t.Parallel()
+	for _, call := range []string{"quiesce", "park main", "park docs", "copy", "remove"} {
+		t.Run(call, func(t *testing.T) {
+			t.Parallel()
+			c := newHelperEndCase(store.HelperPlaced)
+			c.guest.hang = func(made string, before int) bool { return made == call && before == 0 }
+			if _, err := c.end(t, false); err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, step := range []string{"quiesce", "park main", "park docs", "copy", "remove"} {
+				want = append(want, step)
+				if step == call {
+					want = append(want, step)
+				}
+			}
+			if got := c.guest.made(); !slices.Equal(got, want) {
+				t.Fatalf("calls = %v, want %v", got, want)
+			}
+			if c.slots.state != store.HelperRemoved {
+				t.Fatalf("slot = %s, want removed", c.slots.state)
+			}
+		})
+	}
+	// A call that never answers ends the attempt where it stands: nothing
+	// after it is made, and the slot stays ending for the next attempt.
+	c := newHelperEndCase(store.HelperPlaced)
+	c.guest.hang = func(made string, _ int) bool { return made == "park docs" }
+	if _, err := c.end(t, false); err == nil {
+		t.Fatal("end with a park that never answers succeeded")
+	}
+	if got, want := c.guest.made(), []string{"quiesce", "park main", "park docs", "park docs", "park docs"}; !slices.Equal(got, want) {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+	if c.slots.state != store.HelperEnding {
+		t.Fatalf("slot = %s, want ending", c.slots.state)
+	}
+}
+
+func TestAHelperEndedWithDiscardLeavesBehindWhatWasRefused(t *testing.T) {
+	t.Parallel()
+	c := newHelperEndCase(store.HelperPlaced)
+	c.guest.refused = map[string]string{"/home/dev/.agent/link": "a symbolic link"}
+	c.guest.fail = func(call string, _ int) error {
+		if call == "park docs" {
+			return status.Error(codes.FailedPrecondition, "the tree has uncommitted files")
+		}
+		return nil
+	}
+	if _, err := c.end(t, false); err == nil || !strings.Contains(err.Error(), "uncommitted files") {
+		t.Fatalf("end without discard = %v, want the park's refusal", err)
+	}
+	if c.slots.state != store.HelperEnding {
+		t.Fatalf("slot after a refused park = %s, want ending", c.slots.state)
+	}
+	c.slot.State = store.HelperEnding
+	ended, err := c.end(t, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"quiesce", "park main", "park docs", "quiesce", "park main", "park docs", "park-discard docs", "copy", "copy-discard", "remove"}
+	if got := c.guest.made(); !slices.Equal(got, want) {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+	if ended.Refused["/home/dev/.agent/link"] != "a symbolic link" || c.slots.state != store.HelperRemoved {
+		t.Fatalf("ended = %+v, slot = %s", ended, c.slots.state)
+	}
+}
+
+// A start that failed after its slot was written ends through the same
+// order and leaves no slot starting, whether or not the guest holds the
+// helper still.
+func TestAFailedStartLeavesNoStartingSlot(t *testing.T) {
+	t.Parallel()
+	c := newHelperEndCase(store.HelperStarting)
+	if _, err := c.end(t, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := c.guest.made(), []string{"quiesce", "park main", "park docs", "copy", "remove"}; !slices.Equal(got, want) || c.slots.state != store.HelperRemoved {
+		t.Fatalf("calls = %v, slot = %s", got, c.slots.state)
+	}
+	c = newHelperEndCase(store.HelperStarting)
+	c.guest.hang = func(call string, _ int) bool { return call == "quiesce" }
+	if _, err := c.end(t, true); !errors.Is(err, errQuiesce) {
+		t.Fatalf("end = %v, want errQuiesce", err)
+	}
+	if c.slots.state != store.HelperEnding {
+		t.Fatalf("slot of a start that failed and could not be quiesced = %s, want ending", c.slots.state)
+	}
+}
