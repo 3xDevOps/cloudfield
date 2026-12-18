@@ -60,6 +60,61 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 
 const helperAskLimit = 5 * time.Second
 
+// runsHelpersLocked reports a session whose VM answers and is not on its
+// way out, so a helper can start or go on beside it. The caller holds
+// Scheduler.mu.
+func (e *supervised) runsHelpersLocked() bool {
+	return e.containerID != "" && !e.gone && !e.paused && !e.asleep() && !e.endingLocked() &&
+		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention)
+}
+
+// sharesVMLocked reports a session with a helper beside it, or with a
+// launch that holds a place for one. The caller holds Scheduler.mu.
+func (e *supervised) sharesVMLocked() bool { return len(e.helpers) > 0 || e.helperHolds > 0 }
+
+// holdHelperLocked records run as a helper beside e. The caller holds
+// Scheduler.mu.
+func (e *supervised) holdHelperLocked(run domain.RunID) {
+	if e.helpers == nil {
+		e.helpers = map[domain.RunID]struct{}{}
+	}
+	e.helpers[run] = struct{}{}
+}
+
+// holdHelperPlace holds a place beside host for a launch that was decided
+// to run there, while its caller still holds the lock that decision was
+// made under. From here host refuses what would move or rebuild its VM,
+// and the hold counts against the VM's room. False is a host that takes
+// no helper now: one that a move or a mode switch has claimed, that does
+// not run, or whose places are taken or held.
+func (s *Scheduler) holdHelperPlace(host domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.runs[host]
+	if e == nil || !e.runsHelpersLocked() || e.finalizing || e.moving || e.switching != "" || len(e.helpers)+e.helperHolds >= s.cfg.HelperRoom {
+		return false
+	}
+	e.helperHolds++
+	return true
+}
+
+// dropHelperHoldLocked gives back a place a launch holds beside host and
+// has not taken. The caller holds Scheduler.mu.
+func (s *Scheduler) dropHelperHoldLocked(host domain.RunID) {
+	if e := s.runs[host]; e != nil && e.helperHolds > 0 {
+		e.helperHolds--
+	}
+}
+
+// dropHeldPlaceLocked is dropHelperHoldLocked for the place entry's launch
+// handed to it, once. The caller holds Scheduler.mu.
+func (s *Scheduler) dropHeldPlaceLocked(entry *supervised) {
+	if entry != nil && entry.helper != nil && entry.helper.held {
+		entry.helper.held = false
+		s.dropHelperHoldLocked(entry.helper.host)
+	}
+}
+
 // helperPlacing is what decides whether a subsession runs as a helper
 // beside its parent, in the parent's VM, or in a VM of its own
 // (engineering/vm-guest.md#helpers).
@@ -90,18 +145,13 @@ type helperPlacing struct {
 	MaxLive int
 }
 
-// placeHelper returns why the subsession takes a VM of its own, or the
-// empty string when it runs beside its parent. Every reason names what a
-// helper shares with its session: the VM is the only wall between two
-// sessions, so a helper shares one only with the session it works for, on
-// that session's own login, and only where no process of either can become
-// root in the VM, which the mounts and namespaces between them do not hold
-// against.
-func placeHelper(p helperPlacing) string {
+// otherSession returns how the subsession differs from its parent in what
+// a helper shares with its session: the home, the owner, the login, the
+// agent, the mode and the permission. It is asked again where the place
+// is taken, of the parent as it is then.
+func (p helperPlacing) otherSession() string {
 	parent := p.Parent
 	switch {
-	case !p.Enabled:
-		return domain.HelpersOff
 	case parent.Machine != "":
 		return "the parent's VM is on another machine"
 	case parent.HomeMember() != parent.MemberID:
@@ -120,6 +170,26 @@ func placeHelper(p helperPlacing) string {
 		// The host checks what leaves the VM as the parent's, and the VM's
 		// user and gates are the parent's.
 		return "another permission than the parent's"
+	}
+	return ""
+}
+
+// placeHelper returns why the subsession takes a VM of its own, or the
+// empty string when it runs beside its parent. Every reason names what a
+// helper shares with its session: the VM is the only wall between two
+// sessions, so a helper shares one only with the session it works for, on
+// that session's own login, and only where no process of either can become
+// root in the VM, which the mounts and namespaces between them do not hold
+// against.
+func placeHelper(p helperPlacing) string {
+	parent := p.Parent
+	if !p.Enabled {
+		return domain.HelpersOff
+	}
+	if reason := p.otherSession(); reason != "" {
+		return reason
+	}
+	switch {
 	case p.Carried:
 		return "the parent runs as a carried session"
 	case len(parent.Extras) > 0:

@@ -33,6 +33,9 @@ type helperSandbox struct {
 	host  domain.RunID
 	ref   guest.HelperRef
 	ports []uint32
+	// held is set while the run's launch holds a place beside host that
+	// no row records yet (holdHelperPlace).
+	held bool
 }
 
 const (
@@ -63,19 +66,37 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if hr == nil {
 		return "", errors.New("scheduler: this server runs no subsession beside its session")
 	}
+	// The parent's end ends each helper under the helper's lifecycle lock,
+	// so it neither misses a place this start takes nor frees one while
+	// this start still makes the helper in it.
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return "", err
+	}
+	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	sb := entry.helper
 	host, coordDir := s.runs[sb.host], entry.coordDir
-	up := host != nil && host.containerID != "" && host.workspaceID == run.WorkspaceID && !host.gone && !host.paused && !host.asleep() && !host.endingLocked() &&
-		(host.status == domain.RunRunning || host.status == domain.RunNeedsAttention)
+	up := host != nil && host.workspaceID == run.WorkspaceID && host.runsHelpersLocked()
 	var home string
 	if up {
 		home = host.home
+		// The launch's hold becomes the run's own, which the end of the
+		// helper, or this start where it takes no place, gives back.
+		host.holdHelperLocked(run.ID)
 	}
+	s.dropHeldPlaceLocked(entry)
 	s.mu.Unlock()
 	if !up {
 		return "", fmt.Errorf("session %s, which this subsession runs beside, is not running", sb.host)
 	}
+	placed := false
+	defer func() {
+		if !placed {
+			s.mu.Lock()
+			delete(host.helpers, run.ID)
+			s.mu.Unlock()
+		}
+	}()
 	state, err := helperStateOf(profile, home)
 	if err != nil {
 		return "", err
@@ -107,15 +128,24 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if err != nil {
 		return "", err
 	}
+	// The launch chose this VM before it held a place in it, and the
+	// session may have changed login or mode in between.
+	parent, err := s.cfg.Store.GetRun(ctx, sb.host)
+	if err != nil {
+		return "", fmt.Errorf("read session %s, which this subsession runs beside: %w", sb.host, err)
+	}
+	if reason := (helperPlacing{Parent: parent, Owner: run.MemberID, Account: run.Account(), Harness: run.Harness, Mode: run.Mode, Permission: run.Permission}).otherSession(); reason != "" {
+		return "", fmt.Errorf("session %s no longer takes this subsession beside it: %s", sb.host, reason)
+	}
 	ref := guest.HelperRef{Run: string(run.ID), Incarnation: strings.ToLower(rand.Text())}
 	slot, err := s.cfg.HelperSlots.PlaceHelper(ctx, run.ID, sb.host, ref.Generation, ref.Incarnation, s.cfg.HelperRoom, time.Now().UTC())
 	if err != nil {
 		return "", fmt.Errorf("take a place in the VM of session %s: %w", sb.host, err)
 	}
+	placed = true
 	id := hr.HelperID(sb.host, ref)
 	s.mu.Lock()
 	sb.ref, sb.ports = ref, helperPorts(slot.Place)
-	host.helpers++
 	ending := host.endingLocked()
 	s.mu.Unlock()
 	fail := func(step string, cause error) (runtime.ID, error) {
@@ -324,8 +354,8 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	}
 	hr.ForgetHelper(hr.HelperID(slot.Host, ref))
 	s.mu.Lock()
-	if host != nil && host.helpers > 0 {
-		host.helpers--
+	if host != nil {
+		delete(host.helpers, slot.Run)
 	}
 	s.mu.Unlock()
 	return ended, up, nil
@@ -406,7 +436,7 @@ func (s *Scheduler) helpersOf(ctx context.Context, host domain.RunID) ([]*store.
 // two sessions run in. The caller holds Scheduler.mu.
 func (e *supervised) sharedVMRefusalLocked(change string) string {
 	switch {
-	case e.helpers > 0:
+	case e.sharesVMLocked():
 		return "the session shares its VM with a subsession, so it cannot " + change + "; try again after the subsession has ended, or cancel the subsession first"
 	case e.helper != nil:
 		return "the subsession runs in its parent session's VM, so it cannot " + change
