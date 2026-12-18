@@ -354,6 +354,7 @@ test-scripts:
 	sh scripts/edge-update-test.sh
 	sh scripts/chatgpt-plugin-test.sh
 	sh scripts/claude-connector-test.sh
+	sh scripts/team-limit-measure-test.sh
 
 # Native adapter lifecycle regressions use Node 22.13+ built-ins only.
 test-native-hooks:
