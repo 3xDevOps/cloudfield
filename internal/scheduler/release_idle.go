@@ -191,14 +191,19 @@ func (s *Scheduler) markReleaseDue(entry *supervised, cause string) {
 // release runs, nor at a poll where a server update applies: a release's
 // boot is a start that would put it back, and the next server goes on with
 // them. Each is judged again under its lifecycle lock before its release is
-// recorded.
+// recorded. A timed release that removed its sandbox runs releaseIdle again
+// (sweepAfter), beside the supervisor loop's own calls: one runs at a time,
+// so two never start a release each.
 func (s *Scheduler) releaseIdle(ctx context.Context) {
 	type candidate struct {
 		e    *supervised
 		cid  runtime.ID
 		used time.Time
 	}
+	s.releaseSweepMu.Lock()
+	defer s.releaseSweepMu.Unlock()
 	now := time.Now().UTC()
+	s.sampleTimedWork(now)
 	var marked, idle []candidate
 	var timed []*supervised
 	s.mu.Lock()

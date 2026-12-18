@@ -102,11 +102,11 @@ func TestReportHandedAt(t *testing.T) {
 	child := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
 	handed := func() time.Time {
 		t.Helper()
-		at, err := db.ReportHandedAt(ctx, child.ID, parent.ID)
+		delivery, err := db.ReportDelivery(ctx, child.ID, parent.ID)
 		if err != nil {
-			t.Fatalf("ReportHandedAt: %v", err)
+			t.Fatalf("ReportDelivery: %v", err)
 		}
-		return at
+		return delivery.HandedAt
 	}
 	report := func(key string, at time.Time) {
 		t.Helper()
@@ -136,5 +136,46 @@ func TestReportHandedAt(t *testing.T) {
 	report("second", base.Add(time.Minute))
 	if at := handed(); !at.IsZero() {
 		t.Fatalf("a later, unread report was handed on at %v, want never", at)
+	}
+}
+
+func TestReportFollowUp(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	parent := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	child := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	followUp := func() (time.Time, bool) {
+		t.Helper()
+		delivery, err := db.ReportDelivery(ctx, child.ID, parent.ID)
+		if err != nil {
+			t.Fatalf("ReportDelivery: %v", err)
+		}
+		return delivery.ReportedAt, delivery.FollowUp
+	}
+	send := func(from, to domain.RunID, key string, at time.Time) {
+		t.Helper()
+		mail := &RunMessage{WorkspaceID: w.ID, FromRun: from, ToRun: to, Body: "text", IdempotencyKey: key, CreatedAt: at}
+		if err := db.AppendRunMessage(ctx, mail, 16); err != nil {
+			t.Fatalf("AppendRunMessage: %v", err)
+		}
+	}
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	send(parent.ID, child.ID, "before", base.Add(-time.Minute))
+	if at, mail := followUp(); !at.IsZero() || mail {
+		t.Fatalf("before any report: reported at %v, mail since %v; want neither", at, mail)
+	}
+	report := &CoordReport{WorkspaceID: w.ID, RunID: child.ID, Outcome: CoordOutcomeFailure, Summary: "failed", IdempotencyKey: "first", CreatedAt: base}
+	if err := db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatalf("AppendCoordReport: %v", err)
+	}
+	send(child.ID, parent.ID, "to-parent", base.Add(time.Second))
+	if at, mail := followUp(); !at.Equal(base) || mail {
+		t.Fatalf("after its report: reported at %v, mail since %v; want %v and none", at, mail, base)
+	}
+	send(parent.ID, child.ID, "after", base.Add(time.Minute))
+	if at, mail := followUp(); !at.Equal(base) || !mail {
+		t.Fatalf("after a message for it: reported at %v, mail since %v; want %v and mail", at, mail, base)
 	}
 }

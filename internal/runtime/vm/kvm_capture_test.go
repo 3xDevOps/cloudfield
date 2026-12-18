@@ -69,6 +69,9 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("boot for capture took %s", time.Since(start))
+	if !rt.CaptureCold(id) {
+		t.Error("a stopped VM booted for capture reads not cold")
+	}
 	commit, err := h.git.CommitAll(runtime.ForCapture(ctx), run, "wip: a task", member, nil)
 	if err != nil || commit == "" {
 		t.Fatalf("commit of a VM booted for capture = %q, %v", commit, err)
@@ -81,6 +84,9 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 		t.Errorf("the boot for capture ran the command or setup script: ran is %q", got)
 	}
 	rt.EndCapture(id)
+	if rt.CaptureCold(id) {
+		t.Error("a VM still reads cold after EndCapture")
+	}
 	if err = h.e.stop(ctx, key, time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +130,9 @@ func TestKVMTheEndOfAHaltedVMFreezesItsSession(t *testing.T) {
 	t.Cleanup(func() { rt.EndCapture(id) })
 	if rec, err := h.e.load(key); err != nil || !rec.Frozen {
 		t.Fatalf("the session of a halted VM booted for capture reads frozen %v, %v; want frozen", rec != nil && rec.Frozen, err)
+	}
+	if rt.CaptureCold(id) {
+		t.Error("a halted VM booted for capture reads cold")
 	}
 	frozen := tick()
 	time.Sleep(300 * time.Millisecond)
@@ -170,6 +179,9 @@ func TestKVMTheEndOfASavedVM(t *testing.T) {
 	}
 	if rec, err := h.e.load(key); err != nil || !rec.Frozen {
 		t.Fatalf("the session of a saved VM booted for capture reads frozen %v, %v; want frozen", rec != nil && rec.Frozen, err)
+	}
+	if rt.CaptureCold(id) {
+		t.Error("a saved VM restored for capture reads cold")
 	}
 	tick := func() string {
 		t.Helper()
@@ -236,6 +248,9 @@ func TestKVMSavedMemoryThatWillNotLoadFallsBackToTheDisks(t *testing.T) {
 		t.Fatalf("capture boot of a VM whose saved memory does not load = %v, want it started from its disks", err)
 	}
 	t.Cleanup(func() { rt.EndCapture(id) })
+	if !rt.CaptureCold(id) {
+		t.Error("a VM started from its disks for capture reads not cold")
+	}
 	commit, err := h.git.CommitAll(runtime.ForCapture(ctx), run, "cloudfield: a task", keptMember, nil)
 	if err != nil || commit == "" {
 		t.Fatalf("commit of a VM started from its disks for capture = %q, %v", commit, err)

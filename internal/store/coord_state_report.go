@@ -168,22 +168,37 @@ func (d *DB) ReleaseCoordStateReport(ctx context.Context, run domain.RunID, key 
 	return nil
 }
 
-// ReportHandedAt is when the inbox of parent handed its agent run's latest
-// outcome report, zero when it has not.
-func (d *DB) ReportHandedAt(ctx context.Context, run, parent domain.RunID) (time.Time, error) {
+// ReportDelivery describes the latest finalized report of an attached
+// subsession. The delivery and following mail must refer to the same report.
+type ReportDelivery struct {
+	ReportedAt time.Time
+	HandedAt   time.Time
+	FollowUp   bool
+}
+
+func (d *DB) ReportDelivery(ctx context.Context, run, parent domain.RunID) (ReportDelivery, error) {
+	var delivery ReportDelivery
+	var reported int64
 	var handed sql.NullInt64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT MAX(m.delivered_at) FROM run_messages m
-		 WHERE m.from_run = ?1 AND m.to_run = ?2 AND m.correlation_id = (
-		   SELECT id FROM coord_reports WHERE run_id = ?1 AND state = ?3 AND superseded_at IS NULL
-		   ORDER BY created_at DESC, rowid DESC LIMIT 1)`, run, parent, CoordReportFinalized).Scan(&handed)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("store: when the report of %s was handed on: %w", run, err)
+		`SELECT r.created_at,
+      (SELECT MAX(m.delivered_at) FROM run_messages m
+       WHERE m.from_run = r.run_id AND m.to_run = ?2 AND m.correlation_id = r.id),
+      EXISTS (SELECT 1 FROM run_messages m
+              WHERE m.to_run = r.run_id AND m.created_at >= r.created_at)
+   FROM coord_reports r WHERE r.run_id = ?1 AND r.state = ?3 AND r.superseded_at IS NULL
+   ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, run, parent, CoordReportFinalized).Scan(&reported, &handed, &delivery.FollowUp)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ReportDelivery{}, nil
+	case err != nil:
+		return ReportDelivery{}, fmt.Errorf("store: delivery of the latest report of %s: %w", run, err)
 	}
-	if !handed.Valid {
-		return time.Time{}, nil
+	delivery.ReportedAt = decodeTime(reported)
+	if handed.Valid {
+		delivery.HandedAt = decodeTime(handed.Int64)
 	}
-	return decodeTime(handed.Int64), nil
+	return delivery, nil
 }
 
 // LastCoordReportAt is when run last reported an outcome of any kind, zero

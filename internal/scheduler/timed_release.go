@@ -3,6 +3,7 @@ package scheduler
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -61,13 +62,15 @@ type timedClock struct {
 }
 
 // timedIntent marks a release as a timed one: the rule, the time it was
-// due, and the sandbox and its sleep as the check saw them, which the
-// release reads again before it removes anything.
+// due, and the sandbox, its sleep and the later of the session's last use
+// and last work as the check saw them, which the release reads again
+// before it removes anything.
 type timedIntent struct {
 	Rule    string    `json:"rule"`
 	Due     time.Time `json:"due"`
 	Sandbox string    `json:"sandbox"`
 	Asleep  time.Time `json:"asleep"`
+	Base    time.Time `json:"base,omitzero"`
 }
 
 // timedFacts are what one check of a timed release knows of a session.
@@ -79,6 +82,9 @@ type timedFacts struct {
 
 	live, interactive, spare, personPaused bool
 	activity                               domain.RunActivity
+	// reported says a subsession made the outcome report its rule counts
+	// from: its failure then counts as its success does.
+	reported bool
 
 	asleep  bool
 	change  string
@@ -86,7 +92,9 @@ type timedFacts struct {
 
 	conversation, isolated bool
 
-	proof bool
+	// remote says the sandbox is on another machine, whose saved work this
+	// server has no proof of.
+	proof, remote bool
 
 	returns bool
 	latch   string
@@ -95,9 +103,11 @@ type timedFacts struct {
 // judgeTimed answers when the rule lets a finished session's sandbox go,
 // zero for a session that is not finished or a rule that is off, and for
 // one past that time what holds it: the first of the six conditions that
-// fails, empty when all hold.
+// fails, empty when all hold. A subsession whose report says it failed is
+// finished with it; any other failed session is not.
 func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
-	if f.after <= 0 || !f.live || f.activity != domain.ActivityFinished || f.base.IsZero() {
+	finished := f.activity == domain.ActivityFinished || f.reported && f.activity == domain.ActivityFailed
+	if f.after <= 0 || !f.live || !finished || f.base.IsZero() {
 		return time.Time{}, ""
 	}
 	if due = f.base.Add(f.after); now.Before(due) {
@@ -122,6 +132,8 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 		hold = "F4: an Isolated session's conversation goes with its sandbox"
 	case !f.proof:
 		hold = "F5: this server cannot prove that the work is saved"
+	case f.remote:
+		hold = "F5: the sandbox is on another machine, and this server cannot prove that the work there is saved"
 	case f.latch != "":
 		hold = "F6: " + f.latch
 	case !f.returns:
@@ -219,17 +231,25 @@ func (s *Scheduler) flushTimedLocked(e *supervised) {
 }
 
 // timedActivityLocked starts e's clock when its activity becomes finished
-// and stops it when it becomes anything else. The caller holds s.mu, before
-// it sets the activity.
+// or failed, which a subsession's report may count from, and stops it when
+// it becomes anything else. The caller holds s.mu, before it sets the
+// activity.
 func (s *Scheduler) timedActivityLocked(e *supervised, to domain.RunActivity, now time.Time) {
 	switch {
 	case !s.timedOn():
-	case to != domain.ActivityFinished:
+	case !timedReported(to):
 		s.timedOffLocked(e)
 		e.timed, e.timedHold, e.timedCheck = timedClock{Work: e.timed.Work}, "", time.Time{}
-	case e.activity != domain.ActivityFinished || e.timed.Finished.IsZero():
+	case e.activity != to || e.timed.Finished.IsZero():
+		s.timedOffLocked(e)
 		e.timed, e.timedHold, e.timedCheck = timedClock{Finished: now, Work: e.timed.Work}, "", time.Time{}
 	}
+}
+
+// timedReported reports whether a is an activity a timed release may count
+// from: judgeTimed says which sessions' failure does.
+func timedReported(a domain.RunActivity) bool {
+	return a == domain.ActivityFinished || a == domain.ActivityFailed
 }
 
 // seedTimed is the clock the record of r starts from: the one its file
@@ -240,7 +260,7 @@ func (s *Scheduler) timedActivityLocked(e *supervised, to domain.RunActivity, no
 // the time between two passes, before that stop: its last work reads as
 // that late, and as now when the record does not say when it was written.
 func seedTimed(on bool, r *domain.Run, sc sidecar, now time.Time, pass time.Duration) timedClock {
-	if !on || !r.Status.Live() || r.Activity != domain.ActivityFinished {
+	if !on || !r.Status.Live() || !timedReported(r.Activity) {
 		return timedClock{}
 	}
 	c := sc.Timed
@@ -259,30 +279,34 @@ func seedTimed(on bool, r *domain.Run, sc sidecar, now time.Time, pass time.Dura
 }
 
 // timedDueLocked reports whether e's timed release is to be judged now:
-// its time was never worked out, what it counts from moved since, or the
-// time has come. The caller holds s.mu.
+// its time was never worked out, what it counts from moved since, the time
+// has come, or the last check asked for another, as it does while what it
+// read outside e's record may still move the time. The caller holds s.mu.
 func (s *Scheduler) timedDueLocked(e *supervised, now time.Time) bool {
 	c := e.timed
 	if c.Finished.IsZero() || e.gone || e.containerID == "" || now.Before(c.Retry) || now.Before(e.timedCheck) {
 		return false
 	}
-	return c.Due.IsZero() || !e.timedBase.Equal(latest(c.Finished, e.lastUsed, c.Work)) || !now.Before(c.Due)
+	return c.Due.IsZero() || !e.timedCheck.IsZero() || !e.timedBase.Equal(latest(c.Finished, e.lastUsed, c.Work)) || !now.Before(c.Due)
 }
 
 // timedRead is what a check of a timed release reads outside s.mu.
 type timedRead struct {
-	rule     string
-	after    time.Duration
-	handed   time.Time
-	session  string
-	resumes  bool
-	isolated bool
-	card     bool
+	rule               string
+	after              time.Duration
+	handed, reportedAt time.Time
+	session            string
+	resumes            bool
+	isolated           bool
+	remote             bool
+	card               bool
 }
 
 // readTimed reads e's row for the rule its sandbox is on. A subsession is
 // on the helper rule, counted from when its parent's agent read its latest
-// report, and one whose report was not read waits the finished time.
+// report, and one whose report was not read waits the finished time. The
+// rule is off for one that was sent a message since that report: it has a
+// new instruction.
 func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, error) {
 	run, err := s.cfg.Store.GetRun(ctx, e.runID)
 	if err != nil {
@@ -291,14 +315,25 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 	r := timedRead{
 		rule: timedFinished, after: s.cfg.FinishedReleaseAfter,
 		session: run.HarnessSessionID, resumes: s.resumes(run.Harness), isolated: run.Permission == domain.PermissionIsolated,
+		remote: elsewhere(run),
+	}
+	if run.Mode == domain.LaunchTUI {
+		// A Standard session's agent comes back by its resume command.
+		profile, _, profileErr := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+		if profileErr != nil {
+			return timedRead{}, fmt.Errorf("read the agent's resume command: %w", profileErr)
+		}
+		r.resumes = len(profile.ResumeArgs) > 0
 	}
 	if run.OutcomeHeld() {
 		r.rule = timedHelper
-		if r.handed, err = s.cfg.Store.ReportHandedAt(ctx, run.ID, run.ParentRunID); err != nil {
+		delivery, err := s.cfg.Store.ReportDelivery(ctx, run.ID, run.ParentRunID)
+		if err != nil {
 			return timedRead{}, err
 		}
+		r.handed, r.reportedAt = delivery.HandedAt, delivery.ReportedAt
 		switch {
-		case s.cfg.HelperReleaseAfter <= 0:
+		case s.cfg.HelperReleaseAfter <= 0 || delivery.FollowUp || r.reportedAt.IsZero():
 			r.after = 0
 		case !r.handed.IsZero():
 			r.after = s.cfg.HelperReleaseAfter
@@ -315,18 +350,20 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 	f := timedFacts{
 		after:        r.after,
-		base:         latest(cmp.Or(r.handed, e.timed.Finished), e.lastUsed, e.timed.Work),
+		base:         latest(cmp.Or(r.handed, r.reportedAt, e.timed.Finished), e.lastUsed, e.timed.Work),
 		live:         e.status.Live(),
 		interactive:  e.launchMode.Interactive(),
 		spare:        e.spare != nil,
 		personPaused: e.personPaused,
 		activity:     e.activity,
+		reported:     !r.reportedAt.IsZero(),
 		asleep:       !e.asleepSince.IsZero(),
 		change:       e.releaseHoldLocked(),
 		request:      holdsCardLocked(e) || r.card || len(e.pendingInputs) > 0 || len(e.sudo) > 0,
 		conversation: r.resumes && e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
 		isolated:     r.isolated,
 		proof:        s.cfg.WorkProof != nil,
+		remote:       r.remote,
 		returns:      s.cfg.ReturnProof != nil,
 	}
 	if e.timed.Finished.IsZero() {
@@ -371,8 +408,10 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 			s.logTimed("due", e.runID, read.rule, due)
 		}
 	}
-	if due.IsZero() {
-		// The rule is off for this session: it is read again in a while.
+	e.timedCheck = time.Time{}
+	if due.IsZero() || read.rule == timedHelper && read.handed.IsZero() && now.Before(due) {
+		// The rule is off for this session, or its time moves when its
+		// parent's agent reads its report: it is read again in a while.
 		e.timedCheck = now.Add(timedRecheck)
 	}
 	s.mu.Unlock()
@@ -396,7 +435,9 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 		s.timedHeld(e, hold, timedRecheck)
 		return false
 	}
+	var cid runtime.ID
 	done, err := s.startRelease(e, "", func(intent *endIntent) error {
+		cid = e.containerID
 		still, hold := judgeTimed(s.timedFactsLocked(e, read), now)
 		if !still.Equal(due) || hold != "" {
 			return fmt.Errorf("%w: the session changed since its timed release was due: %s", ErrInvalidTransition, hold)
@@ -405,7 +446,7 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 		if !read.handed.IsZero() {
 			intent.Reason = timedHelperReason
 		}
-		intent.Timed = &timedIntent{Rule: read.rule, Due: due, Sandbox: sandboxInstance(e), Asleep: e.asleepSince}
+		intent.Timed = &timedIntent{Rule: read.rule, Due: due, Sandbox: sandboxInstance(e), Asleep: e.asleepSince, Base: latest(e.lastUsed, e.timed.Work)}
 		return nil
 	})
 	if done == nil {
@@ -414,7 +455,125 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 	if err != nil {
 		slog.Debug("scheduler: a timed release did not start", "run", e.runID, "error", err)
 	}
+	if done != nil {
+		s.sweepAfter(e, cid, done)
+	}
 	return done != nil
+}
+
+// sweepAfter runs releaseIdle again once the timed release of e's sandbox
+// cid, whose job closes done, removed it, so sandboxes that fell due
+// together go one after another and not one a pass. A release that removed
+// nothing starts no sweep: the next pass judges again.
+func (s *Scheduler) sweepAfter(e *supervised, cid runtime.ID, done <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.superCtx.Err() != nil {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		select {
+		case <-done:
+		case <-s.superCtx.Done():
+			return
+		}
+		s.mu.Lock()
+		released := s.runs[e.runID] == e && e.end == nil && e.containerID != cid
+		s.mu.Unlock()
+		if released {
+			s.releaseIdle(s.superCtx)
+		}
+	}()
+}
+
+// returnAfterRelease is ReturnWaits for a session whose release runs, which
+// ReturnWaits refuses as ending: it answers nil only when a refused start
+// of the sandbox that follows the release waits and is tried again.
+func (s *Scheduler) returnAfterRelease(ctx context.Context, run domain.RunID) error {
+	switch on, err := s.returnsWait(ctx); {
+	case err != nil:
+		return err
+	case !on:
+		return errors.New("scheduler: a refused sandbox does not wait on this server: neither max_awake_sessions nor cpu_floor is set")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry == nil || entry.status.Terminal() || !entry.releasingLocked() {
+		return fmt.Errorf("%w: %s is not open with a release under way, so nothing starts a sandbox for it", ErrNoLiveEnvironment, run)
+	}
+	return nil
+}
+
+// returnStill asks ReturnProof again for a session whose release runs.
+func (s *Scheduler) returnStill(ctx context.Context, run domain.RunID) error {
+	proof := s.cfg.ReturnProof
+	switch own, ok := proof.(*Scheduler); {
+	case proof == nil:
+		return errors.New("this server cannot tell that a refused start waits and is retried")
+	case ok:
+		return own.returnAfterRelease(ctx, run)
+	}
+	return proof.ReturnWaits(ctx, run)
+}
+
+// sampleTimedWork records as work the CPU that the VM of each session with
+// a clock, awake and not frozen, asked for over the CPU watch's last
+// minute: more than guestBusyPercent of one core, counting the time its
+// vCPUs waited for the host. A VM the watch has no full reading of reads
+// as busy. A runtime with no such counters is left to the sleep check's
+// own reading.
+func (s *Scheduler) sampleTimedWork(now time.Time) {
+	if _, ok := s.cfg.Runtime.(cpuUseRuntime); !ok || !s.timedOn() {
+		return
+	}
+	awake := make(map[*supervised]runtime.ID)
+	s.mu.Lock()
+	for _, e := range s.runs {
+		if !e.timed.Finished.IsZero() && e.asleepSince.IsZero() && !e.paused && !e.gone && e.containerID != "" {
+			awake[e] = e.containerID
+		}
+	}
+	s.mu.Unlock()
+	if len(awake) == 0 {
+		return
+	}
+	busy := make(map[*supervised]bool, len(awake))
+	s.vmCPU.mu.Lock()
+	for e, id := range awake {
+		busy[e] = cpuBusy(s.vmCPU.rings[id], now)
+	}
+	s.vmCPU.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for e, id := range awake {
+		if busy[e] && s.runs[e.runID] == e && e.containerID == id && e.asleepSince.IsZero() {
+			s.noteWorkLocked(e, now)
+		}
+	}
+}
+
+// cpuBusy reports whether ring, a VM's readings up to now, shows it asking
+// for more than guestBusyPercent of one core: the CPU time it used and the
+// longer of the time it waited for a CPU and the time its limit stopped
+// it. Readings that are stale or span less than heldMinWindow say nothing,
+// which reads as busy.
+func cpuBusy(ring []cpuReading, now time.Time) bool {
+	if len(ring) < 2 || now.Sub(ring[len(ring)-1].at) > vmCPUStale {
+		return true
+	}
+	first, last := ring[0], ring[len(ring)-1]
+	window := last.at.Sub(first.at)
+	if window < heldMinWindow {
+		return true
+	}
+	waited := float64(counterDelta(first.use.ThrottledUsec, last.use.ThrottledUsec))
+	if a, b := first.use.PressureSomeUsec, last.use.PressureSomeUsec; a != nil && b != nil {
+		waited = max(waited, *b-*a)
+	}
+	asked := float64(counterDelta(first.use.UsageUsec, last.use.UsageUsec)) + waited
+	return asked*100 > guestBusyPercent*float64(window.Microseconds())
 }
 
 // timedHeld records that hold keeps e's sandbox past its time, logs it
@@ -447,6 +606,8 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 			return "F3: a hold by the operator"
 		case entry.containerID != cid || sandboxInstance(entry) != t.Sandbox || !entry.asleepSince.Equal(t.Asleep):
 			return "F3: the sandbox ran since the check"
+		case latest(entry.lastUsed, entry.timed.Work).After(t.Base):
+			return "F2: the session was used or its sandbox worked since the check"
 		case !saved:
 			return "F5: the session's work could not be committed and published"
 		case s.cfg.WorkProof == nil:
@@ -464,19 +625,38 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		proof := s.cfg.WorkProof
 		s.mu.Unlock()
 		err := proof.Prove(ctx, entry.runID, cid)
+		// The check that recorded this release asked before it, and a
+		// restart or a change of the settings may lie between.
+		returns := s.returnStill(ctx, entry.runID)
+		// A report can be read or a new instruction delivered while the
+		// sandbox is being saved, without waking the helper.
+		var helperHold string
+		if t.Rule == timedHelper {
+			r, readErr := s.readTimed(ctx, entry)
+			if readErr != nil {
+				helperHold = "F2: the helper report could not be checked: " + readErr.Error()
+			} else if r.rule != timedHelper || r.after == 0 || !latest(cmp.Or(r.handed, r.reportedAt), t.Base).Add(r.after).Equal(t.Due) {
+				helperHold = "F2: the helper's release time changed during the check"
+			}
+		}
 		s.mu.Lock()
 		if s.runs[entry.runID] != entry || !entry.releasingLocked() {
 			s.mu.Unlock()
 			return false, false
 		}
-		if hold = check(); hold == "" {
-			if err == nil {
-				s.updateEndLocked(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
-				s.mu.Unlock()
-				s.publishSleep(entry)
-				return true, false
-			}
+		switch hold = check(); {
+		case hold != "":
+		case err != nil:
 			hold = "F5: " + err.Error()
+		case helperHold != "":
+			hold = helperHold
+		case returns != nil:
+			hold = "F6: " + returns.Error()
+		default:
+			s.updateEndLocked(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+			s.mu.Unlock()
+			s.publishSleep(entry)
+			return true, false
 		}
 	}
 	startAfter = entry.end.StartAfter

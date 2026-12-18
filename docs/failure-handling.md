@@ -2755,36 +2755,44 @@ it starts or joins the session's end, as `run.release` does
 ## Release after an agent finishes
 
 Off unless `--finished-release-after` or `--helper-release-after` is set.
-With `--finished-release-after 1h`, the sandbox of a session whose agent
-reported finished is released one hour after the latest of that report, the
-session's last use and the last work in its sandbox. `--helper-release-after
-15m` does the same for a [subsession](teams.md#subsessions), counted from
-when its parent's agent read its report; a subsession whose report was not
-read waits `--finished-release-after`. The release is the one
-[Idle release](#idle-release) runs, and the session stays open.
+With `--finished-release-after 1h`, the server releases a sleeping sandbox
+one hour after the latest of the agent's finished report, the session's
+last use and the last work in its sandbox. The session stays open as it
+does after [Idle release](#idle-release).
 
-Work is bytes on a forwarded port and a busy session VM. With either option
-set, bytes on a forwarded port hold this release off and no longer count as
-use for `--run-release-after`.
+With `--helper-release-after 15m`, an attached [subsession](teams.md#subsessions)
+in its own sandbox gets 15 minutes from when its parent's agent received
+the report, or from later use or work. A failure report counts too. Until
+delivery, the server uses `--finished-release-after` from the report.
+A new message to the subsession cancels this timer until it reports again.
+
+Bytes on a forwarded port and a busy session VM count as work. The server
+counts a VM as busy when it asks for more than half a CPU over the last
+minute or the reading is unavailable. With either timer set, bytes on a
+forwarded port no longer count as use for `--run-release-after`.
 
 A sandbox is released only when all of these hold at one check:
 
 | # | Condition |
 | -- | -- |
-| F1 | The session is open, not a Background or spare session, not paused by a person, and its activity is `finished`. |
+| F1 | The session is open, not a Background or spare session, not paused by a person, and its activity is `finished`. For an attached subsession, a failure report also qualifies. |
 | F2 | The time has passed. The server stores it in the session's record, so a restart does not move it. |
 | F3 | The sandbox sleeps, and no turn, queued prompt, background work, request waiting on a person or operation is in flight. |
-| F4 | The agent recorded a conversation it can reopen, and the session is not Isolated. |
+| F4 | The agent can reopen its recorded conversation. A Standard session needs a resume command. Isolated sessions keep their sandboxes. |
 | F5 | The server proved, after the commit and publish, that the work in the sandbox is saved. |
 | F6 | A new sandbox can start: the last wake did not fail, the sandbox is not at its disk limit, and a start refused for room waits and is retried. |
 
 If a check fails or cannot run, the server keeps the sandbox. For F5,
 enable both `carry-git-work` and `durable-commits` on a local VM server.
+The server keeps a sandbox on another machine because it cannot verify the work there.
 For F6, set a limit on awake sessions or a CPU floor so a request that
 has to wait for capacity stays in the queue across a restart.
 
-A release whose work is not proven is taken back: the sandbox stays asleep
-with its disks, and the server tries again an hour later.
+If the server cannot verify the work, it keeps the disks and tries again
+an hour later. A VM loaded from saved memory stays paused in memory until
+`--vm-unload-after` saves it again. An operator hold keeps it in memory.
+If the server started the VM from disk for the check, it stops the VM.
+The next message starts it from disk.
 
 The server log is the record. `scheduler: timed release due` names the
 session, the rule and the time. `scheduler: timed release held` adds the

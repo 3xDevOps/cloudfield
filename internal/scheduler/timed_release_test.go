@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 // passingFacts are the facts of a finished session that sleeps an hour past
@@ -36,17 +37,18 @@ func TestATimedReleaseNeedsAllSixConditionsAtOneCheck(t *testing.T) {
 		t.Fatalf("a second early: due %s, held by %q; want the same time and no hold before it", due, hold)
 	}
 	for want, change := range map[string]func(*timedFacts){
-		"F1: a Background session":             func(f *timedFacts) { f.interactive = false },
-		"F1: a spare session":                  func(f *timedFacts) { f.spare = true },
-		"F1: a person paused the session":      func(f *timedFacts) { f.personPaused = true },
-		"F3: the sandbox is awake":             func(f *timedFacts) { f.asleep = false },
-		"F3: an operation in flight":           func(f *timedFacts) { f.change = "an operation in flight" },
-		"F3: a request waits for a person":     func(f *timedFacts) { f.request = true },
-		"F4: no recorded conversation":         func(f *timedFacts) { f.conversation = false },
-		"F4: an Isolated session":              func(f *timedFacts) { f.isolated = true },
-		"F5: this server cannot prove":         func(f *timedFacts) { f.proof = false },
-		"F6: the sandbox's last wake failed":   func(f *timedFacts) { f.latch = "the sandbox's last wake failed" },
-		"F6: this server cannot tell that a r": func(f *timedFacts) { f.returns = false },
+		"F1: a Background session":              func(f *timedFacts) { f.interactive = false },
+		"F1: a spare session":                   func(f *timedFacts) { f.spare = true },
+		"F1: a person paused the session":       func(f *timedFacts) { f.personPaused = true },
+		"F3: the sandbox is awake":              func(f *timedFacts) { f.asleep = false },
+		"F3: an operation in flight":            func(f *timedFacts) { f.change = "an operation in flight" },
+		"F3: a request waits for a person":      func(f *timedFacts) { f.request = true },
+		"F4: no recorded conversation":          func(f *timedFacts) { f.conversation = false },
+		"F4: an Isolated session":               func(f *timedFacts) { f.isolated = true },
+		"F5: this server cannot prove":          func(f *timedFacts) { f.proof = false },
+		"F5: the sandbox is on another machine": func(f *timedFacts) { f.remote = true },
+		"F6: the sandbox's last wake failed":    func(f *timedFacts) { f.latch = "the sandbox's last wake failed" },
+		"F6: this server cannot tell that a r":  func(f *timedFacts) { f.returns = false },
 	} {
 		f := passingFacts(base)
 		change(&f)
@@ -381,9 +383,11 @@ func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testin
 			if tc.sandbox != "" {
 				seen = tc.sandbox
 			}
+			// This sandbox never slept, so the next server reads its last
+			// use as its own start: the check's reading is put past that.
 			sc.Ending = &endIntent{
 				Kind: endKindReleasing, Prefix: "wip: ", Step: tc.step, Reason: timedFinishedReason,
-				Timed: &timedIntent{Rule: timedFinished, Due: time.Now().UTC().Add(-time.Minute), Sandbox: seen},
+				Timed: &timedIntent{Rule: timedFinished, Due: time.Now().UTC().Add(-time.Minute), Sandbox: seen, Base: time.Now().UTC().Add(time.Hour)},
 			}
 			if err := e.sched.writeSidecar(sc); err != nil {
 				t.Fatal(err)
@@ -491,7 +495,7 @@ func TestAStartDuringATimedReleaseProofKeepsTheSandbox(t *testing.T) {
 	entry := e.entryOf(run)
 	e.sched.mu.Lock()
 	entry.end, entry.finalizing = &endIntent{Kind: endKindReleasing, Step: protocol.SandboxStepSave}, true
-	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: entry.asleepSince}
+	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: entry.asleepSince, Base: entry.lastUsed}
 	cid := entry.containerID
 	e.sched.mu.Unlock()
 	p.during = func() {
@@ -522,7 +526,7 @@ func TestATimedReleaseIsTakenBackWhenTheSandboxRanSinceTheCheck(t *testing.T) {
 		t.Fatalf("goes on %v, proof asked %d times, held by %q; want it taken back unproven", ok, p.asked(), e.timedHold(run))
 	}
 	e.sched.mu.Lock()
-	entry.end, entry.finalizing, seen.Asleep = &endIntent{Kind: endKindReleasing}, true, entry.asleepSince
+	entry.end, entry.finalizing, seen.Asleep, seen.Base = &endIntent{Kind: endKindReleasing}, true, entry.asleepSince, entry.lastUsed
 	e.sched.mu.Unlock()
 	if ok, _ := e.sched.proveTimed(t.Context(), entry, seen, cid, false); ok || p.asked() != 0 || e.timedHold(run) != "F5: the session's work could not be committed and published" {
 		t.Fatalf("with its work not saved: goes on %v, proof asked %d times, held by %q", ok, p.asked(), e.timedHold(run))
@@ -560,8 +564,8 @@ func TestAHelperCountsFromWhenItsParentReadItsReport(t *testing.T) {
 		}
 		return r
 	}
-	if r := read(); r.rule != timedHelper || r.after != time.Hour || !r.handed.IsZero() {
-		t.Fatalf("before its report was read: %+v; want the helper rule on the finished time", r)
+	if r := read(); r.rule != timedHelper || r.after != 0 || !r.handed.IsZero() {
+		t.Fatalf("before any report: %+v; want the helper timer off", r)
 	}
 	report := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "r1"}
 	if err = e.db.AppendCoordReport(ctx, report); err != nil {
@@ -633,5 +637,293 @@ func TestAUseAfterTheTimeWasWorkedOutIsWrittenAtOnce(t *testing.T) {
 	e.sched.flushLastUsed(t.Context())
 	if left, err := e.sched.readSidecar(run); err != nil || left.Timed.Seen.Before(before) {
 		t.Fatalf("record of an awake sandbox after a pass: written at %s, %v; want a time since %s", left.Timed.Seen, err, before)
+	}
+}
+
+// A use or work that starts no sandbox, while the release proves the work,
+// still takes the release back: the hour counts again from it.
+func TestAUseOrWorkDuringATimedReleaseProofKeepsTheSandbox(t *testing.T) {
+	t.Parallel()
+	for name, act := range map[string]func(*Scheduler, domain.RunID){
+		"a use": (*Scheduler).NoteUse,
+		"work":  (*Scheduler).NoteWork,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &proofs{}
+			e := timedEnv(t, p)
+			run := e.finishedAsleep(t, 2*time.Hour)
+			entry := e.entryOf(run)
+			p.during = func() { act(e.sched, run) }
+			waitFor(t, "the release to ask for proof", func() bool {
+				e.sched.releaseIdle(t.Context())
+				return p.asked() == 1
+			})
+			waitFor(t, "the timed release to stop", func() bool {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				return entry.end == nil && entry.endDone == nil && !entry.finalizing
+			})
+			if e.rt.byName(string(run)) == nil {
+				t.Fatal("the release removed a sandbox whose session was used while its work was proven")
+			}
+			if hold := e.timedHold(run); hold != "F2: the session was used or its sandbox worked since the check" {
+				t.Fatalf("held by %q, want the use or work since the check", hold)
+			}
+		})
+	}
+}
+
+// What the check asked of ReturnProof is asked again before anything is
+// removed.
+func TestATimedReleaseAsksAgainWhetherAReturnWaitsBeforeItRemoves(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := timedEnv(t, p)
+	run := e.finishedAsleep(t, 2*time.Hour)
+	entry := e.entryOf(run)
+	// Prove holds p's lock.
+	p.during = func() { p.returnErr = errors.New("a refused start is dropped") }
+	waitFor(t, "the release to ask for proof", func() bool {
+		e.sched.releaseIdle(t.Context())
+		return p.asked() == 1
+	})
+	waitFor(t, "the timed release to stop", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return entry.end == nil && entry.endDone == nil && !entry.finalizing
+	})
+	if hold := e.timedHold(run); e.rt.byName(string(run)) == nil || hold != "F6: a refused start is dropped" {
+		t.Fatalf("sandbox kept %v, held by %q; want it kept and held at F6", e.rt.byName(string(run)) != nil, hold)
+	}
+}
+
+// A timed release a restart cut short while it saved goes on, on the next
+// server, only where a refused start still waits there.
+func TestARestartedTimedReleaseHoldsWhereAReturnNoLongerWaits(t *testing.T) {
+	t.Parallel()
+	for name, waits := range map[string]bool{"no awake limit on the next server": false, "an awake limit on the next server": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &proofs{}
+			e := newTestEnv(t, func(cfg *Config) {
+				cfg.FinishedReleaseAfter = time.Hour
+				cfg.WorkProof = p
+			})
+			ctx := t.Context()
+			run, _ := e.launchFake(t, "timed release across a restart")
+			e.sched.mu.Lock()
+			entry := e.sched.runs[run.ID]
+			sc, seen := entry.sidecar(), sandboxInstance(entry)
+			e.sched.mu.Unlock()
+			if err := e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			sc.Ending = &endIntent{
+				Kind: endKindReleasing, Prefix: "wip: ", Step: protocol.SandboxStepSave, Reason: timedFinishedReason,
+				Timed: &timedIntent{Rule: timedFinished, Due: time.Now().UTC().Add(-time.Minute), Sandbox: seen, Base: time.Now().UTC().Add(time.Hour)},
+			}
+			if err := e.sched.writeSidecar(sc); err != nil {
+				t.Fatal(err)
+			}
+			if waits {
+				e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
+			}
+			s2 := e.newScheduler(t, e.rt, newFakePTY())
+			if err := s2.recoverRuns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			s2.drainOne(ctx)
+			if waits {
+				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run.ID).State == protocol.SandboxNone })
+				return
+			}
+			waitFor(t, "the release to be taken back", func() bool {
+				s2.mu.Lock()
+				defer s2.mu.Unlock()
+				entry := s2.runs[run.ID]
+				return entry != nil && entry.end == nil && entry.endDone == nil && strings.HasPrefix(entry.timedHold, "F6: ")
+			})
+			if e.rt.byName(string(run.ID)) == nil || p.asked() != 1 {
+				t.Fatalf("sandbox kept %v, proof asked %d times; want the sandbox kept after its work was proven once", e.rt.byName(string(run.ID)) != nil, p.asked())
+			}
+		})
+	}
+}
+
+// F4 for a Standard session asks for the agent's resume command and a
+// recorded conversation id that command takes, not for what an Enhanced
+// session needs to sleep.
+func TestAStandardAgentWithAResumeCommandReturnsItsConversation(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.FinishedReleaseAfter = time.Hour })
+	ctx := t.Context()
+	for _, tc := range []struct {
+		agent   string
+		mode    domain.LaunchMode
+		session string
+		want    bool
+	}{
+		{"codex", domain.LaunchTUI, "conversation-1", true},
+		{"omp", domain.LaunchTUI, "conversation-1", true},
+		{"opencode", domain.LaunchTUI, "conversation-1", true},
+		{"claude", domain.LaunchTUI, "conversation-1", true},
+		{"codex", domain.LaunchTUI, "", false},
+		{"codex", domain.LaunchTUI, "not an id", false},
+		{"codex", domain.LaunchACP, "conversation-1", false},
+		{"claude", domain.LaunchACP, "conversation-1", true},
+	} {
+		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "task", Harness: tc.agent,
+			Mode: tc.mode, ACP: tc.mode == domain.LaunchACP, Status: domain.RunRunning}
+		if err := e.db.CreateRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		entry := &supervised{runID: run.ID, agentSessionID: tc.session}
+		read, err := e.sched.readTimed(ctx, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.sched.mu.Lock()
+		got := e.sched.timedFactsLocked(entry, read).conversation
+		e.sched.mu.Unlock()
+		if got != tc.want {
+			t.Errorf("%s in mode %s with conversation %q: returns by itself %v, want %v", tc.agent, tc.mode, tc.session, got, tc.want)
+		}
+	}
+}
+
+// A guest that works with no output between its agent's report and its
+// sleep is work: the CPU watch's last minute says so at each pass, and a VM
+// it has no reading of reads as busy.
+func TestABusyGuestBeforeItsSleepIsWork(t *testing.T) {
+	t.Parallel()
+	rt := &cpuRuntime{}
+	finished := time.Now().UTC().Add(-10 * time.Minute)
+	clock := timedClock{Finished: finished}
+	s := &Scheduler{cfg: Config{Runtime: rt, FinishedReleaseAfter: time.Hour}, runs: map[domain.RunID]*supervised{
+		"busy":    {runID: "busy", containerID: "vm-busy", timed: clock},
+		"waits":   {runID: "waits", containerID: "vm-waits", timed: clock},
+		"idle":    {runID: "idle", containerID: "vm-idle", timed: clock},
+		"unread":  {runID: "unread", containerID: "vm-unread", timed: clock},
+		"asleep":  {runID: "asleep", containerID: "vm-asleep", timed: clock, asleepSince: finished},
+		"frozen":  {runID: "frozen", containerID: "vm-frozen", timed: clock, paused: true},
+		"working": {runID: "working", containerID: "vm-working"},
+	}}
+	// Each 10 s: 6 s of CPU, 2 s of CPU and 4 s waiting for one, and half a
+	// second of CPU.
+	step := map[runtime.ID]sysstats.CgroupCPUStat{
+		"vm-busy": {UsageUsec: 6_000_000}, "vm-waits": {UsageUsec: 2_000_000, ThrottledUsec: 4_000_000}, "vm-idle": {UsageUsec: 500_000},
+		"vm-asleep": {UsageUsec: 6_000_000}, "vm-frozen": {UsageUsec: 6_000_000}, "vm-working": {UsageUsec: 6_000_000},
+	}
+	use := make(map[runtime.ID]sysstats.CgroupCPUStat)
+	start := time.Now().UTC()
+	for at := time.Duration(0); at <= time.Minute; at += vmCPUCheck {
+		rt.use = make(map[runtime.ID]sysstats.CgroupCPUStat)
+		for id, add := range step {
+			u := use[id]
+			u.UsageUsec += add.UsageUsec
+			u.ThrottledUsec += add.ThrottledUsec
+			use[id], rt.use[id] = u, u
+		}
+		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(at) })
+	}
+	now := start.Add(time.Minute)
+	s.sampleTimedWork(now)
+	for run, want := range map[domain.RunID]time.Time{
+		"busy": now, "waits": now, "unread": now,
+		"idle": {}, "asleep": {}, "frozen": {}, "working": {},
+	} {
+		if got := s.runs[run].timed.Work; !got.Equal(want) {
+			t.Errorf("%s: last work %s, want %s", run, got, want)
+		}
+	}
+	// A watch that stopped reading says nothing of the last minute.
+	stale := now.Add(vmCPUStale + time.Second)
+	s.sampleTimedWork(stale)
+	if got := s.runs["idle"].timed.Work; !got.Equal(stale) {
+		t.Errorf("with stale readings: last work %s, want %s", got, stale)
+	}
+}
+
+// Twelve sandboxes that fall due together are released one after another
+// from one pass, never two at once.
+func TestSandboxesDueTogetherAreReleasedFromOnePass(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := timedEnv(t, p)
+	var runs []domain.RunID
+	for range 12 {
+		runs = append(runs, e.finishedAsleep(t, 61*time.Minute))
+	}
+	together := 0
+	p.during = func() {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		n := 0
+		for _, entry := range e.sched.runs {
+			if entry.endDone != nil {
+				n++
+			}
+		}
+		together = max(together, n)
+	}
+	began := func() bool {
+		for _, run := range runs {
+			if state := e.sched.Sandbox(run).State; state == protocol.SandboxReleasing || state == protocol.SandboxNone {
+				return true
+			}
+		}
+		return false
+	}
+	waitFor(t, "the first release to begin", func() bool {
+		if !began() {
+			e.sched.releaseIdle(t.Context())
+		}
+		return began()
+	})
+	for _, run := range runs {
+		e.waitReleased(t, run)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.proved) != len(runs) || together != 1 {
+		t.Fatalf("proved %d sandboxes with up to %d releases at once; want %d, one at a time", len(p.proved), together, len(runs))
+	}
+}
+
+// A session whose sandbox is on another machine is held at the check: no
+// release is recorded for it, so nothing stops its agent or boots its VM
+// to save work this server could not prove saved.
+func TestASandboxOnAnotherMachineIsHeldBeforeItsReleaseStarts(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := timedEnv(t, p)
+	ctx := t.Context()
+	row := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "task", Harness: "fake",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Machine: "host-a"}
+	if err := e.db.CreateRun(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	entry := &supervised{
+		runID: row.ID, workspaceID: e.ws.ID, memberID: e.member.ID, status: domain.RunNeedsAttention, launchMode: domain.LaunchACP, acp: true,
+		activity: domain.ActivityFinished, containerID: "vm-there", asleepSince: at, lastUsed: at, timed: timedClock{Finished: at},
+		agentSessionID: "conversation-1",
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[row.ID] = entry
+	e.sched.mu.Unlock()
+	defer func() {
+		e.sched.mu.Lock()
+		delete(e.sched.runs, row.ID)
+		e.sched.mu.Unlock()
+	}()
+	started := e.timedSweep(t, entry, time.Now().UTC())
+	e.sched.mu.Lock()
+	recorded := entry.end != nil || entry.endDone != nil || entry.finalizing
+	e.sched.mu.Unlock()
+	if hold := e.timedHold(row.ID); started || recorded || p.asked() != 0 || !strings.HasPrefix(hold, "F5: the sandbox is on another machine") {
+		t.Fatalf("release started %v, recorded %v, proof asked %d times, held by %q; want it held at F5 with no release recorded",
+			started, recorded, p.asked(), hold)
 	}
 }
