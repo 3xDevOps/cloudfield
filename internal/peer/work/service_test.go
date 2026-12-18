@@ -56,8 +56,9 @@ func TestPeerWorkUsesCurrentCarriedScope(t *testing.T) {
 	}{
 		{"path", peer.Subject{Path: "internal/feature"}, domain.BranchLaunch, false},
 		{"session branch", peer.Subject{Branch: "trial"}, domain.BranchByAgent, false},
+		{"fallback branch", peer.Subject{Branch: "trial"}, domain.BranchFallback, false},
 		{"launch branch", peer.Subject{Branch: "trial"}, domain.BranchLaunch, true},
-		{"session status", peer.Subject{Run: "run-live"}, domain.BranchByAgent, true},
+		{"working on session", peer.Subject{Run: "run-live"}, domain.BranchByAgent, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
