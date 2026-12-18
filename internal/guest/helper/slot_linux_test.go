@@ -820,8 +820,14 @@ func TestParkEndsWhatAnEarlierParkLeftHalfDone(t *testing.T) {
 	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "more work")
 	want = runGit(t, h.files("a"), "rev-parse", "HEAD")
 	h.state(t, "a", slotQuiesced)
-	// The first try finds the branch locked for a moment and fails; the
-	// next one still knows where the stopped park left the branch.
+	// A try that cannot reach the checkout fails and changes no record.
+	h.svc.targets["co"] = filepath.Join(h.parent, "not-mounted")
+	if _, err = h.svc.Park(ctx, h.park("a", false)); err == nil {
+		t.Fatal("a park into a checkout that is not there reported success")
+	}
+	h.svc.targets["co"] = h.parent
+	// The next try finds the branch locked for a moment and fails; the
+	// one after still knows where the stopped park left the branch.
 	lock := filepath.Join(h.parent, ".git", "refs", "heads", "task", "a.lock")
 	if err = os.WriteFile(lock, nil, 0o644); err != nil {
 		t.Fatal(err)
