@@ -167,7 +167,7 @@ func TestAHelperThatReportedFailureIsReleasedOnTheHelperTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: parent.ID, ToRun: told.runID, Body: "try once more", IdempotencyKey: "again"}
-	if err := e.db.AppendRunMessage(ctx, again, 16); err != nil {
+	if err = e.db.AppendRunMessage(ctx, again, 16); err != nil {
 		t.Fatal(err)
 	}
 	if e.timedSweep(t, told, late) || !e.timedDue(told).IsZero() {
