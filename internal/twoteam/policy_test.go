@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -84,19 +85,19 @@ var policyCases = []ruleCase{
 		noKeys := b.w.ApplyPolicy(context.Background(), operatorName, cell, string(signed.Limits), envelope, nil, start)
 		refused(t, "the limits with no key in force", noKeys, workercheck.ErrDocument)
 
-		edit := func(what string, want error, change func(*operator.LimitsDocument)) {
+		edit := func(what string, want error, change func(*limitsv1.Document)) {
 			t.Helper()
 			refused(t, what, b.policy(signed.Limits, b.limitsOf(signerTeam, 2, change)), want)
 		}
-		edit("limits of another operator", workercheck.ErrDocument, func(d *operator.LimitsDocument) { d.Operator = "another" })
-		edit("limits that live 25 hours", workercheck.ErrDocument, func(d *operator.LimitsDocument) { d.NotAfter = start.Add(25 * time.Hour) })
-		edit("limits issued a minute from now", workercheck.ErrDocument, func(d *operator.LimitsDocument) {
-			d.IssuedAt, d.NotAfter = start.Add(time.Minute), start.Add(time.Hour)
+		edit("limits of another operator", workercheck.ErrDocument, func(d *limitsv1.Document) { d.Operator = "another" })
+		edit("limits that live 25 hours", workercheck.ErrDocument, func(d *limitsv1.Document) { d.NotAfter = signed.At(start.Add(25 * time.Hour)) })
+		edit("limits issued a minute from now", workercheck.ErrDocument, func(d *limitsv1.Document) {
+			d.IssuedAt, d.NotAfter = signed.At(start.Add(time.Minute)), signed.At(start.Add(time.Hour))
 		})
-		edit("limits of another version", workercheck.ErrDocument, func(d *operator.LimitsDocument) { d.Version = 2 })
-		edit("limits with a negative quantity", workercheck.ErrDocument, func(d *operator.LimitsDocument) { d.Limits.VCPUs = -1 })
-		edit("new limits that have expired", workercheck.ErrExpired, func(d *operator.LimitsDocument) {
-			d.IssuedAt, d.NotAfter = start.Add(-2*time.Hour), start.Add(-time.Hour)
+		edit("limits of another version", workercheck.ErrDocument, func(d *limitsv1.Document) { d.Version = 2 })
+		edit("limits with a negative quantity", workercheck.ErrDocument, func(d *limitsv1.Document) { d.Limits.VCPUs = -1 })
+		edit("new limits that have expired", workercheck.ErrExpired, func(d *limitsv1.Document) {
+			d.IssuedAt, d.NotAfter = signed.At(start.Add(-2*time.Hour)), signed.At(start.Add(-time.Hour))
 		})
 		moved := `{"version":1,"min_reader":1,"operator":"example","team_id":"tabcdefghijkl","seq":2,"not_after":"2026-12-19T06:00:00Z","issued_at":"2026-12-18T06:00:00Z","limits":{"vcpus":64}}`
 		refused(t, "limits with members in another order", b.policy(signed.Limits, seal(t, b, signed.Limits, moved)), workercheck.ErrDocument)
@@ -105,7 +106,7 @@ var policyCases = []ruleCase{
 
 		// Numbers: the highest wins, the same one again changes nothing, and
 		// one number never means two documents.
-		raise := func(d *operator.LimitsDocument) { d.Limits.VCPUs = 6 }
+		raise := func(d *limitsv1.Document) { d.Limits.VCPUs = 6 }
 		third := b.limitsOf(signerTeam, 3, raise)
 		if err := b.policy(signed.Limits, third); err != nil {
 			t.Fatalf("control: limits 3: %v", err)
@@ -123,7 +124,7 @@ var policyCases = []ruleCase{
 	}},
 	{name: "limits-reach-only-their-team", run: func(t *testing.T) {
 		b := newBench(t)
-		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs = 2 }
+		lower := func(d *limitsv1.Document) { d.Limits.VCPUs = 2 }
 		if err := b.policy(signed.Limits, b.limitsOf(b.b.team, 2, lower)); err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +148,7 @@ var policyCases = []ruleCase{
 	}},
 	{name: "lost-reply-across-restart", run: func(t *testing.T) {
 		b := newBench(t)
-		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs = 2 }
+		lower := func(d *limitsv1.Document) { d.Limits.VCPUs = 2 }
 		second := b.limitsOf(b.a.team, 2, lower)
 		settings := seal(t, b, signed.Settings, signedSettings)
 
@@ -218,7 +219,7 @@ var policyCases = []ruleCase{
 			t.Fatal(err)
 		}
 		next := uint64(1)
-		set := func(change func(*operator.LimitsDocument)) {
+		set := func(change func(*limitsv1.Document)) {
 			t.Helper()
 			next++
 			if err := b.policy(signed.Limits, b.limitsOf(b.a.team, next, change)); err != nil {
@@ -244,14 +245,14 @@ var policyCases = []ruleCase{
 			}
 		}
 
-		set(func(d *operator.LimitsDocument) { d.Hold = &operator.LimitsHold{ReasonCode: "review"} })
+		set(func(d *limitsv1.Document) { d.Hold = &limitsv1.Hold{ReasonCode: "review"} })
 		refused(t, "a create for a team the operator holds", b.withShape(b.a, "s1", 1000, gib), workercheck.ErrHeld)
 		stays("held")
 		set(nil)
 		open("after-the-hold")
 
 		b.e.done()
-		set(func(d *operator.LimitsDocument) { d.MinReader, d.Limits.VCPUs = 2, 64 })
+		set(func(d *limitsv1.Document) { d.MinReader, d.Limits.VCPUs = 2, 64 })
 		refused(t, "a create under limits this reader is too old for", b.withShape(b.a, "s2", 1000, gib), workercheck.ErrReader)
 		if acts := b.e.done(); slices.Contains(acts, "limits "+b.a.team.String()) || b.e.limits[b.a.team].VCPUs != 8 {
 			t.Errorf("limits this reader cannot read were put on the machine: %v", acts)

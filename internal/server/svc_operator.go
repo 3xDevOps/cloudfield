@@ -44,19 +44,31 @@ func (s *operatorService) reload(ctx context.Context) error {
 
 func (s *operatorService) Start(ctx context.Context) error {
 	path := filepath.Join(s.d.DataDir, "operator.sock")
-	if st, err := os.Lstat(path); err == nil && st.Mode()&os.ModeSocket != 0 {
-		if err = os.Remove(path); err != nil {
-			return err
-		}
+	if st, err := os.Lstat(path); err == nil && st.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%s is not a socket", path)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	listener, err := net.Listen("unix", path)
+	// Bind privately so only the server can connect before chmod.
+	stage, err := os.MkdirTemp(s.d.DataDir, ".o")
 	if err != nil {
 		return err
 	}
-	if err = os.Chmod(path, 0600); err != nil {
+	defer func() { _ = os.Remove(stage) }()
+	tmp := filepath.Join(stage, "s")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: tmp, Net: "unix"})
+	if err != nil {
+		return err
+	}
+	if err = os.Chmod(tmp, 0600); err != nil {
 		_ = listener.Close()
 		return err
 	}
+	if err = os.Rename(tmp, path); err != nil {
+		_ = listener.Close()
+		return err
+	}
+	listener.SetUnlinkOnClose(false)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/operator", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -79,6 +91,7 @@ func (s *operatorService) Start(ctx context.Context) error {
 		slog.Warn("operator file refused", "error", last)
 	}
 	s.wg.Go(func() {
+		defer func() { _ = os.Remove(path) }()
 		if err := s.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("serve operator status", "error", err)
 		}

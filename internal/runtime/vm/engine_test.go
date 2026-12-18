@@ -121,6 +121,43 @@ func TestCreateRefusesAMissingImage(t *testing.T) {
 	}
 }
 
+func TestLargeGuestKernelArgs(t *testing.T) {
+	cfg := guest.Config{MemoryLimit: 8 << 30, Swap: 2 << 30}
+	base, err := cfg.KernelArgs(cmdlineBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, argsErr := guestKernelArgs(cfg); argsErr != nil || got != base {
+		t.Fatalf("ordinary guest: %q, %v", got, argsErr)
+	}
+	cfg.MemoryLimit, cfg.Swap = 16<<30, 4<<30
+	line, err := guestKernelArgs(cfg)
+	if err != nil || !strings.Contains(line, " dhash_entries=2097152 ihash_entries=1048576 ") {
+		t.Fatalf("large guest: %q, %v", line, err)
+	}
+	parsed, err := guest.ParseCmdline(line)
+	if err != nil || parsed.MemoryLimit != cfg.MemoryLimit || parsed.Swap != cfg.Swap {
+		t.Fatalf("large guest limits: %+v, %v", parsed, err)
+	}
+	// A long mount list takes precedence over the optional table sizes.
+	for {
+		cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeShare, Source: "src", Target: "/target"})
+		if _, argsErr := cfg.KernelArgs(cmdlineBase); errors.Is(argsErr, guest.ErrCmdlineTooLong) {
+			cfg.Mounts = cfg.Mounts[:len(cfg.Mounts)-1]
+			break
+		} else if argsErr != nil {
+			t.Fatal(argsErr)
+		}
+	}
+	base, err = cfg.KernelArgs(cmdlineBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, argsErr := guestKernelArgs(cfg); argsErr != nil || got != base {
+		t.Fatalf("long mount list: %q, %v", got, argsErr)
+	}
+}
+
 func TestStartBootsTheVMInItsUnit(t *testing.T) {
 	h := newHarness(t)
 	home := t.TempDir()

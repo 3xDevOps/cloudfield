@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -308,10 +309,10 @@ func (b *bench) removal(id string, team teamkey.Key, epoch, seq int64) string {
 
 // limitsOf is team's limits document numbered seq, issued at start for 24
 // hours: 8 vCPUs and 16 GiB, after change.
-func (b *bench) limitsOf(team teamkey.Key, seq uint64, change func(*operator.LimitsDocument)) string {
-	d := operator.LimitsDocument{
+func (b *bench) limitsOf(team teamkey.Key, seq uint64, change func(*limitsv1.Document)) string {
+	d := limitsv1.Document{
 		Version: 1, MinReader: 1, Operator: operatorName, TeamID: team.String(), Seq: seq,
-		IssuedAt: start, NotAfter: start.Add(24 * time.Hour),
+		IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(24 * time.Hour)),
 		Limits: operator.Limits{AwakeSessions: 5, VCPUs: 8, MemoryBytes: 16 * gib, DiskBytes: 100 * gib},
 	}
 	if change != nil {

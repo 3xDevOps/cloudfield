@@ -644,8 +644,8 @@ func TestOperatorSessionBootLimits(t *testing.T) {
 		cpu    float64
 		memory int64
 	}{
-		{"defaults", &domain.Run{}, 4, 16 << 30},
-		{"requested", &domain.Run{Limits: domain.RunLimits{CPUs: 12, MemoryBytes: 4 << 30}}, 4, 4 << 30},
+		{"defaults", &domain.Run{}, 2, 8000000000},
+		{"requested", &domain.Run{Limits: domain.RunLimits{CPUs: 12, MemoryBytes: 4 << 30}}, 2, 4 << 30},
 		{"member environment", nil, 8, 8 << 30},
 	} {
 		got, err := e.sched.runLimits(t.Context(), tt.run)

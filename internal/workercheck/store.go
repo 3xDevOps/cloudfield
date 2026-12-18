@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/operator"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 )
 
 // State is everything a worker must still know after a restart.
@@ -35,8 +35,8 @@ type State struct {
 	Leases map[string]PlacementLease `json:"leases,omitempty"`
 	// Limits is the limits document with the highest seq taken for each
 	// team, and Settings the cell's.
-	Limits   map[string]operator.LimitsDocument `json:"limits,omitempty"`
-	Settings *SettingsDocument                  `json:"settings,omitempty"`
+	Limits   map[string]limitsv1.Document `json:"limits,omitempty"`
+	Settings *SettingsDocument            `json:"settings,omitempty"`
 }
 
 // UsedGrant is a journal entry. Digest is of the whole signed grant.
