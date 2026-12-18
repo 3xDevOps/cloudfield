@@ -329,8 +329,8 @@ func TestAServerRestartTakesUpASubsessionBesideItsSession(t *testing.T) {
 	if again != linked+1 || !maps.Equal(relinked, links) {
 		t.Fatalf("sockets linked %d times as %v, want once more than %d and as before, %v", again, relinked, linked, links)
 	}
-	if got := vms.guest.made(); len(got) != calls {
-		t.Fatalf("the restart made the guest calls %v, want none: the helper stands", got[calls:])
+	if got := vms.guest.made()[calls:]; !slices.Equal(got, []string{"thaw"}) {
+		t.Fatalf("the restart made the guest calls %v, want a thaw alone: the helper stands", got)
 	}
 	next.mu.Lock()
 	host, helper := next.runs[parent.ID], next.runs[child.ID]
@@ -344,8 +344,8 @@ func TestAServerRestartTakesUpASubsessionBesideItsSession(t *testing.T) {
 	if err = next.Kill(t.Context(), child.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := vms.guest.made(), []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls:], want) {
-		t.Fatalf("guest calls of the subsession's end = %v, want %v", got[calls:], want)
+	if got, want := vms.guest.made(), []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls+1:], want) {
+		t.Fatalf("guest calls of the subsession's end = %v, want %v", got[calls+1:], want)
 	}
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the subsession's end = %s, want removed", slot.State)
@@ -383,8 +383,8 @@ func TestAServerRestartEndsASubsessionItCannotTakeUp(t *testing.T) {
 		got, getErr := e.db.GetRun(t.Context(), child.ID)
 		return getErr == nil && got.Status == domain.RunInterrupted && e.slot(t, child.ID).State == store.HelperRemoved
 	})
-	if got, want := vms.guest.made(), []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls:], want) {
-		t.Fatalf("guest calls after the restart = %v, want the end's %v", got[calls:], want)
+	if got, want := vms.guest.made(), []string{"thaw", "quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls:], want) {
+		t.Fatalf("guest calls after the restart = %v, want a thaw and the end's %v", got[calls:], want)
 	}
 	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
 		t.Fatalf("session after the restart = %+v, %v; want it open", got, getErr)

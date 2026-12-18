@@ -450,6 +450,68 @@ func TestKVMHelperRestart(t *testing.T) {
 	}
 }
 
+// TestKVMHelperReportPublishes has a subsession beside its session report
+// with a file it did not commit. The report commits and parks the file and
+// publishes the subsession's branch in the workspace's repository, and the
+// helper runs on: its agent answers the next prompt. A second report, after
+// the thaw, parks and publishes again, and the subsession's end publishes
+// what it parks.
+func TestKVMHelperReportPublishes(t *testing.T) {
+	e, vms, _, child, _, hid := kvmHelperPair(t)
+	repo, err := e.cfg.Git.(*gitengine.Engine).InitWorkspaceRepo(t.Context(), e.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.db.GetRun(t.Context(), child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + run.Branch
+	published := func(file string) string {
+		t.Helper()
+		var head string
+		waitFor(t, "the subsession's branch to hold "+file, func() bool {
+			if exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", ref+":"+file).Run() != nil {
+				return false
+			}
+			head = kvmHostGit(t, repo, "rev-parse", ref)
+			return true
+		})
+		return head
+	}
+	report := func(id, file string) string {
+		t.Helper()
+		kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > "+file)
+		if err := e.sched.FinishReported(t.Context(), child.ID, id, domain.RunCompleted, time.Now().UTC()); err != nil {
+			t.Fatalf("report %s: %v", id, err)
+		}
+		head := published(file)
+		waitFor(t, "the slot to name the published commit", func() bool { return kvmSlot(t, e, child.ID).Head == head })
+		if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperPlaced {
+			t.Fatalf("slot after report %s = %+v, want placed", id, slot)
+		}
+		return head
+	}
+	first := report("report-1", "first-report")
+	if first == child.BaseCommit {
+		t.Fatalf("the published branch is still at the base %s", first)
+	}
+	if _, err = e.sched.Inject(t.Context(), child.ID, e.member.ID, domain.AgentPrompt{Text: "after the report"}, false, nil); err != nil {
+		t.Fatalf("a prompt after the report: %v", err)
+	}
+	waitItems(t, e.sched, child.ID, "the turn after the report", turnEnded("end_turn", 2))
+	if second := report("report-2", "second-report"); second == first {
+		t.Fatalf("the second report left the branch at %s", second)
+	}
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > at-the-end")
+	if err = e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("end the subsession: %v", err)
+	}
+	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperRemoved || slot.Head != published("at-the-end") {
+		t.Fatalf("slot after the end = %+v, want removed at the published commit", slot)
+	}
+}
+
 // TestKVMHelperVMKilled kills the VM of a session under a live helper with
 // an uncommitted file. The session's end boots the VM from its disks,
 // where the guest places the helper again from its record, commits and

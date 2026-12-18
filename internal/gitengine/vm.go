@@ -317,7 +317,19 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return e.publishVMHead(ctx, run, meta, head)
+	return e.publishVMHead(ctx, run, run, meta, head)
+}
+
+// PublishHelperBranch publishes head as the branch of run, a subsession
+// that runs beside session host and has no checkout of its own. The commit
+// comes from host's checkout, where the park of run's tree left it, and the
+// branch moves as PublishRunBranch moves a session's.
+func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID, head string) (string, error) {
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return "", err
+	}
+	return e.publishVMHead(ctx, run, host, meta, head)
 }
 
 // removeVMCheckout deletes the checkout's disk and identity. Its snapshot

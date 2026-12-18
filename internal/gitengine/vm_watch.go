@@ -269,7 +269,7 @@ func (w *vmWatch) follow() (bool, error) {
 		case ev.Diff != nil:
 			failure = w.record(ev.Diff)
 		default:
-			_, failure = w.e.publishVMHead(w.ctx, w.run, w.meta, ev.Head)
+			_, failure = w.e.publishVMHead(w.ctx, w.run, w.run, w.meta, ev.Head)
 		}
 		if failure != nil {
 			if now := time.Now(); now.Sub(w.lastWarn) >= diffWarnInterval {
@@ -637,7 +637,7 @@ func sessionText(s string) string {
 // its checkout's HEAD moved to: the server copies the commit's objects from
 // the VM and imports them into the workspace repo, as publishRunBranch does
 // from a checkout on its own disk.
-func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string) (string, error) {
+func (e *Engine) publishVMHead(ctx context.Context, run, from domain.RunID, meta runMeta, head string) (string, error) {
 	if !validObjectID(head) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidObjectID, head)
 	}
@@ -736,7 +736,7 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The copy into the session's store is bounded by what one copy may
 	// bring, not by the workspace's bound, so a HEAD that bound refuses is
 	// staged in the store, which a stopped VM's later publish reads.
-	if err = e.fetchVMObjects(ctx, run, meta, store, []string{head}, haves, maxVMHistoryBytes); err != nil {
+	if err = e.fetchVMObjects(ctx, run, from, meta, store, []string{head}, haves, maxVMHistoryBytes); err != nil {
 		if errors.Is(err, errPackTooLarge) {
 			// No copy can bring this HEAD: a publish of what is staged does
 			// not wait for it, and cleanup keeps the disk for it.

@@ -78,7 +78,13 @@ func (f *fakeHelperGuest) FreezeHelper(ctx context.Context, _ guest.HelperRef, f
 	if frozen {
 		return f.did(ctx, "freeze")
 	}
-	return f.did(ctx, "thaw")
+	err := f.did(ctx, "thaw")
+	// A thawed helper's trees may change again, so the guest parks none
+	// before the next quiesce.
+	f.mu.Lock()
+	f.quiesced = f.quiesced && err != nil
+	f.mu.Unlock()
+	return err
 }
 func (f *fakeHelperGuest) QuiesceHelper(ctx context.Context, _ guest.HelperRef) error {
 	err := f.did(ctx, "quiesce")

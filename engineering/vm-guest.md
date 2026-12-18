@@ -2299,6 +2299,29 @@ run, with where the work is: on the run's branch in the parent's checkout,
 or under the ref `Park` kept it at. A start that fails after step 1 ends
 the same way. The row ends `removed` and frees its place.
 
+The run's branch in the workspace's repository moves only by a publish
+from the parent's checkout: the run has no checkout of its own
+(`gitengine.Engine.PublishHelperBranch` copies the parked commit from the
+parent's VM and moves the branch as a session's publish does). Three
+things publish it:
+
+- A report of success or failure by a subsession that stays open
+  (`FinishReported`). `publishHelper` commits what the tree holds, makes
+  `QuiesceHelper` and `Park` without discard, thaws the helper whatever
+  the park answered, records the parked commit on the row and publishes
+  it. The row stays `placed` and the subsession runs on. A commit, park
+  or publish that fails is noted on the subsession with its error and
+  changes nothing of the report. A thaw frees the guest's park markers,
+  so the next report or the end parks again.
+- The parent's `child.fetch`, the same way, before it fetches the branch.
+- Every end that parked a commit, after `RemoveHelper`. A publish that
+  fails there holds no end: the note on the run says the commit is in the
+  parent's checkout and gives the error.
+
+A helper that does not thaw after a report's park answers no prompt, so
+the subsession is ended as interrupted: the end above thaws it for its
+commit, or removes it.
+
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
 commits and parks each helper's, and a park that is refused keeps the
@@ -2364,7 +2387,8 @@ that are not `removed`, which runs are helpers beside each. It then takes
 up each helper whose row is `placed` and whose host runs
 (`recoverHelper`): it links the sockets again from the run's record,
 attaches to the main process and reaches the agent's keeper. The guest
-is asked for nothing: the helper stands as it was. A helper it cannot
+is asked only to thaw the helper, which a publish the last server did not
+finish may have left held still. A helper it cannot
 take up, because the host is paused, asleep or ending, the links fail or
 the keeper does not answer, ends as interrupted by the end above, which
 parks its work and frees the place, and waits while the guest does not

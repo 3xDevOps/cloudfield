@@ -146,6 +146,14 @@ func (s *Scheduler) attachHelper(ctx context.Context, entry *supervised, sc side
 	if !up {
 		return fmt.Errorf("session %s, which it runs beside, is not running", slot.Host)
 	}
+	// A publish the last server did not finish left the helper held still.
+	g, err := hr.HelperGuest(ctx, slot.Host)
+	if err == nil {
+		err = g.FreezeHelper(ctx, ref, false)
+	}
+	if err != nil {
+		return fmt.Errorf("let it run on: %w", err)
+	}
 	if err = hr.LinkHelperSockets(slot.Host, sc.HelperLinks); err != nil {
 		return fmt.Errorf("link its sockets: %w", err)
 	}

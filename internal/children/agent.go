@@ -426,12 +426,21 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	if _, err = s.attached(ctx, c.RunID); err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
-	if !r.Status.Terminal() && r.SandboxReleasedAt == nil {
-		if _, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID); err != nil {
-			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
+	// A subsession beside its parent has no checkout the git engine could
+	// publish from: the scheduler publishes what its tree holds.
+	beside, err := s.cfg.Runs.PublishHelper(ctx, c.RunID)
+	switch {
+	case beside:
+	case err != nil:
+	case !r.Status.Terminal() && r.SandboxReleasedAt == nil:
+		_, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID)
+	default:
+		if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
+			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's kept commits: %w", err))
 		}
-	} else if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
-		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's kept commits: %w", err))
+	}
+	if err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
 	}
 	if _, err = s.attached(ctx, c.RunID); err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)

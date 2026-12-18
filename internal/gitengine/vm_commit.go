@@ -90,7 +90,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 			haves = append(haves, strings.TrimSpace(out))
 		}
 	}
-	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, haves, limit); err != nil {
+	if err = e.fetchVMObjects(ctx, run, run, meta, store, []string{tree, head}, haves, limit); err != nil {
 		if limit < bound && errors.Is(err, errPackTooLarge) {
 			return "", fmt.Errorf("gitengine: session %s: %w: its changes are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, limit, err)
 		}

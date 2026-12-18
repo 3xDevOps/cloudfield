@@ -1,0 +1,131 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// commitInHelper commits what the tree of helper id holds, as a process of
+// that helper.
+func (s *Scheduler) commitInHelper(ctx context.Context, id runtime.ID, message string) error {
+	code, _, errOut, err := s.cfg.Runtime.Exec(ctx, id, []string{"/bin/sh", "-c", helperCommitScript, "commit", message}, s.cfg.WorktreeMount)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
+	}
+	return err
+}
+
+// PublishHelper publishes the work of run where run is a subsession beside
+// its session, which has no checkout the git engine could publish from, and
+// reports whether it is one.
+func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, error) {
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	if entry == nil || entry.helper == nil {
+		return false, nil
+	}
+	return true, s.publishHelper(ctx, entry, commitPrefix(domain.RunRunning)+taskLine(entry.task))
+}
+
+// publishReportedHelper publishes what entry's helper holds when its
+// subsession reports an outcome, and says so on the subsession when it
+// could not: the report stands either way.
+func (s *Scheduler) publishReportedHelper(entry *supervised, outcome domain.RunStatus) {
+	defer s.wg.Done()
+	ctx := s.superCtx
+	err := s.publishHelper(ctx, entry, commitPrefix(outcome)+taskLine(entry.task))
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	slog.Warn("scheduler: publish a subsession's work at its report", "run", entry.runID, "error", err)
+	s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", fmt.Sprintf(
+		"This subsession's work was not published when it reported: %v. It stays in the subsession's tree, and its next report or its end publishes it.", err))
+}
+
+// publishHelper commits what the tree of entry's helper holds, parks it in
+// its session's checkout and publishes its branch from there. The helper
+// runs on: it is held still for the park alone and thawed whatever the
+// park answered. One that an end has taken, or that has no place, is left
+// to that end.
+func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, commit string) error {
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return err
+	}
+	defer entry.lifecycleMu.Unlock()
+	hr, slots := s.cfg.Helpers, s.cfg.HelperSlots
+	if hr == nil || slots == nil {
+		return nil
+	}
+	slot, err := slots.GetHelperSlot(ctx, entry.runID)
+	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State != store.HelperPlaced {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	host := s.runs[slot.Host]
+	var hostVM runtime.ID
+	if host != nil && host.runsHelpersLocked() {
+		hostVM = host.containerID
+	}
+	s.mu.Unlock()
+	if hostVM == "" {
+		return fmt.Errorf("session %s, which it runs beside, is not running", slot.Host)
+	}
+	defer s.needGuest(hostVM)()
+	g, err := hr.HelperGuest(ctx, slot.Host)
+	if err != nil {
+		return err
+	}
+	git, err := hr.HelperGit(ctx, slot.Host)
+	if err != nil {
+		return err
+	}
+	ref := guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation}
+	id := hr.HelperID(slot.Host, ref)
+	// Nothing is started in a helper whose environment the VM's record does
+	// not hold: what it committed itself is parked.
+	kept, err := hr.HelperEnvKept(id)
+	if err != nil {
+		return err
+	}
+	if kept {
+		if err = s.commitInHelper(ctx, id, commit); err != nil {
+			return fmt.Errorf("commit the subsession's work in its tree: %w", err)
+		}
+	}
+	ender := helperEnder{guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() }}
+	var parked guest.Parked
+	err = ender.call(ctx, ender.limits.Quiesce, func(ctx context.Context) error { return g.QuiesceHelper(ctx, ref) })
+	if err == nil {
+		parked, err = ender.park(ctx, ref, string(slot.Run), false)
+	}
+	if thawErr := ender.call(ctx, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) }); thawErr != nil {
+		// A helper left held still answers no prompt. Its end thaws it, or
+		// removes it, and a server that starts thaws the helpers it takes up.
+		if ctx.Err() == nil {
+			_, endErr := s.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "the subsession was held still to publish its work and did not start again", Prefix: commitPrefix(domain.RunInterrupted)}, nil)
+			thawErr = errors.Join(thawErr, endErr)
+		}
+		return errors.Join(err, fmt.Errorf("let the subsession run on: %w", thawErr))
+	}
+	if err != nil || parked.Head == "" {
+		return err
+	}
+	if err = slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, ender.now()); err != nil {
+		return err
+	}
+	_, err = s.cfg.Git.PublishHelperBranch(ctx, slot.Run, slot.Host, parked.Head)
+	return err
+}

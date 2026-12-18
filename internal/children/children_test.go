@@ -59,6 +59,10 @@ type fakeRuns struct {
 	killed     []domain.RunID
 	closed     []domain.RunID
 	paused     map[domain.RunID]bool
+	// helpers are the subsessions that run beside their parent, and
+	// helpersPublished those PublishHelper published.
+	helpers          map[domain.RunID]bool
+	helpersPublished []domain.RunID
 	// full is the capacity refusal every launch gets while set, and
 	// attempts counts the launches asked for.
 	full     error
@@ -161,6 +165,13 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 }
 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }
+
+func (f *fakeRuns) PublishHelper(_ context.Context, run domain.RunID) (bool, error) {
+	if f.helpers[run] {
+		f.helpersPublished = append(f.helpersPublished, run)
+	}
+	return f.helpers[run], nil
+}
 
 func (f *fakeRuns) WakeRefusal(agent string, mode domain.LaunchMode) error {
 	return agentharness.WakeRefusal(agent, mode)
@@ -2267,6 +2278,23 @@ func TestFetchOfASubsessionHandedOffMeanwhileIsRefused(t *testing.T) {
 	var pe *protocol.Error
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || h.git.fetches != 0 {
 		t.Fatalf("fetch of a subsession handed off meanwhile = %v with %d fetches, want denied with none", err, h.git.fetches)
+	}
+}
+
+func TestFetchOfASubsessionBesideItsParentPublishesWhatItsTreeHolds(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	id := domain.RunID(child.RunID)
+	h.runs.helpers = map[domain.RunID]bool{id: true}
+	h.git.published = func() { t.Error("the git engine was asked to publish from a checkout the subsession does not have") }
+	if _, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.runs.helpersPublished, []domain.RunID{id}) || h.git.fetches != 1 {
+		t.Fatalf("published %v with %d fetches, want %s published and one fetch", h.runs.helpersPublished, h.git.fetches, id)
 	}
 }
 

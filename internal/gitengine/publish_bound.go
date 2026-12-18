@@ -752,7 +752,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			if vmHead, err = g.Head(ctx, string(run)); err != nil {
 				err = fmt.Errorf("ask its VM for its HEAD: %w", vmErr(err))
 			} else {
-				_, err = e.publishVMHead(ctx, run, meta, vmHead)
+				_, err = e.publishVMHead(ctx, run, run, meta, vmHead)
 			}
 		}
 	}

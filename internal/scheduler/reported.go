@@ -230,7 +230,15 @@ func (s *Scheduler) FinishReported(ctx context.Context, run domain.RunID, report
 		return err
 	}
 	if entry.launchMode.Interactive() {
-		return outboxFenced(run, reportID, s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt))
+		first := entry.idleReportID != reportID
+		err := s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt)
+		if err == nil && first && entry.idleReportID == reportID && entry.helper != nil {
+			// A helper's work is in its session's VM alone until it is
+			// published; one that ends at its report is published by its end.
+			s.wg.Add(1)
+			go s.publishReportedHelper(entry, outcome)
+		}
+		return outboxFenced(run, reportID, err)
 	}
 	if entry.reported == outcome {
 		return nil

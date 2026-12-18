@@ -267,13 +267,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			}
 		}
 		if commits {
-			commitIn := func() error {
-				code, _, errOut, execErr := s.cfg.Runtime.Exec(ctx, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
-				if execErr == nil && code != 0 {
-					execErr = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
-				}
-				return execErr
-			}
+			commitIn := func() error { return s.commitInHelper(ctx, hr.HelperID(slot.Host, ref), commit) }
 			err = commitIn()
 			// FAILED_PRECONDITION is the guest's answer for a helper that
 			// takes no process: one frozen, as under a pause, which a thaw
@@ -319,6 +313,11 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	}
 	if err != nil {
 		return ended, up, err
+	}
+	if up && ended.Head != "" {
+		// The session's checkout holds the commit either way, and the note
+		// on the subsession says where: a publish that fails holds no end.
+		_, ended.Unpublished = s.cfg.Git.PublishHelperBranch(ctx, slot.Run, slot.Host, ended.Head)
 	}
 	hr.ForgetHelper(hr.HelperID(slot.Host, ref))
 	s.mu.Lock()

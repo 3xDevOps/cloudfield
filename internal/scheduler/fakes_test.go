@@ -830,6 +830,10 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
+	// helperPublished are the subsession branches published from their
+	// session's checkout, and helperPublishErr what that answers instead.
+	helperPublished  []string
+	helperPublishErr error
 	// switched is the spare checkouts moved to another base, and
 	// switchErr what that answers instead.
 	switched  []string
@@ -1170,6 +1174,16 @@ func (g *fakeGit) commitSignings(run domain.RunID) []bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.signed[run])
+}
+
+func (g *fakeGit) PublishHelperBranch(_ context.Context, run, host domain.RunID, head string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.helperPublishErr != nil {
+		return "", g.helperPublishErr
+	}
+	g.helperPublished = append(g.helperPublished, fmt.Sprintf("%s from %s at %s", run, host, head))
+	return head, nil
 }
 
 func (g *fakeGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {

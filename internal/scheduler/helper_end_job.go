@@ -110,6 +110,13 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 	case ended.Head != "":
 		lines = append(lines, fmt.Sprintf("This subsession's work, commit %s, is on its branch in the checkout of session %s.", ended.Head, host))
 	}
+	switch {
+	case !up || ended.Head == "":
+	case ended.Unpublished != nil:
+		lines = append(lines, fmt.Sprintf("It was not published to the workspace's repository: %v.", ended.Unpublished))
+	default:
+		lines = append(lines, "It is published on this subsession's branch in the workspace's repository.")
+	}
 	if len(ended.Kept) > 0 {
 		lines = append(lines, "The home already held these files of its conversations from another session and kept its own: "+strings.Join(ended.Kept, ", ")+".")
 	}

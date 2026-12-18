@@ -393,7 +393,7 @@ func TestThePruneKeepsAHeadAClientMovedTheBranchTo(t *testing.T) {
 	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
 	r.receive(t)
-	if _, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, r.base); err != nil {
+	if _, err := r.e.publishVMHead(context.Background(), baseRun, baseRun, r.meta, r.base); err != nil {
 		t.Fatal(err)
 	}
 	// The publish leaves the client's commit on the branch; the branch then
@@ -417,7 +417,7 @@ func TestThePruneKeepsAClientCommitAVMStagedWithoutACopy(t *testing.T) {
 	r.commit(t, "add y.txt")
 	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if _, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, head); err != nil {
+	if _, err := r.e.publishVMHead(context.Background(), baseRun, baseRun, r.meta, head); err != nil {
 		t.Fatal(err)
 	}
 	r.receive(t)
@@ -442,10 +442,10 @@ func TestThePruneKeepsWhatAPublishOnAClientsCommitBorrows(t *testing.T) {
 	r.commit(t, "add z.txt")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
 	ctx := context.Background()
-	if _, err := r.e.publishVMHead(ctx, baseRun, r.meta, head); err != nil {
+	if _, err := r.e.publishVMHead(ctx, baseRun, baseRun, r.meta, head); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.e.publishVMHead(ctx, baseRun, r.meta, r.base); err != nil {
+	if _, err := r.e.publishVMHead(ctx, baseRun, baseRun, r.meta, r.base); err != nil {
 		t.Fatal(err)
 	}
 	if tip := gitOutput(t, r.repo, "rev-parse", branch); tip != r.base {

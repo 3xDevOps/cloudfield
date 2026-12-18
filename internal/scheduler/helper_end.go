@@ -66,6 +66,8 @@ type helperEnded struct {
 	// Uncommitted is a saving end that could start no commit in the
 	// helper and left behind what its tree held uncommitted.
 	Uncommitted bool
+	// Unpublished is why Head did not reach the workspace's repository.
+	Unpublished error
 }
 
 // errQuiesce is an end that stopped before anything of the helper was
