@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -454,7 +453,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	if intent.Disk {
 		resume = releasedLimitNote
 	}
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, intent.Actor, events.TimelineNote, note+resume)
+	s.publishAgentNote(ctx, entry.workspaceID, entry.runID, intent.Actor, note+resume)
 	return true, intent.StartAfter
 }
 

@@ -149,6 +149,9 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (ID, error) {
 	if err := spec.Validate(); err != nil {
 		return "", err
 	}
+	if slices.ContainsFunc(spec.Mounts, func(m Mount) bool { return m.Hidden != "" }) {
+		return "", errors.New("docker runtime: a mount has hidden paths, which only a session VM hides")
+	}
 	if slices.ContainsFunc(spec.Mounts, func(m Mount) bool { return m.Subpath != "" }) {
 		if err := d.CheckSubpathAPI(ctx); err != nil {
 			return "", err
@@ -175,11 +178,6 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (ID, error) {
 	cgroupParent, err := d.cgroupParent(ctx)
 	if err != nil {
 		return "", err
-	}
-	for _, m := range spec.Mounts {
-		if err = WriteHidden(m); err != nil {
-			return "", err
-		}
 	}
 	cfg, hostCfg := d.containerConfig(spec, containerRuntime)
 	hostCfg.CgroupParent = cgroupParent

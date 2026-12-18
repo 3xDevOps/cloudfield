@@ -243,10 +243,14 @@ type Mount struct {
 	// Port, for a directory holding one socket, is where programs in a
 	// session VM also reach that socket: 127.0.0.1:Port. Docker ignores it.
 	Port uint16 `json:",omitempty"`
+	// NoSymlinks refuses Subpath when any part of it is a symlink, at every
+	// lookup a session VM makes. Docker resolves Subpath once, at container
+	// start, and ignores it.
+	NoSymlinks bool `json:",omitempty"`
 	// Hidden holds paths relative to HostPath the sandbox never sees, one
-	// per line, on an Overlay mount only; a string keeps Mount comparable.
-	// Docker writes HiddenPlaceholder over each in the overlay's upper
-	// layer; a session VM's file service answers each as absent.
+	// per line; a string keeps Mount comparable. Only a session VM's file
+	// service hides them, answering each as absent with everything beneath
+	// it: Docker refuses such a mount.
 	Hidden string `json:",omitempty"`
 }
 
@@ -257,10 +261,6 @@ func (m Mount) HiddenPaths() []string {
 	}
 	return strings.Split(m.Hidden, "\n")
 }
-
-// HiddenPlaceholder is what a sandbox reads at a Hidden path of a Docker
-// overlay.
-const HiddenPlaceholder = "# This carried session has no GitHub login. Push with\n# git push origin HEAD:<branch>; see cloudfield-internal skill git.\n"
 
 // MountKind names what a mount holds.
 type MountKind string

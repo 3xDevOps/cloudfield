@@ -359,7 +359,8 @@ func componentOwner(name string) (kind, key string) {
 	case schedulerDir:
 		if run, ok := strings.CutPrefix(rest, vmDatabasesDir+"/"); ok {
 			run, _, _ = strings.Cut(run, "/")
-			return "vm-db", run
+			// A session's carried starts have a state disk of their own.
+			return "vm-db", strings.TrimSuffix(run, ".carried")
 		}
 		return "other", ""
 	case databaseFile, databaseFile + "-wal", databaseFile + "-shm", newDatabase, newDatabase + "-wal", newDatabase + "-shm":

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -50,9 +51,9 @@ type MountPolicy struct {
 	// caller vouches for the pair's provenance; the child must appear after
 	// its parent in the mount list.
 	AllowedNestings map[string]string
-	// HiddenAnywhere allows Hidden on a mount that is no overlay: only a
-	// session VM's file service answers such a path as absent.
-	HiddenAnywhere bool
+	// Hidden allows a mount's Hidden paths: the runtime is a session VM,
+	// whose file service answers each as absent.
+	Hidden bool
 }
 
 // ValidateMounts checks every mount against policy and reports the first
@@ -165,7 +166,7 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 				return fmt.Errorf("runtime: mount %d: %w", i, err)
 			}
 		}
-		if err := validateHidden(m, policy.HiddenAnywhere); err != nil {
+		if err := validateHidden(m, policy.Hidden); err != nil {
 			return fmt.Errorf("runtime: mount %d: %w", i, err)
 		}
 		if worktreeHost != "" && (mounted == worktreeHost ||
@@ -254,4 +255,22 @@ func withinHost(child, parent string) bool {
 		return false
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// validateHidden refuses Hidden paths where nothing hides them: outside a
+// session VM, and on a mount the VM's file service does not serve whole and
+// writable from the host.
+func validateHidden(m Mount, allowed bool) error {
+	if m.Hidden == "" {
+		return nil
+	}
+	if !allowed || m.Overlay != "" || m.Kind != "" || m.Subpath != "" {
+		return errors.New("hidden paths need a directory a session VM's file service serves")
+	}
+	for _, h := range m.HiddenPaths() {
+		if h == "" || h == "." || !filepath.IsLocal(h) || path.Clean(h) != h {
+			return fmt.Errorf("hidden path %q is not a clean path under the mount", h)
+		}
+	}
+	return nil
 }

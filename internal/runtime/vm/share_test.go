@@ -47,7 +47,7 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 	checkouts := []runtime.Mount{{HostPath: checkout, ContainerPath: "/workspace"}}
 	mounts := []runtime.Mount{
 		{HostPath: memberHome, ContainerPath: "/root", Overlay: filepath.Join(dir, "overlay")},
-		{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json", Kind: runtime.MountPinned},
+		{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json", Kind: runtime.MountPinned, NoSymlinks: true},
 		{HostPath: bin, ContainerPath: "/opt/aether/aether-server", ReadOnly: true, Kind: runtime.MountServerBinary},
 		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
 		{HostPath: signing, ContainerPath: "/run/aether-signing", ReadOnly: true},
@@ -59,13 +59,13 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []share{{Source: checkout}}; !reflect.DeepEqual(p.shares, want) {
+	if want := []share{{Source: checkout}}; !slices.Equal(p.shares, want) {
 		t.Errorf("virtio-fs shares = %+v", p.shares)
 	}
 	wantHome := []home.Share{
-		{Source: memberHome, ReadOnly: true}, {Source: memberHome, Subpath: ".claude/.credentials.json"}, {Source: coord, ReadOnly: true},
+		{Source: memberHome, ReadOnly: true}, {Source: memberHome, Subpath: ".claude/.credentials.json", NoSymlinks: true}, {Source: coord, ReadOnly: true},
 	}
-	if !reflect.DeepEqual(p.home, wantHome) {
+	if !slices.Equal(p.home, wantHome) {
 		t.Errorf("file service shares = %+v", p.home)
 	}
 	wantMounts := []guest.Mount{
@@ -142,5 +142,16 @@ func TestPlanMountsGivesASocketALoopbackPortAndSeedsStateMounts(t *testing.T) {
 	}
 	if _, err = planMounts(nil, []runtime.Mount{{ContainerPath: "/root/.x/login", Kind: runtime.MountSeed}}, false, dir, nil); err == nil {
 		t.Error("a seed no state mount covers was planned")
+	}
+}
+
+func TestPlanMountsHandsHiddenPathsToTheFileService(t *testing.T) {
+	dir := t.TempDir()
+	p, err := planMounts(nil, []runtime.Mount{{HostPath: dir, ContainerPath: "/root", Hidden: ".ssh\n.config/gh/hosts.yml"}}, false, dir, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.home) != 1 || p.home[0].Hidden != ".ssh\n.config/gh/hosts.yml" || p.home[0].ReadOnly {
+		t.Errorf("the file service's shares = %+v, want the home, writable, with its two hidden paths", p.home)
 	}
 }

@@ -66,7 +66,7 @@ func TestRequestDecisions(t *testing.T) {
 		if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "git push --force-with-lease origin HEAD:fix-login-form within the hour") {
 			t.Fatalf("messages %+v", msgs)
 		}
-		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada allowed the force push of fix-login-form (o1..n1)." {
+		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada allowed the force push of fix-login-form (o1..n1)." || !notes[0].AgentNamed {
 			t.Fatalf("notes %+v", notes)
 		}
 		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "other"); ok {
@@ -268,6 +268,14 @@ func TestRequestDecisions(t *testing.T) {
 	})
 }
 
+func TestWithinWordsTheWindow(t *testing.T) {
+	for d, want := range map[time.Duration]string{time.Hour: "within the hour", 30 * time.Minute: "within 30 minutes"} {
+		if got := carry.Within(d); got != want {
+			t.Errorf("Within(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 func TestMergeWhileLiftedMergesAndAfterUndoRequests(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -279,7 +287,7 @@ func TestMergeWhileLiftedMergesAndAfterUndoRequests(t *testing.T) {
 		}
 	}
 	lifted(false)
-	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Lift(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	lifted(true)
@@ -289,7 +297,7 @@ func TestMergeWhileLiftedMergesAndAfterUndoRequests(t *testing.T) {
 	if msgs := f.sessions.Messages(); len(msgs) != 1 || msgs[0].Text != "Ada let this session tree merge with their GitHub login; cloudfield-internal pr merge now merges." {
 		t.Fatalf("lift messages %+v", msgs)
 	}
-	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Undo(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	lifted(false)
@@ -342,15 +350,27 @@ func TestCarriedMailRule(t *testing.T) {
 	if refused, err = f.svc.RefuseMail(ctx, confined.ID, plain.ID, method); err != nil || refused == "" {
 		t.Fatalf("after a takeover: refused %q err %v", refused, err)
 	}
-	memory, err := f.svc.RefuseMemory(ctx, confined.ID, "memory.add")
-	if err != nil || memory != "memory.add: a carried session writes no team memory; ask the person with cloudfield-internal ask" {
-		t.Fatalf("team memory from a confined sandbox: %q %v", memory, err)
+	// A session that wrote from a confined sandbox, and one in fallback
+	// whose tree is carried, write no team memory.
+	if err = f.db.SetRunTitle(ctx, confined.ID, "confined title"); err != nil {
+		t.Fatal(err)
+	}
+	fallback := f.run(t, f.owner.ID)
+	f.start(t, fallback.ID, "sb-fallback", false, "")
+	if _, err = f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{fallback.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]domain.RunID{"a confined sandbox": confined.ID, "a fallback sandbox": fallback.ID} {
+		memory, merr := f.svc.RefuseMemory(ctx, run, "memory.add")
+		if merr != nil || memory != "memory.add: a carried session writes no team memory; ask the person with cloudfield-internal ask" {
+			t.Fatalf("team memory from %s: %q %v", name, memory, merr)
+		}
 	}
 	if sunk := f.sink.Refusals(); sunk[len(sunk)-1].Kind != carry.RefuseMemory || sunk[len(sunk)-1].Ref != "memory.add" {
 		t.Fatalf("memory refusal not recorded: %+v", sunk)
 	}
-	if memory, err = f.svc.RefuseMemory(ctx, plain.ID, "memory.add"); err != nil || memory != "" {
-		t.Fatalf("team memory from an uncarried session: %q %v", memory, err)
+	if memory, merr := f.svc.RefuseMemory(ctx, plain.ID, "memory.add"); merr != nil || memory != "" {
+		t.Fatalf("team memory from an uncarried session: %q %v", memory, merr)
 	}
 	// Both ends of a taken-over tree still run in sandboxes that started
 	// confined: mail between them passes either way.

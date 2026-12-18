@@ -369,27 +369,123 @@ func TestAScopedTerminalHidesEveryCredential(t *testing.T) {
 	}
 }
 
-// A git configuration that holds a credential is hidden from the terminal,
-// and one that cannot be read for one refuses the terminal.
+// A git configuration that could hold or name a credential is hidden from
+// the terminal, and so is every file of the home it includes.
 func TestAScopedTerminalHidesAGitConfigThatHoldsACredential(t *testing.T) {
 	t.Parallel()
 	s, member, homePath := scopedScheduler(t)
-	config := filepath.Join(homePath, ".gitconfig")
-	if err := os.WriteFile(config, []byte("[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n"), 0o600); err != nil {
+	hidden := func(config string) []string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan.Mounts[0].HiddenPaths()
+	}
+	if got := hidden("[user]\n\tname = Made Up\n\temail = made-up@example.invalid\n"); slices.Contains(got, ".gitconfig") {
+		t.Error("~/.gitconfig, which holds only a name, is hidden from the terminal")
+	}
+	for name, config := range map[string]string{
+		"a URL with a password": "[url \"https://user:made-up-password@github.com/\"]\n\tinsteadOf = https://github.com/\n",
+		"a credential helper":   "[credential]\n\thelper = store\n",
+		"an HTTP header":        "[http \"https://example.invalid/\"]\n\textraheader = made-up\n",
+		"an include elsewhere":  "[include]\n\tpath = /etc/gitconfig-elsewhere\n",
+	} {
+		if got := hidden(config); !slices.Contains(got, ".gitconfig") {
+			t.Errorf("~/.gitconfig with %s is not hidden from the terminal", name)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(homePath, "work"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal)
+	if err := os.WriteFile(filepath.Join(homePath, ".gitconfig.local"), []byte("[includeIf \"gitdir:~/work/\"]\n\tpath = work/gitconfig\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := hidden("[user]\n\tname = Made Up\n[include]\n\tpath = ~/.gitconfig.local\n\tpath = \"/root/.gitconfig.second\"\n")
+	for _, rel := range []string{".gitconfig", ".gitconfig.local", ".gitconfig.second", "work/gitconfig"} {
+		if !slices.Contains(got, rel) {
+			t.Errorf("~/%s, a git configuration with or by an include, is not hidden from the terminal: %v", rel, got)
+		}
+	}
+}
+
+// The file service hides a name: where what is behind a hidden name has
+// another one the terminal could read it under, the terminal does not open.
+func TestAScopedTerminalDoesNotOpenOverACredentialWithAnotherName(t *testing.T) {
+	t.Parallel()
+	for name, arrange := range map[string]func(t *testing.T, home string) error{
+		"a second name for a login": func(_ *testing.T, home string) error {
+			return os.Link(filepath.Join(home, ".aws/credentials"), filepath.Join(home, "notes.txt"))
+		},
+		"a second name for a file of a hidden directory": func(_ *testing.T, home string) error {
+			return os.Link(filepath.Join(home, ".ssh/id_ed25519"), filepath.Join(home, "key-copy"))
+		},
+		"a symlink where a login is kept": func(_ *testing.T, home string) error {
+			if err := os.Rename(filepath.Join(home, ".npmrc"), filepath.Join(home, "dotfiles-npmrc")); err != nil {
+				return err
+			}
+			return os.Symlink("dotfiles-npmrc", filepath.Join(home, ".npmrc"))
+		},
+		"a symlink on the way to a login": func(_ *testing.T, home string) error {
+			if err := os.Rename(filepath.Join(home, ".docker"), filepath.Join(home, "dotfiles-docker")); err != nil {
+				return err
+			}
+			return os.Symlink("dotfiles-docker", filepath.Join(home, ".docker"))
+		},
+		"a symlinked git configuration that holds a password": func(_ *testing.T, home string) error {
+			if err := os.WriteFile(filepath.Join(home, "dotfiles-gitconfig"), []byte("[credential]\n\thelper = store\n"), 0o600); err != nil {
+				return err
+			}
+			return os.Symlink("dotfiles-gitconfig", filepath.Join(home, ".gitconfig"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, member, homePath := scopedScheduler(t, ".aws/credentials", ".ssh/id_ed25519", ".npmrc", ".docker/config.json", ".bashrc")
+			if _, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal); err != nil {
+				t.Fatalf("a terminal over a plain home: %v", err)
+			}
+			if err := arrange(t, homePath); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal)
+			if !errors.Is(err, ErrScopedSessions) {
+				t.Fatalf("the terminal's plan = %v, want a refusal", err)
+			}
+		})
+	}
+}
+
+// A carried start under scoped sessions keeps its carried home, which holds
+// nothing of the member home but the agent's login, and counts as scoped.
+func TestACarriedStartUnderScopedSessionsKeepsItsCarriedHome(t *testing.T) {
+	t.Parallel()
+	s, member, homePath := scopedScheduler(t, ".claude/.credentials.json", ".codex/auth.json", ".ssh/id_ed25519", ".bashrc", ".local/share/claude/versions/1")
+	claude, _ := harness.Lookup("claude")
+	s.runs = map[domain.RunID]*supervised{"run-1": {runID: "run-1", confined: carry.Confinement{Confined: true}}}
+	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(plan.Mounts[0].HiddenPaths(), ".gitconfig") {
-		t.Error("~/.gitconfig, which holds a password, is not hidden from the terminal")
+	if !plan.Confined || !plan.Scoped {
+		t.Fatalf("the plan is confined %v and scoped %v, want both", plan.Confined, plan.Scoped)
 	}
-	if err = os.WriteFile(config, []byte("[include]\n\tpath = /etc/gitconfig-elsewhere\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if home := plan.Mounts[0]; home.HostPath != filepath.Join(s.carriedDir("run-1"), carriedEmptyDirName) || home.Overlay == "" {
+		t.Fatalf("the carried start's home is %+v, want the carried overlay over an empty directory", home)
 	}
-	if _, err = s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal); err == nil {
-		t.Error("a terminal opened on a git configuration that cannot be read for a credential")
+	for _, m := range plan.Mounts {
+		if m.HostPath == homePath && m.Subpath == "" {
+			t.Errorf("the carried start mounts the whole member home at %s", m.ContainerPath)
+		}
+		if strings.HasPrefix(m.HostPath, homePath) && m.Subpath != ".claude/.credentials.json" {
+			t.Errorf("the carried start mounts ~/%s of the member home at %s", m.Subpath, m.ContainerPath)
+		}
+	}
+	if _, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "another"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+		t.Errorf("a carried start on another member's account = %v, want the scoped refusal", err)
 	}
 }
 

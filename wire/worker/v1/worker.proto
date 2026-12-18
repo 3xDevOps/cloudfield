@@ -1,0 +1,227 @@
+// The calls a controller makes to a worker for a VM that is no session: a
+// bare VM, made from an image by its digest, and the processes run in it.
+// docs/worker-link.md and docs/guest-calls.md describe both services.
+//
+// Every field of every request decides what the worker does. A worker
+// refuses a request that carries a field it does not know. A caller skips
+// reply fields it does not know. No field name or number is used twice.
+syntax = "proto3";
+
+package cloudfield.wire.worker.v1;
+
+option go_package = "github.com/3xDevOps/cloudfield/wire/worker/v1;workerv1";
+
+// VMs makes, lists and ends the VMs of the caller's team on one worker. The
+// worker takes the team from the link a call arrives on: no request names
+// one.
+service VMs {
+  // Describe is the first call on a link. The worker answers
+  // FAILED_PRECONDITION when the two share no protocol version.
+  rpc Describe(DescribeRequest) returns (DescribeReply);
+  // Create makes the VM and boots it. It needs a placement grant for this
+  // worker, the link's team, this vm_id and a shape and end that cover the
+  // spec, and uses the grant up: without one the answer is
+  // PERMISSION_DENIED. An exact repeat, the same vm_id, spec and grant,
+  // answers with the VM that exists. The same vm_id with another spec is
+  // ALREADY_EXISTS, and a used grant with any other request is
+  // PERMISSION_DENIED.
+  rpc Create(CreateRequest) returns (CreateReply);
+  // End stops the VM and removes everything the worker kept for it. Ending
+  // a VM that does not exist succeeds.
+  rpc End(EndRequest) returns (EndReply);
+  rpc List(ListRequest) returns (ListReply);
+}
+
+// Processes runs programs in a VM of the caller's team. A process keeps
+// running, and its output stays readable from any offset still held, while
+// no link is up.
+service Processes {
+  // Start runs a program under process_id. A repeat of a process_id the VM
+  // still knows starts nothing.
+  rpc Start(StartRequest) returns (StartReply);
+  // Read returns output at or after an offset, counted in bytes from the
+  // process start.
+  rpc Read(ReadRequest) returns (ReadReply);
+  rpc Write(WriteRequest) returns (WriteReply);
+  rpc Signal(SignalRequest) returns (SignalReply);
+  rpc Status(StatusRequest) returns (StatusReply);
+}
+
+// Kind says what a VM is, and so what it has. The list is closed: a worker
+// refuses a kind it does not serve.
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  // An image and processes. No home, agent, socket, network or disk beyond
+  // its own root.
+  KIND_BARE = 1;
+}
+
+enum VMState {
+  VM_STATE_UNSPECIFIED = 0;
+  VM_STATE_RUNNING = 1;
+  // The VM stopped, by its lifetime or by itself, and is being removed.
+  VM_STATE_ENDED = 2;
+}
+
+enum Stream {
+  STREAM_UNSPECIFIED = 0;
+  STREAM_STDOUT = 1;
+  STREAM_STDERR = 2;
+}
+
+message DescribeRequest {
+  // The newest and the oldest protocol version the caller speaks.
+  uint32 version = 1;
+  uint32 min_version = 2;
+}
+
+message DescribeReply {
+  uint32 version = 1;
+  uint32 min_version = 2;
+  // The team the worker takes this link's calls for.
+  string team = 3;
+  repeated Kind kinds = 4;
+  // The longest lifetime a Create may ask for.
+  int64 max_lifetime_seconds = 5;
+}
+
+message VMSpec {
+  Kind kind = 1;
+  // name@sha256:<64 hex digits>. A tag alone is refused.
+  string image = 2;
+  // Thousandths of a CPU, at least 1.
+  uint32 cpu_millis = 3;
+  int64 memory_bytes = 4;
+  // The worker ends the VM this long after its boot, link or no link.
+  int64 lifetime_seconds = 5;
+}
+
+message CreateRequest {
+  // Chosen by the caller: 1 to 32 of 0-9 and a-z.
+  string vm_id = 1;
+  VMSpec spec = 2;
+  // The placement grant, in its envelope: placement/v1.
+  string grant = 3;
+}
+
+message VM {
+  string vm_id = 1;
+  string team = 2;
+  Kind kind = 3;
+  string image = 4;
+  VMState state = 5;
+  // When the worker ends the VM, in seconds since the Unix epoch.
+  int64 ends_at_unix = 6;
+  // The generation of the grant that made the VM. Every call on a process
+  // names it.
+  int64 generation = 7;
+}
+
+message CreateReply {
+  VM vm = 1;
+  // The VM existed before this call.
+  bool repeat = 2;
+}
+
+message EndRequest {
+  string vm_id = 1;
+  // The generation of the VM to end, at least 1. A VM of another
+  // generation is left as it is, and the call answers as for a VM that
+  // does not exist: a repeat of an earlier End never ends the VM that took
+  // the id since.
+  int64 generation = 2;
+}
+
+message EndReply {
+  bool existed = 1;
+}
+
+message ListRequest {}
+
+message ListReply {
+  repeated VM vms = 1;
+}
+
+message StartRequest {
+  string vm_id = 1;
+  // Chosen by the caller: 1 to 32 of 0-9 and a-z.
+  string process_id = 2;
+  repeated string argv = 3;
+  // KEY=value, the whole environment.
+  repeated string env = 4;
+  // An absolute path in the VM. Empty is /.
+  string dir = 5;
+  // uid:gid in digits. Empty is root.
+  string user = 6;
+  // The VM's generation. A call that names another gets NOT_FOUND.
+  int64 generation = 7;
+}
+
+message StartReply {
+  bool repeat = 1;
+  // 127 when the program was not found, 126 when it could not run, else
+  // 0. Nothing of the program ran when it is not 0.
+  int32 start_exit_code = 2;
+  string start_error = 3;
+}
+
+message ReadRequest {
+  string vm_id = 1;
+  string process_id = 2;
+  Stream stream = 3;
+  // Every byte before offset is acknowledged and may be dropped. A
+  // process whose unacknowledged output fills the VM's window waits.
+  int64 offset = 4;
+  // At most 65536. 0 is 65536.
+  uint32 max_bytes = 5;
+  // How long to wait for a first byte, at most 20000. A wait that ends
+  // with none answers with no data and eof unset.
+  uint32 wait_millis = 6;
+  int64 generation = 7;
+}
+
+message ReadReply {
+  // Where data starts.
+  int64 offset = 1;
+  bytes data = 2;
+  // The stream ended and every byte of it was read.
+  bool eof = 3;
+}
+
+message WriteRequest {
+  string vm_id = 1;
+  string process_id = 2;
+  // At most 65536 bytes.
+  bytes data = 3;
+  // Close the process's input after data.
+  bool close = 4;
+  int64 generation = 5;
+}
+
+message WriteReply {
+  uint32 written = 1;
+}
+
+message SignalRequest {
+  string vm_id = 1;
+  string process_id = 2;
+  // The Linux signal number.
+  int32 signal = 3;
+  int64 generation = 4;
+}
+
+message SignalReply {}
+
+message StatusRequest {
+  string vm_id = 1;
+  string process_id = 2;
+  // How long to wait for the exit, at most 20000.
+  uint32 wait_millis = 3;
+  int64 generation = 4;
+}
+
+message StatusReply {
+  bool exited = 1;
+  // 128 plus the signal number for a process a signal killed.
+  int32 exit_code = 2;
+}

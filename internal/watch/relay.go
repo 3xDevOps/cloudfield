@@ -180,6 +180,10 @@ func (s *Service) relay(ctx context.Context, r *store.WatchRelay) error {
 	if run.Status.Terminal() {
 		return s.ended(ctx, w, r, settle)
 	}
+	source, err := s.relaySource(ctx, w)
+	if err != nil {
+		return err
+	}
 	key := "relay:" + n.ID + ":" + string(r.RunID)
 	if r.Attempts >= maxPushAttempts {
 		// The last attempt was cut short, possibly after its write.
@@ -200,7 +204,7 @@ func (s *Service) relay(ctx context.Context, r *store.WatchRelay) error {
 		}
 		return err
 	}
-	written, err := s.notifier.NotifyRun(ctx, r.RunID, r.RunID, relayBody(w, member, n), w.ID, key)
+	written, err := s.notifier.NotifyRun(ctx, r.RunID, r.RunID, source, relayBody(w, member, n), w.ID, key)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -249,6 +253,20 @@ func (s *Service) dropRelay(ctx context.Context, id string, run domain.RunID) er
 		}
 	}
 	return fmt.Errorf("watch %s: changed by every concurrent update", id)
+}
+
+// relaySource is the session a relayed notice of w is about, by which its
+// reader reads it: the watched run, or the session the pull request reads
+// as written by (carry PullRequestWriter).
+func (s *Service) relaySource(ctx context.Context, w *store.Watch) (domain.RunID, error) {
+	if w.TargetKind != protocol.WatchTargetPR {
+		return w.RunID, nil
+	}
+	runs, err := s.store.PullRequestRuns(ctx, w.Repo, w.Number)
+	if err != nil {
+		return "", err
+	}
+	return s.carried.PullRequestWriter(ctx, runs), nil
 }
 
 // relayBody is the server's message to a session a watch relays to. The

@@ -376,3 +376,27 @@ func TestServerSetsAttributesOfTheOpenFileNotItsPath(t *testing.T) {
 		t.Errorf("setattr through a handle of a read-only share = %v, want EROFS", syscall.Errno(r.GetErrno()))
 	}
 }
+
+// A share with NoSymlinks refuses a subpath that reaches its file through a
+// symlink, even one that stays in its base; one without it follows it.
+func TestShareWithNoSymlinksRefusesALinkedLogin(t *testing.T) {
+	h := t.TempDir()
+	if err := os.Mkdir(filepath.Join(h, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h, "real/login.json"), []byte("token-1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(h, "dir")); err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{
+		{Source: h, Subpath: "dir/login.json"}, {Source: h, Subpath: "dir/login.json", NoSymlinks: true}, {Source: h, Subpath: "real/login.json", NoSymlinks: true},
+	}}, Reserve{MinFree: -1})
+	t.Cleanup(s.close)
+	for p, want := range map[string]syscall.Errno{"0": 0, "1": unix.ELOOP, "2": 0} {
+		if r, _ := s.Lookup(t.Context(), &guestpb.HomeNodeRequest{Path: p}); syscall.Errno(r.GetErrno()) != want {
+			t.Errorf("lookup %q = %v, want %v", p, syscall.Errno(r.GetErrno()), want)
+		}
+	}
+}

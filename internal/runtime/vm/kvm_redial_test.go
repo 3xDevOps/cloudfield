@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMHelperIsNoticedWhenItListens boots VMs with two more clients
@@ -28,7 +29,7 @@ func TestKVMHelperIsNoticedWhenItListens(t *testing.T) {
 			Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
 			CPULimit: 1, MemoryLimitBytes: 512 << 20,
 		}
-		if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+		if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 			t.Fatal(err)
 		}
 		begin := time.Now()

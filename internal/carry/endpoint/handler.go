@@ -235,7 +235,7 @@ func (h *Handler) note(ctx context.Context, run *domain.Run, kind, text string) 
 	}
 	if _, err = h.cfg.Bus.Publish(context.WithoutCancel(ctx), events.Event{
 		WorkspaceID: run.WorkspaceID, RunID: run.ID,
-		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: text},
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: text, AgentNamed: true},
 	}); err != nil {
 		slog.Warn("endpoint: note a push on the session timeline", "run", run.ID, "error", err)
 	}

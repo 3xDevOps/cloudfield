@@ -38,7 +38,19 @@ type queryExecer interface {
 // new. A retry with the same inputs loads the original receipt into report;
 // the same key with other inputs fails ErrCoordReportIdempotencyConflict.
 func (d *DB) RecordCoordStateReport(ctx context.Context, report *CoordStateReport) (bool, error) {
-	return recordCoordStateReport(ctx, d.db, report)
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("store: record coord state report: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	inserted, err := recordCoordStateReport(ctx, tx, report)
+	if err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, fmt.Errorf("store: record coord state report: %w", err)
+	}
+	return inserted, nil
 }
 
 func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordStateReport) (bool, error) {

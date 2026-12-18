@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
@@ -179,7 +178,7 @@ func publish(c *protocol.Client, w, notes io.Writer, runID string, opts publishO
 			if target == (protocol.RunPRTarget{}) && opts.pr {
 				return fmt.Errorf("--pr needs a github.com push remote; %s is not one", push.Remote)
 			}
-			if target.HeadBranch != "" && target.HeadBranch == target.BaseBranch && github.SameRepository(target.HeadRepository, target.Repository) {
+			if target.HeadBranch != "" && target.HeadBranch == target.BaseBranch && protocol.SameRepository(target.HeadRepository, target.Repository) {
 				return fmt.Errorf("cannot open a pull request from %s:%s into itself; use --push-only to push directly", target.Repository, target.HeadBranch)
 			}
 		}
@@ -259,12 +258,12 @@ func publish(c *protocol.Client, w, notes io.Writer, runID string, opts publishO
 }
 
 func prHeadPush(st protocol.RunGitStatusResult, push protocol.RunGitPushTarget, headRepository string) protocol.RunGitPushTarget {
-	if github.SameRepository(protocol.GitHubRemoteRepository(push.Repository), headRepository) {
+	if protocol.SameRepository(protocol.GitHubRemoteRepository(push.Repository), headRepository) {
 		push.HeadBranch = st.Branch
 		return push
 	}
 	for _, remote := range st.Remotes {
-		if len(remote.PushURLs) == 1 && github.SameRepository(protocol.GitHubRemoteRepository(remote.PushURLs[0]), headRepository) {
+		if len(remote.PushURLs) == 1 && protocol.SameRepository(protocol.GitHubRemoteRepository(remote.PushURLs[0]), headRepository) {
 			return protocol.RunGitPushTarget{Remote: remote.Name, Repository: remote.PushURLs[0], HeadBranch: st.Branch}
 		}
 	}

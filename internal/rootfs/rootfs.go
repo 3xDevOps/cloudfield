@@ -66,7 +66,7 @@ func OpenRoot(parent *os.Root, name string) (*os.Root, error) {
 			return nil, fmt.Errorf("rootfs: directory %q changed while opening", part)
 		}
 
-		next, err := current.OpenRoot(part)
+		next, err := retain(current, part, handled)
 		if err != nil {
 			_ = handled.Close()
 			closeOwned(current, owned)

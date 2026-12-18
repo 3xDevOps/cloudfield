@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
@@ -138,5 +141,68 @@ func TestTranscribeReturnsWhenItsContextEnds(t *testing.T) {
 	cancel()
 	if err := svc.Transcribe(ctx, domain.MemberID("m1"), runNotice(protocol.WatchFinished, "failed", "Failed")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Transcribe with the op lock held and its context ended = %v, want context.Canceled", err)
+	}
+}
+
+// TestANoticeIsNeverSentToTheModel: a notice the Assistant's transcript
+// keeps as written reaches the member's transcript only: neither the agent
+// it was recorded beside nor one a restart starts on the same transcript
+// is sent it, in a prompt or otherwise.
+func TestANoticeIsNeverSentToTheModel(t *testing.T) {
+	t.Parallel()
+	fix, err := acpmock.Load("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := newNoticeService(t)
+	m := svc.member("m1")
+	start := func() (*acpmock.Agent, *acphost.Session, func()) {
+		t.Helper()
+		agent := acpmock.New(fix)
+		agentIn, hostOut := io.Pipe()
+		hostIn, agentOut := io.Pipe()
+		go agent.Serve(agentIn, agentOut)
+		sess, err := acphost.Start(t.Context(), hostIn, hostOut, acphost.Config{LogPath: svc.logPath("m1"), Cwd: t.TempDir(), Logger: slog.Default()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.mu.Lock()
+		m.sess = &session{acp: sess, ended: make(chan struct{})}
+		m.mu.Unlock()
+		return agent, sess, func() {
+			_ = sess.Close()
+			_ = agentOut.Close()
+			_ = agentIn.Close()
+			<-sess.Done()
+		}
+	}
+	prompted := func(agent *acpmock.Agent, sess *acphost.Session) {
+		t.Helper()
+		if _, err := sess.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("what changed?")}, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); len(agent.Prompts()) == 0; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the agent was not prompted")
+			}
+		}
+		for _, p := range agent.Prompts() {
+			if strings.Contains(string(p), "quokka") {
+				t.Fatalf("the agent was sent the notice: %s", p)
+			}
+		}
+	}
+
+	agent, sess, stop := start()
+	if err := svc.Transcribe(t.Context(), "m1", runNotice(protocol.WatchFinished, "failed", "Failed: quokka reason")); err != nil {
+		t.Fatal(err)
+	}
+	prompted(agent, sess)
+	stop()
+	agent, sess, stop = start()
+	defer stop()
+	prompted(agent, sess)
+	if b, _ := os.ReadFile(svc.logPath("m1")); !strings.Contains(string(b), "quokka reason") {
+		t.Fatalf("transcript = %q, want the notice as written", b)
 	}
 }

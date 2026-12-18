@@ -158,7 +158,7 @@ func wireWake(t *testing.T, host *assistanttest.Host) wakeStack {
 	agents := assistant.WakeRunner{S: s.assistant}
 	s.runner = &evalRunner{inner: agents, db: s.db, methods: map[string][]string{}, audit: map[string][2]int64{}, prompts: map[domain.MemberID]int{}}
 	if s.consumer, err = wake.New(wake.Config{Store: s.db, Runner: s.runner, Agents: agents, Contexts: evalContexts{s.db}, Notify: pushes,
-		Eligible: s.rec, Pack: assistant.WakePack, Handled: s.picks.Handled, HeldSince: heldSince(s.db),
+		Eligible: s.rec, Pack: assistant.WakePack(nil), Handled: s.picks.Handled, HeldSince: heldSince(s.db),
 		Limits: store.DefaultBudgetLimits, Now: s.clock.now}); err != nil {
 		t.Fatal(err)
 	}

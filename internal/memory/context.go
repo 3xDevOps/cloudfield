@@ -16,6 +16,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -147,6 +148,7 @@ func (s *Service) resolveContext(ctx context.Context, reader domain.MemberID, p 
 	if err != nil {
 		return nil, fail(method, err)
 	}
+	sc.hidden = s.hideTasks(ctx, carry.Viewer{Member: reader, Run: run.ID}, brief.Runs)
 	var named []domain.MemberID
 	for _, item := range authority {
 		named = append(named, item.Current.ApprovedBy)
@@ -201,6 +203,9 @@ type packScope struct {
 	repos          []string
 	changed, named []string
 	names          map[domain.MemberID]string
+	// hidden marks a finished session whose task its carried parent wrote
+	// and the session does not read.
+	hidden map[domain.RunID]bool
 }
 
 // cover is why an item's scope covers the session, and the rank of its
@@ -513,7 +518,7 @@ func referenceBlock(sc *packScope, ws *domain.Workspace, brief *store.MemoryBrie
 	now := time.Now()
 	for _, r := range brief.Runs {
 		if r.ID != sc.run.ID && len(runs) < protocol.MemoryBriefMaxRuns {
-			runs = append(runs, line{defuse(runLine(r, now)) + "\n",
+			runs = append(runs, line{defuse(runLine(r, sc.hidden[r.ID], now)) + "\n",
 				protocol.KnowledgeContextLine{ID: string(r.ID), Session: true, Block: refBlock, Shown: "title", Why: "finished in the last " + strconv.Itoa(int(protocol.MemoryBriefWindow.Hours())) + "h"}})
 		}
 	}

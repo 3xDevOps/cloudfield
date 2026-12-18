@@ -78,6 +78,7 @@ type castHeader struct {
 // UTF-8 are escaped losslessly (see appendCastString), so replay through
 // decodeCastString reproduces the live byte stream exactly.
 type castWriter struct {
+	durable      bool
 	mu           sync.Mutex
 	f            *os.File
 	bw           *bufio.Writer
@@ -374,6 +375,45 @@ func (w *castWriter) flush() error {
 	return w.bw.Flush()
 }
 
+// commit records the entire chunk, including a split rune. The cast encoding
+// preserves its bytes even if no subsequent read completes the rune.
+func (w *castWriter) commit(p []byte, marker string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return os.ErrClosed
+	}
+	// A resize can batch several reads. Keep each escaped event below
+	// maxHistoryEventBytes so the history reader can replay all of them.
+	for chunk := range slices.Chunk(p, 32*1024) {
+		w.eventLocked("o", chunk)
+	}
+	if marker != "" {
+		w.eventLocked("m", []byte(marker))
+	}
+	if err := w.syncHistoryLocked(); err != nil {
+		return err
+	}
+	w.outputBytes += len(p)
+	return nil
+}
+
+func (w *castWriter) syncHistory() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.syncHistoryLocked()
+}
+
+func (w *castWriter) syncHistoryLocked() error {
+	if err := w.bw.Flush(); err != nil {
+		return fmt.Errorf("ptyhost: flush output: %w", err)
+	}
+	if err := w.f.Sync(); err != nil {
+		return fmt.Errorf("ptyhost: sync output: %w", err)
+	}
+	return nil
+}
+
 func (w *castWriter) output(p []byte) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -432,22 +472,24 @@ func (w *castWriter) marker(text string) {
 // raced the session's end: the cast file is reopened in append mode for the
 // single event so replay keeps the attribution the scheduler records. On an
 // open writer it behaves like marker.
-func (w *castWriter) lateMarker(text string) {
+func (w *castWriter) lateMarker(text string) error {
 	w.mu.Lock()
 	if !w.closed {
+		defer w.mu.Unlock()
 		w.eventLocked("m", []byte(text))
-		w.mu.Unlock()
-		return
+		if w.durable {
+			return w.syncHistoryLocked()
+		}
+		return nil
 	}
 	path, start := w.path, w.start
 	w.mu.Unlock()
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return
+		return err
 	}
-	_, _ = f.Write(castLine(start, "m", []byte(text)))
-	_ = f.Sync()
-	_ = f.Close()
+	_, err = f.Write(castLine(start, "m", []byte(text)))
+	return errors.Join(err, f.Sync(), f.Close())
 }
 func (w *castWriter) flushStagedLocked() error {
 	if len(w.staged) == 0 {

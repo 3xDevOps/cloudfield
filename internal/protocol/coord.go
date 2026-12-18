@@ -188,6 +188,11 @@ type CoordPeer struct {
 	Activity        string   `json:"activity,omitempty"`
 	Reason          string   `json:"reason,omitempty"`
 	ReasonTruncated bool     `json:"reason_truncated,omitempty"`
+	// TaskRedacted and ReasonRedacted mark a field a carried session wrote
+	// that the caller does not read: the field is then the line that says
+	// who does.
+	TaskRedacted   bool `json:"task_redacted,omitempty"`
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
 	// Wait is what Aether verified about a reported wait: the condition's
 	// last checked status, or why it cannot vouch for it.
 	Wait      string            `json:"wait,omitempty"`

@@ -44,14 +44,18 @@ What follows from that:
   in a session do not persist. Make them in the environment terminal.
 - A file added to the top of the agent's settings folder while a session
   runs is not in that sandbox. The session's next sandbox has it.
-- `~/.gitconfig` is left out when it holds a credential, names a credential
-  helper that is not git's own, includes a file the server cannot read, or
-  is a symlink. The session then has no global git configuration.
+- `~/.gitconfig` is left out when it has a `credential`, `http`, `url`,
+  `include` or `includeIf` section, a URL with a password or a token the
+  secret scanner finds, or is a symlink. The session then has no global
+  git configuration.
 - The agent's backups of the member's account file, such as
   `~/.claude/backups`, are left out: the session's account file is a copy
   of its own.
 - A session runs on its member's own login. A launch on another member's
   shared account is refused.
+- A [carried session](security.md#carried-sessions) keeps its carried home, which
+  holds less: the agent's login and install, and a git configuration the
+  server writes.
 - An agent whose login folder also holds another agent's login is refused,
   with the path. The server never falls back to the whole home.
 
@@ -66,15 +70,32 @@ edits persist. These paths are hidden from it:
 | -- | -- |
 | Agent logins | Every agent's login file, `.claude.json`, `.claude/.config.json`, `.claude/backups` |
 | Keys | `.ssh`, `.gnupg` |
-| Git and forges | `.config/gh/hosts.yml`, `.git-credentials`, `.config/git/credentials`, `.netrc`, `_netrc`, `.config/glab-cli`, `.config/hub`, and a git configuration file that holds a credential |
+| Git and forges | `.config/gh/hosts.yml`, `.git-credentials`, `.config/git/credentials`, `.git-credential-cache/socket`, `.cache/git/credential/socket`, `.netrc`, `_netrc`, `.copilot/config.json`, `.config/glab-cli`, `.config/hub` |
+| Git configuration | `.gitconfig` and `.config/git/config` when the file has a `credential`, `http`, `url`, `include` or `includeIf` section, a URL with a password or a token the secret scanner finds; and every file under the home that one of them includes |
 | Registries | `.docker/config.json`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.cargo/credentials.toml`, `.cargo/credentials`, `.gem/credentials` |
 | Clouds | `.aws`, `.azure`, `.config/gcloud`, `.kube/config`, `.terraform.d/credentials.tfrc.json` |
-| Cloudfield | `.config/cloudfield` |
+| Cloudfield | `.config/cloudfield`, `.config/aether` |
+
+The server's file service hides them, not the terminal's machine: a hidden
+path reads as absent there, whether or not the home holds it, and cannot
+be created. A folder that leads to one, such as `~/.config` or `~/.docker`,
+cannot be renamed, removed or replaced by a symlink in the terminal
+(`Device or resource busy`); the files beside the hidden path are written
+as usual.
+
+Hiding works by name, so the terminal does not open, and the error names
+the path, when a hidden path could be read under another name:
+
+- the path, or a folder leading to it, is a symlink;
+- a hidden file, or a file in a hidden folder, has a second hard link;
+- a hidden folder holds more than 50000 files, or the git configuration
+  includes more than 32 files.
+
+Replace the symlink with the file or remove the extra link, then open the
+terminal again.
 
 Nothing else is hidden: a secret kept in another file of the home is
-readable in the terminal. A git configuration file that includes a file
-the server cannot read refuses the terminal, with the path. Each shell
-says what it reaches when it starts:
+readable in the terminal. Each shell says what it reaches when it starts:
 
 ```
 While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and the credential files Cloudfield knows of are hidden from it. Other secrets in your home are not.

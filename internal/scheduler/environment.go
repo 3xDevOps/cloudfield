@@ -78,8 +78,11 @@ type EnvironmentPlan struct {
 	// in its view; Emptied names the variables set empty.
 	Confined bool
 	Emptied  []string
-	// Scoped says the plan gives a scoped home.
+	// Scoped says the plan gives a home that holds only what it lists of
+	// the member home: a scoped home, or a carried one.
 	Scoped bool
+	// LeftOut names the instruction files a carried home's copy left out.
+	LeftOut []string
 	// Programs are the agent programs a session VM may load from disks of
 	// their own.
 	Programs []runtime.Program
@@ -228,7 +231,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	}
 	var nestings map[string]string
 	if s.cfg.Homes == nil {
-		view, viewErr := carry.HomeView("", "", env, confined, agentLogins)
+		view, viewErr := carry.HomeView(env, confined)
 		if viewErr != nil {
 			return nil, fmt.Errorf("scheduler: %w", viewErr)
 		}
@@ -240,51 +243,59 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			return nil, fmt.Errorf("scheduler: resolve member home: %w", pathErr)
 		}
 		homeMount := runtime.Mount{HostPath: homePath, ContainerPath: home}
-		upper, viewHome := "", homePath
+		scoped := s.cfg.ScopedSessions && purpose != EnvironmentPurposeTerminal
+		if scoped && run.AccountMemberID != "" && run.AccountMemberID != member.ID {
+			return nil, fmt.Errorf("scheduler: %w run on the member's own %s login, not on another member's account", ErrScopedSessions, profile.Name)
+		}
 		// A scoped session or sign-in has a home of its own, and of the
-		// member home only what scope lists.
-		layered := s.cfg.ScopedSessions && purpose != EnvironmentPurposeTerminal
+		// member home only what scope lists. A carried start keeps its
+		// carried home, which holds less.
+		layered := scoped && !confined
 		var scope homeScope
 		switch {
 		case layered:
-			if run.AccountMemberID != "" && run.AccountMemberID != member.ID {
-				return nil, fmt.Errorf("scheduler: %w run on the member's own %s login, not on another member's account", ErrScopedSessions, profile.Name)
-			}
 			if scope, err = scopeFor(profile, purpose == EnvironmentPurposeLogin, run.AccountLogin.Added()); err != nil {
 				return nil, err
 			}
 			if homeMount, err = s.scopedHomeLayer(ctx, run, purpose, home, user); err != nil {
 				return nil, err
 			}
-			viewHome = ""
 		case isolated || confined:
+			// A carried start never takes the writable layer an ordinary
+			// start of the same run wrote.
+			layer := "home"
+			if confined {
+				layer = carriedUpperName
+			}
 			var overlayErr error
-			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "home"); overlayErr != nil {
+			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, layer, confined); overlayErr != nil {
 				return nil, overlayErr
 			}
-			upper = s.homeUpper(run.ID)
 		}
-		view, viewErr := carry.HomeView(viewHome, upper, env, confined, agentLogins)
+		if confined {
+			var emptyErr error
+			if homeMount.HostPath, emptyErr = s.carriedEmptyDir(run.ID); emptyErr != nil {
+				return nil, emptyErr
+			}
+		}
+		view, viewErr := carry.HomeView(env, confined)
 		if viewErr != nil {
 			return nil, fmt.Errorf("scheduler: %w", viewErr)
 		}
 		plan.Emptied = view.Emptied
 		confineGitConfig(env, home, confined)
-		homeMount.Hidden = strings.Join(view.Hidden, "\n")
-		if s.cfg.ScopedSessions && !layered {
-			hidden, hiddenErr := terminalHidden(homePath)
+		if s.cfg.ScopedSessions && purpose == EnvironmentPurposeTerminal {
+			hidden, hiddenErr := terminalHidden(homePath, home)
 			if hiddenErr != nil {
 				return nil, hiddenErr
 			}
 			homeMount.Hidden = strings.Join(hidden, "\n")
 		}
 		plan.Mounts = append(plan.Mounts, homeMount)
+		plan.Scoped = scoped
 		if layered {
-			plan.Scoped = true
-			if !confined {
-				plan.Emptied = carry.ClearForgeTokens(env)
-				confineGitConfig(env, home, true)
-			}
+			plan.Emptied = carry.ClearForgeTokens(env)
+			confineGitConfig(env, home, true)
 			exports, exportErr := s.scopedHomeMounts(member.ID, scope, profile, homePath, home)
 			if exportErr != nil {
 				return nil, exportErr
@@ -298,13 +309,31 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				plan.Mounts = append(plan.Mounts, config...)
 				env[ac.Env] = path.Join(home, ac.Dir)
 			}
-			if purpose == EnvironmentPurposeRun && !confined {
+			if purpose == EnvironmentPurposeRun {
 				token, tokenErr := s.repositoryTokenMounts(ctx, run, ws, env)
 				if tokenErr != nil {
 					return nil, tokenErr
 				}
 				plan.Mounts = append(plan.Mounts, token...)
 			}
+		}
+		if !confined && purpose == EnvironmentPurposeRun && run != nil && s.carryScoped(run.ID) {
+			if removeErr := s.removeCarriedInstalls(run.ID); removeErr != nil {
+				return nil, removeErr
+			}
+		}
+		if confined {
+			carried, carriedErr := s.carriedHomeMounts(run, member, profile, home, env)
+			if carriedErr != nil {
+				return nil, carriedErr
+			}
+			plan.Mounts = append(plan.Mounts, carried...)
+			instructions, leftOut, instructionsErr := s.carriedInstructionMounts(ctx, run.ID, homePath, home, profile)
+			if instructionsErr != nil {
+				return nil, instructionsErr
+			}
+			plan.Mounts = append(plan.Mounts, instructions...)
+			plan.LeftOut = leftOut
 		}
 		var install []runtime.Mount
 		if !layered && (isolated || view.Overlay) && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {
@@ -344,11 +373,14 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, err
 			}
 			if run.AccountLogin.Added() {
+				if confined {
+					logins = withoutAccountConfig(logins, profile, home)
+				}
 				plan.Mounts = append(plan.Mounts, logins...)
 			} else if len(logins) > 0 {
 				plan.Mounts = append(plan.Mounts, logins...)
 				plan.LoginMember = run.AccountMemberID
-				if ac := profile.AccountConfig; ac != nil {
+				if ac := profile.AccountConfig; ac != nil && !confined {
 					config, configErr := s.accountConfigMounts(filepath.Join(s.accountConfigRoot(), string(run.ID)), member.ID, profile, home, false, false)
 					if configErr != nil {
 						return nil, configErr
@@ -357,9 +389,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 					env[ac.Env] = path.Join(home, ac.Dir)
 				}
 			}
-			install, err = s.installMounts(member.ID, run.AccountMemberID, profile, home)
-			if err != nil {
-				return nil, err
+			if !confined {
+				install, err = s.installMounts(member.ID, run.AccountMemberID, profile, home)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if len(install) > 0 {
 				plan.Mounts = append(plan.Mounts, install...)
@@ -372,6 +406,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			logins, loginErr := s.addedLoginMounts(run, member.ID, profile, home, env, purpose, isolated)
 			if loginErr != nil {
 				return nil, loginErr
+			}
+			if confined {
+				logins = withoutAccountConfig(logins, profile, home)
 			}
 			plan.Mounts = append(plan.Mounts, logins...)
 		}
@@ -386,22 +423,29 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 			plan.Mounts = append(plan.Mounts, pins...)
 		}
+		if confined {
+			if err = s.carriedLogins(run.ID, profile, home, plan.Mounts); err != nil {
+				return nil, err
+			}
+		}
 		if purpose == EnvironmentPurposeRun && run != nil && s.sessionVMs() {
-			state, stateErr := s.vmStateMounts(run.ID, member.ID, profile, home, env)
+			state, stateErr := s.vmStateMounts(run.ID, confined, member.ID, profile, home, env)
 			if stateErr != nil {
 				return nil, stateErr
 			}
 			plan.Mounts = append(plan.Mounts, state...)
-			plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
+			if !confined {
+				plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
+			}
 		}
-		if s.ompFront != nil && purpose != EnvironmentPurposeLogin {
+		if s.ompFront != nil && purpose != EnvironmentPurposeLogin && !confined {
 			broker, brokerErr := s.ompBrokerMount(member.ID, run, profile, home, env)
 			if brokerErr != nil {
 				return nil, brokerErr
 			}
 			plan.Mounts = append(plan.Mounts, broker)
-			// An isolated or confined session's writes stay in its overlay, so
-			// it does not share the home's omp plugins and sessions.
+			// An isolated session's writes stay in its overlay, so it does not
+			// share the home's omp plugins and sessions.
 			if !isolated && !view.Overlay && !s.cfg.ScopedSessions {
 				shared, sharedErr := s.ompSharedMounts(member.ID, homePath, home)
 				if sharedErr != nil {
@@ -413,6 +457,14 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		nestings = make(map[string]string, len(plan.Mounts)-1)
 		for _, m := range plan.Mounts[1:] {
 			nestings[m.ContainerPath] = home
+		}
+		if confined {
+			for i := range plan.Mounts {
+				plan.Mounts[i].NoSymlinks = plan.Mounts[i].Subpath != ""
+			}
+			if fillErr := fillCarriedLower(homeMount.HostPath, home, plan.Mounts[1:]); fillErr != nil {
+				return nil, fillErr
+			}
 		}
 		pool := memberhome.CachePoolTerminal
 		if purpose == EnvironmentPurposeRun {
@@ -440,8 +492,10 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				}
 			}
 			if isolated {
+				// A carried start never takes the writable layer an
+				// ordinary start of the same run wrote, nor leaves one to it.
 				var overlayErr error
-				if cacheMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "cache"); overlayErr != nil {
+				if cacheMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "cache", confined); overlayErr != nil {
 					return nil, overlayErr
 				}
 			}
@@ -452,7 +506,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		case purpose == EnvironmentPurposeLogin:
 		case purpose == EnvironmentPurposeTerminal:
 			scratch = terminalScratchName(member.ID)
-		case isolated || confined || layered:
+		case confined:
+			scratch = filepath.Join(string(run.ID)+carriedScratchSuffix, "tmp")
+		case isolated || layered:
 			// Beside the home's layers, never over them.
 			scratch = filepath.Join(string(run.ID), "tmp")
 		case run != nil && run.ID != "":
@@ -530,7 +586,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		WorktreeHostPath:  worktreePath(run),
 		WorktreeMountPath: s.cfg.WorktreeMount,
 		AllowedNestings:   nestings,
-		HiddenAnywhere:    s.cfg.ScopedSessions && s.sessionVMs(),
+		Hidden:            s.cfg.ScopedSessions && s.sessionVMs(),
 	}); validateErr != nil {
 		return nil, validateErr
 	}
@@ -647,7 +703,7 @@ func (s *Scheduler) harnessEnvironment(ctx context.Context, run *domain.Run, pro
 	if err := harness.MergeEnv(env, profile.ModelLaunchEnv(model)); err != nil {
 		return nil, fmt.Errorf("scheduler: apply the session's model over the workspace variables: %w", err)
 	}
-	if _, err := carry.HomeView("", "", env, s.sandboxConfined(run.ID), nil); err != nil {
+	if _, err := carry.HomeView(env, s.sandboxConfined(run.ID)); err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
 	return env, nil

@@ -27,6 +27,24 @@ func carryCaller(ctx context.Context, member domain.MemberID) carry.Caller {
 	return carry.Caller{Member: member, Device: id.device, Person: !fromAssistant(ctx) && id.connector == ""}
 }
 
+// carryViewer is who reads a carried session's text on this call: the
+// person carryCaller names, else member's agent.
+func carryViewer(ctx context.Context, member domain.MemberID) carry.Viewer {
+	if carryCaller(ctx, member).Person {
+		return carry.Person(member)
+	}
+	return carry.Viewer{Member: member}
+}
+
+// carrySearcher is the member whose agent searches on this call, "" for a
+// person (store.RunFilter.Searcher).
+func carrySearcher(ctx context.Context, member domain.MemberID) domain.MemberID {
+	if carryCaller(ctx, member).Person {
+		return ""
+	}
+	return member
+}
+
 func (s *Server) carryLift(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	return s.carryLiftCall(ctx, member, raw, s.cfg.Carry.Lift)
 }
@@ -36,18 +54,42 @@ func (s *Server) carryLiftUndo(ctx context.Context, member domain.MemberID, raw 
 }
 
 func (s *Server) carryLiftCall(ctx context.Context, member domain.MemberID, raw json.RawMessage,
-	call func(context.Context, domain.RunID, carry.Caller) error) (any, *protocol.Error) {
+	call func(context.Context, domain.RunID, carry.Caller, *int) error) (any, *protocol.Error) {
 	if s.cfg.Carry == nil {
 		return nil, errCarryUnavailable
 	}
-	p, perr := decodeParams[protocol.RunIDParams](raw)
+	p, perr := decodeParams[protocol.CarryLiftParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
-	if err := call(ctx, domain.RunID(p.RunID), carryCaller(ctx, member)); err != nil {
+	run := domain.RunID(p.RunID)
+	err := call(ctx, run, carryCaller(ctx, member), p.ExpectedVersion)
+	if trees, ok := s.cfg.Store.(carriedTrees); ok && errors.Is(err, store.ErrCarryChanged) {
+		return nil, carryConflict(ctx, trees, member, run, s.carryRoot(ctx, run))
+	}
+	if err != nil {
 		return nil, carryError(err)
 	}
 	return struct{}{}, nil
+}
+
+// carryRoot is the root of run's tree, run itself when it cannot be read.
+func (s *Server) carryRoot(ctx context.Context, run domain.RunID) domain.RunID {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return run
+	}
+	return treeRoot(r)
+}
+
+// transcriptRefusal refuses run's transcripts and live streams to an agent
+// of member's that reads the line in their place, with the line as its
+// message; a person is never refused.
+func (s *Server) transcriptRefusal(ctx context.Context, member domain.MemberID, run domain.RunID) *protocol.Error {
+	if line := s.cfg.Carry.Reads(carryViewer(ctx, member)).Line(ctx, run); line != "" {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: line}
+	}
+	return nil
 }
 
 // decideCarry answers a carried session's request with option.
