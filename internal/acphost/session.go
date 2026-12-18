@@ -670,6 +670,7 @@ func (s *Session) openConversation(ctx context.Context) error {
 			Description: fmt.Sprintf("Conversation %s could not be restored: %v", s.cfg.SessionID, restoreErr),
 		}})
 	}
+	s.proj.omp = info.Name == "omp"
 	s.sessionOptionsLocked(res)
 	return nil
 }

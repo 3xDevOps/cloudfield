@@ -50,6 +50,9 @@ type projector struct {
 	labels map[string]subagentLabels
 	usage  Usage
 	title  string
+	omp    bool
+	// ompSettled holds the recent launch IDs recovered on adoption.
+	ompSettled map[string]bool
 	// framed takes thinking text from claudeFrame, not thought chunks.
 	// chunked holds, by subagent, the message of a thought taken from
 	// chunks whose frame has not come: its chunks keep coming and its frame
@@ -77,6 +80,7 @@ type toolState struct {
 	emittedTitle  string
 	skipped       int
 	updated       uint64
+	ompAgents     map[string]*ompAgent
 	// ended is set when a turn ends.
 	ended bool
 	// present marks a call of the Assistant's aether_present tool, which
@@ -630,7 +634,7 @@ func (p *projector) tool(id string, patch toolPatch) {
 		st.truncated = st.truncated || cut
 	}
 	sub := c.Subagent
-	if in, ok := patch.rawInput.(map[string]any); ok {
+	if in, ok := patch.rawInput.(map[string]any); ok && !p.omp {
 		description, _ := in["description"].(string)
 		kind, _ := in["subagent_type"].(string)
 		for _, key := range []string{"agent", "agent_type"} {
@@ -655,7 +659,11 @@ func (p *projector) tool(id string, patch toolPatch) {
 	relabelled := (sub == nil) != (c.Subagent == nil) || sub != nil && *sub != *c.Subagent
 	if patch.rawOutput != nil {
 		var cut bool
-		c.RawOutput, cut = capRaw(withoutPictures(patch.rawOutput, false), maxRawBytes)
+		out := withoutPictures(patch.rawOutput, false)
+		if p.omp {
+			p.ompSubagents(st, out)
+		}
+		c.RawOutput, cut = capRaw(out, maxRawBytes)
 		st.truncated = st.truncated || cut
 	}
 	st.present = st.present || presentCall(c)
@@ -781,9 +789,8 @@ func (p *projector) toolsOpen(asked map[string]bool) bool {
 }
 
 // endTurn closes the open message and writes every tool call update that
-// was held back. Finished calls are forgotten; the most recently updated
-// in-progress ones stay known, because a background subagent reports on its
-// tool calls after the turn that started them.
+// was held back. Keep recent open calls and omp batches: background agents
+// can report on them after the turn that started them.
 func (p *projector) endTurn() {
 	p.closeText()
 	for _, id := range slices.Sorted(maps.Keys(p.tools)) {
@@ -791,10 +798,17 @@ func (p *projector) endTurn() {
 		if st.skipped > 0 || st.output != "" {
 			p.emitTool(st)
 		}
-		if st.call.Status == string(acp.ToolCallStatusCompleted) || st.call.Status == string(acp.ToolCallStatusFailed) {
-			delete(p.tools, id)
+		if st.final() {
 			delete(p.plans, id)
-			continue
+			if st.ompAgents == nil {
+				delete(p.tools, id)
+				continue
+			}
+			// A follow-up to one child repeats its settled siblings. Only
+			// their identities are needed to skip them, not their transcripts.
+			for key := range st.ompAgents {
+				st.ompAgents[key] = nil
+			}
 		}
 		st.ended = true
 	}
