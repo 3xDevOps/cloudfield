@@ -191,6 +191,10 @@ type Config struct {
 	// re-checks its authorization; zero means defaultRevalidateInterval.
 	// Unexported test knob.
 	revalidateInterval time.Duration
+	// ownCloseLimit bounds how long a connection whose own request ends its
+	// sign-in stays open for that reply; zero means defaultOwnCloseLimit.
+	// Unexported test knob.
+	ownCloseLimit time.Duration
 	// prSearchEvery is how often a session's pull requests are searched
 	// for at most; zero means defaultPRSearchEvery. Unexported test knob.
 	prSearchEvery time.Duration
@@ -374,6 +378,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.revalidateInterval <= 0 {
 		cfg.revalidateInterval = defaultRevalidateInterval
+	}
+	if cfg.ownCloseLimit <= 0 {
+		cfg.ownCloseLimit = defaultOwnCloseLimit
 	}
 	if cfg.prSearchEvery <= 0 {
 		cfg.prSearchEvery = defaultPRSearchEvery
@@ -696,9 +703,10 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		slog.Info("sshd: identity revoked during handshake; dropping connection", "member", id.member, "error", err)
 		return
 	}
-	connCtx = context.WithValue(context.WithValue(connCtx, connIdentityKey{}, id), ownConnKey{}, c)
+	marks := &ownClose{abort: abortConn, after: s.cfg.ownCloseLimit}
+	connCtx = context.WithValue(context.WithValue(context.WithValue(connCtx, connIdentityKey{}, id), ownConnKey{}, c), ownCloseKey{}, marks)
 	if id.device != "" {
-		s.spawn(func() { s.watchDevice(connCtx, id, abortConn) })
+		s.spawn(func() { s.watchDevice(connCtx, id, marks, abortConn) })
 	}
 	member := id.member
 
