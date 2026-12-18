@@ -254,3 +254,34 @@ func TestAReleasedScopedSandboxLeavesNoHomeAndNoToken(t *testing.T) {
 		t.Fatalf("the next sandbox's home holds %v, %v; want it empty", left, err)
 	}
 }
+
+// A sandbox planned before scoped sessions were turned on mounts the whole
+// home: it is released as it sleeps, never woken, and the session's next
+// sandbox is scoped.
+func TestASandboxBuiltBeforeScopedSessionsIsReleasedAndNotWoken(t *testing.T) {
+	t.Parallel()
+	e, _, cid := newScopedStopEnv(t, time.Hour)
+	run := e.runOf(t, cid)
+	if sc, err := e.sched.readSidecar(run); err != nil || !sc.Scoped {
+		t.Fatalf("the sandbox's record says scoped %v, %v", sc.Scoped, err)
+	}
+	e.sleepRun(t, run)
+	e.sched.mu.Lock()
+	e.sched.runs[run].scoped = false
+	e.sched.mu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "into the whole-home sandbox"}, false, nil); err == nil || !strings.Contains(err.Error(), "built before scoped sessions were turned on") {
+		t.Fatalf("a prompt to a sandbox built unscoped: %v, want a refusal that says why", err)
+	}
+	e.releasePasses(t, run)
+	e.waitReleased(t, run)
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, run)
+	e.sched.mu.Lock()
+	scoped := e.sched.runs[run].scoped
+	e.sched.mu.Unlock()
+	if !scoped {
+		t.Fatal("the session's next sandbox is not scoped")
+	}
+}

@@ -536,6 +536,12 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	if err = s.checkWakeLogin(ctx, entry, run); err != nil {
 		return woke{}, err
 	}
+	s.mu.Lock()
+	unscoped := s.cfg.ScopedSessions && !entry.scoped
+	s.mu.Unlock()
+	if unscoped {
+		return woke{}, fmt.Errorf("%w: %s", ErrNoLiveEnvironment, unscopedSandboxReason)
+	}
 	// Before anything in the sandbox runs again.
 	if tokenErr := s.freshRepositoryToken(ctx, run.ID); tokenErr != nil {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, fmt.Sprintf("This session woke with no GitHub token: %v", tokenErr))

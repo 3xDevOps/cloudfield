@@ -149,7 +149,7 @@ func TestAScopedSessionGetsATokenForItsRepositoryOnly(t *testing.T) {
 	if !slices.Contains(plan.Mounts, runtime.Mount{HostPath: dir, ContainerPath: repositoryTokenMount, ReadOnly: true}) {
 		t.Fatalf("the session has no read-only token directory: %+v", plan.Mounts)
 	}
-	if plan.Env["GH_CONFIG_DIR"] != repositoryTokenMount || plan.Env["GIT_CONFIG_COUNT"] != "2" || plan.Env["GIT_CONFIG_VALUE_0"] != "" ||
+	if plan.Env["GH_CONFIG_DIR"] != repositoryTokenMount || plan.Env["GH_TOKEN"] != "" || plan.Env["GIT_CONFIG_COUNT"] != "2" || plan.Env["GIT_CONFIG_VALUE_0"] != "" ||
 		plan.Env["GIT_CONFIG_VALUE_1"] != "store --file=/run/repository-token/git-credentials" {
 		t.Fatalf("gh and git are not pointed at the token: %v", plan.Env)
 	}

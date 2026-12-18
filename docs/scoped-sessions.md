@@ -16,6 +16,11 @@ sudo cfd-server config set scoped-sessions true
 sudo systemctl restart cloudfield-server
 ```
 
+A sandbox built before the restart mounts the whole home. The server does
+not wake it: it releases the sandbox once the session sleeps, keeping the
+session and its committed work, and the next message starts a scoped one.
+A message sent before the release is refused with the reason.
+
 ## What a scoped session sees of the home
 
 The session's home is a directory of its own that the server keeps with
@@ -51,18 +56,28 @@ What follows from that:
   with the path. The server never falls back to the whole home.
 
 A sign-in gets the agent's program and the login it creates, and nothing
-else of the home. Its own home is removed when the sign-in ends.
+else of the home: no copy of the member's `~/.claude.json` either. Its own
+home is removed when the sign-in ends.
 
 The environment terminal keeps the home writable, so installs and dotfile
-edits persist. Every agent's login file, `~/.claude.json` and its backups,
-`~/.ssh`, `~/.gnupg`, the `gh` login, `.netrc` and git's credential stores
-are hidden from it, as is a git configuration file that holds a
-credential. One that includes a file the server cannot read refuses the
-terminal, with the path. While the terminal is open, the machine it runs on
-can reach the rest of the home, and each shell says so when it starts:
+edits persist. These paths are hidden from it:
+
+| Hidden from the terminal | Paths under the home |
+| -- | -- |
+| Agent logins | Every agent's login file, `.claude.json`, `.claude/.config.json`, `.claude/backups` |
+| Keys | `.ssh`, `.gnupg` |
+| Git and forges | `.config/gh/hosts.yml`, `.git-credentials`, `.config/git/credentials`, `.netrc`, `_netrc`, `.config/glab-cli`, `.config/hub`, and a git configuration file that holds a credential |
+| Registries | `.docker/config.json`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.cargo/credentials.toml`, `.cargo/credentials`, `.gem/credentials` |
+| Clouds | `.aws`, `.azure`, `.config/gcloud`, `.kube/config`, `.terraform.d/credentials.tfrc.json` |
+| Cloudfield | `.config/cloudfield` |
+
+Nothing else is hidden: a secret kept in another file of the home is
+readable in the terminal. A git configuration file that includes a file
+the server cannot read refuses the terminal, with the path. Each shell
+says what it reaches when it starts:
 
 ```
-While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and credential files are hidden from it.
+While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and the credential files Cloudfield knows of are hidden from it. Other secrets in your home are not.
 ```
 
 ## What happens to a sleeping session
@@ -86,6 +101,13 @@ memory guard still writes memory to disk, when the host is short of memory
 ## GitHub access
 
 A scoped session has no `gh` login and no git credential of its member.
+A workspace variable that could hold one is set empty in it: `GH_TOKEN`,
+`GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`,
+`XDG_CONFIG_HOME`, `GIT_ASKPASS`, `SSH_ASKPASS`, `SSH_AUTH_SOCK`, and any
+other variable whose value is a GitHub, GitLab or Bitbucket token. The
+timeline names the variables that held a value, never the values. The
+server sets `GH_CONFIG_DIR` and `GIT_CONFIG_GLOBAL` itself, to the token
+directory and to `~/.gitconfig`.
 Without a token broker it cannot push to or fetch from a private GitHub
 repository with its own tools.
 

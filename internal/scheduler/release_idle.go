@@ -201,6 +201,8 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 	for _, e := range s.runs {
 		if e.asleepSince.IsZero() {
 			e.releaseDue = ""
+		} else if s.cfg.ScopedSessions && !e.scoped && e.releaseDue == "" {
+			e.releaseDue = unscopedSandboxReason
 		}
 		switch {
 		case e.endDone != nil:

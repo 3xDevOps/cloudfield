@@ -27,8 +27,19 @@ const (
 	signInScratchTag = "sign-in-"
 	// scopedTerminalNotice tells a member what an open environment terminal
 	// lets the machine it runs on reach.
-	scopedTerminalNotice = "While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and credential files are hidden from it."
+	scopedTerminalNotice = "While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and the credential files Cloudfield knows of are hidden from it. Other secrets in your home are not."
+	// scopedEmptiedNote starts the timeline note of a scoped start that
+	// set variables empty, which ends with their names.
+	scopedEmptiedNote = "This session started without these variables, which could hold a GitHub login a scoped session does not get: "
 )
+
+// terminalCredentials are hidden from a scoped environment terminal beside
+// the agents' logins and what a carried session's home hides: where the
+// container, package, cloud and forge tools named keep a login.
+var terminalCredentials = []string{
+	".docker/config.json", ".npmrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials.toml", ".cargo/credentials", ".gem/credentials",
+	".aws", ".azure", ".config/gcloud", ".kube/config", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub",
+}
 
 // homeScope is what a scoped session or sign-in sees of its member's home:
 // write are the paths it writes through, read the roots it reads, and
@@ -271,6 +282,7 @@ func terminalHidden(homePath string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
+	hidden = append(hidden, terminalCredentials...)
 	for _, profile := range harness.Profiles() {
 		logins, loginErr := profile.LoginPaths()
 		if loginErr != nil {

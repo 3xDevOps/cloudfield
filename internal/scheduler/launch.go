@@ -833,7 +833,7 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 		return nil, err
 	}
 	s.mu.Lock()
-	entry.home = plan.Home
+	entry.home, entry.scoped = plan.Home, plan.Scoped
 	entry.loginMember, entry.loginID, entry.account = plan.LoginMember, plan.LoginID, run.Account()
 	s.mu.Unlock()
 	if reserveErr := s.reserveRunUser(ctx, entry, plan.User, len(plan.Mounts) > 0); reserveErr != nil {

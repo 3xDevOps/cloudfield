@@ -205,12 +205,15 @@ func TestAScopedSessionNeverSeesAnotherAgentsLoginInItsSettings(t *testing.T) {
 
 func TestAScopedSignInGetsTheProgramAndTheLoginItMakes(t *testing.T) {
 	t.Parallel()
-	s, member, _ := scopedScheduler(t, ".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".gitconfig", ".local/bin/claude", ".local/lib/node/x")
+	s, member, homePath := scopedScheduler(t, ".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".gitconfig", ".local/bin/claude", ".local/lib/node/x")
 	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.cfg.Logins = logins
+	if err = os.WriteFile(filepath.Join(homePath, ".claude.json"), []byte(`{"projects":{"/made-up/project":{}},"numStartups":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	const sign = domain.LoginID("lgn-sign000000")
 	if _, err = logins.Add(member.ID, "claude", sign); err != nil {
 		t.Fatal(err)
@@ -248,8 +251,13 @@ func TestAScopedSignInGetsTheProgramAndTheLoginItMakes(t *testing.T) {
 	}) {
 		t.Errorf("the sign-in does not write the login it makes: %+v", plan.Mounts)
 	}
-	if _, set := plan.Env["GH_CONFIG_DIR"]; set {
+	if plan.Env["GH_CONFIG_DIR"] != "" || plan.Env["GH_TOKEN"] != "" {
 		t.Error("a sign-in has a GitHub token")
+	}
+	// Its account file starts with nothing of the member's.
+	account, err := os.ReadFile(filepath.Join(dir, ".claude.json"))
+	if err != nil || string(account) != `{"hasCompletedOnboarding":true}` {
+		t.Fatalf("the sign-in's account file reads %q, %v", account, err)
 	}
 }
 
@@ -337,13 +345,17 @@ func TestAScopedTerminalHidesEveryCredential(t *testing.T) {
 	}
 	hidden := home.HiddenPaths()
 	for _, rel := range []string{".claude/.credentials.json", ".claude.json", ".claude/.config.json", ".claude/backups", ".codex/auth.json", ".ssh",
-		".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials", ".netrc", ".local/share/opencode/auth.json"} {
+		".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials", ".netrc", ".local/share/opencode/auth.json",
+		".docker/config.json", ".npmrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials.toml", ".gem/credentials", ".aws", ".azure",
+		".config/gcloud", ".kube/config", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub"} {
 		if !slices.Contains(hidden, rel) {
 			t.Errorf("~/%s is not hidden from the terminal", rel)
 		}
 	}
-	if slices.Contains(hidden, ".bashrc") {
-		t.Error("~/.bashrc is hidden from the terminal")
+	for _, rel := range []string{".bashrc", ".docker", ".cargo", ".kube", ".config"} {
+		if slices.Contains(hidden, rel) {
+			t.Errorf("~/%s is hidden from the terminal", rel)
+		}
 	}
 	for _, m := range plan.Mounts[1:] {
 		if strings.HasPrefix(m.HostPath, s.cfg.Homes.Root()) {
@@ -397,7 +409,7 @@ func TestAScopedTerminalSaysWhatItReaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and credential files are hidden from it.\n"
+	const want = "While this terminal is open, the machine it runs on can read and change your home files. Your agent logins and the credential files Cloudfield knows of are hidden from it. Other secrets in your home are not.\n"
 	if string(out) != want {
 		t.Fatalf("the terminal starts with %q, want %q", out, want)
 	}
@@ -449,5 +461,31 @@ func TestScopeCheckRefusesAStrayHomeMount(t *testing.T) {
 		if err = scope.check(append(slices.Clone(allowed), stray), homes, homePath); !errors.Is(err, ErrScopedSessions) {
 			t.Errorf("%+v: %v, want a refusal", stray, err)
 		}
+	}
+}
+
+// A workspace variable that holds a GitHub login is set empty in a scoped
+// session, which has its repository's token and no other.
+func TestAScopedSessionStartsWithoutAWorkspacesGitHubLogin(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json")
+	claude, _ := harness.Lookup("claude")
+	ws := &domain.Workspace{ID: "ws", Environment: domain.WorkspaceEnvironment{Variables: map[string]string{
+		"GH_TOKEN": "made-up-login", "GITHUB_TOKEN": "made-up-login", "GH_HOST": "github.example.com", "KEPT": "1",
+	}}}
+	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, ws, member, claude, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"GH_HOST", "GH_TOKEN", "GITHUB_TOKEN"}; !slices.Equal(plan.Emptied, want) || !plan.Scoped {
+		t.Fatalf("emptied %v in a plan scoped %v, want %v", plan.Emptied, plan.Scoped, want)
+	}
+	for _, name := range carry.ForgeTokenVariables {
+		if value, set := plan.Env[name]; name != "GIT_CONFIG_GLOBAL" && (!set || value != "") {
+			t.Errorf("%s is %q, set %v; want it set empty", name, value, set)
+		}
+	}
+	if plan.Env["KEPT"] != "1" || plan.Env["GIT_CONFIG_GLOBAL"] != "/root/.gitconfig" {
+		t.Fatalf("KEPT is %q and GIT_CONFIG_GLOBAL %q", plan.Env["KEPT"], plan.Env["GIT_CONFIG_GLOBAL"])
 	}
 }

@@ -141,7 +141,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		}
 		mounts = append(mounts, runtime.Mount{HostPath: dir, Subpath: memberhome.LoginBackups, ContainerPath: path.Join(home, backups)})
 	}
-	config, err := s.accountConfigMounts(configDir, member, profile, home, true)
+	config, err := s.accountConfigMounts(configDir, member, profile, home, true, s.cfg.ScopedSessions && purpose == EnvironmentPurposeLogin)
 	if err != nil {
 		return nil, err
 	}

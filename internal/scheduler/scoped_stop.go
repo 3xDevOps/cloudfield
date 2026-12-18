@@ -8,6 +8,9 @@ import (
 )
 
 const (
+	// unscopedSandboxReason is why a sandbox planned before scoped sessions
+	// were turned on is released as it sleeps and never woken.
+	unscopedSandboxReason = "this session's sandbox was built before scoped sessions were turned on and mounts the whole home, so it is released and not woken; message the session again once its sandbox is released"
 	stoppedAtMarkNote     = "Stopped this idle session's VM and kept its disks: the processes it ran have stopped, and it starts again from its disk when it next wakes"
 	stoppedFailedWakeNote = "Stopped this session's VM, whose wake failed, and kept its disks: the processes it ran have stopped, and it starts again from its disk when it next wakes"
 )

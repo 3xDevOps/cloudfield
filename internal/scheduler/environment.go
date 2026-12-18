@@ -3,6 +3,7 @@ package scheduler
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -77,6 +78,8 @@ type EnvironmentPlan struct {
 	// in its view; Emptied names the variables set empty.
 	Confined bool
 	Emptied  []string
+	// Scoped says the plan gives a scoped home.
+	Scoped bool
 	// Programs are the agent programs a session VM may load from disks of
 	// their own.
 	Programs []runtime.Program
@@ -277,13 +280,18 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		}
 		plan.Mounts = append(plan.Mounts, homeMount)
 		if layered {
+			plan.Scoped = true
+			if !confined {
+				plan.Emptied = carry.ClearForgeTokens(env)
+				confineGitConfig(env, home, true)
+			}
 			exports, exportErr := s.scopedHomeMounts(member.ID, scope, profile, homePath, home)
 			if exportErr != nil {
 				return nil, exportErr
 			}
 			plan.Mounts = append(plan.Mounts, exports...)
 			if ac := profile.AccountConfig; ac != nil && purpose == EnvironmentPurposeRun && !run.AccountLogin.Added() {
-				config, configErr := s.accountConfigMounts(filepath.Join(s.accountConfigRoot(), string(run.ID)), member.ID, profile, home, false)
+				config, configErr := s.accountConfigMounts(filepath.Join(s.accountConfigRoot(), string(run.ID)), member.ID, profile, home, false, false)
 				if configErr != nil {
 					return nil, configErr
 				}
@@ -341,7 +349,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				plan.Mounts = append(plan.Mounts, logins...)
 				plan.LoginMember = run.AccountMemberID
 				if ac := profile.AccountConfig; ac != nil {
-					config, configErr := s.accountConfigMounts(filepath.Join(s.accountConfigRoot(), string(run.ID)), member.ID, profile, home, false)
+					config, configErr := s.accountConfigMounts(filepath.Join(s.accountConfigRoot(), string(run.ID)), member.ID, profile, home, false, false)
 					if configErr != nil {
 						return nil, configErr
 					}
@@ -843,16 +851,25 @@ func (s *Scheduler) pinned(m runtime.Mount) runtime.Mount {
 // Legacy file. The copy is mounted where the
 // profile's Env points the CLI: mounted over the launcher's file instead, it
 // would be detached by the launcher's other containers replacing that file
-// by rename. Each plan writes the copy afresh, so a run moved to another
+// by rename. With fresh the copy holds BorrowedState and nothing of the
+// launcher's. Each plan writes the copy afresh, so a run moved to another
 // account starts with none of the previous account cached.
-func (s *Scheduler) accountConfigMounts(dir string, launcher domain.MemberID, profile harness.Profile, home string, maskLegacy bool) ([]runtime.Mount, error) {
+func (s *Scheduler) accountConfigMounts(dir string, launcher domain.MemberID, profile harness.Profile, home string, maskLegacy, fresh bool) ([]runtime.Mount, error) {
 	ac := profile.AccountConfig
 	set := profile.BorrowedState[ac.File]
-	data, legacy, err := s.cfg.Homes.StateWithout(launcher, ac.Legacy, ac.Keys, set)
-	if err != nil {
+	var data []byte
+	var legacy bool
+	var err error
+	if fresh {
+		if set == nil {
+			set = map[string]any{}
+		}
+		if data, err = json.Marshal(set); err != nil {
+			return nil, fmt.Errorf("scheduler: %w", err)
+		}
+	} else if data, legacy, err = s.cfg.Homes.StateWithout(launcher, ac.Legacy, ac.Keys, set); err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
-	}
-	if !legacy {
+	} else if !legacy {
 		if data, _, err = s.cfg.Homes.StateWithout(launcher, ac.File, ac.Keys, set); err != nil {
 			return nil, fmt.Errorf("scheduler: %w", err)
 		}

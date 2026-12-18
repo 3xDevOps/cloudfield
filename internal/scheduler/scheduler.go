@@ -701,7 +701,9 @@ type supervised struct {
 	runUser string
 	// home is the container-side HOME resolved at provisioning, kept so a
 	// restart need not reconstruct an old image/profile choice.
-	home            string
+	home string
+	// scoped says the sandbox was planned with a scoped home.
+	scoped          bool
 	userReservation *credentialUserReservation
 	// spare is set while the run is a spare session no launch has claimed.
 	spare *spare
