@@ -97,7 +97,12 @@ var g1 = []ruleCase{
 		b.restart()
 		_, _, err = b.w.OpenLink(b.cert(b.a, nil), b.a.hostKey, start)
 		refused(t, "the same after the agent restarts", err, workercheck.ErrStaleEpoch)
-		b.link(raised)
+		at8 := b.link(raised)
+		// A serve order at a higher epoch closes the link below it, and
+		// its connection is ended before the order is acknowledged.
+		if err = b.assign(b.serve(b.a.team, 9, 2)); err != nil || b.w.Current(at8) || !slices.Contains(b.closed, at8) {
+			t.Errorf("a serve order at epoch 9: %v; the link at 8 is live %v, closed %v", err, b.w.Current(at8), b.closed)
+		}
 	}},
 	{name: "denial-cuts-a-live-link", run: func(t *testing.T) {
 		b := newBench(t)
