@@ -178,10 +178,10 @@ func (b *bench) limit(s *Sessions, team string, seq uint64) error {
 }
 
 // open opens a link for the controller of team that holds host, at epoch.
-func (b *bench) open(s *Sessions, team string, epoch int64, host ed25519.PrivateKey) (*workercheck.Link, error) {
+func (b *bench) open(s *Sessions, team string, host ed25519.PrivateKey) (*workercheck.Link, error) {
 	public := host.Public().(ed25519.PublicKey)
 	certificate := checktest.Sign(b.identity, signed.TeamCertificate, workercheck.TeamCertificate{
-		Version: 1, Operator: testOperator, CellID: testCell, TeamID: team, Epoch: epoch,
+		Version: 1, Operator: testOperator, CellID: testCell, TeamID: team, Epoch: 3,
 		PublicKey: base64.RawURLEncoding.EncodeToString(public), IssuedAt: signed.At(b.now.Add(-time.Minute)), NotAfter: signed.At(b.now.Add(time.Hour)),
 	})
 	l, _, err := s.Worker().OpenLink(certificate, public, b.now)
@@ -229,29 +229,30 @@ func TestACallActsForTheTeamOfItsLink(t *testing.T) {
 	if got := b.machine.done(); !slices.Equal(got, []string{"limits " + teamA, "limits " + teamB}) {
 		t.Errorf("the assignments put in force %v", got)
 	}
-	a, err := b.open(s, teamA, 3, testKey(11))
+	a, err := b.open(s, teamA, testKey(11))
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := b.open(s, teamB, 3, testKey(12))
+	other, err := b.open(s, teamB, testKey(12))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if team, err := s.Team(WithLink(t.Context(), a)); err != nil || team != teamA {
+	var team teamkey.Key
+	if team, err = s.Team(WithLink(t.Context(), a)); err != nil || team != teamA {
 		t.Errorf("a call on team A's link acts for %q, %v", team, err)
 	}
-	if team, err := s.Team(WithLink(t.Context(), other)); err != nil || team != teamB {
+	if team, err = s.Team(WithLink(t.Context(), other)); err != nil || team != teamB {
 		t.Errorf("a call on team B's link acts for %q, %v", team, err)
 	}
-	if team, err := s.Team(t.Context()); err == nil {
+	if team, err = s.Team(t.Context()); err == nil {
 		t.Errorf("a call on no link acts for %q", team)
 	}
-	if team, err := s.Team(WithLink(t.Context(), nil)); err == nil {
+	if team, err = s.Team(WithLink(t.Context(), nil)); err == nil {
 		t.Errorf("a call on a nil link acts for %q", team)
 	}
 	// A link the checks did not open names no team, whatever it says.
 	forged := &workercheck.Link{Team: teamA, Controller: a.Controller, Epoch: a.Epoch}
-	if team, err := s.Team(WithLink(t.Context(), forged)); !errors.Is(err, workercheck.ErrLinkClosed) {
+	if team, err = s.Team(WithLink(t.Context(), forged)); !errors.Is(err, workercheck.ErrLinkClosed) {
 		t.Errorf("a call on a link the checks did not open acts for %q, %v", team, err)
 	}
 
@@ -260,14 +261,14 @@ func TestACallActsForTheTeamOfItsLink(t *testing.T) {
 	if err = b.assign(s, teamA, 4, 2); err != nil {
 		t.Fatal(err)
 	}
-	if team, err := s.Team(WithLink(t.Context(), a)); !errors.Is(err, workercheck.ErrLinkClosed) {
+	if team, err = s.Team(WithLink(t.Context(), a)); !errors.Is(err, workercheck.ErrLinkClosed) {
 		t.Errorf("a call on a link of an earlier epoch acts for %q, %v", team, err)
 	}
-	if team, err := s.Team(WithLink(t.Context(), other)); err != nil || team != teamB {
+	if team, err = s.Team(WithLink(t.Context(), other)); err != nil || team != teamB {
 		t.Errorf("team B's link after team A's epoch rose: %q, %v", team, err)
 	}
 	s.Worker().CloseLink(other)
-	if team, err := s.Team(WithLink(t.Context(), other)); !errors.Is(err, workercheck.ErrLinkClosed) {
+	if team, err = s.Team(WithLink(t.Context(), other)); !errors.Is(err, workercheck.ErrLinkClosed) {
 		t.Errorf("a call on a closed link acts for %q, %v", team, err)
 	}
 }
@@ -288,10 +289,10 @@ func TestARestartPutsBackWhatTheChecksHold(t *testing.T) {
 	if got := b.machine.done(); !slices.Equal(got, []string{"limits " + teamA}) {
 		t.Errorf("a restart put in force %v", got)
 	}
-	if _, err := b.open(again, teamA, 3, testKey(11)); err != nil {
+	if _, err := b.open(again, teamA, testKey(11)); err != nil {
 		t.Errorf("a link for the team held before the restart: %v", err)
 	}
-	if _, err := b.open(again, teamB, 3, testKey(12)); !errors.Is(err, workercheck.ErrNotServed) {
+	if _, err := b.open(again, teamB, testKey(12)); !errors.Is(err, workercheck.ErrNotServed) {
 		t.Errorf("a link for a team this machine does not serve: %v", err)
 	}
 	b.machine = &machine{fail: errors.New("the slice cannot be set")}
@@ -311,7 +312,7 @@ func TestNoVMStartsForATeamHeldToNoLimits(t *testing.T) {
 	if err := b.assign(s, teamA, 3, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.open(s, teamA, 3, testKey(11)); err != nil {
+	if _, err := b.open(s, teamA, testKey(11)); err != nil {
 		t.Fatalf("the assigned team's link: %v", err)
 	}
 	if got := b.machine.done(); len(got) != 0 {
