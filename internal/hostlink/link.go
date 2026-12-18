@@ -89,9 +89,6 @@ type ServeOptions struct {
 	// Services, when not nil, registers what else the host answers on the
 	// down channel, beside Calls.
 	Services func(grpc.ServiceRegistrar)
-	// Epoch, when not nil, is given the epoch each link's Hello showed
-	// before the link is used for anything else; its error ends the link.
-	Epoch func(shown int64) error
 	// Tunnel is this host's end of the tunnel. Nil refuses guest streams.
 	Tunnel Tunnel
 	// Guard, when not nil, is told of each link and each answer.
@@ -242,8 +239,9 @@ func (l *linker) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if l.opts.Epoch != nil {
-		if err = l.opts.Epoch(reply.GetEpoch()); err != nil {
+	// Before the link is used for anything else.
+	if l.link.Pinned() {
+		if err = sawEpoch(l.dataDir, reply.GetEpoch()); err != nil {
 			return err
 		}
 	}

@@ -104,6 +104,11 @@ func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joine
 	if err = j.pin(reply.GetTeam(), reply.GetPlacementKey()); err != nil {
 		return nil, fmt.Errorf("join %s: %w", addr, err)
 	}
+	if j.Pinned() {
+		if err = sawEpoch(dataDir, reply.GetEpoch()); err != nil {
+			return nil, fmt.Errorf("join %s: %w", addr, err)
+		}
+	}
 	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
 		return nil, fmt.Errorf("the primary lists this machine as %s, but %w", j.HostID, err)
 	}

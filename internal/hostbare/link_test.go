@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,17 +64,26 @@ func (l *linked) serve(t *testing.T, guard hostlink.Guard) (stop func()) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	served := make(chan error, 1)
 	go svc.Run(ctx, 200*time.Millisecond)
-	go func() {
-		served <- hostlink.Serve(ctx, l.dir, 0, hostlink.ServeOptions{
-			Calls: hostpb.UnimplementedHostServer{}, Guard: guard, Epoch: svc.Linked,
-			Services: func(g grpc.ServiceRegistrar) {
-				workerv1.RegisterVMsServer(g, svc)
-				workerv1.RegisterProcessesServer(g, svc)
-			},
-		})
-	}()
+	stopLink := serveLink(t, l.dir, hostlink.ServeOptions{
+		Calls: hostpb.UnimplementedHostServer{}, Guard: guard,
+		Services: func(g grpc.ServiceRegistrar) {
+			workerv1.RegisterVMsServer(g, svc)
+			workerv1.RegisterProcessesServer(g, svc)
+		},
+	})
+	return func() {
+		cancel()
+		stopLink()
+	}
+}
+
+// serveLink keeps the link of the host in dir until the func it returns is
+// called.
+func serveLink(t *testing.T, dir string, opts hostlink.ServeOptions) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- hostlink.Serve(ctx, dir, 0, opts) }()
 	return sync.OnceFunc(func() {
 		cancel()
 		if err := <-served; err != nil {
@@ -92,6 +103,121 @@ func (g *links) Answered() error     { return nil }
 func (g *links) Down()               {}
 func (g *links) Unconfirmed() string { return "" }
 func (g *links) Link() uint64        { return uint64(g.up.Load()) }
+
+// refuses waits until the host in dir has refused a link for a reason
+// with want in it, and fails if the host brought a link up instead.
+func (g *links) refuses(t *testing.T, dir, want string) {
+	t.Helper()
+	up := g.up.Load()
+	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		status, err := hostlink.ReadStatus(dir)
+		switch {
+		case g.up.Load() != up:
+			t.Fatalf("the host brought a link up, want it refused with %q", want)
+		case err == nil && strings.Contains(status.Error, want):
+			return
+		case time.Now().After(deadline):
+			t.Fatalf("the host neither took nor refused the link: status %+v, %v; want %q", status, err, want)
+		}
+	}
+}
+
+// takes waits until the host has brought count links up.
+func (g *links) takes(t *testing.T, count int64) {
+	t.Helper()
+	for deadline := time.Now().Add(40 * time.Second); g.up.Load() < count; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the host brought %d links up, want %d", g.up.Load(), count)
+		}
+	}
+}
+
+// A machine that pinned a placement key keeps the highest epoch from its
+// join on, whether or not it runs bare VMs, and takes no link and no join
+// at a lower epoch or at none. A machine that pinned nothing takes any.
+func TestAPinnedHostKeepsTheHighestEpochFromItsJoin(t *testing.T) {
+	const lower = "showed epoch 2 and this machine has seen 3"
+	t.Run("a host with bare VMs off", func(t *testing.T) {
+		primary, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
+		primary.Show(3)
+		joined, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, false)
+		if err != nil || joined.HelloErr != nil || !joined.Pinned() || joined.BareVMs {
+			t.Fatalf("join = %+v, %v", joined, err)
+		}
+		primary.Show(2)
+		guard := &links{}
+		t.Cleanup(serveLink(t, dir, hostlink.ServeOptions{Calls: hostpb.UnimplementedHostServer{}, Guard: guard}))
+		guard.refuses(t, dir, lower)
+		primary.Show(0)
+		guard.refuses(t, dir, "showed no epoch")
+		if beats := primary.Beats(); beats != 0 {
+			t.Errorf("the host sent %d heartbeats on links it refused", beats)
+		}
+		primary.Show(3)
+		guard.takes(t, 1)
+	})
+	t.Run("a join again", func(t *testing.T) {
+		first, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
+		first.Show(3)
+		if _, err := hostlink.Join(t.Context(), dir, first.Addr(), first.Code, true); err != nil {
+			t.Fatal(err)
+		}
+		record, err := os.ReadFile(hostlink.LinkPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		again := func(epoch int64) error {
+			same := first.Rekeyed(t)
+			same.Key = first.Key
+			same.Show(epoch)
+			_, joinErr := hostlink.Join(t.Context(), dir, same.Addr(), same.Code, true)
+			return joinErr
+		}
+		if err = again(2); err == nil || !strings.Contains(err.Error(), lower) {
+			t.Fatalf("a join again at epoch 2 = %v", err)
+		}
+		if err = again(0); err == nil || !strings.Contains(err.Error(), "showed no epoch") {
+			t.Fatalf("a join again at no epoch = %v", err)
+		}
+		if after, readErr := os.ReadFile(hostlink.LinkPath(dir)); readErr != nil || !bytes.Equal(after, record) {
+			t.Fatalf("the record changed: %s, %v; it was %s", after, readErr, record)
+		}
+		if err = again(4); err != nil {
+			t.Fatal(err)
+		}
+		if err = again(3); err == nil || !strings.Contains(err.Error(), "showed epoch 3 and this machine has seen 4") {
+			t.Fatalf("a join at epoch 3 after one at 4 = %v", err)
+		}
+	})
+	t.Run("a first join at no epoch", func(t *testing.T) {
+		primary, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
+		primary.Show(0)
+		_, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, true)
+		if err == nil || !strings.Contains(err.Error(), "showed no epoch") {
+			t.Fatalf("join = %v", err)
+		}
+		if link, readErr := hostlink.ReadLink(dir); readErr != nil || link.Pinned() {
+			t.Errorf("after the refused join the link is %+v, %v, want one that pinned nothing", link, readErr)
+		}
+	})
+	t.Run("a host that pinned nothing", func(t *testing.T) {
+		primary, dir := testprimary.Start(t, "127.0.0.1:0").Unkeyed(t), t.TempDir()
+		if _, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, false); err != nil {
+			t.Fatal(err)
+		}
+		guard := &links{}
+		t.Cleanup(serveLink(t, dir, hostlink.ServeOptions{Calls: hostpb.UnimplementedHostServer{}, Guard: guard}))
+		guard.takes(t, 1)
+		for i, epoch := range []int64{1, 0} {
+			primary.Show(epoch)
+			primary.Cut(t, 40*time.Second)
+			guard.takes(t, int64(i)+2)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "host", "epoch")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a host that pinned nothing wrote an epoch down: %v", err)
+		}
+	})
+}
 
 // The highest epoch a primary showed in a Hello is on disk before the
 // link is used: after a link of epoch 3 that made no VM and a restart, a
@@ -117,17 +243,9 @@ func TestAHostTakesNoLinkOfALowerEpochThanItSaw(t *testing.T) {
 	guard := &links{}
 	stop := l.serve(t, guard)
 	t.Cleanup(stop)
-	for deadline := time.Now().Add(limit); ; time.Sleep(50 * time.Millisecond) {
-		status, err := hostlink.ReadStatus(l.dir)
-		if err == nil && strings.Contains(status.Error, "showed epoch 2 and this machine has seen 3") || guard.up.Load() != 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the host neither took nor refused the link of epoch 2: status %+v, %v", status, err)
-		}
-	}
-	if guard.up.Load() != 0 || l.primary.Beats() != beats {
-		t.Fatalf("on a link of epoch 2 the host brought %d links up and sent %d heartbeats", guard.up.Load(), l.primary.Beats()-beats)
+	guard.refuses(t, l.dir, "showed epoch 2 and this machine has seen 3")
+	if l.primary.Beats() != beats {
+		t.Fatalf("on a link of epoch 2 the host sent %d heartbeats", l.primary.Beats()-beats)
 	}
 	l.primary.Show(3)
 	list()
