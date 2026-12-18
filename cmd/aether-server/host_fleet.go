@@ -147,6 +147,19 @@ func residentVMs(dataDir string) (int, error) {
 	return n, nil
 }
 
+// neverHeldVMs is nil on a machine that has taken no VM call: an empty
+// machine that has taken one may have held work, and nothing here can yet
+// check that its controller received that work before the VM left.
+func neverHeldVMs(dataDir string) error {
+	journal := filepath.Join(dataDir, "host", "journal.jsonl")
+	if _, err := os.Stat(journal); err == nil {
+		return fmt.Errorf("this machine has taken VM calls (%s), and this release cannot check that each VM's work was received before the VM left", journal)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // hostFleetServe tests and reports a machine that joined a fleet. Under
 // aether-host.service it keeps the session VMs' slice frozen, as a host
 // does until its server thaws it.
@@ -162,8 +175,9 @@ func hostFleetServe(ctx context.Context, dir string) error {
 		go f.FeedWhileFrozen(ctx)
 	}
 	return fleetlink.Serve(ctx, dir, fleetlink.Options{
-		Machine: fleetMachine(dir),
-		VMs:     func(context.Context) (int, error) { return residentVMs(dir) },
+		Machine:  fleetMachine(dir),
+		VMs:      func(context.Context) (int, error) { return residentVMs(dir) },
+		Released: func() error { return neverHeldVMs(dir) },
 		Capacity: func() (int, uint64, uint64) {
 			m := scheduler.MeasureMachine(0, dir, 0, 0)
 			var disk uint64

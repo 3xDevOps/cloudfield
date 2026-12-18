@@ -24,8 +24,13 @@ func shortIntervals(t *testing.T) {
 	t.Cleanup(func() { reportInterval, deniedInterval = report, denied })
 }
 
+// unreleased is what Options.Released answers in every serveTest: nil
+// unless a test stores an error.
+var unreleased atomic.Pointer[error]
+
 // serveTest runs Serve until the test ends and returns the VM count it
 // reads.
+
 func serveTest(t *testing.T, dir string, m Machine, resident int32) *atomic.Int32 {
 	t.Helper()
 	shortIntervals(t)
@@ -35,8 +40,14 @@ func serveTest(t *testing.T, dir string, m Machine, resident int32) *atomic.Int3
 	done := make(chan error, 1)
 	go func() {
 		done <- Serve(ctx, dir, Options{
-			Machine:  m,
-			VMs:      func(context.Context) (int, error) { return int(vms.Load()), nil },
+			Machine: m,
+			VMs:     func(context.Context) (int, error) { return int(vms.Load()), nil },
+			Released: func() error {
+				if err := unreleased.Load(); err != nil {
+					return *err
+				}
+				return nil
+			},
 			Capacity: func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 },
 		})
 	}()
@@ -358,7 +369,25 @@ func TestADrainOrder(t *testing.T) {
 			t.Fatal("reported drained with session VMs on the machine")
 		}
 	}
+	// With no VM left, the drain is still not over while the machine
+	// cannot show that each one was released.
+	held := errors.New("no receipt for run-a")
+	unreleased.Store(&held)
+	t.Cleanup(func() { unreleased.Store(nil) })
 	vms.Store(0)
+	waitReport(t, f, "a report that waits for a receipt", func(r fleet.Report) bool {
+		return r.State == fleet.StateDraining && r.Reason == fleet.ReasonReceiptMissing && r.VMs == 0
+	})
+	waitFor(t, "the reason the drain waits in the status file", func() bool {
+		s, statusErr := ReadStatus(dir)
+		return statusErr == nil && len(s.Failures) == 1 && s.Failures[0].Detail == held.Error()
+	})
+	for _, r := range f.seen() {
+		if r.State == fleet.StateDrained {
+			t.Fatal("reported drained before every VM was shown released")
+		}
+	}
+	unreleased.Store(nil)
 	drained := waitReport(t, f, "a drained report", func(r fleet.Report) bool { return r.State == fleet.StateDrained })
 	if drained.VMs != 0 || drained.OrderID != "order-1" || drained.Reason != "" {
 		t.Errorf("drained report = %+v", drained)

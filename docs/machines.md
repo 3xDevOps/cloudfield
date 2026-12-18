@@ -218,13 +218,23 @@ session on still stops its older VM. Any other call (`boot`, `stop`,
 is not the VM's is refused, and a `create` for a session that still has a
 VM is refused until that VM is destroyed.
 
+## Commands that are off by default
+
+`host selftest`, `host drain` and `host join --fleet` exist only when the
+command runs with `CLOUDFIELD_WORKER_PREVIEW=1` in its environment. Without
+it they are unknown commands, `host join` has no `--fleet` flag, and the
+usage text names none of them. `host serve` and `host status` need no
+switch: they follow what a join wrote.
+
+The three sections below describe them.
+
 ## Check a machine
 
 `host selftest` reads the settings that decide whether a machine is fit
 to run session VMs, and prints each with what it read:
 
 ```sh
-sudo cfd-server host selftest --profile shared
+sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host selftest --profile shared
 ```
 
 ```text
@@ -268,7 +278,7 @@ the list never passes.
 Drain a host before you take it down:
 
 ```sh
-sudo cfd-server host drain
+sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host drain
 ```
 
 It writes `<data-dir>/host/drain.json`. From then on the host refuses the
@@ -314,7 +324,7 @@ data directory the other wrote.
 2. Join with a token the service's operator gave you:
 
    ```sh
-   sudo cfd-server host join --fleet /etc/cloudfield/fleet.json --token-file /run/cloudfield/join-token
+   sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join --fleet /etc/cloudfield/fleet.json --token-file /run/cloudfield/join-token
    ```
 
    Without `--token-file` the command asks for the token with input
@@ -366,8 +376,8 @@ prints.
 | `testing` | `host serve` has started and has not finished the checks |
 | `ready` | every check passed |
 | `refused` | a check failed; the reason names the first |
-| `draining` | the machine takes no new session VM and still holds some |
-| `drained` | the machine is draining and holds none |
+| `draining` | the machine takes no new session VM and still holds some (`sessions_active`), or holds none and cannot show that each one it held was released (`receipt_missing`) |
+| `drained` | the machine is draining, holds none, and has never taken a VM call |
 
 The checks are those of [`host selftest`](#check-a-machine) under the
 profile the service set, and two more:
@@ -399,9 +409,13 @@ take is retried at the next interval.
 
 A reply can carry a drain order, signed by the operator's key for this
 worker. The worker marks itself draining as `host drain` does, with the
-order's id and deadline, and reports `draining` at once and `drained`
-when no session VM directory is left under `<data-dir>/vm`. It destroys
-nothing itself and never removes itself from the pool. An order past its
+order's id and deadline, and reports `draining` at once. It reports
+`drained` when no session VM directory is left under `<data-dir>/vm` and
+`<data-dir>/host/journal.jsonl`, the record of VM calls, does not exist.
+A machine that has taken a VM call stays `draining` with `receipt_missing`:
+this release cannot check that each VM's work was received elsewhere
+before the VM left. It destroys nothing itself and never removes itself
+from the pool. An order past its
 dates starts no drain; the order a worker already serves can be sent
 again at any time and changes nothing.
 

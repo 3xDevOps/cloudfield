@@ -53,6 +53,9 @@ const (
 	ReasonControllerRTT         = "controller_rtt"
 	ReasonControllerUnreachable = "controller_unreachable"
 	ReasonSessionsActive        = "sessions_active"
+	// ReasonReceiptMissing is a drain with no VM left on a worker that
+	// cannot show every VM it held was released by its controller.
+	ReasonReceiptMissing = "receipt_missing"
 )
 
 // JoinRequest presents a worker's key with one proof that the machine was

@@ -143,8 +143,8 @@ every 15 seconds.
 | `testing` | Started, checks not finished |
 | `ready` | Every check passed |
 | `refused` | A check failed; `reason` names the first |
-| `draining` | Takes no new VM and still holds some; `reason` is `sessions_active` |
-| `drained` | Draining and holds none |
+| `draining` | Takes no new VM. `reason` is `sessions_active` while it holds some, and `receipt_missing` when it holds none and cannot show that its controller released each one it held |
+| `drained` | Draining, holds none, and can show that |
 
 A report carries a code and numbers, never an address, a path or an
 error's text. The codes for `refused`: `hyperthreading`,
@@ -197,8 +197,9 @@ before it acknowledges the reply, and reports `draining` at once. A drain
 survives a restart and is never undone by a later report. The order a
 worker already serves may be sent again at any time and changes nothing.
 
-The worker reports `drained` when it holds no VM. It removes nothing and
-never leaves the pool by itself: denying its certificate and removing it
+The worker reports `drained` when it holds no VM and can show that every
+VM it held was released by its controller; an empty machine alone is not
+that. It removes nothing and never leaves the pool by itself: denying its certificate and removing it
 are the service's, after `drained`.
 
 ## Vectors

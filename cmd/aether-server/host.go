@@ -32,14 +32,29 @@ import (
 
 const hostUsage = `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
        cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
-       cloudfield-server host join --fleet <file> [--token-file <file>] [--data-dir <dir>] [--no-service]
        cloudfield-server host serve [--data-dir <dir>]
        cloudfield-server host status [--data-dir <dir>]
-       cloudfield-server host selftest [--data-dir <dir>] [--profile shared|control|own]
-       cloudfield-server host drain [--data-dir <dir>] [--cancel]
        cloudfield-server host list [--config <file>]
        cloudfield-server host remove <host-id> [--config <file>]
        cloudfield-server host freeze-group [--data-dir <dir>] [--reason stopped|sleep]`
+
+// workerPreviewEnv turns on the commands of hostPreviewUsage. Without it
+// set to 1 they, their flags and their usage lines do not exist.
+const workerPreviewEnv = "CLOUDFIELD_WORKER_PREVIEW"
+
+const hostPreviewUsage = `
+       cloudfield-server host join --fleet <file> [--token-file <file>] [--data-dir <dir>] [--no-service]
+       cloudfield-server host selftest [--data-dir <dir>] [--profile shared|control|own]
+       cloudfield-server host drain [--data-dir <dir>] [--cancel]`
+
+func workerPreview() bool { return os.Getenv(workerPreviewEnv) == "1" }
+
+func hostUsageText() string {
+	if workerPreview() {
+		return named(hostUsage + hostPreviewUsage)
+	}
+	return named(hostUsage)
+}
 
 // errHostNotLinked makes host status exit 3, as edge status does when not
 // connected.
@@ -47,7 +62,7 @@ var errHostNotLinked = errors.New("the link to the primary is not connected")
 
 func hostCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(named(hostUsage))
+		return errors.New(hostUsageText())
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -66,24 +81,30 @@ func hostCmd(args []string) error {
 	}
 	fset := flag.NewFlagSet("host "+sub, flag.ExitOnError)
 	dataDir := fset.String("data-dir", server.DefaultDataDir, "this machine's host data directory: its key, its link and the link's status")
+	preview := workerPreview()
+	if !preview && (sub == "selftest" || sub == "drain") {
+		return unknownHostCommand(sub)
+	}
 	var yes, noService, cancel *bool
-	var fleet, tokenFile, profile *string
+	fleet, tokenFile, profile := new(string), new(string), new(string)
 	switch sub {
 	case "join":
 		yes = fset.Bool("yes", false, "join without asking; the code is still read from stdin")
 		noService = fset.Bool("no-service", false, "do not install and start "+serversetup.HostServiceName+".service; run `"+selfupdate.ServerCommand()+" host serve` yourself")
-		fleet = fset.String("fleet", "", "join the fleet service this JSON file names (url, pin, identity) instead of one server")
-		tokenFile = fset.String("token-file", "", "with --fleet: the file that holds the join token; without it the token is read from stdin")
+		if preview {
+			fset.StringVar(fleet, "fleet", "", "join the fleet service this JSON file names (url, pin, identity) instead of one server")
+			fset.StringVar(tokenFile, "token-file", "", "with --fleet: the file that holds the join token; without it the token is read from stdin")
+		}
 	case "drain":
 		cancel = fset.Bool("cancel", false, "end a drain that this command started")
 	case "selftest":
-		profile = fset.String("profile", "", "the host profile to hold this machine to: shared, control or own (the default); a machine that joined a fleet uses the fleet's")
+		fset.StringVar(profile, "profile", "", "the host profile to hold this machine to: shared, control or own (the default); a machine that joined a fleet uses the fleet's")
 	}
 	if err := fset.Parse(args); err != nil {
 		return err
 	}
 	if fset.NArg() != 0 {
-		return errors.New(named(hostUsage))
+		return errors.New(hostUsageText())
 	}
 	dir, err := filepath.Abs(*dataDir)
 	if err != nil {
@@ -92,7 +113,7 @@ func hostCmd(args []string) error {
 	switch sub {
 	case "join":
 		if (primary == "") == (*fleet == "") || (*fleet == "" && *tokenFile != "") {
-			return errors.New(named(hostUsage))
+			return errors.New(hostUsageText())
 		}
 		if *fleet != "" {
 			return hostFleetJoin(context.Background(), os.Stdout, os.Stdin, dir, *fleet, *tokenFile, *noService)
@@ -117,7 +138,14 @@ func hostCmd(args []string) error {
 		}
 		return hostDrain(os.Stdout, dir, time.Now())
 	}
-	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status, selftest, drain, list, remove or freeze-group)", sub)
+	return unknownHostCommand(sub)
+}
+
+func unknownHostCommand(sub string) error {
+	if workerPreview() {
+		return fmt.Errorf("unknown host command %q (want join-code, join, serve, status, selftest, drain or freeze-group)", sub)
+	}
+	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status or freeze-group)", sub)
 }
 
 func hostJoinCodeCmd(args []string) error {

@@ -167,3 +167,41 @@ func TestSelfTestProfile(t *testing.T) {
 		t.Fatalf("a profile on a fleet worker = %v", err)
 	}
 }
+
+func TestTheWorkerCommandsAreOffUnlessTurnedOn(t *testing.T) {
+	t.Setenv(workerPreviewEnv, "")
+	for _, sub := range []string{"selftest", "drain"} {
+		err := hostCmd([]string{sub})
+		if err == nil || err.Error() != `unknown host command "`+sub+`" (want join-code, join, serve, status or freeze-group)` {
+			t.Errorf("host %s with the switch off = %v", sub, err)
+		}
+	}
+	for _, word := range []string{"--fleet", "selftest", "drain"} {
+		if strings.Contains(hostUsageText(), word) {
+			t.Errorf("the usage names %s with the switch off:\n%s", word, hostUsageText())
+		}
+	}
+	t.Setenv(workerPreviewEnv, "1")
+	for _, word := range []string{"host join --fleet <file>", "host selftest", "host drain"} {
+		if !strings.Contains(hostUsageText(), word) {
+			t.Errorf("the usage does not name %q with the switch on:\n%s", word, hostUsageText())
+		}
+	}
+	if err := hostCmd([]string{"drain", "--data-dir", t.TempDir()}); err == nil || !strings.Contains(err.Error(), "nothing to drain") {
+		t.Errorf("host drain with the switch on = %v", err)
+	}
+}
+
+func TestAMachineThatTookVMCallsIsNotShownReleased(t *testing.T) {
+	t.Parallel()
+	dir := fleetWorker(t)
+	if err := neverHeldVMs(dir); err != nil {
+		t.Fatalf("a machine that took no VM call = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "host", "journal.jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := neverHeldVMs(dir); err == nil || !strings.Contains(err.Error(), "has taken VM calls") {
+		t.Fatalf("a machine with a journal of VM calls = %v", err)
+	}
+}

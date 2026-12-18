@@ -27,6 +27,10 @@ type Options struct {
 	Machine Machine
 	// VMs counts the session VMs on this machine.
 	VMs func(ctx context.Context) (int, error)
+	// Released is nil when this machine can show that every VM it was
+	// given left because its controller released it. Until then a drain
+	// with no VM left is not over.
+	Released func() error
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
 }
@@ -98,7 +102,13 @@ func (w *worker) assess(ctx context.Context) Status {
 		switch {
 		case countErr != nil:
 			s.Failures = []Failure{{Code: fleet.ReasonSessionsActive, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)}}
-		case vms == 0:
+		case vms > 0:
+		default:
+			if err = w.opts.Released(); err != nil {
+				s.Reason = fleet.ReasonReceiptMissing
+				s.Failures = []Failure{{Code: fleet.ReasonReceiptMissing, Detail: err.Error()}}
+				break
+			}
 			s.State, s.Reason = fleet.StateDrained, ""
 		}
 		return s

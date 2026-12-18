@@ -93,7 +93,7 @@ func TestJoinWithASignedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Join(context.Background(), t.TempDir(), f.endpoint(), cred, time.Now()); err != nil {
+	if _, err = Join(context.Background(), t.TempDir(), f.endpoint(), cred, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	got := f.joins[0]
