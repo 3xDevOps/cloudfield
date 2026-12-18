@@ -132,3 +132,26 @@ func TestProvisionedOwnerStatementIsGoodOnce(t *testing.T) {
 		t.Fatalf("alice is %s, want still a super admin", m.Role)
 	}
 }
+
+// A record a signed order made takes no claim, also once it has no owner
+// and its server runs without provisioning-file: the claim makes nobody a
+// member there and no later connection gives the record an owner.
+func TestClaimOfAnOrdersRecordIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	bo := h.login(alice, bob)[1]
+	ctx := context.Background()
+
+	s := h.provisionedServer()
+	s.provisioning = ""
+	h.record(s, alice)
+	if err := h.edgeStore().DropOwner(ctx, s.id); err != nil {
+		t.Fatal(err)
+	}
+	s.start()
+	_, err := h.claim(bo, s.claimCode(t, time.Now()))
+	wantRefusal(t, "claim of an order's record that has no owner", err, edgeproto.RefusalClaimed)
+	s.notOwned(t, 0)
+	s.restart()
+	s.notOwned(t, 0)
+}
