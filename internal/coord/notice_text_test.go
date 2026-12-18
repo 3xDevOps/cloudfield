@@ -13,7 +13,7 @@ func TestANoticeKeepsTheSpacingOfACommandItQuotes(t *testing.T) {
 	h := newHarness(t, 1)
 	run := h.run(0)
 	body := "To raise it, an operator runs on the server:\nsudo git -C '/srv/Cloudfield  Data/repos/ws1.git' config receive.maxInputSize <bytes>"
-	if _, err := h.svc.NotifyRun(context.Background(), run, run, body, "", "notice-spacing"); err != nil {
+	if _, err := h.svc.NotifyRun(context.Background(), run, run, "", body, "", "notice-spacing"); err != nil {
 		t.Fatal(err)
 	}
 	page, err := h.db.ListRunMessages(context.Background(), store.RunMessageFilter{WorkspaceID: h.runs[0].WorkspaceID, RunID: run, Limit: 10})

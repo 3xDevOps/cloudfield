@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -41,13 +42,34 @@ type StatePackStore interface {
 }
 
 // BuildStatePack builds the state pack of member's closed wake batch id as
-// of now.
-func BuildStatePack(ctx context.Context, st StatePackStore, member domain.MemberID, id string, now time.Time) (*StatePack, error) {
+// of now; what a carried session wrote reads as carried.Reads shows it
+// to member.
+func BuildStatePack(ctx context.Context, st StatePackStore, carried *carry.Service, member domain.MemberID, id string, now time.Time) (*StatePack, error) {
 	s, err := st.WakeState(ctx, member, id)
 	if err != nil {
 		return nil, fmt.Errorf("build the state pack: %w", err)
 	}
+	readCarried(ctx, carried, member, s)
 	return statePack(s, now), nil
+}
+
+// readCarried sets what a carried session wrote in s to what carried.Reads
+// shows member's Assistant.
+func readCarried(ctx context.Context, carried *carry.Service, member domain.MemberID, s *store.WakeState) {
+	reads := carried.Reads(carry.Viewer{Member: member})
+	for _, r := range s.Runs {
+		reads.DomainRun(ctx, r)
+	}
+	for _, q := range s.Questions {
+		line := reads.Line(ctx, q.RunID)
+		if line == "" {
+			continue
+		}
+		q.Text, q.Reason = line, ""
+		for i := range q.Options {
+			q.Options[i].Label = line
+		}
+	}
 }
 
 // Text is the pack as the wake turn reads it. Each agent string is quoted

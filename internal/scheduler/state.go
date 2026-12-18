@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // legalTransition encodes the run lifecycle table. Any state that holds a
@@ -41,8 +42,9 @@ func legalTransition(from, to domain.RunStatus) bool {
 		// running run whose reason changes.
 		return from == domain.RunProvisioning || from == domain.RunNeedsAttention || from == domain.RunRunning
 	case domain.RunNeedsAttention:
-		// A live run stalls while the agent still has a container.
-		return from == domain.RunRunning || from == domain.RunNeedsAttention
+		// A live run stalls while the agent still has a container; a launch
+		// held to a carried start waits for its owner with none.
+		return from == domain.RunProvisioning || from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunCompleted:
 		return from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunFailed:
@@ -204,6 +206,12 @@ const (
 	// causeParent is a close a parent asked for, written only while the
 	// child is attached to it.
 	causeParent
+	// causeHeld is a start held for the run's owner, which the row
+	// records.
+	causeHeld
+	// causeStarted is a new sandbox of the run that started, which ends a
+	// hold of its start.
+	causeStarted
 )
 
 // memberCause is the cause of a close or kill asked for by actor. CloseRun
@@ -222,6 +230,11 @@ func (s *Scheduler) transitionLocked(ctx context.Context, run domain.RunID, work
 	return s.transitionOutcomeLocked(ctx, run, workspace, from, to, reason, actor, causeUnattended)
 }
 
+// firstStart marks the context of the status change that records a
+// session started: the first once the sandbox of a session whose agent
+// never started is up.
+type firstStart struct{}
+
 // transitionOutcomeLocked also marks a newly reported outcome unseen and
 // unopened, including a nonterminal interactive park. Other transitions
 // clear outcome_unseen and leave finish_unopened set only on a terminal
@@ -233,13 +246,13 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
-	if to == domain.RunRunning && from == domain.RunProvisioning {
+	e := s.runs[run]
+	if to == domain.RunRunning && from == domain.RunProvisioning || ctx.Value(firstStart{}) != nil && to.Live() {
 		startedAt = &now
 	}
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
-	e := s.runs[run]
 	// A turn ends when the run parks, or when a turn shown on a parked run
 	// (turnShown) gives way to another reason, which keeps the status.
 	// Mail read as owed during the turn is not owed at its end.
@@ -293,6 +306,16 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		write = s.cfg.Store.FinishRunByMember
 	case causeParent:
 		write = s.cfg.Store.FinishRunForParent
+	case causeStarted:
+		write = s.cfg.Store.StartedRunStatus
+	case causeHeld:
+		held := ""
+		if e != nil {
+			held = string(e.heldReason)
+		}
+		write = func(c context.Context, id domain.RunID, st domain.RunStatus, why string, act domain.RunActivity, began, ended *time.Time) (store.RunStatusStamp, error) {
+			return s.cfg.Store.HoldRunForOwner(c, id, st, why, act, began, ended, held)
+		}
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {
@@ -306,7 +329,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	payload := events.RunStatusPayload{
 		From: from, To: to, Reason: public, Warning: d.warning, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,
-		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt,
+		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt, HeldSince: stamp.HeldSince,
 	}
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.warned == d.warning && e.cause == d.cause &&
@@ -369,6 +392,13 @@ func (s *Scheduler) publish(ctx context.Context, e events.Event) {
 		slog.Warn("scheduler: publish event failed",
 			"type", e.Payload.EventType(), "run", e.RunID, "error", err)
 	}
+}
+
+// publishAgentNote publishes a timeline note on run that names what run's
+// agent chose, such as its branch or conversation, tagged AgentNamed.
+func (s *Scheduler) publishAgentNote(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, message string) {
+	s.publish(ctx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: message, AgentNamed: true}})
 }
 
 func (s *Scheduler) publishTimeline(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, kind events.TimelineKind, message string) {
@@ -782,6 +812,10 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 // The session's record, coordination directory and mail stay.
 func (s *Scheduler) removeSandboxFiles(run domain.RunID) {
 	s.removeScratch(string(run))
+	s.removeScratch(string(run) + carriedScratchSuffix)
+	if err := os.RemoveAll(s.vmStateDir(run, true)); err != nil {
+		slog.Warn("scheduler: remove the carried state disk", "run", run, "error", err)
+	}
 	s.removeAccountConfig(run)
 	if s.ompFront != nil {
 		s.ompFront.Close(string(run))

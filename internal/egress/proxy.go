@@ -407,7 +407,7 @@ func (p *Proxy) note(ctx context.Context, run *domain.Run, host, msg string) {
 		if _, err := p.bus.Publish(context.WithoutCancel(ctx), events.Event{
 			WorkspaceID: run.WorkspaceID,
 			RunID:       run.ID,
-			Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: msg},
+			Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: msg, AgentNamed: true},
 		}); err != nil {
 			slog.Warn("egress: record a denial on the run timeline", "run", run.ID, "host", host, "error", err)
 		}

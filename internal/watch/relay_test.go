@@ -184,7 +184,7 @@ func TestARelayWrittenBeforeAStopIsNotWrittenAgain(t *testing.T) {
 	_ = h.svc.Close()
 	h.inbox.fail.Store(false)
 	key := "relay:" + h.notices(res.Watch.ID)[0].ID + ":" + string(integrate.ID)
-	if _, err = h.inbox.NotifyRun(h.ctx, integrate.ID, integrate.ID, "written before the stop", res.Watch.ID, key); err != nil {
+	if _, err = h.inbox.NotifyRun(h.ctx, integrate.ID, integrate.ID, "", "written before the stop", res.Watch.ID, key); err != nil {
 		t.Fatalf("NotifyRun: %v", err)
 	}
 	h.clock.advance(time.Hour)

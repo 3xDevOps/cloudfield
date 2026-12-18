@@ -76,7 +76,7 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 	if want := "no agent was started: " + why + ". omp's own resume command opens earlier conversations."; shell != want {
 		t.Fatalf("the shell's line is %q, want %q", shell, want)
 	}
-	if note := timelineNote(t, sub, row.ID, "sess-1"); !strings.Contains(note, "went with its sandbox") {
+	if note := agentNote(t, sub, row.ID, "sess-1"); !strings.Contains(note, "went with its sandbox") {
 		t.Fatalf("the timeline says %q, want the conversation that went with the sandbox", note)
 	}
 	e.sched.mu.Lock()

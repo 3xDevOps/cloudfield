@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -70,7 +72,7 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, confined := range []bool{true, false} {
-		run := &domain.Run{ID: domain.RunID(fmt.Sprintf("run-confined-%v", confined)), Permission: domain.PermissionDefault}
+		run := &domain.Run{ID: domain.RunID(fmt.Sprintf("run-confined-%v", confined)), MemberID: e.member.ID, Permission: domain.PermissionDefault}
 		e.confine(run.ID, confined)
 		plan, err := e.sched.BuildEnvironmentPlan(ctx, run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
 		if err != nil {
@@ -81,7 +83,7 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 		}
 		homeMount := plan.Mounts[0]
 		if !confined {
-			if plan.Env["GITHUB_TOKEN"] != "made-up" || plan.Env["NPM_TOKEN"] != token || homeMount.Overlay != "" || homeMount.Hidden != "" || plan.Emptied != nil {
+			if plan.Env["GITHUB_TOKEN"] != "made-up" || plan.Env["NPM_TOKEN"] != token || homeMount.Overlay != "" || homeMount.HostPath != home || plan.Emptied != nil {
 				t.Errorf("an unconfined start changed its view: env %v, home %+v, emptied %v", plan.Env, homeMount, plan.Emptied)
 			}
 			continue
@@ -105,8 +107,8 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 		if want := []string{"GITHUB_TOKEN", "NPM_TOKEN"}; !slices.Equal(plan.Emptied, want) {
 			t.Errorf("emptied = %v, want %v", plan.Emptied, want)
 		}
-		if homeMount.Overlay == "" || !slices.Contains(homeMount.HiddenPaths(), ".config/gh/hosts.yml") {
-			t.Errorf("home mount = %+v, want an overlay hiding gh's login", homeMount)
+		if homeMount.Overlay == "" || homeMount.HostPath == home {
+			t.Errorf("home mount = %+v, want an overlay over an empty directory", homeMount)
 		}
 	}
 }
@@ -178,8 +180,8 @@ func TestConfinedCheckoutOriginIsTheEndpoint(t *testing.T) {
 			}
 		}
 		spec := e.container(t, run.ID).spec
-		if spec.Mounts[0].Overlay == "" || spec.Mounts[0].Hidden == "" {
-			t.Errorf("the confined sandbox's home = %+v, want an overlay with hidden paths", spec.Mounts[0])
+		if spec.Mounts[0].Overlay == "" || filepath.Base(spec.Mounts[0].HostPath) != carriedEmptyDirName {
+			t.Errorf("the confined sandbox's home = %+v, want an overlay over an empty directory", spec.Mounts[0])
 		}
 	})
 }
@@ -210,7 +212,7 @@ func TestUnconfinedStartAfterConfinedRestoresOrigin(t *testing.T) {
 		if got != want {
 			t.Errorf("confined %v: origin = %q, want %q", confined, got, want)
 		}
-		if home := e.container(t, run.ID).spec.Mounts[0]; (home.Hidden != "") != confined {
+		if home := e.container(t, run.ID).spec.Mounts[0]; (filepath.Base(home.HostPath) == carriedEmptyDirName) != confined {
 			t.Errorf("confined %v: home mount = %+v", confined, home)
 		}
 		if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
@@ -265,8 +267,38 @@ func TestUnconfinedReopenAfterConfinedRestoresKeptOrigin(t *testing.T) {
 	if origin, carried := reopen(true); !carried || origin != carry.Origin(e.ws, true) {
 		t.Fatalf("confined reopen: origin %q, carried %v; want the endpoint and carried", origin, carried)
 	}
+	e.git.mu.Lock()
+	confinedAfter := e.git.resetAfter
+	e.git.resetRemoved = map[domain.RunID]guest.Reset{run.ID: {Removed: []string{"core.hookspath", ".git/hooks/pre-commit"}}}
+	e.git.mu.Unlock()
+	if confinedAfter != "" {
+		t.Fatalf("the confined reopen asked for a reset after %q", confinedAfter)
+	}
+	sub := e.subscribe(t)
 	if origin, carried := reopen(false); !carried || origin != e.ws.Origin {
 		t.Fatalf("unconfined reopen after a confined one: origin %q, carried %v; want %q and carried", origin, carried, e.ws.Origin)
+	}
+	e.git.mu.Lock()
+	resetAfter := e.git.resetAfter
+	e.git.mu.Unlock()
+	if confined := confiner.records()[len(confiner.records())-2]; resetAfter != string(confined.Sandbox)+"@"+strconv.FormatInt(confined.StartedAt.UnixNano(), 10) {
+		t.Errorf("the unconfined reopen asked for a reset after %q, want the confined sandbox", resetAfter)
+	}
+	reopen(false)
+	const last = "the test's last note"
+	e.sched.publishTimeline(ctx, e.ws.ID, run.ID, "", events.TimelineNote, last)
+	var notes []string
+	for {
+		msg := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+		if msg == last {
+			break
+		}
+		if strings.HasPrefix(msg, "Removed from this session's git settings") {
+			notes = append(notes, msg)
+		}
+	}
+	if want := []string{"Removed from this session's git settings after its carried sandbox: core.hookspath; .git/hooks/pre-commit."}; !slices.Equal(notes, want) {
+		t.Errorf("notes = %q, want %q", notes, want)
 	}
 }
 
@@ -282,7 +314,7 @@ func TestCarriedCachePoolOnlyInConfinedSandboxes(t *testing.T) {
 		t.Helper()
 		var r *domain.Run
 		if purpose == EnvironmentPurposeRun {
-			r = &domain.Run{ID: run, Permission: domain.PermissionDefault}
+			r = &domain.Run{ID: run, MemberID: e.member.ID, Permission: domain.PermissionDefault}
 			e.confine(run, confined)
 		}
 		plan, err := e.sched.BuildEnvironmentPlan(ctx, r, ws, e.member, harness.Profile{}, purpose)
@@ -356,7 +388,7 @@ func TestConfinedScratchExcludesHomeLayers(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionRoot, domain.PermissionIsolated} {
-		run := &domain.Run{ID: domain.RunID("run-" + string(permission)), Permission: permission}
+		run := &domain.Run{ID: domain.RunID("run-" + string(permission)), MemberID: e.member.ID, Permission: permission}
 		e.confine(run.ID, true)
 		plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
 		if err != nil {
@@ -462,7 +494,20 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		}
 		return dir
 	}
+	add := func(dir string, files ...string) string {
+		for i := 0; i < len(files); i += 2 {
+			file := filepath.Join(dir, ".git", files[i])
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(files[i+1]), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
 	plain := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/example/project.git\n"
+	push := "[remote \"origin\"]\n\tpushurl = https://github.com/example/project.git\n"
 	for _, tc := range []struct {
 		name string
 		kept gitengine.KeptRunCheckout
@@ -475,22 +520,185 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		{"credential helper", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
 		{"push URL", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[remote \"origin\"]\n\tpushurl = https://github.com/example/project.git\n")}, reason.CheckoutCredential},
 		{"URL rewrite", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[url \"https://github.com/\"]\n\tpushInsteadOf = http://git.cloudfield.internal/\n")}, reason.CheckoutCredential},
+		{"push URL in the worktree configuration", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain+"[extensions]\n\tworktreeConfig = true\n"), "config.worktree", push)}, reason.CheckoutCredential},
+		{"push URL in a conditional include", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain+"[includeIf \"onbranch:main\"]\n\tpath = more\n"), "more", push)}, reason.CheckoutCredential},
+		{"push URL in a submodule", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain), "modules/a/HEAD", "ref: refs/heads/main\n", "modules/a/config", push)}, reason.CheckoutCredential},
+		{"credential helper in a submodule", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain), "modules/a/HEAD", "ref: refs/heads/main\n", "modules/a/config", "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
 		{"include outside the repository", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[include]\n\tpath = ~/made-up\n")}, reason.CheckoutCredential},
 		{"VM disk last started confined", gitengine.KeptRunCheckout{Kept: true, VM: true, Confined: true}, ""},
 		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true}, reason.CheckoutCredential},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID}
+			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID, MemberID: e.member.ID}
 			e.git.mu.Lock()
 			if e.git.keptCheckouts == nil {
 				e.git.keptCheckouts = map[domain.RunID]gitengine.KeptRunCheckout{}
 			}
 			e.git.keptCheckouts[run.ID] = tc.kept
 			e.git.mu.Unlock()
-			got, err := e.sched.viewReason(run, "", nil, true)
+			got, _, err := e.sched.viewReason(t.Context(), run, harness.Profile{})
 			if err != nil || got != tc.want {
 				t.Errorf("reason = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// A push URL or URL rewrite in a kept checkout passes when the run's newest
+// sandbox was confined, as the carried start drops it, and gives
+// checkout_credential otherwise; a credential gives it either way.
+func TestCarriedCheckoutRedirectPassesAfterAConfinedSandbox(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	confiner := &fakeConfiner{}
+	e.sched.SetConfiner(confiner)
+	config := func(text string) gitengine.KeptRunCheckout {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return gitengine.KeptRunCheckout{Kept: true, Path: dir}
+	}
+	origin := "[remote \"origin\"]\n\turl = http://git.cloudfield.internal/ws.git\n"
+	redirect := config(origin + "\tpushurl = https://github.com/example/project.git\n[url \"https://github.com/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n")
+	credential := config(origin + "[http \"https://github.com/\"]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cDptYWRlLXVw\n")
+	for _, tc := range []struct {
+		name     string
+		kept     gitengine.KeptRunCheckout
+		confined bool
+		want     reason.Reason
+	}{
+		{"redirect after an ordinary sandbox", redirect, false, reason.CheckoutCredential},
+		{"redirect after a confined sandbox", redirect, true, ""},
+		{"credential after a confined sandbox", credential, true, reason.CheckoutCredential},
+	} {
+		run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID, MemberID: e.member.ID}
+		if tc.confined {
+			if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: "sbx-1"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.git.mu.Lock()
+		if e.git.keptCheckouts == nil {
+			e.git.keptCheckouts = map[domain.RunID]gitengine.KeptRunCheckout{}
+		}
+		e.git.keptCheckouts[run.ID] = tc.kept
+		e.git.mu.Unlock()
+		if got, _, err := e.sched.viewReason(t.Context(), run, harness.Profile{}); got != tc.want || err != nil {
+			t.Errorf("%s: reason = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// TestResetAfterTellsRebuildsApart holds that two confined sandboxes of one
+// run with the same runtime ID, as a VM session's are, ask for two resets,
+// and a start after the same sandbox asks for the same one.
+func TestResetAfterTellsRebuildsApart(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Carry = confiner })
+	ctx := t.Context()
+	const run = domain.RunID("run-vm")
+	var keys []string
+	for i := range 2 {
+		start := time.Unix(1_700_000_000+int64(i), 0)
+		if err := confiner.Record(ctx, run, carry.Confinement{Confined: true, Sandbox: "vm-run", StartedAt: start}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			key, err := e.sched.checkoutResetAfter(ctx, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys = append(keys, key)
+		}
+	}
+	if keys[0] == "" || keys[0] != keys[1] || keys[2] != keys[3] || keys[0] == keys[2] {
+		t.Errorf("reset keys %q; want one per sandbox, the same on a retry", keys)
+	}
+}
+
+// TestResetNotesGiveEveryRestoreLineByCheckout holds that the notes on a
+// reset give each checkout of the session its own notes, named by its
+// path when there is more than one, with at most maxNamedLeftOut keys and
+// paths and then a count, and every sentence of its reset, maxNamedLeftOut
+// sentences to a note at most; a session with one checkout gets notes
+// without a path.
+func TestResetNotesGiveEveryRestoreLineByCheckout(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	sub := e.subscribe(t)
+	run := &domain.Run{ID: "run-reset", WorkspaceID: e.ws.ID, Extras: []domain.RunRepo{{Key: "run-reset-lib", Path: "/workspace/lib"}}}
+	var names []string
+	for i := range 25 {
+		names = append(names, "key"+strconv.Itoa(i))
+	}
+	var moved []string
+	for i := range 33 {
+		moved = append(moved, fmt.Sprintf("'tools/%d' was moved to '.git/cloudfield-set-aside-1/%d'; mv -- '.git/cloudfield-set-aside-1/%d' 'tools/%d' puts it back.", i, i+1, i+1, i))
+	}
+	e.git.mu.Lock()
+	e.git.resetRemoved = map[domain.RunID]guest.Reset{
+		run.ID:          {Removed: names[:3], Notes: []string{gitengine.LFSConfigChanged}},
+		"run-reset-lib": {Removed: names, Notes: moved},
+		"run-alone":     {Notes: moved[:2]},
+	}
+	e.git.mu.Unlock()
+	e.sched.noteCheckoutReset(t.Context(), run)
+	removed := "Removed from this session's git settings after its carried sandbox: "
+	want := []string{
+		"In /workspace: " + removed + strings.Join(names[:3], "; ") + ". " + gitengine.LFSConfigChanged,
+		"In /workspace/lib: " + removed + strings.Join(names[:20], "; ") + "; and 5 more. " + strings.Join(moved[:19], " "),
+		"In /workspace/lib: " + strings.Join(moved[19:], " "),
+	}
+	for _, w := range want {
+		if note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload); note.Message != w || !note.AgentNamed {
+			t.Errorf("note\n%q, marked as naming the agent's choice %v\nwant\n%q, marked", note.Message, note.AgentNamed, w)
+		}
+	}
+	e.sched.noteCheckoutReset(t.Context(), run)
+	const last = "the test's last note"
+	e.sched.publishTimeline(t.Context(), e.ws.ID, run.ID, "", events.TimelineNote, last)
+	if next := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; next != last {
+		t.Errorf("a second note on the same reset: %q", next)
+	}
+
+	alone := &domain.Run{ID: "run-alone", WorkspaceID: e.ws.ID}
+	e.sched.noteCheckoutReset(t.Context(), alone)
+	if note := waitTimelineEvent(t, sub, alone.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; note != strings.Join(moved[:2], " ") {
+		t.Errorf("the note of a session with one checkout is %q, want its sentences alone", note)
+	}
+}
+
+// TestResetNotesAreReadOnlyInTheCarryScope holds that a run outside the
+// carry scope takes no reset of its checkouts, and one that started a
+// sandbox confined takes it.
+func TestResetNotesAreReadOnlyInTheCarryScope(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Carry = confiner })
+	run := &domain.Run{ID: "run-ordinary", WorkspaceID: e.ws.ID}
+	e.git.mu.Lock()
+	e.git.resetRemoved = map[domain.RunID]guest.Reset{run.ID: {Removed: []string{"core.fsmonitor"}}}
+	e.git.mu.Unlock()
+	taken := func() bool {
+		e.git.mu.Lock()
+		defer e.git.mu.Unlock()
+		_, left := e.git.resetRemoved[run.ID]
+		return !left
+	}
+	e.sched.noteCheckoutReset(t.Context(), run)
+	if taken() {
+		t.Fatal("a run outside the carry scope took the reset of its checkout")
+	}
+	if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: "sbx-1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.noteCheckoutReset(t.Context(), run)
+	if !taken() {
+		t.Error("a run that started a sandbox confined did not take the reset of its checkout")
 	}
 }

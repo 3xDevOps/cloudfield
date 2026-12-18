@@ -159,7 +159,7 @@ func (s *Server) dailyCheckoutChange(ctx context.Context, member domain.MemberID
 			return nil
 		})
 	case protocol.DailyCheckoutCommit:
-		call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+		call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, true)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -208,6 +208,9 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 	run, err := s.reachableRun(ctx, member, domain.RunID(p.RunID))
 	if err != nil {
 		return checkoutChange{}, rpcError(err)
+	}
+	if perr := s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		return checkoutChange{}, perr
 	}
 	label := []rune(secretscreen.Text(push.RunTitle(run)))
 	if len(label) > 120 {
@@ -462,7 +465,7 @@ func (s *Server) pushCard(ctx context.Context, member domain.MemberID, c *checko
 	refuse := func(branch string) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("The Assistant does not push to %s. Open a pull request instead.", branch)}
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, true)
 	if err != nil {
 		return rpcError(err)
 	}
@@ -512,7 +515,7 @@ func (s *Server) checkoutHead(ctx context.Context, member domain.MemberID, c *ch
 	if perr := s.mayChange(ctx, member, c.run.ID, permissions.Push, permissions.Steer); perr != nil {
 		return runrepo.Status{}, perr
 	}
-	call, err := s.runRepoAuthority(ctx, member, c.p.RunID, c.p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, c.p.RunID, c.p.Repo, false, true)
 	if err != nil {
 		return runrepo.Status{}, rpcError(err)
 	}

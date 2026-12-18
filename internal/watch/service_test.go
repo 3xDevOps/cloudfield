@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/cost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -431,6 +432,12 @@ type pusher struct {
 	clock     *clock
 	dashboard sync.Map
 	delivers  atomic.Int64
+	prefs     atomic.Int64
+}
+
+func (p *pusher) PrefsChanged() {
+	p.prefs.Add(1)
+	p.Service.PrefsChanged()
 }
 
 // active holds member's pushes for the next hour of the test's clock, as
@@ -480,6 +487,8 @@ type harness struct {
 	bob   *domain.Member
 	keys  int
 	pr    PRSource
+	// carried, when set, is the next start's Config.Carried.
+	carried *carry.Service
 	// assistant, when set, is the conversation the next start writes to.
 	assistant Assistant
 	// recovered, when set, is the scheduler recovery the next start waits for.
@@ -531,6 +540,7 @@ func (h *harness) start() {
 	svc, err := New(Config{
 		Store: h.bg, Bus: h.bus, Runs: h.runs, Push: h.push, Head: h.log.LastSeq,
 		Debounce: 50 * time.Millisecond, Tick: 50 * time.Millisecond, Now: h.clock.now, Recovered: h.recovered,
+		Carried: h.carried,
 	})
 	if err != nil {
 		h.t.Fatalf("New: %v", err)
@@ -1748,9 +1758,15 @@ func TestNotificationPreferencesRefuseTheServersOwnZone(t *testing.T) {
 			t.Errorf("SetPrefs(%+v) = %v, want refused", p, err)
 		}
 	}
+	if n := h.push.prefs.Load(); n != 0 {
+		t.Fatalf("refused preferences told push %d times, want none", n)
+	}
 	got, err := h.svc.SetPrefs(h.ctx, h.ada.ID, protocol.NotifyPrefs{Level: protocol.NotifyBlockers, Digest: &protocol.NotifyDigest{At: "08:30", TZ: "Europe/Berlin"}})
 	if err != nil || got.Level != protocol.NotifyBlockers || *got.Digest != (protocol.NotifyDigest{At: "08:30", TZ: "Europe/Berlin"}) {
 		t.Fatalf("SetPrefs = %+v, %v, want the level and digest time saved", got, err)
+	}
+	if n := h.push.prefs.Load(); n != 1 {
+		t.Fatalf("saved preferences told push %d times, want once", n)
 	}
 }
 

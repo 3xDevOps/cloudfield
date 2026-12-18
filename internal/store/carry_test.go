@@ -73,7 +73,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 	})
 
 	t.Run("lift and undo", func(t *testing.T) {
-		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-1", at); !errors.Is(err, ErrNotFound) {
+		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-1", at, nil); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("undo before a lift: %v", err)
 		}
 		lift := CarryLift{MemberID: owner.ID, RootRunID: run.ID, LiftedAt: at, LiftedBy: owner.ID, LiftedDevice: "dev-1"}
@@ -86,10 +86,10 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if _, lifted, err := db.CarryLifted(ctx, owner.ID, run.ID); err != nil || !lifted {
 			t.Fatalf("lifted %v err %v", lifted, err)
 		}
-		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-2", at.Add(time.Second)); err != nil {
+		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-2", at.Add(time.Second), nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-2", at.Add(time.Second)); !errors.Is(err, ErrNotFound) {
+		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-2", at.Add(time.Second), nil); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("undo twice: %v", err)
 		}
 		l, lifted, err := db.CarryLifted(ctx, owner.ID, run.ID)
@@ -101,6 +101,26 @@ func TestCarryTablesConstraints(t *testing.T) {
 		}
 		if _, lifted, _ := db.CarryLifted(ctx, owner.ID, run.ID); !lifted {
 			t.Fatal("second lift does not hold")
+		}
+
+		// The tree has no mark: its version is 0, and an owner who saw 1 changes nothing.
+		zero, one := 0, 1
+		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-1", at.Add(2*time.Second), &one); !errors.Is(err, ErrCarryChanged) {
+			t.Fatalf("undo by an owner who saw version 1: %v", err)
+		}
+		if _, lifted, _ := db.CarryLifted(ctx, owner.ID, run.ID); !lifted {
+			t.Fatal("a refused undo ended the lift")
+		}
+		if err := db.UndoCarryLift(ctx, owner.ID, run.ID, owner.ID, "dev-1", at.Add(2*time.Second), &zero); err != nil {
+			t.Fatalf("undo by an owner who saw version 0: %v", err)
+		}
+		stale := lift
+		stale.LiftedAt, stale.Seen = at.Add(3*time.Second), &one
+		if err := db.LiftCarry(ctx, stale); !errors.Is(err, ErrCarryChanged) {
+			t.Fatalf("lift by an owner who saw version 1: %v", err)
+		}
+		if _, lifted, _ := db.CarryLifted(ctx, owner.ID, run.ID); lifted {
+			t.Fatal("a refused lift holds")
 		}
 	})
 

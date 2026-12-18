@@ -87,6 +87,8 @@ type device struct {
 	// milliseconds, 0 when it carries none.
 	since  atomic.Int64
 	answer atomic.Int32
+	// tries counts the messages sent to the push service, taken or not.
+	tries atomic.Int32
 	// While drop is set, the push service takes a message and drops the
 	// connection without answering.
 	drop atomic.Bool
@@ -112,6 +114,7 @@ type harness struct {
 	keys  int
 	sink  Sink
 	cards Cards
+	holds Holds
 	clock clock
 	// holders is who controls each run, as the control service says.
 	holders *fakeControl
@@ -167,7 +170,7 @@ func (h *harness) start() {
 	insecure := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test servers only
 	}}
-	svc, err := New(Config{Store: h.db, Bus: h.bus, Runs: h.runs, Control: h.holders, Budgets: h.costs, KeyPath: h.keyPath, Client: insecure, Quiet: testQuiet, Now: h.clock.now})
+	svc, err := New(Config{Store: h.db, Bus: h.bus, Runs: h.runs, Control: h.holders, Budgets: h.costs, KeyPath: h.keyPath, Client: insecure, Quiet: testQuiet, Now: h.clock.now, Holds: h.holds})
 	if err != nil {
 		h.t.Fatalf("New: %v", err)
 	}
@@ -216,6 +219,7 @@ func (h *harness) subscribe(member *domain.Member) *device {
 	d := &device{browser: newBrowser(h.t), received: make(chan notification, 8), release: make(chan struct{})}
 	d.answer.Store(http.StatusCreated)
 	d.service = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.tries.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		if status := int(d.answer.Load()); status != http.StatusCreated {
 			http.Error(w, "unsubscribed", status)

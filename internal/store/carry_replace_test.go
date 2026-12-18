@@ -86,3 +86,39 @@ func TestReplaceCarryRequestIsOneStep(t *testing.T) {
 		}
 	})
 }
+
+// TestReplaceCarryMergesIsOneStep: the waiting merge requests of a pull
+// request are withdrawn as replaced together with the new one's insert; a
+// refused insert leaves them waiting, and another pull request's stays.
+func TestReplaceCarryMergesIsOneStep(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	owner := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, owner.ID, domain.RunRunning).ID
+	at := time.Unix(1_800_000_000, 0)
+	merge := func(number int, kind string) *CarryRequest {
+		return &CarryRequest{RunID: run, WorkspaceID: ws.ID, Kind: kind, Repository: "acme/app", PRNumber: number, Base: "main", CreatedAt: at}
+	}
+	old, other := merge(7, "merge"), merge(8, "merge")
+	for _, r := range []*CarryRequest{old, other} {
+		if err := db.CreateCarryRequest(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if gone, err := db.ReplaceCarryMerges(ctx, merge(7, "tag"), "replaced", at.Add(time.Minute)); err == nil {
+		t.Fatalf("replaced with a kind the table refuses: withdrew %+v", gone)
+	}
+	if w, err := db.WaitingCarryRequestsOf(ctx, run); err != nil || len(w) != 2 {
+		t.Fatalf("waiting after the refused insert = %+v, %v; want both", w, err)
+	}
+	next := merge(7, "merge")
+	gone, err := db.ReplaceCarryMerges(ctx, next, "replaced", at.Add(time.Minute))
+	if err != nil || len(gone) != 1 || gone[0].ID != old.ID || gone[0].State != "withdrawn" || gone[0].Result != "replaced" {
+		t.Fatalf("ReplaceCarryMerges = %+v, %v; want %s withdrawn as replaced", gone, err, old.ID)
+	}
+	w, err := db.WaitingCarryRequestsOf(ctx, run)
+	if err != nil || len(w) != 2 || w[0].ID == old.ID || w[1].ID == old.ID {
+		t.Fatalf("waiting = %+v, %v; want %s and %s", w, err, other.ID, next.ID)
+	}
+}

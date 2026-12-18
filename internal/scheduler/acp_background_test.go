@@ -796,6 +796,11 @@ func TestEnhancedClaudeRunKeepsAQuestionAskedBeforeItsTurnEndedWithTasksLive(t *
 	waitFor(t, "the follow-up to settle", func() bool { return !sess.State().Background && !sess.State().TurnInFlight })
 	trail = append(trail, e.runStatusEvents(sub, run.ID)...)
 	asked := statusIndex(trail, domain.RunNeedsAttention, question)
+	for _, p := range trail {
+		if p.HeldSince != nil {
+			t.Fatalf("status event %+v of a session never held shows a hold time", p)
+		}
+	}
 	for _, p := range trail[asked+1:] {
 		if p.To != domain.RunNeedsAttention || p.Reason != question {
 			t.Fatalf("status events %+v, want nothing to move the session off its question", trail[asked:])

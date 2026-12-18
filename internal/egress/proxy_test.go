@@ -97,12 +97,19 @@ func (b *fakeBus) Publish(_ context.Context, e events.Event) (events.Event, erro
 	return e, nil
 }
 
+// notes is the run and message of each note published, every one of which
+// names a host the agent reached for and so is marked AgentNamed.
 func (b *fakeBus) notes() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var notes []string
 	for _, e := range b.events {
-		notes = append(notes, string(e.RunID)+": "+e.Payload.(events.TimelinePayload).Message)
+		p := e.Payload.(events.TimelinePayload)
+		note := string(e.RunID) + ": " + p.Message
+		if !p.AgentNamed {
+			note = "a note not marked AgentNamed: " + note
+		}
+		notes = append(notes, note)
 	}
 	return notes
 }

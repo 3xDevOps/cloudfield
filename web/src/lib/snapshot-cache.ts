@@ -94,7 +94,8 @@ export function saveSnapshot(store: RootStore): void {
     identity: s.identityKey,
     info,
     workspaces: Object.values(s.workspaces).map(({ origin: _origin, ...workspace }) => workspace),
-    runs: Object.values(s.runs).map(({ toolActivity: _activity, stateChangedAt, stateChangedAtEstimated, ...run }) => ({
+    // A session's carried state is its owner's, read live: another member may sign in on this browser next.
+    runs: Object.values(s.runs).map(({ toolActivity: _activity, carry: _carry, stateChangedAt, stateChangedAtEstimated, ...run }) => ({
       ...run,
       paused: s.pausedRuns[run.id] ?? run.paused,
       // An estimate is not the server's time; painting derives it again.
@@ -149,7 +150,7 @@ export function paintSnapshot(store: RootStore): void {
   })
   s.setMemberList(saved.members)
   // Display only: a live snapshot must replace these whatever their order.
-  s.setRuns(saved.runs.map((run) => ({ ...run, status_seq: 0 })))
+  s.setRuns(saved.runs.map(({ carry: _carry, ...run }) => ({ ...run, status_seq: 0 })))
   // The saved runs are a part of what the server held: its counts of the rest paint with them.
   store.setState((painted) => ({
     runsLeft: saved.runsLeft ?? {},

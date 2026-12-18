@@ -74,7 +74,7 @@ func (s *Service) Transcribe(ctx context.Context, member domain.MemberID, n watc
 	defer cancel()
 	if _, err := s.cfg.Bus.Publish(pubCtx, events.Event{
 		WorkspaceID: cmp.Or(n.WorkspaceID, events.ServerScope), RunID: n.RunID, ActorID: member,
-		Payload: events.AssistantNoticePayload{MemberID: member, RunID: n.RunID, WatchID: n.WatchID, Kind: kind, Title: title, Body: n.Body},
+		Payload: events.AssistantNoticePayload{MemberID: member, RunID: n.RunID, SourceRunID: n.SourceRun, WatchID: n.WatchID, Kind: kind, Title: title, Body: n.Body},
 	}); err != nil {
 		return fmt.Errorf("%w: %w", watch.ErrNotAnnounced, err)
 	}
