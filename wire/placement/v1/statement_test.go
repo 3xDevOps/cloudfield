@@ -64,7 +64,8 @@ func TestCreateUnderLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := lease.Check(testHolder(), at); err != nil || n != 3 {
+	n, err := lease.Check(testHolder(), at)
+	if err != nil || n != 3 {
 		t.Fatalf("Check = %d, %v", n, err)
 	}
 	s, err := OpenStatement(v["statement_under_lease"].Envelope, pub(controllerKey))
@@ -161,8 +162,8 @@ func TestOpenStatementRefuses(t *testing.T) {
 	// The same bytes under the same key as other kinds of document are no
 	// statement, and a statement is neither a grant nor a lease.
 	for _, kind := range []signed.Kind{signed.PlacementGrant, signed.PlacementLease, signed.MachineOrder, signed.ServeOrder, signed.UsageRecord} {
-		sealed, err := signed.Seal(controllerKey, kind, []byte(payload))
-		if err != nil {
+		var sealed string
+		if sealed, err = signed.Seal(controllerKey, kind, []byte(payload)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = OpenStatement(sealed, pub(controllerKey)); err == nil {
