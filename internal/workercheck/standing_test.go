@@ -29,7 +29,12 @@ const (
 	vectorOrderRef = "d9bdff666c4be3d285486a9cfdbc8914cadc85bfdfed81c61b703f6d76e4e6b0"
 )
 
-var vectorNow = time.Date(2027, 1, 15, 8, 0, 10, 0, time.UTC)
+// vectorNow is the worker's clock at each first create, and vectorLater at
+// each repeat.
+var (
+	vectorNow   = time.Date(2027, 1, 15, 8, 0, 10, 300_000_000, time.UTC)
+	vectorLater = vectorNow.Add(20 * time.Second)
+)
 
 func seeded(seed byte) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
@@ -160,13 +165,16 @@ func (v vectorWorld) made(under string, seq int64, r Request, generation int64, 
 }
 
 func vectorAsk(session, class string) Request {
-	return Request{Session: session, Kind: "session", Class: class, Shape: Shape{CPUMillis: 2000, MemoryBytes: 1 << 30}, EndsAt: vectorNow.Add(30 * time.Minute)}
+	return Request{Session: session, Kind: "session", Class: class, Shape: Shape{CPUMillis: 2000, MemoryBytes: 1 << 30}, EndsAt: time.Date(2027, 1, 15, 8, 30, 0, 0, time.UTC)}
 }
 
 func wantAdmission(t *testing.T, what string, got Admission, err error, want Admission) {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("%s: %v", what, err)
+	}
+	if want.CreatedAt.IsZero() {
+		want.CreatedAt = signed.Time{Time: time.Date(2027, 1, 15, 8, 0, 10, 0, time.UTC)}
 	}
 	if got != want {
 		t.Fatalf("%s: admitted under %+v, want %+v", what, got, want)
@@ -260,7 +268,7 @@ func TestServeOrderVectorIsWhatItsCreatesAreAdmittedUnder(t *testing.T) {
 
 	w = v.open()
 	l = v.link(w)
-	got, err = w.CreateUnderOrder(l, vec.Envelope, r, vectorNow)
+	got, err = w.CreateUnderOrder(l, vec.Envelope, r, vectorLater)
 	wantAdmission(t, "the vector statement again after a restart", got.Admission, err, first)
 	if !got.Repeat {
 		t.Fatal("the second use is a repeat")
@@ -282,7 +290,7 @@ func TestServeOrderVectorIsWhatItsCreatesAreAdmittedUnder(t *testing.T) {
 
 	w = v.open()
 	l = v.link(w)
-	got, err = w.CreateUnderOrder(l, vec.Envelope, r, vectorNow)
+	got, err = w.CreateUnderOrder(l, vec.Envelope, r, vectorLater)
 	wantAdmission(t, "the first create again once its order and generation were replaced", got.Admission, err, first)
 	if !got.Repeat {
 		t.Fatal("a repeat started something")
@@ -315,7 +323,7 @@ func TestGrantKeepsItsOwnID(t *testing.T) {
 	l = v.link(w)
 	stored, err := w.Admitted(l, "s1", 1)
 	wantAdmission(t, "after a restart", stored, err, want)
-	got, err = w.Create(l, grant, r, vectorNow)
+	got, err = w.Create(l, grant, r, vectorLater)
 	wantAdmission(t, "the grant again", got.Admission, err, want)
 	if !got.Repeat {
 		t.Fatal("the second use is a repeat")
@@ -337,7 +345,7 @@ func TestLeaseReplayReissueAndConflict(t *testing.T) {
 
 	w = v.open()
 	l = v.link(w)
-	got, err = w.CreateUnderLease(l, lease.Envelope, statement.Envelope, r, vectorNow)
+	got, err = w.CreateUnderLease(l, lease.Envelope, statement.Envelope, r, vectorLater)
 	wantAdmission(t, "the same again after a restart", got.Admission, err, first)
 	if !got.Repeat {
 		t.Fatal("the second use is a repeat")
@@ -385,7 +393,7 @@ func TestLeaseReplayReissueAndConflict(t *testing.T) {
 
 	w = v.open()
 	l = v.link(w)
-	got, err = w.CreateUnderLease(l, lease.Envelope, statement.Envelope, r, vectorNow)
+	got, err = w.CreateUnderLease(l, lease.Envelope, statement.Envelope, r, vectorLater)
 	wantAdmission(t, "the first create again after two later leases", got.Admission, err, first)
 	if !got.Repeat {
 		t.Fatal("a repeat started something")
@@ -438,7 +446,7 @@ func TestOneLeaseSeqAcrossClasses(t *testing.T) {
 	held, err := w.Admitted(l, "s1", 3)
 	wantAdmission(t, "what the first class holds", held, err,
 		Admission{Under: UnderLease, LeaseID: lease.SHA256, Epoch: 7, Seq: 12, CreateID: vectorCreate})
-	got, err = w.CreateUnderLease(l, lease.Envelope, statement.Envelope, r, vectorNow)
+	got, err = w.CreateUnderLease(l, lease.Envelope, statement.Envelope, r, vectorLater)
 	if err != nil || !got.Repeat || got.Admission != held {
 		t.Fatalf("the first create again: %+v, %v", got, err)
 	}

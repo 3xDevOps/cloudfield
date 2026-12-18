@@ -313,6 +313,7 @@ func (w *Worker) admit(l *Link, doc string, a authority, r Request, residents in
 			return Created{}, fmt.Errorf("%w: %d of class %q", ErrLeaseFull, residents, r.Class)
 		}
 	}
+	a.admission.CreatedAt = signed.At(now)
 	record := VMRecord{Team: team, Session: r.Session, Controller: l.Controller, Kind: r.Kind, Class: r.Class, Generation: a.generation, Grant: a.id, Admission: a.admission}
 	if err := w.update(func(s *State) {
 		maps.DeleteFunc(s.Grants, func(_ string, u UsedGrant) bool { return now.After(u.CreateBy.Add(signed.ClockTolerance)) })

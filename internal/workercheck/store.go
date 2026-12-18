@@ -11,6 +11,7 @@ import (
 
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // State is everything a worker must still know after a restart.
@@ -84,6 +85,9 @@ type Admission struct {
 	// CreateID is the id of the create statement: it tells one create
 	// from its repeat and is no authority. A grant has none.
 	CreateID string `json:"create_id,omitempty"`
+	// CreatedAt is this machine's clock, in whole seconds, when it first
+	// accepted the create.
+	CreatedAt signed.Time `json:"created_at"`
 }
 
 // VMRecord is who a VM belongs to.
