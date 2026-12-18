@@ -128,7 +128,8 @@ cloudfield member assistant memory push ./memory
 not be a link. `push` reads every file
 under the folder whose name does not start with `.`, prints `PATH
 OUTCOME DETAIL` for each file that changes, and asks `Push these changes?
-[y/N]` unless you pass `--yes`.
+[y/N]` unless you pass `--yes`. It ends with `Pushed: <n> edits saved, <n>
+new entries kept apart. Review them in Settings → Memory → Quarantined.`
 
 In a file you change the body, `reason` and `until` (a date still ahead
 such as `2026-12-31`, or `session_ended:<run id>` for a session you can

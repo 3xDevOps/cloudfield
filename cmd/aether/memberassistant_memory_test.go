@@ -148,7 +148,7 @@ func TestMemoryPushPrintsThePreview(t *testing.T) {
 	if err = memoryPush(c, dir, false, true, strings.NewReader("n\n"), &out); err == nil || err.Error() != "nothing was pushed" {
 		t.Fatalf("declined push = %v", err)
 	}
-	if !strings.HasSuffix(out.String(), "Push these changes? [y/N] ") {
+	if !strings.HasSuffix(out.String(), "+retry twice\n\nPush these changes? [y/N] ") {
 		t.Fatalf("no question in %q", out.String())
 	}
 	if err = memoryPush(c, dir, false, false, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--yes") {
@@ -171,7 +171,25 @@ func TestMemoryPushPrintsThePreview(t *testing.T) {
 	if err = memoryPush(c, dir, true, false, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(out.String(), "Pushed: 1 edit saved, 1 new entry kept apart for your review.\n") {
+	if !strings.HasSuffix(out.String(), "Pushed: 1 edit saved, 1 new entry kept apart. Review it in Settings → Memory → Quarantined.\n") {
 		t.Fatalf("output %q", out.String())
+	}
+
+	for _, tc := range []struct {
+		written []protocol.MemoryPushItem
+		want    string
+	}{
+		{items[:1], "Pushed: 1 edit saved.\n"},
+		{append(planned, protocol.MemoryPushItem{Path: "context/other.md", Outcome: protocol.MemoryPushNew}), "Pushed: 1 edit saved, 2 new entries kept apart. Review them in Settings → Memory → Quarantined.\n"},
+	} {
+		push.byParams = nil
+		push.answer(protocol.MemoryPushResult{Items: tc.written, Plan: "p4"})
+		out.Reset()
+		if err = memoryPush(c, dir, true, false, strings.NewReader(""), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(out.String(), tc.want) {
+			t.Fatalf("output %q, want %q", out.String(), tc.want)
+		}
 	}
 }

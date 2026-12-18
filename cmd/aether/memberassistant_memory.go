@@ -157,7 +157,7 @@ func memoryPush(c *protocol.Client, dir string, yes, interactive bool, in io.Rea
 		if !interactive {
 			return errors.New(named("--yes is required without a terminal: run the same command again with --yes; nothing was pushed"))
 		}
-		_, _ = fmt.Fprint(out, "Push these changes? [y/N] ")
+		_, _ = fmt.Fprint(out, "\nPush these changes? [y/N] ")
 		if !yesAnswer(bufio.NewReader(in)) {
 			return errors.New("nothing was pushed")
 		}
@@ -167,11 +167,16 @@ func memoryPush(c *protocol.Client, dir string, yes, interactive bool, in io.Rea
 		return err
 	}
 	done := pushCounts(res.Items)
-	added := fmt.Sprintf("%d new entries", done[protocol.MemoryPushNew])
-	if done[protocol.MemoryPushNew] == 1 {
-		added = "1 new entry"
+	line := "Pushed: " + counted(done[protocol.MemoryPushEdit], "edit") + " saved"
+	switch added := done[protocol.MemoryPushNew]; added {
+	case 0:
+		line += "."
+	case 1:
+		line += ", 1 new entry kept apart. Review it in Settings → Memory → Quarantined."
+	default:
+		line += fmt.Sprintf(", %d new entries kept apart. Review them in Settings → Memory → Quarantined.", added)
 	}
-	_, err = fmt.Fprintf(out, "Pushed: %s saved, %s kept apart for your review.\n", counted(done[protocol.MemoryPushEdit], "edit"), added)
+	_, err = fmt.Fprintln(out, line)
 	return err
 }
 
