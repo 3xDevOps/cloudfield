@@ -29,7 +29,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Design fixes for the wiring screens | landed, release at `83cc53c17`; design review applied, pictures at `75e47b524`; two rounds (second: no findings) | none open | read again in the release security pass | 0 |
 | Final whole-release pass | two readers done (one Opus, one Codex), each finding checked by a second Opus reader against the release head and main; changes with lanes B, C, D and F on their own branches; main `655667d24` merged on `cloudfield/c1b-main-3`, landing runs in progress | 10 in work, 5 answered without a change | each with a test that fails without it; the release security pass follows | 10 |
 
-The release is pull request #2930, branch `cloudfield/carry-answers-3`, one commit `d04db8e45` on main `faeb9f2e0` with the tree of #2790 at `8e1329bfe` merged with that main; #2790 stays open as a draft holding the review record until #2930 merges; #2912 is closed. Main ends at v193; ours are v194 to v199; re-checked right before ready. The squash message approved for main is in `clo-212/c1b-squash-message.txt`; it is that commit's message and the start of the description of #2930.
+Merged: pull request #2930 is on main as `14a49b1e1` (2026-12-18), with migrations v194 to v199 behind main's v193 and `assistant-carry-answers` off by default. #2790 (the review record) and #2912 are closed with a pointer to it.
 
 ## Open questions
 
