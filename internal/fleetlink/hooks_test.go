@@ -81,10 +81,12 @@ func waitStatus(t *testing.T, dir, what string, ok func(Status) bool) {
 	})
 }
 
-func moreReports(t *testing.T, f *fakeFleet, n int) {
+// moreReports waits for three more reports: enough for one to follow what
+// a test just changed.
+func moreReports(t *testing.T, f *fakeFleet) {
 	t.Helper()
 	before := len(f.seen())
-	waitFor(t, "more reports", func() bool { return len(f.seen()) >= before+n })
+	waitFor(t, "more reports", func() bool { return len(f.seen()) >= before+3 })
 }
 
 // LocalReady is false until this Serve signs a ready report on its own
@@ -185,7 +187,7 @@ func TestLocalReadyEndsOnARefusalAndADrain(t *testing.T) {
 	want = append(want, "not ready", "removal handed on")
 	wantTold(t, &said, want...)
 	waitReport(t, f, "the ordered drain reported", func(r fleet.Report) bool { return r.OrderID == "order-1" })
-	moreReports(t, f, 3)
+	moreReports(t, f)
 	if err := stop(); err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
@@ -212,13 +214,13 @@ func TestADenialEndsLocalReadyUntilAReportIsTaken(t *testing.T) {
 	f.answerWith(func(fleet.Report) (int, any) { return http.StatusForbidden, cutShort{} })
 	wantTold(t, &said, "ready", "not ready")
 	waitStatus(t, dir, "the denial in the status file", func(s Status) bool { return strings.Contains(s.Error, "HTTP 403") })
-	moreReports(t, f, 3)
+	moreReports(t, f)
 
 	f.answerWith(noAnswer)
 	waitStatus(t, dir, "a ready report the service did not answer", func(s Status) bool {
 		return s.State == fleet.StateReady && !s.Accepted && s.Error != "" && !strings.Contains(s.Error, "HTTP 403")
 	})
-	moreReports(t, f, 3)
+	moreReports(t, f)
 	wantTold(t, &said, "ready", "not ready")
 
 	f.answerWith(nil)
@@ -250,7 +252,7 @@ func TestATakenReportDoesNotBringLocalReadyBackIntoADrain(t *testing.T) {
 				return http.StatusOK, fleet.ReportReply{}
 			})
 			waitReport(t, f, "the drain reported", func(r fleet.Report) bool { return r.State == fleet.StateDrained })
-			moreReports(t, f, 3)
+			moreReports(t, f)
 			if err := stop(); err != nil {
 				t.Fatalf("Serve: %v", err)
 			}
@@ -590,7 +592,7 @@ func TestADrainOrderThatCannotBeMarkedKeepsLocalReadyEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitStatus(t, dir, "a ready report the service did not answer", func(s Status) bool { return s.State == fleet.StateReady && !s.Accepted })
-	moreReports(t, f, 3)
+	moreReports(t, f)
 	if got := said.all(); len(got) != 0 {
 		t.Fatalf("told %q, want nothing", got)
 	}
@@ -623,7 +625,7 @@ func TestADenialOutlivesARestart(t *testing.T) {
 	waitStatus(t, dir, "a ready report the service did not answer", func(s Status) bool {
 		return s.State == fleet.StateReady && !s.Accepted && !strings.Contains(s.Error, "HTTP 403")
 	})
-	moreReports(t, f, 3)
+	moreReports(t, f)
 	if got := said.all(); len(got) != 0 {
 		t.Fatalf("told %q after a restart, want nothing", got)
 	}
@@ -757,7 +759,7 @@ func TestADenialEndsLocalReadyWhenItsStatusArrives(t *testing.T) {
 		waitStatus(t, dir, "a ready report the service did not answer", func(s Status) bool {
 			return s.State == fleet.StateReady && !s.Accepted && s.Error != "" && !strings.Contains(s.Error, "HTTP 403")
 		})
-		moreReports(t, f, 3)
+		moreReports(t, f)
 		wantTold(t, &said, "ready", "not ready")
 		f.answerWith(nil)
 		wantTold(t, &said, "ready", "not ready", "ready")
