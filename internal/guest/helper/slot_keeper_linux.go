@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 )
@@ -26,19 +28,25 @@ func (s *slot) rootPrivate(i int) string {
 	return filepath.Join(slotRecordsDir, s.rec.Run+".root", strconv.Itoa(i))
 }
 
+// slotShared are the directories every slot gets its own of in its view,
+// which no directory a start names may cover: a bind over one would hide
+// the slot's own from it.
+var slotShared = []string{"/tmp", "/dev/shm"}
+
 // recordRoot checks the root directories a start request names against the
-// rest of rec and adds them. Each lies beneath /run, where nothing of the
-// VM is the slot's to write, and overlaps no other directory the slot gets
-// one of its own over.
+// rest of rec and adds them. Each is a directory directly beneath /run,
+// where nothing of the VM is the slot's to write, and overlaps no other
+// directory the slot gets one of its own over.
 func (t *slots) recordRoot(rec *slotRecord, req *guestpb.StartHelperRequest) error {
-	taken := slices.Concat(rec.Private, rec.Overlay, t.socketDirs(*rec), []string{"/tmp", "/dev/shm"})
+	taken := slices.Concat(rec.Private, rec.Overlay, t.socketDirs(*rec), slotShared,
+		[]string{coordtransport.CloudfieldMountDir, privateDir, slotTreesDir, dockerSocket})
 	for _, m := range t.checkouts {
 		taken = append(taken, m.Target)
 	}
 	for _, dir := range req.GetRootPrivate() {
 		switch {
-		case !viewPath(dir) || !strings.HasPrefix(dir, "/run/") || len(rec.RootPrivate) == maxRootPrivate:
-			return fmt.Errorf("%w: root directory %q", errInvalid, dir)
+		case !viewPath(dir) || filepath.Dir(dir) != "/run" || len(rec.RootPrivate) == maxRootPrivate:
+			return fmt.Errorf("%w: root directory %q is no directory directly beneath /run", errInvalid, dir)
 		case slices.ContainsFunc(taken, overlaps(dir)) || slices.ContainsFunc(rec.RootPrivate, overlaps(dir)):
 			return fmt.Errorf("%w: root directory %q holds or lies in another directory of the helper", errInvalid, dir)
 		}
@@ -52,13 +60,24 @@ func overlaps(dir string) func(string) bool {
 	return func(o string) bool { return beneath(dir, o) || beneath(o, dir) }
 }
 
-// checkRoot refuses a root directory whose parent the VM lacks, or that the
-// VM has as anything but a directory.
+// checkShared refuses a private or layered directory that is, or lies in,
+// /tmp or /dev/shm: the bind of the slot's own there would hide it, or it
+// the slot's own.
+func checkShared(rec slotRecord) error {
+	for _, dir := range slices.Concat(rec.Private, rec.Overlay) {
+		for _, shared := range slotShared {
+			if beneath(dir, shared) {
+				return fmt.Errorf("%w: %q lies in the helper's own %s", errInvalid, dir, shared)
+			}
+		}
+	}
+	return nil
+}
+
+// checkRoot refuses a root directory the VM has as anything but a
+// directory, a link to one too.
 func checkRoot(rec slotRecord) error {
 	for _, dir := range rec.RootPrivate {
-		if info, err := os.Lstat(filepath.Dir(dir)); err != nil || !info.IsDir() {
-			return fmt.Errorf("%w: root directory %q: the VM has no directory %s", errInvalid, dir, filepath.Dir(dir))
-		}
 		if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 			return fmt.Errorf("%w: root directory %q: the VM has it as %v", errInvalid, dir, info.Mode().Type())
 		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -68,39 +87,59 @@ func checkRoot(rec slotRecord) error {
 	return nil
 }
 
-// placeRoot makes the slot's root directories, root's with mode 0700.
+// placeRoot makes the slot's root directories, root's with mode 0700. A
+// placement after a boot checks each again, as a record holds it.
 func (s *slot) placeRoot() error {
 	for i, dir := range s.rec.RootPrivate {
-		if err := ensureRootDir(dir); err != nil {
+		if filepath.Dir(dir) != "/run" {
+			return fmt.Errorf("%w: root directory %q is not directly beneath /run", errInvalid, dir)
+		}
+		if err := ensureRootDir("/run", filepath.Base(dir)); err != nil {
 			return err
 		}
-		own := s.rootPrivate(i)
-		for _, path := range []string{filepath.Dir(own), own} {
-			err := os.MkdirAll(path, 0o700)
-			if err == nil {
-				err = os.Chown(path, 0, 0)
-			}
-			if err == nil {
-				err = os.Chmod(path, 0o700)
-			}
-			if err != nil {
-				return err
-			}
+		if err := ownRootDir(s.rootPrivate(i), 0, 0); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// ensureRootDir makes dir in the VM, root's with mode 0700, when the VM
-// lacks it: a slot's process would make it 0755, and an agent keeper of the
-// session refuses a socket root others can enter. A directory the VM has
-// keeps its owner and mode, which a keeper of the session may have set.
-func ensureRootDir(dir string) error {
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("root directory %s: %w", dir, err)
+// ownRootDir makes the slot's own directory own and its parent, owned by
+// uid and gid with mode 0700, or gives what an earlier placement left that
+// owner and mode again.
+func ownRootDir(own string, uid, gid int) error {
+	for _, path := range []string{filepath.Dir(own), own} {
+		err := os.MkdirAll(path, 0o700)
+		if err == nil {
+			err = os.Chown(path, uid, gid)
+		}
+		if err == nil {
+			err = os.Chmod(path, 0o700)
+		}
+		if err != nil {
+			return err
+		}
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return fmt.Errorf("%w: root directory %s: the VM has no such directory", errInvalid, dir)
+	return nil
+}
+
+// ensureRootDir makes name in the directory parent, root's with mode 0700,
+// when parent lacks it: a slot's process would make it 0755, and an agent
+// keeper of the session refuses a socket root others can enter. A directory
+// parent has keeps its owner and mode, which a keeper of the session may
+// have set. It follows a link neither to parent nor at name.
+func ensureRootDir(parent, name string) error {
+	fd, err := unix.Open(parent, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", parent, err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	if err = unix.Mkdirat(fd, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+		return fmt.Errorf("root directory %s/%s: %w", parent, name, err)
+	}
+	var st unix.Stat_t
+	if err = unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return fmt.Errorf("%w: root directory %s/%s: the VM has no such directory: %v", errInvalid, parent, name, err)
 	}
 	return nil
 }
@@ -120,8 +159,9 @@ func (s *slot) dialDir(dir string) string {
 // does as the slot's user. PID 1 resolves the rest beneath the directory it
 // keeps for the slot, following no link, and enters none of the slot's
 // mount namespaces, so nothing a process of the slot mounts in its own
-// changes what is dialled.
-func (t *slots) connectHelper(ref *guestpb.HelperRef, id, path string) error {
+// changes what is dialled. A call that ended while it waited for the slot
+// dials nothing, and one that ended while it dialled leaves no connection.
+func (t *slots) connectHelper(ctx context.Context, ref *guestpb.HelperRef, id, path string) error {
 	s, err := t.held(ref)
 	if err != nil {
 		if errors.Is(err, errUnknown) {
@@ -132,6 +172,9 @@ func (t *slots) connectHelper(ref *guestpb.HelperRef, id, path string) error {
 	}
 	s.op.RLock()
 	defer s.op.RUnlock()
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	if s.gone || s.state == slotRemoving {
 		return fmt.Errorf("%w: helper %s was removed", errStale, s.rec.Run)
 	}
@@ -149,7 +192,35 @@ func (t *slots) connectHelper(ref *guestpb.HelperRef, id, path string) error {
 		return fmt.Errorf("socket %s of helper %s: %w", path, s.rec.Run, err)
 	}
 	defer func() { _ = unix.Close(fd) }()
-	return t.procs.connect(id, path, "/proc/self/fd/"+strconv.Itoa(fd))
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	p, err := t.procs.connect(id, path, "/proc/self/fd/"+strconv.Itoa(fd))
+	if err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		p.hangUp()
+		<-p.done
+		t.procs.forget(id)
+		return err
+	}
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	s.conns = append(slices.DeleteFunc(s.conns, (*process).exited), p)
+	return nil
+}
+
+// hangUp ends every connection ConnectHelper made to the slot's sockets.
+// The slot's processes end with its removal, but a connection whose reader
+// is gone waits for room in its stream and would never see that.
+func (s *slot) hangUp() {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	for _, p := range s.conns {
+		p.hangUp()
+	}
+	s.conns = nil
 }
 
 // openBeneath opens rel beneath dir as a path only, refusing a link in any

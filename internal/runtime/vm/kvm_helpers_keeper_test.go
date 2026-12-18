@@ -23,6 +23,11 @@ const (
 	// only its user may enter, and answers each line with a name.
 	serveKeeper = `mkdir -m 700 -p ` + keeperDir + `/k1 && nohup perl -MIO::Socket::UNIX -e '$l = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => "` + keeperSocket + `", Listen => 5) or die "listen: $!"; while ($c = $l->accept) { $line = <$c>; print $c "%s heard $line"; close $c }' >/dev/null 2>&1 &
 for i in $(seq 50); do test -S ` + keeperSocket + ` && exit 0; sleep 0.1; done; exit 1`
+	// controlSocket is where a managed command's supervisor listens, in
+	// the helper's own /tmp, as the helper's user.
+	controlSocket = "/tmp/.aether-devexec-keeper/control.sock"
+	serveControl  = `mkdir -m 700 -p /tmp/.aether-devexec-keeper && nohup perl -MIO::Socket::UNIX -e '$l = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => "` + controlSocket + `", Listen => 5) or die "listen: $!"; while ($c = $l->accept) { $line = <$c>; print $c "%s heard $line"; close $c }' >/dev/null 2>&1 &
+for i in $(seq 50); do test -S ` + controlSocket + ` && exit 0; sleep 0.1; done; exit 1`
 	// holdKeeper listens on k2/hold.sock and keeps every connection open.
 	holdKeeper = `mkdir -m 700 -p ` + keeperDir + `/k2 && nohup perl -MIO::Socket::UNIX -e '$l = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => "` + keeperDir + `/k2/hold.sock", Listen => 5) or die "listen: $!"; while ($c = $l->accept) { $c->autoflush(1); print $c "held\n"; push @kept, $c }' >/dev/null 2>&1 &
 for i in $(seq 50); do test -S ` + keeperDir + `/k2/hold.sock && exit 0; sleep 0.1; done; exit 1`
@@ -225,6 +230,18 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 		t.Fatalf("Connect after the user's tries: %q, %v", got, connErr)
 	}
 
+	// A supervisor of helper a's user listens in a's /tmp: a's ref reaches
+	// it, b's does not.
+	if code, out := v.run(t, "ha", "1000:1000", fmt.Sprintf(serveControl, "ha-control")); code != 0 {
+		t.Fatalf("listen in helper a's /tmp: %s", out)
+	}
+	if got, connErr := keeperAnswer(t, v.client, &a, "control-a", controlSocket); connErr != nil || got != "ha-control heard hello" {
+		t.Fatalf("ConnectHelper to helper a's /tmp: %q, %v", got, connErr)
+	}
+	if _, connErr := keeperAnswer(t, v.client, &b, "control-b", controlSocket); !errors.Is(connErr, guest.ErrNoSocket) {
+		t.Fatalf("ConnectHelper with b's ref to a's /tmp: %v", connErr)
+	}
+
 	// A frozen helper's socket takes the connection; its keeper answers
 	// once the helper thaws.
 	if err = v.client.FreezeHelper(t.Context(), b, true); err != nil {
@@ -303,5 +320,20 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 		if got, connErr := keeperAnswer(t, v.client, c.ref, c.id, keeperSocket); connErr != nil || got != c.want+" heard hello" {
 			t.Fatalf("Connect %s after a's removal: %q, %v", c.id, got, connErr)
 		}
+	}
+
+	// A new life of the run starts with an empty root directory.
+	two := specs["a"]
+	two.Ref.Incarnation = "two"
+	two.Trees = []guest.HelperTree{{Key: "ta2", ParentKey: key, Commit: base, Branch: "task/keeper-a2"}}
+	if err = v.client.StartHelper(t.Context(), two); err != nil {
+		t.Fatal(err)
+	}
+	if err = v.git.Cut(t.Context(), two.Ref, "ta2"); err != nil {
+		t.Fatal(err)
+	}
+	v.refs["ha"] = two.Ref
+	if code, out := v.run(t, "ha", "0:0", "echo $(ls -A "+keeperDir+" | wc -l)"); code != 0 || out != "0" {
+		t.Fatalf("the new life of helper a starts with %s entries in %s: %d", out, keeperDir, code)
 	}
 }

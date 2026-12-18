@@ -1203,44 +1203,50 @@ in a file, which a control process still reads.
 
 `ConnectHelper` is `Connect` in a [helper](#helpers), and `Connect`
 refuses a request that names one with `INVALID_ARGUMENT`. The request
-names the helper by the same `HelperRef` as `Spawn`, is refused the same
-way, also for a helper that is being removed, and dials the path as that
-helper sees it. The path must lie inside one of the helper's root
-directories, where its agent keeper listens as root, or inside its
-`/tmp`, where a managed command's supervisor listens as the helper's
-user, as it does as the session's user in the VM. Anything else, such as
-a private directory, a tree or `/dev/shm`, is refused with
-`INVALID_ARGUMENT`. PID 1 enters none of the helper's namespaces: each
-process of a helper mounts its view in a mount namespace of its own. It
-opens the helper's own directory on the data disk and resolves the rest
-of the path beneath it with `openat2`, following no link, and refuses a
-path with one. It dials the file it resolved through its descriptor, so
-the socket's name is not limited to the 108 bytes `Connect` takes; a path
-longer than 4,096 bytes fails with `INTERNAL`. A frozen or quiesced helper
+names the helper by the same `HelperRef` as `Spawn` and is refused with
+`FAILED_PRECONDITION` for a run the guest does not hold, for another
+generation or incarnation, and for a helper that is removed or being
+removed. A process ID that starts with `helper-holder-` is refused as it
+is for `Spawn`. The call dials the path as that helper sees it. The path
+must lie inside one of the helper's root directories, where its agent
+keeper listens as root, or inside its `/tmp`, where a managed command's
+supervisor listens as the helper's user, as it does as the session's
+user in the VM. Anything else, such as a private directory, a tree or
+`/dev/shm`, is refused with `INVALID_ARGUMENT`. PID 1 enters none of the
+helper's namespaces: each process of a helper mounts its view in a mount
+namespace of its own. It opens the helper's own directory on the data
+disk and resolves the rest of the path beneath it with `openat2`,
+following no link, and refuses a path with one. It dials the file it
+resolved through its descriptor, so the socket's name is not limited to
+the 108 bytes `Connect` takes; a rest of the path longer than the
+kernel's 4,096 bytes fails with `INTERNAL`. A frozen or quiesced helper
 is not refused, since the call starts no process. The connection is a
 process of the table like any other: `Read`, `Write`, `Signal` and
-`Status` find it by the caller's ID and take no ref. Only processes of
-the helper listen in those directories, so `RemoveHelper`, which kills
-them, ends the connection; the reader sees its end and the removal does
-not wait for it.
+`Status` find it by the caller's ID and take no ref. `RemoveHelper` kills
+the helper's processes, which listen in those directories, and also
+hangs up every connection `ConnectHelper` made to that life of the
+helper, so a connection whose reader went away ends too; what its output
+held stays readable until the record goes, and the removal does not wait
+for a reader.
 
 What a caller of `guest.Client.ConnectHelper` gets:
 
 - `guest.ErrNoSocket` (`NOT_FOUND`) while nothing listens at the path yet,
   or the helper's directory is not placed again after a boot: the caller
   tries again.
-- `FAILED_PRECONDITION` for a guest booted without helpers, and for a
-  helper the guest does not hold: unknown, of another generation or
-  incarnation, removed, or being removed. That life of the helper is
-  over.
-- `INVALID_ARGUMENT` for a path outside the two kinds of directory, or
-  one with a link.
-- `errors.ErrUnsupported` from a guest without `helper-keepers`, which
-  answers `UNIMPLEMENTED`.
+- `FAILED_PRECONDITION` for a guest booted without helpers, which also
+  reports no `helper-keepers`, and for a helper the guest does not hold:
+  unknown, of another generation or incarnation, removed, or being
+  removed. That life of the helper is over.
+- `INVALID_ARGUMENT` for a path outside the two kinds of directory, one
+  with a link, and a reserved process ID.
+- `errors.ErrUnsupported` from a guest whose helper has no `ConnectHelper`
+  call, which answers `UNIMPLEMENTED`.
 - The call waits while `StartHelper`, `FreezeHelper`, `QuiesceHelper` or
-  `RemoveHelper` of the same helper runs, and does not watch its context
-  while it waits, so it can outlast the caller's deadline by the length of
-  a removal.
+  `RemoveHelper` of the same helper runs, which can outlast the caller's
+  deadline by the length of a removal. A call whose context ended while
+  it waited or dialled returns the context's error and leaves no
+  connection.
 
 PID 1 passes `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`, `SIGUSR2`,
 `SIGALRM` and `SIGWINCH` on to the main process, as `docker-init` does. When
@@ -1923,10 +1929,10 @@ read, then makes:
 | Namespaces | A holder process, the helper binary as `helper-holder`, in new PID, network and IPC namespaces. Killing it ends every process of the helper, also one that left its session or its cgroup. |
 | Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, masquerades what leaves and drops what one helper sends another. |
 | `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
-| Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM, an empty one on the data disk, the helper's user's. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
-| Root directories | Per directory `StartHelper` lists in `root_private`, at most 4, each beneath `/run` and apart from every private, layered and socket directory of the helper, an empty one on the data disk, `helpers/<run>.root/<n>`, root's with mode `0700`. An agent keeper listens there: a process of user 0 in the helper writes it, and the helper's user can neither list nor enter it, nor rename or replace it, since it is a mount point in the read-only view. The start refuses a directory whose parent the VM lacks, or that the VM has as anything but a directory. PID 1 makes one the VM lacks, such as `/run/aether-acp` before the session's first keeper, root's with mode `0700`, as the session's keeper needs its socket root; one the VM has keeps its owner and mode. That directory of the VM stays after the helper is removed. A boot keeps the helper's own directory, as it keeps a private one, and `RemoveHelper` removes it. |
+| Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM and may not be or lie in `/tmp` or `/dev/shm`, an empty one on the data disk, the helper's user's. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
+| Root directories | Per directory `StartHelper` lists in `root_private`, at most 4, each directly beneath `/run` and apart from every private, layered and socket directory of the helper and from `/run/cloudfield`, an empty one on the data disk, `helpers/<run>.root/<n>`, root's with mode `0700`. An agent keeper listens there: a process of user 0 in the helper writes it, and the helper's user can neither list nor enter it, nor rename or replace it, since it is a mount point in the read-only view. The start refuses a directory the VM has as anything but a directory, a link too, and every placement, also after a boot, checks again: PID 1 opens `/run` without following a link, makes the directory there with `mkdirat` and refuses what it finds there that is no directory. PID 1 makes one the VM lacks, such as `/run/aether-acp` before the session's first keeper, root's with mode `0700`, as the session's keeper needs its socket root; one the VM has keeps its owner and mode. That directory of the VM stays after the helper is removed. A boot keeps the helper's own directory, as it keeps a private one, and `RemoveHelper` removes it. |
 | Seeds | Per file `StartHelper` lists in `seed`, which must lie in a private directory, a copy of the VM's file at that path in the helper's own directory, with the file's owner and mode. PID 1 copies a file the helper's directory lacks and never replaces one, so a repeat and a boot keep the helper's. It writes the whole file beside the helper's directory first, syncs it and links it to its name, so a guest that stops leaves no part of a file under the name. A source that is missing or no regular file is passed over. |
-| Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory or the guest's own, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
+| Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory, the guest's own, `/tmp` or `/dev/shm`, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
 | Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
 | Conversation directories | Per directory `StartHelper` lists in `conversations`, at most 16, each beneath a layered directory, none inside another, in or over a private one, or holding a file written through. Nothing is mounted for one: the helper writes it in its layer, and [`CopyHelperHome`](#a-helpers-conversations) copies its files into the VM's own directory. |
 | Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |

@@ -265,6 +265,10 @@ type slot struct {
 	// treeBytes and treeAt are the last measurement of the trees.
 	treeBytes atomic.Uint64
 	treeAt    atomic.Int64
+	// conns are the connections ConnectHelper made to this life's
+	// sockets, which its removal hangs up.
+	connMu sync.Mutex
+	conns  []*process
 }
 
 // recorded is the slot's record in state.
@@ -668,6 +672,7 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 // incarnation and forgets it. The caller holds s.op.
 func (t *slots) finishRemoval(ctx context.Context, s *slot) error {
 	s.ready = false
+	s.hangUp()
 	if err := t.system.clear(ctx, t, s); err != nil {
 		return fmt.Errorf("remove helper %s: %w", s.rec.Run, err)
 	}
