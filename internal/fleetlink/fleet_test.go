@@ -71,6 +71,10 @@ type fakeFleet struct {
 
 type cutShort struct{}
 
+// stalled is a body the service starts and does not go on with until
+// release is closed: the status has arrived by then.
+type stalled struct{ release <-chan struct{} }
+
 func newFakeFleet(t *testing.T) *fakeFleet {
 	t.Helper()
 	f := &fakeFleet{t: t, root: testKey(1), identity: testKey(2), placement: testKey(3),
@@ -268,6 +272,18 @@ func (f *fakeFleet) report(w http.ResponseWriter, r *http.Request) {
 	status, body := http.StatusOK, any(fleet.ReportReply{})
 	if f.answer != nil {
 		status, body = f.answer(rep)
+	}
+	if stall, ok := body.(stalled); ok {
+		w.Header().Set("Content-Length", "200")
+		w.WriteHeader(status)
+		w.(http.Flusher).Flush()
+		f.mu.Unlock()
+		select {
+		case <-stall.release:
+		case <-r.Context().Done():
+		}
+		f.mu.Lock()
+		return
 	}
 	if _, cut := body.(cutShort); cut || status == 0 {
 		conn, _, hijackErr := w.(http.Hijacker).Hijack()

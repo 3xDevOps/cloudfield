@@ -72,9 +72,10 @@ type Options struct {
 	// Serve signs a ready report, on the build and the drain mark it read
 	// for that report, and false again once a check fails, a drain is
 	// seen or Serve returns. No answer from the fleet service changes it,
-	// but an HTTP 403 does: after one it is false until the service takes
-	// a report. A drain that begins between two reports is Admit's to
-	// refuse.
+	// but an HTTP 403 does: from one it is false until the service takes
+	// a report, also in a Serve started in between. It is false while a
+	// drain order that held could not be marked. A drain that begins
+	// between two reports is Admit's to refuse.
 	LocalReady func(ready bool)
 	// DenyListPending, when set, is told whether a link may be opened
 	// under the deny list this worker holds, and is not told before that
@@ -106,9 +107,11 @@ type worker struct {
 	// deny list this worker holds.
 	denyListOwed bool
 	// ready and pending are what Options.LocalReady and
-	// Options.DenyListPending were last told. barred is true from an HTTP
-	// 403 until the service takes a report.
-	ready, pending, barred bool
+	// Options.DenyListPending were last told.
+	ready, pending bool
+	// drainOwed is true from a reply with a drain order that held, was in
+	// its dates and could not be marked, until a reply without one.
+	drainOwed bool
 }
 
 func (w *worker) setReady(ready bool) {
@@ -263,6 +266,9 @@ func (w *worker) assess(ctx context.Context) Status {
 // cannot be reached is tried again.
 func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err error) {
 	j := w.joined
+	if s.State != fleet.StateReady {
+		w.setReady(false)
+	}
 	// The sequence is written before it is used, so a restart never signs
 	// one twice.
 	j.Seq++
@@ -279,6 +285,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	build, failure := w.opts.Machine.build(j.Settings)
 	if failure != nil && s.State == fleet.StateReady {
 		*s = Status{State: fleet.StateRefused, Reason: fleet.ReasonBuild, Failures: []Failure{*failure}, MaxRTTMicros: s.MaxRTTMicros, VMs: s.VMs}
+		w.setReady(false)
 	}
 	cores, memory, disk := w.opts.Capacity()
 	var stale []string
@@ -313,30 +320,34 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	// of the drain mark, and before the service is asked: a service that
 	// cannot be reached holds no VM back.
 	ready := s.State == fleet.StateReady
-	w.setReady(ready && !w.barred)
+	w.setReady(ready && !j.Denied && !w.drainOwed)
 	var reply fleet.ReportReply
-	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply)
+	var denialErr error
+	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply, func(status int) {
+		// A denial holds from its status on, whatever its body does, and
+		// is on disk for the Serve that follows this one.
+		if status == http.StatusForbidden {
+			w.setReady(false)
+			if !j.Denied {
+				j.Denied = true
+				denialErr = j.save(w.dataDir)
+			}
+		}
+	})
+	if denialErr != nil {
+		return false, denialErr
+	}
 	s.Accepted, s.Error, s.Unapplied, s.UpdatedAt = postErr == nil, "", "", time.Now().UTC()
 	w.denied = false
 	if postErr != nil {
 		var refusal *Refusal
 		w.denied = errors.As(postErr, &refusal) && refusal.Status == http.StatusForbidden
-		if w.denied {
-			w.barred = true
-			w.setReady(false)
-		}
 		s.Error = postErr.Error()
 		slog.Warn("fleet report", "state", s.State, "error", postErr)
 		return false, writeJSON(statusPath(w.dataDir), s)
 	}
-	w.barred = false
+	j.Denied = false
 	drainStarted, applyErr := w.apply(ctx, reply, time.Now())
-	if ready {
-		// The service took the report, and its reply may have taken time
-		// or ordered a drain: the mark is read again.
-		mark, markErr := ReadDrain(w.dataDir)
-		w.setReady(mark == nil && markErr == nil)
-	}
 	if applyErr != nil {
 		s.Unapplied = applyErr.Error()
 		slog.Warn("fleet report: the reply was not applied", "error", applyErr)
@@ -345,6 +356,12 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	if err := j.save(w.dataDir); err != nil {
 		return false, err
+	}
+	if ready {
+		// The service took the report, and that is on disk. Its reply may
+		// have taken time or ordered a drain: the mark is read again.
+		mark, markErr := ReadDrain(w.dataDir)
+		w.setReady(mark == nil && markErr == nil && !w.drainOwed)
 	}
 	return drainStarted, writeJSON(statusPath(w.dataDir), s)
 }
@@ -381,19 +398,10 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			w.setPending(true)
 		}
 	}
-	// Options.Keys answers from what is on disk, and holds this reply's
-	// keys and floors before a Check is handed them. A reply whose keys
-	// cannot be written does nothing else, and no key is answered with
-	// until a write holds.
-	if k := w.opts.Keys; k != nil && !k.holds(&j.trust) {
-		if err := j.save(w.dataDir); err != nil {
-			k.held.Store(nil)
-			keep(fmt.Errorf("keep the fleet's keys: %w", err))
-			return false, first
-		}
-		k.hold(&j.trust)
-	}
-	saved := true
+	// A newer list is held before anything is written, so the write that
+	// puts this reply's keys on disk puts its list there too: no start
+	// finds the keys with the list before it.
+	newer := false
 	for _, d := range reply.Documents {
 		if d.Kind != signed.DenyList {
 			continue
@@ -404,13 +412,29 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			continue
 		}
 		if fresh && w.opts.ApplyDenyList != nil {
-			// On disk before it is handed on, so a restart hands on this
-			// list and not the one before it.
-			w.denyListOwed = true
-			if err = j.save(w.dataDir); err != nil {
-				saved = false
-				keep(err)
+			w.denyListOwed, newer = true, true
+		}
+	}
+	// Options.Keys answers from what is on disk, and holds this reply's
+	// keys and floors before a Check is handed them. A reply whose keys
+	// cannot be written does nothing else, and no key is answered with
+	// until a write holds.
+	k := w.opts.Keys
+	rekeyed := k != nil && !k.holds(&j.trust)
+	saved := true
+	if rekeyed || newer {
+		// On disk before it is handed on, so a restart hands on this
+		// list and not the one before it.
+		if err := j.save(w.dataDir); err != nil {
+			if rekeyed {
+				k.held.Store(nil)
+				keep(fmt.Errorf("keep the fleet's keys: %w", err))
+				return false, first
 			}
+			saved = false
+			keep(err)
+		} else if rekeyed {
+			k.hold(&j.trust)
 		}
 	}
 	keep(w.applyDenyList(ctx, now))
@@ -433,6 +457,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			j.MachineCertificate = reply.MachineCertificate
 		}
 	}
+	owed := false
 	for _, token := range reply.Orders {
 		payload, action, err := j.machineOrder(token, now)
 		if err != nil {
@@ -464,12 +489,19 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			keep(err)
 			continue
 		}
+		// An order that held and is in its dates is owed a drain when
+		// this machine cannot record or mark it: not one whose id names
+		// another signed order.
+		current := checkWindow("machine order", order.IssuedAt.Time, order.NotAfter.Time, now) == nil
 		if err = w.bind(order.OrderID, token); err != nil {
+			_, another := j.Orders[order.OrderID]
+			owed = owed || (current && !another)
 			keep(err)
 			continue
 		}
 		mark, err := ReadDrain(w.dataDir)
 		if err != nil {
+			owed = owed || current
 			keep(err)
 			continue
 		}
@@ -486,6 +518,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		// all, so an order lost to a crash is taken when it comes again.
 		started, err := orderDrain(w.dataDir, Drain{Since: now.UTC().Truncate(time.Second), OrderID: order.OrderID, Deadline: order.Deadline.Time})
 		if err != nil {
+			owed = true
 			keep(err)
 			continue
 		}
@@ -493,6 +526,10 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			w.setReady(false)
 		}
 		drainStarted = drainStarted || started
+	}
+	w.drainOwed = owed
+	if owed {
+		w.setReady(false)
 	}
 	return drainStarted, first
 }

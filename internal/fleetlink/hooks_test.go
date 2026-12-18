@@ -522,3 +522,256 @@ func TestDenyListPendingUntilTheListIsOnDiskAndTaken(t *testing.T) {
 	}
 	check(&said, "pending")
 }
+
+// obstruct puts a directory where the file at path is written, so that it
+// can be neither replaced nor read.
+func obstruct(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Error(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "in-the-way"), 0o700); err != nil {
+		t.Error(err)
+	}
+}
+
+// A drain order this machine checked and could not record ends Serve with
+// LocalReady never told, also when it came with the report the service
+// took after a denial.
+func TestADrainOrderThatCannotBeRecordedDoesNotBringLocalReadyBack(t *testing.T) {
+	shortIntervals(t)
+	f := newFakeFleet(t)
+	f.answer = denied
+	dir := joinTest(t, f)
+	var said told
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(context.Background(), dir, Options{Machine: testMachine(t, dir, time.Millisecond), LocalReady: said.ready,
+			VMs:      func(context.Context) (int, error) { return 0, nil },
+			Released: func() error { return nil },
+			Capacity: func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 }})
+	}()
+	waitStatus(t, dir, "a ready report that was denied", func(s Status) bool { return s.State == fleet.StateReady && strings.Contains(s.Error, "HTTP 403") })
+	order := f.drainOrder(f.placement, "order-1", nil)
+	f.answerWith(func(fleet.Report) (int, any) {
+		obstruct(t, joinedPath(dir))
+		return http.StatusOK, fleet.ReportReply{Orders: []string{order}}
+	})
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Serve went on with a file it cannot write")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for Serve to end")
+	}
+	if got := said.all(); len(got) != 0 {
+		t.Fatalf("told %q, want nothing", got)
+	}
+}
+
+// A drain order this machine checked and could not mark keeps LocalReady
+// ended while the service does not answer, with no mark on the machine.
+func TestADrainOrderThatCannotBeMarkedKeepsLocalReadyEnded(t *testing.T) {
+	f := newFakeFleet(t)
+	f.answer = denied
+	dir := joinTest(t, f)
+	var said told
+	serveKeys(t, dir, Options{LocalReady: said.ready})
+	waitStatus(t, dir, "a ready report that was denied", func(s Status) bool { return s.State == fleet.StateReady && strings.Contains(s.Error, "HTTP 403") })
+	order := f.drainOrder(f.placement, "order-1", nil)
+	f.answerWith(func(fleet.Report) (int, any) {
+		obstruct(t, drainPath(dir))
+		return http.StatusOK, fleet.ReportReply{Orders: []string{order}}
+	})
+	waitStatus(t, dir, "the order that was not applied", func(s Status) bool { return s.Accepted && s.Unapplied != "" })
+	f.answerWith(noAnswer)
+	if err := os.RemoveAll(drainPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, dir, "a ready report the service did not answer", func(s Status) bool { return s.State == fleet.StateReady && !s.Accepted })
+	moreReports(t, f, 3)
+	if got := said.all(); len(got) != 0 {
+		t.Fatalf("told %q, want nothing", got)
+	}
+	// The order comes again and is marked.
+	f.answerWith(func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{Orders: []string{order}} })
+	waitReport(t, f, "the drain reported", func(r fleet.Report) bool { return r.State == fleet.StateDrained && r.OrderID == "order-1" })
+	if got := said.all(); len(got) != 0 {
+		t.Fatalf("told %q, want nothing", got)
+	}
+}
+
+// A denial is this join's, not one Serve's: a Serve started after it does
+// not tell LocalReady while the service does not answer, and tells it once
+// the service takes a report.
+func TestADenialOutlivesARestart(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	var before told
+	stop := serveKeys(t, dir, Options{LocalReady: before.ready})
+	wantTold(t, &before, "ready")
+	f.answerWith(denied)
+	wantTold(t, &before, "ready", "not ready")
+	if err := stop(); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+
+	f.answerWith(noAnswer)
+	var said told
+	serveKeys(t, dir, Options{LocalReady: said.ready})
+	waitStatus(t, dir, "a ready report the service did not answer", func(s Status) bool {
+		return s.State == fleet.StateReady && !s.Accepted && !strings.Contains(s.Error, "HTTP 403")
+	})
+	moreReports(t, f, 3)
+	if got := said.all(); len(got) != 0 {
+		t.Fatalf("told %q after a restart, want nothing", got)
+	}
+	f.answerWith(nil)
+	wantTold(t, &said, "ready")
+}
+
+// The keys and the deny list of one reply reach the disk in one write: no
+// start finds the reply's keys with the list before it.
+func TestTheKeysAndTheDenyListOfAReplyAreWrittenTogether(t *testing.T) {
+	f := newFakeFleet(t)
+	rotated := testKey(6)
+	reply := fleet.ReportReply{Documents: []fleet.Document{
+		{Kind: signed.KeyCertificate, Envelope: f.keyCertificate(fleet.PurposeIdentity, 2, rotated)},
+		{Kind: signed.DenyList, Envelope: denyList(t, rotated, 1, "tabcdefghijkl")},
+	}}
+	for range 20 {
+		dir := joinTest(t, f)
+		joined, err := ReadJoined(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := loadKey(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := len(joined.KeyCertificates)
+		keys := new(LiveKeys)
+		keys.hold(&joined.trust)
+		w := &worker{dataDir: dir, joined: joined, key: key, opts: Options{Keys: keys,
+			ApplyDenyList: func(context.Context, string, string, string, string, []ed25519.PublicKey, time.Time) error {
+				return nil
+			}}}
+		stop, apart := make(chan struct{}), make(chan bool, 1)
+		go func() {
+			for {
+				select {
+				case <-stop:
+					apart <- false
+					return
+				default:
+				}
+				if disk, readErr := ReadJoined(dir); readErr == nil && len(disk.KeyCertificates) > held && disk.DenyListEnvelope == "" {
+					apart <- true
+					return
+				}
+			}
+		}()
+		_, err = w.apply(context.Background(), reply, time.Now())
+		close(stop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if <-apart {
+			t.Fatal("the reply's keys were on disk without its deny list")
+		}
+		if disk, readErr := ReadJoined(dir); readErr != nil || len(disk.KeyCertificates) != held+1 || disk.DenyListEnvelope == "" {
+			t.Fatalf("on disk after the reply: %d key certificates, a deny list %v, %v", len(disk.KeyCertificates), disk.DenyListEnvelope != "", readErr)
+		}
+	}
+}
+
+// LocalReady ends when a check is seen to fail, before the report of it is
+// put together: what a report reads may take time.
+func TestLocalReadyEndsBeforeTheReportOfAFailureIsMade(t *testing.T) {
+	failed := errors.New("failed for the test")
+	for name, late := range map[string]bool{
+		"the self-test fails":                       false,
+		"only the report's read of the build fails": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeFleet(t)
+			dir := joinTest(t, f)
+			var failing, counted atomic.Bool
+			release := make(chan struct{})
+			m := testMachine(t, dir, time.Millisecond)
+			m.KVM = func() error {
+				if failing.Load() && !late {
+					return failed
+				}
+				return nil
+			}
+			// The self-test reads the build right after the VMs are
+			// counted, and a report without counting them.
+			m.Build = func() (string, error) {
+				if !counted.Swap(false) && failing.Load() && late {
+					return "", failed
+				}
+				return testBuild, nil
+			}
+			var said told
+			serveKeys(t, dir, Options{Machine: m, LocalReady: said.ready,
+				VMs: func(context.Context) (int, error) {
+					counted.Store(true)
+					return 0, nil
+				},
+				Capacity: func() (int, uint64, uint64) {
+					if failing.Load() {
+						<-release
+					}
+					return 96, 768 << 30, 2 << 40
+				}})
+			// Serve ends only once its state stops changing.
+			t.Cleanup(func() {
+				failing.Store(false)
+				close(release)
+			})
+			wantTold(t, &said, "ready")
+			failing.Store(true)
+			wantTold(t, &said, "ready", "not ready")
+		})
+	}
+}
+
+// A 403 ends LocalReady when its status arrives: not when a body that
+// stalls ends, and also when the body is longer than a reply may be.
+func TestADenialEndsLocalReadyWhenItsStatusArrives(t *testing.T) {
+	t.Run("the body stalls", func(t *testing.T) {
+		f := newFakeFleet(t)
+		dir := joinTest(t, f)
+		var said told
+		serveKeys(t, dir, Options{LocalReady: said.ready})
+		wantTold(t, &said, "ready")
+		release := make(chan struct{})
+		free := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(free)
+		f.answerWith(func(fleet.Report) (int, any) { return http.StatusForbidden, stalled{release} })
+		wantTold(t, &said, "ready", "not ready")
+		f.answerWith(noAnswer)
+		free()
+		waitStatus(t, dir, "a ready report the service did not answer", func(s Status) bool {
+			return s.State == fleet.StateReady && !s.Accepted && s.Error != "" && !strings.Contains(s.Error, "HTTP 403")
+		})
+		moreReports(t, f, 3)
+		wantTold(t, &said, "ready", "not ready")
+		f.answerWith(nil)
+		wantTold(t, &said, "ready", "not ready", "ready")
+	})
+	t.Run("the body is too long", func(t *testing.T) {
+		f := newFakeFleet(t)
+		dir := joinTest(t, f)
+		var said told
+		serveKeys(t, dir, Options{LocalReady: said.ready})
+		wantTold(t, &said, "ready")
+		f.answerWith(func(fleet.Report) (int, any) {
+			return http.StatusForbidden, fleet.ErrorBody{Error: "denied", Reason: strings.Repeat("x", fleet.MaxReply)}
+		})
+		wantTold(t, &said, "ready", "not ready")
+		waitStatus(t, dir, "the denial in the status file", func(s Status) bool { return strings.Contains(s.Error, "HTTP 403") })
+	})
+}

@@ -39,6 +39,9 @@ type Joined struct {
 	// Orders has, for the id of each machine order this worker took, the
 	// SHA-256 of the signed order that carried it.
 	Orders map[string]string `json:"orders,omitempty"`
+	// Denied is true from the service's HTTP 403 to a report until it
+	// takes one.
+	Denied bool `json:"denied,omitempty"`
 }
 
 // ErrNotJoined is ReadJoined's error on a machine that joined no fleet.

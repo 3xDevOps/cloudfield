@@ -25,9 +25,13 @@ func serveKeys(t *testing.T, dir string, opts Options) (stop func() error) {
 	if opts.Machine.Build == nil {
 		opts.Machine = testMachine(t, dir, time.Millisecond)
 	}
-	opts.VMs = func(context.Context) (int, error) { return 0, nil }
+	if opts.VMs == nil {
+		opts.VMs = func(context.Context) (int, error) { return 0, nil }
+	}
 	opts.Released = func() error { return nil }
-	opts.Capacity = func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 }
+	if opts.Capacity == nil {
+		opts.Capacity = func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 }
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, dir, opts) }()
