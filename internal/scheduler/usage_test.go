@@ -5,8 +5,50 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
+
+func TestUsageHeldLaunch(t *testing.T) {
+	var mu sync.Mutex
+	changes := make(map[domain.RunID][]AwakeChange)
+	h := heldChildAsking(t, func(e *testEnv, svc *carry.Service) CarryStarts {
+		e.sched.cfg.AwakeChanged = func(c AwakeChange) {
+			mu.Lock()
+			defer mu.Unlock()
+			changes[c.Run] = append(changes[c.Run], c)
+		}
+		return svc
+	})
+	e, ctx := h.e, t.Context()
+	checkHeld := func() {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		got := changes[h.child]
+		if len(got) != 2 || got[0].From != "none" || got[0].To != "awake" || got[0].Cause != "start" ||
+			got[1].From != "awake" || got[1].To != "none" || got[1].Cause != "held" || got[1].At.Before(got[0].At) {
+			t.Fatalf("held launch changes: %+v", got)
+		}
+	}
+	checkHeld()
+	e.sched.noteAwake("observed")
+	checkHeld()
+
+	if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	startsOnItsTask(t, e, h.child)
+	waitFor(t, "the allowed session counted awake", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		got := changes[h.child]
+		return len(got) == 3 && got[2].From == "none" && got[2].To == "awake"
+	})
+}
 
 func TestUsageAwakeChanges(t *testing.T) {
 	var mu sync.Mutex
