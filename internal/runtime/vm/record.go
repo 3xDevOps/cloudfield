@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Files in a VM's directory, <data dir>/vm/<creation key>/.
@@ -61,6 +62,9 @@ var keyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // the spec's, which is what a container reports.
 type record struct {
 	Key string `json:"key"`
+	// Kind is the vmkind the VM was made as; empty in a record written
+	// before VMs kept it.
+	Kind vmkind.Kind `json:"kind,omitempty"`
 	// CreationKey is the spec's, which a VM of one of the kinds names
 	// differently.
 	CreationKey  string          `json:"creation_key,omitempty"`
@@ -149,9 +153,13 @@ type record struct {
 	ExitedAt time.Time `json:"exited_at,omitzero"`
 }
 
-// session reports whether the VM runs a session, which carries its run ID,
-// the VM's key, in AETHER_RUN_ID, as isSession matches its spec.
+// session reports whether the VM runs a session: its kind says so. A
+// record from before VMs kept their kind is a session's when it carries
+// its run ID, the VM's key, in AETHER_RUN_ID, as isSession matches a spec.
 func (r *record) session() bool {
+	if r.Kind != "" {
+		return r.Kind == vmkind.Session
+	}
 	return runtime.EnvValue(r.Env, coordtransport.RunIDEnv) == r.Key
 }
 

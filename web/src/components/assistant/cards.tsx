@@ -176,13 +176,15 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         // scrolls inside it, so its actions stay pinned below.
         // While the dock has more below, a fade over the card's last rows shows that they go on under the buttons.
         <RequestFooter className={daily ? "before:pointer-events-none before:absolute before:inset-x-0 before:-top-10 before:hidden before:h-10 before:bg-linear-to-t before:from-raised before:to-transparent before:content-[''] group-data-[more]/dock:before:block" : 'static'}>
+          {(confirmation.level_note || confirmation.not_alone) && (
+            <p className="text-ui text-text">{confirmation.level_note || confirmation.not_alone}</p>
+          )}
           {confirmation.private_read && (
             <p className="text-ui-sm text-muted">
               {confirmation.private_read}
               {startFresh && <>{' '}<Button variant="link" className="text-ui-sm" onClick={startFresh}>Start fresh</Button></>}
             </p>
           )}
-          {confirmation.level_note && <p className="text-ui-sm text-muted">{confirmation.level_note}</p>}
           {confirmation.asked_by?.line && <p className="text-ui-sm text-muted">{confirmation.asked_by.line}</p>}
           {daily && <DailyWarning daily={daily} />}
           {daily && <DailyLeft daily={daily} />}

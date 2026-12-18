@@ -14,7 +14,7 @@ import (
 // dailyCardItems are member's own cards with a daily payload that wait for
 // them, as Needs you rows: listed from the moment the card is raised, each
 // only to its member. A card on a question listed has that question's
-// row. Cards are listed as stored: their facts are read again only when
+// row, which takes the card's NotAlone. Cards are listed as stored: their facts are read again only when
 // one is approved. A card is a person's to decide, so neither a
 // connector's read nor the Assistant's own lists it.
 func (s *Server) dailyCardItems(ctx context.Context, member domain.MemberID, listed []protocol.AttentionItem) ([]protocol.AttentionItem, error) {
@@ -31,15 +31,21 @@ func (s *Server) dailyCardItems(ctx context.Context, member domain.MemberID, lis
 		if err = json.Unmarshal([]byte(row.Card), &c); err != nil {
 			return nil, fmt.Errorf("decode card %s: %w", row.ID, err)
 		}
-		if c.Daily == nil || !row.ExpiresAt.After(time.Now()) || c.Daily.Target.Kind == protocol.DailyTargetQuestion && slices.ContainsFunc(listed, func(it protocol.AttentionItem) bool {
-			return it.Kind == protocol.AttentionKindAsk && it.Question != nil && it.Question.ID == c.Daily.Target.ID
-		}) {
+		if c.Daily == nil || !row.ExpiresAt.After(time.Now()) {
 			continue
+		}
+		if c.Daily.Target.Kind == protocol.DailyTargetQuestion {
+			if i := slices.IndexFunc(listed, func(it protocol.AttentionItem) bool {
+				return it.Kind == protocol.AttentionKindAsk && it.Question != nil && it.Question.ID == c.Daily.Target.ID
+			}); i >= 0 {
+				listed[i].Question.NotAlone = c.NotAlone
+				continue
+			}
 		}
 		items = append(items, protocol.AttentionItem{
 			Kind: protocol.AttentionKindAssistantCard, Title: c.Daily.Title, Reason: c.Daily.Target.Label,
 			Since: since(&row.CreatedAt),
-			Card:  &protocol.AttentionCard{ID: row.ID, ExpiresAt: row.ExpiresAt.UTC().Format(time.RFC3339)},
+			Card:  &protocol.AttentionCard{ID: row.ID, ExpiresAt: row.ExpiresAt.UTC().Format(time.RFC3339), NotAlone: c.NotAlone},
 		})
 	}
 	return items, nil

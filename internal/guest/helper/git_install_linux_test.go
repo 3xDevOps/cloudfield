@@ -48,7 +48,7 @@ func TestOnlyASparesSwitchStoresItsObjectsLooseThenSyncsItsCheckout(t *testing.T
 	spareCheckout := filepath.Join(p.guestDir, string(spare))
 	runGit(t, p.guestDir, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, spareCheckout)
 	runGit(t, spareCheckout, "checkout", "--quiet", "-b", gitengine.PreparedBranch, p.base)
-	if err = p.git.setup(ctx, []*guestpb.Checkout{{
+	if _, err = p.git.setup(ctx, []*guestpb.Checkout{{
 		Key: string(spare), Workspace: string(testWorkspace), Branch: branch, Base: p.base, BaseBranch: "main",
 		Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()), Spare: true,
 	}}); err != nil {

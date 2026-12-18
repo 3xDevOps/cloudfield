@@ -479,14 +479,15 @@ var outsidePaths = func() map[string][]string {
 			last_notification.title observed.activity observed.checks.missing[] observed.head_sha observed.need
 			observed.pr_state observed.review_state observed.run_status observed.summary relay_to[] source target.repo
 			target_title`
-		attention = `card.expires_at card.id harness question.current_revision question.deadline question.default question.group.id
+		attention = `card.expires_at card.id card.not_alone harness question.not_alone request.carry_question request.carry_reason request.carry_failed question.current_revision question.deadline question.default question.group.id
 			question.group.name question.id question.options[].id question.options[].pictures[].alt
 			question.options[].pictures[].artifact_id question.options[].pictures[].caption
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick question.recommends
 			question.pictures_requested.at question.state
 			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
-			request.options[].label request.schema request.title request.tool_kind request.url stalled title`
+			request.options[].label request.schema request.title request.tool_kind request.url stalled title
+			hold.error`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at origin role steer_others"

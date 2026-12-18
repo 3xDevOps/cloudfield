@@ -90,6 +90,22 @@ func TestAssistantAnswersAQuestionOnce(t *testing.T) {
 		t.Fatalf("audit = %+v, want one question.answer naming grant-1", audit)
 	}
 
+	defaulted := askOwner(t, svc, e.run.ID, "k-default", protocol.CoordQuestionChoice{})
+	if _, _, err = e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: defaulted, To: protocol.QuestionDefaulted, Kind: "default", Answer: "wait", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	judged := grants.WithPass(turn, grants.Passed{Origin: "person", NeedKey: "question:" + defaulted, GrantID: "grant-1", GrantVersion: 2, Judged: true})
+	if state, perr := answer(judged, defaulted); perr == nil {
+		t.Fatalf("an answer the carry judge passed after the default = %q; want it refused", state)
+	}
+	if q, err = e.db.QuestionByID(t.Context(), defaulted); err != nil || q.State != protocol.QuestionDefaulted {
+		t.Fatalf("question = %+v, %v; want it still defaulted", q, err)
+	}
+	byHand := grants.WithPass(turn, grants.Passed{Origin: "person", NeedKey: "question:" + defaulted, GrantID: "grant-1", GrantVersion: 2})
+	if state, perr := answer(byHand, defaulted); perr != nil || state != protocol.QuestionAnsweredLate {
+		t.Fatalf("an answer a grant set by hand passed after the default = %q, %v; want answered_late", state, perr)
+	}
+
 	carded := askOwner(t, svc, e.run.ID, "k2", protocol.CoordQuestionChoice{})
 	if err = e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)

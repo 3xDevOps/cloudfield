@@ -88,11 +88,11 @@ func TestCarryModeGateWalk(t *testing.T) {
 	t.Run("lifted and undone", func(t *testing.T) {
 		f := newFixture(t)
 		r := f.confined(t, f.owner.ID)
-		if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
+		if err := f.svc.Lift(ctx, r.ID, person(f.owner), nil); err != nil {
 			t.Fatal(err)
 		}
 		check(t, f, r.ID, true, want{mode: carry.ModeConfined, lifted: true})
-		if err := f.svc.Undo(ctx, r.ID, person(f.owner)); err != nil {
+		if err := f.svc.Undo(ctx, r.ID, person(f.owner), nil); err != nil {
 			t.Fatal(err)
 		}
 		check(t, f, r.ID, true, want{mode: carry.ModeConfined, liftable: true})
@@ -132,7 +132,7 @@ func TestRunningSessionMarkedStaysUnconfinedUntilNextStart(t *testing.T) {
 	if err != nil || sb.Sandbox != "sb-before" || sb.Confined {
 		t.Fatalf("the running sandbox the proxy reads changed: %+v err %v", sb, err)
 	}
-	if err = f.svc.Lift(ctx, r.ID, person(f.owner)); !errors.Is(err, carry.ErrNotConfined) {
+	if err = f.svc.Lift(ctx, r.ID, person(f.owner), nil); !errors.Is(err, carry.ErrNotConfined) {
 		t.Fatalf("lift of a running unconfined session: %v", err)
 	}
 
@@ -164,11 +164,11 @@ func TestLiftNeverChangesASandbox(t *testing.T) {
 			t.Fatalf("%s removed the mark", step)
 		}
 	}
-	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Lift(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	same("lift")
-	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Undo(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	same("undo")
@@ -178,7 +178,7 @@ func TestLiftSurvivesRebuildWithoutOpeningSandbox(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	r := f.confined(t, f.owner.ID)
-	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Lift(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	// The rebuilt sandbox's start is recorded as the scheduler records it.
@@ -200,13 +200,13 @@ func TestLiftSurvivesRebuildWithoutOpeningSandbox(t *testing.T) {
 	if err != nil || mode != carry.ModeFallback || !lifted {
 		t.Fatalf("fallback while lifted: %s lifted %v err %v", mode, lifted, err)
 	}
-	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Undo(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatalf("undo in fallback: %v", err)
 	}
 	if _, _, _, lifted, _ = f.svc.ModeOf(ctx, r.ID, true); lifted {
 		t.Fatal("undo in fallback left the tree lifted")
 	}
-	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); !errors.Is(err, carry.ErrNotLifted) {
+	if err := f.svc.Undo(ctx, r.ID, person(f.owner), nil); !errors.Is(err, carry.ErrNotLifted) {
 		t.Fatalf("undo of a tree not lifted: %v", err)
 	}
 }

@@ -533,7 +533,8 @@ func (e *supervised) asks() bool {
 // endServerReasonLocked takes entry off a reason the server gave it while
 // it had no sandbox or VM to run: to the question its agent asked and no
 // person's message has answered since, shown as parkIdleReportLocked shows
-// one, or to no reason. The caller holds s.mu.
+// one, or to no reason. Its sandbox or VM runs again, so a hold of its
+// start ends. The caller holds s.mu.
 func (s *Scheduler) endServerReasonLocked(ctx context.Context, entry *supervised) error {
 	reason := ""
 	if entry.asks() && !entry.idleReportAt.Before(entry.answeredAt) {
@@ -546,7 +547,7 @@ func (s *Scheduler) endServerReasonLocked(ctx context.Context, entry *supervised
 			}
 		}
 	}
-	return s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, reason, "")
+	return s.transitionOutcomeLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, reason, "", causeStarted)
 }
 
 // promptTaken records that the server took a person's message for run's

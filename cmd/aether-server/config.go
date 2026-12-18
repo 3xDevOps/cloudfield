@@ -14,7 +14,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
+
+func openCommandStore(path string, durable bool) (*store.DB, error) {
+	if durable {
+		return store.OpenDurable(path)
+	}
+	return store.Open(path)
+}
 
 func configCmd(args []string) error {
 	// The subcommand comes off the front before flags are parsed: Go's

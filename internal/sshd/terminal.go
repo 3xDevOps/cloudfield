@@ -104,12 +104,15 @@ func validTerminalHistoryRunID(id string) bool {
 
 const terminalHistoryTimeout = 2 * time.Second
 
-func (s *Server) terminalHistory(ctx context.Context, _ domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+func (s *Server) terminalHistory(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeTerminalHistoryParams(params)
 	if perr != nil {
 		return nil, perr
 	}
 	runID := domain.RunID(p.RunID)
+	if perr = s.transcriptRefusal(ctx, member, runID); perr != nil {
+		return nil, perr
+	}
 	history, ok := s.cfg.PTY.(PTYHistoryReader)
 	if !ok {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "terminal history is unavailable"}

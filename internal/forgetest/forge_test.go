@@ -542,6 +542,39 @@ func TestFakeForgeServesBranchesAndTheirProtection(t *testing.T) {
 	call(t, f, "", http.MethodGet, "/repos/acme/app/branches/main", nil, http.StatusUnauthorized, nil)
 }
 
+func TestFakeForgeServesBranchRef(t *testing.T) {
+	f := forgetest.New(t)
+	initial := f.CreateRepo("acme/app", forgetest.RepoOptions{})
+	type ref struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA  string `json:"sha"`
+			Type string `json:"type"`
+		} `json:"object"`
+	}
+	var got ref
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/git/ref/heads/main", nil, http.StatusOK, &got)
+	if got.Ref != "refs/heads/main" || got.Object.SHA != initial || got.Object.Type != "commit" {
+		t.Fatalf("main = %+v, want refs/heads/main at %s", got, initial)
+	}
+
+	work := t.TempDir()
+	auth := "http.extraHeader=Authorization: " + forgetest.BasicAuth(forgetest.Token)
+	clone := filepath.Join(work, "clone")
+	git(t, f, work, "-c", auth, "clone", "-q", f.GitURL("acme/app"), clone)
+	git(t, f, clone, "commit", "-q", "--allow-empty", "-m", "work")
+	head := strings.TrimSpace(git(t, f, clone, "rev-parse", "HEAD"))
+	git(t, f, clone, "-c", auth, "push", "-q", "origin", "HEAD:refs/heads/cloudfield/run-a")
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/git/ref/heads/cloudfield/run-a", nil, http.StatusOK, &got)
+	if got.Ref != "refs/heads/cloudfield/run-a" || got.Object.SHA != head {
+		t.Fatalf("pushed branch = %+v, want refs/heads/cloudfield/run-a at %s", got, head)
+	}
+
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/git/ref/heads/cloudfield/run-b", nil, http.StatusNotFound, nil)
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/git/ref/heads/cloudfield", nil, http.StatusNotFound, nil)
+	call(t, f, "", http.MethodGet, "/repos/acme/app/git/ref/heads/main", nil, http.StatusUnauthorized, nil)
+}
+
 func TestWriteHostsYAMLHoldsTheMadeUpLogin(t *testing.T) {
 	home := t.TempDir()
 	forgetest.WriteHostsYAML(t, home)

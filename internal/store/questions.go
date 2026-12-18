@@ -111,6 +111,9 @@ type QuestionAnswer struct {
 	// Delegate is the delegate's intended call this answer is, which turns
 	// done in the answer's transaction; nil for an answer a person gave.
 	Delegate *DelegateAction
+	// OpenOnly closes only an open question, never one whose default was
+	// taken: an answer a grant a level wrote passed, judged while open.
+	OpenOnly bool
 	// Checkout is the asking session's HEAD as the answerer's list showed
 	// it and the server read it when an option with pictures was chosen,
 	// "" when there is none; CheckoutDirty is whether the checkout had
@@ -660,7 +663,7 @@ func insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind Run
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO run_messages (`+runMessageCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL, NULL)
 		ON CONFLICT (from_run, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
 		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, kind, m.CorrelationID, m.IdempotencyKey, createdAt)
 	if err != nil {

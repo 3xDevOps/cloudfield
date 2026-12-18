@@ -11,9 +11,15 @@ export interface CardSlotProps {
   run: RunRecord
 }
 
+/** What a session's header hands the lines drawn below it. */
+export interface RunSlotProps {
+  run: RunRecord
+}
+
 /** Every slot and the props its contributors receive. */
 interface SlotPropsMap {
   'card:meta': CardSlotProps
+  'run:strip': RunSlotProps
 }
 
 type SlotName = keyof SlotPropsMap

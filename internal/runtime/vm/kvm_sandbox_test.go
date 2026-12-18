@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // capBounding is the CapBnd mask of process pid.
@@ -64,7 +65,7 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
 		WorktreeHostPath: share, WorktreeMountPath: "/workspace",
 	}
-	if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {

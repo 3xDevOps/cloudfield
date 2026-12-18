@@ -97,6 +97,10 @@ func main() {
 		usage(os.Stdout)
 		return
 	}
+	if os.Getenv("CLOUDFIELD_BACKUP") == "1" && (cmd == "backup" || cmd == "restore") {
+		exitOn(recoveryCommand(cmd, args, os.Stdout))
+		return
+	}
 	if h, ok := subcommandHelp[cmd]; ok && slices.ContainsFunc(args, isHelpFlag) {
 		fmt.Print(named(h))
 		return
@@ -322,6 +326,10 @@ func named(text string) string {
 func usage(w io.Writer) {
 	name := selfupdate.ServerCommand()
 	_, _ = fmt.Fprintf(w, "usage: %s <command>\n", name)
+	var recovery string
+	if os.Getenv("CLOUDFIELD_BACKUP") == "1" {
+		recovery = "  backup   archive a read-only snapshot\n  restore  recover a backup into a new data directory\n"
+	}
 	if name == "cfd-server" {
 		_, _ = fmt.Fprintln(w, "cloudfield-server and aether-server still work in place of cfd-server")
 	}
@@ -341,19 +349,20 @@ commands:
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)
   status   memory, disk and session VMs against their limits, and what was refused for want of them
-  version  print the version (also --version)
+%s  version  print the version (also --version)
 
 serve and install options, which are also the config file keys:
   %s
 
 run "cloudfield-server serve -h" for what each one does, or keep them in %s
-`, joinOptions(), serversetup.DefaultConfigPath)))
+`, recovery, joinOptions(), serversetup.DefaultConfigPath)))
 }
 
 type serveOptions struct {
 	// config is the config file as loadOptions read it, before flags.
 	config               map[string]string
 	dataDir              *string
+	durableCommits       *bool
 	addr                 *string
 	webPort              *int
 	standardImage        *string
@@ -365,6 +374,7 @@ type serveOptions struct {
 	assistantSandbox     *bool
 	assistantWake        *bool
 	assistantAccess      *bool
+	assistantCarry       *bool
 	assistantActions     *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
@@ -396,6 +406,7 @@ type serveOptions struct {
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
+	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
 	o.webPort = fs.Int("web-port", 0,
 		"serve the dashboard over HTTPS on this host's tailnet addresses at this port (0 = off; 443 makes it https://<magicdns-name>/)")
@@ -423,6 +434,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
+	o.assistantCarry = fs.Bool("assistant-carry-answers", false,
+		"after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once")
 	o.assistantActions = fs.Bool("assistant-actions", false,
 		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
@@ -562,6 +575,7 @@ func serve(args []string) error {
 	}
 	srv, err := server.New(ctx, server.Config{
 		DataDir:         *o.dataDir,
+		DurableCommits:  *o.durableCommits,
 		Addr:            *o.addr,
 		WebPort:         *o.webPort,
 		StandardImage:   *o.standardImage,
@@ -573,10 +587,11 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
-		AssistantSandbox: *o.assistantSandbox,
-		AssistantWake:    *o.assistantWake,
-		AssistantAccess:  *o.assistantAccess,
-		AssistantActions: *o.assistantActions,
+		AssistantSandbox:      *o.assistantSandbox,
+		AssistantWake:         *o.assistantWake,
+		AssistantAccess:       *o.assistantAccess,
+		AssistantCarryAnswers: *o.assistantCarry,
+		AssistantActions:      *o.assistantActions,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 

@@ -7,17 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
-
-// checkLifetime bounds an image check's VM, which a server crash would
-// otherwise leave running.
-const checkLifetime = 10 * time.Minute
 
 // base is the store's base disk tagged ref, if it has one. The store holds
 // every image a VM booted from and every Save environment; Docker holds the
@@ -122,14 +118,16 @@ func (r *Runtime) CheckImage(ctx context.Context, ref, user string) (err error) 
 		return fmt.Errorf("vm runtime: check image %s: %w", ref, err)
 	}
 	sum := sha256.Sum256([]byte(parsed.Context().Name()))
-	key := "check-" + hex.EncodeToString(sum[:8])
+	// Its lifetime ends a check's VM that a server crash left running.
+	check, _ := vmkind.Of(vmkind.ImageCheck)
+	key := check.NamePrefix + hex.EncodeToString(sum[:8])
 	if err = r.vms.destroy(ctx, key); err != nil {
 		return err
 	}
 	// In /: the image's own directory may be the member's home, which the
 	// check does not mount.
 	spec := runtime.Spec{Image: ref, Command: []string{"/bin/sh", "-c", "exit 0"}, WorkingDir: "/", User: user, CPULimit: 1, MemoryLimitBytes: 1 << 30}
-	if _, err = r.vms.create(ctx, key, spec, options{Offline: true, Lifetime: checkLifetime}); err != nil {
+	if _, err = r.vms.create(ctx, key, spec, options{Kind: check.Kind, Offline: true, Lifetime: check.Lifetime}); err != nil {
 		return err
 	}
 	defer func() {
