@@ -43,7 +43,7 @@ func TestVectorAndChain(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, v.Record) || head.Digest != v.SHA256 || !head.End.Equal(got.End.Time) {
 		t.Fatalf("Verify = %+v, %+v, %v", got, head, err)
 	}
-	if _, _, err := Verify(doc, pub, got.Scope, head); err == nil {
+	if _, _, replayErr := Verify(doc, pub, got.Scope, head); replayErr == nil {
 		t.Fatal("accepted the first record twice")
 	}
 	next := got
