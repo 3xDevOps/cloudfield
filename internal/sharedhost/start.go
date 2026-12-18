@@ -38,12 +38,12 @@ const (
 	CheckSwap           = "swap"
 	CheckMitigations    = "mitigations"
 	CheckMicrocode      = "microcode"
-	CheckArrayEncrypted = "array-encrypted"
+	CheckDiskEncryption = "disk-encryption"
 )
 
 var hostChecks = []string{
 	CheckHyperthreading, CheckNestedVirt, CheckPageMerging, CheckSwap,
-	CheckMitigations, CheckMicrocode, CheckArrayEncrypted,
+	CheckMitigations, CheckMicrocode, CheckDiskEncryption,
 }
 
 // HostCheck is the outcome of one check of the machine. Detail says what
