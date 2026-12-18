@@ -132,27 +132,27 @@ func TestStatePointSweep(t *testing.T) {
 	save := func() artifact.Point {
 		t.Helper()
 		r := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning)
-		p, err := db.CaptureState(ctx, objects, artifact.Capture{Run: r.ID, At: time.Now()}, []string{"state"}, strings.NewReader("shared"))
-		if err != nil {
-			t.Fatal(err)
+		p, captureErr := db.CaptureState(ctx, objects, artifact.Capture{Run: r.ID, At: time.Now()}, []string{"state"}, strings.NewReader("shared"))
+		if captureErr != nil {
+			t.Fatal(captureErr)
 		}
 		return p
 	}
 	first, other := save(), save()
-	if err := db.DeleteRun(ctx, first.Run); err != nil {
-		t.Fatal(err)
+	if deleteErr := db.DeleteRun(ctx, first.Run); deleteErr != nil {
+		t.Fatal(deleteErr)
 	}
 	sweep := func(at time.Time) {
 		t.Helper()
-		if err := objects.Sweep(ctx, at, db.RecoveryManifests); err != nil {
-			t.Fatal(err)
+		if sweepErr := objects.Sweep(ctx, at, db.RecoveryManifests); sweepErr != nil {
+			t.Fatal(sweepErr)
 		}
 	}
 	check := func(id artifact.Digest, want bool) {
 		t.Helper()
-		_, err := objects.Get(ctx, id)
-		if (want && err != nil) || (!want && !errors.Is(err, os.ErrNotExist)) {
-			t.Fatalf("block %x, want present %v: %v", id, want, err)
+		_, readErr := objects.Get(ctx, id)
+		if (want && readErr != nil) || (!want && !errors.Is(readErr, os.ErrNotExist)) {
+			t.Fatalf("block %x, want present %v: %v", id, want, readErr)
 		}
 	}
 	const day = 24 * time.Hour

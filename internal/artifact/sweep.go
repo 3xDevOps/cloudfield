@@ -50,13 +50,13 @@ func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Co
 	}
 	live := make(map[Digest]bool)
 	for _, id := range ids {
-		data, err := s.Get(ctx, id)
-		if err != nil {
-			return err
+		data, readErr := s.Get(ctx, id)
+		if readErr != nil {
+			return readErr
 		}
 		var m diskManifest
-		if err = json.Unmarshal(data, &m); err != nil {
-			return err
+		if decodeErr := json.Unmarshal(data, &m); decodeErr != nil {
+			return decodeErr
 		}
 		if m.Size <= 0 || int64(len(m.Blocks)) != (m.Size-1)/BlockSize+1 {
 			return errors.New("artifact: invalid recovery manifest during scan")
@@ -72,16 +72,16 @@ func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Co
 	}
 	next := scan{At: now, Unused: make(map[Digest]bool)}
 	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 		var id Digest
 		if id.UnmarshalText([]byte(entry.Name())) != nil || live[id] {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
+		info, statErr := entry.Info()
+		if statErr != nil {
+			return statErr
 		}
 		if !info.Mode().IsRegular() || now.Sub(info.ModTime()) <= 30*24*time.Hour {
 			continue
@@ -90,8 +90,8 @@ func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Co
 			next.Unused[id] = true
 			continue
 		}
-		if err := os.Remove(filepath.Join(s.dir, entry.Name())); err != nil {
-			return err
+		if removeErr := os.Remove(filepath.Join(s.dir, entry.Name())); removeErr != nil {
+			return removeErr
 		}
 	}
 	f, err := os.CreateTemp(s.dir, ".scan-")
