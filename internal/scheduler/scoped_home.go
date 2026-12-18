@@ -182,7 +182,7 @@ func (h homeScope) exports(homePath, home string) ([]runtime.Mount, error) {
 			return nil
 		}
 		deniedBeneath := slices.ContainsFunc(h.denied, func(d string) bool { return beneath(d, rel) })
-		if slices.Contains(h.write, rel) && !(info.IsDir() && deniedBeneath) {
+		if slices.Contains(h.write, rel) && (!info.IsDir() || !deniedBeneath) {
 			add(rel, h.isolated && info.IsDir())
 			return nil
 		}

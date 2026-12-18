@@ -208,7 +208,7 @@ func TestAScopedSessionLeavesOutAGitConfigThatCouldWidenIt(t *testing.T) {
 func TestAScopedSessionNeverSeesAnotherAgentsLoginInItsSettings(t *testing.T) {
 	t.Parallel()
 	s, member, _ := scopedScheduler(t, ".agent/login.json", ".agent/settings.json", ".agent/other/token", ".agent/other/state.json", ".codex/auth.json")
-	s.harnesses = map[string]HarnessSpec{"other": {CredentialPaths: []string{"~/.agent/other/token"}}}
+	s.harnesses = map[string]HarnessSpec{"other": {CredentialPaths: []string{"/root/.agent/other/token"}}}
 	profile := harness.Profile{Name: "agent", CredentialPaths: []string{".agent/login.json"}, LocalRoot: ".agent", Conversations: []string{".agent/sessions"}}
 	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, &domain.Workspace{ID: "ws"}, member, profile, EnvironmentPurposeRun)
 	if err != nil {
@@ -261,7 +261,7 @@ func TestAMemberDefinedAgentsLoginStaysItsOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	blob, err := json.Marshal(harness.Definition{Name: "mine", TUIArgs: []string{"mine"}, CredentialPaths: []string{"~/.claude/tools/mine/token"}})
+	blob, err := json.Marshal(harness.Definition{Name: "mine", TUIArgs: []string{"mine"}, CredentialPaths: []string{"/root/.claude/tools/mine/token"}})
 	if err != nil {
 		t.Fatal(err)
 	}
