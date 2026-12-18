@@ -18,7 +18,7 @@ import (
 // its own and nothing a carry takes.
 func newProofSession(t *testing.T) carriedSession {
 	t.Helper()
-	e, _, repo := boundEngine(t)
+	e, repo := carryEngine(t)
 	e.cfg.CarryGitWork = true
 	checkout, branch, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", "")
 	if err != nil {
@@ -261,6 +261,10 @@ func TestRestoreProof(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newProofSession(t)
 			want := f.build(t, s)
+			if name == "linked worktrees" && s.e.view == nil {
+				proveWorktreeKept(t, s)
+				return
+			}
 			carry, m := releaseProven(t, s)
 			if carry == nil {
 				t.Fatal("a session with a commit of its own got no carry")
@@ -330,6 +334,11 @@ func TestAnUntrustedListingIsRefused(t *testing.T) {
 		"a ref with a space":        listing(func(l *guest.CarryListing) { l.Refs = []guest.CarriedRef{{Name: "tags/a b", ID: id}} }),
 		"a ref named twice": listing(func(l *guest.CarryListing) {
 			l.Refs = []guest.CarriedRef{{Name: "tags/v1", ID: id}, {Name: "tags/v1", ID: id}}
+		}),
+		"a long stash log": listing(func(l *guest.CarryListing) {
+			for range maxCarryStashes + 1 {
+				l.Stashes = append(l.Stashes, id)
+			}
 		}),
 		"a stash that is no id":       listing(func(l *guest.CarryListing) { l.Stashes = []string{"stash@{0}"} }),
 		"a worktree with a path":      listing(func(l *guest.CarryListing) { l.Worktrees = []guest.CarriedRef{{Name: "a/b", ID: id}} }),

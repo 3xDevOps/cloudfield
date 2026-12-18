@@ -145,7 +145,10 @@ func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
 		return err
 	}
 	run, _ := domain.ParentRun(key)
-	if _, err = os.Stat(savedRepo(repo, run)); !errors.Is(err, os.ErrNotExist) {
+	archive := savedRepo(repo, run)
+	if _, err = os.Stat(archive); err == nil {
+		return e.pruneCarries(ctx, archive, key, "")
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	ref := savedBaseRef(run, meta.Base)

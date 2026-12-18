@@ -64,6 +64,8 @@ const (
 	// maxVMCarryManifest bounds the manifest of a checkout in a VM, whose
 	// restore sends every ref in one message to the guest.
 	maxVMCarryManifest = 2 << 20
+	// Each entry in the stash reflog needs a separate git stash store.
+	maxCarryStashes = 256
 	// carriedRefBytes is the least a manifest spends on one ref.
 	carriedRefBytes      = 64
 	maxOperationHeadFile = 64 << 10
@@ -208,6 +210,11 @@ func (e *Engine) ListCarry(ctx context.Context, key domain.RunID) (guest.CarryLi
 // another. An index git cannot write as a tree fails it. The same files
 // make the same commit: it is dated as head is.
 func (e *Engine) commitLinkedWorktree(ctx context.Context, key domain.RunID, checkout string, gitDir *os.Root, admin, dir, head string) (commit, staged string, err error) {
+	// Without a view, git could follow a worktree directory replaced
+	// between the listing and staging. Keep the original checkout.
+	if e.view == nil {
+		return "", "", errors.New("carrying files of a linked worktree requires git-view")
+	}
 	store, err := e.snapshotStorePath(key)
 	if err != nil {
 		return "", "", err
@@ -347,6 +354,9 @@ func manifestOf(key domain.RunID, base string, held map[string]string, l guest.C
 		}
 	}
 	slices.SortFunc(m.Refs, func(a, b carriedRef) int { return strings.Compare(a.Name, b.Name) })
+	if len(l.Stashes) > maxCarryStashes {
+		return m, fmt.Errorf("gitengine: session %s has more than %d stash entries", key, maxCarryStashes)
+	}
 	for _, id := range l.Stashes {
 		if !validObjectID(id) {
 			return refuse("a stash", id)
@@ -424,9 +434,6 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 		return nil, err
 	}
 	if m.empty() {
-		if err = os.Remove(filepath.Join(dir, carryLatest)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("gitengine: forget the carry of session %s: %w", key, err)
-		}
 		// With nothing of its own, the session's next checkout still needs
 		// its fork point after the workspace's branches moved off it.
 		if validObjectID(meta.Base) {
@@ -438,7 +445,7 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 				return nil, fmt.Errorf("gitengine: keep the fork point of session %s: %w", key, err)
 			}
 		}
-		return nil, nil
+		return nil, e.pruneCarries(ctx, archive, key, "")
 	}
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -485,7 +492,7 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	}
 	var pins strings.Builder
 	for i, id := range ids {
-		pins.WriteString("update " + carryPins + digest + "/" + strconv.Itoa(i) + "\x00" + id + "\x00\x00")
+		pins.WriteString("update " + carryPrefix(key) + digest + "/" + strconv.Itoa(i) + "\x00" + id + "\x00\x00")
 	}
 	if _, err = e.gitInput(ctx, archive, e.gitEnv(), []byte(pins.String()), "update-ref", "--stdin", "-z"); err != nil {
 		return nil, err
@@ -512,7 +519,57 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	if err = writeDurable(filepath.Join(dir, carryLatest), []byte(digest)); err != nil {
 		return nil, err
 	}
+	if err = e.pruneCarries(ctx, archive, key, digest); err != nil {
+		return nil, err
+	}
 	return &Carry{Digest: digest, Size: packed + int64(len(data))}, nil
+}
+
+func carryPrefix(key domain.RunID) string {
+	return carryPins + string(key) + "/"
+}
+
+// pruneCarries drops superseded manifests and pins, including pins left by
+// interrupted writes. A session's saved branches have their own namespace.
+func (e *Engine) pruneCarries(ctx context.Context, archive string, key domain.RunID, keep string) error {
+	if _, err := os.Stat(archive); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	prefix := carryPrefix(key)
+	refs, err := e.git(ctx, archive, "for-each-ref", "--format=%(refname)", prefix)
+	if err != nil {
+		return err
+	}
+	var deletes []string
+	for ref := range strings.SplitSeq(refs, "\n") {
+		if strings.HasPrefix(ref, prefix) && !strings.HasPrefix(ref, prefix+keep+"/") {
+			deletes = append(deletes, "delete "+ref)
+		}
+	}
+	dir := carryDir(archive, key)
+	if keep == "" {
+		if err = os.RemoveAll(dir); err != nil {
+			return err
+		}
+	} else {
+		files, readErr := os.ReadDir(dir)
+		if readErr != nil {
+			return readErr
+		}
+		for _, file := range files {
+			if file.Name() != carryLatest && file.Name() != keep+".json" {
+				if err = os.Remove(filepath.Join(dir, file.Name())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if len(deletes) == 0 {
+		return nil
+	}
+	return e.updateRefs(ctx, archive, "", deletes...)
 }
 
 // writeDurable replaces path with data and returns once both the file and
@@ -582,7 +639,7 @@ func (e *Engine) verifiedCarry(ctx context.Context, key domain.RunID, archive, d
 		return fail(fmt.Errorf("its manifest is of session %s", m.Run))
 	}
 	ids := m.ids()
-	pinned, err := e.git(ctx, archive, "for-each-ref", "--format=%(objectname) %(refname)", carryPins+digest+"/")
+	pinned, err := e.git(ctx, archive, "for-each-ref", "--format=%(objectname) %(refname)", carryPrefix(key)+digest+"/")
 	if err != nil {
 		return fail(err)
 	}
@@ -593,7 +650,7 @@ func (e *Engine) verifiedCarry(ctx context.Context, key domain.RunID, archive, d
 		}
 	}
 	for i, id := range ids {
-		if !validObjectID(id) || pins[carryPins+digest+"/"+strconv.Itoa(i)] != id {
+		if !validObjectID(id) || pins[carryPrefix(key)+digest+"/"+strconv.Itoa(i)] != id {
 			return fail(fmt.Errorf("the archive does not hold object %q under the carry", id))
 		}
 	}
@@ -737,8 +794,15 @@ func (e *Engine) restoreCarry(ctx context.Context, key domain.RunID, repo, check
 	fail := func(err error) error {
 		return fmt.Errorf("gitengine: restore the carry of session %s: %w", key, err)
 	}
-	pins := carryPins + digest + "/"
-	if _, err = e.git(ctx, checkout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", archive, "+"+pins+"*:"+pins+"*"); err != nil {
+	// Pack from the archive separately. Git inside the checkout's view
+	// cannot run upload-pack or open the archive.
+	var haves []string
+	if validObjectID(m.Base) {
+		if _, baseErr := e.git(ctx, checkout, "cat-file", "-e", m.Base); baseErr == nil {
+			haves = []string{m.Base}
+		}
+	}
+	if err = e.sendObjects(ctx, archive, checkout, m.ids(), haves); err != nil {
 		return fail(err)
 	}
 	listed, err := e.git(ctx, checkout, "for-each-ref", "--format=%(objectname) %(refname)")
@@ -762,9 +826,6 @@ func (e *Engine) restoreCarry(ctx context.Context, key domain.RunID, repo, check
 	var tx strings.Builder
 	for _, u := range updates {
 		tx.WriteString("update " + u.Ref + "\x00" + u.New + "\x00\x00")
-	}
-	for i := range m.ids() {
-		tx.WriteString("delete " + pins + strconv.Itoa(i) + "\x00\x00")
 	}
 	if _, err = e.gitInput(ctx, checkout, e.gitEnv(), []byte(tx.String()), "update-ref", "--stdin", "-z"); err != nil {
 		return fail(err)

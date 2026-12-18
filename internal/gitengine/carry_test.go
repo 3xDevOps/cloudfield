@@ -26,7 +26,31 @@ type carriedSession struct {
 
 func newCarriedSession(t *testing.T) carriedSession {
 	t.Helper()
-	e, _, repo := boundEngine(t)
+	s := newCarriedWorktree(t)
+	if s.e.view == nil {
+		// Only the head is carried when the folder is outside the checkout.
+		runCheckoutGit(t, s.checkout, "worktree", "move", "wt", filepath.Join(t.TempDir(), "wt"))
+	}
+	return s
+}
+
+func carryEngine(t *testing.T) (*Engine, string) {
+	t.Helper()
+	e := newUnitEngine(t)
+	if _, err := e.InitWorkspaceRepo(t.Context(), "ws1"); err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, repo
+}
+
+func newCarriedWorktree(t *testing.T) carriedSession {
+	t.Helper()
+	e, repo := carryEngine(t)
 	e.cfg.CarryGitWork = true
 	agent := strings.Fields(testAuthor)
 	git := func(dir string, args ...string) string {
@@ -329,7 +353,7 @@ func mergeConflict(t *testing.T, dir, branch string) string {
 // Staging git cannot write as a tree, as in a merge with conflicts, is not
 // committed over: the commit is refused and the checkout stays as it is.
 func TestACommitThatWouldLoseConflictedStagingIsRefused(t *testing.T) {
-	s := newCarriedSession(t)
+	s := newCarriedWorktree(t)
 	commitRandom(t, filepath.Join(s.checkout, "wt"), "work", 64)
 	unmerged := mergeConflict(t, s.checkout, "in-worktree")
 	_, err := s.e.CommitAll(t.Context(), "run1", "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@example.com"}, nil)
@@ -347,7 +371,7 @@ func TestACommitThatWouldLoseConflictedStagingIsRefused(t *testing.T) {
 // A linked worktree's uncommitted files leave as one unsigned commit on its
 // head, beside what it had staged, and no longer keep the checkout.
 func TestALinkedWorktreesUncommittedFilesAreCarriedAsACommit(t *testing.T) {
-	s := newCarriedSession(t)
+	s := newCarriedWorktree(t)
 	wt := filepath.Join(s.checkout, "wt")
 	write := func(name, content string) {
 		t.Helper()
@@ -360,6 +384,10 @@ func TestALinkedWorktreesUncommittedFilesAreCarriedAsACommit(t *testing.T) {
 	staged := runCheckoutGit(t, wt, "write-tree")
 	write("in-worktree", "left unstaged\n")
 	write("untracked", "new\n")
+	if s.e.view == nil {
+		proveWorktreeKept(t, s)
+		return
+	}
 	if err := endCheckout(t, s.e, t.Context()); err != nil {
 		t.Fatalf("cleanup = %v, want the checkout gone", err)
 	}
@@ -388,18 +416,64 @@ func TestALinkedWorktreesUncommittedFilesAreCarriedAsACommit(t *testing.T) {
 // A linked worktree whose staging git cannot write as a tree keeps the
 // checkout: nothing is carried for a checkout the check could not list.
 func TestALinkedWorktreeWithConflictedStagingKeepsTheCheckout(t *testing.T) {
-	s := newCarriedSession(t)
+	s := newCarriedWorktree(t)
 	wt := filepath.Join(s.checkout, "wt")
 	runCheckoutGit(t, s.checkout, "branch", "theirs", s.base)
 	other := filepath.Join(s.checkout, "other")
 	runCheckoutGit(t, s.checkout, "worktree", "add", "--quiet", other, "theirs")
 	commitRandom(t, other, "in-worktree", 64)
 	mergeConflict(t, wt, "theirs")
+	if s.e.view == nil {
+		proveWorktreeKept(t, s)
+		return
+	}
 	carries, err := s.e.CheckAndCarry(t.Context(), "run1")
 	if err == nil || !strings.Contains(err.Error(), ErrStagingUnkept.Error()) || len(carries) != 0 {
 		t.Fatalf("CheckAndCarry = %v, %v, want no carry and the staging named", carries, err)
 	}
 	if err = s.e.RemoveRunCheckout(t.Context(), "run1"); !errors.Is(err, ErrCheckoutKept) {
 		t.Fatalf("cleanup = %v, want the checkout kept", err)
+	}
+}
+
+func proveWorktreeKept(t *testing.T, s carriedSession) {
+	t.Helper()
+	carries, err := s.e.CheckAndCarry(t.Context(), "run1")
+	if err == nil || !strings.Contains(err.Error(), "requires git-view") || len(carries) != 0 {
+		t.Fatalf("CheckAndCarry = %v, %v, want the checkout kept without a view", carries, err)
+	}
+	if err = s.e.RemoveRunCheckout(t.Context(), "run1"); !errors.Is(err, ErrCheckoutKept) {
+		t.Fatalf("cleanup = %v, want the checkout kept", err)
+	}
+}
+
+func TestOnlyTheCurrentCarryLastsUntilSessionDeletion(t *testing.T) {
+	s := newCarriedSession(t)
+	ctx := t.Context()
+	carry := func() string {
+		t.Helper()
+		got, err := s.e.CheckAndCarry(ctx, "run1")
+		if err != nil || len(got) != 1 || got[0].Carry == nil {
+			t.Fatalf("CheckAndCarry = %v, %v", got, err)
+		}
+		return got[0].Carry.Digest
+	}
+	first := carry()
+	runCheckoutGit(t, s.checkout, "tag", "another")
+	second := carry()
+	archive := savedRepo(s.repo, "run1")
+	dir := carryDir(archive, "run1")
+	pins := func() string { return runCheckoutGit(t, archive, "for-each-ref", "--format=%(refname)", carryPins) }
+	if refs := pins(); !strings.Contains(refs, second) || strings.Contains(refs, first) {
+		t.Fatalf("pins after the second carry: %s", refs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, first+".json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("superseded manifest: %v", err)
+	}
+	if err := s.e.RemoveRunHistory(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) || pins() != "" {
+		t.Fatalf("carry after deletion: %v, %s", err, pins())
 	}
 }

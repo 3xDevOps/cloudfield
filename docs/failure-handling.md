@@ -3458,6 +3458,12 @@ saved branches:
   commit holds something else. The next checkout has that tree at
   `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
 
+The server keeps the checkout if the stash log has more than 256 entries,
+or if a linked worktree is inside the checkout and `git-view` is off.
+Each verified carry replaces the previous one. Deleting the session removes
+its carry manifests and Git refs. Git can reclaim unreferenced objects on
+its next garbage collection.
+
 A session with a commit of its own always has a carry, even with nothing
 else to take: if its branch is later deleted from the workspace, the next
 checkout still has the session's last commit, at
