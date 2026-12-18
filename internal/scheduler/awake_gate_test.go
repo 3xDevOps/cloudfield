@@ -270,6 +270,20 @@ func TestStartBrakes(t *testing.T) {
 	if _, err = e.sched.admitAwake(t.Context(), domain.StartAsk{Run: "run-c", Member: e.member.ID, Unattended: true}); err != nil {
 		t.Fatalf("a resume with the brakes on = %v; want it never counted or held", err)
 	}
+
+	// Members who may start no session raise no limit.
+	for range 3 {
+		viewer := &domain.Member{DisplayName: "Vi", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleViewer}
+		if err = e.db.CreateMember(t.Context(), viewer); err != nil {
+			t.Fatal(err)
+		}
+		if err = e.db.GrantWorkspace(t.Context(), e.ws.ID, viewer.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := e.sched.brakes(t.Context(), domain.AwakeSettings{StartBrakes: true}); err != nil || got[1].limit != 30 || got[2].limit != 120 {
+		t.Fatalf("limits with three viewers = %+v, %v; want 30 an hour and 120 a day", got, err)
+	}
 }
 
 // The server keeps max_spares spares across all its members: with the one

@@ -41,7 +41,7 @@ type startBrake struct {
 }
 
 // startBrakes are the limits on new sessions for a server whose awake limit
-// is slots and which has that many members.
+// is slots and which has that many members who may start a session.
 func startBrakes(slots, members int) []startBrake {
 	return []startBrake{
 		{"minute", time.Minute, max(6, 3*slots)},
@@ -55,11 +55,11 @@ func (s *Scheduler) brakes(ctx context.Context, settings domain.AwakeSettings) (
 	if !settings.StartBrakes {
 		return nil, nil
 	}
-	members, err := s.cfg.Store.ListMembers(ctx)
+	builders, err := s.cfg.Store.CountBuilders(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("scheduler: count the members for the start limits: %w", err)
+		return nil, fmt.Errorf("scheduler: start limits: %w", err)
 	}
-	return startBrakes(awakeLimit(settings), len(members)), nil
+	return startBrakes(awakeLimit(settings), builders), nil
 }
 
 // waitingCapLocked holds an unattended new session that would join
