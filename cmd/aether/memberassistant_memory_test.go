@@ -51,6 +51,39 @@ func TestMemoryPullRefusesANonEmptyDir(t *testing.T) {
 	}
 }
 
+func TestMemoryPullRefusesALink(t *testing.T) {
+	export := &fakeReply{result: protocol.MemoryExportResult{Files: []protocol.MemoryFile{{Path: "lessons/flaky-ci.md", Content: "retry once"}}}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemoryExportFolder: export})
+	elsewhere := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "memory")
+	if err := os.Symlink(elsewhere, dir); err != nil {
+		t.Fatal(err)
+	}
+	err := memoryPull(c, dir, false, &strings.Builder{})
+	if err == nil || err.Error() != dir+" is a link; pull into a new folder" {
+		t.Fatalf("pull into a link = %v", err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 || export.params() != nil {
+		t.Fatalf("a refused pull wrote %d entries, exported %s", len(entries), export.params())
+	}
+}
+
+func TestMemoryPullOfNoFilesMakesTheFolder(t *testing.T) {
+	export := &fakeReply{result: protocol.MemoryExportResult{Files: []protocol.MemoryFile{}}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemoryExportFolder: export})
+	dir := filepath.Join(t.TempDir(), "memory")
+	var out strings.Builder
+	if err := memoryPull(c, dir, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("destination after an empty pull = %v, %v", info, err)
+	}
+	if want := "wrote 0 files to " + dir + "\n"; out.String() != want {
+		t.Fatalf("output %q, want %q", out.String(), want)
+	}
+}
+
 func TestMemoryPushPrintsThePreview(t *testing.T) {
 	dir := t.TempDir()
 	for path, content := range map[string]string{

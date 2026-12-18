@@ -46,6 +46,9 @@ func memberAssistantMemory(args []string) error {
 
 // memoryPull writes the export into dir, which must be absent or empty.
 func memoryPull(c *protocol.Client, dir string, private bool, out io.Writer) error {
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a link; pull into a new folder", dir)
+	}
 	entries, err := os.ReadDir(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -56,6 +59,9 @@ func memoryPull(c *protocol.Client, dir string, private bool, out io.Writer) err
 	}
 	var res protocol.MemoryExportResult
 	if err = c.Call(protocol.MethodMemoryExportFolder, protocol.MemoryExportParams{Private: private}, &res); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	for _, f := range res.Files {
