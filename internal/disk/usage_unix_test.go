@@ -16,7 +16,7 @@ func TestUsageSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = ln.Close() }()
-	if err := os.WriteFile(filepath.Join(dir, newDatabase), []byte("data"), 0o600); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, newDatabase), []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	controller, sessions, err := UsageBytes(dir, nil)
