@@ -110,6 +110,74 @@ entries are gone for good.` and the server's lists of **What goes** and
 **What stays** ([what Forget removes](privacy.md#assistant-memory-and-rules)).
 **Forget for good** runs it.
 
+## Edit your memory as files
+
+With the server option `assistant-actions` also on
+([Server options](install.md#server-options)), **Settings → Memory** shows
+**Memory as files** below the folders; on a phone it is a row of the
+Memory list.
+
+**Export as .zip** downloads your memory as Markdown files on this
+device, in `cloudfield-memory-<date>.zip`. Cloudfield keeps no copy of the
+download. Each active entry is one file at `<folder>/<name>.md`, its header
+between two `---` lines, then its body. Quarantined, retired and replaced
+entries are left out. Private notes are left out of an export unless you
+tick **Include private notes**. Anyone who can open the downloaded files
+can read them.
+
+**Push a folder…** takes a folder, or on a phone the `.zip`, and shows a
+preview: `<n> unchanged · <n> edits · <n> new · <n> refused`, then a row
+for each file that changes, refused files first, then edits, then new
+files. An edit shows its body's diff under one line that names the header
+lines that change; **Show header lines** shows those lines. **Push** saves
+every change or none. While any file is refused, Push is off and the
+preview says `Push is off: <n> files are refused. Undo those changes and
+push again.` Afterwards the page reads `Pushed: <n> edits saved, <n> new
+entries kept apart in Quarantined for your review.` with **Review**, which
+opens the first new entry in **Quarantined**, marked `from a pushed
+folder`. With no new file the line ends after the edits. A count of one
+reads `1 edit` and `1 new entry`.
+
+The same from the CLI:
+
+```sh
+cloudfield member assistant memory pull --private ./memory
+cloudfield member assistant memory push ./memory
+```
+
+`pull` writes into a new or empty folder only; the destination itself may
+not be a link. `push` reads every file
+under the folder whose name does not start with `.`, prints `PATH
+OUTCOME DETAIL` for each file that changes, and asks `Push these changes?
+[y/N]` unless you pass `--yes`. It ends with `Pushed: <n> edits saved, <n>
+new entries kept apart. Review them in Settings → Memory → Quarantined.`
+
+In a file you change the body, `reason` and `until` (a date still ahead
+such as `2026-12-31`, or `session_ended:<run id>` for a session you can
+see that has not ended, or one that does not exist yet). Cloudfield sets every other
+header line. Windows line endings (CRLF) read as plain line breaks, so
+saving a file in a Windows editor changes nothing by itself. A new file starts with two `---` lines, or a header with
+`reason` and `until`, then its body.
+
+| File | What a push does |
+| --- | --- |
+| The same as your entry now, or as an older version of it that Cloudfield still holds | Nothing |
+| A changed body, `reason` or `until`, at the entry's current `version` | Saves a new version, written by you, with source `import` |
+| No `id` line, or an `id` that is not one of your entries | Keeps it apart in **Quarantined** until you keep it |
+| Any change or new file in `rules/` or `decisions/` | Refused |
+| Another header line changed | Refused |
+| Changes at an older `version`, or any file at a `version` Cloudfield no longer holds | Refused: pull again |
+| The `id` of an entry you forgot or dropped | Refused |
+
+Edits to your entries are saved as new versions. New files are kept apart
+until you keep them. Rules and decisions are changed only on their pages.
+Push never deletes or forgets anything: an entry with no file in the folder
+stays as it is, and a push never retires or shares one.
+
+With `assistant-memory` off, both answer `the Assistant's memory is not
+switched on on this server`; with `assistant-actions` off, `method not
+found: <method>`.
+
 ## What the Assistant writes
 
 The Assistant saves to Lessons, Procedures, Context, Promises and Private
@@ -350,6 +418,7 @@ a backup restore and removing a member do are in
 | Chips and screens from the Assistant | 20 requests an hour, 3 rules a message, 8 questions an order, button labels 64 bytes |
 | `MEMORY.md` | 16 KiB |
 | **Undo** on a chip | 24 hours |
+| One push of a folder | 1,050 files, 4 MiB |
 
 ## Not in this release
 
@@ -376,3 +445,14 @@ a backup restore and removing a member do are in
 | `This rule ended on <date>. Set a new end with Edit.` | Edit the rule's **Until** before turning it on |
 | `assistant.memory.rules.add: request <id> not found` | The request is gone; ask for the rule again |
 | `<method>: the Assistant's memory is not switched on on this server` | The server runs with `assistant-memory` off |
+| `assistant.memory.push: <path>: rules are changed on the Rules page; a push changes no rule` | Change the rule in Settings → Rules, then pull again |
+| `assistant.memory.push: <path>: decisions are written by Cloudfield; a push changes none` | Put the decision file back as exported, or remove it from the folder |
+| `assistant.memory.push: <path>: <field> is set by Cloudfield; change it on the Memory page` | Put the header line back as exported |
+| `assistant.memory.push: <path>: this entry was forgotten on <date>; push does not bring it back. Remove its id line to add it as a new entry`, or `dropped on <date>` | Remove the file's `id` line, or the file |
+| `assistant.memory.push: <path>: changed since the export: version <n> is current; pull again` | Pull into a new folder and make the change there |
+| `assistant.memory.push: <path>: the push would keep <n> entries apart for review; at most 50 can wait` | Keep or drop entries in **Quarantined**, or push fewer new files |
+| `assistant.memory.push: your memory or the folder changed since the preview; preview again` | Push the folder again to see a new preview |
+| `assistant.memory.push: <path>: until <value> has already passed; a push does not retire an entry` | Set a later `until`; in an edited file you can instead put the line back as exported, in a new file remove it |
+| `assistant.memory.push: <path>: until <value> does not name a session id` | Write the session's run id after `session_ended:` or `session_merged:` |
+| `signed in as a different member. Reload the page to push as the member you are signed in as.` | The dashboard signed in as another member after you picked the folder: reload the page and push again |
+| `<dir> is a link; pull into a new folder` | Pass a path that does not exist yet |

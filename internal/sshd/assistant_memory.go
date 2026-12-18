@@ -50,7 +50,12 @@ type memoryCall struct {
 // connector client, a call with no person present (the person the rules
 // methods take), and every call while -assistant-memory is off.
 func memoryMethod[P any](name string, call func(context.Context, memoryCall, P) (any, error)) {
-	registerGuarded(name, permissions.View, nil, func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	registerGuarded(name, permissions.View, nil, memoryHandler(name, call))
+}
+
+// memoryHandler is memoryMethod's handler.
+func memoryHandler[P any](name string, call func(context.Context, memoryCall, P) (any, error)) methodHandler {
+	return func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 		if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); (ok && id.connector != "") || domain.ViaFrom(ctx) != "" {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrConnector.Error()}
 		}
@@ -72,7 +77,7 @@ func memoryMethod[P any](name string, call func(context.Context, memoryCall, P) 
 			return nil, memoryError(err)
 		}
 		return out, nil
-	})
+	}
 }
 
 // memoryError is err on the wire, with the store's text for a person.
@@ -265,25 +270,11 @@ func memoryHistory(ctx context.Context, c memoryCall, p protocol.AssistantMemory
 var pageAddKinds = map[memstore.Kind]bool{memstore.KindLesson: true, memstore.KindProcedure: true,
 	memstore.KindContext: true, memstore.KindPromise: true, memstore.KindPrivate: true}
 
-func parseUntil(s string) (time.Time, *memstore.UntilEvent, error) {
-	if s == "" {
-		return time.Time{}, nil, nil
-	}
-	if t, err := time.Parse(time.DateOnly, s); err == nil {
-		return t, nil, nil
-	}
-	ev, err := memstore.ParseUntilEvent(s)
-	if err != nil {
-		return time.Time{}, nil, err
-	}
-	return time.Time{}, &ev, nil
-}
-
 func memoryEdit(ctx context.Context, c memoryCall, p protocol.AssistantMemoryEditParams) (any, error) {
 	if err := sameMember(c.member, p.ExpectedMemberID); err != nil {
 		return nil, err
 	}
-	untilAt, untilEvent, err := parseUntil(p.Until)
+	untilAt, untilEvent, err := memstore.ParseUntil(p.Until)
 	if err != nil {
 		return nil, err
 	}

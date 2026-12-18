@@ -347,24 +347,33 @@ func (e *Engine) seedIndexCopy(ctx context.Context, checkout, store string, read
 // removeOlderIndexCopies removes every index copy directory of store but
 // keep, and, in keep, a git lock file older than snapshotTimeout: a git
 // killed while writing its refresh left it, and it would refuse every
-// later refresh. The caller holds the run's index copy write lock.
+// later refresh. An empty keep removes every copy and sweeps no lock file.
+// The caller holds the run's index copy write lock.
 func removeOlderIndexCopies(store, keep string) error {
-	copies, err := filepath.Glob(filepath.Join(store, checkoutIndexPrefix+"*"))
-	if err != nil {
-		return err
+	copies, err := os.ReadDir(store)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: list index copies: %w", err)
 	}
-	for _, dir := range copies {
-		if dir != keep {
+	for _, entry := range copies {
+		dir := filepath.Join(store, entry.Name())
+		if strings.HasPrefix(entry.Name(), checkoutIndexPrefix) && dir != keep {
 			if err = os.RemoveAll(dir); err != nil {
 				return fmt.Errorf("gitengine: remove an older index copy: %w", err)
 			}
 		}
 	}
-	locks, err := filepath.Glob(filepath.Join(keep, "*.lock"))
-	if err != nil {
-		return err
+	if keep == "" {
+		return nil
 	}
-	for _, name := range locks {
+	locks, err := os.ReadDir(keep)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: list an index copy's lock files: %w", err)
+	}
+	for _, entry := range locks {
+		if !strings.HasSuffix(entry.Name(), ".lock") {
+			continue
+		}
+		name := filepath.Join(keep, entry.Name())
 		if info, statErr := os.Stat(name); statErr == nil && time.Since(info.ModTime()) > snapshotTimeout {
 			if err = os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("gitengine: remove a stale index lock: %w", err)

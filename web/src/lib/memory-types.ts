@@ -176,3 +176,42 @@ export interface MemorySearchResult {
   entries: MemoryEntry[]
   cursor?: string
 }
+
+/** One Markdown file of the member's memory folder, at `<folder>/<slug>.md`. */
+export interface MemoryFile {
+  path: string
+  content: string
+}
+
+export interface MemoryExportResult {
+  files: MemoryFile[]
+  private: boolean
+  at: string
+}
+
+export interface MemoryPushParams {
+  files: MemoryFile[]
+  dry_run?: boolean
+  /** The preview's plan; required to write. */
+  plan?: string
+  /** Refuses the push when another member is signed in. */
+  expected_member_id?: string
+}
+
+export type MemoryPushOutcome = 'unchanged' | 'edit' | 'new' | 'refused'
+
+export interface MemoryPushItem {
+  path: string
+  outcome: MemoryPushOutcome
+  id?: string
+  from_version?: number
+  /** The unified diff of an edit. */
+  patch?: string
+  reason?: string
+}
+
+export interface MemoryPushResult {
+  items: MemoryPushItem[]
+  plan: string
+  written: boolean
+}

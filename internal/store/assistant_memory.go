@@ -36,6 +36,8 @@ type AssistantMemoryStore interface {
 	SetMemoryHistory(ctx context.Context, member domain.MemberID) error
 	MemoryForgetPreview(ctx context.Context, member domain.MemberID, id string, expectVersion int) (memstore.ForgetPreview, error)
 	ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id string, expectVersion int, why, device string, commit func([]memstore.PurgedEntry) error) ([]memstore.PurgedEntry, []PresentRequest, error)
+	MemoryExportEntries(ctx context.Context, member domain.MemberID, private bool) ([]memstore.Entry, error)
+	PushMemoryFolder(ctx context.Context, member domain.MemberID, files []memstore.File, p memstore.Push) (memstore.PushPlan, error)
 	AssistantMemoryOn() bool
 }
 

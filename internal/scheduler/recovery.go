@@ -1413,6 +1413,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		launchMode:          mode,
 		acp:                 acp,
 		appServer:           sc.AppServer || mode == domain.LaunchTUI && startedOnAppServer,
+		agentStartedAt:      sc.AgentStartedAt,
 		serverTurn:          sc.ServerTurn,
 		idleWake:            sc.IdleWake,
 		harness:             r.Harness,

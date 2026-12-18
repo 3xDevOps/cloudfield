@@ -74,22 +74,28 @@ func Render(e Entry) []byte {
 
 var errNoFrontMatter = errors.New("memstore: an entry starts with a --- line, its header and a closing --- line")
 
-// Parse reads a document Render wrote. Unknown header keys, a missing
-// closing --- and a body over 8 KiB are errors.
+// Parse reads a document Render wrote, or one with an empty header.
+// Unknown header keys, a missing closing --- and a body over 8 KiB are
+// errors.
 func Parse(b []byte) (Header, string, error) {
 	s := string(b)
 	rest, ok := strings.CutPrefix(s, "---\n")
 	if !ok {
 		return Header{}, "", errNoFrontMatter
 	}
-	head, body, ok := strings.Cut(rest, "\n---\n")
-	if !ok {
+	var head, body string
+	if after, empty := strings.CutPrefix(rest, "---\n"); empty {
+		body = after
+	} else if head, body, ok = strings.Cut(rest, "\n---\n"); !ok {
 		return Header{}, "", errNoFrontMatter
 	}
 	if len(body) > MaxBody {
 		return Header{}, "", &LimitError{Limit: LimitBody, Count: len(body)}
 	}
 	var h Header
+	if head == "" {
+		return h, body, nil
+	}
 	dec := yaml.NewDecoder(strings.NewReader(head))
 	dec.KnownFields(true)
 	if err := dec.Decode(&h); err != nil {
