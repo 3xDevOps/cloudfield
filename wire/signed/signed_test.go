@@ -185,7 +185,7 @@ func TestDecodeTakesOnlyTheSignersEncoding(t *testing.T) {
 // Use the same key and payload throughout so only the kind distinguishes the proofs.
 func TestWorkerKinds(t *testing.T) {
 	key := testKey(1)
-	kinds := []Kind{WorkerJoin, WorkerReport, WorkerBatch, WorkerResourceSubscribe, WorkerResourceSample}
+	kinds := []Kind{WorkerJoin, WorkerReport, WorkerBatch, WorkerResourceSubscribe, WorkerResourceSample, UsageRecord}
 	for i, kind := range kinds {
 		doc, err := Seal(key, kind, []byte(`{"version":1}`))
 		if err != nil {
