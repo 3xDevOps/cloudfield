@@ -25,7 +25,11 @@ const (
 )
 
 func hostList(args []string) error {
-	db, err := openHostStore("host list", args, hostListUsage, store.OpenReadOnly)
+	path, _, err := hostStorePath("host list", args, hostListUsage)
+	if err != nil {
+		return err
+	}
+	db, err := store.OpenReadOnly(path)
 	if err != nil {
 		return err
 	}
@@ -37,7 +41,11 @@ func hostRemove(args []string) error {
 	if len(args) < 1 {
 		return errors.New(named(hostRemoveUsage))
 	}
-	db, err := openHostStore("host remove", args[1:], hostRemoveUsage, store.Open)
+	path, durable, err := hostStorePath("host remove", args[1:], hostRemoveUsage)
+	if err != nil {
+		return err
+	}
+	db, err := openCommandStore(path, durable)
 	if err != nil {
 		return err
 	}
@@ -45,22 +53,18 @@ func hostRemove(args []string) error {
 	return removeHost(context.Background(), os.Stdout, db, domain.HostID(args[0]), time.Now())
 }
 
-// openHostStore opens the database with open once its schema is this
-// binary's, so that a binary newer than the running server never migrates
-// that server's database under it.
-func openHostStore(name string, args []string, usage string, open func(string) (*store.DB, error)) (*store.DB, error) {
+// Check the schema before opening the writer so a binary newer than the
+// running server never migrates that server's database under it.
+func hostStorePath(name string, args []string, usage string) (string, bool, error) {
 	o, _, rest, err := loadOptions(name, args, nil)
 	if err != nil {
-		return nil, err
+		return "", false, err
 	}
 	if len(rest) != 0 {
-		return nil, errors.New(named(usage))
+		return "", false, errors.New(named(usage))
 	}
 	path := server.StorePath(*o.dataDir)
-	if err := currentSchema(path); err != nil {
-		return nil, err
-	}
-	return open(path)
+	return path, *o.durableCommits, currentSchema(path)
 }
 
 // listHosts prints the hosts not removed. Their links live in the running

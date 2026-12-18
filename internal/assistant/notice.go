@@ -74,7 +74,7 @@ func (s *Service) Transcribe(ctx context.Context, member domain.MemberID, n watc
 	defer cancel()
 	if _, err := s.cfg.Bus.Publish(pubCtx, events.Event{
 		WorkspaceID: cmp.Or(n.WorkspaceID, events.ServerScope), RunID: n.RunID, ActorID: member,
-		Payload: events.AssistantNoticePayload{MemberID: member, RunID: n.RunID, WatchID: n.WatchID, Kind: kind, Title: title, Body: n.Body},
+		Payload: events.AssistantNoticePayload{MemberID: member, RunID: n.RunID, SourceRunID: n.SourceRun, WatchID: n.WatchID, Kind: kind, Title: title, Body: n.Body},
 	}); err != nil {
 		return fmt.Errorf("%w: %w", watch.ErrNotAnnounced, err)
 	}
@@ -132,7 +132,7 @@ func (s *Service) appendLocked(ctx context.Context, m *member, it acphost.Item, 
 	if err := s.ensureLog(ctx, m.id); err != nil {
 		return 0, err
 	}
-	log, err := acphost.OpenLog(s.logPath(m.id))
+	log, err := acphost.OpenLogWithDurability(s.logPath(m.id), s.cfg.DurableHistory)
 	if err != nil {
 		return 0, err
 	}

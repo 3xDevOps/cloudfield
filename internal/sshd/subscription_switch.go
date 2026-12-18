@@ -61,5 +61,5 @@ func (s *Server) runSubscriptionSwitch(ctx context.Context, member domain.Member
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }

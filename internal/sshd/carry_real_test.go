@@ -54,7 +54,7 @@ func TestLiftedMergeRefusesChangedWorkspaceOrigin(t *testing.T) {
 			return perr.Message
 		}},
 		{"lifted merge", func(t *testing.T, e realCarryEnv) string {
-			if err := e.svc.Lift(e.person(t), e.run.ID, carry.Caller{Member: e.member.ID, Device: "dev-laptop", Person: true}); err != nil {
+			if err := e.svc.Lift(e.person(t), e.run.ID, carry.Caller{Member: e.member.ID, Device: "dev-laptop", Person: true}, nil); err != nil {
 				t.Fatal(err)
 			}
 			return ""
@@ -174,10 +174,32 @@ func (m *meet) arrive() {
 
 // meetingCarry is the real service with each caller's merge lookup, the
 // start of its raise and the end of its raise meeting the other caller's.
-// A meet that already closed lets a later arrival through at once.
+// A meet that already closed lets a later arrival through at once. A raise
+// waits for gate, when set, before it starts.
 type meetingCarry struct {
 	*carry.Service
 	looked, raised *meet
+	gate           <-chan struct{}
+}
+
+// allowedGate is the service's sessions, closing allowed once request id
+// is stored allowed: the service reads a member's name next after it
+// stores an answer.
+type allowedGate struct {
+	carry.Sessions
+	read    func(ctx context.Context, id string) (*store.CarryRequest, error)
+	id      string
+	once    sync.Once
+	allowed chan struct{}
+}
+
+func (g *allowedGate) open() { g.once.Do(func() { close(g.allowed) }) }
+
+func (g *allowedGate) Name(ctx context.Context, member domain.MemberID) (string, error) {
+	if r, err := g.read(ctx, g.id); err == nil && carry.RequestState(r.State) == carry.RequestAllowed {
+		g.open()
+	}
+	return g.Sessions.Name(ctx, member)
 }
 
 func (m meetingCarry) Waiting(ctx context.Context, run domain.RunID) ([]carry.Request, error) {
@@ -192,14 +214,21 @@ func (m meetingCarry) RequestMerge(ctx context.Context, run domain.Run, ws domai
 	if m.looked != nil {
 		m.looked.arrive()
 	}
+	if m.gate != nil {
+		<-m.gate
+	}
 	id, err := m.Service.RequestMerge(ctx, run, ws, r)
-	m.raised.arrive()
+	if m.raised != nil {
+		m.raised.arrive()
+	}
 	return id, err
 }
 
 // TestConcurrentCarryMergeAsksLeaveOneWaiting: two asks for one pull
-// request at once, two session asks or a session ask and a tap's ask
-// again, leave exactly one merge request waiting.
+// request at once, two session asks or a tap's stored answer with its ask
+// again and then a session ask, leave exactly one merge request waiting.
+// A tap on a request a session ask already replaced is refused as
+// replaced, and one merge request still waits.
 func TestConcurrentCarryMergeAsksLeaveOneWaiting(t *testing.T) {
 	ask := func(e realCarryEnv) func() error {
 		return func() error {
@@ -220,12 +249,15 @@ func TestConcurrentCarryMergeAsksLeaveOneWaiting(t *testing.T) {
 			e.srv.cfg.Services.Carry = m
 			return []func() error{ask(e), ask(e)}
 		}},
-		{"a session ask and a tap", func(t *testing.T, e realCarryEnv, m meetingCarry) []func() error {
+		{"a tap's answer, then a session ask", func(t *testing.T, e realCarryEnv, m meetingCarry) []func() error {
 			id := e.ask(t)
 			e.github.snap.BaseRef = "dev"
-			m.looked = newMeet()
+			gate := &allowedGate{Sessions: e.sessions, read: e.db.GetCarryRequest, id: id, allowed: make(chan struct{})}
+			e.svc.SetSessions(gate)
+			m.gate, m.raised = gate.allowed, nil
 			e.srv.cfg.Services.Carry = m
 			return []func() error{ask(e), func() error {
+				defer gate.open()
 				_, err := e.svc.Decide(e.person(t), e.run.ID, id, true, carry.Caller{Member: e.member.ID, Device: "dev-laptop", Person: true})
 				return err
 			}}
@@ -248,6 +280,20 @@ func TestConcurrentCarryMergeAsksLeaveOneWaiting(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a session ask, then a tap on the request it replaced", func(t *testing.T) {
+		e := newRealCarryEnv(t)
+		id := e.ask(t)
+		e.github.snap.BaseRef = "dev"
+		if err := ask(e)(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.tap(t, id); !errors.Is(err, carry.ErrNotWaiting) || !strings.Contains(err.Error(), "was replaced by a newer request") {
+			t.Fatalf("tap on the replaced request = %v, want it refused as replaced", err)
+		}
+		if waiting := e.waiting(t, carry.RequestMerge); len(waiting) != 1 || waiting[0].ID == id {
+			t.Fatalf("merge requests waiting %+v, want the newer one only", waiting)
+		}
+	})
 }
 
 // TestCarryMergeRetryAfterMergeDoesNotAsk: once GitHub shows the pull

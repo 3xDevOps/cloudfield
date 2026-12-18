@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMAPausedSparesCheckoutAdvancesToALaterBase starts a spare session's
@@ -152,7 +153,7 @@ func TestKVMASpareVMPublishesItsCacheOnlyOncePublished(t *testing.T) {
 			Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: []runtime.Mount{pool},
 			CacheUnpublished: true,
 		}
-		if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+		if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.start(t.Context(), key); err != nil {

@@ -124,6 +124,9 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 	if text == "" || profile.InstructionsConfig == "" || s.cfg.Homes == nil {
 		return text, nil
 	}
+	if s.sandboxConfined(run.ID) {
+		return s.carriedLaunchInstructions(ctx, run, profile, dir, text)
+	}
 	var config memberhome.ConfigRead
 	if run.Harness == "codex" && run.AccountLogin.Added() {
 		if s.cfg.Logins == nil {
@@ -149,6 +152,30 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 		return text, nil
 	}
 	return kept + "\n\n" + text, nil
+}
+
+// carriedLaunchInstructions are launchInstructions for a carried run: the
+// developer_instructions its start kept (carriedDeveloperInstructions),
+// left out when a Standard launch's argument could not hold them, with a
+// note once per start.
+func (s *Scheduler) carriedLaunchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, dir, text string) (string, error) {
+	kept, err := s.carriedDeveloperInstructions(run.ID)
+	if err != nil || kept == "" {
+		return text, err
+	}
+	joined := kept + "\n\n" + text
+	if !run.ACP && slices.ContainsFunc(profile.InstructionLaunchArgs(dir, joined), func(arg string) bool { return len(arg) >= maxArgBytes }) {
+		first, noteErr := s.firstCarriedNote(run.ID, carriedArgumentNote)
+		if noteErr != nil {
+			return "", noteErr
+		}
+		if first {
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+				instructionsNote([]string{"developer_instructions in ~/" + profile.InstructionsConfig + " (over the 128 KiB limit of a command-line argument)"}))
+		}
+		return text, nil
+	}
+	return joined, nil
 }
 
 // withInstructions appends the run instructions to a task prompt, for a

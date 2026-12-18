@@ -25,9 +25,10 @@ type Push struct {
 
 // Noted is one timeline note.
 type Noted struct {
-	Run  domain.RunID
-	By   domain.MemberID
-	Text string
+	Run        domain.RunID
+	By         domain.MemberID
+	Text       string
+	AgentNamed bool
 }
 
 // Sessions is an in-memory carry.Sessions. Runs are read from Read; names
@@ -93,10 +94,10 @@ func (s *Sessions) Message(_ context.Context, run domain.RunID, text, key string
 	return nil
 }
 
-func (s *Sessions) Note(_ context.Context, run domain.RunID, by domain.MemberID, text string) error {
+func (s *Sessions) Note(_ context.Context, run domain.RunID, by domain.MemberID, text string, agentNamed bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.notes = append(s.notes, Noted{Run: run, By: by, Text: text})
+	s.notes = append(s.notes, Noted{Run: run, By: by, Text: text, AgentNamed: agentNamed})
 	return nil
 }
 

@@ -841,7 +841,8 @@ longer steer the session (a lower role, a revoked grant, a new workspace
 owner, `steer_others`, protection, removal or a merge) loses the choice
 there for good, in any mode and on closed sessions too: at the next request,
 at the next read of the session while it runs, before the call that took the
-right returns (`cloudfield-server member role` included), right after a turn-on
+right returns, even if the caller's connection closes first
+(`cloudfield-server member role` included), right after a turn-on
 for every session it covers, and when the server starts. A choice that did
 not decide for a session while its member could not steer it there, because
 a choice of the session's own decided, is judged when it becomes the

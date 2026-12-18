@@ -107,6 +107,8 @@ func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params 
 	}
 	m.Role = role
 	noteChange(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+	defer cancel()
 	s.accessChanged()
 	// The change is committed, so a failed notice is logged, not returned;
 	// the member's streams also reload their access on the next tick.

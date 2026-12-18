@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMBootForCaptureCommitsAStoppedVMsWork ends a session VM before its
@@ -43,7 +44,7 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 	}
 	ctx := t.Context()
-	if _, err = h.e.create(ctx, key, spec, options{}); err != nil {
+	if _, err = h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.e.start(ctx, key); err != nil {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Host is the engine as the agent of a host drives it: one call per
@@ -40,7 +41,7 @@ func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 	if err := h.e.cfg.HostCheck(); err != nil {
 		return err
 	}
-	_, err := h.e.create(ctx, spec.CreationKey, spec, options{Browser: true})
+	_, err := h.e.create(ctx, spec.CreationKey, spec, options{Kind: vmkind.Session, Browser: true})
 	return err
 }
 

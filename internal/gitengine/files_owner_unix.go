@@ -8,6 +8,18 @@ import (
 	"syscall"
 )
 
+const openNoFollow = syscall.O_NOFOLLOW
+
+// ownerOf is the user and group that own info, or nil where the system
+// does not say.
+func ownerOf(info fs.FileInfo) *fileOwner {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	return &fileOwner{uid: int(st.Uid), gid: int(st.Gid)}
+}
+
 func chownCheckoutTemp(file *os.File, root *os.Root, parent string, existing fs.FileInfo) error {
 	owner := existing
 	if owner == nil {

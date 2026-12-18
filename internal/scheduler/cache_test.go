@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -167,6 +169,61 @@ func TestMemberCapIncludesCarriedPool(t *testing.T) {
 	e.sched.sweepCaches(t.Context(), false)
 	requireCacheExists(t, oldest, false)
 	requireCacheExists(t, newer, true)
+}
+
+// A pool is kept only for a run that mounts it: an ordinary session keeps
+// the runs pool, not a carried pool no session mounts.
+func TestOrdinaryRunDoesNotRetainIdleCarriedPools(t *testing.T) {
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "ordinary")
+	runs := writeCacheFixture(t, e, run.HomeMember(), memberhome.CachePoolRuns, 4096)
+	idle := writeCacheFixture(t, e, run.HomeMember(), memberhome.CarriedCachePool(e.ws.ID), 4096)
+	e.sched.sweepCaches(t.Context(), true)
+	requireCacheExists(t, runs, true)
+	requireCacheExists(t, idle, false)
+}
+
+// A run's sandbox recorded confined keeps its carried pool, and not the
+// runs pool, with no live entry, as after a server restart; a run marked
+// but not confined keeps both.
+func TestCarriedPoolOwnershipSurvivesARestart(t *testing.T) {
+	e := newTestEnv(t, nil)
+	confiner := &fakeConfiner{}
+	e.sched.SetConfiner(confiner)
+	run, _ := e.launchFake(t, "carried")
+	member := run.HomeMember()
+	carried := cacheKey(member, memberhome.CarriedCachePool(e.ws.ID))
+	runs := cacheKey(member, memberhome.CachePoolRuns)
+	writeCacheFixture(t, e, member, memberhome.CachePoolRuns, 4096)
+	writeCacheFixture(t, e, member, memberhome.CarriedCachePool(e.ws.ID), 4096)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	delete(e.sched.runs, run.ID)
+	e.sched.mu.Unlock()
+	t.Cleanup(func() {
+		e.sched.mu.Lock()
+		e.sched.runs[run.ID] = entry
+		e.sched.mu.Unlock()
+	})
+	for _, tc := range []struct {
+		name      string
+		recorded  carry.Confinement
+		keepsRuns bool
+	}{
+		{"confined", carry.Confinement{Confined: true, Sandbox: "sbx-1"}, false},
+		{"marked, not confined", carry.Confinement{Reason: reason.CIWrite, Sandbox: "sbx-2"}, true},
+	} {
+		if err := confiner.Record(t.Context(), run.ID, tc.recorded); err != nil {
+			t.Fatal(err)
+		}
+		view, err := e.sched.CacheRetentions(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !view[carried].Protected || view[runs].Protected != tc.keepsRuns {
+			t.Errorf("%s: carried pool kept %v, runs pool kept %v; want true, %v", tc.name, view[carried].Protected, view[runs].Protected, tc.keepsRuns)
+		}
+	}
 }
 
 func TestProtectedCacheTrimsOldestGoBuildEntriesToMemberCap(t *testing.T) {

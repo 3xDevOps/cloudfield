@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -105,11 +106,12 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		return nil, false, rpcError(err)
 	}
 	known := map[domain.RunID]*domain.Run{id: run}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
 	var out []protocol.CloseWarning
 	if run.Protected {
 		out = append(out, protectedWarning)
 	}
-	work, merged, err := s.workWarnings(ctx, run, outcome)
+	work, merged, err := s.workWarnings(ctx, reads, run, outcome)
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
@@ -144,7 +146,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		if err != nil {
 			return nil, false, rpcError(err)
 		}
-		childWork, _, err := s.workWarnings(ctx, child, outcome)
+		childWork, _, err := s.workWarnings(ctx, reads, child, outcome)
 		if err != nil {
 			return nil, false, rpcError(err)
 		}
@@ -161,7 +163,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 
 // workWarnings reads recorded pull request states as last observed; it
 // never asks GitHub, so a 50-run check stays fast.
-func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, error) {
+func (s *Server) workWarnings(ctx context.Context, reads *carry.Reads, run *domain.Run, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, error) {
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		return nil, false, err
@@ -178,10 +180,12 @@ func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome doma
 			Detail: fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, observed)})
 	}
 	merged := s.workMerged(ctx, run, prs, true)
+	branch, _ := reads.Branch(ctx, run.ID, run.Branch, run.BranchSource)
+	base := reads.Base(ctx, run.ParentRunID, run.BaseBranch, run.BaseSource)
 	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
-		detail := "Commits on " + run.Branch + " are not merged into " + cmp.Or(run.BaseBranch, "its base branch")
-		if run.WorkingBranch != "" {
-			detail = "Merge not confirmed for work on " + run.WorkingBranch + ". Cloudfield backup: " + run.Branch
+		detail := "Commits on " + cmp.Or(branch, "its branch") + " are not merged into " + cmp.Or(base, "its base branch")
+		if working := run.WorkingBranch; working != "" && reads.Line(ctx, run.ID) == "" {
+			detail = "Merge not confirmed for work on " + working + ". Cloudfield backup: " + cmp.Or(branch, "its branch")
 		}
 		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Detail: detail})
 	}
@@ -307,6 +311,7 @@ func (s *Server) awaitedWarnings(ctx context.Context, actor permissions.Actor, k
 // was deleted and is left out.
 func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known map[domain.RunID]*domain.Run, ids []domain.RunID, queued bool) ([]string, string) {
 	visible, labels := []string{}, []string{}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
 	for _, id := range ids {
 		r, read := known[id]
 		if !read {
@@ -326,7 +331,8 @@ func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known
 		case r == nil || !reachesRun(actor, r):
 			continue
 		case r.Title != "":
-			label += " (" + r.Title + ")"
+			title, _ := reads.Title(ctx, r.ID, r.Title)
+			label += " (" + title + ")"
 		}
 		visible, labels = append(visible, string(id)), append(labels, label)
 	}

@@ -25,7 +25,7 @@ func TestSweepScratchRemovesOnlyOrphans(t *testing.T) {
 		terminals: map[domain.MemberID]*terminalSupervision{"ada": {}},
 	}
 	old := time.Now().Add(-2 * scratchOrphanAge)
-	for _, name := range []string{"run-live", "run-gone", "run-young", "terminal-ada", "terminal-bob"} {
+	for _, name := range []string{"run-live", "run-gone", "run-young", "terminal-ada", "terminal-bob", "run-live" + carriedScratchSuffix, "run-gone" + carriedScratchSuffix} {
 		dir, err := s.ensureScratch(name)
 		if err != nil {
 			t.Fatal(err)
@@ -54,7 +54,7 @@ func TestSweepScratchRemovesOnlyOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.sweepScratch(context.Background())
-	for name, want := range map[string]bool{"run-live": true, "run-gone": false, "run-young": true, "terminal-ada": true, "terminal-bob": false} {
+	for name, want := range map[string]bool{"run-live": true, "run-gone": false, "run-young": true, "terminal-ada": true, "terminal-bob": false, "run-live" + carriedScratchSuffix: true, "run-gone" + carriedScratchSuffix: false} {
 		_, err := os.Stat(filepath.Join(s.scratchRoot(), name))
 		if (err == nil) != want {
 			t.Errorf("%s exists = %v, want %v", name, err == nil, want)

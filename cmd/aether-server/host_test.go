@@ -33,7 +33,7 @@ func TestHostJoinCodeCommand(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now()
-	if err := hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now); err == nil || !strings.Contains(err.Error(), "no Cloudfield server database") {
+	if err := hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now, true); err == nil || !strings.Contains(err.Error(), "no Cloudfield server database") {
 		t.Fatalf("join-code without a database = %v", err)
 	}
 	path := server.StorePath(dir)
@@ -50,7 +50,7 @@ func TestHostJoinCodeCommand(t *testing.T) {
 	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = ?`, store.SchemaVersion()); err != nil {
 		t.Fatal(err)
 	}
-	err = hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now)
+	err = hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now, true)
 	if err == nil || !strings.Contains(err.Error(), "update the server first") {
 		t.Fatalf("join-code on an older database = %v", err)
 	}
@@ -63,12 +63,12 @@ func TestHostJoinCodeCommand(t *testing.T) {
 	_ = raw.Close()
 
 	for _, bad := range []string{"server.example", ":2222", "server.example:", "server.example:65536", "server.example:ssh"} {
-		if err = hostJoinCode(ctx, &bytes.Buffer{}, dir, bad, now); err == nil || !strings.Contains(err.Error(), "want the host:port") {
+		if err = hostJoinCode(ctx, &bytes.Buffer{}, dir, bad, now, true); err == nil || !strings.Contains(err.Error(), "want the host:port") {
 			t.Fatalf("address %q = %v", bad, err)
 		}
 	}
 	var out bytes.Buffer
-	if err = hostJoinCode(ctx, &out, dir, "server.example:2222", now); err != nil {
+	if err = hostJoinCode(ctx, &out, dir, "server.example:2222", now, true); err != nil {
 		t.Fatal(err)
 	}
 	id, err := serverID(dir)

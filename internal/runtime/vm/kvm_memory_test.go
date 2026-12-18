@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMColdMemoryReturnsToTheHost checks a guest whose page cache fills
@@ -36,7 +37,7 @@ func TestKVMColdMemoryReturnsToTheHost(t *testing.T) {
 		Command: []string{"/bin/sh", "-c", "while :; do cat /var/tmp/hot >/dev/null 2>&1; sleep 2; done"},
 		Env:     map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 2 << 30,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {
@@ -133,7 +134,7 @@ func TestKVMBuildCacheReturnsToTheHost(t *testing.T) {
 		Env:     map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 4 << 30,
 		Mounts: []runtime.Mount{{HostPath: t.TempDir(), ContainerPath: "/root"}},
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {
@@ -187,7 +188,7 @@ func TestKVMABootedVMHoldsUnderAStartsMemory(t *testing.T) {
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 2, MemoryLimitBytes: 2 << 30,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {
@@ -317,7 +318,7 @@ func TestKVMSaveWritesOnlyWhatTheSessionUses(t *testing.T) {
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 2, MemoryLimitBytes: 2 << 30,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{Offline: true}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(t.Context(), key); err != nil {

@@ -27,6 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Images is the image store, *vmimage.Store.
@@ -260,6 +261,8 @@ func (e *engine) flag(m map[string]bool, key string) bool {
 
 // options are what a VM of one kind needs beyond its spec.
 type options struct {
+	// Kind is the VM's row in vmkind's table, which its record keeps.
+	Kind vmkind.Kind
 	// Offline gives the VM no network device.
 	Offline bool
 	// NoSwap gives the VM no swap, as the dictation engine's container has
@@ -283,6 +286,9 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	}
 	if err = checkKey(key); err != nil {
 		return "", err
+	}
+	if _, ok := vmkind.Of(opts.Kind); !ok {
+		return "", fmt.Errorf("vm runtime: create %s: %q is not a kind of VM", key, opts.Kind)
 	}
 	memMiB, err := memoryMiB(spec.MemoryLimitBytes)
 	if err != nil {
@@ -318,7 +324,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		return "", fmt.Errorf("vm runtime: root disk: %w", err)
 	}
 	size := int64(dataDiskBytes)
-	if isSession(spec) {
+	if opts.Kind == vmkind.Session {
 		size = sessionDataDiskBytes
 	}
 	data, err := e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent)
@@ -343,7 +349,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	}
 	cpus, limit := vcpus(spec.CPULimit, e.hostCPUs)
 	rec := &record{
-		Key: key, CreationKey: spec.CreationKey, Fingerprint: spec.Fingerprint, Image: spec.Image, Base: base, Root: root, Data: data, Cache: cache, State: state,
+		Key: key, Kind: opts.Kind, CreationKey: spec.CreationKey, Fingerprint: spec.Fingerprint, Image: spec.Image, Base: base, Root: root, Data: data, Cache: cache, State: state,
 		User:       spec.User,
 		Env:        overrideEnv(base.Config.Env, runtime.EnvList(runtime.TrustCheckouts(spec.Env, spec.WorktreeMountPath, spec.ExtraWorktrees))),
 		WorkingDir: cmp.Or(spec.WorkingDir, base.Config.WorkingDir, "/"), Command: spec.Command, TTY: spec.TTY,
@@ -842,8 +848,14 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		}
 		if gitErr == nil {
 			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
-			gitErr = g.Setup(setupCtx, checkouts)
+			var resets map[string]guest.Reset
+			resets, gitErr = g.Setup(setupCtx, checkouts)
 			cancel()
+			for key, reset := range resets {
+				if gitErr == nil {
+					gitErr = e.cfg.CheckoutDisks.CheckoutReset(domain.RunID(key), reset)
+				}
+			}
 		}
 		if gitErr != nil {
 			return fmt.Errorf("vm runtime: set up the checkouts of VM %s: %w", rec.Key, gitErr)

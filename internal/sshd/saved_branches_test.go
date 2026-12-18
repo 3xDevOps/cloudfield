@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -37,6 +38,15 @@ func TestSavedBranchesOnlyForOwner(t *testing.T) {
 	restore := protocol.RunRestoreBranchParams{RunID: list.RunID, Branch: branch.Branch, Commit: branch.Commit, Name: "recover/idea"}
 	wantDenied(t, other.Call(protocol.MethodRunSavedBranches, list, nil), "a collaborator listing private tips")
 	wantDenied(t, other.Call(protocol.MethodRunRestoreBranch, restore, nil), "a collaborator publishing a private tip")
+	for _, call := range []struct {
+		method string
+		params any
+	}{{protocol.MethodRunSavedBranches, list}, {protocol.MethodRunRestoreBranch, restore}} {
+		params, _ := json.Marshal(call.params)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(ctx, call.method, params); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Fatalf("the owner's Assistant called %s: %v", call.method, perr)
+		}
+	}
 	var saved protocol.RunSavedBranchesResult
 	if err = owner.Call(protocol.MethodRunSavedBranches, list, &saved); err != nil || len(saved.Branches) != 1 || saved.Branches[0] != branch {
 		t.Fatalf("owner's list = %+v, %v", saved, err)

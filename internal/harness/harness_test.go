@@ -601,6 +601,16 @@ func TestDefinitionACPModeBeatsTheRegisteredProfile(t *testing.T) {
 	}
 }
 
+// A definition named for a shipped agent keeps the agent's ForgeLogin.
+func TestDefinitionKeepsForgeLogin(t *testing.T) {
+	if !(Definition{Name: "copilot", TUIArgs: []string{"copilot"}}).Profile().ForgeLogin {
+		t.Error("a copilot definition lost ForgeLogin")
+	}
+	if (Definition{Name: "claude", TUIArgs: []string{"claude"}}).Profile().ForgeLogin {
+		t.Error("a claude definition has ForgeLogin")
+	}
+}
+
 // Member-supplied definitions use the same path policy as administrator
 // definitions, including paths under ~/.local.
 func TestValidateMemberDefinition(t *testing.T) {

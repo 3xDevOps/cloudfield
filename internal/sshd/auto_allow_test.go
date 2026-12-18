@@ -29,14 +29,14 @@ func TestSuspendedDefaultAsksUntilExplicitlyEnabled(t *testing.T) {
 	if a := autoAllowOf(t, e, run.ID); a.Source != domain.AutoAllowSourceDefault {
 		t.Fatalf("expected a default choice, got %+v", a)
 	}
-	if got := e.srv.runSnapshot(run); got.AutoAllow != nil || got.AutoAllowOff != "" {
+	if got := e.srv.runSnapshot(t.Context(), e.member.ID, run); got.AutoAllow != nil || got.AutoAllowOff != "" {
 		t.Fatal("a suspended default must show as asking with no session override")
 	}
 	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{
 		RunID: string(run.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}); perr != nil {
 		t.Fatal(perr)
 	}
-	if got := e.srv.runSnapshot(run); got.AutoAllow == nil || got.AutoAllow.From != domain.AutoAllowSession {
+	if got := e.srv.runSnapshot(t.Context(), e.member.ID, run); got.AutoAllow == nil || got.AutoAllow.From != domain.AutoAllowSession {
 		t.Fatal("an explicit choice should still be visible")
 	}
 }
@@ -989,6 +989,147 @@ func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
 	}
 	e.ended(t, run, dee.ID, "after Dee was removed")
 	e.chooseAgain(t, run, "after Dee was removed")
+}
+
+// cancelAtCommit cancels the request it serves once the write that takes
+// a right to steer away has committed, as a caller whose connection closes
+// right then does.
+// With reports, SetWorkspaceSteerOthers, one statement, then returns the
+// cancelled request's error though it saved the row.
+type cancelAtCommit struct {
+	store.Store
+	cancel  context.CancelFunc
+	reports bool
+}
+
+func (c cancelAtCommit) SetMemberRole(ctx context.Context, id domain.MemberID, role domain.Role, by domain.MemberID) (domain.Role, error) {
+	defer c.cancel()
+	return c.Store.SetMemberRole(ctx, id, role, by)
+}
+
+func (c cancelAtCommit) SetWorkspaceSteerOthers(ctx context.Context, id domain.WorkspaceID, steerOthers string) error {
+	if err := c.Store.SetWorkspaceSteerOthers(ctx, id, steerOthers); err != nil {
+		return err
+	}
+	c.cancel()
+	if c.reports {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (c cancelAtCommit) RevokeWorkspaceGrant(ctx context.Context, ws domain.WorkspaceID, member, by domain.MemberID) error {
+	defer c.cancel()
+	return c.Store.RevokeWorkspaceGrant(ctx, ws, member, by)
+}
+
+func (c cancelAtCommit) SetWorkspaceOwner(ctx context.Context, ws domain.WorkspaceID, owner, by domain.MemberID) (domain.MemberID, error) {
+	defer c.cancel()
+	return c.Store.SetWorkspaceOwner(ctx, ws, owner, by)
+}
+
+// cancelAtProtect is cancelAtCommit for protecting a session. With
+// reports, Protect then fails as its publications on the cancelled
+// request do.
+type cancelAtProtect struct {
+	RoomService
+	cancel  context.CancelFunc
+	reports bool
+}
+
+func (c cancelAtProtect) Protect(ctx context.Context, run domain.RunID, by domain.MemberID) error {
+	if err := c.RoomService.Protect(ctx, run, by); err != nil {
+		return err
+	}
+	c.cancel()
+	if c.reports {
+		return ctx.Err()
+	}
+	return nil
+}
+
+// A request that takes a right to steer away runs its steps after the
+// commit to the end, even when the caller's connection closes right after
+// the change is committed.
+func TestAnAccessChangesPostCommitStepsRunAfterTheCallerDisconnects(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	_, cy := addMember(t, e.testEnv, "Cy", domain.RoleAdmin, false)
+	cyws := &domain.Workspace{Name: "cy", BaseBranch: "main", OwnerID: cy.ID}
+	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.GrantWorkspace(ctx, e.lib.ID, cy.ID, ada); err != nil {
+		t.Fatal(err)
+	}
+	st, rooms := e.srv.cfg.Store, e.srv.cfg.Services.Rooms
+	for _, c := range []struct {
+		lost      string
+		ws        domain.WorkspaceID
+		protected bool
+		chooser   domain.MemberID
+		method    string
+		params    any
+		// reports is whether the change returns the cancelled request's
+		// error after its commit.
+		reports bool
+	}{
+		{"Bob is a viewer", e.ws.ID, false, bob, protocol.MethodMemberRole,
+			protocol.MemberRoleParams{MemberID: string(bob), Role: string(domain.RoleViewer)}, false},
+		{"the workspace keeps steering to admins", e.ws.ID, false, bob, protocol.MethodWorkspaceSettings,
+			protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly)}, false},
+		{"the workspace keeps steering to admins, its write reporting an error", e.ws.ID, false, bob, protocol.MethodWorkspaceSettings,
+			protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly)}, true},
+		{"Bob's access to the workspace is revoked", e.ws.ID, false, bob, protocol.MethodWorkspaceAccessRevoke,
+			protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(bob)}, false},
+		{"Cy no longer owns the workspace of a protected session", cyws.ID, true, cy.ID, protocol.MethodWorkspaceOwnerSet,
+			protocol.WorkspaceOwnerSetParams{WorkspaceID: string(cyws.ID), MemberID: string(ada)}, false},
+		{"the owner protects the session", e.ws.ID, false, bob, protocol.MethodRunProtect, nil, false},
+		{"the owner protects the session, which publishes after the commit", e.ws.ID, false, bob, protocol.MethodRunProtect, nil, true},
+	} {
+		t.Run(c.lost, func(t *testing.T) {
+			if _, err := e.db.SetMemberRole(ctx, bob, domain.RoleCollaborator, ada); err != nil {
+				t.Fatal(err)
+			}
+			for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+				if err := e.db.GrantWorkspace(ctx, ws, bob, ada); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.db.SetWorkspaceSteerOthers(ctx, e.ws.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			run := e.session(t, c.ws, "")
+			if err := e.db.SetRunProtected(ctx, run, c.protected); err != nil {
+				t.Fatal(err)
+			}
+			if err := scheduler.ChooserMaySteer(ctx, e.db, c.chooser, run); err != nil {
+				t.Fatalf("before the change, %s may not steer the session: %v", c.chooser, err)
+			}
+			e.choose(t, run, c.chooser)
+			params := c.params
+			if params == nil {
+				params = protocol.RunProtectParams{RunID: string(run), Protected: true}
+			}
+			raw, err := json.Marshal(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reqCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			e.srv.cfg.Store = cancelAtCommit{Store: st, cancel: cancel, reports: c.reports}
+			e.srv.cfg.Services.Rooms = cancelAtProtect{RoomService: rooms, cancel: cancel, reports: c.reports}
+			_, _ = e.srv.Local(ada).Call(reqCtx, c.method, raw)
+			e.srv.cfg.Store, e.srv.cfg.Services.Rooms = st, rooms
+			if reqCtx.Err() == nil {
+				t.Fatal("the change did not commit")
+			}
+			if a := autoAllowOf(t, e.testEnv, run); a.On || a.SetBy != c.chooser || a.Source != domain.AutoAllowSourceSteerLost {
+				t.Fatalf("after %s, the caller gone at the commit, before any read: %+v", c.lost, a)
+			}
+		})
+	}
 }
 
 // A connector granted only the write scope may unprotect a session, as the
