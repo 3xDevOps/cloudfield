@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/repotoken"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -355,5 +358,125 @@ func TestAHaltedSandboxBuiltBeforeScopedSessionsIsNotTakenUp(t *testing.T) {
 				t.Fatal("the whole-home VM runs")
 			}
 		})
+	}
+}
+
+// operatorScopedEnv is newScopedStopEnv with an operator whose compute
+// pause paused sets, a session that is awake and idle and one paused in
+// memory, each with a repository token.
+func operatorScopedEnv(t *testing.T, paused *atomic.Bool, opts ...func(*Config)) (e *testEnv, hr *haltRuntime, awake, asleep domain.RunID) {
+	t.Helper()
+	e, hr, first := newScopedStopEnv(t, time.Hour, append([]func(*Config){func(cfg *Config) {
+		cfg.RepositoryTokens = &vmStateTokens{state: func() string { return "" }}
+		cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
+	}}, opts...)...)
+	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
+	asleep = e.runOf(t, first)
+	e.sleepRun(t, asleep)
+	if !hr.Halted(t.Context(), first) {
+		t.Fatal("the idle VM was not paused in memory")
+	}
+	awake = e.runOf(t, e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30))
+	for i, run := range []domain.RunID{awake, asleep} {
+		if err := e.sched.writeRepositoryToken(run, "example/alpha", repotoken.Token{Value: fmt.Sprintf("made-up-token-%d", i), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, hr, awake, asleep
+}
+
+func tokenHolders(t *testing.T, e *testEnv, run domain.RunID) int {
+	t.Helper()
+	return len(holders(t, "made-up-token", filepath.Join(e.sched.accountConfigRoot(), string(run), repositoryTokenDir)))
+}
+
+// An operator's compute pause and reboot preparation write no memory of a
+// scoped session to disk: a VM that is awake and one paused in memory are
+// stopped with their disks kept, and neither keeps its repository token.
+// Without scoped sessions both are saved.
+func TestAnOperatorPauseOrRebootStopsScopedVMsAndSavesNone(t *testing.T) {
+	t.Parallel()
+	for _, reboot := range []bool{false, true} {
+		for _, scoped := range []bool{true, false} {
+			t.Run(fmt.Sprintf("reboot %v, scoped sessions %v", reboot, scoped), func(t *testing.T) {
+				t.Parallel()
+				var paused atomic.Bool
+				e, hr, awake, asleep := operatorScopedEnv(t, &paused, func(cfg *Config) { cfg.ScopedSessions = scoped })
+				if reboot {
+					if err := e.sched.PrepareReboot(t.Context()); err != nil {
+						t.Fatalf("PrepareReboot: %v", err)
+					}
+				} else {
+					paused.Store(true)
+					if err := e.sched.SleepForOperator(t.Context()); err != nil {
+						t.Fatalf("SleepForOperator: %v", err)
+					}
+				}
+				for name, run := range map[string]domain.RunID{"awake": awake, "paused in memory": asleep} {
+					state := e.sched.Sleep(run)
+					if !scoped {
+						if state.AsleepSince == nil || !state.Saved {
+							t.Errorf("without scoped sessions the session that was %s reads %+v; want it saved", name, state)
+						}
+						continue
+					}
+					if state.AsleepSince == nil || state.Saved || state.InMemory || containerState(e.container(t, run)) != "stopped" {
+						t.Errorf("the session that was %s reads %+v with its VM %s; want it asleep, not saved, not in memory, its VM stopped", name, state, containerState(e.container(t, run)))
+					}
+					if n := tokenHolders(t, e, run); n != 0 {
+						t.Errorf("the session that was %s keeps its repository token in %d files", name, n)
+					}
+				}
+				if scoped && hr.saveCount() != 0 {
+					t.Errorf("%d saves of a scoped session's memory; want none", hr.saveCount())
+				}
+			})
+		}
+	}
+}
+
+// A scoped session whose agent works, or whose stop would lose a request
+// that waits for an answer, is not stopped: a compute pause pauses its VM
+// in memory, saving nothing, and a reboot is refused and leaves the server
+// taking starts.
+func TestAnOperatorPausesInMemoryAScopedVMAStopWouldLoseFrom(t *testing.T) {
+	t.Parallel()
+	var paused atomic.Bool
+	e, hr, awake, asleep := operatorScopedEnv(t, &paused)
+	e.sched.mu.Lock()
+	e.sched.runs[asleep].pendingInputs = []domain.RunInputRequest{{}}
+	e.sched.mu.Unlock()
+	working := e.runOf(t, e.launchVM(t, hr.memoryRuntime, acpmock.PromptWait, 1<<30))
+	waitFor(t, "the agent working", func() bool {
+		e.sched.mu.Lock()
+		entry := e.sched.runs[working]
+		e.sched.mu.Unlock()
+		return e.sched.agentWorking(entry)
+	})
+
+	if err := e.sched.PrepareReboot(t.Context()); !errors.Is(err, ErrScopedSessions) {
+		t.Fatalf("PrepareReboot = %v; want it refused over the sessions a stop would lose from", err)
+	}
+	if e.sched.rebooting.Load() {
+		t.Fatal("the refused reboot left the server closed to starts")
+	}
+	if state := e.sched.Sleep(working); state.AsleepSince != nil {
+		t.Fatalf("the refused reboot put the working session asleep: %+v", state)
+	}
+
+	paused.Store(true)
+	if err := e.sched.SleepForOperator(t.Context()); err != nil {
+		t.Fatalf("SleepForOperator: %v", err)
+	}
+	for name, run := range map[string]domain.RunID{"works": working, "waits for an answer": asleep} {
+		if state := e.sched.Sleep(run); state.AsleepSince == nil || state.Saved || !state.InMemory || containerState(e.container(t, run)) == "stopped" {
+			t.Errorf("the session that %s reads %+v with its VM %s; want it paused in memory", name, state, containerState(e.container(t, run)))
+		}
+	}
+	if state := e.sched.Sleep(awake); state.AsleepSince == nil || state.Saved || state.InMemory {
+		t.Errorf("the idle session reads %+v; want its VM stopped", state)
+	}
+	if hr.saveCount() != 0 {
+		t.Errorf("%d saves of a scoped session's memory; want none", hr.saveCount())
 	}
 }
