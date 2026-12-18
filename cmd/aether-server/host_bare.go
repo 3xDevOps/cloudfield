@@ -2,29 +2,35 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"time"
 
 	"google.golang.org/grpc"
 
 	"github.com/3xDevOps/cloudfield/internal/hostbare"
+	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
 
-// bareSweep is how often a host looks for bare VMs past their end.
-const bareSweep = 10 * time.Second
+// bareSweep is how often a host looks for bare VMs past their end, and
+// bareCreateBound how long the making and the boot of one may take: a
+// freeze of the machine's VMs waits that long for it at most.
+const (
+	bareSweep       = 10 * time.Second
+	bareCreateBound = 30 * time.Minute
+)
 
 // hostBare starts what ends this host's bare VMs at their ends, which
 // runs whether or not the host still serves them: a machine whose join
 // turned them off, or pinned no placement key, makes no new one and still
 // removes the ones it has. services is nil on such a machine, and
-// otherwise registers the calls the primary makes for them.
-func hostBare(ctx context.Context, dir string, engine *vm.Host, measure func() scheduler.MachineStatus) (services func(grpc.ServiceRegistrar), err error) {
+// otherwise registers the calls the primary makes for them. A bare VM is
+// made as a session's is: in the room the sessions' admission has, and
+// only once the primary has thawed the machine's VMs on the link.
+func hostBare(ctx context.Context, dir string, engine *vm.Host, freezer *hostfreeze.Freezer, room func(memoryBytes int64) (func(), error)) (services func(grpc.ServiceRegistrar), err error) {
 	link, err := hostlink.ReadLink(dir)
 	if err != nil {
 		return nil, err
@@ -40,15 +46,9 @@ func hostBare(ctx context.Context, dir string, engine *vm.Host, measure func() s
 		},
 		Pin:   hostbare.Pin{Worker: link.HostID, Controller: link.ServerID, Team: link.Team, PlacementKey: link.PlacementKey},
 		Epoch: hostlink.CallEpoch,
-		Room: func(memoryBytes int64) error {
-			m := measure()
-			if m.MemoryError != "" {
-				return fmt.Errorf("this machine's memory cannot be read: %s", m.MemoryError)
-			}
-			if m.MemoryAvailableBytes < m.MemoryFloorBytes+uint64(memoryBytes) {
-				return fmt.Errorf("this machine has no room for a VM of %d MiB", memoryBytes>>20)
-			}
-			return nil
+		Room:  room,
+		Guard: func(ctx context.Context) (context.Context, func(), error) {
+			return freezer.OperationOn(ctx, hostlink.CallLink(ctx), "create", bareCreateBound)
 		},
 		Journal: filepath.Join(dir, "host", "bare.json"), Now: time.Now,
 	})

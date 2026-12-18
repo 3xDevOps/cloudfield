@@ -80,7 +80,7 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if err != nil {
 		return opts, closeCalls, err
 	}
-	bare, err := hostBare(ctx, dir, engine, measure)
+	bare, err := hostBare(ctx, dir, engine, f, svc.Reserve)
 	if err != nil {
 		return opts, closeCalls, errors.Join(err, svc.Close())
 	}

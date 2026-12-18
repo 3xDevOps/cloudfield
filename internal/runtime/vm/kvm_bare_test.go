@@ -21,11 +21,10 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/3xDevOps/cloudfield/internal/hostbare"
+	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/wire/conformance"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
 	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
 
@@ -100,18 +99,12 @@ func TestKVMBareVMsPassConformance(t *testing.T) {
 	})
 
 	// A bare VM's guest sees the helper's disk and its root, and no swap.
-	now := time.Now()
-	spec := &workerv1.VMSpec{Kind: workerv1.Kind_KIND_BARE, Image: image, CpuMillis: 1000, MemoryBytes: 1 << 30, LifetimeSeconds: 300}
-	grant, err := placementv1.Sign(key, placementv1.Grant{
-		Version: placementv1.Version, Worker: "host1", Team: workerv1.TeamLocal, Controller: "srv1", Epoch: 2,
-		Session: "disks", Kind: placementv1.KindBare, Generation: 1, Shape: placementv1.Shape{CPUMillis: 1000, MemoryBytes: 1 << 30},
-		EndBy: signed.At(now.Add(10 * time.Minute)), GrantID: "grantfordisksgeneration1", IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)),
-	})
+	look, err := baretest.Request(key, "disks", image, 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
 	api, processes := workerv1.NewVMsClient(link(t)), workerv1.NewProcessesClient(link(t))
-	if _, err = api.Create(t.Context(), &workerv1.CreateRequest{VmId: "disks", Spec: spec, Grant: grant}); err != nil {
+	if _, err = api.Create(t.Context(), look); err != nil {
 		t.Fatal(err)
 	}
 	_, err = processes.Start(t.Context(), &workerv1.StartRequest{
