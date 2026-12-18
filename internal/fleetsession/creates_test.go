@@ -38,7 +38,7 @@ func newCreateHouse(t *testing.T) *house {
 func (h *house) reopen() {
 	h.t.Helper()
 	h.restart(func(*workercheck.VMRecord) {})
-	if err := h.settings(h.s, 1); err != nil {
+	if err := h.settings(h.s, 2); err != nil {
 		h.t.Fatal(err)
 	}
 	for _, team := range []string{teamA, teamB} {
