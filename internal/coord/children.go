@@ -106,6 +106,39 @@ func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, 
 	return true, nil
 }
 
+// NotifyQuiet writes run a server notice that starts no turn: no prompt,
+// idle wake or typed line follows it. Hooks announce it at the agent's next
+// tool call, a turn in flight that takes a steer is steered, and an inbox
+// read returns it. It returns the message's ID, empty for a run that ended.
+// A retry with the same key adds nothing and returns the first message.
+func (s *Service) NotifyQuiet(ctx context.Context, run domain.RunID, body, key string) (string, error) {
+	target, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("notify session %s: %w", run, err)
+	}
+	if target.Status.Terminal() {
+		return "", nil
+	}
+	msg := &store.RunMessage{
+		WorkspaceID: target.WorkspaceID, FromRun: run, ToRun: run, Kind: store.RunMessageKindMessage,
+		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), IdempotencyKey: key, Quiet: true,
+	}
+	created, err := appendRunMessage(ctx, s.cfg.Mail, msg)
+	if err != nil {
+		return "", fmt.Errorf("notify session %s: %w", run, err)
+	}
+	if created {
+		s.mu.Lock()
+		if waiter := s.inboxWaiters[run]; waiter != nil {
+			close(waiter.ch)
+			delete(s.inboxWaiters, run)
+		}
+		s.wakeEnhancedLocked(run)
+		s.mu.Unlock()
+	}
+	return msg.ID, nil
+}
+
 // cleanNoticeText turns control characters into spaces, keeping a
 // server-written message's lines and the spacing within them: a command it
 // quotes, such as a path holding two spaces, runs as printed.

@@ -200,6 +200,9 @@ type Config struct {
 	// Branches names a session's own branch (the scheduler); nil leaves
 	// run.branch.name unavailable.
 	Branches BranchNamer
+	// Sizes reads a session's size and limit episodes (the scheduler); nil
+	// leaves run.size not found.
+	Sizes SizeReader
 	// Until keeps the conditions a waiting report registers with until.
 	// Nil refuses until.
 	Until UntilRegistry
