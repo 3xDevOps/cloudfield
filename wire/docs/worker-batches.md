@@ -71,7 +71,9 @@ An event, in order: `kind`, `team`, `session`, `at`. `kind` is `net.scan`,
 
 In this order, and before it looks for an earlier batch of the same id:
 
-1. The machine certificate is one it issued to a worker it still trusts.
+1. The machine certificate is one the fleet service issued, under a key the
+   collector trusts for that, to a worker that is not denied. The collector
+   issues no certificate.
 2. `batch` is a `worker-batch` under the certificate's key.
 3. `version` is 1, `worker_id` is the certificate's, `certificate_sha256`
    and `records_sha256` are the digests of what the request carries, `route`
@@ -90,8 +92,10 @@ It answers:
 
 ## Sending again
 
-A batch that got no 204 is sent again with the same `batch_id`, the same
-route and the same `records` bytes. Only `issued_at` and the signature are
+A batch that got a 403, a 503, any status not in the table or no answer is
+sent again at the worker's next flush, with no limit on tries, with the
+same `batch_id`, the same route and the same `records` bytes. A batch that
+got a 400 or a 409 is never sent again. Only `issued_at` and the signature are
 new, and the certificate when it was renewed. Records that came in since
 go in another batch. A collector that stored a batch and whose answer was
 lost therefore sees it again and stores nothing twice.
