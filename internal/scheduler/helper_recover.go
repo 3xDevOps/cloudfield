@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -48,6 +49,26 @@ func (s *Scheduler) countHelpers(ctx context.Context) {
 		if host := s.runs[slot.Host]; host != nil {
 			host.holdHelperLocked(slot.Run)
 		}
+	}
+}
+
+// nameHelperHost completes sc, the record of run, with the session run is
+// a helper beside where the record does not say: a server from before the
+// record held it placed that helper.
+func (s *Scheduler) nameHelperHost(ctx context.Context, run domain.RunID, sc *sidecar) {
+	if sc.HelperHost != "" || sc.ContainerID == "" || s.cfg.HelperSlots == nil {
+		return
+	}
+	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
+	if err != nil || slot.State == store.HelperRemoved {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			slog.Warn("scheduler: recovery: read whether a session runs beside another", "run", run, "error", err)
+		}
+		return
+	}
+	sc.HelperHost = slot.Host
+	if err = s.writeSidecar(*sc); err != nil {
+		slog.Warn("scheduler: recovery: record the session a subsession runs beside", "run", run, "error", err)
 	}
 }
 
@@ -103,6 +124,19 @@ func (s *Scheduler) attachHelper(ctx context.Context, entry *supervised, sc side
 	ref := guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation}
 	if slot.State != store.HelperPlaced || hr.HelperID(slot.Host, ref) != entry.containerID {
 		return fmt.Errorf("its place is %s, for life %s", slot.State, slot.Incarnation)
+	}
+	kept, err := hr.HelperEnvKept(entry.containerID)
+	if err != nil {
+		return fmt.Errorf("read whether its environment is kept: %w", err)
+	}
+	if !kept || len(sc.HelperLinks) == 0 {
+		// No process starts in a helper without its environment, so its
+		// end commits nothing: the place says so, and the end parks what
+		// the helper committed.
+		if err = s.cfg.HelperSlots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperEnding, time.Now().UTC(), store.HelperPlaced); err != nil {
+			return err
+		}
+		return errors.New("the server that placed it kept no record of its environment or its sockets")
 	}
 	s.mu.Lock()
 	host := s.runs[slot.Host]

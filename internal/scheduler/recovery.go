@@ -293,6 +293,7 @@ func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) 
 	if err != nil {
 		return err
 	}
+	s.nameHelperHost(ctx, run, &sc)
 	var lookupErr error
 	if sc.DestroyPending && sc.ContainerID == "" {
 		cid, findErr := s.cfg.Runtime.FindByCreationKey(ctx, string(run))
@@ -736,6 +737,9 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		return
 	}
 	sc, err := s.readSidecar(r.ID)
+	if err == nil {
+		s.nameHelperHost(ctx, r.ID, &sc)
+	}
 	if err != nil && (r.SandboxReleasedAt == nil || !os.IsNotExist(err)) {
 		s.endLeftHelper(ctx, r.ID)
 		s.interrupt(ctx, r)

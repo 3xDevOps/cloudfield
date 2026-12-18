@@ -55,6 +55,8 @@ func (h helperVMs) HelperMainRan(ctx context.Context, id runtime.ID) (bool, erro
 	return h.vms.HelperMainRan(ctx, id)
 }
 
+func (h helperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.HelperEnvKept(id) }
+
 func (h helperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
 
 func (h helperVMs) HelperUser(ctx context.Context, host domain.RunID) (int, int, error) {

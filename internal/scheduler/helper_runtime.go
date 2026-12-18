@@ -47,6 +47,10 @@ type HelperRuntime interface {
 	// HelperMainRan reports whether the guest knows the helper's main
 	// process, running or ended.
 	HelperMainRan(ctx context.Context, id runtime.ID) (bool, error)
+	// HelperEnvKept reports whether the runtime still holds the
+	// environment StartHelperMain gave it for the helper, without which
+	// it starts no process of the helper.
+	HelperEnvKept(id runtime.ID) (bool, error)
 	// ForgetHelper drops what the runtime keeps of a removed helper.
 	ForgetHelper(id runtime.ID)
 	// HelperUser is the user host's session runs as, which a helper of it

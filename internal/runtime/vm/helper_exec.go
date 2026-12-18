@@ -72,7 +72,7 @@ func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runti
 	if !ok {
 		return fmt.Errorf("vm runtime: %s is not a helper", id)
 	}
-	err := r.vms.setHelperEnv(ctx, place, spec.Env)
+	err := r.vms.setHelperEnv(ctx, place, spec.Env, false)
 	if err != nil {
 		return err
 	}
@@ -104,10 +104,29 @@ func (r *Runtime) HelperMainRan(ctx context.Context, id runtime.ID) (bool, error
 	return err == nil, err
 }
 
+// ErrNoHelperEnv is a helper whose VM's record holds no environment for
+// it: a server from before the record held one started it.
+var ErrNoHelperEnv = errors.New("vm runtime: the VM's record holds no environment for the helper")
+
+// HelperEnvKept reports whether the record of the VM holds the environment
+// of the helper id names.
+func (r *Runtime) HelperEnvKept(id runtime.ID) (bool, error) {
+	place, ok := helperPlace(id)
+	if !ok {
+		return false, fmt.Errorf("vm runtime: %s is not a helper", id)
+	}
+	rec, err := r.vms.load(place.key)
+	if err != nil {
+		return false, err
+	}
+	_, kept := rec.HelperEnv[place.helper.Run]
+	return kept, nil
+}
+
 // setHelperEnv keeps env in the VM's record as the environment of the
 // helper at place, so a server that starts later starts that helper's
-// processes as this one does. A nil env removes it.
-func (e *engine) setHelperEnv(ctx context.Context, place execPlace, env []string) error {
+// processes as this one does; remove takes it out.
+func (e *engine) setHelperEnv(ctx context.Context, place execPlace, env []string, remove bool) error {
 	unlock, err := e.lockCtx(ctx, place.key)
 	if err != nil {
 		return err
@@ -117,7 +136,7 @@ func (e *engine) setHelperEnv(ctx context.Context, place execPlace, env []string
 	if err != nil {
 		return err
 	}
-	if env == nil {
+	if remove {
 		if _, held := rec.HelperEnv[place.helper.Run]; !held {
 			return nil
 		}
@@ -138,7 +157,7 @@ func (r *Runtime) ForgetHelper(id runtime.ID) {
 	if !ok {
 		return
 	}
-	if err := r.vms.setHelperEnv(context.Background(), place, nil); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+	if err := r.vms.setHelperEnv(context.Background(), place, nil, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 		slog.Warn("vm runtime: forget a helper's environment", "vm", place.key, "helper", place.helper.Run, "error", err)
 	}
 }

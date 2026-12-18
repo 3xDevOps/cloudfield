@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -39,6 +40,9 @@ func TestASocketOfAHelperIsReachedInTheHelper(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
 	m, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +70,9 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 	g.mu.Unlock()
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	place, _ := helperPlace(HelperID("run-a", ref))
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), place.id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
 	m, err := h.engine.startExecIn(t.Context(), place, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +102,9 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 }
 
 // A server that starts later gives a helper's processes the environment the
-// helper started with, until the helper is forgotten.
+// helper started with. Once the helper is forgotten, or where no server
+// kept its environment, no process of it starts: none gets the VM's
+// environment, which names the session.
 func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
@@ -126,9 +135,15 @@ func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
 	if got := env("acp-1"); !slices.Contains(got, "AETHER_RUN_ID=run-b") {
 		t.Fatalf("a later server started the helper's process with %v, want the helper's AETHER_RUN_ID=run-b", got)
 	}
+	if kept, err := later.HelperEnvKept(id); err != nil || !kept {
+		t.Fatalf("the helper's environment is kept = %v, %v; want it kept", kept, err)
+	}
 	later.ForgetHelper(id)
-	if got := env("acp-2"); !slices.Contains(got, "AETHER_RUN_ID=run-a") {
-		t.Fatalf("a forgotten helper's process got %v, want the VM's AETHER_RUN_ID=run-a", got)
+	if kept, err := later.HelperEnvKept(id); err != nil || kept {
+		t.Fatalf("a forgotten helper's environment is kept = %v, %v; want it gone", kept, err)
+	}
+	if _, err := later.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-2"}); !errors.Is(err, ErrNoHelperEnv) {
+		t.Fatalf("a process of a helper with no environment kept: %v, want it refused", err)
 	}
 }
 

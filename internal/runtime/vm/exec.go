@@ -159,8 +159,12 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	base := rec.Env
 	if spec.Helper.Run != "" {
 		// The VM's environment names its session; the helper's own names
-		// the helper.
-		base = overrideEnv(base, rec.HelperEnv[spec.Helper.Run])
+		// the helper, and no process of a helper starts without it.
+		own, kept := rec.HelperEnv[spec.Helper.Run]
+		if !kept {
+			return nil, nil, fmt.Errorf("%w: helper %s of VM %s", ErrNoHelperEnv, spec.Helper.Run, key)
+		}
+		base = overrideEnv(base, own)
 	}
 	spec.Env = overrideEnv(base, spec.Env)
 	if spec.Dir == "" {

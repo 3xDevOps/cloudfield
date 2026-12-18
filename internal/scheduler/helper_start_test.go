@@ -78,6 +78,12 @@ func (f *fakeHelperVMs) HelperMainRan(_ context.Context, id runtime.ID) (bool, e
 	defer f.rt.mu.Unlock()
 	return f.rt.containers[id] != nil, nil
 }
+func (f *fakeHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, kept := f.mains[id]
+	return kept, nil
+}
 func (f *fakeHelperVMs) ForgetHelper(runtime.ID) {}
 func (f *fakeHelperVMs) HelperUser(context.Context, domain.RunID) (int, int, error) {
 	return 1000, 1000, nil
@@ -383,6 +389,81 @@ func TestAServerRestartEndsASubsessionItCannotTakeUp(t *testing.T) {
 	next.mu.Unlock()
 	if strings.Contains(awake, "subsession") {
 		t.Fatalf("the session is held awake for a subsession that ended: %s", awake)
+	}
+}
+
+// A helper that a server from before its environment and sockets were
+// stored placed is not taken up: the starting server starts no process in
+// it, not even the commit of its tree, and ends it as interrupted by the
+// end that parks what it had committed.
+func TestAServerRestartEndsAHelperAnEarlierServerPlaced(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		strip func(sc *sidecar, vms *fakeHelperVMs, id runtime.ID)
+	}{
+		{name: "no record of its host or sockets", strip: func(sc *sidecar, _ *fakeHelperVMs, _ runtime.ID) { sc.HelperHost, sc.HelperLinks = "", nil }},
+		{name: "no environment kept", strip: func(_ *sidecar, vms *fakeHelperVMs, id runtime.ID) {
+			vms.mu.Lock()
+			delete(vms.mains, id)
+			vms.mu.Unlock()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, vms := newHelperEnv(t)
+			parent := e.launchACP(t, "lead the work")
+			child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.opened(t, child.ID)
+			if err = e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			sc, err := e.sched.readSidecar(child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := runtime.ID(sc.ContainerID)
+			tc.strip(&sc, vms, id)
+			if err = e.sched.writeSidecar(sc); err != nil {
+				t.Fatal(err)
+			}
+			calls := len(vms.guest.made())
+			// A bridge names the keeper's socket it attaches to.
+			commands := func() int {
+				rt.mu.Lock()
+				defer rt.mu.Unlock()
+				n := len(rt.specs)
+				for _, bridge := range rt.bridges {
+					if bridge.Argv[3] == sc.AgentKeeper.Socket {
+						n++
+					}
+				}
+				return n
+			}
+			execs := commands()
+
+			e.startNextACP(t)
+			waitFor(t, "the subsession to end as interrupted", func() bool {
+				got, getErr := e.db.GetRun(t.Context(), child.ID)
+				return getErr == nil && got.Status == domain.RunInterrupted && e.slot(t, child.ID).State == store.HelperRemoved
+			})
+			if got, want := vms.guest.made(), []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls:], want) {
+				t.Fatalf("guest calls after the restart = %v, want the end's %v", got[calls:], want)
+			}
+			started := commands() - execs
+			rt.mu.Lock()
+			ran := slices.ContainsFunc(rt.execRunCalls, func(c fakeExecCall) bool { return c.id == id })
+			rt.mu.Unlock()
+			if started != 0 || ran {
+				t.Fatalf("after the restart %d commands were started for the subsession and one ran in its helper = %v; want none", started, ran)
+			}
+			if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
+				t.Fatalf("session after the restart = %+v, %v; want it open", got, getErr)
+			}
+		})
 	}
 }
 
