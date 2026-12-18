@@ -167,7 +167,11 @@ func memoryPush(c *protocol.Client, dir string, yes, interactive bool, in io.Rea
 		return err
 	}
 	done := pushCounts(res.Items)
-	_, err = fmt.Fprintf(out, "Pushed: %d edits saved, %d new entries kept apart for your review.\n", done[protocol.MemoryPushEdit], done[protocol.MemoryPushNew])
+	added := fmt.Sprintf("%d new entries", done[protocol.MemoryPushNew])
+	if done[protocol.MemoryPushNew] == 1 {
+		added = "1 new entry"
+	}
+	_, err = fmt.Fprintf(out, "Pushed: %s saved, %s kept apart for your review.\n", counted(done[protocol.MemoryPushEdit], "edit"), added)
 	return err
 }
 
@@ -199,8 +203,8 @@ func printPushPreview(out io.Writer, items []protocol.MemoryPushItem, n map[stri
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(out, "%d unchanged · %d edits · %d new · %d refused\n",
-		n[protocol.MemoryPushUnchanged], n[protocol.MemoryPushEdit], n[protocol.MemoryPushNew], n[protocol.MemoryPushRefused])
+	_, err := fmt.Fprintf(out, "%d unchanged · %s · %d new · %d refused\n",
+		n[protocol.MemoryPushUnchanged], counted(n[protocol.MemoryPushEdit], "edit"), n[protocol.MemoryPushNew], n[protocol.MemoryPushRefused])
 	if err != nil {
 		return err
 	}

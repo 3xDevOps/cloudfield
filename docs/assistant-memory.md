@@ -114,7 +114,8 @@ preview: `<n> unchanged · <n> edits · <n> new · <n> refused`, then a row
 for each file that changes, an edit with its diff. **Push** saves every
 change or none, and is off while any file is refused. Afterwards the page
 reads `Pushed: <n> edits saved, <n> new entries kept apart for your
-review.` with **Review**, which opens **Quarantined**.
+review.` with **Review**, which opens **Quarantined**. A count of one reads
+`1 edit` and `1 new entry`.
 
 The same from the CLI:
 

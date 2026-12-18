@@ -137,7 +137,7 @@ func TestMemoryPushPrintsThePreview(t *testing.T) {
 	want := "PATH                 OUTCOME  DETAIL\n" +
 		"lessons/flaky-ci.md  edit     from version 1\n" +
 		"rules/merges.md      refused  assistant.memory.push: rules/merges.md: rules are changed on the Rules page; a push changes no rule\n" +
-		"0 unchanged · 1 edits · 0 new · 1 refused\n" +
+		"0 unchanged · 1 edit · 0 new · 1 refused\n" +
 		"\nlessons/flaky-ci.md\n-retry once\n+retry twice\n"
 	if out.String() != want {
 		t.Fatalf("output\n%s\nwant\n%s", out.String(), want)
@@ -171,7 +171,7 @@ func TestMemoryPushPrintsThePreview(t *testing.T) {
 	if err = memoryPush(c, dir, true, false, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(out.String(), "Pushed: 1 edits saved, 1 new entries kept apart for your review.\n") {
+	if !strings.HasSuffix(out.String(), "Pushed: 1 edit saved, 1 new entry kept apart for your review.\n") {
 		t.Fatalf("output %q", out.String())
 	}
 }

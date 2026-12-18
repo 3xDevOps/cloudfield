@@ -67,7 +67,8 @@ function bounded(files: MemoryFile[]): MemoryFile[] {
 const count = (items: MemoryPushItem[], outcome: MemoryPushItem['outcome']) => items.filter((i) => i.outcome === outcome).length
 
 export function pushCounts(items: MemoryPushItem[]): string {
-  return `${count(items, 'unchanged')} unchanged · ${count(items, 'edit')} edits · ${count(items, 'new')} new · ${count(items, 'refused')} refused`
+  const edits = count(items, 'edit')
+  return `${count(items, 'unchanged')} unchanged · ${edits} ${edits === 1 ? 'edit' : 'edits'} · ${count(items, 'new')} new · ${count(items, 'refused')} refused`
 }
 
 /** The words after a push; nothing written reads as nothing changed. */
@@ -75,7 +76,7 @@ export function pushedWords(items: MemoryPushItem[]): string {
   const edits = count(items, 'edit')
   const added = count(items, 'new')
   if (edits + added === 0) return 'Nothing changed: the folder matches your memory.'
-  return `Pushed: ${edits} edits saved, ${added} new entries kept apart for your review.`
+  return `Pushed: ${edits} ${edits === 1 ? 'edit' : 'edits'} saved, ${added} ${added === 1 ? 'new entry' : 'new entries'} kept apart for your review.`
 }
 
 /** Settings › Memory › Memory as files: export the memory as a zip of Markdown files, and push a folder or zip back after a preview. */
