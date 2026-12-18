@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -322,5 +323,191 @@ func TestADialedLinkWaitsForTheDenyList(t *testing.T) {
 	s.DenyListPending(false)
 	if _, _, err := b.connect(s, teamA, 3, testKey(11)); err != nil {
 		t.Errorf("a dialed link once no deny list is pending: %v", err)
+	}
+}
+
+// A dialed connection opens one link, at its first try and never again:
+// not beside it, not after the link closed, not after a refusal, and not
+// with a key it proved before it showed a second. Two connections to one
+// controller at one epoch each open theirs.
+func TestADialedConnectionOpensOneLink(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	b.twoTeams(s)
+	held := target(t, s, teamA)
+	host := testKey(11)
+	public := host.Public().(ed25519.PublicKey)
+	proved, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := b.certificate(b.identity, teamA, 3, host)
+
+	d := s.Dial(held)
+	if err = d.HostKey("", nil, proved); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		wg     sync.WaitGroup
+		opened atomic.Int32
+		link   atomic.Pointer[workercheck.Link]
+		w      wire
+	)
+	for range 8 {
+		wg.Go(func() {
+			if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
+				opened.Add(1)
+				link.Store(l)
+			}
+		})
+	}
+	within(t, "eight links on one connection", wg.Wait)
+	if opened.Load() != 1 {
+		t.Fatalf("one connection opened %d links", opened.Load())
+	}
+	keeps(t, s, 1)
+	s.CloseLink(link.Load())
+	shuts(t, "the connection", &w, 1)
+	if err = d.HostKey("", nil, proved); err == nil {
+		t.Error("a connection that opened its link showed a host key again")
+	}
+	if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
+		t.Errorf("a connection whose link closed opened another: %v", l)
+	}
+
+	// So does a try before any key was proved.
+	d = s.Dial(held)
+	if _, err = d.Open(certificate, b.now, w.shut); err == nil {
+		t.Fatal("a link on a connection that proved no host key")
+	}
+	if err = d.HostKey("", nil, proved); err == nil {
+		t.Error("a connection that tried for its link showed a host key after")
+	}
+	if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
+		t.Errorf("a connection that tried for its link before it proved a key opened one: %v", l)
+	}
+
+	// A refusal spends the connection too.
+	d = s.Dial(held)
+	if err = d.HostKey("", nil, proved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.Open(b.certificate(b.identity, teamB, 3, host), b.now, w.shut); err == nil {
+		t.Fatal("a link for another team's certificate")
+	}
+	if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
+		t.Errorf("a connection whose link was refused opened another: %v", l)
+	}
+
+	// A connection that showed a second key proved none.
+	d = s.Dial(held)
+	if err = d.HostKey("", nil, proved); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.HostKey("", nil, proved); err == nil {
+		t.Fatal("a connection showed its host key twice")
+	}
+	if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
+		t.Errorf("a connection that showed two host keys opened a link: %v", l)
+	}
+	keeps(t, s, 0)
+
+	for range 2 {
+		if _, _, err = b.connect(s, teamA, 3, host); err != nil {
+			t.Errorf("a link on a connection of its own: %v", err)
+		}
+	}
+	keeps(t, s, 2)
+}
+
+// This machine has nobody to dial while no link would open: until the
+// fleet link said its deny list is in force, under a deny list the checks
+// could not take, and after the shutdown. Asking hands the checks that
+// list again. Its self-test bears on new VMs, not on whom it dials.
+func TestNobodyIsDialedWhileNoLinkWouldOpen(t *testing.T) {
+	b := newBench(t)
+	store := &heldStore{}
+	s := b.startOn(store)
+	b.twoTeams(s)
+	both := []string{teamA, teamB}
+	if got := dialable(s); !slices.Equal(got, both) {
+		t.Fatalf("this machine may dial %v", got)
+	}
+	if held := target(t, s, teamB); held.Address == "" || held.Epoch != 3 {
+		t.Errorf("the order held for team B: %+v", held)
+	}
+	s.LocalReady(false)
+	if got := dialable(s); !slices.Equal(got, both) {
+		t.Errorf("a machine its self-test refuses may dial %v", got)
+	}
+	s.DenyListPending(true)
+	if got := dialable(s); len(got) != 0 {
+		t.Errorf("while a deny list is pending this machine may dial %v", got)
+	}
+	s.DenyListPending(false)
+
+	denied := testKey(11)
+	_, named, err := b.connect(s, teamA, 3, denied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.fail(errors.New("disk full"))
+	if err = b.deny(s, 1, denied); err == nil {
+		t.Fatal("the checks took a deny list they could not store")
+	}
+	if got := dialable(s); len(got) != 0 {
+		t.Errorf("under a deny list the checks could not take this machine may dial %v", got)
+	}
+	shuts(t, "the connection a deny list not in force names", named, 0)
+	store.fail(nil)
+	if got := dialable(s); !slices.Equal(got, both) {
+		t.Errorf("once the checks can take the deny list this machine may dial %v", got)
+	}
+	shuts(t, "the connection the deny list names", named, 1)
+
+	s.Close()
+	if got := dialable(s); len(got) != 0 {
+		t.Errorf("after the shutdown this machine may dial %v", got)
+	}
+}
+
+// A link's connection is kept from before the checks know the link, so
+// nothing that closes the link finds it without its connection.
+func TestALinksConnectionIsKeptAsTheChecksOpenIt(t *testing.T) {
+	b := newBench(t)
+	var (
+		s      *Sessions
+		asked  atomic.Int32
+		apart  atomic.Int32
+		inOpen atomic.Bool
+	)
+	s = &Sessions{limits: &applied{Enforcer: b.machine, teams: map[teamkey.Key]bool{}}, localReady: true, links: map[*workercheck.Link]*conn{}}
+	var err error
+	s.worker, err = workercheck.New(workercheck.Config{
+		Operator: testOperator, Cell: testCell, Worker: testWorker, Store: &heldStore{}, Enforcer: s.limits, Placement: keys(b.placement), Closed: s.cutLink,
+		Identity: func(now time.Time) []ed25519.PublicKey {
+			if inOpen.Load() {
+				asked.Add(1)
+				if s.linksMu.TryLock() {
+					s.linksMu.Unlock()
+					apart.Add(1)
+				}
+			}
+			return keys(b.identity)(now)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.twoTeams(s)
+	inOpen.Store(true)
+	if _, _, err = b.connect(s, teamA, 3, testKey(11)); err != nil {
+		t.Fatal(err)
+	}
+	if asked.Load() == 0 {
+		t.Fatal("the checks did not ask for the identity keys as they opened the link")
+	}
+	if apart.Load() != 0 {
+		t.Error("the checks opened the link while nothing kept its connection from whatever closes it")
 	}
 }

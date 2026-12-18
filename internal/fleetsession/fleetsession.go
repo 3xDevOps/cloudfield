@@ -331,17 +331,31 @@ func (s *Sessions) Close() {
 }
 
 // Targets is every order this machine may dial a team's controller under
-// now, as the worker's checks hold them.
-func (s *Sessions) Targets() []workercheck.DialTarget { return s.worker.DialTargets() }
+// now, as the worker's checks hold them, and none while no link would
+// open: a deny list is owed or pending, or the session path is shut down.
+// Like a call, it hands the checks a deny list they could not take again.
+func (s *Sessions) Targets() []workercheck.DialTarget {
+	s.mu.Lock()
+	dial := s.open(time.Now()) == nil && !s.denyPending
+	s.mu.Unlock()
+	s.shutCut(false)
+	if !dial {
+		return nil
+	}
+	return s.worker.DialTargets()
+}
 
 // Dialed is one connection this machine makes to the controller of a
 // target. The connection's own handshake names the controller's key, and
-// nothing else does.
+// nothing else does. It opens one link, at the first Open and never
+// after, whatever that Open answered.
 type Dialed struct {
 	sessions *Sessions
 	target   workercheck.DialTarget
 
-	mu   sync.Mutex
+	mu sync.Mutex
+	// seen is set by the first HostKey, and key by one that took the key;
+	// whatever spends the proof clears key.
 	seen bool
 	key  ed25519.PublicKey
 }
@@ -354,11 +368,13 @@ func (s *Sessions) Dial(target workercheck.DialTarget) *Dialed {
 // HostKey is the ssh.HostKeyCallback of the one connection d is: it keeps
 // the key the controller proved it holds in the handshake. It accepts any
 // Ed25519 key, once, so the connection says nothing of a team and carries
-// no call until Open returned a link.
+// no call until Open returned a link. A connection that shows a second
+// key has proved none.
 func (d *Dialed) HostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.seen {
+		d.key = nil
 		return errors.New("fleet sessions: this connection showed its host key before")
 	}
 	d.seen = true
@@ -391,12 +407,13 @@ func (d *Dialed) HostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 func (d *Dialed) Open(certificate string, now time.Time, shut func()) (*workercheck.Link, error) {
 	d.mu.Lock()
 	key := d.key
+	d.seen, d.key = true, nil
 	d.mu.Unlock()
 	switch {
 	case shut == nil:
 		return nil, errors.New("fleet sessions: a link needs what shuts its connection")
 	case key == nil:
-		return nil, errors.New("fleet sessions: the connection proved no host key")
+		return nil, errors.New("fleet sessions: the connection proved no host key, or opened its link before")
 	}
 	l, err := d.sessions.openLink(d.target, certificate, key, now, shut)
 	d.sessions.shutCut(false)

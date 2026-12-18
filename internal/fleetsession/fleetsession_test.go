@@ -214,7 +214,7 @@ func (b *bench) certificate(identity ed25519.PrivateKey, team string, epoch int6
 // presents certificate.
 func dialed(s *Sessions, team string, host ed25519.PublicKey, certificate string, now time.Time, shut func()) (*workercheck.Link, error) {
 	target := workercheck.DialTarget{Team: teamkey.Key(team)}
-	for _, held := range s.Targets() {
+	for _, held := range s.worker.DialTargets() {
 		if held.Team == target.Team {
 			target = held
 		}
