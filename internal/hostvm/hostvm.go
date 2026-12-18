@@ -76,7 +76,7 @@ type Service struct {
 	holds  Holds
 	gens   *generations
 	admit  *admission
-	gate   func() error
+	gate   func(run string) (leave func(), err error)
 	runner *hostcall.Runner
 }
 
@@ -86,9 +86,11 @@ type Service struct {
 const opTimeout = 30 * time.Minute
 
 // New opens the journal at journal and returns the service over engine;
-// holds may be nil. measure is the machine as admit sees it, and gate
-// refuses every admit and create while it returns an error.
-func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time, gate func() error) (*Service, error) {
+// holds may be nil. measure is the machine as admit sees it. gate refuses
+// every admit and create while it returns an error; a create holds what
+// it returns until it has ended, so whoever shut the gate can tell a VM
+// that is still being made from none.
+func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time, gate func(run string) (leave func(), err error)) (*Service, error) {
 	s := &Service{engine: engine, egress: egress, holds: holds, admit: newAdmission(measure, time.Now), gate: gate}
 	runner, err := hostcall.Open(journal, s.do, now)
 	if err != nil {
@@ -173,9 +175,11 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 	// A start admitted before the gate shut is refused at its create too,
 	// so no VM appears on a machine that has said it takes none.
 	if op := req.GetOp(); op == "admit" || op == "create" {
-		if err := s.gate(); err != nil {
+		leave, err := s.gate(run)
+		if err != nil {
 			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
 		}
+		defer leave()
 	}
 	if req.GetOp() == "admit" {
 		token, expires, err := s.admit.admit(run)

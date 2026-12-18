@@ -3,6 +3,7 @@ package fleetlink
 import (
 	"context"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -244,5 +245,66 @@ func TestJoinRefusesAnAnswerItCannotCheck(t *testing.T) {
 				t.Errorf("a refused answer left the machine joined: %v", err)
 			}
 		})
+	}
+}
+
+func shortJoinRetry(t *testing.T, budget time.Duration) {
+	t.Helper()
+	oldBudget, oldRetry := joinBudget, joinRetry
+	joinBudget, joinRetry = budget, 10*time.Millisecond
+	t.Cleanup(func() { joinBudget, joinRetry = oldBudget, oldRetry })
+}
+
+// The service took the join and its answer was lost: the same command
+// sends it again with the same key and credential, and joins.
+func TestAJoinWhoseAnswerWasLostIsSentAgain(t *testing.T) {
+	shortJoinRetry(t, 10*time.Second)
+	f := newFakeFleet(t)
+	f.dropJoins = 1
+	dir := t.TempDir()
+	joined, err := Join(context.Background(), dir, f.endpoint(), Credential{Token: "token"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.joins) != 2 || f.joins[0].PublicKey != f.joins[1].PublicKey || f.joins[0].Token != "token" || f.joins[1].Token != "token" {
+		t.Fatalf("the service saw %d joins; want two with the same key and token", len(f.joins))
+	}
+	key, err := loadKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.joins[1].PublicKey != encodeKey(key.Public().(ed25519.PublicKey)) || joined.WorkerID != testWorker {
+		t.Fatalf("joined as %q with another key than the one on disk", joined.WorkerID)
+	}
+	if stored, err := ReadJoined(dir); err != nil || stored.WorkerID != testWorker {
+		t.Fatalf("stored join = %+v, %v", stored, err)
+	}
+}
+
+func TestAJoinThatIsNeverAnsweredEndsWithinItsBudget(t *testing.T) {
+	shortJoinRetry(t, 100*time.Millisecond)
+	f := newFakeFleet(t)
+	f.dropJoins = 1000
+	dir := t.TempDir()
+	start := time.Now()
+	_, err := Join(context.Background(), dir, f.endpoint(), Credential{Token: "token"}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "no answer in 100ms") || time.Since(start) > 5*time.Second {
+		t.Fatalf("Join = %v after %s", err, time.Since(start))
+	}
+	if n := len(f.joins); n < 2 || f.joins[0].PublicKey != f.joins[n-1].PublicKey {
+		t.Fatalf("the service saw %d joins; want several, all with one key", n)
+	}
+	if _, err = ReadJoined(dir); !errors.Is(err, ErrNotJoined) {
+		t.Fatalf("a join that got no answer left state: %v", err)
+	}
+}
+
+func TestARefusedJoinIsNotSentAgain(t *testing.T) {
+	shortJoinRetry(t, 10*time.Second)
+	f := newFakeFleet(t)
+	_, err := Join(context.Background(), t.TempDir(), f.endpoint(), Credential{Token: "refused-token"}, time.Now())
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden || len(f.joins) != 1 {
+		t.Fatalf("Join = %v with %d joins sent; want the refusal after one", err, len(f.joins))
 	}
 }

@@ -268,6 +268,8 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	}
 	if joined, err := fleetlink.ReadJoined(dataDir); err == nil {
 		return fmt.Errorf("this machine is worker %s of the fleet at %s and cannot also be a host of one Cloudfield server: use another machine", joined.WorkerID, joined.URL)
+	} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+		return fmt.Errorf("cannot tell whether this machine is a worker of a fleet, so it does not join a server: %w", err)
 	}
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())

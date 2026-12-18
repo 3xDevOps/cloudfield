@@ -87,7 +87,7 @@ func (e Endpoint) Client() (*http.Client, error) {
 							return nil
 						}
 					}
-					return errors.New("the machine that answered is not the fleet service this machine was given: its key does not match the pin")
+					return errWrongKey
 				},
 			},
 			DisableKeepAlives: true,
@@ -96,8 +96,16 @@ func (e Endpoint) Client() (*http.Client, error) {
 	}, nil
 }
 
+var errWrongKey = errors.New("the machine that answered is not the fleet service this machine was given: its key does not match the pin")
+
+// unanswered is a call the fleet service did not answer, or not to the
+// end: it may have carried the call out.
+type unanswered struct{ error }
+
+func (u unanswered) Unwrap() error { return u.error }
+
 // post sends req to path and decodes a 200 into reply. Any other status is
-// a *Refusal.
+// a *Refusal, and no answer, or one cut short, is unanswered.
 func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any) error {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -113,12 +121,12 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 	r.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(r)
 	if err != nil {
-		return err
+		return unanswered{err}
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, fleet.MaxReply+1))
 	if err != nil {
-		return fmt.Errorf("read the fleet service's reply: %w", err)
+		return unanswered{fmt.Errorf("read the fleet service's reply: %w", err)}
 	}
 	if len(raw) > fleet.MaxReply {
 		return fmt.Errorf("the fleet service's reply is over %d bytes", fleet.MaxReply)

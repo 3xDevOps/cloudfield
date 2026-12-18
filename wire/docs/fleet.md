@@ -135,12 +135,13 @@ report with before it reads it. The payload, in order:
 | `state` | See below |
 | `reason` | One code, or empty |
 | `cores`, `memory_bytes`, `disk_bytes` | The machine |
-| `max_rtt_us` | The worst target's median round trip. 0 when none was measured, which is never a pass |
+| `max_rtt_us` | The worst target's median round trip, rounded up to the microsecond. 0 when none was measured, which is never a pass |
 | `build_sha256` | The SHA-256 of the running binary |
 | `vms` | How many VMs the machine holds |
 | `order_id` | The drain order being served, or empty |
 | `ack_seq` | The `seq` of the last report whose whole reply the worker checked, applied and wrote to disk. 0 before the first |
 | `stale_limits` | The ids, sorted and each once, of the teams the worker serves under limits that are out of date. Left out when there are none; a report without it clears the one before. It changes nothing about the worker's state |
+| `stale_limits_overflow` | `true` when `stale_limits` leaves out teams that did not fit the report, also when none fitted. Left out otherwise |
 
 A worker reports when it starts, when its state or reason changes, and
 every 15 seconds.

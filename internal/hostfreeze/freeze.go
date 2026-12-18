@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -93,7 +94,15 @@ func newFreezer(dataDir, serverUnit, proc, group string) (*Freezer, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if _, err := hostlink.ReadLink(dataDir); err != nil {
+	// The machine joined a server or a fleet. A registration that is there
+	// and cannot be read is an error, never a machine that joined nothing.
+	if _, err := hostlink.ReadLink(dataDir); errors.Is(err, hostlink.ErrNotJoined) {
+		if _, fleetErr := fleetlink.ReadJoined(dataDir); errors.Is(fleetErr, fleetlink.ErrNotJoined) {
+			return nil, err
+		} else if fleetErr != nil {
+			return nil, fleetErr
+		}
+	} else if err != nil {
 		return nil, err
 	}
 	return &Freezer{dataDir: dataDir, group: group, command: runCommand, notify: sdNotify, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, feedEvery: feedInterval}, nil

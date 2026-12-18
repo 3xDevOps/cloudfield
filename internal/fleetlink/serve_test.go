@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -459,7 +458,7 @@ func TestADocumentThisMachineDoesNotReadIsNotAcknowledged(t *testing.T) {
 	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
 	waitFor(t, "the unread document in the status file", func() bool {
 		s, err := ReadStatus(dir)
-		return err == nil && strings.Contains(s.Error, `kind "limits", which this machine does not read`)
+		return err == nil && strings.Contains(s.Unapplied, `kind "limits", which this machine does not read`)
 	})
 	waitFor(t, "three reports", func() bool { return len(f.seen()) >= 3 })
 	for _, r := range f.seen() {
@@ -498,7 +497,7 @@ func TestTheDenyList(t *testing.T) {
 		})
 		waitFor(t, name+": the refusal in the status file", func() bool {
 			s, statusErr := ReadStatus(dir)
-			return statusErr == nil && s.Error != ""
+			return statusErr == nil && s.Unapplied != ""
 		})
 		refused, readErr := ReadJoined(dir)
 		if readErr != nil {
@@ -507,7 +506,7 @@ func TestTheDenyList(t *testing.T) {
 		f.answerWith(func(fleet.Report) (int, any) { return http.StatusOK, fleet.ReportReply{} })
 		waitFor(t, name+": a clean reply", func() bool {
 			s, statusErr := ReadStatus(dir)
-			return statusErr == nil && s.Error == ""
+			return statusErr == nil && s.Unapplied == ""
 		})
 		if joined, err = ReadJoined(dir); err != nil || joined.DenyListEnvelope != second.Envelope || joined.AckSeq <= refused.AckSeq {
 			t.Fatalf("%s: deny list number %d, ack %d (was %d while refused), %v", name, joined.DenyList.Seq, joined.AckSeq, refused.AckSeq, err)
@@ -663,35 +662,6 @@ func TestServeHandsTheDenyListOnAtTheStart(t *testing.T) {
 	}
 }
 
-// More teams than a report holds: the report still goes, with fewer.
-func TestStaleLimitsThatDoNotFitAReport(t *testing.T) {
-	shortIntervals(t)
-	f := newFakeFleet(t)
-	dir := joinTest(t, f)
-	var teams []string
-	for i := range 2000 {
-		teams = append(teams, fmt.Sprintf("t%012d", i))
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- Serve(ctx, dir, Options{
-			Machine: testMachine(t, dir, time.Millisecond), Released: func() error { return nil },
-			VMs:         func(context.Context) (int, error) { return 0, nil },
-			Capacity:    func() (int, uint64, uint64) { return 1, 1, 1 },
-			StaleLimits: func(time.Time) []string { return teams },
-		})
-	}()
-	report := waitReport(t, f, "a report", func(fleet.Report) bool { return true })
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if n := len(report.StaleLimits); n == 0 || n >= len(teams) || !slices.Equal(report.StaleLimits, teams[:n]) {
-		t.Fatalf("the report names %d of %d teams; want the first of them, as many as fit", n, len(teams))
-	}
-}
-
 func TestOrdersThisWorkerRefuses(t *testing.T) {
 	stranger := testKey(9)
 	for name, tc := range map[string]struct {
@@ -742,7 +712,7 @@ func TestOrdersThisWorkerRefuses(t *testing.T) {
 			serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
 			waitFor(t, "the refusal in the status file", func() bool {
 				s, err := ReadStatus(dir)
-				return err == nil && strings.Contains(s.Error, tc.want)
+				return err == nil && strings.Contains(s.Unapplied, tc.want)
 			})
 			waitFor(t, "three reports", func() bool { return len(f.seen()) >= 3 })
 			if mark, err := ReadDrain(dir); err != nil || mark != nil {
@@ -775,7 +745,7 @@ func TestAFloorRevokesAnOlderKey(t *testing.T) {
 	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
 	waitFor(t, "the revoked key's order to be refused", func() bool {
 		s, err := ReadStatus(dir)
-		return err == nil && strings.Contains(s.Error, "signature")
+		return err == nil && strings.Contains(s.Unapplied, "signature")
 	})
 	if mark, _ := ReadDrain(dir); mark != nil {
 		t.Fatal("an order signed by a key below the floor started a drain")
@@ -855,7 +825,7 @@ func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
 	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
 	waitFor(t, "the missing key in the status file", func() bool {
 		s, err := ReadStatus(dir)
-		return err == nil && strings.Contains(s.Error, "no usable limits key")
+		return err == nil && strings.Contains(s.Unapplied, "no usable limits key")
 	})
 	mu.Lock()
 	if len(calls) != 0 {
@@ -871,7 +841,7 @@ func TestLimitsAndSettingsGoToThePolicyCheckWithTheKeysInForce(t *testing.T) {
 	})
 	waitFor(t, "the check's refusal in the status file", func() bool {
 		s, err := ReadStatus(dir)
-		return err == nil && strings.Contains(s.Error, "older than the ones in force")
+		return err == nil && strings.Contains(s.Unapplied, "older than the ones in force")
 	})
 	for _, r := range f.seen() {
 		if r.AckSeq != 0 {
@@ -1039,7 +1009,7 @@ func TestAssignmentsLimitsAndRemovalsAreAppliedInOrderAndAgainAfterARestart(t *t
 	statusHas := func(text string) func() bool {
 		return func() bool {
 			s, err := ReadStatus(dir)
-			return err == nil && strings.Contains(s.Error, text)
+			return err == nil && strings.Contains(s.Unapplied, text)
 		}
 	}
 	want := []string{

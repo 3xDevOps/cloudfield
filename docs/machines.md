@@ -264,7 +264,7 @@ for, and so which lines can fail:
 | `swap` | no swap is on | `/proc/swaps` |
 | `mitigations` | the kernel command line turns no CPU mitigation off | `/proc/cmdline` |
 | `microcode` | every processor's microcode is at or above the minimum for its model | `/proc/cpuinfo` |
-| `disk-encryption` | the data directory's filesystem is on an encrypted block device | `/sys/dev/block/<device>/dm/uuid`, then the devices under it |
+| `disk-encryption` | the filesystem that holds the session VMs (`<data-dir>/vm`, or the data directory before that exists) is on an encrypted block device | `/sys/dev/block/<device>/dm/uuid`, then the devices under it |
 | `kvm` | `/dev/kvm` opens | `/dev/kvm` |
 | `clock` | the kernel says a time service has set the clock | `adjtimex` |
 
@@ -285,7 +285,9 @@ It writes `<data-dir>/host/drain.json`. From then on the host refuses the
 `admit` call that precedes every new session VM, and the `create` of a
 start it admitted earlier, with `this machine has been draining since
 <time> and takes no new session VM`. The VMs already on it are untouched:
-each leaves when the primary stops and destroys it.
+each leaves when the primary stops and destroys it. A VM that was being
+made when the drain began is finished and counts as on the machine from
+then on.
 `host status` counts them:
 
 ```text
@@ -344,7 +346,10 @@ data directory the other wrote.
 
    The service decides how long a token works and how often. If the
    service answered and this machine cannot accept the answer, the
-   command says the token or identity is spent: ask for a new one.
+   command says the token or identity is spent: ask for a new one. If no
+   answer arrives, or the service answers HTTP 503, the command sends
+   the join again every 5 seconds for 2 minutes, with the same key and
+   the same token or identity. Any other refusal ends it at once.
 
 3. Read the result:
 
@@ -366,8 +371,9 @@ data directory the other wrote.
 `host serve` tests the machine and sends the service a signed report
 when it starts, whenever the state changes, and every 15 seconds. A report
 holds the state, one reason code, the machine's CPU count, memory and
-data disk, the measured round trip, the SHA-256 of the running binary
-and the number of session VMs. The text of a failed check stays on the
+data disk (the filesystem that holds the session VMs), the measured
+round trip, the SHA-256 of the running binary and the number of session
+VMs. The text of a failed check stays on the
 machine, in `<data-dir>/host/fleet-status.json`, which `host status`
 prints.
 
@@ -383,11 +389,12 @@ The checks are those of [`host selftest`](#check-a-machine) under the
 profile the service set, and two more:
 
 - `build`: the SHA-256 of the running binary is the one the service
-  expects.
+  expects. It is read from the running process, so after an update that
+  has not restarted `host serve` it is still the old build's.
 - `controller_rtt`: the round trip to each machine the service names is
   at most 3 ms. The worker makes 60 TCP connections to each and takes the
-  median; the slowest target counts. The service can lower the limit and
-  cannot raise it. A target that does not answer is
+  median, rounded up to the microsecond; the slowest target counts. The
+  service can lower the limit and cannot raise it. A target that does not answer is
   `controller_unreachable`. A passing measurement is repeated every 5
   minutes, a failing one with every report.
 
@@ -400,7 +407,11 @@ workers, servers and teams the cell no longer trusts. The worker keeps
 the newest list in `<data-dir>/host/fleet.json`. Each report names the
 last reply the worker applied in full; a reply with a document it cannot
 check, or of a kind it does not read, is not applied in full, and `host
-status` prints why.
+status` prints why:
+
+```text
+the fleet service took the last report, and this machine did not apply its reply: <error>
+```
 
 A report the service denies is retried 5 minutes later; one it could not
 take is retried at the next interval.
