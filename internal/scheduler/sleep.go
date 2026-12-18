@@ -852,7 +852,7 @@ func heldAwakeLocked(e *supervised) string {
 		return "a spare session"
 	case e.helper != nil:
 		return "runs beside its session, in that session's VM"
-	case e.helpers > 0:
+	case len(e.helpers) > 0:
 		return "a subsession runs beside it, in its VM"
 	case e.status != domain.RunRunning && e.status != domain.RunNeedsAttention:
 		return "not running"

@@ -92,6 +92,16 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		}
 	}
 	active = slices.DeleteFunc(active, elsewhere)
+	beside := map[domain.RunID]bool{}
+	if s.cfg.HelperSlots != nil {
+		live, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
+		if err != nil {
+			return fmt.Errorf("scheduler: recovery: %w", err)
+		}
+		for _, slot := range live {
+			beside[slot.Run] = true
+		}
+	}
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
@@ -101,7 +111,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		recovered atomic.Int64
 	)
 	slots := make(chan struct{}, runRecoveryConcurrency)
-	for _, r := range active {
+	// A helper is taken up once the session it runs beside is.
+	var helpers []*domain.Run
+	recoverRun := func(r *domain.Run) {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
@@ -144,6 +156,18 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			slog.Info("scheduler: recovery: session done", "run", r.ID, "took", time.Since(start).Round(time.Millisecond))
 			recovered.Add(1)
 		})
+	}
+	for _, r := range active {
+		if beside[r.ID] {
+			helpers = append(helpers, r)
+			continue
+		}
+		recoverRun(r)
+	}
+	wg.Wait()
+	s.countHelpers(ctx)
+	for _, r := range helpers {
+		recoverRun(r)
 	}
 	wg.Wait()
 	s.askHeld(ctx, active)
@@ -601,6 +625,7 @@ func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outco
 // agent would keep mutating the checkout. A crash between Runtime.Create and
 // the sidecar write is reconciled through the container's creation key.
 func (s *Scheduler) recoverUnstarted(ctx context.Context, r *domain.Run) {
+	s.endLeftHelper(ctx, r.ID)
 	var (
 		cid       runtime.ID
 		sc        sidecar
@@ -702,9 +727,6 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.removeSidecar(r.ID)
 }
 func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
-	if s.leaveHelper(ctx, r) {
-		return
-	}
 	if r.Status.Terminal() {
 		if sc, err := s.readSidecar(r.ID); err == nil {
 			if cleanupErr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), r.ID); cleanupErr != nil {
@@ -715,6 +737,7 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 	}
 	sc, err := s.readSidecar(r.ID)
 	if err != nil && (r.SandboxReleasedAt == nil || !os.IsNotExist(err)) {
+		s.endLeftHelper(ctx, r.ID)
 		s.interrupt(ctx, r)
 		return
 	}
@@ -734,6 +757,10 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 			entry.lifecycleMu.Unlock()
 			s.retryDestroyPending(ctx, entry)
 		}
+		return
+	}
+	if sc.HelperHost != "" && sc.ContainerID != "" {
+		s.recoverHelper(ctx, r, sc)
 		return
 	}
 	// A session whose sandbox was confirmed gone, or was being built, stays
@@ -1386,8 +1413,13 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if acp {
 		inputRestored = maps.Clone(inputOpened)
 	}
+	var helper *helperSandbox
+	if sc.HelperHost != "" {
+		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
+	}
 	return &supervised{
-		runID: r.ID,
+		runID:  r.ID,
+		helper: helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
 		workspaceID:    r.WorkspaceID,
 		containerID:    runtime.ID(sc.ContainerID),

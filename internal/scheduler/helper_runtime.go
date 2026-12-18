@@ -44,6 +44,9 @@ type HelperRuntime interface {
 	// Attach reaches and whose end Wait reports. Every later process of
 	// the helper gets spec.Env over the VM's own environment.
 	StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error
+	// HelperMainRan reports whether the guest knows the helper's main
+	// process, running or ended.
+	HelperMainRan(ctx context.Context, id runtime.ID) (bool, error)
 	// ForgetHelper drops what the runtime keeps of a removed helper.
 	ForgetHelper(id runtime.ID)
 	// HelperUser is the user host's session runs as, which a helper of it

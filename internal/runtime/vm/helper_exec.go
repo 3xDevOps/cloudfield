@@ -86,6 +86,24 @@ func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runti
 	return nil
 }
 
+// HelperMainRan reports whether the guest knows the main process of the
+// helper id names, running or ended: one it does not know never started
+// since the VM's boot.
+func (r *Runtime) HelperMainRan(ctx context.Context, id runtime.ID) (bool, error) {
+	place, ok := helperPlace(id)
+	if !ok {
+		return false, fmt.Errorf("vm runtime: %s is not a helper", id)
+	}
+	h, err := r.vms.helper(place.key)
+	if err != nil {
+		return false, err
+	}
+	if _, err = h.Process(helperMainID(place.helper)).Status(ctx); errors.Is(err, guest.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // setHelperEnv keeps env in the VM's record as the environment of the
 // helper at place, so a server that starts later starts that helper's
 // processes as this one does. A nil env removes it.

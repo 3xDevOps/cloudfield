@@ -26,11 +26,11 @@ import (
 )
 
 // helperSandbox is where a run that is a helper runs: beside host's
-// session, in host's VM. ref and ports are set once it has its slot.
+// session, in host's VM. links, set once it has its place, names the host
+// socket each vsock port of that place reaches.
 type helperSandbox struct {
 	host  domain.RunID
-	ref   guest.HelperRef
-	ports []uint32
+	links map[uint32]string
 }
 
 const (
@@ -64,8 +64,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	s.mu.Lock()
 	sb := entry.helper
 	host, coordDir := s.runs[sb.host], entry.coordDir
-	up := host != nil && host.containerID != "" && host.workspaceID == run.WorkspaceID && !host.gone && !host.paused && !host.asleep() && !host.endingLocked() &&
-		(host.status == domain.RunRunning || host.status == domain.RunNeedsAttention)
+	up := host != nil && host.workspaceID == run.WorkspaceID && host.runsHelpersLocked()
 	var home string
 	if up {
 		home = host.home
@@ -103,8 +102,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	}
 	id := hr.HelperID(sb.host, ref)
 	s.mu.Lock()
-	sb.ref, sb.ports = ref, helperPorts(slot.Place)
-	host.helpers++
+	host.holdHelperLocked(run.ID)
 	ending := host.endingLocked()
 	s.mu.Unlock()
 	fail := func(step string, cause error) (runtime.ID, error) {
@@ -116,10 +114,13 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if ending {
 		return fail("take a place in the VM", fmt.Errorf("session %s is ending", sb.host))
 	}
-	sockets, links, err := hr.HelperSockets(spec.Mounts, sb.ports)
+	sockets, links, err := hr.HelperSockets(spec.Mounts, helperPorts(slot.Place))
 	if err != nil {
 		return fail("list the helper's sockets", err)
 	}
+	s.mu.Lock()
+	sb.links = links
+	s.mu.Unlock()
 	if err = hr.LinkHelperSockets(sb.host, links); err != nil {
 		return fail("link the helper's sockets", err)
 	}
@@ -244,8 +245,8 @@ func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit stri
 	}
 	hr.ForgetHelper(hr.HelperID(slot.Host, ref))
 	s.mu.Lock()
-	if host != nil && host.helpers > 0 {
-		host.helpers--
+	if host != nil {
+		delete(host.helpers, slot.Run)
 	}
 	s.mu.Unlock()
 	return ended, up, nil
@@ -313,50 +314,10 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 // two sessions run in. The caller holds Scheduler.mu.
 func (e *supervised) sharedVMRefusalLocked(change string) string {
 	switch {
-	case e.helpers > 0:
+	case len(e.helpers) > 0:
 		return "the session shares its VM with a subsession, so it cannot " + change + "; try again after the subsession has ended, or cancel the subsession first"
 	case e.helper != nil:
 		return "the subsession runs in its parent session's VM, so it cannot " + change
 	}
 	return ""
-}
-
-// leaveHelper reports whether r has a place beside a session, in that
-// session's VM. A server that starts takes up no such run again: it holds
-// the helper still where its guest answers, so that no process of it runs
-// on with nothing watching, leaves its tree and its place for the end its
-// session gives it, and ends the run as interrupted.
-func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
-	if s.cfg.HelperSlots == nil {
-		return false
-	}
-	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, r.ID)
-	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
-		return false
-	}
-	if err != nil {
-		slog.Warn("scheduler: read whether a session runs beside another", "run", r.ID, "error", err)
-		return false
-	}
-	if hr := s.cfg.Helpers; hr != nil {
-		bounded, cancel := context.WithTimeout(ctx, defaultHelperLimits.Quiesce)
-		g, guestErr := hr.HelperGuest(bounded, slot.Host)
-		if guestErr == nil {
-			guestErr = g.QuiesceHelper(bounded, guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation})
-		}
-		cancel()
-		if guestErr == nil {
-			// Nothing starts in a helper held still: the end its session
-			// gives it later parks what it committed and runs no commit.
-			guestErr = s.cfg.HelperSlots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperEnding, time.Now().UTC(), store.HelperStarting, store.HelperPlaced)
-		}
-		if guestErr != nil {
-			slog.Warn("scheduler: hold still a subsession left beside its session", "run", r.ID, "session", slot.Host, "error", guestErr)
-		}
-	}
-	if !r.Status.Terminal() {
-		s.interrupt(ctx, r)
-	}
-	s.removeSidecar(r.ID)
-	return true
 }

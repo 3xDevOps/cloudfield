@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,6 +21,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeHelperVMs reaches one fake guest for every session. A helper's main
@@ -32,6 +35,8 @@ type fakeHelperVMs struct {
 	mu       sync.Mutex
 	mains    map[runtime.ID]runtime.ExecSpec
 	links    map[uint32]string
+	linked   int
+	linkErr  error
 	unlinked []uint32
 }
 
@@ -44,7 +49,11 @@ func (f *fakeHelperVMs) HelperGit(context.Context, domain.RunID) (HelperGit, err
 func (f *fakeHelperVMs) LinkHelperSockets(_ domain.RunID, links map[uint32]string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.linkErr != nil {
+		return f.linkErr
+	}
 	f.links = links
+	f.linked++
 	return nil
 }
 func (f *fakeHelperVMs) UnlinkHelperSockets(_ domain.RunID, ports []uint32) {
@@ -63,6 +72,11 @@ func (f *fakeHelperVMs) StartHelperMain(_ context.Context, id runtime.ID, spec r
 	defer f.rt.mu.Unlock()
 	f.rt.containers[id] = &fakeContainer{id: id, spec: runtime.Spec{Name: string(id), User: "1000:1000"}, state: "running", done: make(chan struct{})}
 	return nil
+}
+func (f *fakeHelperVMs) HelperMainRan(_ context.Context, id runtime.ID) (bool, error) {
+	f.rt.mu.Lock()
+	defer f.rt.mu.Unlock()
+	return f.rt.containers[id] != nil, nil
 }
 func (f *fakeHelperVMs) ForgetHelper(runtime.ID) {}
 func (f *fakeHelperVMs) HelperUser(context.Context, domain.RunID) (int, int, error) {
@@ -245,18 +259,11 @@ func TestASubsessionThatDoesNotStartBesideItsSessionLeavesNoPlace(t *testing.T) 
 	}
 }
 
-// A server that starts takes up no subsession beside a session again: it
-// holds the helper still and ends the run as interrupted.
-func TestAServerRestartInterruptsASubsessionBesideItsSession(t *testing.T) {
-	t.Parallel()
-	e, _, vms := newHelperEnv(t)
-	parent := e.launchACP(t, "lead the work")
-	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.opened(t, child.ID)
-	if err = e.sched.Close(); err != nil {
+// restarted is the server that starts after e's stopped, over the same
+// store, records and runtime, once it took up what e's left.
+func (e *testEnv) restarted(t *testing.T) *Scheduler {
+	t.Helper()
+	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
 	cfg := e.cfg
@@ -273,25 +280,168 @@ func TestAServerRestartInterruptsASubsessionBesideItsSession(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("recovery did not finish")
 	}
-	if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status != domain.RunInterrupted {
-		t.Fatalf("subsession after the restart = %+v, %v; want interrupted", got, getErr)
+	return next
+}
+
+// A server that starts takes up a subsession beside its session where the
+// last one left it: it links the helper's sockets again, reaches the agent
+// its keeper kept, and counts the helper beside its session, so the
+// session stays awake and the subsession's end parks its work.
+func TestAServerRestartTakesUpASubsessionBesideItsSession(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := vms.guest.made(); got[len(got)-1] != "quiesce" {
-		t.Fatalf("guest calls = %v, want the helper held still last", got)
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	vms.mu.Lock()
+	links, linked := vms.links, vms.linked
+	vms.mu.Unlock()
+	calls := len(vms.guest.made())
+
+	next := e.restarted(t)
+	waitFor(t, "the subsession's agent to be reached again", func() bool { return next.acp.session(child.ID) != nil })
+	if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after the restart = %+v, %v; want it open", got, getErr)
 	}
-	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding {
-		t.Fatalf("slot after the restart = %s, want it kept as one held still", slot.State)
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced {
+		t.Fatalf("slot after the restart = %s, want placed", slot.State)
+	}
+	vms.mu.Lock()
+	relinked, again := vms.links, vms.linked
+	vms.mu.Unlock()
+	if again != linked+1 || !maps.Equal(relinked, links) {
+		t.Fatalf("sockets linked %d times as %v, want once more than %d and as before, %v", again, relinked, linked, links)
+	}
+	if got := vms.guest.made(); len(got) != calls {
+		t.Fatalf("the restart made the guest calls %v, want none: the helper stands", got[calls:])
+	}
+	next.mu.Lock()
+	host, helper := next.runs[parent.ID], next.runs[child.ID]
+	awake := heldAwakeLocked(host)
+	beside := helper != nil && helper.helper != nil && helper.helper.host == parent.ID
+	next.mu.Unlock()
+	if !strings.Contains(awake, "subsession") || !beside {
+		t.Fatalf("after the restart the session is held awake for %q and the subsession is beside it = %v; want both", awake, beside)
+	}
+
+	if err = next.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := vms.guest.made(), []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls:], want) {
+		t.Fatalf("guest calls of the subsession's end = %v, want %v", got[calls:], want)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the subsession's end = %s, want removed", slot.State)
+	}
+	next.mu.Lock()
+	awake = heldAwakeLocked(next.runs[parent.ID])
+	next.mu.Unlock()
+	if strings.Contains(awake, "subsession") {
+		t.Fatalf("the session is still held awake for an ended subsession: %s", awake)
+	}
+}
+
+// A subsession the starting server cannot take up ends as interrupted, by
+// the end that parks its work and frees its place, and its session stays
+// open.
+func TestAServerRestartEndsASubsessionItCannotTakeUp(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	calls := len(vms.guest.made())
+	vms.mu.Lock()
+	vms.linkErr = errors.New("the port is taken")
+	vms.mu.Unlock()
+
+	next := e.restarted(t)
+	waitFor(t, "the subsession to end as interrupted", func() bool {
+		got, getErr := e.db.GetRun(t.Context(), child.ID)
+		return getErr == nil && got.Status == domain.RunInterrupted && e.slot(t, child.ID).State == store.HelperRemoved
+	})
+	if got, want := vms.guest.made(), []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls:], want) {
+		t.Fatalf("guest calls after the restart = %v, want the end's %v", got[calls:], want)
 	}
 	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
 		t.Fatalf("session after the restart = %+v, %v; want it open", got, getErr)
 	}
-	if err = next.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
-		t.Fatal(err)
+	next.mu.Lock()
+	awake := heldAwakeLocked(next.runs[parent.ID])
+	next.mu.Unlock()
+	if strings.Contains(awake, "subsession") {
+		t.Fatalf("the session is held awake for a subsession that ended: %s", awake)
 	}
-	if got, want := vms.guest.made(), []string{"quiesce", "quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
-		t.Fatalf("guest calls = %v, want the session's end to park and remove the helper the restart left", got)
-	}
-	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
-		t.Fatalf("slot after the session's end = %s, want removed", slot.State)
+}
+
+// A helper whose launch the last server did not finish has no record. The
+// starting server frees its place, and leaves its tree behind only when
+// the guest says no process of it ever ran.
+func TestAServerRestartEndsAHelperWhoseLaunchDidNotFinish(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		ran  bool
+		want string
+		last []string
+	}{
+		{name: "no process ran", want: store.HelperRemoved, last: []string{"quiesce", "park run", "park-discard run", "copy", "remove"}},
+		{name: "its main process ran", ran: true, want: store.HelperEnding, last: []string{"quiesce", "park run"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, vms := newHelperEnv(t)
+			parent := e.launchACP(t, "lead the work")
+			child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.opened(t, child.ID)
+			if err = e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			slot := e.slot(t, child.ID)
+			if err = e.cfg.HelperSlots.MoveHelperSlot(t.Context(), child.ID, slot.Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Remove(e.sched.sidecarPath(child.ID)); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ran {
+				rt.mu.Lock()
+				delete(rt.containers, vms.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID)}))
+				rt.mu.Unlock()
+			}
+			// The session's checkout does not take the tree.
+			vms.guest.fail = func(call string, _ int) error {
+				if call == "park "+string(child.ID) {
+					return status.Error(codes.FailedPrecondition, "the checkout moved")
+				}
+				return nil
+			}
+			calls := len(vms.guest.made())
+
+			e.restarted(t)
+			if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status != domain.RunInterrupted {
+				t.Fatalf("subsession after the restart = %+v, %v; want interrupted", got, getErr)
+			}
+			last := make([]string, len(tc.last))
+			for i, call := range tc.last {
+				last[i] = strings.Replace(call, "run", string(child.ID), 1)
+			}
+			if got := vms.guest.made(); !slices.Equal(got[calls:], last) {
+				t.Fatalf("guest calls after the restart = %v, want %v", got[calls:], last)
+			}
+			if got := e.slot(t, child.ID); got.State != tc.want {
+				t.Fatalf("slot after the restart = %s, want %s", got.State, tc.want)
+			}
+		})
 	}
 }

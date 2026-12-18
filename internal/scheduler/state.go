@@ -417,8 +417,12 @@ type sidecar struct {
 	RunID string `json:"run_id"`
 	// TerminalMember identifies a member-terminal reference kept outside the
 	// run sidecar directory. It is never populated for run supervision.
-	TerminalMember   string            `json:"terminal_member,omitempty"`
-	ContainerID      string            `json:"container_id"`
+	TerminalMember string `json:"terminal_member,omitempty"`
+	ContainerID    string `json:"container_id"`
+	// HelperHost is the session a run that is a helper runs beside, and
+	// HelperLinks the host socket each vsock port of its place reaches.
+	HelperHost       domain.RunID      `json:"helper_host,omitempty"`
+	HelperLinks      map[uint32]string `json:"helper_links,omitempty"`
 	WorkspaceID      string            `json:"workspace_id"`
 	Mode             domain.LaunchMode `json:"mode,omitempty"`
 	AppServer        bool              `json:"app_server,omitempty"`
@@ -595,9 +599,16 @@ func (e *supervised) sidecar() sidecar {
 	if t := e.answeredAt; !t.IsZero() {
 		answeredAt = &t
 	}
+	var helperHost domain.RunID
+	var helperLinks map[uint32]string
+	if e.helper != nil {
+		helperHost, helperLinks = e.helper.host, e.helper.links
+	}
 	return sidecar{
 		RunID:               string(e.runID),
 		ContainerID:         string(e.containerID),
+		HelperHost:          helperHost,
+		HelperLinks:         helperLinks,
 		WorkspaceID:         string(e.workspaceID),
 		Mode:                e.launchMode,
 		AppServer:           e.appServer,
