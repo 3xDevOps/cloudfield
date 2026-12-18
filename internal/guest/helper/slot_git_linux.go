@@ -218,9 +218,10 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 		return nil, status.Errorf(codes.FailedPrecondition, "helper %s is %s: quiesce it first", rec.Run, rec.State)
 	}
 	marker := parkedPath(s.slots.records, rec.Run, tree.Key)
-	if head, readErr := os.ReadFile(marker); readErr == nil {
-		return &guestpb.ParkReply{Head: string(head)}, nil
-	} else if !errors.Is(readErr, fs.ErrNotExist) {
+	// A marker of an earlier quiesce says nothing of the tree now.
+	if parked, head, readErr := readParked(marker); readErr == nil && parked == rec.Quiesces {
+		return &guestpb.ParkReply{Head: head}, nil
+	} else if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
 		return nil, status.Errorf(codes.Internal, "read %s: %v", marker, readErr)
 	}
 	head := ""
@@ -230,7 +231,7 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 			return nil, status.Errorf(codes.FailedPrecondition, "park tree %s: %v", tree.Key, err)
 		}
 	}
-	if err = replaceAtomically(marker, []byte(head)); err != nil {
+	if err = replaceAtomically(marker, parkedMark(rec.Quiesces, head)); err != nil {
 		return nil, status.Errorf(codes.Internal, "record that tree %s is parked: %v", tree.Key, err)
 	}
 	return &guestpb.ParkReply{Head: head}, nil

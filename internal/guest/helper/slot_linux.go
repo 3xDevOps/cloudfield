@@ -73,6 +73,10 @@ type slotRecord struct {
 	Files       []slotFile     `json:"files,omitempty"`
 	// Private are the directories the slot gets one of its own over.
 	Private []string `json:"private,omitempty"`
+	// Quiesces counts the times the slot went from active to quiesced. A
+	// parked marker names the one it was made in and stands for no other:
+	// the slot may have run in between.
+	Quiesces uint64 `json:"quiesces,omitempty"`
 }
 
 // slotTree is one tree of a slot: a linked worktree on Branch, cut from
@@ -115,6 +119,25 @@ func slotRecordPath(dir, run string) string { return filepath.Join(dir, run+".js
 // leaves once the tree is cut. branchPath holds the commit the git service
 // last gave that checkout's copy of the branch.
 func parkedPath(dir, run, key string) string { return filepath.Join(dir, run+".parked."+key) }
+
+// parkedMark is what a parked marker holds: the quiesce the tree was parked
+// in and the commit its branch has in the checkout.
+func parkedMark(quiesces uint64, head string) []byte {
+	return []byte(strconv.FormatUint(quiesces, 10) + " " + head)
+}
+
+func readParked(path string) (quiesces uint64, head string, err error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, "", err
+	}
+	count, head, _ := strings.Cut(string(data), " ")
+	if quiesces, err = strconv.ParseUint(count, 10, 64); err != nil {
+		return 0, "", fmt.Errorf("read %s: %w", path, err)
+	}
+	return quiesces, head, nil
+}
+
 func cutPath(dir, run, key string) string    { return filepath.Join(dir, run+".cut."+key) }
 func branchPath(dir, run, key string) string { return filepath.Join(dir, run+".branch."+key) }
 
@@ -184,6 +207,8 @@ type slot struct {
 	op    sync.RWMutex
 	rec   slotRecord
 	state slotState
+	// quiesces is the record's Quiesces as it stands.
+	quiesces uint64
 	// gone is set once the slot left the table: a call that waited for op
 	// meanwhile holds a slot that is no longer the run's.
 	gone bool
@@ -203,7 +228,7 @@ type slot struct {
 // recorded is the slot's record in state.
 func (s *slot) recorded(state slotState) slotRecord {
 	rec := s.rec
-	rec.State = state
+	rec.State, rec.Quiesces = state, s.quiesces
 	return rec
 }
 
@@ -258,7 +283,7 @@ func newSlots(records string, procs *processes, cfg guest.Config, system slotSys
 		return nil, err
 	}
 	for _, rec := range recs {
-		t.byRun[rec.Run] = &slot{rec: rec, state: rec.State}
+		t.byRun[rec.Run] = &slot{rec: rec, state: rec.State, quiesces: rec.Quiesces}
 	}
 	return t, nil
 }
@@ -562,10 +587,12 @@ func (t *slots) quiesce(ctx context.Context, ref *guestpb.HelperRef) error {
 		return fmt.Errorf("%w: helper %s is being removed", errPaused, s.rec.Run)
 	}
 	if s.state == slotActive {
-		if err = writeSlotRecord(t.records, s.recorded(slotQuiesced)); err != nil {
+		rec := s.recorded(slotQuiesced)
+		rec.Quiesces++
+		if err = writeSlotRecord(t.records, rec); err != nil {
 			return err
 		}
-		s.state = slotQuiesced
+		s.state, s.quiesces = slotQuiesced, rec.Quiesces
 	}
 	if !s.ready {
 		return nil
@@ -596,8 +623,10 @@ func (t *slots) remove(ctx context.Context, ref *guestpb.HelperRef) error {
 		return fmt.Errorf("%w: quiesce helper %s first", errPaused, s.rec.Run)
 	case slotQuiesced:
 		for _, tree := range s.rec.Trees {
-			if _, statErr := os.Stat(parkedPath(t.records, s.rec.Run, tree.Key)); statErr != nil {
-				return fmt.Errorf("%w: tree %s of helper %s is not parked: %v", errPaused, tree.Key, s.rec.Run, statErr)
+			// A park that began before the helper last ran may end late:
+			// what it left stands for another quiesce.
+			if parked, _, readErr := readParked(parkedPath(t.records, s.rec.Run, tree.Key)); readErr != nil || parked != s.quiesces {
+				return fmt.Errorf("%w: tree %s of helper %s is not parked since the helper was quiesced: %v", errPaused, tree.Key, s.rec.Run, readErr)
 			}
 		}
 		if err = writeSlotRecord(t.records, s.recorded(slotRemoving)); err != nil {

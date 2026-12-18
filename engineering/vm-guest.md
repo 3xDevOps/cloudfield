@@ -1943,7 +1943,7 @@ it. Then, as the checkout's owner, it fetches the branch's objects from
 the tree's repository and moves the checkout's branch with
 `git update-ref <ref> <new> <old>`, which git refuses once the checkout
 put the branch elsewhere, and leaves the marker
-`helpers/<run>.parked.<key>` with the commit. A park that fails changes
+`helpers/<run>.parked.<key>` with the quiesce it parked in and the commit. A park that fails changes
 nothing of the tree. A repeat after one that stopped between the move and
 the marker finds the branch at the tree's commit and ends there.
 
@@ -1962,7 +1962,14 @@ records that the helper takes no more processes and freezes it, so its
 trees hold still for `Park`. A thaw of a quiesced helper makes it active
 again and removes its park markers.
 
-`RemoveHelper` needs a quiesced helper and a park marker for every tree.
+The record counts the helper's quiesces, and a park marker names the one
+its park read from the record. PID 1 and the git service are two
+processes, so a park may end after its caller gave up and the helper ran
+on: its marker then names an earlier quiesce, `RemoveHelper` does not
+take it, and the next `Park` parks again.
+
+`RemoveHelper` needs a quiesced helper and, for every tree, a park marker
+of the quiesce it is in.
 It records `removing`, kills the helper's cgroup and holder, waits for the
 cgroup to empty, closes the sockets, removes the link, mounts, trees and
 directories, and lists the incarnation in `helpers/retired.json`. A

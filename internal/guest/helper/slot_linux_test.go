@@ -60,6 +60,20 @@ func helperStart(run, incarnation string) *guestpb.StartHelperRequest {
 	}
 }
 
+// markParked leaves what a park of run's tree leaves in the quiesce the
+// helper is in.
+func markParked(t *testing.T, table *slots, run string) {
+	t.Helper()
+	table.mu.Lock()
+	s := table.byRun[run]
+	table.mu.Unlock()
+	s.op.RLock()
+	defer s.op.RUnlock()
+	if err := replaceAtomically(parkedPath(table.records, run, run+"-tree"), parkedMark(s.quiesces, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func mark(t *testing.T, path string) {
 	t.Helper()
 	if err := replaceAtomically(path, []byte("x")); err != nil {
@@ -118,7 +132,7 @@ func TestHelperCallsAreFencedByIncarnation(t *testing.T) {
 	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) || len(vm.cleared) != 0 {
 		t.Fatalf("removing an unparked tree: %v, cleared %v", err, vm.cleared)
 	}
-	mark(t, parkedPath(records, "a", "a-tree"))
+	markParked(t, table, "a")
 	// A thaw gives the tree back to the helper, so what was parked no
 	// longer stands for it.
 	if err = table.setFrozen(ctx, ref, false); err != nil {
@@ -130,7 +144,7 @@ func TestHelperCallsAreFencedByIncarnation(t *testing.T) {
 	if err = table.remove(ctx, ref); !errors.Is(err, errPaused) {
 		t.Fatalf("removing a tree parked before the helper ran on: %v", err)
 	}
-	mark(t, parkedPath(records, "a", "a-tree"))
+	markParked(t, table, "a")
 	if err = table.remove(ctx, ref); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +193,7 @@ func TestRemovalCutShortEndsAfterABoot(t *testing.T) {
 	if err = table.quiesce(ctx, req.GetHelper()); err != nil {
 		t.Fatal(err)
 	}
-	mark(t, parkedPath(records, "a", "a-tree"))
+	markParked(t, table, "a")
 	vm.fail = errors.New("the disk is busy")
 	table.system.clear = func(context.Context, *slots, *slot) error { return vm.fail }
 	if err = table.remove(ctx, req.GetHelper()); err == nil {
@@ -325,7 +339,11 @@ func newTreeHost(t *testing.T) *treeHost {
 func (h *treeHost) state(t *testing.T, run string, state slotState) {
 	t.Helper()
 	rec := h.recs[run]
+	if state == slotQuiesced && rec.State == slotActive {
+		rec.Quiesces++
+	}
 	rec.State = state
+	h.recs[run] = rec
 	if err := writeSlotRecord(h.svc.slots.records, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -578,7 +596,7 @@ func parkedHelper(t *testing.T, table *slots, run, incarnation string) *guestpb.
 	if err := table.quiesce(t.Context(), req.GetHelper()); err != nil {
 		t.Fatal(err)
 	}
-	mark(t, parkedPath(table.records, run, run+"-tree"))
+	markParked(t, table, run)
 	return req.GetHelper()
 }
 
@@ -892,5 +910,69 @@ func TestTheProcessLimitLeavesTheAgentRoomBesideFullHelpers(t *testing.T) {
 				t.Errorf("helpers %v, limit %d: work, helpers and session are capped at %q, want %q", helpers, limit, got, want)
 			}
 		}
+	}
+}
+
+func TestAParkOfAnEarlierQuiesceRemovesNothing(t *testing.T) {
+	ctx := t.Context()
+	table, _, resume := pausedClear(t, t.TempDir())
+	close(resume)
+	ref := helperStart("a", "one").GetHelper()
+	if err := table.start(ctx, helperStart("a", "one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.quiesce(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	// A park begins, and its caller gives up on it.
+	late := parkedMark(table.byRun["a"].quiesces, "")
+	// The helper runs on and is quiesced again; a repeat of that changes
+	// nothing.
+	if err := table.setFrozen(ctx, ref, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := table.quiesce(ctx, ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only now the park ends.
+	if err := replaceAtomically(parkedPath(table.records, "a", "a-tree"), late); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.remove(ctx, ref); !errors.Is(err, errPaused) {
+		t.Fatalf("a removal on a park from before the helper ran on: %v", err)
+	}
+	markParked(t, table, "a")
+	if err := table.remove(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParkAfterTheHelperRanOnParksAgain(t *testing.T) {
+	if !apartFromTheReaper(t) {
+		return
+	}
+	ctx, h := t.Context(), newTreeHost(t)
+	if _, err := h.svc.Cut(ctx, h.cut("a")); err != nil {
+		t.Fatal(err)
+	}
+	h.state(t, "a", slotQuiesced)
+	first, err := h.svc.Park(ctx, h.park("a", false))
+	if err != nil || first.GetHead() != h.base {
+		t.Fatalf("the first park: %v, head %s", err, first.GetHead())
+	}
+	// The marker stays, as when the thaw came before the park ended.
+	h.state(t, "a", slotActive)
+	runGit(t, h.files("a"), "commit", "--quiet", "--allow-empty", "-m", "later work")
+	want := runGit(t, h.files("a"), "rev-parse", "HEAD")
+	h.state(t, "a", slotQuiesced)
+	reply, err := h.svc.Park(ctx, h.park("a", false))
+	if err != nil || reply.GetHead() != want {
+		t.Fatalf("the park after the helper ran on: %v, head %s, want %s", err, reply.GetHead(), want)
+	}
+	quiesces, head, err := readParked(parkedPath(h.svc.slots.records, "a", "a-tree"))
+	if err != nil || quiesces != h.recs["a"].Quiesces || head != want {
+		t.Fatalf("the marker names quiesce %d and %s, %v; want %d and %s", quiesces, head, err, h.recs["a"].Quiesces, want)
 	}
 }
