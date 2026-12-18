@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
 const keeperSocket = keeperRoot + "/k1/keeper.sock"
@@ -278,5 +280,49 @@ func TestAConnectThatEndedWhileItResolvedAnswersItsEnd(t *testing.T) {
 	}
 	if err := table.connectHelper(ctx, helperStart("a", "one").GetHelper(), "late", keeperSocket); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a call that ended while it resolved a path the VM lacks: %v", err)
+	}
+}
+
+func TestAnInputCloseAfterThePeerClosedIsAccepted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.sock")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	procs := newProcesses(nil)
+	p, err := procs.connect(t.Context(), "c", path, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The close waits for the input, the peer replies and closes, and the
+	// pump ends; the connection's own close of its input waits behind.
+	p.stdinMu.Lock()
+	closed := make(chan error, 1)
+	go func() {
+		_, writeErr := (&service{procs: procs}).Write(t.Context(), &guestpb.WriteRequest{Id: "c", Close: true})
+		closed <- writeErr
+	}()
+	parked(t, "the close", waitsFor("sync.(*Mutex).Lock", "(*process).closeInput(", "(*service).Write("))
+	if _, err = io.WriteString(peer, "the whole reply"); err != nil {
+		t.Fatal(err)
+	}
+	_ = peer.Close()
+	within(t, "the pump's end", func() { <-p.done })
+	parked(t, "the connection's close", waitsFor("sync.(*Mutex).Lock", "(*process).closeInput(", "(*processes).connect.func"))
+	p.stdinMu.Unlock()
+	within(t, "the close", func() { err = <-closed })
+	if err != nil {
+		t.Fatalf("closing the input after the peer closed: %v", err)
+	}
+	if _, got, eof, readErr := p.stdout.readAt(t.Context(), 0, 1<<10); readErr != nil || string(got) != "the whole reply" || eof {
+		t.Fatalf("the reply reads %q, end %v: %v", got, eof, readErr)
+	}
+	if _, rest, eof, readErr := p.stdout.readAt(t.Context(), int64(len("the whole reply")), 1<<10); readErr != nil || !eof || len(rest) != 0 {
+		t.Fatalf("after the reply the stream holds %q, end %v: %v", rest, eof, readErr)
 	}
 }
