@@ -233,7 +233,9 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	// recreate an owner between stopping the terminal and deleting its home.
 	// Lock order is terminal lifecycle -> cache; never call StopTerminal while
 	// holding the cache lock.
-	var keyErr, linearErr, slackErr, connectionErr error
+	var keyErr, linearErr, slackErr, connectionErr, dropErr, lostErr error
+	cancelCleanUp := context.CancelFunc(func() {})
+	defer func() { cancelCleanUp() }()
 	remove := func() error {
 		stopped := false
 		err := s.cfg.Runs.WithStoppedTerminal(ctx, id, func() error {
@@ -255,12 +257,19 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 			if prefs := s.cfg.Services.Preferences; prefs != nil {
 				deleteMember = prefs.DeleteMember
 			}
+			markOwnClose(ctx, func(c connIdentity) bool { return c.member == id })
 			if err := deleteMember(ctx, id, member); err != nil {
 				return memberGuardError(err, id, "delete", "removing")
 			}
 			deleted = true
 			noteChange(ctx)
+			// What follows the delete, here and after remove returns,
+			// finishes even if the caller's connection closes.
+			ctx, cancelCleanUp = context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
 			s.accessChanged()
+			// What takes access away goes before the slow clean-up.
+			dropErr = dropInvitations(ctx, ids, accounts)
+			lostErr = s.endLostAutoAllow(ctx, protocol.MethodMemberRemove)
 			s.cfg.Runs.ForgetOMPAccount(ctx, id)
 			if err := s.removeAssistant(ctx, id); err != nil {
 				slog.Warn("sshd: member assistant cleanup failed", "member", id, "error", err)
@@ -334,10 +343,9 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 		}
 	}
 	s.closeConnsAfterReply(ctx, func(c connIdentity) bool { return c.member == id })
-	dropErr := dropInvitations(ctx, ids, accounts)
 	s.notifyDirectory()
 	s.publishDroppedDevices(ctx, member, ids, devs)
-	errs := []error{s.endLostAutoAllow(ctx, protocol.MethodMemberRemove), slackErr}
+	errs := []error{lostErr, slackErr}
 	if dropErr != nil {
 		errs = append(errs, fmt.Errorf("the open invitations naming its GitHub accounts are not: %w", dropErr))
 	}

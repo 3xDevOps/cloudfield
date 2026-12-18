@@ -67,16 +67,19 @@ func (s *Scheduler) UseHoldChanged(f func(run domain.RunID, messages []string) e
 	s.holdChanged = f
 }
 
-func (s *Scheduler) changedHold(run domain.RunID, messages ...string) {
+// changedHold reports whether the room recorded why messages wait.
+func (s *Scheduler) changedHold(run domain.RunID, messages ...string) bool {
 	s.mu.Lock()
 	f := s.holdChanged
 	s.mu.Unlock()
 	if f == nil || len(messages) == 0 {
-		return
+		return false
 	}
 	if err := f(run, messages); err != nil {
 		slog.Warn("scheduler: record why held messages wait", "run", run, "error", err)
+		return false
 	}
+	return true
 }
 
 // unpark starts handing the prompts parked for run to the conversation that
@@ -178,8 +181,9 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 // and the next is tried.
 // settle is told once whether the agent's command took it: it then counts
 // as delivered, and otherwise is given back to the front of the hold, which
-// its row says again, or told why the give-back was refused.
-func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
+// its row says again, or told why the give-back was refused. It reports
+// false while the row of a given-back message does not say why it waits.
+func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool) bool) {
 	for {
 		s.parkedMu.Lock()
 		q := s.parked[run]
@@ -187,7 +191,7 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 		// terminal, as one sent while it runs does.
 		if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
 			s.parkedMu.Unlock()
-			return "", "", func(bool) {}
+			return "", "", func(bool) bool { return true }
 		}
 		p := q.prompts[0]
 		q.prompts = q.prompts[1:]
@@ -202,16 +206,20 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 			continue
 		}
 		s.changedHold(run, id)
-		var once sync.Once
-		return id, p.prompt.TextWithAttachments(), func(rode bool) {
-			once.Do(func() { s.settleBoot(run, p, rode) })
+		var (
+			once  sync.Once
+			saved bool
+		)
+		return id, p.prompt.TextWithAttachments(), func(rode bool) bool {
+			once.Do(func() { saved = s.settleBoot(run, p, rode) })
+			return saved
 		}
 	}
 }
 
 // settleBoot settles p, which bootPrompt took for the command of run's new
-// agent, once that command took it or not.
-func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) {
+// agent, once that command took it or not, and reports what settle does.
+func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) bool {
 	id := p.prompt.MessageID
 	var refused error
 	switch {
@@ -225,7 +233,7 @@ func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) {
 		if p.delivered != nil {
 			p.delivered(refused)
 		}
-		return
+		return true
 	}
 	s.parkedMu.Lock()
 	if q := s.parked[run]; q == nil {
@@ -234,7 +242,7 @@ func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) {
 		q.prompts = append([]parkedPrompt{p}, q.prompts...)
 	}
 	s.parkedMu.Unlock()
-	s.changedHold(run, id)
+	return s.changedHold(run, id)
 }
 
 // dropEmptyHold removes run's hold once nothing is left in it: an empty hold
