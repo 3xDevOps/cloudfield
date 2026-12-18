@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { resumeBackgroundFeature, type RoomMessage } from '@/lib/types'
+import { resumeBackgroundFeature, type RoomMessage, type RunParks } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { isTerminal, pruneRuns, type RunRecord } from '@/store/runs'
@@ -133,10 +133,17 @@ export const pillHint: Record<Pill, string> = {
   ask: 'Asks a side question. The agent keeps working, and the question stays out of its conversation.',
 }
 
-/** The line under the box of an open session with no sandbox, or whose old one is being freed; `typing` starts one too. */
-export function noSandboxHint(run: RunRecord, typing: boolean): string {
+/**
+ * The line under the box of an open session with no sandbox, or whose old one is being freed. `typing` starts one too.
+ * `parks`: what the session's own member read of its parked checkouts, which a new sandbox starts from or waits on.
+ */
+export function noSandboxHint(run: RunRecord, typing: boolean, parks?: RunParks): string {
+  if (parks?.incomplete) {
+    return `The checkout is not parked yet. ${typing ? 'Start typing, or press Resume, to start a new sandbox once parking finishes.' : 'Resume starts a new sandbox once parking finishes.'}`
+  }
   const gone = run.sandbox?.state === 'releasing' ? 'The old sandbox is being freed.' : 'The session has no sandbox.'
-  return `${gone} ${typing ? 'Start typing, or press Resume, to build a new one on its branch.' : 'Resume starts a new one on its branch.'}`
+  const from = !parks?.parked.length ? 'on its branch' : parks.parked.some((p) => !p.readable) ? 'from the last recorded commit' : 'from the parked checkout'
+  return `${gone} ${typing ? `Start typing, or press Resume, to build a new one ${from}.` : `Resume starts a new one ${from}.`}`
 }
 
 /** The line under the box of an ended session, whose send resumes it first. */

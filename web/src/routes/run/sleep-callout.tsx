@@ -29,6 +29,7 @@ import { useResumeAction } from '@/routes/run/resume-action'
 import { typingWakes } from '@/routes/run/typing'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 // The session's record carries no time a start or an end began, so the elapsed time counts from when this page first saw it.
@@ -257,10 +258,12 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   const [error, setError] = useState<string>()
   const [open, setOpen] = useState(false)
   const aboutID = useId()
+  const parks = useParks(run)
   const since = run.asleep_since
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
-  if (run.sandbox?.state === 'releasing') return <EndingLine run={run} resumesAfter={false} resume={noComposer} />
+  // The parked checkout banner says where an unfinished park stands, and this line would call it under way.
+  if (run.sandbox?.state === 'releasing') return parks?.incomplete ? null : <EndingLine run={run} resumesAfter={false} resume={noComposer} />
   if (run.sandbox?.state === 'ending') {
     return <EndingLine run={run} resumesAfter={maySteer && !canResumeEnded(run, cap) && canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap)} />
   }

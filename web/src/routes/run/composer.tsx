@@ -37,6 +37,7 @@ import { useStore } from '@/store'
 import { assistantSwitchOn } from '@/store/assistant'
 import { useCapability, useSelf } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
+import { useParks } from '@/store/parks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { sessionLease } from '@/store/session-stream'
 import { backgroundWait } from '@/store/sessions'
@@ -491,12 +492,13 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   const { uploading, uploadError } = images
   const control = useComposerControl(run, agent)
   const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
+  const parks = useParks(run)
   const noSandbox = ended || run.sandbox?.state === 'none' || run.sandbox?.state === 'releasing'
   const startFailed = !ended && run.sandbox?.state === 'none' && Boolean(run.sandbox.error)
   const kept = keptCheckout(run)
   const pill: Pill = side !== null ? 'ask' : noSandbox && body.trim() ? 'resume-send' : noSandbox && !startFailed && !ended && !kept ? 'resume' : 'send'
   const hint = side !== null ? askHint : ended ? endedHint(run) : noSandbox
-    ? pill === 'resume' ? noSandboxHint(run, typingWakes(run, paused) !== undefined) : pillHint['resume-send']
+    ? pill === 'resume' ? noSandboxHint(run, typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']
     : control.hint ?? (agentNotRunning(run)
       ? 'The agent is not running, so the message waits until it starts.'
       : 'Sends to the agent’s terminal.')
@@ -607,6 +609,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const session = useStore((s) => s.acpSessions[run.id])
   const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
+  const parks = useParks(run)
   const control = useComposerControl(run, agent)
   const coarse = useMediaQuery(coarsePointer)
   const draft = useComposerDraft(run.id)
@@ -801,7 +804,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
   const pillDisabled = busy || askDisabled || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : ''))
+  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : ''))
   const showHint = connecting ? hasContent : pill === 'ask' ? askDisabled : noSandbox ? !startFailed && !kept && !docked : !collapsed && Boolean(control.hint)
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
