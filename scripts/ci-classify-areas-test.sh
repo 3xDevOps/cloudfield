@@ -132,6 +132,7 @@ internal/secretscreen: pure text, the secret screening of what internal/carry re
 internal/carry/credscan: the git configuration scan internal/carry, the scheduler, gitengine and the guest helper run, the same for Docker and VMs; their unit tests cover it without a VM
 internal/carry/reason: the words of the carried-session decision, data only
 internal/class: pure classification of calls, questions and permission requests, the same for Docker and VMs
+internal/operator: parses the same local settings and resolves the same limits for every runtime without starting a VM
 internal/scheduler: the vm list names the files that restart a killed agent and start its keeper, which the KVM tests in it cover; a change elsewhere in it waits for the nightly VM run
 internal/acphost: the ACP client, the same over Docker and VMs
 internal/acphost/acpmock: the mock agent the scheduler tests run

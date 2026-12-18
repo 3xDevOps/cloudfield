@@ -21,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -200,7 +201,7 @@ var capCases = []ruleCase{
 		checkedFirst("at a start", 0, b.a.team, unitA, 16*gib)
 		checkedFirst("at a start", 0, b.b.team, unitB, 16*gib)
 
-		lower := b.limitsOf(b.a.team, 2, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 4 * gib })
+		lower := b.limitsOf(b.a.team, 2, func(d *limitsv1.Document) { d.Limits.MemoryBytes = 4 * gib })
 		fails = errors.New("the team's memory is not ready for the cap")
 		before := calls()
 		refused(t, "limits whose cap the check refuses", b.policy(signed.Limits, lower), fails)
@@ -261,7 +262,7 @@ var capCases = []ruleCase{
 
 		// No cap, no check: a limit of 0, and a machine with the cap
 		// switched off.
-		none := b.limitsOf(b.a.team, 3, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 0 })
+		none := b.limitsOf(b.a.team, 3, func(d *limitsv1.Document) { d.Limits.MemoryBytes = 0 })
 		fails = errors.New("not asked")
 		if err := b.policy(signed.Limits, none); err != nil || !slices.Contains(u.last(unitA), "MemoryMax=infinity") {
 			t.Errorf("limits with no memory limit: %v, slice set to %v", err, u.last(unitA))
@@ -300,7 +301,7 @@ var afterCapCases = []ruleCase{
 			}
 		}
 		limits := func(seq uint64, memory int64) string {
-			return b.limitsOf(b.a.team, seq, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = memory })
+			return b.limitsOf(b.a.team, seq, func(d *limitsv1.Document) { d.Limits.MemoryBytes = memory })
 		}
 		inOrder("at a start", 0, 16*gib)
 
@@ -365,7 +366,7 @@ var afterCapCases = []ruleCase{
 			t.Fatal(err)
 		}
 		inOrder("limits with no memory limit", from, 0)
-		if err = b.w.Destroy(b.link(b.a), "a1"); err != nil {
+		if err = b.w.Destroy(b.link(b.a), "a1", 1); err != nil {
 			t.Fatal(err)
 		}
 		b.withdraw(b.a.team, 2)
@@ -387,7 +388,7 @@ var afterCapCases = []ruleCase{
 		u, _ := slicesOn(t, b, &fails)
 		b.restart()
 		unitA := u.unit(t, b.a.team)
-		lower := b.limitsOf(b.a.team, 2, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 4 * gib })
+		lower := b.limitsOf(b.a.team, 2, func(d *limitsv1.Document) { d.Limits.MemoryBytes = 4 * gib })
 		settings := seal(t, b, signed.Settings, signedSettings)
 
 		// Team A's lower cap waits for its check. Settings arrive, and
@@ -471,7 +472,7 @@ var guardCases = []ruleCase{
 		b.restart()
 		unitA := u.unit(t, b.a.team)
 		frozen, thawed := "frozen "+b.a.team.String()+" v1", "thawed "+b.a.team.String()+" v1"
-		lower := b.limitsOf(b.a.team, 2, func(d *operator.LimitsDocument) { d.Limits.MemoryBytes = 4 * gib })
+		lower := b.limitsOf(b.a.team, 2, func(d *limitsv1.Document) { d.Limits.MemoryBytes = 4 * gib })
 
 		// The team holds more than the lower cap's guard line and grows:
 		// the guard freezes its VM and the cap waits.
@@ -528,7 +529,7 @@ var limitsOrderCases = []ruleCase{
 			t.Fatal(err)
 		}
 		limits := func(seq uint64, vcpus int) string {
-			return b.limitsOf(teamC, seq, func(d *operator.LimitsDocument) { d.Limits.VCPUs = vcpus })
+			return b.limitsOf(teamC, seq, func(d *limitsv1.Document) { d.Limits.VCPUs = vcpus })
 		}
 
 		// No document was issued: the local limits hold.
@@ -649,7 +650,7 @@ var limitsOrderCases = []ruleCase{
 		}
 
 		setsB := u.sets(unitB)
-		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 4*gib }
+		lower := func(d *limitsv1.Document) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 4*gib }
 		if err := b.policy(signed.Limits, b.limitsOf(b.a.team, 2, lower)); err != nil {
 			t.Fatal(err)
 		}
@@ -691,7 +692,7 @@ var limitsOrderCases = []ruleCase{
 		}
 		held := filepath.Join(dirA, "memory.current")
 		write(t, held, "3221225472\n")
-		tighter := b.limitsOf(b.a.team, 3, func(d *operator.LimitsDocument) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 2*gib })
+		tighter := b.limitsOf(b.a.team, 3, func(d *limitsv1.Document) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 2*gib })
 		refused(t, "a memory cap under what the slice holds", b.policy(signed.Limits, tighter), teamslice.ErrOverCap)
 		has("after the cap that was not set", unitA, "MemoryMax=4294967296")
 		refused(t, "a create while the cap is not set", b.checked(b.a, "a1", 0, 1000, start), workercheck.ErrLimitsPending)
@@ -710,7 +711,7 @@ var limitsOrderCases = []ruleCase{
 		// Removal: refused while a unit is in the slice, then the slice
 		// stops and the folder is cleared, and nothing of team B moves.
 		la := b.link(b.a)
-		if err = b.w.Destroy(la, "a1"); err != nil {
+		if err = b.w.Destroy(la, "a1", 1); err != nil {
 			t.Fatal(err)
 		}
 		b.withdraw(b.a.team, 2)

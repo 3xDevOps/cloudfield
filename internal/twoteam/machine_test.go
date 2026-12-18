@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -117,7 +117,7 @@ var g17 = []ruleCase{
 		b.create(la, b.a, "before")
 		// The operator lowers team A's limits. The controller still holds a
 		// grant for the old shape: it cannot raise what the worker read.
-		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 4*gib }
+		lower := func(d *limitsv1.Document) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 4*gib }
 		if err := b.policy(signed.Limits, b.limitsOf(b.a.team, 2, lower)); err != nil {
 			t.Fatal(err)
 		}

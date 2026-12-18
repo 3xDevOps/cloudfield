@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -135,9 +136,9 @@ func TestFileStoreSurvivesRestart(t *testing.T) {
 		return w.ApplyPolicy(context.Background(), "o", "c", string(kind), checktest.Sign(limitsKey, kind, doc),
 			[]ed25519.PublicKey{limitsKey.Public().(ed25519.PublicKey)}, t0)
 	}
-	limits := operator.LimitsDocument{
-		Version: 1, MinReader: 1, Operator: "o", TeamID: "taaaaaaaaaaaa", Seq: 4, IssuedAt: t0, NotAfter: t0.Add(time.Hour),
-		Limits: operator.Limits{VCPUs: 2}, Hold: &operator.LimitsHold{ReasonCode: "review"},
+	limits := limitsv1.Document{
+		Version: 1, MinReader: 1, Operator: "o", TeamID: "taaaaaaaaaaaa", Seq: 4, IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
+		Limits: operator.Limits{VCPUs: 2}, Hold: &limitsv1.Hold{ReasonCode: "review"},
 	}
 	unload := int64(0)
 	settings := SettingsDocument{
@@ -257,5 +258,33 @@ func TestCreateOnceUnderRace(t *testing.T) {
 	}
 	if list, _ := w.List(l); len(list) != 33 {
 		t.Errorf("%d records, want 33", len(list))
+	}
+}
+
+// A state file written before limits documents came from the wire module
+// holds them in the same form: it loads, and is written back unchanged.
+func TestFileStoreReadsLimitsStoredBefore(t *testing.T) {
+	const before = `{"deny":{"version":0,"operator":"","cell_id":"","seq":0,"issued_at":"0001-01-01T00:00:00Z","controllers":null,"workers":null,"teams":null},` +
+		`"limits":{"taaaaaaaaaaaa":{"version":1,"min_reader":1,"operator":"o","team_id":"taaaaaaaaaaaa","seq":4,` +
+		`"issued_at":"2026-01-02T03:04:05Z","not_after":"2026-01-02T04:04:05Z","limits":{"vcpus":2,"memory_bytes":4294967296},"hold":{"reason_code":"review"}}}}`
+	store := FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}
+	if err := os.WriteFile(store.Path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := state.Limits["taaaaaaaaaaaa"]
+	if doc.Seq != 4 || doc.Limits.VCPUs != 2 || doc.Limits.MemoryBytes != 4<<30 || doc.Hold == nil || doc.Hold.ReasonCode != "review" ||
+		!doc.NotAfter.Equal(time.Date(2026, 1, 2, 4, 4, 5, 0, time.UTC)) {
+		t.Fatalf("limits = %+v", doc)
+	}
+	if err = store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(store.Path)
+	if err != nil || string(after) != before {
+		t.Fatalf("written back as\n%s\nwant\n%s\n%v", after, before, err)
 	}
 }

@@ -33,7 +33,7 @@ var required = map[string][]string{
 	"G3": {"other-teams-session-is-no-such-session", "egress-call", "guest-stream"},
 	"G4": {"list-and-report-hold-only-own-team", "group-freeze-leaves-other-team", "malformed-call-does-not-stop-the-agent"},
 	"G5": {"refused-on-a-controller-link"},
-	"G6": {"one-session-id-two-teams"},
+	"G6": {"one-session-id-two-teams", "destroy-names-the-generation-it-removed"},
 	"G7": {"staged-content-is-per-team", "create-names-bytes-by-digest", "other-teams-staged-content-on-a-worker"},
 	"G8": {
 		"one-order-removes-a-team", "withdrawal-keeps-what-runs", "removal-waits-for-the-last-sandbox", "removal-again-after-a-lost-reply",

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -133,7 +135,7 @@ var g1 = []ruleCase{
 		refused(t, "a call on the denied link", err, workercheck.ErrLinkClosed)
 		_, err = b.w.Create(la, b.grant(b.a, "s1", nil), req("s1"), start)
 		refused(t, "a create on the denied link", err, workercheck.ErrLinkClosed)
-		refused(t, "a destroy on the denied link", b.w.Destroy(la, "s1"), workercheck.ErrLinkClosed)
+		refused(t, "a destroy on the denied link", b.w.Destroy(la, "s1", 1), workercheck.ErrLinkClosed)
 		if _, err = b.w.List(lb); err != nil {
 			t.Errorf("team B's link after team A's denial: %v", err)
 		}
@@ -424,7 +426,7 @@ var g3 = []ruleCase{
 		if other != workercheck.ErrNoSuchSession || other != unknown {
 			t.Errorf("another team's session answers %v, an unknown one %v; want the one answer %v", other, unknown, workercheck.ErrNoSuchSession)
 		}
-		if err := b.w.Destroy(lb, "s1"); err != workercheck.ErrNoSuchSession {
+		if err := b.w.Destroy(lb, "s1", 1); err != workercheck.ErrNoSuchSession {
 			t.Errorf("team B's destroy of team A's session: %v", err)
 		}
 		// A second controller that holds a certificate for team A does not
@@ -507,7 +509,7 @@ var g5 = []ruleCase{
 		withdraw := b.order(b.b.team, workercheck.ActionWithdraw, 7, 2)
 		order := b.removal("remove-b", b.b.team, 7, 2)
 		deny := b.deny(1, func(d *workercheck.DenyList) { d.Teams = []string{b.b.team.String()} })
-		lower := b.limitsOf(b.b.team, 2, func(d *operator.LimitsDocument) { d.Limits.VCPUs = 1 })
+		lower := b.limitsOf(b.b.team, 2, func(d *limitsv1.Document) { d.Limits.VCPUs = 1 })
 
 		// A controller link takes a certificate when it opens and a grant,
 		// a lease or a statement with a create. None of the fleet's
@@ -536,8 +538,8 @@ var g5 = []ruleCase{
 		refused(t, "a deny list signed by a controller", b.denied(own(signed.DenyList, workercheck.DenyList{
 			Version: 1, Operator: operatorName, CellID: cell, Seq: 1, IssuedAt: signed.At(start), Teams: []string{b.b.team.String()},
 		})), workercheck.ErrDocument)
-		refused(t, "limits signed by a controller", b.policy(signed.Limits, own(signed.Limits, operator.LimitsDocument{
-			Version: 1, MinReader: 1, Operator: operatorName, TeamID: b.a.team.String(), Seq: 2, IssuedAt: start, NotAfter: start.Add(time.Hour),
+		refused(t, "limits signed by a controller", b.policy(signed.Limits, own(signed.Limits, limitsv1.Document{
+			Version: 1, MinReader: 1, Operator: operatorName, TeamID: b.a.team.String(), Seq: 2, IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Hour)),
 			Limits: operator.Limits{VCPUs: 64},
 		})), workercheck.ErrDocument)
 
@@ -562,7 +564,7 @@ var g5 = []ruleCase{
 			t.Fatal("a refused document changed a link or the machine")
 		}
 		b.create(lb, b.b, "still-assigned")
-		err := b.w.Destroy(lb, "still-assigned")
+		err := b.w.Destroy(lb, "still-assigned", 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -599,7 +601,7 @@ var g6 = []ruleCase{
 		if errA != nil || errB != nil || ra.Team == rb.Team || ra.Grant == rb.Grant {
 			t.Fatalf("two teams with one session id: %+v %v, %+v %v", ra, errA, rb, errB)
 		}
-		if err := b.w.Destroy(la, "same"); err != nil {
+		if err := b.w.Destroy(la, "same", 1); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := b.w.VM(lb, "same"); err != nil {
@@ -617,6 +619,49 @@ var g6 = []ruleCase{
 			if errA != nil || errB != nil || na == nb || strings.HasPrefix(na, nb) || strings.HasPrefix(nb, na) {
 				t.Errorf("%s: %q and %q (%v, %v) are not apart", what, na, nb, errA, errB)
 			}
+		}
+	}},
+	{name: "destroy-names-the-generation-it-removed", run: func(t *testing.T) {
+		b := newBench(t)
+		la, lb := b.link(b.a), b.link(b.b)
+		b.create(la, b.a, "same")
+		b.create(lb, b.b, "same")
+		next := func(g *placementv1.Grant) { g.Generation = 2 }
+		if _, err := b.w.Create(la, b.grant(b.a, "same", next), req("same"), start); err != nil {
+			t.Fatalf("control: team A's next generation: %v", err)
+		}
+		// Generation 1's removal ends after generation 2 took its place.
+		refused(t, "a destroy of the generation that was replaced", b.w.Destroy(la, "same", 1), workercheck.ErrGeneration)
+		for _, generation := range []int64{0, -1, 3} {
+			refused(t, "a destroy of generation "+strconv.FormatInt(generation, 10), b.w.Destroy(la, "same", generation), workercheck.ErrGeneration)
+		}
+		if err := b.w.Destroy(lb, "other", 1); err != workercheck.ErrNoSuchSession {
+			t.Errorf("a destroy of a session that was never made: %v", err)
+		}
+		if rec, err := b.w.VM(la, "same"); err != nil || rec.Generation != 2 {
+			t.Fatalf("after the refused destroys team A has %+v, %v; want generation 2", rec, err)
+		}
+		// Team B's session of the same id is at generation 1, and team A
+		// naming its own generation 2 on team B's link removes nothing.
+		refused(t, "team B's destroy at team A's generation", b.w.Destroy(lb, "same", 2), workercheck.ErrGeneration)
+		if rec, err := b.w.VM(lb, "same"); err != nil || rec.Generation != 1 {
+			t.Fatalf("team B has %+v, %v; want its generation 1", rec, err)
+		}
+
+		// Control: each team's own generation.
+		if err := b.w.Destroy(la, "same", 2); err != nil {
+			t.Fatalf("control: team A's destroy of generation 2: %v", err)
+		}
+		if _, err := b.w.VM(la, "same"); err != workercheck.ErrNoSuchSession {
+			t.Errorf("team A's session after its destroy: %v", err)
+		}
+		if rec, err := b.w.VM(lb, "same"); err != nil || rec.Generation != 1 {
+			t.Errorf("team B's session after team A's destroy: %+v, %v", rec, err)
+		}
+		b.restart()
+		lb = b.link(b.b)
+		if err := b.w.Destroy(lb, "same", 1); err != nil {
+			t.Errorf("control: team B's destroy of generation 1 after the agent restarts: %v", err)
 		}
 	}},
 }

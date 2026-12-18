@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -152,7 +152,7 @@ var removalCases = []ruleCase{
 			t.Fatalf("a refused removal acted: removed %v, team A's link live %v", teams, b.w.Current(la))
 		}
 
-		if err = b.w.Destroy(la, "s1"); err != nil {
+		if err = b.w.Destroy(la, "s1", 1); err != nil {
 			t.Fatal(err)
 		}
 		// The machine cannot clean up: the removal is not done, and comes
@@ -211,7 +211,7 @@ var removalCases = []ruleCase{
 
 		// The team's limits arrive with the order sent again: they are
 		// taken, reach no slice and open nothing.
-		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs = 2 }
+		lower := func(d *limitsv1.Document) { d.Limits.VCPUs = 2 }
 		for _, sent := range []struct{ what, envelope string }{
 			{"the limits held", b.limitsOf(b.a.team, 1, nil)},
 			{"newer limits", b.limitsOf(b.a.team, 2, lower)},
@@ -255,7 +255,7 @@ var removalCases = []ruleCase{
 			t.Fatal("a late removal acted on a team that is assigned again")
 		}
 		b.create(la, b.a, "s1")
-		if err = b.w.Destroy(la, "s1"); err != nil {
+		if err = b.w.Destroy(la, "s1", 1); err != nil {
 			t.Fatal(err)
 		}
 

@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placement "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -87,8 +88,8 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 		return doc(f.identity, signed.ServeOrder, o)
 	}
 	limits := func(team string, seq uint64, notAfter time.Time) fleet.Document {
-		return doc(limitsKey, signed.Limits, operator.LimitsDocument{Version: 1, MinReader: 1, Operator: testOperator, TeamID: team, Seq: seq,
-			IssuedAt: now.Add(-time.Hour), NotAfter: notAfter, Limits: operator.Limits{VCPUs: 8, MemoryBytes: 16 << 30}})
+		return doc(limitsKey, signed.Limits, limitsv1.Document{Version: 1, MinReader: 1, Operator: testOperator, TeamID: team, Seq: seq,
+			IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(notAfter), Limits: operator.Limits{VCPUs: 8, MemoryBytes: 16 << 30}})
 	}
 	floor := int64(500)
 	settings := doc(limitsKey, signed.Settings, workercheck.SettingsDocument{Version: 1, MinReader: 1, Operator: testOperator, CellID: testCell, Seq: 1,
@@ -155,11 +156,14 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 				},
 			})
 		}()
+		// Serve is stopped and waited for also when the wait gives up.
+		defer func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("Serve: %v", err)
+			}
+		}()
 		waitFor(t, what, until)
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
 	}
 	ackSeq := func() uint64 {
 		t.Helper()
@@ -208,7 +212,7 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 	w := start(store)
 	serve(w, "the reply to be refused", func() bool {
 		s, err := ReadStatus(dir)
-		return err == nil && strings.Contains(s.Error, "the slice did not take it")
+		return err == nil && strings.Contains(s.Unapplied, "the slice did not take it")
 	})
 	if ackSeq() != 0 {
 		t.Fatal("a reply the machine did not take was acknowledged")
@@ -236,7 +240,7 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 	if err = create(w, la, "s1", "grant00000000001"); err != nil {
 		t.Fatalf("control: a create once the reply was taken: %v", err)
 	}
-	if err = w.Destroy(la, "s1"); err != nil {
+	if err = w.Destroy(la, "s1", 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = link(w, teamC); !errors.Is(err, workercheck.ErrDenied) {

@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamlimit"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -50,7 +51,7 @@ func (w *Worker) ApplyPolicy(ctx context.Context, operator, cellID, kind, envelo
 // it is taken so its sender stops sending, and opens nothing.
 func (w *Worker) applyLimits(ctx context.Context, envelope string, keys []ed25519.PublicKey, now time.Time) error {
 	var (
-		doc operator.LimitsDocument
+		doc limitsv1.Document
 		err = errors.New("no limits key in force signed it")
 	)
 	for _, key := range keys {
@@ -72,7 +73,7 @@ func (w *Worker) applyLimits(ctx context.Context, envelope string, keys []ed2551
 		if !known {
 			return fmt.Errorf("%w: limits of %q", ErrNotServed, named.TeamID)
 		}
-		doc, err = operator.VerifyLimits(key, w.cfg.Operator, named.TeamID, envelope, now)
+		doc, err = limitsv1.Verify(key, w.cfg.Operator, named.TeamID, envelope, now)
 		break
 	}
 	if err != nil {

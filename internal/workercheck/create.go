@@ -256,8 +256,9 @@ func (w *Worker) VM(l *Link, session string) (VMRecord, error) {
 }
 
 // Destroy forgets the record of session once the caller has removed its
-// VM.
-func (w *Worker) Destroy(l *Link, session string) error {
+// VM of that generation. A removal that finishes after a later generation
+// took the session's place leaves the later record alone.
+func (w *Worker) Destroy(l *Link, session string, generation int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.live(l); err != nil {
@@ -266,6 +267,9 @@ func (w *Worker) Destroy(l *Link, session string) error {
 	at := w.find(l, session)
 	if at < 0 {
 		return ErrNoSuchSession
+	}
+	if generation < 1 || w.state.VMs[at].Generation != generation {
+		return fmt.Errorf("%w: %s is at generation %d, not %d", ErrGeneration, session, w.state.VMs[at].Generation, generation)
 	}
 	return w.update(func(s *State) { s.VMs = slices.Delete(s.VMs, at, at+1) })
 }

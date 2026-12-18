@@ -1049,7 +1049,7 @@ with `t` followed by 12 lowercase letters or digits 2 through 7.
   "team_id": "tabcdefghijkl",
   "operator-owns": true,
   "compute": "active",
-  "limits": {"awake_sessions": 2, "vcpus": 2, "memory_bytes": 8589934592, "disk_bytes": 64000000000}
+  "limits": {"vcpus": 2, "memory_bytes": 8589934592}
 }
 ```
 
@@ -1065,15 +1065,25 @@ Use your server's `data-dir` in place of `/var/lib/aether` if it differs.
 Check that `seq` matches and `digest` equals the SHA-256 of the exact file
 bytes. A zero sequence means no file has been accepted.
 
-Each limit is optional and takes a positive integer. The four values
-describe the whole team's awake sessions, virtual CPUs, memory and disk.
-A missing value adds no ceiling. A smaller local limit still applies.
+Each limit is optional and takes a positive integer. The server caps
+each new session at `vcpus` and `memory_bytes`, even for a super admin.
+A smaller local limit still applies. The file cannot request more virtual
+CPUs than the machine has. These checks do not limit the combined CPU
+or memory of running sessions. The server accepts and reports
+`awake_sessions` and `disk_bytes` but does not yet enforce them.
+
 With `operator-owns` true, members including super admins cannot change
 session limits, machine assignments, or the server release or channel.
 A refused change says `set by your operator`.
 
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
-(at least 256 MiB). For Claude Code and Codex, set `account_sharing` or
+(at least 256 MiB). They can further reduce a new session's CPU and memory
+limits. Set `vm_unload_seconds` to override `vm-unload-after`
+for sleeping VMs. Zero saves a VM as soon as it falls asleep.
+The server accepts and reports the queue, CPU reserve, slice weight and
+spare settings but does not yet apply them.
+
+For Claude Code and Codex, set `account_sharing` or
 `added_logins` to `"keys_only"` to exclude subscription logins from sharing
 or added logins. Use `"subscription_logins": {"codex": "off"}` to exclude
 them for one agent. Set `usage_reads` to `"off"` to stop quota reads.
@@ -1082,7 +1092,7 @@ For each change increase `seq` and replace the whole file. The server
 checks it every 10 seconds. An unknown or duplicate key, a different team
 ID or an invalid value rejects the replacement. A missing or rejected file
 leaves the last accepted copy in force across restarts. Check
-`sudo journalctl -u cloudfield-server` for the reason.
+`sudo journalctl -u aether-server` for the reason.
 
 ```sh
 sudo install -o root -m 600 operator.json /etc/aether/operator.next
@@ -1091,9 +1101,11 @@ sudo mv /etc/aether/operator.next /etc/aether/operator.json
 
 To pause compute, set `"compute": "paused"` and include a short
 `"reason_code": "maintenance"` at the top level. The server blocks starts
-and wakes and saves running session VMs. A failed save is retried.
+and wakes, saves running session VMs and freezes session containers.
+A failed save is retried.
 Reading history and signing in remain available. To resume, send a higher
-sequence with `"compute": "active"`. Sessions wake on use.
+sequence with `"compute": "active"`. Session VMs wake on use.
+Use Resume for frozen containers.
 
 Before a planned reboot, ask the server to save session VMs and block
 starts until restart.
