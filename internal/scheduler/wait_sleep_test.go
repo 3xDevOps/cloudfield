@@ -785,8 +785,8 @@ func TestASecondRestartDuringTheTakeUpKeepsTheRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2 := e.restartAfter(t, func() {
-		if err := hr.Unhalt(t.Context(), cid); err != nil {
-			t.Fatal(err)
+		if wakeErr := hr.Unhalt(t.Context(), cid); wakeErr != nil {
+			t.Fatal(wakeErr)
 		}
 	})
 	takenUp(t, s2, run)
