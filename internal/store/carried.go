@@ -50,6 +50,18 @@ func (e *CarryAdoptError) Error() string {
 	return fmt.Sprintf("session %s is not a live session of yours that nobody carries", e.Run)
 }
 
+// CarryContinuesError names a session AdoptCarriedTrees does not carry
+// because it continues an existing branch or pull request, which a carried
+// session cannot push.
+type CarryContinuesError struct {
+	Run    domain.RunID
+	Branch string
+}
+
+func (e *CarryContinuesError) Error() string {
+	return fmt.Sprintf("a carried session can push only its own new branch; this session continues %s: finish it here, or start a new session on a new branch to carry", e.Branch)
+}
+
 // CarriedTree is a member's mark on a session tree, by its root. Version
 // counts its changes; GrantID and GrantVersion are the member's grant in
 // the workspace when the mark was set at launch.
@@ -681,8 +693,9 @@ func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, er
 }
 
 // AdoptCarriedTrees carries each of roots for member, from device: each
-// must be a live root of member's own with no row. The first that is not
-// is named in the error and nothing is written.
+// must be a live root of member's own with no row that continues no
+// existing branch (CarryContinuesError). The first that is not is named in
+// the error and nothing is written.
 func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, roots []domain.RunID, device string, at time.Time) ([]CarriedTree, error) {
 	var out []CarriedTree
 	err := d.carryTx(ctx, func(tx *sql.Tx, adds *scopeAdds) error {
@@ -700,6 +713,15 @@ func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, root
 			}
 			if err != nil {
 				return fmt.Errorf("store: read session %s: %w", root, err)
+			}
+			var continued string
+			err = tx.QueryRowContext(ctx, `SELECT working_branch FROM runs WHERE id = ?1 AND working_branch <> ''
+				UNION ALL SELECT working_branch FROM run_repos WHERE run_id = ?1 AND working_branch <> '' LIMIT 1`, root).Scan(&continued)
+			switch {
+			case err == nil:
+				return &CarryContinuesError{Run: root, Branch: continued}
+			case !errors.Is(err, sql.ErrNoRows):
+				return fmt.Errorf("store: read the branch of session %s: %w", root, err)
 			}
 			adds.run(root)
 			t := CarriedTree{MemberID: member, RootRunID: root, WorkspaceID: ws, State: CarriedCarried, Source: CarrySourceAdopt,
@@ -721,14 +743,16 @@ func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, root
 }
 
 // UncarriedLiveRoots counts member's live root sessions of their own that
-// no row carries.
+// no row carries and AdoptCarriedTrees would carry.
 func (d *DB) UncarriedLiveRoots(ctx context.Context, member domain.MemberID) (int, error) {
 	var n int
 	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM visible_runs r
 		WHERE r.member_id = ?1 AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = ?1 AND r.adoption_needed = 0
 		AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
 		AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = r.id)
-		AND NOT EXISTS (SELECT 1 FROM carried_trees WHERE member_id = ?1 AND root_run_id = r.id)`, member).Scan(&n)
+		AND NOT EXISTS (SELECT 1 FROM carried_trees WHERE member_id = ?1 AND root_run_id = r.id)
+		AND NOT EXISTS (SELECT 1 FROM runs w WHERE w.id = r.id AND w.working_branch <> '')
+		AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND rr.working_branch <> '')`, member).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: count uncarried sessions: %w", err)
 	}

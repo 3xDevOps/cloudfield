@@ -377,6 +377,16 @@ func TestCarryAdoptCarriesOnlyTheListedTrees(t *testing.T) {
 		"assistant.carry.adopt: session "+string(controlled.ID)+" is not a live session of yours that nobody carries")
 	wantNoMark(t, e, ada, unlisted.ID)
 	wantNoMark(t, e, ada, controlled.ID)
+
+	continued := newCarryRun(t, e, ada)
+	if err := e.db.RecordWorkingBranch(t.Context(), continued.ID, "", "release/2.4"); err != nil {
+		t.Fatal(err)
+	}
+	_, perr = adopt(unlisted.ID, continued.ID)
+	wantCarryError(t, "adopt with a session that continues a branch", perr, protocol.CodeInvalidState,
+		"assistant.carry.adopt: a carried session can push only its own new branch; this session continues release/2.4: finish it here, or start a new session on a new branch to carry")
+	wantNoMark(t, e, ada, unlisted.ID)
+	wantNoMark(t, e, ada, continued.ID)
 }
 
 func TestCarryMethodsUnavailableWhileSwitchedOff(t *testing.T) {

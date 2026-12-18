@@ -486,7 +486,12 @@ line covers too. Only you see it.
   carrying it does: `Until its next start it runs with your GitHub login
   and your Assistant answers only with this session's own default; from its
   next start it runs in a restricted sandbox and cannot merge until you
-  allow it.`
+  allow it.` A session that continues an existing branch or pull request
+  (`--continue-branch`, or a checkout its agent switched to another
+  branch) is not carried: **Carry this one** is refused with `a carried
+  session can push only its own new branch; this session continues
+  <branch>: finish it here, or start a new session on a new branch to
+  carry`, as a carried launch that continues a branch is.
 
 With the option off, a session that started as a carried session keeps
 running as one. Its line reads `This session started as a carried session

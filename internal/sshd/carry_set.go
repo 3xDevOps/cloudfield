@@ -246,6 +246,9 @@ func (s *Server) assistantCarryAdopt(ctx context.Context, member domain.MemberID
 	if named := (*store.CarryAdoptError)(nil); errors.As(err, &named) {
 		return nil, invalidParams(method + ": " + named.Error())
 	}
+	if continues := (*store.CarryContinuesError)(nil); errors.As(err, &continues) {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": " + continues.Error()}
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}

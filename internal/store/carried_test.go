@@ -409,6 +409,31 @@ func TestAdoptCarriesOnlyLiveOwnRootsAllOrNothing(t *testing.T) {
 	}
 }
 
+func TestAdoptRefusesASessionThatContinuesABranch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	fresh := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	continued := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	if err := db.RecordWorkingBranch(ctx, continued.ID, "", "release/2.4"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.UncarriedLiveRoots(ctx, ada.ID); err != nil || n != 1 {
+		t.Fatalf("uncarried live roots = %d, %v; want 1, the session on its own branch", n, err)
+	}
+	_, err := db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{fresh.ID, continued.ID}, "dev-1", time.Unix(1_800_000_000, 0))
+	var continues *CarryContinuesError
+	if !errors.As(err, &continues) || continues.Run != continued.ID || continues.Branch != "release/2.4" ||
+		!strings.Contains(err.Error(), "this session continues release/2.4") {
+		t.Fatalf("adopt = %v, want the continuing session refused with its branch", err)
+	}
+	if n := carriedRows(t, db); n != 0 {
+		t.Fatalf("a refused adopt wrote %d rows", n)
+	}
+}
+
 func mustWroteCarried(t *testing.T, db *DB, run domain.RunID, want domain.MemberID, what string) {
 	t.Helper()
 	got, err := db.WroteCarried(context.Background(), run)
