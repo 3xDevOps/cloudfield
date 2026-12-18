@@ -27,6 +27,9 @@ func NewHost(cfg Config) (*Host, error) {
 	if cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
 		return nil, errors.New("vm runtime: the image store, the monitor command, the helper binary and the host check are required")
 	}
+	if err := cfg.Teams.check(cfg.DataDir); err != nil {
+		return nil, err
+	}
 	e := newEngine(cfg, SystemdUnits{}, dialHelper)
 	go e.settle(context.Background())
 	e.warmBrowser()
@@ -255,19 +258,13 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 
 // List reads every VM directory, partial ones included.
 func (h *Host) List(ctx context.Context) ([]VM, error) {
-	entries, err := os.ReadDir(h.e.root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	folders, err := h.e.folders()
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+		return nil, err
 	}
 	var vms []VM
-	for _, entry := range entries {
-		if !entry.IsDir() || checkKey(entry.Name()) != nil {
-			continue
-		}
-		vm, err := h.State(ctx, entry.Name())
+	for _, key := range folders {
+		vm, err := h.State(ctx, key)
 		if errors.Is(err, runtime.ErrNotFound) {
 			continue
 		}
