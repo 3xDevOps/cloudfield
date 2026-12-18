@@ -169,6 +169,23 @@ func TestTheCPUFloorRefusesAStartForRoom(t *testing.T) {
 	}
 	first.release()
 	second.release()
+
+	// Three sessions at 1.1 cores fit the 3.3 cores a reserve of 0.7 leaves.
+	e.setAwake(t, domain.AwakeSettings{CPUFloor: 1.1, HostCPUReserve: 0.7})
+	var holds []awakeHold
+	for _, run := range []domain.RunID{"run-a", "run-b", "run-c"} {
+		hold, admitErr := e.sched.admitAwake(ctx, domain.StartAsk{Run: run, Member: e.member.ID})
+		if admitErr != nil {
+			t.Fatalf("start %s at 1.1 cores each of 3.3 = %v; want it admitted: three fit exactly", run, admitErr)
+		}
+		holds = append(holds, hold)
+	}
+	if _, err = e.sched.admitAwake(ctx, domain.StartAsk{Run: "run-d", Member: e.member.ID}); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("fourth start at 1.1 cores each of 3.3 = %v; want it to wait for room", err)
+	}
+	for _, hold := range holds {
+		hold.release()
+	}
 }
 
 // A start that finds no awake session free puts to sleep at once a session
@@ -330,6 +347,11 @@ func TestTheSpareLimitIsSharedByAllMembers(t *testing.T) {
 	if kept := e.sched.sparesKept.Load(); kept != 2 {
 		t.Fatalf("spares kept once the limit is 2 = %d; want one more, for Grace", kept)
 	}
+	// Lowered again, the limit takes the spare past it once it is ready.
+	waitFor(t, "the spare past a limit of 1 removed", func() bool {
+		apply(1)
+		return e.sched.sparesKept.Load() == 1
+	})
 }
 
 // On a server with a limit on awake sessions, a released session's new
@@ -392,6 +414,13 @@ func TestAReturnRefusedForMemoryWaitsPastTheStartWaitAndARestart(t *testing.T) {
 	e.sched = e.restartACP(t)
 	if !since(e.sched).Equal(asked) {
 		t.Fatalf("the next server has the return asked at %s; want %s", since(e.sched), asked)
+	}
+	// It has its place before the next server admits its first start.
+	e.sched.awake.mu.Lock()
+	place, kept = e.sched.awake.waiting[run.ID]
+	e.sched.awake.mu.Unlock()
+	if !kept || !place.ask.AskedAt.Equal(asked) {
+		t.Fatalf("place in the order as the next server starts = %+v, %t; want it kept from %s", place, kept, asked)
 	}
 	// The next server's room hands the message still held to its
 	// scheduler, which holds it again for the sandbox.

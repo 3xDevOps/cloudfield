@@ -2,6 +2,8 @@ package domain
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
 	"math"
 	"time"
 )
@@ -52,8 +54,28 @@ func (s AwakeSettings) WaitingStarts() int {
 // Wait is s.StartWait or its default.
 func (s AwakeSettings) Wait() time.Duration { return cmp.Or(s.StartWait, DefaultStartWait) }
 
+// WaitText is how long a start waits, in the largest unit that says it
+// exactly: 24 hours, 90 minutes, 45 seconds, 1 hour.
+func WaitText(wait time.Duration) string {
+	n, unit := int64(wait/time.Second), "second"
+	switch {
+	case wait%time.Hour == 0:
+		n, unit = int64(wait/time.Hour), "hour"
+	case wait%time.Minute == 0:
+		n, unit = int64(wait/time.Minute), "minute"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
+}
+
 // Spares is s.MaxSpares or its default.
 func (s AwakeSettings) Spares() int { return cmp.Or(s.MaxSpares, DefaultMaxSpares) }
+
+// ErrNoAwakeSession is the refusal of a start that waits for an awake
+// session, for a package the scheduler's own error is out of reach of.
+var ErrNoAwakeSession = errors.New("scheduler: no awake session is free")
 
 // StartAsk is a start that needs an awake session: a launch, a helper's
 // start, or the wake or new sandbox of a session that has none awake.

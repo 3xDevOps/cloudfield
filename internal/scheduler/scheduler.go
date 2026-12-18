@@ -1043,6 +1043,8 @@ type supervised struct {
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
 	gone bool
+	// pausing is set while Pause freezes the sandbox.
+	pausing bool
 	// yielding marks the next sleep as one a start that waits asked for:
 	// it does not wait out the sleep delay.
 	yielding   bool
@@ -1326,6 +1328,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Before the spares are recovered, which the settings limit.
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		slog.Warn("scheduler: apply the awake settings", "error", err)
+	}
 	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
@@ -1335,15 +1341,14 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// The new sandboxes that wait take their places before the first start.
+	s.noteAwake("recovered")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
 	s.goMove(func() { s.takeUpHalted(s.superCtx) })
 	// Only now is every container that may mount a login known.
 	if err := s.ReconcileLogins(ctx, ""); err != nil {
 		slog.Warn("scheduler: reconcile member logins after recovery", "error", err)
-	}
-	if err := s.ApplyAwakeSettings(watchCtx); err != nil {
-		slog.Warn("scheduler: apply the awake settings", "error", err)
 	}
 	watched := make(chan struct{})
 	go func() {

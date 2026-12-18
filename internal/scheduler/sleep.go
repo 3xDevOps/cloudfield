@@ -547,7 +547,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		return woke{}, err
 	}
 	s.mu.Lock()
-	held := entry.asleepHeld
+	held, resident := entry.asleepHeld, entry.asleepRunning && entry.asleepHalted
 	s.mu.Unlock()
 	if held {
 		if err = s.clearForeignPack(ctx, entry); err != nil {
@@ -565,11 +565,14 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)
 	}
-	// A wake from memory, above, takes no awake session of its own.
-	awake, err := s.admitWake(ctx, domain.StartAsk{
+	// A wake from memory is never refused an awake session: the one above,
+	// and that of a VM a server restart left halted in memory.
+	var awake awakeHold
+	if resident && s.runHalted(ctx, entry.runID) {
+		awake = s.countAwake(entry.runID, run.HomeMember())
+	} else if awake, err = s.admitWake(ctx, domain.StartAsk{
 		Run: entry.runID, Member: run.HomeMember(), Unattended: ctx.Value(unattendedWake{}) != nil || ctx.Value(autoWake{}) != nil,
-	})
-	if err != nil {
+	}); err != nil {
 		return woke{}, err
 	}
 	defer awake.release()
@@ -586,6 +589,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	entry.admitting = false
 	s.mu.Unlock()
 	if err != nil {
+		if IsCapacityRefusal(err) {
+			awake.wait()
+		}
 		return woke{}, err
 	}
 	runtime.Step(ctx, "admission")
@@ -833,9 +839,24 @@ func (s *Scheduler) resumes(agent string) bool {
 	return ok && !overridden && profile.Capabilities.Sleep
 }
 
-// liveFactsLocked reads an open Enhanced run's state. Caller holds s.mu.
+// liveFactsLocked reads an open Enhanced run's state. A run that yields to
+// a start that waits is not held awake by its open connections. Caller
+// holds s.mu.
 func (s *Scheduler) liveFactsLocked(e *supervised) idleFacts {
+	holds := e.awake
+	if e.yielding {
+		holds -= e.conns
+	}
+	return s.factsLocked(e, holds)
+}
+
+// factsLocked is liveFactsLocked with holds as the operations that hold e
+// awake. Caller holds s.mu.
+func (s *Scheduler) factsLocked(e *supervised, holds int) idleFacts {
 	busy := heldAwakeLocked(e)
+	if holds == 0 && e.awake > 0 && busy == heldInFlight {
+		busy = ""
+	}
 	switch {
 	case busy != "":
 	case e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools:
@@ -865,10 +886,12 @@ func heldAwakeLocked(e *supervised) string {
 	case len(e.pendingInputs) > 0 || len(e.sudo) > 0:
 		return "a request waits for an answer"
 	case e.awake > 0:
-		return "a delivery, exec or browser operation is in flight"
+		return heldInFlight
 	}
 	return ""
 }
+
+const heldInFlight = "a delivery, exec or browser operation is in flight"
 
 // sessionFacts adds what the agent session of an Enhanced run, the terminals
 // and the checkout recorded to f, every activity time even when it finds the
@@ -1126,7 +1149,8 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	facts := s.liveFactsLocked(entry)
 	if s.runs[run] != entry || entry.sleeping || !entry.asleepSince.IsZero() || facts.busy != "" {
-		entry.yielding = false
+		// A sleep under way keeps its own mark.
+		entry.yielding = entry.yielding && entry.sleeping
 		s.mu.Unlock()
 		return errStayAwake
 	}
@@ -1137,7 +1161,6 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
 	overLimit := entry.diskAtSleep
 	yielding := entry.yielding
-	entry.yielding = false
 	s.mu.Unlock()
 	saver, saving := s.saver(cid)
 	after := s.cfg.RunSleepAfter
@@ -1280,7 +1303,7 @@ func (s *Scheduler) stopSleeping(ctx context.Context, entry *supervised) error {
 // sleeping run paused.
 func (s *Scheduler) endSleep(entry *supervised, asleep bool) {
 	s.mu.Lock()
-	entry.sleeping, entry.abortSleep, entry.wakeWaits = false, nil, false
+	entry.sleeping, entry.abortSleep, entry.wakeWaits, entry.yielding = false, nil, false, false
 	if asleep {
 		entry.paused = true
 	}

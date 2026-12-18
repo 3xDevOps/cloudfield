@@ -792,6 +792,15 @@ func (s *Scheduler) sweepSpares() {
 				over--
 				return true
 			})...)
+			// A lowered max_spares takes the spares past it.
+			over = int(s.sparesKept.Load() - s.maxSpares.Load())
+			gone = append(gone, s.takeSpares(slot, func(sp *spare) bool {
+				if over <= 0 || !sp.ready || sp.reserved {
+					return false
+				}
+				over--
+				return true
+			})...)
 		}
 		if len(m.slots) == 0 && m.launching == 0 {
 			delete(s.members, member)
