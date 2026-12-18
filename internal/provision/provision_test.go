@@ -76,7 +76,7 @@ func TestFirstOwner(t *testing.T) {
 		{name: "certificate of another purpose only", at: now,
 			file: func() provision.File {
 				f := iss.File(t, serverID, owner, now)
-				f.KeyCertificates = []string{iss.Certificate(t, iss.Identity, "limits", 1, now)}
+				f.KeyCertificates = []string{iss.Certificate(t, iss.Identity, provision.PurposeLimits, 1, now)}
 				return f
 			},
 			want: provision.ErrScope, text: `no key certificate of purpose "identity"`},
@@ -139,6 +139,29 @@ func TestFirstOwner(t *testing.T) {
 
 // The file says who owns the server, so one another user could have
 // written is not read.
+// Only a limits certificate may name no cell.
+func TestKeyTakesACellLessCertificateOnlyForLimits(t *testing.T) {
+	now := time.Now()
+	iss := provisiontest.New(t)
+	everywhere, elsewhere := *iss, *iss
+	everywhere.CellID, elsewhere.CellID = "", "cell-other"
+	file := func(certs ...string) provision.File {
+		return provision.File{Version: 1, Operator: iss.Operator, CellID: iss.CellID, TeamID: iss.TeamID, KeyCertificates: certs}
+	}
+	key, err := file(everywhere.Certificate(t, iss.Identity, provision.PurposeLimits, 1, now)).Key(iss.Root.Public().(ed25519.PublicKey), provision.PurposeLimits, now)
+	if err != nil || !key.Equal(iss.Identity.Public()) {
+		t.Fatalf("a limits certificate that names no cell: key %x, %v", key, err)
+	}
+	for purpose, cert := range map[string]string{
+		provision.PurposeIdentity: everywhere.Certificate(t, iss.Identity, provision.PurposeIdentity, 1, now),
+		provision.PurposeLimits:   elsewhere.Certificate(t, iss.Identity, provision.PurposeLimits, 1, now),
+	} {
+		if _, err := file(cert).Key(iss.Root.Public().(ed25519.PublicKey), purpose, now); !errors.Is(err, provision.ErrScope) {
+			t.Errorf("%s certificate outside the file's cell: %v, want ErrScope", purpose, err)
+		}
+	}
+}
+
 func TestReadRefusesAFileOthersCanWrite(t *testing.T) {
 	now := time.Now()
 	iss := provisiontest.New(t)

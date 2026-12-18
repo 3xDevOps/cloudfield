@@ -23,8 +23,12 @@ const (
 	KindOwnerStatement = "owner-statement"
 )
 
-// PurposeIdentity is the purpose of the key that signs owner statements.
-const PurposeIdentity = "identity"
+// PurposeIdentity is the purpose of the key that signs owner statements,
+// PurposeLimits of the key that signs limits documents.
+const (
+	PurposeIdentity = "identity"
+	PurposeLimits   = "limits"
+)
 
 const (
 	// OwnerStatementTTL is the longest life of an owner statement.
@@ -185,7 +189,9 @@ func (f File) Verify(anchor ed25519.PublicKey, now time.Time) (OwnerStatement, e
 
 // Key returns the key with the highest number among the file's
 // certificates of purpose. Every certificate must verify under anchor;
-// one of another purpose is passed over.
+// one of another purpose is passed over. A certificate names the file's
+// cell; one of purpose limits may name no cell, and then holds in every
+// cell of the operator.
 func (f File) Key(anchor ed25519.PublicKey, purpose string, now time.Time) (ed25519.PublicKey, error) {
 	var best uint64
 	var bestKey ed25519.PublicKey
@@ -207,7 +213,7 @@ func (f File) Key(anchor ed25519.PublicKey, purpose string, now time.Time) (ed25
 			return nil, fmt.Errorf("%w: key certificate %d: %v", ErrMalformed, c.Seq, err)
 		case key.Equal(anchor):
 			return nil, fmt.Errorf("%w: key certificate %d certifies the anchor itself", ErrMalformed, c.Seq)
-		case c.Operator != f.Operator || c.CellID != f.CellID:
+		case c.Operator != f.Operator || c.CellID != f.CellID && (purpose != PurposeLimits || c.CellID != ""):
 			return nil, fmt.Errorf("%w: key certificate %d is for operator %q, cell %q; the provisioning file names %q, %q",
 				ErrScope, c.Seq, c.Operator, c.CellID, f.Operator, f.CellID)
 		}
