@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/bits"
 	"regexp"
 	"slices"
@@ -25,6 +26,9 @@ var workerIDPattern = regexp.MustCompile(`^w[a-z2-7]{12}$`)
 // Sources is where a Sampler reads. Each is called only inside Observe.
 type Sources struct {
 	Inventory SessionInventory
+	// AssignedTeams snapshots verified assignments, including teams
+	// with no session VM on this worker.
+	AssignedTeams func() []teamkey.Key
 	// Slice reads one team's slice, everything in it counted once.
 	Slice func(teamkey.Key) (SliceReading, error)
 	// Disk is what one team holds on the machine's disk. It fails when it
@@ -128,7 +132,7 @@ func New(workerID string, src Sources) (*Sampler, error) {
 	if !workerIDPattern.MatchString(workerID) {
 		return nil, fmt.Errorf("workersample: worker id %q is not w followed by 12 of a-z and 2-7", workerID)
 	}
-	if src.Inventory == nil || src.Slice == nil || src.Disk == nil || src.Machine == nil {
+	if src.Inventory == nil || src.AssignedTeams == nil || src.Slice == nil || src.Disk == nil || src.Machine == nil {
 		return nil, errors.New("workersample: a source is missing")
 	}
 	return &Sampler{workerID: workerID, src: src, now: time.Now, series: map[seriesKey]*series{}}, nil
@@ -183,6 +187,13 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 	if err = ctx.Err(); err != nil {
 		return Sample{}, nil, err
 	}
+	groups, err := byTeam(s.src.AssignedTeams(), sessions)
+	if err != nil {
+		return Sample{}, nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return Sample{}, nil, err
+	}
 	sample := Sample{
 		Version:     Version,
 		WorkerID:    s.workerID,
@@ -193,11 +204,10 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 	gaps := []Gap{{Source: SourceReserve}}
 	gaps = append(gaps, s.machine(&sample)...)
 
-	for _, group := range byTeam(sessions) {
+	for _, key := range slices.Sorted(maps.Keys(groups)) {
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
 		}
-		key := group[0].Team
 		team := Team{TeamID: key.String(), VMs: []VM{}}
 		if slice, sliceErr := s.src.Slice(key); sliceErr != nil {
 			gaps = append(gaps, Gap{Source: SourceSlice, Team: key, Err: sliceErr})
@@ -213,7 +223,7 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 		} else {
 			team.Slice.DiskBytes = &bytes
 		}
-		for _, session := range group {
+		for _, session := range groups[key] {
 			if err = ctx.Err(); err != nil {
 				return Sample{}, nil, err
 			}
@@ -375,19 +385,24 @@ func checkSessions(sessions []Session) error {
 	return nil
 }
 
-// byTeam groups sessions by team, teams and each team's VMs in id order.
-func byTeam(sessions []Session) [][]Session {
-	sorted := slices.Clone(sessions)
-	slices.SortFunc(sorted, func(a, b Session) int {
-		return cmp.Or(cmp.Compare(a.Team, b.Team), cmp.Compare(a.ID, b.ID))
-	})
-	var groups [][]Session
-	for _, session := range sorted {
-		if n := len(groups); n > 0 && groups[n-1][0].Team == session.Team {
-			groups[n-1] = append(groups[n-1], session)
-			continue
+// A verified assignment can precede the first VM, and retained VMs can
+// outlast an assignment. Count their shared slice once in either case.
+func byTeam(assigned []teamkey.Key, sessions []Session) (map[teamkey.Key][]Session, error) {
+	groups := make(map[teamkey.Key][]Session, len(assigned))
+	for _, key := range assigned {
+		if !key.Valid() || key == teamkey.Local {
+			return nil, fmt.Errorf("workersample: invalid assigned team %q", key)
 		}
-		groups = append(groups, []Session{session})
+		if _, ok := groups[key]; ok {
+			return nil, fmt.Errorf("workersample: duplicate assigned team %q", key)
+		}
+		groups[key] = nil
 	}
-	return groups
+	for _, session := range sessions {
+		groups[session.Team] = append(groups[session.Team], session)
+	}
+	for _, group := range groups {
+		slices.SortFunc(group, func(a, b Session) int { return cmp.Compare(a.ID, b.ID) })
+	}
+	return groups, nil
 }

@@ -38,6 +38,7 @@ type fakeVM struct {
 type fakeWorker struct {
 	now          time.Time
 	vms          []*fakeVM
+	assigned     []teamkey.Key
 	inventoryErr error
 	slices       map[teamkey.Key]*SliceReading
 	sliceUsec    map[teamkey.Key]uint64
@@ -70,7 +71,8 @@ func (w *fakeWorker) Sessions(context.Context) ([]Session, error) {
 func (w *fakeWorker) sampler(t *testing.T) *Sampler {
 	t.Helper()
 	s, err := New(testWorker, Sources{
-		Inventory: w,
+		Inventory:     w,
+		AssignedTeams: func() []teamkey.Key { w.reads++; return w.assigned },
 		Slice: func(key teamkey.Key) (SliceReading, error) {
 			w.reads++
 			slice := w.slices[key]
@@ -116,7 +118,8 @@ func (w *fakeWorker) step(d time.Duration) {
 // B's uses 0.25 and holds one stopped VM. 875 of each 2000 ticks are idle.
 func twoTeams() *fakeWorker {
 	return &fakeWorker{
-		now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		assigned: []teamkey.Key{teamB, teamA},
+		now:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		vms: []*fakeVM{
 			{team: teamB, id: "b1", generation: 1, state: Stopped, usage: Usage{DiskBytes: u64(2 << 30)}},
 			{team: teamA, id: "a2", generation: 1, state: Paused, usage: Usage{CPUUsec: u64(900), MemoryBytes: u64(1 << 30), DiskBytes: u64(1 << 30)}},
@@ -210,8 +213,29 @@ func TestObserveEncodesTwoTeams(t *testing.T) {
 	}
 }
 
-func TestObserveWithNoSessionsEncodesAnEmptyList(t *testing.T) {
+func TestObserveIncludesAssignedSlicesAndRetainedVMs(t *testing.T) {
 	w := twoTeams()
+	w.assigned = []teamkey.Key{teamA}
+	w.vms = w.vms[:1] // Team B still has a stopped VM.
+	s := w.sampler(t)
+	first, _ := observe(t, s)
+	if len(first.Teams) != 2 || first.Teams[0].TeamID != teamA.String() || first.Teams[0].VMs == nil || len(first.Teams[0].VMs) != 0 || len(first.Teams[1].VMs) != 1 {
+		t.Fatalf("unexpected inventory: %s", encode(t, first))
+	}
+	slice := watch(t, w, s, Window).Teams[0].Slice
+	if slice.CPUMillicores == nil || *slice.CPUMillicores != 1600 || slice.MemoryBytes == nil || *slice.MemoryBytes != 3<<30 || slice.DiskBytes == nil || *slice.DiskBytes != 7<<30 {
+		t.Errorf("wrong slice without VMs: %+v", slice)
+	}
+	w.assigned = nil
+	sample := watch(t, w, s, Interval)
+	if len(sample.Teams) != 1 || sample.Teams[0].TeamID != teamB.String() {
+		t.Errorf("unexpected teams after withdrawal: %s", encode(t, sample))
+	}
+}
+
+func TestObserveWithNoTeamsEncodesAnEmptyList(t *testing.T) {
+	w := twoTeams()
+	w.assigned = nil
 	w.vms = nil
 	sample, _ := observe(t, w.sampler(t))
 	if got := encode(t, sample); !strings.HasSuffix(got, `"teams":[]}`) {
@@ -226,9 +250,9 @@ func TestSamplerReadsOnlyInsideObserve(t *testing.T) {
 	if w.reads != 0 {
 		t.Fatalf("%d reads before the first Observe", w.reads)
 	}
-	// The inventory, the machine, a slice and a disk for each of two
+	// The inventory, assignments, the machine, a slice and a disk for each of two
 	// teams, and three VMs.
-	const perObserve = 1 + 1 + 2*2 + 3
+	const perObserve = 1 + 1 + 1 + 2*2 + 3
 	observe(t, s)
 	if w.reads != perObserve {
 		t.Errorf("%d reads in one Observe, want %d", w.reads, perObserve)
@@ -392,6 +416,9 @@ func TestUnreadSourcesAreAbsentAndNamed(t *testing.T) {
 
 func TestObserveRefusesAnInventoryItMayNotCarry(t *testing.T) {
 	for name, change := range map[string]func(w *fakeWorker){
+		"a repeated assignment":           func(w *fakeWorker) { w.assigned = []teamkey.Key{teamB, teamB} },
+		"an invalid assignment":           func(w *fakeWorker) { w.assigned = []teamkey.Key{"tfoo"} },
+		"a local assignment":              func(w *fakeWorker) { w.assigned = []teamkey.Key{teamkey.Local} },
 		"the inventory failed":            func(w *fakeWorker) { w.inventoryErr = errors.New("inventory is not complete") },
 		"the self-hosted team":            func(w *fakeWorker) { w.vms[0].team = teamkey.Local },
 		"a team key that was not made":    func(w *fakeWorker) { w.vms[0].team = "tAAAAAAAAAAAA" },
@@ -449,8 +476,8 @@ func TestObserveStopsBetweenSources(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.src.Machine = func() (MachineReading, error) { cancel(); return w.machine, nil }
-	if _, _, err := s.Observe(ctx); !errors.Is(err, context.Canceled) || w.reads != 1 {
-		t.Fatalf("after machine read: err = %v, reads = %d, want canceled and inventory only", err, w.reads)
+	if _, _, err := s.Observe(ctx); !errors.Is(err, context.Canceled) || w.reads != 2 {
+		t.Fatalf("after machine read: err = %v, reads = %d, want canceled after inventory and assignments", err, w.reads)
 	}
 }
 
