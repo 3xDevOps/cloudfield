@@ -338,18 +338,20 @@ func TestBootForCaptureRestoresASavedVM(t *testing.T) {
 // holds that session, not a capture's stand-in.
 func TestBootForCaptureOfARunningVMLeavesItTheSession(t *testing.T) {
 	h := newHarness(t)
-	h.createWithCheckoutDisk("run-a")
+	id := h.createStarted("run-a", sessionSpec("run-a"))
 	g := h.guest("run-a")
-	boots := len(g.boots)
-	id := runtime.ID(idPrefix + "run-a")
+	main := g.procs[guest.MainID]
 	rt := &Runtime{vms: h.engine}
 	if err := rt.BootForCapture(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	rt.EndCapture(id)
-	if len(g.boots) != boots {
-		t.Fatalf("the capture booted the running VM again: boots %d, want %d", len(g.boots), boots)
+	if g.procs[guest.MainID] != main {
+		t.Fatal("the capture replaced the main process of the running VM")
 	}
+	if rt.CaptureCold(id) {
+		t.Fatal("during the capture the running session VM reads as a capture's stand-in")
+	}
+	rt.EndCapture(id)
 	restarted := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
 	if rt.CaptureCold(id) || restarted.CaptureCold(id) {
 		t.Errorf("CaptureCold = %v, after a restart %v; want the running session VM never marked a capture's stand-in",
