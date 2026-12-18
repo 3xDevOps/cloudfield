@@ -43,8 +43,8 @@ func TestHelperSlotsTakeDistinctPlacesInAVM(t *testing.T) {
 	if _, err = place(runs[4], host, "a"); !errors.Is(err, ErrLimit) {
 		t.Fatalf("third slot in a VM with room for two: %v", err)
 	}
-	if elsewhere, err := place(runs[4], other, "a"); err != nil || elsewhere.Place != 0 {
-		t.Fatalf("slot in another VM: %+v, %v", elsewhere, err)
+	if elsewhere, placeErr := place(runs[4], other, "a"); placeErr != nil || elsewhere.Place != 0 {
+		t.Fatalf("slot in another VM: %+v, %v", elsewhere, placeErr)
 	}
 	if _, err = place(runs[2], host, "b"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second life of a live slot: %v", err)

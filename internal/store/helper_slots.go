@@ -105,7 +105,7 @@ func (d *DB) PlaceHelper(ctx context.Context, run, host domain.RunID, generation
 	}
 	// A transfer of the host commits before this or is refused after it.
 	var owned bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runs r JOIN runs h ON h.member_id = r.member_id WHERE r.id = ? AND h.id = ?)`, run, host).Scan(&owned); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs r JOIN visible_runs h ON h.member_id = r.member_id WHERE r.id = ? AND h.id = ?)`, run, host).Scan(&owned); err != nil {
 		return nil, fmt.Errorf("store: place helper %s: %w", run, err)
 	}
 	if !owned {
@@ -204,9 +204,9 @@ func (d *DB) LiveHelperSlots(ctx context.Context) ([]*HelperSlot, error) {
 	defer rows.Close() //nolint:errcheck // read-only
 	var slots []*HelperSlot
 	for rows.Next() {
-		slot, err := scanHelperSlot(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list helper slots: %w", err)
+		slot, scanErr := scanHelperSlot(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("store: list helper slots: %w", scanErr)
 		}
 		slots = append(slots, slot)
 	}
