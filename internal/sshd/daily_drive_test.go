@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -874,42 +875,55 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 	}
 }
 
-// TestTerminalStartCardNamesARestrictedSandbox: with
-// assistant-carry-answers on, the start card of a carried session whose
-// newest sandbox started confined says it runs in that sandbox without the
-// owner's GitHub login; an ordinary session, and a carried one whose
-// sandbox holds the login, keep the home and git identity line.
+// TestTerminalStartCardNamesARestrictedSandbox: the start card of a
+// session whose newest sandbox started confined says it runs in that
+// sandbox without the owner's GitHub login, after a handoff and with
+// assistant-carry-answers off too; an ordinary session, and a carried one
+// whose sandbox holds the login, keep the home and git identity line.
 func TestTerminalStartCardNamesARestrictedSandbox(t *testing.T) {
 	t.Parallel()
 	e, _ := newDriveEnv(t)
-	e.srv.cfg.CarryAnswersOn = carryOn
+	var on atomic.Bool
+	on.Store(true)
+	e.srv.cfg.CarryAnswersOn = func(context.Context) bool { return on.Load() }
 	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
-	runsWith := protocol.DailyLine{Label: "Runs with", Value: "your Cloudfield home and git identity"}
-	restricted := protocol.DailyLine{Label: "Runs in", Value: "this session's restricted sandbox, without the owner's GitHub login"}
+	restricted := protocol.DailyLine{Label: "Runs with", Value: "this session's restricted sandbox, without the owner's GitHub login"}
 	start := time.Now()
-	for i, step := range []struct {
-		name     string
-		confined *bool
-		want     protocol.DailyLine
-	}{
-		{"an ordinary session", nil, runsWith},
-		{"a carried session with its owner's GitHub login", new(false), runsWith},
-		{"a carried session in its restricted sandbox", new(true), restricted},
-	} {
-		if i == 1 {
-			carried(t, e, e.member.ID, e.run.ID)
-		}
-		if step.confined != nil {
-			start = start.Add(time.Second)
-			if err := e.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: e.run.ID, Sandbox: "sb", Confined: *step.confined, StartedAt: start}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
-		if len(card.Card.Lines) < 3 || card.Card.Lines[2] != step.want {
-			t.Errorf("%s: start card lines = %+v, want %+v third", step.name, card.Card.Lines, step.want)
+	sandbox := func(confined bool) {
+		t.Helper()
+		start = start.Add(time.Second)
+		if err := e.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: e.run.ID, Sandbox: "sb", Confined: confined, StartedAt: start}); err != nil {
+			t.Fatal(err)
 		}
 	}
+	check := func(name string, member domain.MemberID, want protocol.DailyLine) {
+		t.Helper()
+		card, perr := driveCard(t, e, member, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+		if perr != nil {
+			t.Fatalf("%s: %v", name, perr)
+		}
+		if len(card.Card.Lines) < 3 || card.Card.Lines[2] != want {
+			t.Errorf("%s: start card lines = %+v, want %+v third", name, card.Card.Lines, want)
+		}
+	}
+	runsWith := protocol.DailyLine{Label: "Runs with", Value: "your Cloudfield home and git identity"}
+	check("an ordinary session", e.member.ID, runsWith)
+	carried(t, e, e.member.ID, e.run.ID)
+	sandbox(false)
+	check("a carried session with its owner's GitHub login", e.member.ID, runsWith)
+	sandbox(true)
+	check("a carried session in its restricted sandbox", e.member.ID, restricted)
+	on.Store(false)
+	check("a restricted session with assistant-carry-answers off", e.member.ID, restricted)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if _, err := e.db.ShareAccount(t.Context(), e.member.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.run.HomeMemberID, e.run.MemberID = e.member.ID, bob.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	check("a restricted session handed to another member", e.member.ID, restricted)
 }
 
 // TestTerminalStartCardPinsTheSessionOwner: a start card pins whose

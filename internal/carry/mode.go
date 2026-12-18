@@ -122,6 +122,15 @@ func (s *Service) Confined(ctx context.Context, run domain.RunID) (bool, error) 
 	return sb.Confined, nil
 }
 
+// ConfinedInScope is Confined for a run in the carry scope; a run outside
+// it is not, and costs no statement.
+func (s *Service) ConfinedInScope(ctx context.Context, run domain.RunID) (bool, error) {
+	if s == nil || !s.store.InCarryScope(run) {
+		return false, nil
+	}
+	return s.Confined(ctx, run)
+}
+
 // Forwarded returns the head last forwarded for run's branch in ws and the
 // repository it went to, empty for a branch kept here; "" when none was.
 func (s *Service) Forwarded(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (head, repository string, err error) {
