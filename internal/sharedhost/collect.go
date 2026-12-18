@@ -120,13 +120,23 @@ type Tracker struct {
 
 	mu   sync.Mutex
 	open map[connKey]openConn
-	// closed is when each connection was ended, by a notice or without
-	// one, kept until a reading that began later has been reconciled: a
-	// connection ends once, and a reading that still lists it is older
-	// than its end.
-	closed    map[closedConn]time.Time
+	// closed is the connections that were recorded as ended, by a
+	// notice or without one. A connection ends once: whatever the table
+	// says of one of these later, a late notice or an old reading,
+	// records nothing. order is the same connections, oldest first from
+	// next once it is full, so that the oldest is forgotten for each new
+	// one past remember.
+	closed    map[closedConn]struct{}
+	order     []closedConn
+	next      int
+	remember  int
 	unstamped uint64
 }
+
+// RememberEnded is how many ended connections a Tracker remembers, so
+// that the late notice of one adds no second end. A notice that comes
+// after this many later endings is taken for a connection never seen.
+const RememberEnded = 1 << 16
 
 // NewTracker makes a Tracker. owner must say no for an address at a time
 // before its VM was given it: the table can still hold a connection of
@@ -134,7 +144,7 @@ type Tracker struct {
 // entry of a connection whose notice had no start, and says no when the
 // entry is gone; StampConn is the one for the machine's own table.
 func NewTracker(out *Outbox, owner func(addr netip.Addr, at time.Time) (VMRef, bool), stamp func(Conn) (Conn, bool)) *Tracker {
-	return &Tracker{out: out, owner: owner, stamp: stamp, open: make(map[connKey]openConn), closed: make(map[closedConn]time.Time)}
+	return &Tracker{out: out, owner: owner, stamp: stamp, open: make(map[connKey]openConn), closed: make(map[closedConn]struct{}), remember: RememberEnded}
 }
 
 // Opened takes the notice of a new connection, which came at now. Such
@@ -161,6 +171,9 @@ func (t *Tracker) Opened(c Conn, now time.Time) {
 // of the same addresses and ports that is known was ended and its notice
 // lost. The caller holds mu.
 func (t *Tracker) start(c Conn, now time.Time) {
+	if _, ended := t.closed[c.closed()]; ended {
+		return
+	}
 	start := c.Start
 	key := c.key()
 	if was, ok := t.open[key]; ok {
@@ -181,10 +194,26 @@ func (t *Tracker) start(c Conn, now time.Time) {
 	t.out.Record(r)
 }
 
+// ended remembers a connection whose end was recorded. The caller holds
+// mu.
+func (t *Tracker) ended(c closedConn) {
+	if _, known := t.closed[c]; known {
+		return
+	}
+	if len(t.order) < t.remember {
+		t.order = append(t.order, c)
+	} else {
+		delete(t.closed, t.order[t.next])
+		t.order[t.next] = c
+		t.next = (t.next + 1) % t.remember
+	}
+	t.closed[c] = struct{}{}
+}
+
 // end records the end of a known connection. The caller holds mu.
 func (t *Tracker) end(key connKey, o openConn, bytes uint64, at time.Time) {
 	delete(t.open, key)
-	t.closed[closedConn{key, o.id, o.stamp.UnixNano()}] = at
+	t.ended(closedConn{key, o.id, o.stamp.UnixNano()})
 	o.record.Bytes = max(bytes, o.record.Bytes)
 	o.record.End = at
 	t.out.Record(o.record)
@@ -203,7 +232,6 @@ func (t *Tracker) Closed(c Conn, now time.Time) {
 	if _, done := t.closed[c.closed()]; done {
 		return
 	}
-	t.closed[c.closed()] = now
 	if o, ok := t.open[key]; ok && o.is(c) {
 		t.end(key, o, c.Bytes, now)
 		return
@@ -223,13 +251,15 @@ func (t *Tracker) Closed(c Conn, now time.Time) {
 	t.out.Record(r)
 	r.Bytes, r.End = c.Bytes, now
 	t.out.Record(r)
+	t.ended(c.closed())
 }
 
 // Reconcile takes a reading of the whole table that began at taken. A
 // known connection the reading lacks has ended; one of the same addresses
 // and ports as a known one, and another number or start, replaced it; an
-// unknown one starts. What a notice opened or ended since taken is left
-// as the notice put it. An unknown connection with no start cannot be
+// unknown one starts, unless its end was recorded: the reading is then
+// older than that end. What a notice opened since taken is left as the
+// notice put it. An unknown connection with no start cannot be
 // given to a VM and is counted in Unstamped.
 func (t *Tracker) Reconcile(conns []Conn, taken time.Time) {
 	t.mu.Lock()
@@ -241,9 +271,6 @@ func (t *Tracker) Reconcile(conns []Conn, taken time.Time) {
 		if o, ok := t.open[key]; ok && o.is(c) {
 			o.record.Bytes = max(c.Bytes, o.record.Bytes)
 			t.open[key] = o
-			continue
-		}
-		if at, ended := t.closed[c.closed()]; ended && !at.Before(taken) {
 			continue
 		}
 		if o, ok := t.open[key]; ok && !o.seen.Before(taken) {
@@ -258,11 +285,6 @@ func (t *Tracker) Reconcile(conns []Conn, taken time.Time) {
 	for key, o := range t.open {
 		if !listed[key] && o.seen.Before(taken) {
 			t.end(key, o, o.record.Bytes, taken)
-		}
-	}
-	for c, at := range t.closed {
-		if at.Before(taken) {
-			delete(t.closed, c)
 		}
 	}
 }

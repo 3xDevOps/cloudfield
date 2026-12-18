@@ -397,6 +397,14 @@ func TestALateNoticeAddsNoSecondEnd(t *testing.T) {
 		t.Fatalf("ends = %+v", ends)
 	}
 
+	// Two more readings come before the notices, the second of them made
+	// before the ends and so still listing both connections.
+	tr.Reconcile([]Conn{other}, trackStart.Add(20*time.Second))
+	tr.Reconcile([]Conn{byReading, byEnded, other}, trackStart.Add(30*time.Second))
+	if got := flush(); len(got) != 0 {
+		t.Fatalf("after two more readings = %+v", got)
+	}
+
 	byReading.Bytes, byEnded.Bytes, other.Bytes = 10, 20, 30
 	tr.Closed(byReading, trackStart.Add(12*time.Second))
 	tr.Closed(byEnded, trackStart.Add(12*time.Second))
@@ -405,6 +413,65 @@ func TestALateNoticeAddsNoSecondEnd(t *testing.T) {
 	got := flush()
 	if len(got) != 1 || got[0].SourcePort != 40004 || got[0].Bytes != 30 || !got[0].End.Equal(trackStart.Add(12*time.Second)) {
 		t.Fatalf("after the late notices = %+v", got)
+	}
+}
+
+// The notice that a connection opened, coming after its end was recorded,
+// starts nothing, whether or not the table still answers for it.
+func TestALateOpenAfterTheEndStartsNothing(t *testing.T) {
+	tr, _, flush := testTracker(t)
+	c := conn(1, addrA, 1)
+	c.Start, c.Bytes = trackStart, 40
+	tr.Closed(c, trackStart.Add(time.Second))
+	if got := flush(); len(got) != 2 {
+		t.Fatalf("a connection first seen at its end = %+v", got)
+	}
+	tr.Opened(conn(1, addrA, 1), trackStart.Add(2*time.Second))
+	tr.Opened(c, trackStart.Add(2*time.Second))
+	tr.Reconcile([]Conn{c}, trackStart.Add(3*time.Second))
+	tr.Closed(c, trackStart.Add(4*time.Second))
+	if got := flush(); len(got) != 0 {
+		t.Fatalf("after its end = %+v", got)
+	}
+	// Another connection of the same addresses, ports and number is not
+	// that one.
+	next := conn(1, addrA, 1)
+	next.Start = trackStart.Add(5 * time.Second)
+	tr.Opened(next, trackStart.Add(5*time.Second))
+	if got := flush(); len(got) != 1 || !got[0].Time.Equal(next.Start) {
+		t.Fatalf("the next connection = %+v", got)
+	}
+}
+
+// The ended connections a Tracker remembers are bounded: the oldest is
+// forgotten for each one past the bound, and its late notice is then
+// taken for a connection never seen.
+func TestTrackerRemembersABoundedNumberOfEnds(t *testing.T) {
+	tr, _, flush := testTracker(t)
+	tr.remember = 3
+	var conns []Conn
+	for i := range uint16(5) {
+		c := conn(1, addrA, i+1)
+		c.Start = trackStart
+		tr.Closed(c, trackStart.Add(time.Second))
+		tr.Closed(c, trackStart.Add(2*time.Second))
+		conns = append(conns, c)
+	}
+	if got := flush(); len(got) != 10 {
+		t.Fatalf("%d records for 5 connections", len(got))
+	}
+	if len(tr.closed) != 3 || len(tr.order) != 3 {
+		t.Fatalf("%d ended connections remembered", len(tr.closed))
+	}
+	for _, c := range conns[2:] {
+		tr.Closed(c, trackStart.Add(3*time.Second))
+	}
+	if got := flush(); len(got) != 0 {
+		t.Fatalf("a remembered end again = %+v", got)
+	}
+	tr.Closed(conns[0], trackStart.Add(3*time.Second))
+	if got := flush(); len(got) != 2 {
+		t.Fatalf("a forgotten end again = %+v", got)
 	}
 }
 
