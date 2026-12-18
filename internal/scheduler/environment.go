@@ -1034,9 +1034,9 @@ func (s *Scheduler) accountLogins(ctx context.Context, account domain.MemberID, 
 			return nil, unshareableLoginError{fmt.Errorf("scheduler: %w", pathErr)}
 		}
 		if profile.Name == "claude" && profile.AccountConfig != nil {
-			found, err := s.cfg.Homes.ClaudeSubscriptionFound(account)
-			if err != nil {
-				return nil, unshareableLoginError{fmt.Errorf("scheduler: check shared Claude Code login: %w", err)}
+			found, loginErr := s.cfg.Homes.ClaudeSubscriptionFound(account)
+			if loginErr != nil {
+				return nil, unshareableLoginError{fmt.Errorf("scheduler: check shared Claude Code login: %w", loginErr)}
 			}
 			if !found {
 				continue
