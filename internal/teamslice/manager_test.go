@@ -57,7 +57,9 @@ func (f *fakeUnits) SetProperties(_ context.Context, unit string, properties ...
 func newTestManager(t *testing.T, frozen string) (*Manager, *fakeUnits) {
 	t.Helper()
 	units := &fakeUnits{root: t.TempDir(), frozen: frozen}
-	return &Manager{units: units, root: units.root, confirm: 50 * time.Millisecond}, units
+	m := NewAt(units, units.root)
+	m.confirm = 50 * time.Millisecond
+	return m, units
 }
 
 func readFile(t *testing.T, path string) string {

@@ -23,9 +23,13 @@ const (
 	EventRate   = "net.rate"
 )
 
-// logPrefix starts the log line of every packet a per-VM limit dropped;
-// the event's name follows it.
+// logPrefix starts the kernel log line of a packet a per-VM limit
+// dropped; the event's name follows it.
 const logPrefix = "aether-vm "
+
+// logsPerMinute is how many of a VM's drops of one kind are logged, so a
+// VM over a limit is seen within DeliverWithin and cannot fill the log.
+const logsPerMinute = 6
 
 // Network is what the firewall of a shared machine is drawn from.
 type Network struct {
@@ -42,11 +46,9 @@ type Network struct {
 	ProxyPort uint16
 	// Own are the machine's own addresses, and Fleet the signed set of
 	// the operator's machines. No VM reaches either.
-	Own   []netip.Addr
-	Fleet []netip.Prefix
-	// LogGroup is the netfilter log group the limits' drops are sent to.
-	LogGroup uint16
-	Limits   Limits
+	Own    []netip.Addr
+	Fleet  []netip.Prefix
+	Limits Limits
 }
 
 // Limits hold for each VM by itself. A VM over one loses the excess and
@@ -103,6 +105,13 @@ table inet {{.Table}} {
 		flags dynamic
 		timeout 10m
 	}
+{{- range .Logged}}
+	set {{.}} {
+		type ifname
+		flags dynamic
+		timeout 10m
+	}
+{{- end}}
 	chain input {
 		type filter hook input priority filter - 2; policy accept;
 		iifname "{{.Taps}}*" ct state established,related accept
@@ -115,10 +124,22 @@ table inet {{.Table}} {
 		iifname "{{.Taps}}*" meta nfproto ipv6 drop
 		iifname "{{.Taps}}*" ip daddr @blocked drop
 		iifname "{{.Taps}}*" tcp dport { 25, 465 } drop
-		iifname "{{.Taps}}*" tcp dport 587 ct state new add @smtp { iifname limit rate over {{.SMTP}}/minute } log prefix "{{.Log}}{{.EventSMTP}} " group {{.Group}} drop
-		iifname "{{.Taps}}*" ct state new add @newconn { iifname limit rate over {{.NewConn}}/second } log prefix "{{.Log}}{{.EventFlood}} " group {{.Group}} drop
-		iifname "{{.Taps}}*" ct state new add @conns { iifname ct count over {{.Conns}} } log prefix "{{.Log}}{{.EventFlood}} " group {{.Group}} drop
-		iifname "{{.Taps}}*" add @rate { iifname limit rate over {{.Bytes}} bytes/second } log prefix "{{.Log}}{{.EventRate}} " group {{.Group}} drop
+		iifname "{{.Taps}}*" tcp dport 587 ct state new add @smtp { iifname limit rate over {{.SMTP}}/minute } jump over_smtp
+		iifname "{{.Taps}}*" ct state new add @newconn { iifname limit rate over {{.NewConn}}/second } jump over_flood
+		iifname "{{.Taps}}*" ct state new add @conns { iifname ct count over {{.Conns}} } jump over_flood
+		iifname "{{.Taps}}*" add @rate { iifname limit rate over {{.Bytes}} bytes/second } jump over_rate
+	}
+	chain over_smtp {
+		add @logged_smtp { iifname limit rate {{.Logs}}/minute } log prefix "{{.Log}}{{.EventSMTP}} "
+		drop
+	}
+	chain over_flood {
+		add @logged_flood { iifname limit rate {{.Logs}}/minute } log prefix "{{.Log}}{{.EventFlood}} "
+		drop
+	}
+	chain over_rate {
+		add @logged_rate { iifname limit rate {{.Logs}}/minute } log prefix "{{.Log}}{{.EventRate}} "
+		drop
 	}
 }
 `))
@@ -164,7 +185,7 @@ func Firewall(n Network) (string, error) {
 	err := firewall.Execute(&out, map[string]any{
 		"Table": FirewallTable, "Taps": n.Taps, "Blocked": strings.Join(elements, ", "),
 		"Proxy": n.Proxy, "DNSUDP": n.DNSUDP, "DNSTCP": n.DNSTCP, "ProxyPort": n.ProxyPort,
-		"Log": logPrefix, "Group": n.LogGroup,
+		"Log": logPrefix, "Logs": logsPerMinute, "Logged": []string{"logged_smtp", "logged_flood", "logged_rate"},
 		"EventSMTP": EventSMTP, "EventFlood": EventFlood, "EventRate": EventRate,
 		"SMTP": n.Limits.SMTPPerMinute, "NewConn": n.Limits.NewConnPerSecond,
 		"Conns": n.Limits.Connections, "Bytes": n.Limits.BytesPerSecond,
@@ -183,4 +204,21 @@ func EventOf(prefix string) (string, bool) {
 		return event, ok
 	}
 	return "", false
+}
+
+// DroppedLine reads one line of the kernel's log. For the line of a
+// packet a per-VM limit dropped it gives the prefix, as EventOf takes it,
+// and the tap the packet came in on.
+func DroppedLine(line string) (prefix, tap string, ok bool) {
+	i := strings.Index(line, logPrefix)
+	if i < 0 {
+		return "", "", false
+	}
+	event, rest, _ := strings.Cut(line[i+len(logPrefix):], " ")
+	for field := range strings.FieldsSeq(rest) {
+		if tap, ok := strings.CutPrefix(field, "IN="); ok && tap != "" {
+			return logPrefix + event, tap, true
+		}
+	}
+	return "", "", false
 }

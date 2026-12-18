@@ -1,7 +1,6 @@
 package sharedhost
 
 import (
-	"encoding/json"
 	"net/netip"
 	"time"
 
@@ -9,8 +8,11 @@ import (
 )
 
 // FlowRecord is what a machine keeps of one connection a VM made. It has
-// no payload and no name the VM resolved.
+// no payload and no name the VM resolved. A connection has two: one when
+// it opens, with no End, and one when it is gone, with the same FlowID.
 type FlowRecord struct {
+	// FlowID is 32 lowercase hex digits, random.
+	FlowID  string      `json:"flow_id"`
 	Time    time.Time   `json:"time"`
 	Team    teamkey.Key `json:"team"`
 	Session string      `json:"session"`
@@ -23,13 +25,4 @@ type FlowRecord struct {
 	DstPort    uint16     `json:"dst_port"`
 	Bytes      uint64     `json:"bytes"`
 	End        time.Time  `json:"end"`
-}
-
-// Line is the record as one line of JSON, as it leaves the machine.
-func (r FlowRecord) Line() ([]byte, error) {
-	b, err := json.Marshal(r)
-	if err != nil {
-		return nil, err
-	}
-	return append(b, '\n'), nil
 }

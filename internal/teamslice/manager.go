@@ -137,8 +137,12 @@ type Manager struct {
 	confirm time.Duration
 }
 
-func New(units Units) *Manager {
-	return &Manager{units: units, root: cgroupRoot, confirm: confirmLimit}
+func New(units Units) *Manager { return NewAt(units, cgroupRoot) }
+
+// NewAt is New for a control group tree at root, for a test that drives
+// the Manager on a tree of its own.
+func NewAt(units Units, root string) *Manager {
+	return &Manager{units: units, root: root, confirm: confirmLimit}
 }
 
 // Apply starts team key's slice if it is not there and sets it to shape.
