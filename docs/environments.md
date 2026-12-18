@@ -537,7 +537,7 @@ before:
 | `max_awake_sessions` | The most sessions awake at once, subsessions included, across all members. | No limit |
 | `cpu_floor` | Physical cores each awake session is sure of. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's cores less `host_cpu_reserve`. The cores are those the server's CPU affinity allows, two threads of one core counted once; where Linux does not show them, the logical CPUs are counted and the refusal and the settings row say `CPU threads`. | Not checked |
 | `host_cpu_reserve` | Cores taken off the server's count before `cpu_floor` divides it. | None |
-| `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. A weight set stays until the host restarts or another is set; `0` does not put the old one back. A server whose sessions run in no such slice refuses it. | Left as it is |
+| `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. Before the server first sets one it saves the weight the slice has, and `0` puts that weight back. A weight set stays until the host restarts or another is set. A server whose sessions run in no such slice refuses it. | Left as it is |
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
 | `start_wait_seconds` | How long a launch, a subsession or a wake from disk waits before it gives up, at most 30 days. | 24 hours |
 | `max_spares` | The most spare sessions the server keeps. | 16 |
@@ -547,10 +547,10 @@ On an [operator-managed server](install.md#operator-managed-servers) the
 operator file's `awake_sessions` caps `max_awake_sessions`, and its
 `cpu_floor_millicores`, `host_reserve_millicores`, `session_slice_weight`,
 `waiting_per_member`, `wait_seconds` and `spares` each take the place of
-the setting here while set. The server puts a new file into force within
-about a minute; a setting the file no longer sets goes back to the one saved
-here, except that a slice weight already set stays until another is set
-or the host restarts. With `operator-owns` true the settings page shows
+the setting here while set. The server reads the file every 10 seconds
+and puts a new one into force at once, trying again at the next read if
+it could not; a setting the file no longer sets goes back to the one
+saved here. With `operator-owns` true the settings page shows
 what is in force and saving is refused with `set by your operator`.
 
 At the limit a start is refused with `Waiting for a free session. 2 of 2

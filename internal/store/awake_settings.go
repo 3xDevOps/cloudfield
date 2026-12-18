@@ -19,6 +19,10 @@ type AwakeSettingsStore interface {
 	// SetAwakeSettings replaces the settings. by must still be an approved
 	// super admin (ErrConflict).
 	SetAwakeSettings(ctx context.Context, by domain.MemberID, s domain.AwakeSettings) error
+	// SliceWeightBefore is the CPU weight the session slice had before the
+	// server first set one, 0 while the server has set none.
+	SliceWeightBefore(ctx context.Context) (int, error)
+	SetSliceWeightBefore(ctx context.Context, weight int) error
 	// CountBuilders counts the approved members who may start a session:
 	// a super admin on a server with a workspace, an admin who owns one,
 	// and an admin or collaborator with access to one, each once.
@@ -30,6 +34,23 @@ const buildersCount = `SELECT count(*) FROM members m
 		(m.role = 'super_admin' AND EXISTS (SELECT 1 FROM workspaces)) OR
 		(m.role = 'admin' AND EXISTS (SELECT 1 FROM workspaces WHERE owner_member_id = m.id)) OR
 		(m.role IN ('admin','collaborator') AND EXISTS (SELECT 1 FROM workspace_grants WHERE member_id = m.id)))`
+
+func (d *DB) SliceWeightBefore(ctx context.Context) (int, error) {
+	var weight int
+	err := d.db.QueryRowContext(ctx, `SELECT slice_weight_before FROM awake_settings WHERE id = 1`).Scan(&weight)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("store: the session slice's weight before: %w", err)
+	}
+	return weight, nil
+}
+
+func (d *DB) SetSliceWeightBefore(ctx context.Context, weight int) error {
+	if _, err := d.db.ExecContext(ctx, `INSERT INTO awake_settings (id, slice_weight_before) VALUES (1, ?1)
+		ON CONFLICT(id) DO UPDATE SET slice_weight_before = ?1`, weight); err != nil {
+		return fmt.Errorf("store: set the session slice's weight before: %w", err)
+	}
+	return nil
+}
 
 func (d *DB) CountBuilders(ctx context.Context) (int, error) {
 	var n int

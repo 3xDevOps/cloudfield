@@ -160,6 +160,8 @@ type StartPriorityRuntime interface {
 // session runs in, the share the sessions together get of a busy host.
 type SliceWeightRuntime interface {
 	SetSessionSliceWeight(ctx context.Context, weight int) error
+	// SessionSliceWeight is the slice's CPU weight now.
+	SessionSliceWeight(ctx context.Context) (int, error)
 }
 
 // HaltRuntime optionally stops a running container's CPUs and lets them run

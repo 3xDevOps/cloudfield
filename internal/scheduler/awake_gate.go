@@ -146,19 +146,23 @@ func (s *Scheduler) AwakeSettings(ctx context.Context) (domain.AwakeSettings, er
 	return EffectiveAwake(local, s.cfg.Operator.Status()), nil
 }
 
-// applyOperator puts a new generation of the operator's policy into force
-// for the settings that are not read at each admission. Only the sweep
-// calls it.
-func (s *Scheduler) applyOperator(ctx context.Context) {
+// ApplyOperator puts a new generation of the operator's policy into force
+// for the settings that are not read at each admission, and reports whether
+// it did. A generation that could not be applied is tried again at the next
+// call.
+func (s *Scheduler) ApplyOperator(ctx context.Context) (bool, error) {
+	s.operatorMu.Lock()
+	defer s.operatorMu.Unlock()
 	digest := s.cfg.Operator.Current().Digest
 	if digest == s.operatorApplied {
-		return
+		return false, nil
+	}
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		return false, err
 	}
 	s.operatorApplied = digest
-	if err := s.ApplyAwakeSettings(ctx); err != nil {
-		slog.Warn("scheduler: awake: put the operator's settings into force", "error", err)
-	}
 	s.wakeWaiting()
+	return true, nil
 }
 
 // awakeLimit is the most sessions awake at once, 0 for no limit.
@@ -646,23 +650,44 @@ func (s *Scheduler) yieldAwake(ctx context.Context, n int) {
 
 // ApplyAwakeSettings puts the settings that are not read at each
 // admission into force: the most spares, and the session slice's CPU
-// weight when one is set. The server calls it at its start and after a
-// change.
+// weight. Before it first sets a weight it saves the one the slice has,
+// and puts that one back when no weight is set any more. The server calls
+// it at its start and after a change.
 func (s *Scheduler) ApplyAwakeSettings(ctx context.Context) error {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
 	settings, err := s.AwakeSettings(ctx)
 	if err != nil {
 		return err
 	}
 	s.maxSpares.Store(int32(min(settings.Spares(), math.MaxInt32)))
-	if settings.SessionSliceWeight == 0 {
+	before, err := s.cfg.Store.SliceWeightBefore(ctx)
+	if err != nil {
+		return fmt.Errorf("scheduler: %w", err)
+	}
+	weight := settings.SessionSliceWeight
+	if weight == 0 && before == 0 {
 		return nil
 	}
 	slice, ok := s.cfg.Runtime.(runtime.SliceWeightRuntime)
 	if !ok {
 		return errors.New("scheduler: session_slice_weight is set, and this server's runtime runs its sessions in no slice whose CPU weight it can set")
 	}
-	if err = slice.SetSessionSliceWeight(ctx, settings.SessionSliceWeight); err != nil {
-		return fmt.Errorf("scheduler: set the session slice's CPU weight to %d: %w", settings.SessionSliceWeight, err)
+	if before == 0 {
+		if before, err = slice.SessionSliceWeight(ctx); err != nil {
+			return fmt.Errorf("scheduler: read the session slice's CPU weight before setting %d: %w", weight, err)
+		}
+		if err = s.cfg.Store.SetSliceWeightBefore(ctx, before); err != nil {
+			return fmt.Errorf("scheduler: %w", err)
+		}
+	}
+	if err = slice.SetSessionSliceWeight(ctx, cmp.Or(weight, before)); err != nil {
+		return fmt.Errorf("scheduler: set the session slice's CPU weight to %d: %w", cmp.Or(weight, before), err)
+	}
+	if weight == 0 {
+		if err = s.cfg.Store.SetSliceWeightBefore(ctx, 0); err != nil {
+			return fmt.Errorf("scheduler: %w", err)
+		}
 	}
 	return nil
 }

@@ -33,7 +33,7 @@ func TestOperatorStatusAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := &operatorService{d: Deps{Config: Config{Operator: policy}, DataDir: dir, Store: db}}
+	svc := &operatorService{d: Deps{Config: Config{Operator: policy}, DataDir: dir, Store: db}, apply: func(context.Context) error { return nil }}
 	if err = svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
