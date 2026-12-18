@@ -227,15 +227,11 @@ func TestADrainThatEndsDuringASlowCheckIsInTheNextReport(t *testing.T) {
 		}
 		return time.Millisecond, nil
 	}
-	released := func() error {
-		releaseChecks.Add(1)
-		return nil
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		done <- Serve(ctx, dir, Options{
-			Machine: m, Released: released,
+			Machine: m, Released: func() error { releaseChecks.Add(1); return nil },
 			VMs:      func(context.Context) (int, error) { return 0, nil },
 			Capacity: func() (int, uint64, uint64) { return 1, 1, 1 },
 		})
