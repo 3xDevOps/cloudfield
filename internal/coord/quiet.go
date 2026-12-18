@@ -38,7 +38,7 @@ func (s *Service) SleepHolds(ctx context.Context) []string {
 		if len(ids) < protocol.CoordMaxUnread {
 			read = s.readInTurn(run)
 		}
-		if s.unwoken(run, ids, read) {
+		if s.owedMail(run, ids, read) {
 			owed++
 		}
 	}
@@ -49,4 +49,20 @@ func (s *Service) SleepHolds(ctx context.Context) []string {
 		return []string{"1 session has unread mail it is still to be started for"}
 	}
 	return []string{fmt.Sprintf("%d sessions have unread mail they are still to be started for", owed)}
+}
+
+// owedMail reports whether ids holds a message no turn was started for
+// and no agent took, as unwoken does, and changes nothing: the look may
+// work from an inbox read before a turn was recorded.
+func (s *Service) owedMail(run domain.RunID, ids []string, read map[string]struct{}) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	woken := s.enhancedWoken[run]
+	for _, id := range ids {
+		_, prompted := woken[id]
+		if _, taken := read[id]; !prompted && !taken {
+			return true
+		}
+	}
+	return false
 }
