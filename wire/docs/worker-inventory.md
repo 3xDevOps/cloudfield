@@ -246,3 +246,65 @@ arrives twice has one effect. A refusal or an end of one generation frees
 nothing of another, and a lease a worker reports as seen counts only when
 the service finds that very lease, issued to that team at that epoch with
 this worker named in it.
+
+## Catching up on events
+
+A worker that was out of reach may hold more events than fit in one
+snapshot beside what it holds. It then sends the oldest ahead, in batches,
+and the service stages them. A batch travels exactly as a snapshot does,
+in parts with proofs, with these differences in the header:
+
+| Field | In a batch |
+| --- | --- |
+| `op` | `stage` |
+| `challenge` | One the worker asked for with `for` `stage`. Each batch has its own |
+| `staged` | The chain the batch follows. Zero and empty for the first batch after `applied` |
+| `seq` | 0: a batch is no snapshot |
+| `cursor` | The number of the batch's last event |
+
+Its bytes are `{"v":1,"events":[...]}`: every event after the chain's
+last, or after `applied.cursor` when there is no chain, through `cursor`,
+at least one. A worker cuts batches between events, never inside one.
+`Pack` returns the longest run one batch holds.
+
+Once the service has written a batch to disk, the chain it holds ends at
+the batch's `cursor` and is named by the batch's digest. That digest
+covers the header's `staged`, the chain before it, so one digest names
+the whole chain and a proof never lists the batches. The service answers
+the last part as it does a snapshot's, with `applied` unchanged and the
+new `staged`.
+
+Before it stages a batch the service refuses a header under another
+enrolment, one that names another `applied` than the one held, one that
+follows a chain other than the one held, and one captured under another
+challenge than the one in force. A batch that is exactly the one the
+chain ends with is answered as before and staged once. A batch with no
+chain is taken whatever chain the service holds, which it then drops: the
+worker has started again from the first event after `applied`.
+`Header.AgainstChain` makes these checks.
+
+A staged chain is an upload that can go on, and nothing more:
+
+- It frees no place, clears no holding, counts no lease as seen and makes
+  no worker fit for placement. A worker forgets no event because of it.
+- The snapshot that follows it names the chain in `staged` and carries
+  the events after it. The service settles the chain's events, the
+  snapshot's and the snapshot itself in one write, or none of them.
+- A chain belongs to the `applied` it followed and to the enrolment that
+  signed it. After a snapshot is applied, or the certificate is renewed,
+  the chain before it is not a chain: the worker stages again from the
+  first event after `applied`.
+- The deadline of a snapshot runs from the snapshot's own challenge. Time
+  spent staging earns none.
+
+With the answer to a batch, or to a cursor read after a lost one, a
+worker whose batch is what the chain ends with sends the next. One whose
+chain is still the one the batch followed sends the batch again. Any
+other worker starts again from the first event after `applied`.
+`Header.StageOutcome` is that reading.
+
+How much a worker's journal and a service's staging area must hold, and
+how fast a chain must drain against the events still arriving, are
+measured where they run. This package fixes no capacity. An event that no
+batch holds, and a snapshot whose holdings alone exceed 32 parts, are
+refused, never cut short.

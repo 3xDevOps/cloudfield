@@ -30,7 +30,7 @@ const MaxPartBody = 63 + signed.MaxBytes + (PartBytes*4+2)/3 + 37
 // common. A reader refuses parts whose headers differ in any field.
 type Header struct {
 	Version int `json:"v"`
-	// Op is OpSnapshot.
+	// Op is OpSnapshot or OpStage.
 	Op string `json:"op"`
 	Enrolment
 	// Challenge is the challenge the worker captured under.
@@ -41,7 +41,8 @@ type Header struct {
 	// Staged is the chain of batches this upload follows; zero when it
 	// follows Applied directly.
 	Staged Staged `json:"staged"`
-	// Seq is the snapshot's number, one more than Applied's.
+	// Seq is a snapshot's number, one more than Applied's, and 0 on a
+	// batch.
 	Seq uint64 `json:"seq"`
 	// Cursor is the number of the worker's last event at the capture.
 	// The upload carries every event after Staged's, or Applied's when
@@ -69,14 +70,18 @@ func (h Header) validate() error {
 	switch {
 	case h.Version != Version:
 		return fmt.Errorf("inventory: version %d, this side reads %d", h.Version, Version)
-	case h.Op != OpSnapshot:
-		return fmt.Errorf("inventory: the operation is %s", OpSnapshot)
+	case h.Op != OpSnapshot && h.Op != OpStage:
+		return fmt.Errorf("inventory: the operation is %s or %s", OpSnapshot, OpStage)
 	case !isNonce(h.Challenge):
 		return fmt.Errorf("inventory: a challenge is %d bytes in unpadded base64url", NonceBytes)
-	case h.Seq != h.Applied.Seq+1:
+	case h.Op == OpSnapshot && h.Seq != h.Applied.Seq+1:
 		return fmt.Errorf("inventory: snapshot %d does not follow %d", h.Seq, h.Applied.Seq)
+	case h.Op == OpStage && h.Seq != 0:
+		return errors.New("inventory: a batch has no snapshot number")
 	case h.Cursor < h.after():
 		return errors.New("inventory: the cursor is behind what the service holds")
+	case h.Op == OpStage && h.Cursor == h.after():
+		return errors.New("inventory: a batch carries at least one event")
 	case h.CapturedAt.IsZero():
 		return errors.New("inventory: captured_at is set")
 	case h.Parts < 1 || h.Parts > MaxParts:
