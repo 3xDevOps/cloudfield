@@ -61,8 +61,9 @@ type Directory interface {
 	// blocked.
 	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (claimed bool, signsSince time.Time, err error)
 	// ProvisionedOwner returns the account a signed order made the owner
-	// of serverID, nil when serverID has no record made from an order or
-	// that record has no owner. A claim's record never names one.
+	// of serverID, nil when serverID has no record made from an order,
+	// that record has no owner or the owner's account is blocked. A
+	// claim's record never names one.
 	ProvisionedOwner(ctx context.Context, serverID string) (*edgeproto.Account, error)
 	// RecordSigning records that the claimed server serverID signs its
 	// control messages to this edge, and reports whether serverID is

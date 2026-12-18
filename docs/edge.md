@@ -637,7 +637,7 @@ row that says so, the server has no member either:
 | `issued for another scope: owner statement is for server <x>, this server is <y>` | The statement was signed for another server id | Sign it for the id step 2 printed |
 | `signature is not from the expected key: ...` | The statement or a certificate was not signed by the key the file's anchor leads to | Write the file with the operator's own certificates |
 | `the server already has members; an owner statement sets only a first owner` | The server had members before it used a statement | Nothing: a statement never adds a second owner |
-| `<edge> named no owner for server <server id>` | The edge's record of the server is from a claim, not from step 4, or has no owner, or the edge is of a release before this one | Update the edge, or remove the record and run step 4 |
+| `<edge> named no owner for server <server id>` | The edge's record of the server is from a claim, not from step 4, or has no owner, or its owner's account is blocked at the edge, or the edge is of a release before this one | Update the edge; or remove the record and run step 4; or lift the block with `aether-edge accounts unblock github:<user id>` |
 | `owner statement <id> made github account <a> this server's first member, but the edge now records github account <b> as its owner` | The server stopped after it made `<a>` its first member, a super admin, and before it recorded the owner; the edge's record was replaced since | Remove the record and run step 4 with a new order for `<a>`. The server reads no statement to finish |
 
 A server that stops after it made the first member and before it recorded the
