@@ -662,4 +662,12 @@ func TestOperatorSessionBootLimits(t *testing.T) {
 	if len(size.Sizes) != 1 || size.Sizes[0].VCPUs != vm.spec.CPULimit || size.Sizes[0].MemoryBytes != vm.spec.MemoryLimitBytes {
 		t.Fatalf("reported sizes %+v, launched with %g CPUs and %d bytes", size.Sizes, vm.spec.CPULimit, vm.spec.MemoryLimitBytes)
 	}
+	e.setAwake(t, domain.AwakeSettings{CPUFloor: 3})
+	for requested, want := range map[float64]float64{1: 1, 12: 2} {
+		var refusal *CPUFloorRefusal
+		err = e.sched.checkCPUFloor(t.Context(), domain.RunLimits{CPUs: requested})
+		if !errors.As(err, &refusal) || refusal.Limit != want {
+			t.Errorf("requested %g CPUs: got %v, want refusal at %g CPUs", requested, err, want)
+		}
+	}
 }

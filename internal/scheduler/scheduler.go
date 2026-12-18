@@ -23,6 +23,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -110,11 +111,18 @@ type CarryStarts interface {
 }
 
 type Config struct {
+	AwakeChanged   func(AwakeChange)
+	AwakeAtStart   map[domain.RunID]domain.MemberID
 	Operator       *operator.Policy
 	DurableHistory bool
 	Store          store.Store
-	Runtime        runtime.Runtime
-	Bus            events.Bus
+	// Holds keeps the operator's holds on single sessions; nil runs
+	// without any.
+	Holds        store.HoldStore
+	Runtime      runtime.Runtime
+	Bus          events.Bus
+	StatePoints  StatePointStore
+	StateObjects *artifact.Folder
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions
@@ -178,6 +186,10 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	// SleepWaiting lets a session VM that only waits fall asleep: one whose
+	// agent is disconnected, and an Enhanced one whose agent waits for a
+	// person's answer, halted in memory with the request kept.
+	SleepWaiting bool
 	// RunReleaseAfter is how long an open session goes without use before
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.
@@ -320,8 +332,9 @@ type Scheduler struct {
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
-	oom  oomWatcher
-	held cpuHolds
+	oom        oomWatcher
+	held       cpuHolds
+	livePoints ctxlock.Mutex
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.
@@ -339,7 +352,16 @@ type Scheduler struct {
 	// container.
 	superCtx    context.Context
 	superCancel context.CancelFunc
-	wg          sync.WaitGroup
+	// operatorHolds are the sessions the operator holds, guarded by mu.
+	// operatorHoldMu orders the changes to it with their stored rows.
+	operatorHolds map[domain.RunID]store.RunHold
+	// holdEvictions counts the holds dropped with their deleted sessions,
+	// which tells a sweep that its read of the store is stale.
+	holdEvictions int
+	// holdSweepMu lets one sweep of the holds run at a time.
+	holdSweepMu    sync.Mutex
+	operatorHoldMu sync.Mutex
+	wg             sync.WaitGroup
 
 	// capacityGate protects admission probes/accounting, never lifecycle state.
 	capacityGate chan struct{}
@@ -378,6 +400,15 @@ type Scheduler struct {
 	// sparesKept counts the spares members holds, for the memory brake,
 	// which reads it before it may take a lock.
 	sparesKept atomic.Int32
+	// maxSpares is the setting max_spares or its default, as last applied.
+	maxSpares atomic.Int32
+	// applyMu makes one ApplyAwakeSettings read the settings and put them
+	// into force before the next reads them.
+	applyMu sync.Mutex
+	// operatorApplied is the digest of the operator's policy whose
+	// settings ApplyOperator last put into force, under operatorMu.
+	operatorMu      sync.Mutex
+	operatorApplied string
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
@@ -408,6 +439,7 @@ type Scheduler struct {
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
 	vmCPU          vmCPURings
+	awake          awakeGate
 	vmFreezes      vmFreezes
 
 	mu   sync.Mutex
@@ -644,10 +676,21 @@ type supervised struct {
 	// forgets it.
 	guestFailingSince time.Time
 	startedAt         time.Time
+	pointPending      bool
+	nextPoint         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
 	paused            bool
 	diskHeld          bool // the pause is the disk guard's, which ends it
+	// pauseNote is why the operator paused the session, shown while that
+	// pause lasts.
+	pauseNote string
+	// pausing is set while the record says paused and the runtime has not
+	// yet answered the pause: a restart that finds it freezes again.
+	pausing bool
+	// memberPausing counts the members' pauses of the session that wait
+	// or run: the pause one ends in is theirs.
+	memberPausing int
 	// memorySaved is the host memory of a working session VM the memory
 	// guard saved, which it wakes once that much is free again; zero for
 	// every other run.
@@ -971,7 +1014,8 @@ type supervised struct {
 	// this server is still attached to the agent of a VM it halted, so a
 	// wake reattaches nothing. asleepHalted, read only with asleepRunning,
 	// is set while that VM's CPUs are known to be stopped, so the memory
-	// brake leaves it thawed. saveFailedAt is the last failed save, which the sleep sweep waits
+	// brake leaves it thawed. asleepCard is set for a sleep that began with a
+	// request the agent waits on, whatever the settings say since. saveFailedAt is the last failed save, which the sleep sweep waits
 	// a full sleep delay after. saveRefusedAt is the last save bookSave did
 	// not let start, which the sleep sweep waits saveRefusedRetry after and
 	// the memory guard does not wait for.
@@ -982,9 +1026,14 @@ type supervised struct {
 	asleepRunning bool
 	asleepHeld    bool
 	asleepHalted  bool
-	saveFailedAt  time.Time
-	saveRefusedAt time.Time
-	memorySaving  int
+	asleepCard    bool
+	// asleepUnstopped is set while a sleeping container's stop failed and
+	// it is not yet seen exited: its processes may run on, so it still
+	// holds its awake session.
+	asleepUnstopped bool
+	saveFailedAt    time.Time
+	saveRefusedAt   time.Time
+	memorySaving    int
 	// frozenNotedAt is when the timeline last said the memory brake froze
 	// the session's VM. frozenSave is set while the memory guard saves the
 	// VM frozen, and admitting while a wake holding the lifecycle lock
@@ -1036,7 +1085,10 @@ type supervised struct {
 	// person asks, nothing builds again. releasedAt is when the sandbox was
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
-	gone       bool
+	gone bool
+	// yielding marks the next sleep as one a start that waits asked for:
+	// it does not wait out the sleep delay.
+	yielding   bool
 	ending     int
 	starting   *startIntent
 	startStop  context.CancelCauseFunc
@@ -1045,7 +1097,12 @@ type supervised struct {
 	// heldReason is the carry reason of startErr when it holds the start
 	// for the run's owner.
 	heldReason reason.Reason
-	releasedAt time.Time
+	// returnWaits is set while the last build was refused for room: the
+	// scheduler builds again in the session's turn, with no person asking.
+	returnWaits *returnWait
+	// returnRefused is when the build that waits was last refused.
+	returnRefused time.Time
+	releasedAt    time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool
@@ -1151,6 +1208,8 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg.RemoveAll = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	}
 	switch {
+	case (cfg.StateObjects == nil) != (cfg.StatePoints == nil):
+		return nil, errors.New("scheduler: state recovery requires both object storage and a point index")
 	case cfg.Store == nil:
 		return nil, errors.New("scheduler: config requires a Store")
 	case cfg.Runtime == nil:
@@ -1227,8 +1286,10 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg:                  cfg,
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
+		awake:                awakeGate{admitted: map[*domain.AwakeSession]struct{}{}, waiting: map[domain.RunID]awakeWait{}},
 		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
 		captureBootGate:      newBootGate(),
+		operatorHolds:        map[domain.RunID]store.RunHold{},
 		superCtx:             ctx,
 		superCancel:          cancel,
 		recoveryReady:        make(chan struct{}),
@@ -1245,6 +1306,14 @@ func New(cfg Config) (*Scheduler, error) {
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
 	}
+	if len(cfg.AwakeAtStart) > 0 {
+		s.awake.known = make(map[domain.RunID]domain.AwakeSession, len(cfg.AwakeAtStart))
+		for run, member := range cfg.AwakeAtStart {
+			s.awake.known[run] = domain.AwakeSession{Run: run, Member: member, Since: time.Now().UTC()}
+		}
+		s.cfg.AwakeAtStart = nil
+	}
+	s.maxSpares.Store(domain.DefaultMaxSpares)
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {
 		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)
@@ -1257,6 +1326,16 @@ func New(cfg Config) (*Scheduler, error) {
 		slog.Warn("scheduler: remove the old one-VM-session records", "error", err)
 	}
 	s.useOMPBroker(cfg.OMPBrokers)
+	if cfg.Holds != nil {
+		holds, err := cfg.Holds.RunHolds(ctx)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("scheduler: read the operator's holds: %w", err)
+		}
+		for _, h := range holds {
+			s.operatorHolds[h.Run] = h
+		}
+	}
 	s.wg.Go(func() { s.countCapacityEvents(ctx, cfg.Store) })
 	return s, nil
 }
@@ -1310,6 +1389,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Before the spares are recovered, which the settings limit.
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		slog.Warn("scheduler: apply the awake settings", "error", err)
+	}
 	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
@@ -1319,8 +1402,11 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Reconcile usage and rank waiting returns before admitting starts.
+	s.noteAwake("recovery")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
+	s.goMove(func() { s.sweepHolds(s.superCtx) })
 	s.goMove(func() { s.takeUpHalted(s.superCtx) })
 	// Only now is every container that may mount a login known.
 	if err := s.ReconcileLogins(ctx, ""); err != nil {
@@ -1359,6 +1445,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
@@ -1375,8 +1462,12 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		case <-s.superCtx.Done():
 			return nil
 		case <-sweep.C:
+			s.goMove(func() { s.sweepHolds(s.superCtx) })
 			s.checkStalls(ctx)
+			s.queueLivePoints(time.Now())
 			s.sleepIdle(ctx)
+			s.settleUnstopped(ctx)
+			s.noteAwake("observed")
 			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
@@ -1394,6 +1485,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.sweepScratch(ctx)

@@ -161,6 +161,9 @@ import type {
   Host,
   HostMode,
   ServerLiveSessionLimit,
+  AwakeSettings,
+  ServerAwake,
+  ServerAwakeSettings,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -811,6 +814,8 @@ export const api = {
     downloadArtifact(params, signal),
   runDelete: (runID: string) => call<unknown>('run.delete', { run_id: runID }),
   runPause: (runID: string) => call<unknown>('run.pause', { run_id: runID }),
+  /** Ends the wait of the session's Resume for a free awake session, and pauses nothing. */
+  runStopWaiting: (runID: string) => call<unknown>('run.pause', { run_id: runID, stop_waiting: true }),
   /** On an ended session, a server with the `sandbox` feature reopens it in a new sandbox; `detach` resumes a subsession whose parent ended on its own, reporting to no parent. */
   runResume: (runID: string, params: { account_member_id?: string; login?: string; detach?: boolean } = {}) =>
     call<unknown>('run.resume', { run_id: runID, ...params }),
@@ -1067,6 +1072,11 @@ export const api = {
   /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
   serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
     call<ServerLiveSessionLimit>('server.live_session_limit', params),
+  /** Super admin only. Reads the settings for sessions awake at once, or replaces them. */
+  serverAwakeSettings: (settings?: AwakeSettings) =>
+    call<ServerAwakeSettings>('server.awake_settings', settings ? { settings } : {}),
+  /** The sessions awake now, for a member whose start waits for one. */
+  serverAwake: (signal?: AbortSignal) => call<ServerAwake>('server.awake', {}, signal),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */

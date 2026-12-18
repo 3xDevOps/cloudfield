@@ -350,12 +350,14 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 	}
 	install(owner.ID, "claude", "mybot")
 	install(grantee.ID, "codex", "ownbot")
-	// The owner's pi links outside the directories a borrowed installation
-	// mounts, so the grantee cannot run it on the owner's account.
 	ownerHome, err := homes.Path(owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A nonempty file can hold MCP credentials but no shareable login.
+	writeFixture(t, ownerHome, ".claude/.credentials.json", `{"mcpOAuth":{}}`)
+	// The owner's pi links outside the directories a borrowed installation
+	// mounts, so the grantee cannot run it on the owner's account.
 	if err = os.MkdirAll(filepath.Join(ownerHome, "tools"), 0o700); err != nil {
 		t.Fatal(err)
 	}

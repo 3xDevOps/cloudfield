@@ -429,11 +429,15 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 	}
 }
 
+// errLeftMemory is the wake of a VM taken to be halted in memory that has
+// stopped since: its start from disk is admitted as any other.
+var errLeftMemory = errors.New("the session's VM is no longer in memory")
+
 // restoreAsleep restores entry's saved VM under a fresh wait. A VM with no
 // saved state, as one that stopped before its save leaves it, starts from
 // its disks, and so does one whose saved state cannot be restored. Caller
 // holds entry.lifecycleMu and has reserved capacity.
-func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver runtime.SaveRuntime) (woke, error) {
+func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver runtime.SaveRuntime, inMemory bool) (woke, error) {
 	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
@@ -473,6 +477,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		_ = s.cfg.Runtime.Resume(ctx, cid)
 		s.superviseWoken(entry)
 		return woke{restored: true, running: errors.Is(restoreErr, runtime.ErrNotSaved)}, nil
+	}
+	if inMemory {
+		return woke{}, errLeftMemory
 	}
 	// A shutdown cut the restore short before the guest ran: its saved state
 	// stays for the next server's wake.
@@ -610,13 +617,20 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 // recordSaved records whether entry's sleeping VM holds its saved memory.
 func (s *Scheduler) recordSaved(entry *supervised, saved bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = saved, false, false
 	entry.loadErr = ""
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
+	cid := entry.containerID
+	err := s.writeSidecar(entry.sidecar())
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Errorf("record whether the sleeping session is saved: %w", err)
 	}
-	return nil
+	if s.cfg.StateObjects == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.superCtx), wakeTimeout)
+	defer cancel()
+	return s.captureStoppedState(ctx, entry.runID, cid)
 }
 
 // resaveAsleep saves an open session's VM again after a failed wake

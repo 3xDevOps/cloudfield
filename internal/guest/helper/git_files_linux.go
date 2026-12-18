@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -43,6 +44,10 @@ func ownerGit(ctx context.Context, dir string, stdin io.Reader, args ...string) 
 	return err
 }
 
+// gitEndGrace is how long git has to end once its call did, before it is
+// killed.
+const gitEndGrace = 5 * time.Second
+
 // ownerGitOutput is ownerGit that returns what git printed.
 func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	info, err := os.Stat(dir)
@@ -54,6 +59,10 @@ func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...st
 	cmd.Env = append([]string{"PATH=" + defaultPath, "HOME=/", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}, gitengine.ConfigEnv(gitLimits)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: true}}
 	cmd.Stdin = stdin
+	// Git that is told to end removes the lock files it holds; killed, it
+	// leaves them, and the next write of the same ref is refused.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = gitEndGrace
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

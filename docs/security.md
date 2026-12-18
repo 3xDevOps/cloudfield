@@ -628,7 +628,9 @@ file is yours before their agent starts. Their own
 `~/.claude/.credentials.json` and `~/.gemini/oauth_creds.json` are mounted in
 place in their other containers, so a refresh in another of their sessions
 does not replace the file yours is mounted over. For `claude` that is
-`~/.claude/.credentials.json`;
+`~/.claude/.credentials.json`. A new session on your shared default Claude
+login needs a subscription sign-in in that file. It gets the whole file,
+including any MCP sign-ins there, not just the subscription token.
 [harnesses.md](harnesses.md#per-agent-setup) gives each agent's path.
 
 A login you share is readable and usable by every session that runs on it, as
@@ -1750,6 +1752,10 @@ for it. In this release it runs none: it joins and keeps a link.
   connected, and the server records when.
 - Removing a host marks its row removed and its key stays refused; a
   connected host is disconnected within a few seconds.
+- A host runs [bare VMs](machines.md#bare-vms-on-a-host) for the server
+  only when it joined with `--bare-vms`, which is off by default, and then
+  only for placement grants signed with the key the server showed at that
+  join. No server release shows one yet.
 
 What a host cannot protect yet: a new host is in mode `joined` and the server
 sends it nothing, and a super admin compares the fingerprint `host join`

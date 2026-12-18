@@ -417,28 +417,30 @@ type sidecar struct {
 	RunID string `json:"run_id"`
 	// TerminalMember identifies a member-terminal reference kept outside the
 	// run sidecar directory. It is never populated for run supervision.
-	TerminalMember  string            `json:"terminal_member,omitempty"`
-	ContainerID     string            `json:"container_id"`
-	WorkspaceID     string            `json:"workspace_id"`
-	Mode            domain.LaunchMode `json:"mode,omitempty"`
-	AppServer       bool              `json:"app_server,omitempty"`
-	AgentStartedAt  time.Time         `json:"agent_started_at,omitzero"`
-	ServerTurn      bool              `json:"server_turn,omitempty"`
-	IdleWake        bool              `json:"idle_wake,omitempty"`
-	Paused          bool              `json:"paused"`
-	DiskHeld        bool              `json:"disk_held,omitempty"`
-	MemorySaved     uint64            `json:"memory_saved,omitempty"`
-	KillRequested   bool              `json:"kill_requested"`
-	Retained        bool              `json:"retained,omitempty"` // with RetainedUntil, only in files older servers wrote
-	RetainedUntil   *time.Time        `json:"retained_until,omitempty"`
-	DestroyPending  bool              `json:"destroy_pending,omitempty"`
-	EvidencePending bool              `json:"evidence_pending,omitempty"`
-	CaptureAttempts int               `json:"capture_attempts,omitempty"`
-	CaptureRetryAt  time.Time         `json:"capture_retry_at,omitzero"`
-	CaptureWaived   bool              `json:"capture_waived,omitempty"`
-	CleanupError    string            `json:"cleanup_error,omitempty"`
-	RunUser         string            `json:"run_user,omitempty"`
-	Home            string            `json:"home,omitempty"`
+	TerminalMember   string            `json:"terminal_member,omitempty"`
+	ContainerID      string            `json:"container_id"`
+	WorkspaceID      string            `json:"workspace_id"`
+	Mode             domain.LaunchMode `json:"mode,omitempty"`
+	AppServer        bool              `json:"app_server,omitempty"`
+	AgentStartedAt   time.Time         `json:"agent_started_at,omitzero"`
+	ServerTurn       bool              `json:"server_turn,omitempty"`
+	IdleWake         bool              `json:"idle_wake,omitempty"`
+	Paused           bool              `json:"paused"`
+	DiskHeld         bool              `json:"disk_held,omitempty"`
+	PauseNote        string            `json:"pause_note,omitempty"`
+	PauseUnconfirmed bool              `json:"pause_unconfirmed,omitempty"`
+	MemorySaved      uint64            `json:"memory_saved,omitempty"`
+	KillRequested    bool              `json:"kill_requested"`
+	Retained         bool              `json:"retained,omitempty"` // with RetainedUntil, only in files older servers wrote
+	RetainedUntil    *time.Time        `json:"retained_until,omitempty"`
+	DestroyPending   bool              `json:"destroy_pending,omitempty"`
+	EvidencePending  bool              `json:"evidence_pending,omitempty"`
+	CaptureAttempts  int               `json:"capture_attempts,omitempty"`
+	CaptureRetryAt   time.Time         `json:"capture_retry_at,omitzero"`
+	CaptureWaived    bool              `json:"capture_waived,omitempty"`
+	CleanupError     string            `json:"cleanup_error,omitempty"`
+	RunUser          string            `json:"run_user,omitempty"`
+	Home             string            `json:"home,omitempty"`
 	// LoginMember is the account owner whose login paths the container
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
@@ -516,11 +518,13 @@ type sidecar struct {
 	Switch      *switchIntent `json:"switch,omitempty"`
 	AccountSwap *accountSwap  `json:"account_swap,omitempty"`
 	UsageLimit  string        `json:"usage_limit,omitempty"`
-	// AsleepSince is when idleness stopped the container; WakeError is the
+	// AsleepSince is when idleness stopped the container, AsleepCard a sleep
+	// that began with a request the agent waits on; WakeError is the
 	// last wake's failure, and LoadError the boot error of a saved memory
 	// the runtime kept but a wake could not load.
 	AsleepSince *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved bool       `json:"asleep_saved,omitempty"`
+	AsleepCard  bool       `json:"asleep_card,omitempty"`
 	WakeError   string     `json:"wake_error,omitempty"`
 	LoadError   string     `json:"load_error,omitempty"`
 	// Spare is what the next server takes a spare session up by.
@@ -532,6 +536,7 @@ type sidecar struct {
 	// kept until a sandbox starts.
 	Starting     *startIntent `json:"starting,omitempty"`
 	StartError   string       `json:"start_error,omitempty"`
+	ReturnWaits  *returnWait  `json:"return_waits,omitempty"`
 	PersonPaused bool         `json:"person_paused,omitempty"`
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
 	// Ending is the end under way, written before its agent stops.
@@ -604,6 +609,8 @@ func (e *supervised) sidecar() sidecar {
 		IdleWake:            e.idleWake,
 		Paused:              e.paused,
 		DiskHeld:            e.diskHeld,
+		PauseNote:           e.pauseNote,
+		PauseUnconfirmed:    e.pausing,
 		MemorySaved:         e.memorySaved,
 		KillRequested:       e.killRequested,
 		DestroyPending:      e.destroyPending,
@@ -663,11 +670,13 @@ func (e *supervised) sidecar() sidecar {
 		UsageLimit:          e.usageLimit,
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
+		AsleepCard:          e.asleepCard,
 		WakeError:           wakeError,
 		LoadError:           e.loadErr,
 		Spare:               e.spare.record(),
 		Starting:            e.starting,
 		StartError:          e.startErr,
+		ReturnWaits:         e.returnWaits,
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
 		Ending:              e.end,

@@ -305,6 +305,37 @@ func (g *Git) Head(ctx context.Context, key string) (string, error) {
 	return truncate(reply.GetCommit()), nil
 }
 
+// Cut makes the tree StartHelper recorded for helper under key: a linked
+// worktree at the recorded commit on the recorded branch, which the
+// checkout it is cut from gets at that commit.
+func (g *Git) Cut(ctx context.Context, helper HelperRef, key string) error {
+	if _, err := g.api.Cut(ctx, &guestpb.CutRequest{Key: key, Helper: helper.proto()}); err != nil {
+		return gitErr("cut", key, err)
+	}
+	return nil
+}
+
+// Parked is what Park left in the checkout a tree was cut from. Head is the
+// commit of the tree's branch there: on the checkout's copy of the branch
+// or, when the checkout had moved or removed that copy, under the ref Kept,
+// which is this life of the helper's alone. Dropped is a park with discard
+// whose checkout could take neither objects nor a ref: Head is empty.
+type Parked struct {
+	Head, Kept string
+	Dropped    bool
+}
+
+// Park publishes the branch of quiesced helper's tree key into the checkout
+// it was cut from. It refuses a tree with uncommitted files unless discard
+// is set, and a checkout that cannot take the branch unless discard is set.
+func (g *Git) Park(ctx context.Context, helper HelperRef, key string, discard bool) (Parked, error) {
+	reply, err := g.api.Park(ctx, &guestpb.ParkRequest{Key: key, Discard: discard, Helper: helper.proto()})
+	if err != nil {
+		return Parked{}, gitErr("park", key, err)
+	}
+	return Parked{Head: truncate(reply.GetHead()), Kept: truncate(reply.GetKept()), Dropped: reply.GetDropped()}, nil
+}
+
 // Observe reads the checkout now: the commit HEAD names, and whether its
 // files are exactly that commit's. A guest older than the call answers
 // ErrGuestObserveOutdated.

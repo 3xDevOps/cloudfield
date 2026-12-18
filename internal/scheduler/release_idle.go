@@ -121,6 +121,9 @@ func (s *Scheduler) releasing(entry *supervised) bool {
 func (s *Scheduler) releaseHold(e *supervised) string {
 	s.mu.Lock()
 	hold := e.releaseHoldLocked()
+	if hold == "" && s.heldLocked(e.runID) != nil {
+		hold = "a hold by the operator"
+	}
 	s.mu.Unlock()
 	if hold == "" && s.agentAtWork(e) {
 		hold = "the agent's work"
@@ -350,10 +353,8 @@ func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent, job
 // a person, and its next sandbox's line tells the agent.
 func (s *Scheduler) withdrawRequests(ctx context.Context, entry *supervised) string {
 	var cards []string
-	if sess := s.acp.session(entry.runID); sess != nil {
-		for _, r := range sess.State().Pending {
-			cards = append(cards, r.Title)
-		}
+	for _, r := range s.ACPPending(entry.runID) {
+		cards = append(cards, r.Title)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -418,6 +419,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	}
 	s.sandboxGoneLocked(entry, why)
 	s.mu.Unlock()
+	s.noteUsage("released")
 	entry.branchMu.Lock()
 	entry.branchFinal = false
 	entry.branchMu.Unlock()

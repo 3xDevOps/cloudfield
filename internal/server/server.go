@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -161,6 +162,9 @@ type Config struct {
 	// the actions behind the assistant-actions option; it needs
 	// AssistantAccess.
 	AssistantActions bool
+	// AwakeSettings serves the settings for sessions awake at once, the
+	// awake-settings option.
+	AwakeSettings bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -237,6 +241,7 @@ type Config struct {
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
+	SleepWaiting     bool
 	RunReleaseAfter  time.Duration
 	MinFreeDiskBytes int64
 	// Run budgets apply to runs and member environments. Zero selects
@@ -247,6 +252,7 @@ type Config struct {
 	// RunDiskBytes bounds what one session's sandbox takes of the disk;
 	// zero selects 32 GiB and negative sets no bound.
 	RunDiskBytes int64
+	UsageMetrics bool
 
 	// ContainerRuntime is the OCI runtime of run and member environment
 	// containers: DefaultContainerRuntime picks sysbox-runc when Docker has
@@ -294,6 +300,7 @@ type Server struct {
 	carry     *carry.Service
 	carryGit  *endpoint.Handler
 	disk      *storageGauge
+	usage     *usageMeter
 	signing   *signing.Service
 	assistant *assistant.Service
 	// wake starts the turns the Assistant takes on its own; nil with
@@ -627,10 +634,42 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	var statePoints scheduler.StatePointStore
+	var stateObjects *artifact.Folder
+	if cfg.CarryGitWork && cfg.DurableCommits && cfg.SessionRuntime == SessionRuntimeVM {
+		stateObjects, err = artifact.OpenLocal(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
+		}
+		stateObjects.Ledger = ledger
+		statePoints = s.db
+	}
+	openUsage, err := s.db.UsageAwake(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
+	}
+	var changed func(scheduler.AwakeChange)
+	if cfg.UsageMetrics {
+		s.usage = &usageMeter{dir: cfg.DataDir, db: s.db}
+		changed = s.usage.changed
+	} else {
+		now := time.Now().UTC()
+		for run, member := range openUsage {
+			if err = s.db.RecordAwake(ctx, store.AwakeChange{Run: run, Member: member, From: "awake", To: "none", Cause: "recording disabled", At: now}); err != nil {
+				return nil, fmt.Errorf("server: stop recording usage: %w", err)
+			}
+		}
+		openUsage = nil
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		AwakeChanged:   changed,
+		AwakeAtStart:   openUsage,
 		Operator:       cfg.Operator,
 		DurableHistory: cfg.DurableCommits,
+		StatePoints:    statePoints,
+		StateObjects:   stateObjects,
 		Store:          s.db.WithSpares(),
+		Holds:          s.db,
 		Runtime:        s.rt,
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
@@ -666,6 +705,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
+		SleepWaiting:         cfg.SleepWaiting,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
@@ -729,6 +769,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Git:             lazyGit{s.git},
 		PTY:             s.pty,
 		Runs:            s.sched,
+		Holds:           s.sched,
 		Carry:           s.carry,
 		Recovered:       s.sched.RecoveryReady(),
 		Control:         s.control,
@@ -854,6 +895,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		slog.Warn("server: " + protocol.CarryAnswersNoRules)
 	}
 	sshCfg.AssistantActions = cfg.AssistantActions
+	sshCfg.AwakeSettings = cfg.AwakeSettings
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
@@ -1229,8 +1271,16 @@ func (s *Server) Run(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	var wg sync.WaitGroup
+	if s.usage != nil {
+		wg.Go(func() {
+			if err := s.usage.serve(runCtx, s.sched, s.rt); err != nil && runCtx.Err() == nil {
+				errc <- fmt.Errorf("server: usage metrics: %w", err)
+				cancel()
+			}
+		})
+	}
 	wg.Add(2)
 	if s.edge != nil {
 		// The agent never ends the server: it retries an unreachable

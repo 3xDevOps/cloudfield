@@ -106,6 +106,7 @@ type record struct {
 	UnitID    int            `json:"unit_id,omitempty"`
 	NoSwap    bool           `json:"no_swap,omitempty"`
 	Lifetime  time.Duration  `json:"lifetime,omitempty"`
+	EndsAt    time.Time      `json:"ends_at,omitzero"`
 	OwnedDirs []string       `json:"owned_dirs,omitempty"`
 	Serves    []guest.Socket `json:"serves,omitempty"`
 	// Browser is the development browser's disk, attached read-only; empty
@@ -118,8 +119,9 @@ type record struct {
 	Companion *companion `json:"companion,omitempty"`
 	// Booted is set once a boot was launched. Boots counts them, so a wait
 	// on one boot can tell it from the next.
-	Booted bool `json:"booted,omitempty"`
-	Boots  int  `json:"boots,omitempty"`
+	Booted    bool   `json:"booted,omitempty"`
+	Boots     int    `json:"boots,omitempty"`
+	WakeCount uint64 `json:"wake_count,omitempty"`
 	// SetupDone means a boot ran the setup script and Main started.
 	SetupDone bool `json:"setup_done,omitempty"`
 	// Saved means the snapshot directory holds the VM's state; the VM reads
@@ -205,7 +207,28 @@ func decodeRecord(key string, data []byte) (*record, error) {
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return nil, fmt.Errorf("vm runtime: decode VM %q: %w", key, err)
 	}
+	// A VM already booted before wake counts were recorded is on
+	// its first known wake. Reserve the next number before it runs again.
+	if rec.Booted && rec.WakeCount == 0 {
+		rec.WakeCount = 1
+	}
 	return &rec, nil
+}
+
+// Reserve before the guest can run. A failed attempt may invalidate a
+// capture, but a server restart must never revive a pre-wake receipt.
+func (e *engine) reserveWake(rec *record) error {
+	if rec.WakeCount == ^uint64(0) {
+		return errors.New("vm runtime: wake counter exhausted")
+	}
+	rec.WakeCount++
+	if err := e.store(rec); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(e.recordPath(rec.Key))); err != nil {
+		return fmt.Errorf("vm runtime: sync wake count: %w", err)
+	}
+	return nil
 }
 
 // store writes the record and its copy in the VM's directory, which a

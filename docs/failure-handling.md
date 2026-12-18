@@ -31,6 +31,8 @@ versions before following instructions for a different release.
 - **The server is short of resources** - Ask the operator to check
   [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
   before retrying.
+- **`Paused by the operator`** - The person who runs the server paused
+  this one session: see [A session paused by the operator](#a-session-paused-by-the-operator).
 
 ## Getting help
 
@@ -550,6 +552,8 @@ a line free, above what is booked by writes under way:
 
 | Write | Leaves free |
 | --- | --- |
+| A recovery block or manifest for a running session VM | The growth line plus 4 GiB |
+| A recovery block or manifest for a stopped session VM | The reserve |
 | A wake (1 GiB); the helper disk a VM starts with | Nothing |
 | A save of a session VM's memory; a VM's own copy of its cache disk | The reserve |
 | A launch, an environment terminal, a browser or another new container or VM (1 GiB); the checkout disk a launch builds | The growth line |
@@ -560,6 +564,12 @@ a line free, above what is booked by writes under way:
 | 629 GB filesystem, 29 GiB RAM, `session-runtime vm` | 20 GiB | 29 GiB | 49 GiB | 53 GiB |
 | 64 GB filesystem, 8 GiB RAM, `session-runtime vm` | 5 GiB | 6 GiB | 11 GiB | 15 GiB |
 | 64 GB filesystem, containers | 5 GiB | none | 5 GiB | 9 GiB |
+
+With `carry-git-work` and `durable-commits` enabled together, a live
+recovery copy that lacks room waits for a later attempt. A stopped VM
+keeps its disks until the required copy succeeds. This can also delay a
+kill or a delete that must first stop the VM. Free space on the data
+filesystem and retry. Keep `artifacts/` and `artifact.key` intact.
 
 Cloudfield frees space on its own, on every poll and before refusing a
 launch. When a filesystem is 85% full it removes, at most every 5 minutes
@@ -1220,6 +1230,22 @@ The session's own agent reads the same lines as `vm_held_back` in `aether-intern
 status` and `aether_status` ([coordination.md](coordination.md)), as
 evidence, not proof, that a timeout was the machine's and not its work's.
 
+## A session paused by the operator
+
+On an [operator-managed server](install.md#operator-managed-servers) the
+operator can pause one session. It shows as paused with
+`Paused by the operator: <reason>`, and no message, watch or schedule
+wakes it. Mail sent to it is kept. Your other sessions keep running.
+
+A session that shows `Paused by the operator: <reason>. Resume the
+session to continue.` is yours to resume with `cfd resume <session>`.
+Otherwise `cfd resume <session>` answers one of two lines:
+
+- `Paused by the operator: <reason>. An admin can resume it.` - A member
+  with the admin or super admin role runs `cfd resume <session>`.
+- `Paused by the operator: <reason>. Only the operator can resume it.` -
+  Ask the operator. Nobody on the server can resume it.
+
 ## Capture an unresponsive host
 
 If the server stops answering while CPU and memory look free, capture evidence
@@ -1604,7 +1630,9 @@ A launch the server has no memory or disk for is refused with the reason,
 such as `scheduler: insufficient host memory headroom: ...`. A client that
 sends `wait` with `run.launch` has it kept instead: the launch waits and the
 server starts it when there is room. A wake of a sleeping session never
-waits: it stays asleep with the refusal shown. Nor does a launch the
+waits: it stays asleep with the refusal shown, unless the server bounds
+its [awake sessions](environments.md#awake-sessions), where a wake from
+disk keeps its place. Nor does a launch the
 built-in assistant makes: what asked for it, a connector or a device behind
 the assistant's turn, could not be checked again when it started.
 
@@ -1636,7 +1664,10 @@ the assistant's turn, could not be checked again when it started.
   try that fails on something that may pass, such as a database read or a
   repository that cannot be reached, leaves it waiting; the fifth such try
   in a row ends it `refused` with that error.
-- **Order.** Oldest first. Every launch needs the same room, so the oldest
+- **Order.** Oldest first, unless the server bounds its
+  [awake sessions](environments.md#awake-sessions): then a free awake
+  session goes to the member with the fewest awake, in one order with
+  subsessions and wakes. Every launch needs the same room, so the oldest
   never holds up one that would fit. A launch that asks to wait while others
   wait goes behind them without a try of its own, and is tried within 5
   seconds, unless it claims its member's
@@ -1647,7 +1678,8 @@ the assistant's turn, could not be checked again when it started.
   wake, is counted against every waiting one (`passed`).
 - **How it ends.** It becomes its session, in one database transaction with
   the session's row; or its member cancels it; or it finds no room for 24
-  hours and ends `expired` with the last refusal; or a check refuses it; or
+  hours (`start_wait_seconds` in
+  [Awake sessions](environments.md#awake-sessions) changes that) and ends `expired` with the last refusal; or a check refuses it; or
   a super admin cancels it. An ending its member did not choose is pushed
   to their devices and stays in `launch.waiting.list` for a day. A launch
   that ended keeps its agent and the first 200 bytes of its task, not its
@@ -1659,7 +1691,8 @@ the assistant's turn, could not be checked again when it started.
   without a key, and one still waiting starts as any other. A started
   launch merged in by an earlier server, which left the key's record of
   its request behind, answers every request under the key with `-32003`.
-- **Limits.** One member may have 8 launches waiting, and 200 that waited
+- **Limits.** One member may have 8 launches waiting
+  (`max_waiting_starts` changes that), and 200 that waited
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
   stores a waiting request in at most 3 MiB, which covers any such body,
@@ -2339,6 +2372,34 @@ What applies to both steps:
   arrives while a VM is being saved ends that sleep if the guest has not
   stopped yet, and the session stays awake. A save the server makes
   because the host is short of memory is not ended.
+- With the server option `sleep-waiting-sessions` on
+  (`sudo cfd-server config set sleep-waiting-sessions true`, then restart
+  the server), two kinds of session that only wait fall asleep after
+  `--run-sleep-after` too.
+  - An Enhanced session that is **Disconnected**, its agent having
+    exited or its conversation not restored, sleeps once the check of its
+    CPU use answers; a check that fails keeps it awake. It is saved to
+    disk after `--vm-unload-after` like any sleeping VM, at once when that
+    is `0`. Waking it starts its agent again, which is what **Resume** and
+    **Retry Enhanced** do. **Retry** and **Start a new conversation** wake
+    it and open only the conversation you chose; neither needs **Resume**
+    first, also after a server restart.
+  - An Enhanced session whose agent waits for your answer to a permission
+    request or a question is paused in memory with the request, unless
+    another tool call of the turn still runs. It is not saved to disk
+    after `--vm-unload-after`, and mail does not wake it. Your answer
+    wakes it first and reaches the agent once; an answer whose wake fails
+    gets the wake's error and leaves the request open. A session asleep
+    this way stays so through a server restart, and when the option is
+    turned off or `--vm-unload-after` changes, until its answer. When the
+    host is short of memory, such a VM is the last one saved, and an
+    operator who [pauses compute](install.md#operator-managed-servers)
+    saves it too: the request stays on the session's page with its
+    choices, and your answer wakes the session from disk.
+  - A `sudo` request, a request in a Standard session's terminal and a
+    session in a container keep the session awake as before. So does a
+    request on a server with `--vm-unload-after 0`, which saves each VM as
+    it falls asleep.
 - Closing or killing a sleeping session does not wake its agent: the end
   boots the VM without it to commit its work, then removes the VM
   ([How a session ends](#how-a-session-ends)).

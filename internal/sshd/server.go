@@ -51,7 +51,10 @@ const (
 )
 
 type Config struct {
-	Operator         *operator.Policy
+	Operator *operator.Policy
+	// Holds answers for the operator's holds on single sessions; nil
+	// serves a server that has none.
+	Holds            OperatorHolds
 	ConnectionSignIn *connection.SignIns
 	ConnectionAccess func(context.Context, domain.MemberID) bool
 	Addr             string // default ":2222"
@@ -147,6 +150,9 @@ type Config struct {
 	// AssistantActions is the server's assistant-actions option; a handler
 	// serves what it adds for the Assistant only with it on.
 	AssistantActions bool
+	// AwakeSettings is the server's awake-settings option: without it the
+	// settings for sessions awake at once are neither read nor changed.
+	AwakeSettings bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -296,7 +302,13 @@ type Server struct {
 	// launchPass keeps passes over the waiting launches from overlapping.
 	launchPass sync.Mutex
 	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
-	launchRoom   chan struct{}
+	launchRoom chan struct{}
+	// resumeWaits are the resumes that wait for an awake session, and
+	// resumeTrying holds, per session, what closes when the try under way
+	// of its wait is over. resumeMu guards both and is held over no call.
+	resumeMu     sync.Mutex
+	resumeWaits  map[domain.RunID]*resumeWait
+	resumeTrying map[domain.RunID]chan struct{}
 	launchKeysMu sync.Mutex
 	launchKeys   map[launchKey]*launchKeyLock
 
@@ -413,6 +425,8 @@ func New(cfg Config) (*Server, error) {
 		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
+		resumeWaits:      make(map[domain.RunID]*resumeWait),
+		resumeTrying:     make(map[domain.RunID]chan struct{}),
 		hosts:            newHostRegistry(),
 		tailscaledSocket: DefaultTailscaledSocket,
 	}

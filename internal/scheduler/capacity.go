@@ -31,13 +31,14 @@ var (
 	ErrLaunchesWaiting = errors.New("scheduler: launches asked for earlier are waiting for room, and this one waits behind them")
 )
 
-// CapacityRefused reports whether err is a refusal for want of disk or
-// memory, or a failed measurement of them: a later attempt can succeed.
+// CapacityRefused reports whether err is a refusal for want of disk,
+// memory or an awake session, or a failed measurement of them: a later
+// attempt can succeed.
 func (s *Scheduler) CapacityRefused(err error) bool { return IsCapacityRefusal(err) }
 
 // IsCapacityRefusal is CapacityRefused for a caller without the scheduler.
 func IsCapacityRefusal(err error) bool {
-	return errors.Is(err, ErrDiskFull) || errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown) || errors.Is(err, ErrLaunchesWaiting)
+	return errors.Is(err, ErrDiskFull) || errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown) || errors.Is(err, ErrLaunchesWaiting) || errors.Is(err, ErrAwakeLimit)
 }
 
 const (

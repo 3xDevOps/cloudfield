@@ -48,6 +48,10 @@ func (r *e2eRuns) ACPPending(run domain.RunID) []acphost.Request {
 	return slices.Clone(r.pending[run])
 }
 
+func (r *e2eRuns) ACPPendingReplayed(_ context.Context, run domain.RunID) ([]acphost.Request, error) {
+	return r.ACPPending(run), nil
+}
+
 func (r *e2eRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 	var out []domain.RunInputRequest
 	for _, p := range r.ACPPending(run) {

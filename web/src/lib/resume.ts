@@ -2,6 +2,8 @@ import { useCallback } from 'react'
 import { capability, type Capability } from '@/lib/capability'
 import { canResumeEnded, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { agentNotRunning } from '@/lib/needs-you'
+import { ApiError } from '@/lib/api'
+import { errorSentence } from '@/lib/format'
 import { allowed } from '@/lib/permissions'
 import type { Run } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
@@ -20,11 +22,22 @@ export function canResumeOpen(run: Pick<Run, 'status' | 'mode' | 'sandbox' | 'co
 }
 
 /**
- * Where a Resume button shows. An open session that is only asleep gets none: using it wakes it. Only a server with the
- * `sandbox` feature reports an open session's sandbox; canResumeEnded answers for any server.
+ * What to show for a refused Resume the server kept to try again when an awake session is free: a wait, not a failure.
+ * It is the server's reason without its directions for API callers; undefined for any other refusal.
+ */
+export function resumeWaitNotice(cause: unknown): string | undefined {
+  if (!(cause instanceof ApiError) || cause.data?.resume_waits !== true) return undefined
+  const reason = typeof cause.data.waiting === 'string' ? errorSentence(cause.data.waiting) : 'Waiting for a free session.'
+  return `${reason} This session will resume automatically.`
+}
+
+/**
+ * Where a Resume button shows. An open session that is only asleep gets none: using it wakes it, and neither does one
+ * whose Resume already waits. Only a server with the `sandbox` feature reports an open session's sandbox;
+ * canResumeEnded answers for any server.
  */
 export function canResume(run: RunRecord, viewer: { maySteer: boolean; sandbox: boolean }, cap: Capability): boolean {
-  if (!viewer.maySteer) return false
+  if (!viewer.maySteer || run.resume_waiting) return false
   return isTerminal(run.status) ? canResumeEnded(run, cap) : viewer.sandbox && canResumeOpen(run)
 }
 

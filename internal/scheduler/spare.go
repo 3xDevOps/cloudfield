@@ -25,10 +25,9 @@ const (
 	// spareLife is how long after the last launch of its kind a spare is
 	// kept, which also bounds how long its agent has waited.
 	spareLife = 8 * time.Hour
-	// spareMemberLimit and spareHostLimit bound the spares one member and
+	// spareMemberLimit and the setting max_spares bound the spares one member and
 	// all members keep.
 	spareMemberLimit = 12
-	spareHostLimit   = 16
 	// spareDepth is how many spares a member keeps of one kind of launch,
 	// and spareBurstDepth how many for spareBurstLife after two launches of
 	// the kind came within spareBurst of each other: most launches come
@@ -285,7 +284,7 @@ func (s *Scheduler) goSpares(member domain.MemberID) {
 		slog.Info("scheduler: removed a spare session for a newer kind of launch", "member", member, "run", evicted.run)
 		defer s.goRemoveSpare(evicted)
 	}
-	if next == nil || kept >= spareMemberLimit || int(s.sparesKept.Load()) >= spareHostLimit {
+	if next == nil || kept >= spareMemberLimit || s.sparesKept.Load() >= s.maxSpares.Load() {
 		s.mu.Unlock()
 		return
 	}
@@ -786,6 +785,15 @@ func (s *Scheduler) sweepSpares() {
 				return sp.ready && (old || s.runs[sp.run] == nil || s.runs[sp.run].status.Terminal())
 			})...)
 			over := len(slot.spares) - s.spareDepthOf(slot)
+			gone = append(gone, s.takeSpares(slot, func(sp *spare) bool {
+				if over <= 0 || !sp.ready || sp.reserved {
+					return false
+				}
+				over--
+				return true
+			})...)
+			// A lowered max_spares takes the spares past it.
+			over = int(s.sparesKept.Load() - s.maxSpares.Load())
 			gone = append(gone, s.takeSpares(slot, func(sp *spare) bool {
 				if over <= 0 || !sp.ready || sp.reserved {
 					return false

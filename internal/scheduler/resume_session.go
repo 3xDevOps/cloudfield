@@ -47,6 +47,9 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if err := s.checkCompute(); err != nil {
 		return nil, err
 	}
+	if err := s.checkOperatorHold(ctx, run); err != nil {
+		return nil, err
+	}
 	old, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return nil, err
@@ -150,14 +153,24 @@ func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 // launch's admission and hands it to the build. login, when set, is
 // written to the reopened row for the build to mount.
 func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin, detach bool) (*domain.Run, error) {
-	admitted, err := s.admitStart(ctx)
+	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: actor})
 	if err != nil {
 		return nil, err
 	}
-	release, err := s.reserveLaunch(ctx, run, false, nil)
+	admitted, err := s.admitStart(ctx)
+	if err != nil {
+		awake.release()
+		return nil, err
+	}
+	reserved, err := s.reserveLaunch(ctx, run, false, nil)
 	admitted()
 	if err != nil {
+		awake.release()
 		return nil, err
+	}
+	release := func() {
+		reserved()
+		awake.release()
 	}
 	now := time.Now().UTC()
 	s.archiveMu.Lock()
@@ -171,6 +184,11 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	entry := s.runs[run]
 	if entry != nil && (entry.end == nil || entry.endDone != nil) || s.pending[run] != nil {
 		return refuse(fmt.Errorf("%w: session %s is still ending; try again", ErrInvalidTransition, run))
+	}
+	// Under the lock the build's start is recorded under, so a hold set
+	// since the first check refuses before anything is recorded.
+	if held := s.heldForLocked(ctx, run); held != nil {
+		return refuse(held)
 	}
 	latest, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {

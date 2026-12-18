@@ -23,25 +23,32 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Guest_Info_FullMethodName          = "/aether.guest.v1.Guest/Info"
-	Guest_Boot_FullMethodName          = "/aether.guest.v1.Guest/Boot"
-	Guest_Spawn_FullMethodName         = "/aether.guest.v1.Guest/Spawn"
-	Guest_Read_FullMethodName          = "/aether.guest.v1.Guest/Read"
-	Guest_Write_FullMethodName         = "/aether.guest.v1.Guest/Write"
-	Guest_Resize_FullMethodName        = "/aether.guest.v1.Guest/Resize"
-	Guest_Signal_FullMethodName        = "/aether.guest.v1.Guest/Signal"
-	Guest_Status_FullMethodName        = "/aether.guest.v1.Guest/Status"
-	Guest_Stats_FullMethodName         = "/aether.guest.v1.Guest/Stats"
-	Guest_SetClock_FullMethodName      = "/aether.guest.v1.Guest/SetClock"
-	Guest_PowerOff_FullMethodName      = "/aether.guest.v1.Guest/PowerOff"
-	Guest_Freeze_FullMethodName        = "/aether.guest.v1.Guest/Freeze"
-	Guest_Thaw_FullMethodName          = "/aether.guest.v1.Guest/Thaw"
-	Guest_FreezeSession_FullMethodName = "/aether.guest.v1.Guest/FreezeSession"
-	Guest_Sync_FullMethodName          = "/aether.guest.v1.Guest/Sync"
-	Guest_CacheUse_FullMethodName      = "/aether.guest.v1.Guest/CacheUse"
-	Guest_TrimCache_FullMethodName     = "/aether.guest.v1.Guest/TrimCache"
-	Guest_Browser_FullMethodName       = "/aether.guest.v1.Guest/Browser"
-	Guest_Connect_FullMethodName       = "/aether.guest.v1.Guest/Connect"
+	Guest_Info_FullMethodName           = "/aether.guest.v1.Guest/Info"
+	Guest_Boot_FullMethodName           = "/aether.guest.v1.Guest/Boot"
+	Guest_Spawn_FullMethodName          = "/aether.guest.v1.Guest/Spawn"
+	Guest_Read_FullMethodName           = "/aether.guest.v1.Guest/Read"
+	Guest_Write_FullMethodName          = "/aether.guest.v1.Guest/Write"
+	Guest_Resize_FullMethodName         = "/aether.guest.v1.Guest/Resize"
+	Guest_Signal_FullMethodName         = "/aether.guest.v1.Guest/Signal"
+	Guest_Status_FullMethodName         = "/aether.guest.v1.Guest/Status"
+	Guest_Stats_FullMethodName          = "/aether.guest.v1.Guest/Stats"
+	Guest_SetClock_FullMethodName       = "/aether.guest.v1.Guest/SetClock"
+	Guest_PowerOff_FullMethodName       = "/aether.guest.v1.Guest/PowerOff"
+	Guest_Freeze_FullMethodName         = "/aether.guest.v1.Guest/Freeze"
+	Guest_Thaw_FullMethodName           = "/aether.guest.v1.Guest/Thaw"
+	Guest_FreezeSession_FullMethodName  = "/aether.guest.v1.Guest/FreezeSession"
+	Guest_Sync_FullMethodName           = "/aether.guest.v1.Guest/Sync"
+	Guest_CacheUse_FullMethodName       = "/aether.guest.v1.Guest/CacheUse"
+	Guest_TrimCache_FullMethodName      = "/aether.guest.v1.Guest/TrimCache"
+	Guest_Browser_FullMethodName        = "/aether.guest.v1.Guest/Browser"
+	Guest_Connect_FullMethodName        = "/aether.guest.v1.Guest/Connect"
+	Guest_ConnectHelper_FullMethodName  = "/aether.guest.v1.Guest/ConnectHelper"
+	Guest_StartHelper_FullMethodName    = "/aether.guest.v1.Guest/StartHelper"
+	Guest_FreezeHelper_FullMethodName   = "/aether.guest.v1.Guest/FreezeHelper"
+	Guest_QuiesceHelper_FullMethodName  = "/aether.guest.v1.Guest/QuiesceHelper"
+	Guest_CopyHelperHome_FullMethodName = "/aether.guest.v1.Guest/CopyHelperHome"
+	Guest_RemoveHelper_FullMethodName   = "/aether.guest.v1.Guest/RemoveHelper"
+	Guest_HelperStats_FullMethodName    = "/aether.guest.v1.Guest/HelperStats"
 )
 
 // GuestClient is the client API for Guest service.
@@ -94,8 +101,43 @@ type GuestClient interface {
 	// socket sends as stdout, Write sends to it, closing the input closes the
 	// connection's write side, and Status reports exit code 0 once the
 	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
-	// listens on.
+	// listens on. A request that names a helper is refused with
+	// INVALID_ARGUMENT: ConnectHelper takes it.
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
+	// ConnectHelper is Connect to the socket at path as the helper the
+	// request names sees it, only inside one of its root_private directories
+	// or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+	// ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+	// directories or one that holds a link. RemoveHelper hangs up the
+	// connections it made to that helper.
+	ConnectHelper(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
+	// StartHelper makes a session of its own inside this VM for a helper of
+	// the VM's session: trees cut from the session's checkouts, a cgroup,
+	// namespaces, a temporary directory and its own forwarded sockets. A
+	// repeat for the same incarnation returns the first call's result.
+	// FAILED_PRECONDITION reports a guest booted without helpers, a retired
+	// incarnation, or another incarnation of the run that still lives.
+	StartHelper(ctx context.Context, in *StartHelperRequest, opts ...grpc.CallOption) (*StartHelperReply, error)
+	// FreezeHelper freezes or thaws the helper's processes alone. A thaw of
+	// a quiesced helper takes new processes again.
+	FreezeHelper(ctx context.Context, in *FreezeHelperRequest, opts ...grpc.CallOption) (*FreezeHelperReply, error)
+	// QuiesceHelper refuses the helper new processes and freezes it, so its
+	// trees hold still while they are preserved.
+	QuiesceHelper(ctx context.Context, in *QuiesceHelperRequest, opts ...grpc.CallOption) (*QuiesceHelperReply, error)
+	// CopyHelperHome copies the regular files of a quiesced helper's
+	// conversation directories from its layer into the VM's own
+	// directories, following no link on either side. A file goes where the
+	// VM has none, or where an earlier copy of this helper put one; a file
+	// the VM holds from anyone else is kept. A repeat with nothing changed
+	// writes nothing.
+	CopyHelperHome(ctx context.Context, in *CopyHelperHomeRequest, opts ...grpc.CallOption) (*CopyHelperHomeReply, error)
+	// RemoveHelper kills every process of a quiesced helper, closes its
+	// sockets and removes its mounts and trees. It refuses while the git
+	// service has not parked every tree, and while a helper with
+	// conversation directories has no copy for its quiesce. A failure keeps
+	// the record and the trees for a repeat.
+	RemoveHelper(ctx context.Context, in *RemoveHelperRequest, opts ...grpc.CallOption) (*RemoveHelperReply, error)
+	HelperStats(ctx context.Context, in *HelperStatsRequest, opts ...grpc.CallOption) (*HelperStatsReply, error)
 }
 
 type guestClient struct {
@@ -296,6 +338,76 @@ func (c *guestClient) Connect(ctx context.Context, in *ConnectRequest, opts ...g
 	return out, nil
 }
 
+func (c *guestClient) ConnectHelper(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectReply)
+	err := c.cc.Invoke(ctx, Guest_ConnectHelper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) StartHelper(ctx context.Context, in *StartHelperRequest, opts ...grpc.CallOption) (*StartHelperReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartHelperReply)
+	err := c.cc.Invoke(ctx, Guest_StartHelper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) FreezeHelper(ctx context.Context, in *FreezeHelperRequest, opts ...grpc.CallOption) (*FreezeHelperReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FreezeHelperReply)
+	err := c.cc.Invoke(ctx, Guest_FreezeHelper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) QuiesceHelper(ctx context.Context, in *QuiesceHelperRequest, opts ...grpc.CallOption) (*QuiesceHelperReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QuiesceHelperReply)
+	err := c.cc.Invoke(ctx, Guest_QuiesceHelper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) CopyHelperHome(ctx context.Context, in *CopyHelperHomeRequest, opts ...grpc.CallOption) (*CopyHelperHomeReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopyHelperHomeReply)
+	err := c.cc.Invoke(ctx, Guest_CopyHelperHome_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) RemoveHelper(ctx context.Context, in *RemoveHelperRequest, opts ...grpc.CallOption) (*RemoveHelperReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveHelperReply)
+	err := c.cc.Invoke(ctx, Guest_RemoveHelper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) HelperStats(ctx context.Context, in *HelperStatsRequest, opts ...grpc.CallOption) (*HelperStatsReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HelperStatsReply)
+	err := c.cc.Invoke(ctx, Guest_HelperStats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GuestServer is the server API for Guest service.
 // All implementations must embed UnimplementedGuestServer
 // for forward compatibility.
@@ -346,8 +458,43 @@ type GuestServer interface {
 	// socket sends as stdout, Write sends to it, closing the input closes the
 	// connection's write side, and Status reports exit code 0 once the
 	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
-	// listens on.
+	// listens on. A request that names a helper is refused with
+	// INVALID_ARGUMENT: ConnectHelper takes it.
 	Connect(context.Context, *ConnectRequest) (*ConnectReply, error)
+	// ConnectHelper is Connect to the socket at path as the helper the
+	// request names sees it, only inside one of its root_private directories
+	// or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+	// ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+	// directories or one that holds a link. RemoveHelper hangs up the
+	// connections it made to that helper.
+	ConnectHelper(context.Context, *ConnectRequest) (*ConnectReply, error)
+	// StartHelper makes a session of its own inside this VM for a helper of
+	// the VM's session: trees cut from the session's checkouts, a cgroup,
+	// namespaces, a temporary directory and its own forwarded sockets. A
+	// repeat for the same incarnation returns the first call's result.
+	// FAILED_PRECONDITION reports a guest booted without helpers, a retired
+	// incarnation, or another incarnation of the run that still lives.
+	StartHelper(context.Context, *StartHelperRequest) (*StartHelperReply, error)
+	// FreezeHelper freezes or thaws the helper's processes alone. A thaw of
+	// a quiesced helper takes new processes again.
+	FreezeHelper(context.Context, *FreezeHelperRequest) (*FreezeHelperReply, error)
+	// QuiesceHelper refuses the helper new processes and freezes it, so its
+	// trees hold still while they are preserved.
+	QuiesceHelper(context.Context, *QuiesceHelperRequest) (*QuiesceHelperReply, error)
+	// CopyHelperHome copies the regular files of a quiesced helper's
+	// conversation directories from its layer into the VM's own
+	// directories, following no link on either side. A file goes where the
+	// VM has none, or where an earlier copy of this helper put one; a file
+	// the VM holds from anyone else is kept. A repeat with nothing changed
+	// writes nothing.
+	CopyHelperHome(context.Context, *CopyHelperHomeRequest) (*CopyHelperHomeReply, error)
+	// RemoveHelper kills every process of a quiesced helper, closes its
+	// sockets and removes its mounts and trees. It refuses while the git
+	// service has not parked every tree, and while a helper with
+	// conversation directories has no copy for its quiesce. A failure keeps
+	// the record and the trees for a repeat.
+	RemoveHelper(context.Context, *RemoveHelperRequest) (*RemoveHelperReply, error)
+	HelperStats(context.Context, *HelperStatsRequest) (*HelperStatsReply, error)
 	mustEmbedUnimplementedGuestServer()
 }
 
@@ -414,6 +561,27 @@ func (UnimplementedGuestServer) Browser(context.Context, *BrowserRequest) (*Brow
 }
 func (UnimplementedGuestServer) Connect(context.Context, *ConnectRequest) (*ConnectReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Connect not implemented")
+}
+func (UnimplementedGuestServer) ConnectHelper(context.Context, *ConnectRequest) (*ConnectReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConnectHelper not implemented")
+}
+func (UnimplementedGuestServer) StartHelper(context.Context, *StartHelperRequest) (*StartHelperReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartHelper not implemented")
+}
+func (UnimplementedGuestServer) FreezeHelper(context.Context, *FreezeHelperRequest) (*FreezeHelperReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method FreezeHelper not implemented")
+}
+func (UnimplementedGuestServer) QuiesceHelper(context.Context, *QuiesceHelperRequest) (*QuiesceHelperReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method QuiesceHelper not implemented")
+}
+func (UnimplementedGuestServer) CopyHelperHome(context.Context, *CopyHelperHomeRequest) (*CopyHelperHomeReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopyHelperHome not implemented")
+}
+func (UnimplementedGuestServer) RemoveHelper(context.Context, *RemoveHelperRequest) (*RemoveHelperReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveHelper not implemented")
+}
+func (UnimplementedGuestServer) HelperStats(context.Context, *HelperStatsRequest) (*HelperStatsReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method HelperStats not implemented")
 }
 func (UnimplementedGuestServer) mustEmbedUnimplementedGuestServer() {}
 func (UnimplementedGuestServer) testEmbeddedByValue()               {}
@@ -778,6 +946,132 @@ func _Guest_Connect_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_ConnectHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConnectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).ConnectHelper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_ConnectHelper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).ConnectHelper(ctx, req.(*ConnectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_StartHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartHelperRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).StartHelper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_StartHelper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).StartHelper(ctx, req.(*StartHelperRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_FreezeHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FreezeHelperRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).FreezeHelper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_FreezeHelper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).FreezeHelper(ctx, req.(*FreezeHelperRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_QuiesceHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QuiesceHelperRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).QuiesceHelper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_QuiesceHelper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).QuiesceHelper(ctx, req.(*QuiesceHelperRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_CopyHelperHome_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopyHelperHomeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).CopyHelperHome(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_CopyHelperHome_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).CopyHelperHome(ctx, req.(*CopyHelperHomeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_RemoveHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveHelperRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).RemoveHelper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_RemoveHelper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).RemoveHelper(ctx, req.(*RemoveHelperRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_HelperStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HelperStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).HelperStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_HelperStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).HelperStats(ctx, req.(*HelperStatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Guest_ServiceDesc is the grpc.ServiceDesc for Guest service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -860,6 +1154,34 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Connect",
 			Handler:    _Guest_Connect_Handler,
+		},
+		{
+			MethodName: "ConnectHelper",
+			Handler:    _Guest_ConnectHelper_Handler,
+		},
+		{
+			MethodName: "StartHelper",
+			Handler:    _Guest_StartHelper_Handler,
+		},
+		{
+			MethodName: "FreezeHelper",
+			Handler:    _Guest_FreezeHelper_Handler,
+		},
+		{
+			MethodName: "QuiesceHelper",
+			Handler:    _Guest_QuiesceHelper_Handler,
+		},
+		{
+			MethodName: "CopyHelperHome",
+			Handler:    _Guest_CopyHelperHome_Handler,
+		},
+		{
+			MethodName: "RemoveHelper",
+			Handler:    _Guest_RemoveHelper_Handler,
+		},
+		{
+			MethodName: "HelperStats",
+			Handler:    _Guest_HelperStats_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

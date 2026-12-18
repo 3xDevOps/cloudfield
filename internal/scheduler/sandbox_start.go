@@ -201,6 +201,7 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 	}
 	s.sandboxGoneLocked(entry, why)
 	s.mu.Unlock()
+	s.noteUsage("removed")
 	s.publishSleep(entry)
 }
 
@@ -304,9 +305,9 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, entry.startErr)
 	case domain.CarriedRefusal(entry.startErr) && ctx.Value(unattendedWake{}) != nil:
 		refused = errors.New("The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again.") //nolint:staticcheck // ST1005: a person reads it as written
-	case entry.startErr != "" && ctx.Value(unattendedWake{}) != nil:
+	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(unattendedWake{}) != nil:
 		refused = fmt.Errorf("the session's sandbox did not start, and Cloudfield does not start it on its own again; resume the session to try again: %s", entry.startErr)
-	case entry.startErr != "" && ctx.Value(resuming{}) == nil:
+	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, entry.startErr)
 	}
 	if refused != nil {
@@ -325,6 +326,9 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	buildCtx, stop := context.WithCancelCause(runtime.WithParts(runtime.WithSteps(s.superCtx)))
 	if ctx.Value(shellWake{}) != nil {
 		buildCtx = context.WithValue(buildCtx, shellWake{}, true)
+	}
+	if ctx.Value(unattendedWake{}) != nil {
+		buildCtx = context.WithValue(buildCtx, unattendedWake{}, true)
 	}
 	released := entry.endedBefore == nil && !entry.releasedAt.IsZero()
 	build := &sandboxBuild{run: entry.runID, began: time.Now()}
@@ -390,6 +394,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	s.mu.Lock()
 	release := entry.startClaim
 	entry.startClaim = nil
+	member := entry.memberID
 	ending := s.runs[entry.runID] != entry || entry.killRequested || entry.finalizing || entry.status.Terminal() || entry.ending > 0
 	s.mu.Unlock()
 	if release != nil {
@@ -434,6 +439,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		err = s.startFailed(ctx, entry, err)
 	}()
 	if release == nil {
+		awake, awakeErr := s.admitWake(ctx, domain.StartAsk{Run: entry.runID, Member: member, Unattended: ctx.Value(unattendedWake{}) != nil})
+		if awakeErr != nil {
+			return awakeErr
+		}
+		defer awake.release()
 		admitted, admitErr := s.admitStart(ctx)
 		if admitErr != nil {
 			return admitErr
@@ -644,6 +654,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 	}
 	s.mu.Unlock()
+	s.noteUsage("rebuilt")
 	if line != "" {
 		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)
 	}
@@ -736,8 +747,11 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 			slog.Warn("scheduler: record the failed start the owner allowed", "run", entry.runID, "error", failErr)
 		}
 	}
+	waits := s.markReturn(ctx, entry, err)
 	s.sandboxGone(entry, err)
-	s.showNotStarted(ctx, entry)
+	if !waits {
+		s.showNotStarted(ctx, entry)
+	}
 	if held, ok := errors.AsType[*carry.HeldError](err); ok {
 		s.askToStart(context.WithoutCancel(ctx), entry.runID, held.Reason)
 	}

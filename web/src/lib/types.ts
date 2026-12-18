@@ -578,6 +578,8 @@ export interface Run {
   reason?: string
   /** Decorated by the gateway from the scheduler; absent on legacy servers. */
   paused?: boolean
+  /** A person's Resume of the session waits for a free awake session; a pause stops the wait. */
+  resume_waiting?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
   /** The sleeping session's VM keeps every process, which a wake brings back. */
@@ -1542,6 +1544,9 @@ export interface RunSleepPayload {
   sandbox?: RunSandbox
   /** Only the sandbox's measured size is new: nothing woke or fell asleep. */
   reread?: boolean
+}
+export interface RunResumeWaitingPayload {
+  waiting: boolean
 }
 export interface RunProtectedPayload {
   protected: boolean
@@ -2857,6 +2862,46 @@ export interface ServerRunLimits {
 export interface ServerLiveSessionLimit {
   max_live_sessions_per_member: number
   most_live: number
+}
+
+/** The settings for sessions awake at once, from
+ * internal/protocol/run_limits.go. 0 keeps what the server does without
+ * the setting. */
+export interface AwakeSettings {
+  max_awake_sessions: number
+  max_waiting_starts: number
+  start_wait_seconds: number
+  cpu_floor: number
+  host_cpu_reserve: number
+  session_slice_weight: number
+  max_spares: number
+  start_brakes: boolean
+}
+
+/** server.awake_settings: `effective` has each default filled in, `awake`
+ * is the sessions awake now and `cores` what the CPU floor divides: the
+ * server's physical cores, or with `cores_are_threads` its logical CPUs. */
+export interface ServerAwakeSettings {
+  settings: AwakeSettings
+  effective: AwakeSettings
+  /** What `effective` would be with nothing saved: what an empty field leaves in force. */
+  defaults: AwakeSettings
+  awake: number
+  cores: number
+  cores_are_threads?: boolean
+  /** The operator owns the settings: `effective` is what to show, and a set is refused. */
+  managed?: boolean
+  /** The most new sessions that may begin in each window before `start_brakes` holds an unattended one, on or off. */
+  start_limits: { minute: number; hour: number; day: number }
+}
+
+/** server.awake: the awake sessions the caller may read, the one awake
+ * longest first, and the rest counted by owner. `limit` 0 is no limit. */
+export interface ServerAwake {
+  awake: number
+  limit: number
+  holding: { run_id: string; title: string; owner: string; working: boolean; may_pause: boolean }[]
+  others: { owner: string; count: number }[]
 }
 
 /** server.capacity, from internal/protocol/capacity.go: the one machine the
