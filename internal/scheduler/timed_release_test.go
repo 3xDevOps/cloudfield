@@ -425,9 +425,9 @@ func TestAHelperCountsFromWhenItsParentReadItsReport(t *testing.T) {
 	helper := &supervised{runID: child.ID}
 	read := func() timedRead {
 		t.Helper()
-		r, err := e.sched.readTimed(ctx, helper)
-		if err != nil {
-			t.Fatal(err)
+		r, readErr := e.sched.readTimed(ctx, helper)
+		if readErr != nil {
+			t.Fatal(readErr)
 		}
 		return r
 	}
