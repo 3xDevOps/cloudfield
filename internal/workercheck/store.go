@@ -17,7 +17,8 @@ type State struct {
 	// Serve is the current serve order of each team.
 	Serve map[string]ServeOrder `json:"serve,omitempty"`
 	Deny  DenyList              `json:"deny"`
-	// Grants is the journal of used grants, by grant id.
+	// Grants is the journal of used grants and create statements, by
+	// team and id.
 	Grants map[string]UsedGrant `json:"grants,omitempty"`
 	// Orders is the journal of used machine orders: id to the end of its
 	// validity.

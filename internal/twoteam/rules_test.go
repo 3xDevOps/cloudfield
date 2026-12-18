@@ -26,7 +26,7 @@ type ruleCase struct {
 // must hold. A rule with no case here must say where it is shown.
 var required = map[string][]string{
 	"G1":  {"expired", "self-signed", "denied", "stale-epoch", "denial-cuts-a-live-link", "fleet-link-down-live-link-stays", "fleet-link-down-expired-new-link-refused"},
-	"G2":  {"no-grant", "other-machine", "other-team", "expired", "replayed", "over-the-limits", "another-workers-lease"},
+	"G2":  {"no-grant", "other-machine", "other-team", "expired", "replayed", "over-the-limits", "one-grant-id-two-teams", "statement-under-a-serve-order", "another-workers-lease"},
 	"G3":  {"other-teams-session-is-no-such-session", "egress-call", "guest-stream"},
 	"G4":  {"list-and-report-hold-only-own-team", "group-freeze-leaves-other-team", "malformed-call-does-not-stop-the-agent"},
 	"G5":  {"refused-on-a-controller-link"},

@@ -106,6 +106,7 @@ func (m *machine) isFrozen(key teamkey.Key) bool {
 type controller struct {
 	team    teamkey.Key
 	name    string
+	key     ed25519.PrivateKey
 	hostKey []byte
 	epoch   uint64
 }
@@ -121,6 +122,8 @@ type bench struct {
 	fence     *workercheck.Fence
 	a, b      controller
 	grants    int
+	// statements sets the worker to take creates under a serve order.
+	statements bool
 }
 
 func newKey(t *testing.T) ed25519.PrivateKey {
@@ -137,9 +140,10 @@ func newBench(t *testing.T) *bench {
 	t.Helper()
 	b := &bench{
 		t: t, identity: newKey(t), placement: newKey(t), store: &memStore{},
-		a: controller{team: "taaaaaaaaaaaa", name: "ctl-a", hostKey: []byte("host key of a"), epoch: 7},
-		b: controller{team: "tbbbbbbbbbbbb", name: "ctl-b", hostKey: []byte("host key of b"), epoch: 7},
+		a: controller{team: "taaaaaaaaaaaa", name: "ctl-a", key: newKey(t), epoch: 7},
+		b: controller{team: "tbbbbbbbbbbbb", name: "ctl-b", key: newKey(t), epoch: 7},
 	}
+	b.a.hostKey, b.b.hostKey = b.a.key.Public().(ed25519.PublicKey), b.b.key.Public().(ed25519.PublicKey)
 	b.restart()
 	for _, c := range []controller{b.a, b.b} {
 		if _, err := b.w.ServeOrder(workercheck.SourceFleet, b.serve(c.team, c.epoch, 1)); err != nil {
@@ -156,7 +160,7 @@ func (b *bench) restart() {
 		Cell: cell, Worker: worker,
 		Identity:  b.identity.Public().(ed25519.PublicKey),
 		Placement: b.placement.Public().(ed25519.PublicKey),
-		Verify:    checktest.Verify, Store: b.store,
+		Store:     b.store, StatementCreates: b.statements,
 	})
 	if err != nil {
 		b.t.Fatal(err)
@@ -212,6 +216,22 @@ func (b *bench) grant(c controller, session string, change func(*workercheck.Pla
 		change(&g)
 	}
 	return checktest.Sign(b.placement, workercheck.KindPlacementGrant, g)
+}
+
+// statement is c's own create statement for generation 1 of session
+// under serve order seq, issued at start, after change.
+func (b *bench) statement(c controller, session string, seq uint64, change func(*workercheck.CreateStatement)) string {
+	b.grants++
+	s := workercheck.CreateStatement{
+		ID: fmt.Sprintf("create-%d", b.grants), Cell: cell, Worker: worker, Team: c.team.String(), Epoch: c.epoch, OrderSeq: seq,
+		Session: session, Generation: 1, Kind: "session", Class: "std",
+		Shape:    workercheck.Shape{VCPUs: 4, MemoryBytes: 8 * gib, DiskBytes: 16 * gib},
+		IssuedAt: start, CreateBy: start.Add(60 * time.Second),
+	}
+	if change != nil {
+		change(&s)
+	}
+	return checktest.Sign(c.key, workercheck.KindCreateStatement, s)
 }
 
 // create makes session for c on l and fails the test when it is refused.

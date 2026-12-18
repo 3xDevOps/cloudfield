@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/signed"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
@@ -31,8 +32,11 @@ type Config struct {
 	// Placement signs grants and machine orders.
 	Identity  ed25519.PublicKey
 	Placement ed25519.PublicKey
-	Verify    VerifyFunc
 	Store     Store
+	// StatementCreates lets a controller create under its team's serve
+	// order with a statement it signs itself, where no placer issues
+	// grants.
+	StatementCreates bool
 }
 
 // Worker answers the checks of one machine. Its methods are safe for
@@ -50,14 +54,16 @@ type Link struct {
 	Team       teamkey.Key
 	Controller string
 	Epoch      uint64
+
+	hostKey []byte
 }
 
 // New loads the stored state. A worker that cannot read its state checks
 // nothing.
 func New(cfg Config) (*Worker, error) {
-	if cfg.Cell == "" || cfg.Worker == "" || cfg.Verify == nil || cfg.Store == nil ||
+	if cfg.Cell == "" || cfg.Worker == "" || cfg.Store == nil ||
 		len(cfg.Identity) != ed25519.PublicKeySize || len(cfg.Placement) != ed25519.PublicKeySize {
-		return nil, errors.New("workercheck: cell, worker, both keys, verifier and store are all needed")
+		return nil, errors.New("workercheck: cell, worker, both keys and store are all needed")
 	}
 	if cfg.Identity.Equal(cfg.Placement) {
 		return nil, errors.New("workercheck: the identity key and the placement key are one key")
@@ -95,9 +101,9 @@ func put[V any](m *map[string]V, key string, v V) {
 	(*m)[key] = v
 }
 
-func (w *Worker) verify(key ed25519.PublicKey, kind, token string, dst any) error {
-	if err := w.cfg.Verify(key, kind, token, dst); err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrDocument, kind, err)
+func verify[T any](key ed25519.PublicKey, kind, token string, dst *T) error {
+	if err := signed.Verify(key, kind, token, dst); err != nil {
+		return fmt.Errorf("%w: %w", ErrDocument, err)
 	}
 	return nil
 }
@@ -127,7 +133,7 @@ func (w *Worker) denied(l *Link) bool {
 // epoch than the team's live links closes them: cut holds those.
 func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (link *Link, cut []*Link, err error) {
 	var c TeamCertificate
-	if err = w.verify(w.cfg.Identity, KindTeamCertificate, certificate, &c); err != nil {
+	if err = verify(w.cfg.Identity, KindTeamCertificate, certificate, &c); err != nil {
 		return nil, nil, err
 	}
 	team, err := teamkey.Parse(c.Team)
@@ -146,7 +152,7 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	case now.After(c.NotAfter.Add(ClockSkew)):
 		return nil, nil, fmt.Errorf("%w: team certificate at %s", ErrExpired, c.NotAfter.Format(time.RFC3339))
 	}
-	l := &Link{Team: team, Controller: c.Controller, Epoch: c.Epoch}
+	l := &Link{Team: team, Controller: c.Controller, Epoch: c.Epoch, hostKey: c.HostKey}
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -200,7 +206,7 @@ func (w *Worker) ServeOrder(src Source, token string) (cut []*Link, err error) {
 		return nil, fmt.Errorf("%w: serve order", ErrNotFleetLink)
 	}
 	var o ServeOrder
-	if err = w.verify(w.cfg.Identity, KindServeOrder, token, &o); err != nil {
+	if err = verify(w.cfg.Identity, KindServeOrder, token, &o); err != nil {
 		return nil, err
 	}
 	team, err := teamkey.Parse(o.Team)
@@ -240,7 +246,7 @@ func (w *Worker) DenyList(src Source, token string) (cut []*Link, err error) {
 		return nil, fmt.Errorf("%w: deny list", ErrNotFleetLink)
 	}
 	var d DenyList
-	if err := w.verify(w.cfg.Identity, KindDenyList, token, &d); err != nil {
+	if err := verify(w.cfg.Identity, KindDenyList, token, &d); err != nil {
 		return nil, err
 	}
 	if d.Cell != w.cfg.Cell {
@@ -265,7 +271,7 @@ func (w *Worker) Order(src Source, token string, now time.Time) (order MachineOr
 		return MachineOrder{}, nil, fmt.Errorf("%w: machine order", ErrNotFleetLink)
 	}
 	var o MachineOrder
-	if err = w.verify(w.cfg.Placement, KindMachineOrder, token, &o); err != nil {
+	if err = verify(w.cfg.Placement, KindMachineOrder, token, &o); err != nil {
 		return MachineOrder{}, nil, err
 	}
 	var team teamkey.Key

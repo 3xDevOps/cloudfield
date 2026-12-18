@@ -217,6 +217,86 @@ var g2 = []ruleCase{
 			t.Errorf("control: a shape exactly at the limits: %v", err)
 		}
 	}},
+	{name: "one-grant-id-two-teams", run: func(t *testing.T) {
+		b := newBench(t)
+		la, lb := b.link(b.a), b.link(b.b)
+		same := func(g *workercheck.PlacementGrant) { g.ID = "same-id" }
+		if _, err := b.w.Create(lb, b.grant(b.b, "s1", same), limits, start); err != nil {
+			t.Fatalf("control: team B's grant: %v", err)
+		}
+		if made, err := b.w.Create(la, b.grant(b.a, "s1", same), limits, start); err != nil || made.Repeat {
+			t.Errorf("team A's grant under an id team B used: repeat %v, %v", made.Repeat, err)
+		}
+		_, err := b.w.Create(la, b.grant(b.a, "s2", same), limits, start)
+		refused(t, "control: team A's own second use of the id", err, workercheck.ErrGrantUsed)
+	}},
+	{name: "statement-under-a-serve-order", run: func(t *testing.T) {
+		b := newBench(t)
+		l := b.link(b.a)
+		_, err := b.w.CreateUnderOrder(l, b.statement(b.a, "s1", 1, nil), limits, start)
+		refused(t, "a statement on a worker that takes only grants", err, workercheck.ErrNoStatements)
+
+		b.statements = true
+		b.restart()
+		la, lb := b.link(b.a), b.link(b.b)
+		first := b.statement(b.a, "s1", 1, nil)
+		for i, token := range []string{first, b.statement(b.a, "s2", 1, nil)} {
+			if made, mErr := b.w.CreateUnderOrder(la, token, limits, start); mErr != nil || made.Repeat {
+				t.Fatalf("control: create %d under one serve order: repeat %v, %v", i+1, made.Repeat, mErr)
+			}
+		}
+		if made, mErr := b.w.CreateUnderOrder(la, first, limits, start); mErr != nil || !made.Repeat {
+			t.Errorf("the same statement again: repeat %v, %v; want a repeat that starts nothing", made.Repeat, mErr)
+		}
+		edit := func(what string, want error, change func(*workercheck.CreateStatement)) {
+			t.Helper()
+			_, editErr := b.w.CreateUnderOrder(la, b.statement(b.a, "s3", 1, change), limits, start)
+			refused(t, what, editErr, want)
+		}
+		edit("a statement for another machine", workercheck.ErrScope, func(s *workercheck.CreateStatement) { s.Worker = "w2" })
+		edit("a statement for another team", workercheck.ErrOtherTeam, func(s *workercheck.CreateStatement) { s.Team = b.b.team.String() })
+		edit("a statement at another epoch", workercheck.ErrStaleEpoch, func(s *workercheck.CreateStatement) { s.Epoch = 6 })
+		edit("a statement over the limits", workercheck.ErrOverLimits, func(s *workercheck.CreateStatement) { s.Shape.VCPUs = limits.VCPUs + 1 })
+		edit("a statement under another serve order", workercheck.ErrStale, func(s *workercheck.CreateStatement) { s.OrderSeq = 2 })
+		edit("a used id with another body", workercheck.ErrGrantUsed, func(s *workercheck.CreateStatement) { s.ID = "create-2" })
+		_, err = b.w.CreateUnderOrder(la, b.statement(b.a, "s3", 1, nil), limits, start.Add(91*time.Second))
+		refused(t, "a statement 91 s after it was issued", err, workercheck.ErrExpired)
+		_, err = b.w.CreateUnderOrder(la, b.statement(b.b, "s3", 1, func(s *workercheck.CreateStatement) { s.Team = b.a.team.String() }), limits, start)
+		refused(t, "a statement for team A signed by team B's controller", err, workercheck.ErrDocument)
+		_, err = b.w.CreateUnderOrder(lb, b.statement(b.a, "s3", 1, nil), limits, start)
+		refused(t, "team A's statement on team B's link", err, workercheck.ErrDocument)
+		_, err = b.w.Create(la, b.statement(b.a, "s3", 1, nil), limits, start)
+		refused(t, "a statement sent as a placement grant", err, workercheck.ErrDocument)
+
+		closed := b.link(b.a)
+		b.w.CloseLink(closed)
+		_, err = b.w.CreateUnderOrder(closed, b.statement(b.a, "s3", 1, nil), limits, start)
+		refused(t, "a statement on a closed link", err, workercheck.ErrLinkClosed)
+
+		// The agent restarts: the used statement is still used.
+		b.restart()
+		la = b.link(b.a)
+		_, err = b.w.CreateUnderOrder(la, b.statement(b.a, "s9", 1, func(s *workercheck.CreateStatement) { s.ID = "create-2" }), limits, start)
+		refused(t, "a used id after the agent restarts", err, workercheck.ErrGrantUsed)
+		if made, mErr := b.w.CreateUnderOrder(la, first, limits, start); mErr != nil || !made.Repeat {
+			t.Errorf("the first statement after the restart: repeat %v, %v", made.Repeat, mErr)
+		}
+
+		// The weekly order replaces this one: statements under the old one
+		// end, and what exists stays.
+		if _, err = b.w.ServeOrder(workercheck.SourceFleet, b.serve(b.a.team, b.a.epoch, 2)); err != nil {
+			t.Fatal(err)
+		}
+		b.grants = 10
+		_, err = b.w.CreateUnderOrder(la, b.statement(b.a, "s4", 1, nil), limits, start)
+		refused(t, "a statement under the replaced order", err, workercheck.ErrStale)
+		if _, err = b.w.CreateUnderOrder(la, b.statement(b.a, "s4", 2, nil), limits, start); err != nil {
+			t.Errorf("control: a statement under the new order: %v", err)
+		}
+		if list, _ := b.w.List(la); len(list) != 3 {
+			t.Errorf("team A has %d VMs, want the 3 it created", len(list))
+		}
+	}},
 	{name: "another-workers-lease", pending: "placement leases are not built"},
 }
 

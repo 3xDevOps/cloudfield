@@ -1,6 +1,7 @@
 package workercheck
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -31,22 +32,54 @@ func (s Shape) inside(limit Shape) bool {
 // error with Repeat false.
 func (w *Worker) Create(l *Link, grant string, limits Shape, now time.Time) (Created, error) {
 	var g PlacementGrant
-	if err := w.verify(w.cfg.Placement, KindPlacementGrant, grant, &g); err != nil {
+	if err := verify(w.cfg.Placement, KindPlacementGrant, grant, &g); err != nil {
 		return Created{}, err
-	}
-	switch {
-	case g.ID == "" || g.Session == "" || g.Generation == 0 || g.IssuedAt.IsZero() ||
-		!g.CreateBy.After(g.IssuedAt) || g.CreateBy.Sub(g.IssuedAt) > GrantLife:
-		return Created{}, fmt.Errorf("%w: a grant names a session and a generation and lives at most %s", ErrDocument, GrantLife)
-	case g.Cell != w.cfg.Cell || g.Worker != w.cfg.Worker:
-		return Created{}, fmt.Errorf("%w: grant for %q in %q", ErrScope, g.Worker, g.Cell)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.live(l); err != nil {
 		return Created{}, err
 	}
+	return w.admit(l, grant, g, limits, now)
+}
+
+// CreateUnderOrder is Create on a worker with StatementCreates set: in
+// place of a grant the controller sends a statement signed with the host
+// key of its team certificate, for the serve order this worker holds for
+// its team now. Each statement is used once, as a grant is.
+func (w *Worker) CreateUnderOrder(l *Link, statement string, limits Shape, now time.Time) (Created, error) {
+	if !w.cfg.StatementCreates {
+		return Created{}, ErrNoStatements
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.live(l); err != nil {
+		return Created{}, err
+	}
+	var c CreateStatement
+	if err := verify(ed25519.PublicKey(l.hostKey), KindCreateStatement, statement, &c); err != nil {
+		return Created{}, err
+	}
+	order, served := w.state.Serve[l.Team.String()]
+	if !served || c.OrderSeq != order.Seq {
+		return Created{}, fmt.Errorf("%w: statement under serve order %d, holding %d", ErrStale, c.OrderSeq, order.Seq)
+	}
+	return w.admit(l, statement, PlacementGrant{
+		ID: c.ID, Cell: c.Cell, Worker: c.Worker, Team: c.Team, Epoch: c.Epoch, Session: c.Session, Generation: c.Generation,
+		Kind: c.Kind, Class: c.Class, Shape: c.Shape, IssuedAt: c.IssuedAt, CreateBy: c.CreateBy,
+	}, limits, now)
+}
+
+// admit checks what a verified grant says and journals it. token is the
+// signed bytes it came in. The journal is per team, so no team can use up
+// another's ids.
+func (w *Worker) admit(l *Link, token string, g PlacementGrant, limits Shape, now time.Time) (Created, error) {
 	switch {
+	case g.ID == "" || g.Session == "" || g.Generation == 0 || g.IssuedAt.IsZero() ||
+		!g.CreateBy.After(g.IssuedAt) || g.CreateBy.Sub(g.IssuedAt) > GrantLife:
+		return Created{}, fmt.Errorf("%w: a grant names a session and a generation and lives at most %s", ErrDocument, GrantLife)
+	case g.Cell != w.cfg.Cell || g.Worker != w.cfg.Worker:
+		return Created{}, fmt.Errorf("%w: grant for %q in %q", ErrScope, g.Worker, g.Cell)
 	case g.Team != l.Team.String():
 		return Created{}, ErrOtherTeam
 	case g.Epoch != l.Epoch:
@@ -58,8 +91,9 @@ func (w *Worker) Create(l *Link, grant string, limits Shape, now time.Time) (Cre
 	case !g.Shape.inside(limits):
 		return Created{}, ErrOverLimits
 	}
-	digest := sha256.Sum256([]byte(grant))
-	if used, ok := w.state.Grants[g.ID]; ok {
+	entry := g.Team + "/" + g.ID
+	digest := sha256.Sum256([]byte(token))
+	if used, ok := w.state.Grants[entry]; ok {
 		if used.Digest != digest {
 			return Created{}, fmt.Errorf("%w: %s", ErrGrantUsed, g.ID)
 		}
@@ -72,7 +106,7 @@ func (w *Worker) Create(l *Link, grant string, limits Shape, now time.Time) (Cre
 	record := VMRecord{Team: g.Team, Session: g.Session, Controller: l.Controller, Generation: g.Generation, Grant: g.ID}
 	if err := w.update(func(s *State) {
 		maps.DeleteFunc(s.Grants, func(_ string, u UsedGrant) bool { return now.After(u.CreateBy.Add(ClockSkew)) })
-		put(&s.Grants, g.ID, UsedGrant{Digest: digest, CreateBy: g.CreateBy})
+		put(&s.Grants, entry, UsedGrant{Digest: digest, CreateBy: g.CreateBy})
 		if at >= 0 {
 			s.VMs[at] = record
 		} else {

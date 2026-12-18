@@ -21,7 +21,7 @@ type signers struct{ identity, placement ed25519.PrivateKey }
 func reopen(t *testing.T, store Store, s signers) *Worker {
 	t.Helper()
 	w, err := New(Config{
-		Cell: "c", Worker: "w", Verify: checktest.Verify, Store: store,
+		Cell: "c", Worker: "w", Store: store,
 		Identity: s.identity.Public().(ed25519.PublicKey), Placement: s.placement.Public().(ed25519.PublicKey),
 	})
 	if err != nil {
@@ -95,7 +95,7 @@ func TestFileStoreSurvivesRestart(t *testing.T) {
 	if err := os.WriteFile(store.Path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(Config{Cell: "c", Worker: "w", Verify: checktest.Verify, Store: store,
+	if _, err := New(Config{Cell: "c", Worker: "w", Store: store,
 		Identity: s.identity.Public().(ed25519.PublicKey), Placement: s.placement.Public().(ed25519.PublicKey)}); err == nil {
 		t.Error("a worker started on a state file it cannot read")
 	}

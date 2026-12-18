@@ -6,7 +6,6 @@
 package workercheck
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"time"
 )
@@ -18,6 +17,7 @@ const (
 	KindDenyList        = "deny-list"
 	KindPlacementGrant  = "placement-grant"
 	KindMachineOrder    = "machine-order"
+	KindCreateStatement = "lease-create"
 )
 
 // ClockSkew is allowed at both ends of a document's validity.
@@ -28,10 +28,6 @@ const (
 	CertificateLife = 24 * time.Hour
 	GrantLife       = 60 * time.Second
 )
-
-// VerifyFunc checks token's signature under key for kind before it decodes
-// the payload into dst.
-type VerifyFunc func(key ed25519.PublicKey, kind, token string, dst any) error
 
 // TeamCertificate says the controller named Controller, showing HostKey,
 // speaks for Team in Cell at Epoch.
@@ -90,6 +86,26 @@ type PlacementGrant struct {
 	CreateBy   time.Time `json:"create_by"`
 }
 
+// CreateStatement is a controller's own signed word, under its host key,
+// that it creates Generation of Session on Worker under the serve order
+// numbered OrderSeq. It stands in for a placement grant only on a worker
+// set to take it.
+type CreateStatement struct {
+	ID         string    `json:"id"`
+	Cell       string    `json:"cell"`
+	Worker     string    `json:"worker"`
+	Team       string    `json:"team"`
+	Epoch      uint64    `json:"epoch"`
+	OrderSeq   uint64    `json:"order_seq"`
+	Session    string    `json:"session"`
+	Generation uint64    `json:"generation"`
+	Kind       string    `json:"kind"`
+	Class      string    `json:"class"`
+	Shape      Shape     `json:"shape"`
+	IssuedAt   time.Time `json:"issued_at"`
+	CreateBy   time.Time `json:"create_by"`
+}
+
 // The orders a machine takes.
 const (
 	OrderDrain      = "drain"
@@ -126,4 +142,5 @@ var (
 	ErrGrantUsed     = errors.New("the grant was already used")
 	ErrGeneration    = errors.New("the session already has this generation or a later one")
 	ErrNoSuchSession = errors.New("no such session")
+	ErrNoStatements  = errors.New("this machine takes a create only with a placement grant")
 )
