@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -437,5 +438,73 @@ func TestSocketWaker(t *testing.T) {
 	}
 	if err = SocketWaker(filepath.Join(t.TempDir(), "none.sock")).Wake(t.Context(), "srv-1"); err == nil {
 		t.Fatal("a missing socket: no error")
+	}
+}
+
+// One account starts at most four servers at a time. Past that its
+// connection to another server is refused, one to a server it is already
+// starting shares that start, and another account starts its own. A client
+// that leaves frees nothing; a start that ends does.
+func TestWakeStartsPerAccount(t *testing.T) {
+	e := newEnv(t)
+	fail := make(chan struct{})
+	w := &fakeWaker{wake: func(ctx context.Context, _ string) error {
+		select {
+		case <-fail:
+			return errors.New("not started")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	e.r.waker = w
+	e.r.wakeHold = time.Minute
+	refused := func(what string, out <-chan error) {
+		t.Helper()
+		select {
+		case err := <-out:
+			if err == nil || err.Error() != string(edgeproto.RefusalNotConnected) {
+				t.Fatalf("%s: %v, want %q", what, err, edgeproto.RefusalNotConnected)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: held, want it refused", what)
+		}
+	}
+
+	var held []<-chan error
+	var started []asleep
+	for range 4 {
+		s := newAsleep(t, e, "1")
+		started = append(started, s)
+		held = append(held, dialSoon(t.Context(), e, s.id, s.token))
+		eventually(t, "the connection held", func() bool { return waiting(e, s.id) == 1 })
+	}
+	fifth := newAsleep(t, e, "1")
+	refused("a fifth server for one account", dialSoon(t.Context(), e, fifth.id, fifth.token))
+
+	held = append(held, dialSoon(t.Context(), e, started[0].id, started[0].token))
+	eventually(t, "a second connection shares the start", func() bool { return waiting(e, started[0].id) == 2 })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	left := dialSoon(ctx, e, started[1].id, started[1].token)
+	eventually(t, "a second connection held", func() bool { return waiting(e, started[1].id) == 2 })
+	cancel()
+	<-left
+	eventually(t, "the connection left", func() bool { return waiting(e, started[1].id) == 1 })
+	refused("a fifth server after a client left", dialSoon(t.Context(), e, fifth.id, fifth.token))
+
+	other := newAsleep(t, e, "2")
+	held = append(held, dialSoon(t.Context(), e, other.id, other.token))
+	eventually(t, "another account's connection held", func() bool { return waiting(e, other.id) == 1 })
+	if got := w.called(); len(got) != 5 || slices.Contains(got, fifth.id) {
+		t.Fatalf("Wake calls %v, want the first account's four servers and the other account's", got)
+	}
+
+	close(fail)
+	for _, out := range held {
+		refused("a connection whose start failed", out)
+	}
+	refused("the fifth server once the starts ended", dialSoon(t.Context(), e, fifth.id, fifth.token))
+	if got := w.called(); !slices.Contains(got, fifth.id) {
+		t.Fatalf("Wake calls %v, want one for the fifth server once the starts ended", got)
 	}
 }
