@@ -25,9 +25,6 @@ const (
 	// refuse on every check.
 	ProfileShared  Profile = "shared"
 	ProfileControl Profile = "control"
-	// ProfileCell is a machine of one server run by someone else: it
-	// refuses on nested virtualization, page merging and swap.
-	ProfileCell Profile = "cell"
 	// ProfileOwn is a machine its owner runs for themselves: no check
 	// refuses it.
 	ProfileOwn Profile = "own"
@@ -36,10 +33,10 @@ const (
 // ParseProfile returns the profile named s.
 func ParseProfile(s string) (Profile, error) {
 	switch p := Profile(s); p {
-	case ProfileShared, ProfileControl, ProfileCell, ProfileOwn:
+	case ProfileShared, ProfileControl, ProfileOwn:
 		return p, nil
 	}
-	return "", fmt.Errorf("unknown host profile %q: want shared, control, cell or own", s)
+	return "", fmt.Errorf("unknown host profile %q: want shared, control or own", s)
 }
 
 // Check names one setting of the machine.
@@ -56,15 +53,7 @@ const (
 	DiskEncryption       Check = "disk-encryption"
 )
 
-func (p Profile) enforces(c Check) bool {
-	switch p {
-	case ProfileShared, ProfileControl:
-		return true
-	case ProfileCell:
-		return c == NestedVirtualization || c == PageMerging || c == Swap
-	}
-	return false
-}
+func (p Profile) enforces() bool { return p == ProfileShared || p == ProfileControl }
 
 // Policy is what a machine is held to.
 type Policy struct {
@@ -73,8 +62,8 @@ type Policy struct {
 	// block devices.
 	DataDir string
 	// MinMicrocode is the lowest microcode revision allowed for each CPU,
-	// keyed as CPUKey writes it. With an empty table no revision is
-	// required; with any entry, a CPU the table does not name fails.
+	// keyed as CPUKey writes it. A CPU the table does not name fails, so
+	// an empty table fails every machine.
 	MinMicrocode map[string]uint32
 }
 
@@ -119,28 +108,47 @@ func (h Host) Probe(p Policy) []Finding {
 	findings := make([]Finding, 0, len(checks))
 	for _, c := range checks {
 		pass, detail := c.run()
-		enforced := p.Profile.enforces(c.check)
-		if c.check == Microcode && len(p.MinMicrocode) == 0 {
-			enforced = false
-		}
-		findings = append(findings, Finding{Check: c.check, Pass: pass, Enforced: enforced, Detail: detail})
+		findings = append(findings, Finding{Check: c.check, Pass: pass, Enforced: p.Profile.enforces(), Detail: detail})
 	}
 	return findings
 }
 
-// Refusal is nil when no enforced finding failed, and otherwise one error
+// Refused is why a machine starts no session VM: the enforced findings
+// that did not pass.
+type Refused struct {
+	Failed []Finding
+}
+
+func (r *Refused) Error() string {
+	failed := make([]string, len(r.Failed))
+	for i, f := range r.Failed {
+		failed[i] = string(f.Check) + ": " + f.Detail
+	}
+	return "this machine starts no session VM: " + strings.Join(failed, "; ")
+}
+
+// Checks are the checks that refused the machine, in Probe's order.
+func (r *Refused) Checks() []Check {
+	checks := make([]Check, len(r.Failed))
+	for i, f := range r.Failed {
+		checks[i] = f.Check
+	}
+	return checks
+}
+
+// Refusal is nil when no enforced finding failed, and otherwise a *Refused
 // that names every one that did.
 func Refusal(findings []Finding) error {
-	var failed []string
+	var failed []Finding
 	for _, f := range findings {
 		if f.Enforced && !f.Pass {
-			failed = append(failed, string(f.Check)+": "+f.Detail)
+			failed = append(failed, f)
 		}
 	}
 	if len(failed) == 0 {
 		return nil
 	}
-	return errors.New("this machine starts no session VM: " + strings.Join(failed, "; "))
+	return &Refused{Failed: failed}
 }
 
 const smtActive = "/sys/devices/system/cpu/smt/active"
@@ -297,13 +305,10 @@ func (h Host) microcode(minimum map[string]uint32) (bool, string) {
 	if !found {
 		return false, "cannot read the CPU's microcode revision: /proc/cpuinfo names none"
 	}
-	if len(minimum) == 0 {
-		return true, fmt.Sprintf("CPU %s has microcode %#x; no minimum is set", key, lowest)
-	}
 	want, listed := minimum[key]
 	switch {
 	case !listed:
-		return false, fmt.Sprintf("CPU %s is not in the list of microcode minimums", key)
+		return false, fmt.Sprintf("CPU %s has microcode %#x and is not in the list of microcode minimums", key, lowest)
 	case lowest < want:
 		return false, fmt.Sprintf("CPU %s has microcode %#x and the minimum is %#x; update the microcode package and reboot", key, lowest, want)
 	}

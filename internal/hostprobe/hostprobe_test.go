@@ -1,6 +1,7 @@
 package hostprobe
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,7 +126,10 @@ func TestEachFlipRefusesAndNamesIt(t *testing.T) {
 		}, "0x2b000111"},
 		{"CPU not in the list", Microcode, func(_ *testing.T, _ Host, p *Policy) {
 			p.MinMicrocode = map[string]uint32{"AuthenticAMD-25-17-1": 1}
-		}, cpuKey + " is not in the list"},
+		}, "is not in the list"},
+		{"no list of minimums", Microcode, func(_ *testing.T, _ Host, p *Policy) {
+			p.MinMicrocode = nil
+		}, "is not in the list"},
 		{"data directory on a plain partition", DiskEncryption, func(_ *testing.T, _ Host, p *Policy) {
 			p.DataDir = "/srv/aether"
 		}, "block device 8:2"},
@@ -149,11 +153,14 @@ func TestEachFlipRefusesAndNamesIt(t *testing.T) {
 					t.Errorf("%s: pass = %v (%s)", f.Check, f.Pass, f.Detail)
 				}
 			}
-			err := Refusal(findings)
-			if err == nil {
-				t.Fatal("Refusal = nil, want a refusal")
+			var refused *Refused
+			if err := Refusal(findings); !errors.As(err, &refused) {
+				t.Fatalf("Refusal = %v, want a *Refused", err)
 			}
-			if msg := err.Error(); !strings.Contains(msg, string(tc.check)+": ") || !strings.Contains(msg, tc.detail) {
+			if got := refused.Checks(); len(got) != 1 || got[0] != tc.check {
+				t.Errorf("refused for %v, want %s alone", got, tc.check)
+			}
+			if msg := refused.Error(); !strings.Contains(msg, string(tc.check)+": ") || !strings.Contains(msg, tc.detail) {
 				t.Errorf("Refusal = %q, want it to name %s and say %q", msg, tc.check, tc.detail)
 			}
 		})
@@ -185,7 +192,6 @@ func TestProfilesEnforceTheirOwnChecks(t *testing.T) {
 	for profile, enforced := range map[Profile][]Check{
 		ProfileShared:  {Hyperthreading, NestedVirtualization, PageMerging, Swap, Mitigations, Microcode, DiskEncryption},
 		ProfileControl: {Hyperthreading, NestedVirtualization, PageMerging, Swap, Mitigations, Microcode, DiskEncryption},
-		ProfileCell:    {NestedVirtualization, PageMerging, Swap},
 		ProfileOwn:     nil,
 	} {
 		t.Run(string(profile), func(t *testing.T) {
@@ -224,16 +230,6 @@ func checkNames(checks []Check) []string {
 	return names
 }
 
-func TestNoMicrocodeMinimumIsNotEnforced(t *testing.T) {
-	h, p := goodHost(t)
-	p.MinMicrocode = nil
-	for _, f := range h.Probe(p) {
-		if f.Check == Microcode && (f.Enforced || !f.Pass || !strings.Contains(f.Detail, "0x2b000603")) {
-			t.Errorf("microcode with no minimum = %+v, want it passing, not enforced, with the revision read", f)
-		}
-	}
-}
-
 func TestAcceptedOffStates(t *testing.T) {
 	h, p := goodHost(t)
 	remove(t, h, "sys/module/kvm_intel/parameters/nested")
@@ -268,12 +264,14 @@ func TestMountDevicePicksTheDeepestAndLatestMount(t *testing.T) {
 }
 
 func TestParseProfile(t *testing.T) {
-	for _, name := range []string{"shared", "control", "cell", "own"} {
+	for _, name := range []string{"shared", "control", "own"} {
 		if p, err := ParseProfile(name); err != nil || string(p) != name {
 			t.Errorf("ParseProfile(%q) = %q, %v", name, p, err)
 		}
 	}
-	if _, err := ParseProfile("lan"); err == nil {
-		t.Error("ParseProfile(\"lan\") = nil error")
+	for _, name := range []string{"cell", "lan", ""} {
+		if _, err := ParseProfile(name); err == nil {
+			t.Errorf("ParseProfile(%q) = nil error", name)
+		}
 	}
 }
