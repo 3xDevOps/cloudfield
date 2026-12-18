@@ -35,13 +35,14 @@ func (d *dialer) unchanged(what string, want error, take func() error) {
 	wantTargets(d.t, d.w, what, targets...)
 }
 
-func (d *dialer) storedRef(team string) string {
+// storedRef is the reference the store holds for a's order.
+func (d *dialer) storedRef() string {
 	d.t.Helper()
 	state, err := d.store.Load()
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	return state.ServeRefs[team]
+	return state.ServeRefs[dialA]
 }
 
 func TestWithdrawalUnderAnotherSignatureIsNoReplay(t *testing.T) {
@@ -62,7 +63,7 @@ func TestWithdrawalUnderAnotherSignatureIsNoReplay(t *testing.T) {
 
 	first := d.order(dialA, ActionWithdraw, "", 1, 2)
 	wa := d.withdrawn(a, 1, 2)
-	if got := d.storedRef(dialA); got != Reference(first) || resign(ActionWithdraw, "", 2) == first {
+	if got := d.storedRef(); got != Reference(first) || resign(ActionWithdraw, "", 2) == first {
 		t.Fatalf("stored reference %s, want that of the withdrawal taken", got)
 	}
 	wantTargets(t, d.w, "withdrawn", wa)
@@ -70,7 +71,6 @@ func TestWithdrawalUnderAnotherSignatureIsNoReplay(t *testing.T) {
 		d.unchanged("the withdrawal under the other key"+when, ErrConflict, func() error { return take(resign(ActionWithdraw, "", 2)) })
 		d.unchanged("the withdrawal again"+when, nil, func() error { return take(first) })
 		d.restart()
-		_, take = d.second()
 	}
 	l = d.open(wa)
 
@@ -80,7 +80,7 @@ func TestWithdrawalUnderAnotherSignatureIsNoReplay(t *testing.T) {
 	if err := take(next); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.storedRef(dialA); got != Reference(next) {
+	if got := d.storedRef(); got != Reference(next) {
 		t.Errorf("stored reference %s, want that of the new withdrawal", got)
 	}
 	wa.Seq, wa.Ref = 3, Reference(next)
@@ -119,7 +119,7 @@ func TestWithdrawalReplayNeedsTheStoredReference(t *testing.T) {
 	for _, when := range []string{"", ", after a restart"} {
 		d.restart()
 		d.unchanged("the withdrawal again"+when, ErrNoReference, func() error { return d.take(withdrawal) })
-		if got := d.storedRef(dialA); got != "" {
+		if got := d.storedRef(); got != "" {
 			t.Fatalf("a reference was made up%s: %s", when, got)
 		}
 	}
@@ -128,7 +128,7 @@ func TestWithdrawalReplayNeedsTheStoredReference(t *testing.T) {
 	if err := d.take(next); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.storedRef(dialA); got != Reference(next) {
+	if got := d.storedRef(); got != Reference(next) {
 		t.Errorf("stored reference %s, want that of the new withdrawal", got)
 	}
 	d.restart()
