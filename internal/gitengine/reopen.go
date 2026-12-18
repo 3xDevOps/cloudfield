@@ -142,6 +142,9 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 			err = e.checkOutAt(ctx, r.Key, staging, at, origin, meta)
 		}
 		if err == nil {
+			err = e.restoreCarry(ctx, r.Key, repo, staging)
+		}
+		if err == nil {
 			err = os.Rename(staging, checkout)
 		}
 		if err == nil {
