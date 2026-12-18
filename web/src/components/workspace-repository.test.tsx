@@ -18,7 +18,7 @@ const connected = {
   push: null, fastForward: null,
 }
 const mirrored: WorkspaceMirrorResult = {
-  enabled: true, status: 'ready', source_url: 'https://github.com/acme/project.git', branch: 'main',
+  enabled: true, status: 'ready', source_url: 'https://github.com/acme/project.git', branch: 'main', generation: 1, accepted_commit: 'b'.repeat(40),
 }
 
 function seed(extra: Partial<RootState> = {}) {
@@ -40,14 +40,15 @@ function expectNoPush() {
 
 describe('workspace repository ownership', () => {
   it.each([
-    { role: 'admin', observed: 'a'.repeat(40), copy: 'Adopt it with Review source mirror → Adopt candidate under Advanced.' },
-    { role: 'collaborator', observed: 'a'.repeat(40), copy: 'Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced.' },
-    { role: 'admin', observed: undefined, copy: 'Open Advanced to review it.' },
+    { role: 'admin', observed: 'a'.repeat(40), copy: 'Review commit' },
+    { role: 'collaborator', observed: 'a'.repeat(40), copy: 'Ask a workspace admin to finish setup before starting sessions.' },
+    { role: 'admin', observed: undefined, copy: 'Finish setup' },
   ] as const)('names the next step to a $role when the source copy is pending with candidate $observed', async ({ role, observed, copy }) => {
     seed({ info: { ...serverInfo, member: { ...bob, role } } })
     const client = fakeApi({ workspaceMirrorStatus: vi.fn(async () => ({ ...mirrored, status: 'pending' as const, observed_commit: observed })) })
     render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} />)
-    expect((await screen.findByText(/Sessions start once it is verified and adopted/)).textContent).toContain(copy)
+    await waitFor(() => expect(client.workspaceMirrorStatus).toHaveBeenCalled())
+    expect(await screen.findByText(copy)).toBeDefined()
   })
 
   it.each(['admin', 'collaborator'] as const)('allows %s linking without base pushes when source status is unavailable', async (role) => {
@@ -80,7 +81,7 @@ describe('workspace repository ownership', () => {
     await act(async () => pending.resolve(enabled ? mirrored : { enabled: false }))
     expect(client.workspaceMirrorStatus).toHaveBeenCalledWith(workspace.id)
     if (role !== 'admin') {
-      expect(screen.queryByRole('button', { name: /source mirror/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Choose from GitHub|Use Git URL|Manage source|Review commit|Finish setup/ })).toBeNull()
       expect(screen.queryByRole('dialog')).toBeNull()
     }
     if (enabled || role === 'viewer') {
@@ -108,24 +109,24 @@ describe('workspace repository ownership', () => {
     const client = fakeApi({
       workspaceMirrorStatus: vi.fn(async () => source),
       workspaceMirrorConfigure: vi.fn(async () => (source = mirrored)),
+      workspaceMirrorRefresh: vi.fn(async () => source),
       workspaceMirrorDisable: vi.fn(async () => (source = { enabled: false })),
     })
     seed()
     render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} initialLocal />)
     await screen.findByRole('button', { name: 'Push now' })
-    fireEvent.click(screen.getByRole('button', { name: 'Set up source mirror' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Git URL' }))
     let dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(await dialog.findByLabelText('Source URL'), { target: { value: mirrored.source_url } })
-    fireEvent.click(dialog.getByRole('button', { name: 'Configure source' }))
-    await dialog.findByRole('button', { name: 'Disable source' })
+    fireEvent.click(dialog.getByRole('button', { name: 'Connect and fetch' }))
+    await dialog.findByRole('button', { name: 'Disconnect' })
     fireEvent.click(dialog.getAllByRole('button', { name: 'Close' })[0])
     expectNoPush()
-    fireEvent.click(screen.getByRole('button', { name: 'Review source mirror' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Manage source' }))
     dialog = within(await screen.findByRole('dialog'))
-    fireEvent.click(await dialog.findByRole('button', { name: 'Disable source' }))
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Disable source' }))
-    await waitFor(() => expect(dialog.queryByRole('button', { name: 'Disable source' })).toBeNull())
-    fireEvent.click(dialog.getAllByRole('button', { name: 'Close' })[0])
+    fireEvent.click(await dialog.findByRole('button', { name: 'Disconnect' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Disconnect' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(await screen.findByRole('button', { name: 'Push now' })).toBeDefined()
     expect(screen.getByLabelText('Push command')).toBeDefined()
     expect(client.localRepoPush).not.toHaveBeenCalled()
@@ -169,29 +170,30 @@ describe('workspace repository ownership', () => {
     seed()
     render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} initialLocal />)
     act(() => useStore.setState({ identityKey: 'server:other-admin' }))
-    await screen.findByRole('button', { name: 'Review source mirror' })
+    await screen.findByRole('button', { name: 'Manage source' })
     fireEvent.change(screen.getByLabelText('Repository path'), { target: { value: '/src/repo' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
     await screen.findByRole('button', { name: 'Use a different repository' })
     await act(async () => pending.resolve({ enabled: false }))
     expectNoPush()
-    expect(screen.getByRole('button', { name: 'Review source mirror' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Manage source' })).toBeDefined()
   })
 
   it('removes diverged manual push instructions when source ownership becomes mirrored', async () => {
     const client = fakeApi({
       workspaceMirrorConfigure: vi.fn(async () => mirrored),
+      workspaceMirrorRefresh: vi.fn(async () => mirrored),
     })
     seed({ onboardingRepo: { ...connected, push: {
       state: 'diverged', branch: 'main', remote: 'aether', local_commit: 'abc', workspace_commit: 'def', ahead: 1, behind: 1, output: '',
     } } })
     render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} initialLocal />)
     await screen.findByRole('button', { name: 'Copy resolve commands' })
-    fireEvent.click(screen.getByRole('button', { name: 'Set up source mirror' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Git URL' }))
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(await dialog.findByLabelText('Source URL'), { target: { value: mirrored.source_url } })
-    fireEvent.click(dialog.getByRole('button', { name: 'Configure source' }))
-    await dialog.findByRole('button', { name: 'Disable source' })
+    fireEvent.click(dialog.getByRole('button', { name: 'Connect and fetch' }))
+    await dialog.findByRole('button', { name: 'Disconnect' })
     fireEvent.click(dialog.getAllByRole('button', { name: 'Close' })[0])
     expectNoPush()
   })
@@ -201,16 +203,17 @@ describe('workspace repository ownership', () => {
     const client = fakeApi({
       localLinkStatus: vi.fn().mockResolvedValueOnce(linked).mockReturnValue(pending.promise),
       workspaceMirrorConfigure: vi.fn(async () => mirrored),
+      workspaceMirrorRefresh: vi.fn(async () => mirrored),
     })
     seed()
     render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} initialLocal />)
     fireEvent.click(await screen.findByRole('button', { name: 'Push now' }))
     await waitFor(() => expect(client.localLinkStatus).toHaveBeenCalledTimes(2))
-    fireEvent.click(screen.getByRole('button', { name: 'Set up source mirror' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Git URL' }))
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(await dialog.findByLabelText('Source URL'), { target: { value: mirrored.source_url } })
-    fireEvent.click(dialog.getByRole('button', { name: 'Configure source' }))
-    await dialog.findByRole('button', { name: 'Disable source' })
+    fireEvent.click(dialog.getByRole('button', { name: 'Connect and fetch' }))
+    await dialog.findByRole('button', { name: 'Disconnect' })
     fireEvent.click(dialog.getAllByRole('button', { name: 'Close' })[0])
     await act(async () => pending.resolve(linked))
     expectNoPush()
@@ -232,7 +235,7 @@ describe('workspace repository ownership', () => {
     seed({ linkStatus: null, info: { ...serverInfo, member: { ...bob, role } } })
     render(<WorkspaceRepository client={client} caps={hostedCaps} workspace={selected} initialLocal />)
     if (ownership !== 'unknown') await waitFor(() => expect(client.workspaceMirrorStatus).toHaveBeenCalledWith(selected.id))
-    if (ownership === 'mirrored') await screen.findByText('Source mirror configured.')
+    if (ownership === 'mirrored') await screen.findByText('Ready for sessions')
     const instructions = screen.getByRole('region', { name: 'Local repository' })
     await waitFor(() => {
       const commands = instructions.querySelector('pre')!.textContent!
@@ -359,7 +362,7 @@ describe('the base branch on the server', () => {
     seed({ onboardingRepo: null })
     const view = render(<WorkspaceRepository client={fakeApi()} caps={caps} workspace={workspace} onNext={() => {}} />)
     expect(await screen.findByText(ready)).toBeDefined()
-    expect(screen.getByText(sentence('Linking adds an aether remote to your clone. Your history and origin stay as they are. To send main to the server, choose Push now or run the Git command.'))).toBeDefined()
+    expect(screen.getByText('Pull session branches to your computer.')).toBeDefined()
     view.unmount()
 
     const packaged = { ...localCaps, local: ['link.status'] }

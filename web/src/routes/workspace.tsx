@@ -84,12 +84,18 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
       <ViewHeader title={workspace.name} subtitle="Workspace settings" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <PageBody>
-          <SettingsSection title="Base branch" heading="h2">
-            <SettingRow
-              label={<Code>{workspace.base_branch}</Code>}
-              help="New sessions fork from this branch. It is fixed when the workspace is created."
-            />
-          </SettingsSection>
+          <section aria-label="Repository" className="flex min-w-0 flex-col gap-2">
+            <SectionLabel as="h2">Repository</SectionLabel>
+            <div className="rounded-panel border border-seam p-4">
+              <WorkspaceRepository
+                key={workspace.id}
+                client={client}
+                caps={caps}
+                workspace={workspace}
+                initialLocal={params.repository === 'local'}
+              />
+            </div>
+          </section>
           {workspace.branch_prefix !== undefined && (
             <SettingsSection title="Session branch prefix" heading="h2">
               <SettingRow
@@ -101,19 +107,6 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
               />
             </SettingsSection>
           )}
-          <section aria-label="Source and clone" className="flex min-w-0 flex-col gap-2">
-            <SectionLabel as="h2">Source and clone</SectionLabel>
-            <div className="rounded-panel border border-seam p-4">
-              <WorkspaceRepository
-                key={workspace.id}
-                client={client}
-                caps={caps}
-                workspace={workspace}
-                initialLocal={params.repository === 'local'}
-                advancedOpen
-              />
-            </div>
-          </section>
           {caps.hasMethod('workspace.environment.get') && (
             <WorkspaceEnvironmentSection
               key={workspace.id}

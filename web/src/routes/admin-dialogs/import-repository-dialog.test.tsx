@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { ApiError } from '@/lib/api'
 import type { WorkspaceImportResult } from '@/lib/types'
 import { ImportRepositoryDialog } from '@/routes/admin-dialogs/import-repository-dialog'
@@ -160,8 +160,8 @@ describe('repository import context isolation', () => {
     expect(screen.getByLabelText('Workspace name').closest('fieldset')).toHaveProperty('disabled', true)
     if (fetchFailed) expect(screen.getByRole('alert').textContent).toBe(result.error)
     fireEvent.click(screen.getByRole('button', { name: 'Continue to workspace settings' }))
-    await screen.findByRole('heading', { name: 'Workspace Source' })
-    await waitFor(() => expect(screen.getByTestId('mirror-state').textContent).toBe('pending'))
+    await screen.findByRole('heading', { name: 'Repository source' })
+    await screen.findByRole('button', { name: 'Fetch branch' })
     expect(screen.getByRole('dialog').textContent).toContain(otherWorkspace.name)
     fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
     expect(onImported).toHaveBeenLastCalledWith(otherWorkspace)
@@ -181,10 +181,10 @@ describe('repository import context isolation', () => {
     fillForm()
     submit()
     fireEvent.click(await screen.findByRole('button', { name: 'Continue to workspace settings' }))
-    await screen.findByRole('heading', { name: 'Workspace Source' })
+    await screen.findByRole('heading', { name: 'Repository source' })
     act(() => useStore.setState({ identityKey: 'server:bob', workspaces: {} }))
     expectFreshForm()
-    expect(screen.queryByRole('heading', { name: 'Workspace Source' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Repository source' })).toBeNull()
     expect(onImported).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
   })

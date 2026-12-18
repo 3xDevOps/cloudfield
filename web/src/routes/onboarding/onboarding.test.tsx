@@ -350,7 +350,7 @@ describe('onboarding wizard', () => {
   })
 
   it.each([
-    { clone: 'no clone', extra: { onboardingSource: 'remote' as const }, after: 'Advanced' },
+    { clone: 'no clone', extra: { onboardingSource: 'remote' as const }, after: 'Link local repository' },
     { clone: 'a linked clone', extra: { onboardingRepo: connectedRepo }, after: 'Push now' },
   ])('puts the git identity after the chosen workspace and $clone, above Continue', async ({ extra, after }) => {
     seed({ onboardingWorkspace: workspace.id, ...extra })
@@ -1019,9 +1019,9 @@ describe('onboarding wizard', () => {
     const mirrorStatus = await screen.findByRole('status', {
       name: 'Source mirror status',
     })
-    expect(mirrorStatus.textContent).toContain('Local-only workspace.')
+    expect(mirrorStatus.textContent).toContain('Start sessions from a remote branch.')
     fireEvent.click(
-      screen.getByRole('button', { name: 'Set up source mirror' }),
+      screen.getByRole('button', { name: 'Use Git URL' }),
     )
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toBeDefined()
@@ -1123,9 +1123,9 @@ describe('onboarding wizard', () => {
     })
     render(<OnboardingRoute params={{}} client={client} />)
 
-    await screen.findByText('Local-only workspace.')
+    await screen.findByText(/No remote repository connected/)
     expect(client.workspaceMirrorStatus).toHaveBeenCalledWith(workspace.id)
-    expect(screen.queryByRole('button', { name: /source mirror/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Choose from GitHub|Use Git URL|Manage source|Review commit|Finish setup/ })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByLabelText<HTMLInputElement>('Push command').value).toBe('git push -u aether main')
     fireEvent.click(await screen.findByRole('button', { name: 'Push now' }))
@@ -1147,14 +1147,14 @@ describe('onboarding wizard', () => {
     })
     render(<OnboardingRoute params={{}} client={client} />)
 
-    await screen.findByText('Source mirror configured.')
+    await screen.findByText('Fetch required')
     fireEvent.change(await screen.findByLabelText('Repository path'), { target: { value: '/src/repo' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
     await screen.findByRole('button', { name: 'Use a different repository' })
     expect(client.localLinkRepo).toHaveBeenCalledWith('/src/repo', workspace.id)
     expect(screen.queryByRole('button', { name: 'Push now' })).toBeNull()
     expect(screen.queryByLabelText('Push command')).toBeNull()
-    expect(screen.queryByRole('button', { name: /source mirror/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Choose from GitHub|Use Git URL|Manage source|Review commit|Finish setup/ })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(client.localRepoPush).not.toHaveBeenCalled()
     expect(client.workspaceMirrorConfigure).not.toHaveBeenCalled()
@@ -1215,7 +1215,7 @@ describe('onboarding wizard', () => {
       await screen.findByRole('status', { name: 'Source mirror status' }),
     ).toBeDefined()
     expect(
-      await screen.findByRole('button', { name: 'Set up source mirror' }),
+      await screen.findByRole('button', { name: 'Use Git URL' }),
     ).toBeDefined()
 
     // Both commands git ran, in the order they ran: the compare's fetch,
@@ -1428,6 +1428,19 @@ describe('onboarding wizard', () => {
     await waitFor(() => expect(useStore.getState().route.params.runId).toBe('run_1'))
   })
 
+  it('launches from a ready mirror even if the original local base has no commit', async () => {
+    const client = fakeApi({
+      filesTree: vi.fn(async () => { throw new Error('files.tree: workspace has no repository yet') }),
+      workspaceMirrorStatus: vi.fn(async () => ({ enabled: true, status: 'ready' as const, branch: 'trunk', accepted_commit: workspaceTip })),
+    })
+    seed({ onboardingFirstRun: { harness: 'claude', task: 'Inspect the repository' } })
+    render(<FirstRunStep client={client} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={vi.fn()} />)
+    await screen.findByText('trunk')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
+    await waitFor(() => expect(client.runLaunch).toHaveBeenCalledOnce())
+  })
+
   it('names the adopt step for a fresh import that has no base branch yet', async () => {
     const client = fakeApi({
       filesTree: vi.fn(async () => { throw new Error('files.tree: workspace has no repository yet') }),
@@ -1435,7 +1448,7 @@ describe('onboarding wizard', () => {
     })
     seed({ onboardingFirstRun: { harness: 'claude', task: 'Inspect the repository' } })
     render(<FirstRunStep client={client} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={vi.fn()} />)
-    await screen.findByText(/Review source mirror → Adopt candidate under Advanced on the workspace settings page/)
+    await screen.findByText(/Workspace settings → Repository before launching/)
   })
 
   it('keeps collaborator launch disabled while source status is pending or fails, then allows a confirmed local-only source', async () => {

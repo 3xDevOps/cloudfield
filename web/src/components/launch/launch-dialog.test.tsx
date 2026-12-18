@@ -1724,7 +1724,7 @@ describe('new run', () => {
     fireEvent.click(launchButton())
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.')
+    expect(alert.textContent).toContain('Ask a workspace admin to open Workspace settings → Repository → Review commit.')
     expect(within(alert).getByLabelText('Adopt command').textContent).toBe('cloudfield workspace mirror adopt')
     expect(within(alert).queryByRole('button', { name: 'Open workspace settings' })).toBeNull()
   })
@@ -1736,7 +1736,7 @@ describe('new run', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('gitengine: mirror no-candidate')
-    expect(alert.textContent).not.toContain('Adopt candidate')
+    expect(alert.textContent).not.toContain('Review commit')
     expect(within(alert).queryByRole('button')).toBeNull()
   })
 
