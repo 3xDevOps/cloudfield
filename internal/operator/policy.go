@@ -20,7 +20,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/wire/limits/v1"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 )
 
 type Limits = limitsv1.Limits
