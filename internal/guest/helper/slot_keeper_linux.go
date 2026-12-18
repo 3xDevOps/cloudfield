@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,18 +61,43 @@ func overlaps(dir string) func(string) bool {
 	return func(o string) bool { return beneath(dir, o) || beneath(o, dir) }
 }
 
-// checkShared refuses a private or layered directory that is, or lies in,
-// /tmp or /dev/shm: the bind of the slot's own there would hide it, or it
-// the slot's own.
-func checkShared(rec slotRecord) error {
+// checkCovered refuses a private or layered directory that is, holds or
+// lies in one of the slot's root directories or of shared, its /tmp and
+// /dev/shm in the VM: the bind of one would hide the other. It compares
+// the directories the VM has once their links are followed, so a link such
+// as /var/run cannot name a root directory by another path.
+func checkCovered(rec slotRecord, shared []string) error {
+	others := slices.Concat(shared, rec.RootPrivate)
 	for _, dir := range slices.Concat(rec.Private, rec.Overlay) {
-		for _, shared := range slotShared {
-			if beneath(dir, shared) {
-				return fmt.Errorf("%w: %q lies in the helper's own %s", errInvalid, dir, shared)
+		at := resolved(dir)
+		for _, other := range others {
+			if overlaps(at)(resolved(other)) {
+				return fmt.Errorf("%w: %q is, holds or lies in the helper's own %s", errInvalid, dir, other)
 			}
 		}
 	}
 	return nil
+}
+
+// resolved is dir with each link on its way followed, the part the VM
+// lacks as named.
+func resolved(dir string) string {
+	if at, err := filepath.EvalSymlinks(dir); err == nil {
+		return at
+	}
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return dir
+	}
+	return filepath.Join(resolved(parent), filepath.Base(dir))
+}
+
+// checkPlaced refuses a record whose private, layered or root directories
+// the VM now has where the slot cannot be given them: a start checks it
+// before it records the slot, and every placement before it changes
+// anything.
+func checkPlaced(rec slotRecord) error {
+	return errors.Join(checkCovered(rec, slotShared), checkRoot(rec))
 }
 
 // checkRoot refuses a root directory the VM has as anything but a
@@ -159,8 +185,9 @@ func (s *slot) dialDir(dir string) string {
 // does as the slot's user. PID 1 resolves the rest beneath the directory it
 // keeps for the slot, following no link, and enters none of the slot's
 // mount namespaces, so nothing a process of the slot mounts in its own
-// changes what is dialled. A call that ended while it waited for the slot
-// dials nothing, and one that ended while it dialled leaves no connection.
+// changes what is dialled. A call whose context ended answers the context's
+// error: one that ended before the dial dials nothing, and one that ended
+// after it leaves no connection.
 func (t *slots) connectHelper(ctx context.Context, ref *guestpb.HelperRef, id, path string) error {
 	s, err := t.held(ref)
 	if err != nil {
@@ -189,25 +216,24 @@ func (t *slots) connectHelper(ctx context.Context, ref *guestpb.HelperRef, id, p
 	}
 	fd, err := openBeneath(t.system.dialDir(s, base), strings.TrimPrefix(path, base+"/"))
 	if err != nil {
-		return fmt.Errorf("socket %s of helper %s: %w", path, s.rec.Run, err)
+		return cmp.Or(ctx.Err(), fmt.Errorf("socket %s of helper %s: %w", path, s.rec.Run, err))
 	}
 	defer func() { _ = unix.Close(fd) }()
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	p, err := t.procs.connect(id, path, "/proc/self/fd/"+strconv.Itoa(fd))
+	p, err := t.procs.connect(ctx, id, path, "/proc/self/fd/"+strconv.Itoa(fd))
 	if err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		p.hangUp()
-		<-p.done
-		t.procs.forget(id)
-		return err
+		return cmp.Or(ctx.Err(), err)
 	}
 	s.connMu.Lock()
-	defer s.connMu.Unlock()
-	s.conns = append(slices.DeleteFunc(s.conns, (*process).exited), p)
+	s.conns = slices.DeleteFunc(s.conns, (*process).exited)
+	if err = ctx.Err(); err != nil {
+		s.connMu.Unlock()
+		p.hangUp()
+		<-p.done
+		t.procs.forget(p)
+		return err
+	}
+	s.conns = append(s.conns, p)
+	s.connMu.Unlock()
 	return nil
 }
 

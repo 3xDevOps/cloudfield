@@ -666,15 +666,19 @@ func (t *processes) retire(p *process) {
 	t.exited = kept
 }
 
-// forget drops an exited process, so its ID can be used again.
-func (t *processes) forget(id string) {
+// forget drops p once it exited, so its ID can be used again. A later
+// process under that ID stays, and nothing of p's is left among the exited
+// that retire would take for it.
+func (t *processes) forget(p *process) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if p := t.byID[id]; p != nil && p.exited() {
-		p.stdout.close()
-		p.stderr.close()
-		delete(t.byID, id)
+	if t.byID[p.id] != p || !p.exited() {
+		return
 	}
+	p.stdout.close()
+	p.stderr.close()
+	delete(t.byID, p.id)
+	t.exited = slices.DeleteFunc(t.exited, func(id string) bool { return id == p.id })
 }
 
 func (t *processes) get(id string) (*process, error) {

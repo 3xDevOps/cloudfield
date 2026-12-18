@@ -141,6 +141,22 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	if out := h.sh(t, key, "test -e "+keeperDir+" && echo there || echo missing"); out != "missing" {
 		t.Fatalf("before any helper the VM has %s: %s", keeperDir, out)
 	}
+	// /var/run leads to /run: a private directory there is the root
+	// directory by another path, and the start is refused before it
+	// records or makes anything.
+	over := guest.HelperSpec{
+		Ref:         guest.HelperRef{Run: "hz", Generation: 1, Incarnation: "one"},
+		Trees:       []guest.HelperTree{{Key: "tz", ParentKey: key, Commit: base, Branch: "task/keeper-z"}},
+		Private:     []string{"/var/run/aether-acp"},
+		RootPrivate: []string{keeperDir},
+		UID:         1000, GID: 1000,
+	}
+	if err = v.client.StartHelper(t.Context(), over); err == nil || !strings.Contains(err.Error(), "is, holds or lies in") {
+		t.Fatalf("a start whose private directory is its root directory through /var/run: %v", err)
+	}
+	if out := h.sh(t, key, "test -e "+keeperDir+" && echo there || echo missing"); out != "missing" {
+		t.Fatalf("the refused start made %s: %s", keeperDir, out)
+	}
 	specs := map[string]guest.HelperSpec{}
 	for _, name := range []string{"a", "b"} {
 		s := guest.HelperSpec{
@@ -335,5 +351,31 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	v.refs["ha"] = two.Ref
 	if code, out := v.run(t, "ha", "0:0", "echo $(ls -A "+keeperDir+" | wc -l)"); code != 0 || out != "0" {
 		t.Fatalf("the new life of helper a starts with %s entries in %s: %d", out, keeperDir, code)
+	}
+
+	// User 0 in helper b opens its root directory to everyone; the next
+	// placement, after a boot, gives it back to root with mode 0700.
+	if code, out := v.run(t, "hb", "0:0", "chown 1000:1000 "+keeperDir+" && chmod 0777 "+keeperDir+" && stat -c %a:%u:%g "+keeperDir); code != 0 || out != "777:1000:1000" {
+		t.Fatalf("user 0 in helper b changes %s: %d, %s", keeperDir, code, out)
+	}
+	run := domain.RunID(key)
+	h.git.StopDiffWatch(run)
+	if err = h.e.stop(t.Context(), key, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.e.start(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.git.StartDiffWatch(t.Context(), ws, run); err != nil {
+		t.Fatal(err)
+	}
+	if v.client, err = rt.HelperClient(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err = v.client.StartHelper(t.Context(), specs["b"]); err != nil {
+		t.Fatalf("start helper b again after the boot: %v", err)
+	}
+	if out := v.sh(t, "hb", "id -u; stat -c %a:%u:%g "+keeperDir+"; ls -A "+keeperDir+" >/dev/null 2>&1 && echo listed || echo denied"); out != "1000\n700:0:0\ndenied" {
+		t.Fatalf("after the boot helper b's user finds %s as %s", keeperDir, out)
 	}
 }

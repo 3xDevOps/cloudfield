@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
@@ -19,7 +20,7 @@ func (s *service) Connect(_ context.Context, req *guestpb.ConnectRequest) (*gues
 		return nil, status.Error(codes.InvalidArgument, "a connection in a helper is ConnectHelper's")
 	}
 	return connectReply(req, func() error {
-		_, err := s.procs.connect(req.GetId(), req.GetPath(), req.GetPath())
+		_, err := s.procs.connect(context.Background(), req.GetId(), req.GetPath(), req.GetPath())
 		return err
 	})
 }
@@ -57,13 +58,17 @@ func connectReply(req *guestpb.ConnectRequest, dial func() error) (*guestpb.Conn
 // the connection under id as a process without a PID, named by path, so the host reads, writes
 // and outlives its own restart as with a process that relays the socket,
 // and none is started. Its output is lossless; it exits with 0 once the
-// socket's peer closed the connection.
-func (t *processes) connect(id, path, address string) (*process, error) {
+// socket's peer closed the connection. A call whose ctx ended while it
+// waited for the table dials nothing.
+func (t *processes) connect(ctx context.Context, id, path, address string) (*process, error) {
 	if id == "" || len(id) > 1024 || strings.ContainsRune(id, 0) {
 		return nil, fmt.Errorf("%w: process ID must be 1 to 1024 bytes without NUL", errInvalid)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if _, ok := t.byID[id]; ok {
 		return nil, errExists
 	}
@@ -93,11 +98,12 @@ func (t *processes) connect(id, path, address string) (*process, error) {
 }
 
 // hangUp ends a connection from this side: its stream takes no more bytes,
-// which also wakes a pump that waits for a reader, and its socket closes.
-// What the stream holds stays readable.
+// which wakes a pump that waits for a reader, and its read ends at once.
+// The pump then closes the socket and the stream, after the last bytes it
+// read, which stay readable.
 func (p *process) hangUp() {
-	p.stdout.close()
-	_ = p.conn.Close()
+	p.stdout.stop()
+	_ = p.conn.SetReadDeadline(time.Now())
 }
 
 // shutdownWrite closes the write side of a connection whose read side stays

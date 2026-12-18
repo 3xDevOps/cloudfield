@@ -2543,8 +2543,9 @@ type StartHelperRequest struct {
 	Gid uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
 	// private are directories of the VM the helper gets an empty one of its
 	// own over, which it may write. Everything else it sees of the VM,
-	// beyond its trees, /tmp and /dev/shm, is read-only to it. None is or
-	// lies in /tmp or /dev/shm, nor does a layered directory.
+	// beyond its trees, /tmp and /dev/shm, is read-only to it. None is,
+	// holds or lies in /tmp, /dev/shm or a root_private directory once the
+	// VM's links are followed, nor does a layered directory.
 	Private []string `protobuf:"bytes,7,rep,name=private,proto3" json:"private,omitempty"`
 	// overlay are directories of the VM, such as the home, that the helper
 	// sees through a layer of its own: it reads what the VM has there and

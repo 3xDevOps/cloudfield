@@ -96,6 +96,80 @@ func TestAStartRefusesADirectoryOverTheHelpersOwnTmp(t *testing.T) {
 	}
 }
 
+func TestAPrivateDirectoryIsComparedWhereItsLinksLead(t *testing.T) {
+	vm := t.TempDir()
+	for _, dir := range []string{"run/keep", "tmp", "home", "var"} {
+		if err := os.MkdirAll(filepath.Join(vm, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, to := range map[string]string{"var/run": "../run", "shared": "tmp"} {
+		if err := os.Symlink(to, filepath.Join(vm, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, shared := filepath.Join(vm, "run/keep"), []string{filepath.Join(vm, "tmp")}
+	for name, rec := range map[string]slotRecord{
+		"the root directory through a link":     {Private: []string{vm + "/var/run/keep"}},
+		"a directory in it through a link":      {Private: []string{vm + "/var/run/keep/k1"}},
+		"the directory that holds it":           {Private: []string{vm + "/var/run"}},
+		"a root directory the VM lacks yet":     {Private: []string{vm + "/var/run/new"}, RootPrivate: []string{vm + "/run/new"}},
+		"a layered directory in /tmp by a link": {Overlay: []string{vm + "/shared/home"}},
+	} {
+		if rec.RootPrivate == nil {
+			rec.RootPrivate = []string{root}
+		}
+		if err := checkCovered(rec, shared); !errors.Is(err, errInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := checkCovered(slotRecord{Private: []string{vm + "/home"}, Overlay: []string{vm + "/var/home"}, RootPrivate: []string{root}}, shared); err != nil {
+		t.Errorf("directories apart from the root directory and /tmp: %v", err)
+	}
+}
+
+func TestAPlacementFromTheRecordChecksItAgain(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "acp")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*slotRecord){
+		"a private directory in /tmp":           func(r *slotRecord) { r.Private = []string{"/tmp/cache"} },
+		"a root directory the VM has as a link": func(r *slotRecord) { r.RootPrivate = []string{link} },
+	} {
+		records, vm := t.TempDir(), &countedSlots{roots: t.TempDir()}
+		table, err := newSlots(records, newProcesses(nil), slotCheckouts, vm.system())
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := helperStart("a", "one")
+		req.Private = []string{"/home/dev/.agent"}
+		req.RootPrivate = []string{keeperRoot}
+		if err = table.start(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		// What a guest before the check wrote, or a VM changed since holds.
+		s := table.byRun["a"]
+		change(&s.rec)
+		if err = writeSlotRecord(records, s.recorded(slotActive)); err != nil {
+			t.Fatal(err)
+		}
+		system := vm.system()
+		system.place = placeSlot
+		booted, err := newSlots(records, newProcesses(nil), slotCheckouts, system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		booted.recover(t.Context())
+		if booted.byRun["a"].ready {
+			t.Errorf("%s: the boot placed the helper", name)
+		}
+		if err = booted.start(t.Context(), req); !errors.Is(err, errInvalid) {
+			t.Errorf("%s: a repeated start: %v", name, err)
+		}
+	}
+}
+
 func TestARootDirectoryIsADirectoryReachedByNoLink(t *testing.T) {
 	vm := t.TempDir()
 	if err := os.WriteFile(filepath.Join(vm, "file"), nil, 0o644); err != nil {
@@ -413,8 +487,10 @@ func TestARemovalHangsUpAConnectionNobodyReads(t *testing.T) {
 	}
 }
 
-func TestAConnectThatEndedWhileItWaitedDialsNothing(t *testing.T) {
-	table, vm := keeperHelpers(t)
+// keeperListener listens on k1/keeper.sock in helper a's root directory and
+// accepts nothing itself.
+func keeperListener(t *testing.T, vm *countedSlots) *net.UnixListener {
+	t.Helper()
 	path := filepath.Join(vm.roots, "a", keeperRoot, "k1", "keeper.sock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -423,7 +499,33 @@ func TestAConnectThatEndedWhileItWaitedDialsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
+	t.Cleanup(func() { _ = l.Close() })
+	return l
+}
+
+// dialledNothing fails the test once the ended call id left a connection
+// or dialled l.
+func dialledNothing(t *testing.T, table *slots, l *net.UnixListener, id string) {
+	t.Helper()
+	if _, err := table.procs.get(id); !errors.Is(err, errUnknown) {
+		t.Fatalf("the ended call left a connection: %v", err)
+	}
+	_ = l.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	if conn, err := l.Accept(); err == nil {
+		_ = conn.Close()
+		t.Fatal("the ended call dialled the socket")
+	}
+}
+
+func TestAConnectThatEndedWhileItWaitedDialsNothing(t *testing.T) {
+	table, vm := keeperHelpers(t)
+	l := keeperListener(t, vm)
+	resolved := 0
+	dialDir := table.system.dialDir
+	table.system.dialDir = func(s *slot, dir string) string {
+		resolved++
+		return dialDir(s, dir)
+	}
 	s := table.byRun["a"]
 	// As a freeze of the helper holds it.
 	s.op.Lock()
@@ -435,17 +537,13 @@ func TestAConnectThatEndedWhileItWaitedDialsNothing(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 	s.op.Unlock()
-	if err = <-ended; !errors.Is(err, context.Canceled) {
+	if err := <-ended; !errors.Is(err, context.Canceled) {
 		t.Fatalf("a call that ended while it waited: %v", err)
 	}
-	if _, err = table.procs.get("late"); !errors.Is(err, errUnknown) {
-		t.Fatalf("the ended call left a connection: %v", err)
+	if resolved != 0 {
+		t.Fatalf("the ended call resolved the socket's path %d times", resolved)
 	}
-	_ = l.SetDeadline(time.Now().Add(200 * time.Millisecond))
-	if conn, acceptErr := l.Accept(); acceptErr == nil {
-		_ = conn.Close()
-		t.Fatal("the ended call dialled the socket")
-	}
+	dialledNothing(t, table, l, "late")
 }
 
 func TestAConnectRefusesAHelperThatLeftWhileItWaited(t *testing.T) {

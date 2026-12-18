@@ -32,7 +32,10 @@ func holderID(run string) string { return "helper-holder-" + run }
 // repeat after a failure, and a boot after a power-off, go on from what
 // stands.
 func placeSlot(ctx context.Context, t *slots, s *slot) error {
-	var err error
+	err := checkPlaced(s.rec)
+	if err != nil {
+		return err
+	}
 	if s.cgroup == "" {
 		dir := filepath.Join(slotCgroups, strconv.Itoa(s.rec.Index))
 		procs, cgroupErr := slotCgroup(dir)
@@ -175,7 +178,9 @@ func bindOnce(source, target string) error {
 // for the holder to bring its end up.
 func (t *slots) startHolder(ctx context.Context, s *slot) error {
 	id := holderID(s.rec.Run)
-	t.procs.forget(id)
+	if old, err := t.procs.get(id); err == nil {
+		t.procs.forget(old)
+	}
 	host, peer := slotAddresses(s.rec.Index)
 	p, err := t.procs.spawn(spawnSpec{
 		ProcessSpec: guest.ProcessSpec{ID: id, Argv: []string{"/proc/self/exe", "guest", slotHolderArg, peer.String(), host.Addr().String()}},
