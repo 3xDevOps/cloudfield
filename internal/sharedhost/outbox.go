@@ -1,7 +1,11 @@
 package sharedhost
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -23,13 +27,24 @@ type Event struct {
 	At      time.Time   `json:"at"`
 }
 
-// Sink takes what leaves the machine. An error means none of the batch
-// was taken; the Outbox offers it again. A batch the sink is still taking
-// when its context ends is offered again too, so a sink may be given a
-// record or an event twice and must take that.
+// Batch is what one send carries. Its ID and Body are made once and are
+// the same bytes at every retry, so whoever receives a batch twice can
+// tell, and nothing that arrives during a failed send changes it.
+type Batch struct {
+	ID string
+	// Body is one line of JSON for each record or event, oldest first.
+	Body []byte
+	// Count is the number of lines.
+	Count int
+}
+
+// Sink takes what leaves the machine. An error means the batch was not
+// taken, and the Outbox offers the same batch again. A batch the sink is
+// still taking when its context ends is offered again too, so a sink may
+// be given a batch twice.
 type Sink interface {
-	Flows(ctx context.Context, records []FlowRecord) error
-	Events(ctx context.Context, events []Event) error
+	Flows(ctx context.Context, b Batch) error
+	Events(ctx context.Context, b Batch) error
 }
 
 // OutboxConfig sets an Outbox. Every value must be set.
@@ -37,8 +52,9 @@ type OutboxConfig struct {
 	Sink Sink
 	// Owner names the VM behind a tap.
 	Owner func(tap string) (team teamkey.Key, session string, ok bool)
-	// MaxRecords and MaxEvents bound what waits for the sink. Past them
-	// the oldest goes and is counted as lost.
+	// MaxRecords and MaxEvents bound what waits to go into a batch, and
+	// so the size of one. Past them the oldest waiting goes and is
+	// counted as lost. A batch that was made is kept until it is taken.
 	MaxRecords int
 	MaxEvents  int
 	// SendTimeout is how long the sink may take with one batch. A batch
@@ -80,6 +96,8 @@ type Outbox struct {
 	mu      sync.Mutex
 	records []FlowRecord
 	events  []Event
+	// flows and notices are the batches made and not yet taken.
+	flows, notices *Batch
 	// lastEvent is when an event of a kind was last raised for a session.
 	lastEvent map[eventKey]time.Time
 	// seen is when a session last opened a connection to a port of an
@@ -180,64 +198,88 @@ func (o *Outbox) Forget(team teamkey.Key, session string) {
 	}
 }
 
-// Lost is how many records and events went unsent because the sink took
-// none for too long.
+// Lost is how many records and events were pushed out, unsent, while the
+// sink took no batch.
 func (o *Outbox) Lost() (records, events uint64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.lostRecords, o.lostEvents
 }
 
-// Flush gives the sink everything queued, in order. Records and events
-// go at the same time, each within SendTimeout, so a sink slow with one
-// does not hold the other. What the sink does not take stays queued,
-// ahead of what came in meanwhile.
+// Flush offers the sink one batch of records and one of events at the
+// same time, both within SendTimeout, so a sink slow with one does not
+// hold the other. A batch not taken is offered again, unchanged, by the
+// next Flush, and what came in meanwhile goes in a batch of its own once
+// that one is taken.
 func (o *Outbox) Flush(ctx context.Context) error {
 	o.sending.Lock()
 	defer o.sending.Unlock()
-	o.mu.Lock()
-	records, events := o.records, o.events
-	o.records, o.events = nil, nil
-	o.mu.Unlock()
-
 	ctx, cancel := context.WithTimeout(ctx, o.cfg.SendTimeout)
 	defer cancel()
-	var flowErr, eventErr error
-	var wg sync.WaitGroup
-	if err := ctx.Err(); err != nil {
+	for {
+		o.mu.Lock()
+		again := o.flows != nil || o.notices != nil
+		var err error
+		if o.flows == nil && len(o.records) > 0 {
+			if o.flows, err = newBatch(o.records); err == nil {
+				o.records = nil
+			}
+		}
+		if err == nil && o.notices == nil && len(o.events) > 0 {
+			if o.notices, err = newBatch(o.events); err == nil {
+				o.events = nil
+			}
+		}
+		flows, notices := o.flows, o.notices
+		o.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("shared host: make a batch: %w", err)
+		}
+		if flows == nil && notices == nil {
+			return nil
+		}
 		// Nothing is offered on a context that is already over, so
-		// nothing can be taken and then offered again.
-		if len(records) > 0 {
-			flowErr = err
+		// nothing can be taken there and then offered again.
+		if over := ctx.Err(); over != nil {
+			return over
 		}
-		if len(events) > 0 {
-			eventErr = err
+		var flowErr, eventErr error
+		var wg sync.WaitGroup
+		if flows != nil {
+			wg.Go(func() { flowErr = send(ctx, func() error { return o.cfg.Sink.Flows(ctx, *flows) }) })
 		}
-		o.keep(records, events, flowErr, eventErr)
-		return errors.Join(flowErr, eventErr)
+		if notices != nil {
+			wg.Go(func() { eventErr = send(ctx, func() error { return o.cfg.Sink.Events(ctx, *notices) }) })
+		}
+		wg.Wait()
+		o.mu.Lock()
+		if flows != nil && flowErr == nil {
+			o.flows = nil
+		}
+		if notices != nil && eventErr == nil {
+			o.notices = nil
+		}
+		o.mu.Unlock()
+		if err := errors.Join(flowErr, eventErr); err != nil || !again {
+			return err
+		}
 	}
-	if len(records) > 0 {
-		wg.Go(func() { flowErr = send(ctx, func() error { return o.cfg.Sink.Flows(ctx, records) }) })
-	}
-	if len(events) > 0 {
-		wg.Go(func() { eventErr = send(ctx, func() error { return o.cfg.Sink.Events(ctx, events) }) })
-	}
-	wg.Wait()
-	o.keep(records, events, flowErr, eventErr)
-	return errors.Join(flowErr, eventErr)
 }
 
-// keep puts back, ahead of what came in meanwhile, the batches that an
-// error says were not taken.
-func (o *Outbox) keep(records []FlowRecord, events []Event, flowErr, eventErr error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if flowErr != nil {
-		o.records, o.lostRecords = requeue(records, o.records, o.cfg.MaxRecords, o.lostRecords)
+// newBatch encodes items once, under an ID of its own.
+func newBatch[T any](items []T) (*Batch, error) {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return nil, err
 	}
-	if eventErr != nil {
-		o.events, o.lostEvents = requeue(events, o.events, o.cfg.MaxEvents, o.lostEvents)
+	var body bytes.Buffer
+	lines := json.NewEncoder(&body)
+	for _, item := range items {
+		if err := lines.Encode(item); err != nil {
+			return nil, err
+		}
 	}
+	return &Batch{ID: hex.EncodeToString(id), Body: body.Bytes(), Count: len(items)}, nil
 }
 
 // send runs call and returns when it does or when ctx ends, whichever is
@@ -258,15 +300,6 @@ func send(ctx context.Context, call func() error) error {
 		}
 		return fmt.Errorf("shared host: the sink did not take a batch: %w", ctx.Err())
 	}
-}
-
-// requeue puts unsent before newer and keeps the newest limit of them.
-func requeue[T any](unsent, newer []T, limit int, lost uint64) ([]T, uint64) {
-	all := append(unsent, newer...)
-	if over := len(all) - limit; over > 0 {
-		return all[over:], lost + uint64(over)
-	}
-	return all, lost
 }
 
 // ErrLost is the error Run gives failed when records or events were

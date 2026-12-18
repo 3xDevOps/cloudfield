@@ -1,8 +1,11 @@
 package sharedhost
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -19,6 +22,8 @@ type fakeSink struct {
 	flows   []FlowRecord
 	events  []Event
 	batches int
+	// offered is every batch of records the sink was given, taken or not.
+	offered []Batch
 	// during runs inside Flows, as a record that arrives while a batch is
 	// on its way.
 	during func()
@@ -27,28 +32,53 @@ type fakeSink struct {
 	stuck chan struct{}
 }
 
-func (s *fakeSink) Flows(_ context.Context, records []FlowRecord) error {
+// lines decodes a batch as its receiver would.
+func lines[T any](b Batch) ([]T, error) {
+	var out []T
+	for line := range bytes.Lines(b.Body) {
+		var item T
+		if err := json.Unmarshal(line, &item); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if len(out) != b.Count || b.ID == "" {
+		return nil, fmt.Errorf("batch %q says %d lines and holds %d", b.ID, b.Count, len(out))
+	}
+	return out, nil
+}
+
+func (s *fakeSink) Flows(_ context.Context, b Batch) error {
 	if s.stuck != nil {
 		<-s.stuck
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.offered = append(s.offered, b)
 	if s.during != nil {
 		s.during()
 	}
 	if s.down {
 		return errors.New("the link is down")
 	}
+	records, err := lines[FlowRecord](b)
+	if err != nil {
+		return err
+	}
 	s.flows = append(s.flows, records...)
 	s.batches++
 	return nil
 }
 
-func (s *fakeSink) Events(_ context.Context, events []Event) error {
+func (s *fakeSink) Events(_ context.Context, b Batch) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.down {
 		return errors.New("the link is down")
+	}
+	events, err := lines[Event](b)
+	if err != nil {
+		return err
 	}
 	s.events = append(s.events, events...)
 	return nil
@@ -212,8 +242,9 @@ func TestRecordRaisesFanoutAndScanForOneSession(t *testing.T) {
 	}
 }
 
-// With the sink down nothing is dropped until the bound, the oldest goes
-// first and is counted, and the rest arrives in order when it is back.
+// With the sink down the batch it refused is kept whole, what waits behind
+// it is dropped oldest first past the bound and counted, and all that is
+// left arrives in order when the sink is back.
 func TestFlushKeepsWhatTheSinkDidNotTake(t *testing.T) {
 	o, sink, _ := testOutbox(t, nil)
 	sink.setDown(true)
@@ -223,7 +254,7 @@ func TestFlushKeepsWhatTheSinkDidNotTake(t *testing.T) {
 	if err := o.Flush(context.Background()); err == nil {
 		t.Fatal("Flush with the sink down: no error")
 	}
-	for port := uint16(3); port < 7; port++ {
+	for port := uint16(3); port < 10; port++ {
 		o.Record(flow(teamB, "s1", "203.0.113.2", port))
 	}
 	if err := o.Flush(context.Background()); err == nil {
@@ -240,33 +271,48 @@ func TestFlushKeepsWhatTheSinkDidNotTake(t *testing.T) {
 	for _, r := range sink.flows {
 		ports = append(ports, r.DstPort)
 	}
-	if !slices.Equal(ports, []uint16{2, 3, 4, 5, 6}) {
+	if !slices.Equal(ports, []uint16{0, 1, 2, 5, 6, 7, 8, 9}) {
 		t.Fatalf("ports in the sink = %v", ports)
 	}
-	if err := o.Flush(context.Background()); err != nil || sink.batches != 1 {
+	if err := o.Flush(context.Background()); err != nil || sink.batches != 2 {
 		t.Fatalf("an empty flush: %v, %d batches", err, sink.batches)
 	}
 }
 
-// A record that arrives while a batch is refused goes behind that batch.
-func TestFlushKeepsTheOrderOfWhatArrivesMeanwhile(t *testing.T) {
+// A refused batch is offered again with the ID and the bytes it had, and a
+// record that arrives while it is refused goes in the batch after it.
+func TestFlushOffersARefusedBatchAgainUnchanged(t *testing.T) {
 	o, sink, _ := testOutbox(t, nil)
 	sink.down = true
 	sink.during = func() { o.Record(flow(teamA, "s1", "203.0.113.1", 3)) }
 	o.Record(flow(teamA, "s1", "203.0.113.1", 1))
 	o.Record(flow(teamA, "s1", "203.0.113.1", 2))
-	if err := o.Flush(context.Background()); err == nil {
-		t.Fatal("Flush with the sink down: no error")
+	for range 2 {
+		if err := o.Flush(context.Background()); err == nil {
+			t.Fatal("Flush with the sink down: no error")
+		}
 	}
 	sink.down, sink.during = false, nil
 	if err := o.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if len(sink.offered) != 4 {
+		t.Fatalf("%d batches offered, want the first three times and the next once", len(sink.offered))
+	}
+	first := sink.offered[0]
+	for _, b := range sink.offered[1:3] {
+		if b.ID != first.ID || !bytes.Equal(b.Body, first.Body) || b.Count != 2 {
+			t.Fatalf("offered again as %q %q, first was %q %q", b.ID, b.Body, first.ID, first.Body)
+		}
+	}
+	if next := sink.offered[3]; next.ID == first.ID || next.Count != 2 {
+		t.Fatalf("the next batch is %q with %d lines, after %q", next.ID, next.Count, first.ID)
+	}
 	var ports []uint16
 	for _, r := range sink.flows {
 		ports = append(ports, r.DstPort)
 	}
-	if !slices.Equal(ports, []uint16{1, 2, 3}) {
+	if !slices.Equal(ports, []uint16{1, 2, 3, 3}) {
 		t.Fatalf("ports in the sink = %v", ports)
 	}
 }
