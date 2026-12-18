@@ -3,6 +3,9 @@ package sshd
 import (
 	"encoding/json"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -21,11 +24,14 @@ func TestUseCountsMemberConnections(t *testing.T) {
 		t.Fatalf("a server nobody reached: %d open, last use %s", open, last)
 	}
 	client := e.dial(t)
-	eventually(t, "the connection counted", func() bool { return openClients(e) == 1 })
-	_, came := e.srv.Use()
-	if came.IsZero() {
-		t.Fatal("a member's connection is no use")
-	}
+	// A connection is open from its handshake on and use only once a
+	// member is known for it.
+	var came time.Time
+	eventually(t, "the connection counted as a member's", func() bool {
+		var open int
+		open, came = e.srv.Use()
+		return open == 1 && !came.IsZero()
+	})
 	if e.srv.CloseToClients() {
 		t.Fatal("closed to clients with a connection open")
 	}
@@ -57,33 +63,89 @@ func TestUseLeavesOutHostLinks(t *testing.T) {
 	_ = link.Close()
 }
 
-// Closed to clients, the server takes no connection and no in-process
-// call until it opens again.
-func TestCloseToClientsRefusesNewUse(t *testing.T) {
+// Closed to clients, the server holds a new connection and refuses an
+// in-process call; either keeps it from staying closed, and opening again
+// serves the connection that waited.
+func TestCloseToClientsHoldsNewUse(t *testing.T) {
 	e := newTestEnv(t, nil)
 	if !e.srv.CloseToClients() {
 		t.Fatal("an unused server did not close to clients")
 	}
-	if client, err := e.dialWith(e.signer, nil); err == nil {
-		_ = client.Close()
-		t.Fatal("a connection was served while closed to clients")
+	type dialed struct {
+		client *ssh.Client
+		err    error
+	}
+	waited := make(chan dialed, 1)
+	go func() {
+		client, err := e.dialWith(e.signer, nil)
+		waited <- dialed{client, err}
+	}()
+	eventually(t, "the connection held", func() bool { return openClients(e) == 1 })
+	select {
+	case d := <-waited:
+		t.Fatalf("a connection was answered while closed to clients: %v", d.err)
+	case <-time.After(100 * time.Millisecond):
 	}
 	_, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunList, json.RawMessage(`{}`))
 	if perr == nil || perr.Code != protocol.CodeUnavailable ||
 		perr.Message != "the server is stopping because nothing was using it; try again in a few seconds" {
 		t.Fatalf("a call while closed to clients: %v", perr)
 	}
-	if open, last := e.srv.Use(); open != 0 || !last.IsZero() {
-		t.Fatalf("refused use counted: %d open, last use %s", open, last)
+	if e.srv.KeepClosed() {
+		t.Fatal("stayed closed although a connection came")
 	}
 
 	e.srv.OpenToClients()
+	d := <-waited
+	if d.err != nil {
+		t.Fatalf("the connection that waited: %v", d.err)
+	}
+	t.Cleanup(func() { _ = d.client.Close() })
+	eventually(t, "the connection counted", func() bool { return openClients(e) == 1 })
 	if _, perr = e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunList, json.RawMessage(`{}`)); perr != nil {
 		t.Fatalf("a call after opening again: %v", perr)
 	}
-	if _, last := e.srv.Use(); last.IsZero() {
-		t.Fatal("a member's call is no use")
+}
+
+// A call alone that came while the server was closed to clients keeps it
+// from staying closed.
+func TestKeepClosedNeedsNoArrival(t *testing.T) {
+	e := newTestEnv(t, nil)
+	if e.srv.KeepClosed() {
+		t.Fatal("stayed closed without closing to clients first")
 	}
-	e.dial(t)
-	eventually(t, "the connection counted", func() bool { return openClients(e) == 1 })
+	if !e.srv.CloseToClients() {
+		t.Fatal("an unused server did not close to clients")
+	}
+	if release, ok := e.srv.HoldRequest(); ok {
+		release()
+		t.Fatal("a request was taken while closed to clients")
+	}
+	if e.srv.KeepClosed() {
+		t.Fatal("stayed closed although a request came")
+	}
+	e.srv.OpenToClients()
+	release, ok := e.srv.HoldRequest()
+	if !ok {
+		t.Fatal("a request after opening again was refused")
+	}
+	if open, last := e.srv.Use(); open != 1 || !last.IsZero() {
+		t.Fatalf("with a request open: %d open, last use %s; want 1 and none", open, last)
+	}
+	if e.srv.CloseToClients() {
+		t.Fatal("closed to clients with a request open")
+	}
+	release()
+
+	if !e.srv.CloseToClients() || !e.srv.KeepClosed() {
+		t.Fatal("an unused server did not stay closed")
+	}
+	if client, err := e.dialWith(e.signer, nil); err == nil {
+		_ = client.Close()
+		t.Fatal("a connection was served by a server that stays closed")
+	}
+	e.srv.OpenToClients()
+	if _, ok = e.srv.HoldRequest(); ok {
+		t.Fatal("a server that stays closed opened again")
+	}
 }

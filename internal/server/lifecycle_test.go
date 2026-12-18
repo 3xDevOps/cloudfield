@@ -2,17 +2,23 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // lifecycleRuntime holds no container and no image, which is all a served
@@ -383,4 +389,136 @@ func TestDurableMark(t *testing.T) {
 	if mark, err = durableMark(root); err == nil {
 		t.Fatalf("with a write-ahead log that cannot be read: %q", mark)
 	}
+}
+
+// arrivingClients has arrive run just before the server is asked to stay
+// closed, as a client that comes while a sleep request is answered.
+type arrivingClients struct {
+	lifecycleClients
+	arrive func()
+}
+
+func (c *arrivingClients) KeepClosed() bool {
+	c.arrive()
+	return c.lifecycleClients.KeepClosed()
+}
+
+// A member who connects, or calls, while a sleep request is being
+// answered is served: the request is refused, leaves no quiet clock, and
+// the connection that waited goes through.
+func TestLifecycleServesAClientThatComesDuringASleepRequest(t *testing.T) {
+	root := lifecycleRoot(t)
+	l := serveLifecycle(t, root, 100*time.Millisecond)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada := &domain.Member{DisplayName: "Ada", Role: domain.RoleSuperAdmin}
+	if err = storetest.GitHubMember(t.Context(), l.s.db, ada, signer.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	dialed := make(chan error, 1)
+	arrivals := map[string]func(){
+		"a connection": func() {
+			go func() {
+				client, derr := ssh.Dial("tcp", l.s.ssh.Addr().String(), &ssh.ClientConfig{User: protocol.DeviceUser,
+					Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 20 * time.Second})
+				if derr == nil {
+					_ = client.Close()
+				}
+				dialed <- derr
+			}()
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				if open, _ := l.s.ssh.Use(); open == 1 {
+					return
+				}
+			}
+			t.Error("the connection was not held")
+		},
+		"a call": func() {
+			_, perr := l.s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodRunList, mustJSON(t, map[string]any{}))
+			if perr == nil || perr.Code != protocol.CodeUnavailable {
+				t.Errorf("a call while the request is answered: %v", perr)
+			}
+			dialed <- nil
+		},
+	}
+	real := l.s.lifecycle.clients
+	for name, arrive := range arrivals {
+		l.quiet(t)
+		l.s.lifecycle.turn.Lock()
+		l.s.lifecycle.clients = &arrivingClients{lifecycleClients: real, arrive: arrive}
+		l.s.lifecycle.turn.Unlock()
+		status, out := l.sleep(t)
+		if status != http.StatusConflict || strings.Join(out.Busy, "; ") != "a client connected while the server prepared to stop" {
+			t.Fatalf("%s during a sleep request: %d %+v", name, status, out)
+		}
+		select {
+		case derr := <-dialed:
+			if derr != nil {
+				t.Fatalf("%s that waited: %v", name, derr)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s that waited was never served", name)
+		}
+		if _, serr := os.Stat(filepath.Join(root, sleepClockFile)); !os.IsNotExist(serr) {
+			t.Fatalf("the quiet clock after %s refused the sleep: %v", name, serr)
+		}
+		select {
+		case <-l.stopped:
+			t.Fatal("the server was told to stop")
+		default:
+		}
+	}
+	l.s.lifecycle.turn.Lock()
+	l.s.lifecycle.clients = real
+	l.s.lifecycle.turn.Unlock()
+	l.quiet(t)
+	if status, out := l.sleep(t); status != http.StatusOK {
+		t.Fatalf("a sleep once nobody comes: %d %+v", status, out)
+	}
+	l.stops(t)
+}
+
+// A request the edge hands to the server outside a connection holds the
+// server while it is served, and is refused while the server is closed to
+// clients, which keeps it from stopping.
+func TestHeldHTTPHoldsTheServerForARequest(t *testing.T) {
+	l := serveLifecycle(t, lifecycleRoot(t), 100*time.Millisecond)
+	entered, leave := make(chan struct{}), make(chan struct{})
+	h := heldHTTP{ssh: l.s.ssh, next: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-leave
+	})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/token", nil))
+	}()
+	<-entered
+	status, out := l.sleep(t)
+	if status != http.StatusConflict || strings.Join(out.Busy, "; ") != "a client connection or call was open" {
+		t.Fatalf("a sleep with a request being served: %d %+v", status, out)
+	}
+	close(leave)
+	<-done
+
+	if !l.s.ssh.CloseToClients() {
+		t.Fatal("not closed to clients with no request open")
+	}
+	rec := httptest.NewRecorder()
+	heldHTTP{ssh: l.s.ssh, next: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a request was served while closed to clients")
+	})}.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/token", nil))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("a request while closed to clients: %d %v", rec.Code, rec.Header())
+	}
+	if l.s.ssh.KeepClosed() {
+		t.Fatal("stayed closed although a request came")
+	}
+	l.s.ssh.OpenToClients()
 }

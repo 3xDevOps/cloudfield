@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -15,30 +16,50 @@ func errClientsClosed() *protocol.Error {
 // Use reports the client connections and in-process calls open now, the
 // links of worker hosts aside, and when a member's connection or call
 // last began or ended; zero when none has since the server started. A
-// connection still in its handshake is open and is no use yet.
+// connection still in its handshake, or held while the server is closed
+// to clients, is open and is no use yet.
 func (s *Server) Use() (open int, last time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.conns) - s.hostLinks + s.localCalls, s.lastUse
+	return len(s.conns) - s.hostLinks + s.localCalls + s.held, s.lastUse
 }
 
-// CloseToClients refuses every new connection and in-process call from
-// now on and reports true, when none is open; with one open it changes
-// nothing. OpenToClients takes them again.
+// CloseToClients closes the server to clients and reports true, when no
+// connection or in-process call is open; with one open it changes nothing.
+// While closed, a new connection waits and a new call is refused, and
+// either is remembered. OpenToClients serves the connections that waited
+// and takes calls again. KeepClosed keeps the server closed for good,
+// dropping every later connection, and reports true, unless a connection
+// or call came since CloseToClients: then it changes nothing.
 func (s *Server) CloseToClients() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.conns)-s.hostLinks+s.localCalls > 0 {
+	if s.quiet != nil || len(s.conns)-s.hostLinks+s.localCalls > 0 {
 		return false
 	}
-	s.quiet = true
+	s.quiet, s.arrived = make(chan struct{}), false
 	return true
 }
 
 func (s *Server) OpenToClients() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.quiet = false
+	if s.quiet == nil || s.stopping || s.closed {
+		return
+	}
+	close(s.quiet)
+	s.quiet = nil
+}
+
+func (s *Server) KeepClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.quiet == nil || s.arrived || s.stopping || s.closed {
+		return false
+	}
+	s.stopping = true
+	close(s.quiet)
+	return true
 }
 
 // beginCall counts one in-process call; false while the server takes no
@@ -46,11 +67,12 @@ func (s *Server) OpenToClients() {
 func (s *Server) beginCall() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.quiet {
+	s.lastUse = time.Now()
+	if s.quiet != nil {
+		s.arrived = true
 		return false
 	}
 	s.localCalls++
-	s.lastUse = time.Now()
 	return true
 }
 
@@ -59,6 +81,24 @@ func (s *Server) endCall() {
 	defer s.mu.Unlock()
 	s.localCalls--
 	s.lastUse = time.Now()
+}
+
+// HoldRequest counts one request served outside a connection, such as a
+// connector's over the edge, as open until the returned func runs; false
+// while the server takes no clients. It is no use by a member.
+func (s *Server) HoldRequest() (func(), bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.quiet != nil {
+		s.arrived = true
+		return nil, false
+	}
+	s.localCalls++
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		s.localCalls--
+		s.mu.Unlock()
+	}), true
 }
 
 // hostLink counts a worker host's connection, which is no client, until

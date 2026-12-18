@@ -312,8 +312,10 @@ type Server struct {
 	web      *servergw.Gateway
 	tailnet  servergw.Tailnet
 	services []namedService
-	// lifecycle serves Config.LifecycleSocket; nil without one.
+	// lifecycle serves Config.LifecycleSocket; nil without one. connector
+	// is the connector handler the edge serves, which it asks for holds.
 	lifecycle *lifecycle
+	connector sleepHolder
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -955,7 +957,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	if cfg.EdgeURL != "" {
-		if s.edge, err = newEdgeAgent(cfg, s.db, s.ssh); err != nil {
+		if s.edge, s.connector, err = newEdgeAgent(cfg, s.db, s.ssh); err != nil {
 			return nil, err
 		}
 		s.ssh.SetEdgeOwner(s.edge)
@@ -1141,11 +1143,11 @@ func HostKeyPath(dataDir string) string {
 	return filepath.Join(dataDir, "ssh", "host_ed25519_key")
 }
 
-func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Agent, error) {
+func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Agent, sleepHolder, error) {
 	hostKey := sshSrv.HostKey()
 	origin, err := edgeproto.Origin(cfg.EdgeURL)
 	if err != nil {
-		return nil, fmt.Errorf("server: edge-url: %w", err)
+		return nil, nil, fmt.Errorf("server: edge-url: %w", err)
 	}
 	mcp, err := connector.New(connector.Config{
 		BaseURL: origin + edgeproto.MCPPath(edgeproto.ServerID(hostKey.PublicKey())),
@@ -1154,12 +1156,17 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 		KeyPath: filepath.Join(cfg.DataDir, "connector", "hmac.key"),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	holds, _ := mcp.(sleepHolder)
+	if cfg.LifecycleSocket != "" {
+		mcp = heldHTTP{next: mcp, ssh: sshSrv}
 	}
 	// NewHostNames turns true when an update's trial start commits, and is
 	// true at once for a start known not to be one.
-	return edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
+	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
 		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames})
+	return agent, holds, err
 }
 
 // Store is the server's persistence layer.

@@ -323,12 +323,18 @@ type Server struct {
 	closed        bool
 	// hostLinks counts the connections in conns that are worker hosts'
 	// links, localCalls the in-process calls under way, and lastUse is when
-	// a member's connection or call last began or ended. quiet refuses new
-	// connections and calls (CloseToClients).
+	// a member's connection or call last began or ended. quiet, set while
+	// the server is closed to clients (CloseToClients), holds each new
+	// connection until it is closed: held counts those, arrived records
+	// that one came, or a call, and stopping that the server stays closed
+	// (KeepClosed).
 	hostLinks  int
 	localCalls int
 	lastUse    time.Time
-	quiet      bool
+	quiet      chan struct{}
+	held       int
+	arrived    bool
+	stopping   bool
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
 
@@ -598,6 +604,9 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	if !s.closed {
 		s.closed = true
+		if s.quiet != nil && !s.stopping {
+			close(s.quiet)
+		}
 		cancel = s.baseCancel
 		if s.ln != nil {
 			_ = s.ln.Close()
@@ -632,7 +641,16 @@ func (s *Server) authCtx() context.Context {
 func (s *Server) trackConn(c net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.quiet {
+	for s.quiet != nil && !s.closed && !s.stopping {
+		held := s.quiet
+		s.arrived = true
+		s.held++
+		s.mu.Unlock()
+		<-held
+		s.mu.Lock()
+		s.held--
+	}
+	if s.closed || s.stopping {
 		return false
 	}
 	s.conns[c] = struct{}{}

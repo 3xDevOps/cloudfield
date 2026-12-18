@@ -16,6 +16,7 @@ import (
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/slack"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
 // DefaultSleepAfter is how long nothing must have used the server before
@@ -50,10 +51,13 @@ type LifecycleStatus struct {
 	// ActiveSinceStart reports that something used the server since this
 	// process started.
 	ActiveSinceStart bool `json:"active_since_start"`
-	// NextWakeAt is when stored work next falls due. It is always null: a
-	// server with such work does not sleep.
+	// NextWakeAt is when a stopped server must run again for work only
+	// it does: the next release of an unused session's sandbox. Null
+	// when there is none.
 	NextWakeAt *time.Time `json:"next_wake_at"`
-	// DurableMark changes with every write to the database.
+	// DurableMark names the database's files as they are now. It differs
+	// after a checkpoint and after a write that grew the write-ahead
+	// log; not every write changes it.
 	DurableMark string `json:"durable_mark"`
 }
 
@@ -94,10 +98,17 @@ type lifecycle struct {
 	sleeping   bool
 }
 
+// sleepHolder is a part of the server that names the work a stop would
+// leave owed, one line each.
+type sleepHolder interface {
+	SleepHolds(context.Context) []string
+}
+
 // lifecycleClients is what the lifecycle asks of the SSH server.
 type lifecycleClients interface {
 	Use() (open int, last time.Time)
 	CloseToClients() bool
+	KeepClosed() bool
 	OpenToClients()
 }
 
@@ -232,11 +243,19 @@ func (l *lifecycle) holds(ctx context.Context, closing bool) (holds []string, re
 		// left since: the server stayed open to the next one.
 		holds = append(holds, "a client connection or call was open")
 	}
-	stored, err := l.s.db.SleepHolds(ctx)
+	stored, err := l.s.db.SleepHolds(ctx, time.Now())
 	if err != nil {
 		holds = append(holds, "state unknown: "+err.Error())
 	}
 	holds = append(holds, stored...)
+	for _, n := range l.s.services {
+		if svc, ok := n.svc.(sleepHolder); ok {
+			holds = append(holds, svc.SleepHolds(ctx)...)
+		}
+	}
+	if l.s.connector != nil {
+		holds = append(holds, l.s.connector.SleepHolds(ctx)...)
+	}
 	if _, _, err = slack.ReadTokens(slack.Dir(l.dataDir)); !errors.Is(err, slack.ErrNotSetUp) {
 		holds = append(holds, "Slack is set up, which keeps a connection open")
 	}
@@ -318,6 +337,7 @@ func (l *lifecycle) serveIdle(w http.ResponseWriter, r *http.Request) {
 		out.QuietSeconds = int64(quiet / time.Second)
 		out.Sleepable = out.Idle && quiet >= l.sleepAfter
 	}
+	out.NextWakeAt = l.nextWake()
 	if out.Busy == nil {
 		out.Busy = []string{}
 	}
@@ -357,6 +377,15 @@ func (l *lifecycle) serveSleep(w http.ResponseWriter, r *http.Request) {
 			reopen()
 		}
 	}
+	// A connection or call that came while this request was answered
+	// waits to be served, so the server does not stop under it.
+	if len(holds) == 0 && !l.clients.KeepClosed() {
+		holds = []string{"a client connected while the server prepared to stop"}
+		if err := os.Remove(filepath.Join(l.dataDir, sleepClockFile)); err != nil {
+			holds = append(holds, "state unknown: "+err.Error())
+		}
+		reopen()
+	}
 	if len(holds) > 0 {
 		writeLifecycle(w, http.StatusConflict, LifecycleSleep{Busy: holds})
 		return
@@ -365,8 +394,17 @@ func (l *lifecycle) serveSleep(w http.ResponseWriter, r *http.Request) {
 	l.sleeping = true
 	l.mu.Unlock()
 	slog.Info("server: stopping because nothing used it", "quiet", quiet.Truncate(time.Second))
-	writeLifecycle(w, http.StatusOK, LifecycleSleep{Sleeping: true, DurableMark: mark})
+	writeLifecycle(w, http.StatusOK, LifecycleSleep{Sleeping: true, NextWakeAt: l.nextWake(), DurableMark: mark})
 	l.stop()
+}
+
+// nextWake is when a stopped server must run again, nil when nothing it
+// alone does falls due.
+func (l *lifecycle) nextWake() *time.Time {
+	if _, next := l.s.sched.NextRelease(time.Now().UTC()); !next.IsZero() {
+		return &next
+	}
+	return nil
 }
 
 // settle writes the database's write-ahead log into the database, reads
@@ -414,4 +452,22 @@ func writeLifecycle(w http.ResponseWriter, status int, body any) {
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		slog.Warn("write a lifecycle answer", "error", err)
 	}
+}
+
+// heldHTTP counts each request next serves as open on ssh, so the server
+// does not stop under one, and refuses them while it is closed to clients.
+type heldHTTP struct {
+	next http.Handler
+	ssh  *sshd.Server
+}
+
+func (h heldHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	release, ok := h.ssh.HoldRequest()
+	if !ok {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "the server is stopping because nothing was using it; try again in a few seconds", http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+	h.next.ServeHTTP(w, r)
 }
