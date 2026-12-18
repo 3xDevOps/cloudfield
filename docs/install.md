@@ -1044,7 +1044,7 @@ with `t` followed by 12 lowercase letters or digits 2 through 7.
   "team_id": "tabcdefghijkl",
   "operator-owns": true,
   "compute": "active",
-  "limits": {"awake_sessions": 2, "vcpus": 2, "memory_bytes": 8589934592, "disk_bytes": 64000000000}
+  "limits": {"vcpus": 2, "memory_bytes": 8589934592}
 }
 ```
 
@@ -1060,18 +1060,23 @@ Use your server's `data-dir` in place of `/var/lib/aether` if it differs.
 Check that `seq` matches and `digest` equals the SHA-256 of the exact file
 bytes. A zero sequence means no file has been accepted.
 
-Each limit is optional and takes a positive integer. The four values
-describe the whole team's awake sessions, virtual CPUs, memory and disk.
-A missing value adds no ceiling. A smaller local limit still applies.
+Each limit is optional and takes a positive integer. The server caps
+each new session at `vcpus` and `memory_bytes`, even for a super admin.
+A smaller local limit still applies. The file cannot request more virtual
+CPUs than the machine has. These checks do not limit the combined CPU
+or memory of running sessions. The server accepts and reports
+`awake_sessions` and `disk_bytes` but does not yet enforce them.
+
 With `operator-owns` true, members including super admins cannot change
 session limits, machine assignments, or the server release or channel.
 A refused change says `set by your operator`.
 
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
-(at least 256 MiB). Set `vm_unload_seconds` to override `vm-unload-after`
+(at least 256 MiB). They can further reduce a new session's CPU and memory
+limits. Set `vm_unload_seconds` to override `vm-unload-after`
 for sleeping VMs. Zero saves a VM as soon as it falls asleep.
-The optional `settings.spares` value is a positive count for the whole
-server. Omit it to keep the local spare limit.
+The server accepts and reports the queue, CPU reserve, slice weight and
+spare settings but does not yet apply them.
 
 For Claude Code and Codex, set `account_sharing` or
 `added_logins` to `"keys_only"` to exclude subscription logins from sharing

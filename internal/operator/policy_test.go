@@ -49,6 +49,7 @@ func TestOperatorReplacements(t *testing.T) {
 		strings.Replace(next, "awake_sessions", "AWAKE_SESSIONS", 1),
 		strings.Replace(next, `"vcpus":2`, `"vcpus":2,"vcpus":1`, 1),
 		strings.Replace(next, `"vcpus":2`, `"vcpus":null`, 1),
+		strings.Replace(next, `"vcpus":2`, `"vcpus":999999`, 1),
 		strings.Replace(next, `"operator-owns":true,`, "", 1),
 		strings.Replace(next, "active", "paused", 1),
 		strings.Replace(next, "keys_only", "", 1),

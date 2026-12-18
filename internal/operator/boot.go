@@ -6,24 +6,34 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// BootCeilings apply to a session VM, independently of aggregate team limits.
+// BootCeilings resolves defaults and caps from the same operator snapshot.
 type BootCeilings struct {
 	VCPUs       int
 	MemoryBytes int64
+	limit       Limits
 }
 
-func (p *Policy) SessionBoot() BootCeilings {
-	cpus, memory := p.Boot()
-	return BootCeilings{VCPUs: cpus, MemoryBytes: memory}
+func (p *Policy) SessionBoot(vm bool) BootCeilings {
+	current := p.Status()
+	settings := current.Settings
+	b := BootCeilings{limit: current.Limits}
+	if vm {
+		b.VCPUs, b.MemoryBytes = settings.BootVCPUs, settings.BootMemoryBytes
+	} else {
+		// Containers inherit the server defaults but still respect the caps.
+		b.limit.VCPUs = ceiling(settings.BootVCPUs, b.limit.VCPUs)
+		b.limit.MemoryBytes = ceiling(settings.BootMemoryBytes, b.limit.MemoryBytes)
+	}
+	return b
 }
 
 // Clamp preserves zero fields on a launch that follows the server defaults.
 func (b BootCeilings) Clamp(l domain.RunLimits) domain.RunLimits {
-	if b.VCPUs > 0 {
-		l.CPUs = min(l.CPUs, float64(b.VCPUs))
+	if cpu := ceiling(b.VCPUs, b.limit.VCPUs); cpu > 0 {
+		l.CPUs = min(l.CPUs, float64(cpu))
 	}
-	if b.MemoryBytes > 0 {
-		l.MemoryBytes = min(l.MemoryBytes, b.MemoryBytes)
+	if memory := ceiling(b.MemoryBytes, b.limit.MemoryBytes); memory > 0 {
+		l.MemoryBytes = min(l.MemoryBytes, memory)
 	}
 	return l
 }

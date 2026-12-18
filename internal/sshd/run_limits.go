@@ -19,10 +19,7 @@ func init() {
 }
 
 func (s *Server) sessionBoot() operator.BootCeilings {
-	if s.cfg.SessionVMs {
-		return s.cfg.Operator.SessionBoot()
-	}
-	return operator.BootCeilings{}
+	return s.cfg.Operator.SessionBoot(s.cfg.SessionVMs)
 }
 
 // grantedLimits is what a launch that asked for limits of its own gets: at
@@ -122,6 +119,10 @@ func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, ra
 		}
 		if err = scheduler.ValidateRunBudgets(cpus, memory, pids); err != nil {
 			return nil, invalidParams(err.Error())
+		}
+		requested := domain.RunLimits{CPUs: cpus, MemoryBytes: memory, Pids: pids}
+		if s.cfg.Operator.ClampRun(requested) != requested {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "session limits set by your operator"}
 		}
 		limits, err = s.cfg.Store.UpdateServerRunLimits(ctx, member, p.CPUs, p.MemoryBytes, p.Pids)
 	} else {
