@@ -2,8 +2,6 @@ package vm
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"syscall"
 	"time"
 
@@ -77,15 +75,6 @@ func (c guestClient) Connect(ctx context.Context, id, path string) (process, err
 }
 
 func (c guestClient) ConnectHelper(ctx context.Context, ref guest.HelperRef, id, path string) (process, error) {
-	// A guest from before the call would take it for Connect, and look for
-	// the socket in the VM's own view.
-	info, err := c.Ping(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !info.HelperKeepers {
-		return nil, fmt.Errorf("vm runtime: connect to %s in helper %s: the VM's guest reaches no socket of a helper: %w", path, ref.Run, errors.ErrUnsupported)
-	}
 	p, err := c.Client.ConnectHelper(ctx, ref, id, path)
 	if err != nil {
 		return nil, err
