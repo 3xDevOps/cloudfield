@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,10 +69,41 @@ func loadPlan(path string) (pressurePlan, error) {
 	return p, nil
 }
 
+// strict reads data as one JSON value with no name into does not have and
+// nothing after it.
 func strict(data []byte, into any) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	return d.Decode(into)
+	if err := d.Decode(into); err != nil {
+		return err
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return errors.New("more than one value")
+	}
+	return nil
+}
+
+// readCounts reads the worker's counts for team B. Each of the four is
+// written out as a number: one left out or null was not counted, and is
+// never taken for zero.
+func readCounts(path string) (*agentCounts, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var read struct {
+		Freezes *int `json:"freezes"`
+		Stops   *int `json:"stops"`
+		Saves   *int `json:"saves"`
+		Faults  *int `json:"operator_faults"`
+	}
+	if err := strict(data, &read); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if read.Freezes == nil || read.Stops == nil || read.Saves == nil || read.Faults == nil {
+		return nil, fmt.Errorf("%s: freezes, stops, saves and operator_faults are each a number", path)
+	}
+	return &agentCounts{*read.Freezes, *read.Stops, *read.Saves, *read.Faults}, nil
 }
 
 // echoes reads a file of echo times. No file named is no echo read; a
@@ -104,13 +136,9 @@ func (p pressurePlan) judge(r readings) (verdict, error) {
 	}
 	var counts *agentCounts
 	if p.Counts != "" {
-		data, err := os.ReadFile(p.Counts)
-		if err != nil {
+		var err error
+		if counts, err = readCounts(p.Counts); err != nil {
 			return verdict{}, err
-		}
-		counts = &agentCounts{}
-		if err := strict(data, counts); err != nil {
-			return verdict{}, fmt.Errorf("%s: %w", p.Counts, err)
 		}
 	}
 	return judgeMemory(r, p.EntitledBytes, p.GuardPercent, p.AwakeA, counts), nil
@@ -202,6 +230,18 @@ func TestPressurePlan(t *testing.T) {
 	if _, err := memory.judge(squeezed); err == nil {
 		t.Error("counts with a name nobody asked for were read")
 	}
+	for what, counts := range map[string]string{
+		"no count at all":                 `{}`,
+		"null":                            `null`,
+		"three of the four":               `{"freezes": 0, "stops": 0, "saves": 0}`,
+		"one that is null":                `{"freezes": 0, "stops": 0, "saves": 0, "operator_faults": null}`,
+		"a second object after the first": `{"freezes": 0, "stops": 0, "saves": 0, "operator_faults": 0} {"stops": 1}`,
+	} {
+		memory.Counts = file("partial", counts)
+		if v, err := memory.judge(squeezed); err == nil {
+			t.Errorf("counts that are %s were read: %+v", what, v)
+		}
+	}
 	memory.Counts = ""
 	if v, err := memory.judge(squeezed); err != nil || len(v.lacking) != 1 || len(v.against) != 0 {
 		t.Errorf("a plan that names no counts: %+v, %v", v, err)
@@ -209,6 +249,7 @@ func TestPressurePlan(t *testing.T) {
 
 	for what, plan := range map[string]string{
 		"another rule":        head + `"rule": "G14"}`,
+		"a second object":     head + `"rule": "G13"} {"rule": "G15"}`,
 		"a name nobody reads": head + `"rule": "G13", "floor": 500}`,
 		"one team twice":      strings.Replace(head, "tbbbbbbbbbbbb", "taaaaaaaaaaaa", 1) + `"rule": "G13"}`,
 		"no team key":         strings.Replace(head, "tbbbbbbbbbbbb", "team-b", 1) + `"rule": "G13"}`,

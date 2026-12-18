@@ -15,12 +15,7 @@ import (
 
 // agentCounts is what the worker's own record holds for team B over the
 // run.
-type agentCounts struct {
-	Freezes int `json:"freezes"`
-	Stops   int `json:"stops"`
-	Saves   int `json:"saves"`
-	Faults  int `json:"operator_faults"`
-}
+type agentCounts struct{ Freezes, Stops, Saves, Faults int }
 
 // judgeMemory reads r against G15's test line. entitledBytes is team B's
 // memory entitlement on the machine, guardPercent the share of team A's
@@ -72,6 +67,8 @@ func judgeMemory(r readings, entitledBytes uint64, guardPercent int, awakeA []st
 		v.lackingf("team B's memory entitlement")
 	case peakB > entitledBytes:
 		v.lackingf("team B inside its entitlement of %d bytes: it held %d", entitledBytes, peakB)
+	case len(first.b.units) == 0:
+		v.lackingf("a unit of team B in the first reading: with none, nothing of a neighbour was watched")
 	case last.b.slice.memory <= first.b.slice.memory:
 		v.lackingf("team B growing: it held %d bytes at first and %d at last", first.b.slice.memory, last.b.slice.memory)
 	}
@@ -210,6 +207,10 @@ func TestJudgeMemory(t *testing.T) {
 		"team B that did not grow": {
 			judgeMemory(squeeze(t, 90, func(m cgroupTree, _ int) { m.slice(teamB, cgroup{memory: 100}, "max") }), 160, 90, awake, zero),
 			false, "team B growing",
+		},
+		"team B with no unit": {
+			judgeMemory(squeeze(t, 90, func(m cgroupTree, _ int) { m.remove(teamB, "b1.service") }), 160, 90, awake, zero),
+			false, "a unit of team B",
 		},
 		"no awake session of team A named": {
 			judgeMemory(squeeze(t, 90, nil), 160, 90, nil, zero),

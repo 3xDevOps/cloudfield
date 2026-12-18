@@ -32,7 +32,8 @@ type cgroup struct {
 	memory uint64
 	// frozen is cgroup.events' frozen.
 	frozen bool
-	// events is memory.events, each a count since the cgroup was made.
+	// events is memory.events, each a count since the cgroup was made. It
+	// always holds oom_kill.
 	events map[string]uint64
 }
 
@@ -81,8 +82,13 @@ func readCgroup(dir string) (c cgroup, err error) {
 		return c, err
 	}
 	c.frozen = frozen != 0
-	c.events, err = keyed(filepath.Join(dir, "memory.events"))
-	return c, err
+	if c.events, err = keyed(filepath.Join(dir, "memory.events")); err != nil {
+		return c, err
+	}
+	if _, ok := c.events["oom_kill"]; !ok {
+		return c, fmt.Errorf("%s has no oom_kill", filepath.Join(dir, "memory.events"))
+	}
+	return c, nil
 }
 
 // teamAt is a team's slice and the units in it at one instant.
@@ -319,6 +325,7 @@ func TestPressureReading(t *testing.T) {
 	unit := filepath.Join(m.path(teamA), "a1.service")
 	for what, breakIt := range map[string]func(){
 		"a cpu.stat with no usage":           func() { m.write(unit, "cpu.stat", "user_usec 5\n") },
+		"a memory.events with no oom_kill":   func() { m.write(unit, "memory.events", "low 0\nhigh 0\nmax 0\noom 0\n") },
 		"a count that is no number":          func() { m.write(unit, "memory.events", "oom many\n") },
 		"a unit with no cgroup.events":       func() { m.write(unit, "cgroup.events", "populated 1\n") },
 		"a slice with no memory.max":         func() { _ = os.Remove(filepath.Join(m.path(teamA), "memory.max")) },

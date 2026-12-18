@@ -44,32 +44,34 @@ func judgeCPU(r readings, floorMilli int64, slots []string, quiet, storm []time.
 	span := last.at - first.at
 
 	for _, slot := range slots {
-		least, windows, lacks := int64(-1), 0, ""
+		// Every reading counts, also one that ends no window: a slot that
+		// is not there once, or counts less than before, was not one unit
+		// for the whole run.
+		lacks := ""
+		for i, s := range r {
+			now, there := s.b.units[slot]
+			if !there {
+				lacks = "has no reading at " + s.at.String()
+			} else if i > 0 && now.cpuUsec < r[i-1].b.units[slot].cpuUsec {
+				lacks = "counts less CPU at " + s.at.String() + " than before: the unit was made anew"
+			}
+			if lacks != "" {
+				break
+			}
+		}
+		least, windows := int64(-1), 0
 		for i, from := range r {
 			j := slices.IndexFunc(r[i:], func(s sample) bool { return s.at-from.at >= stormWindow })
-			if j < 0 {
+			if j < 0 || lacks != "" {
 				break
 			}
 			to := r[i+j]
-			was, okWas := from.b.units[slot]
-			is, okIs := to.b.units[slot]
-			switch {
-			case !okWas:
-				lacks = "has no reading at " + from.at.String()
-			case !okIs:
-				lacks = "has no reading at " + to.at.String()
-			case is.cpuUsec < was.cpuUsec:
-				lacks = "counts less CPU at " + to.at.String() + " than before: the unit was made anew"
-			default:
-				owed := (to.at - from.at).Microseconds() * floorMilli / 1000
-				share := int64(is.cpuUsec-was.cpuUsec) * 100 / owed
-				if least < 0 || share < least {
-					least = share
-				}
-				windows++
-				continue
+			owed := (to.at - from.at).Microseconds() * floorMilli / 1000
+			share := int64(to.b.units[slot].cpuUsec-from.b.units[slot].cpuUsec) * 100 / owed
+			if least < 0 || share < least {
+				least = share
 			}
-			break
+			windows++
 		}
 		switch {
 		case lacks != "":
@@ -210,6 +212,18 @@ func TestJudgeCPU(t *testing.T) {
 	}
 	v = judgeCPU(r, floor, slots, quiet, quiet)
 	one("a slot short in one window only", v, v.against, "slot b1.service got 66%")
+
+	// A slot is read in every reading, also one that ends no window: with
+	// readings every 5 s, the one at 45 s neither starts nor ends one.
+	alone := map[string]int64{"b1.service": 500}
+	r = storm(t, 90, alone, 30)
+	delete(r[9].b.units, "b1.service")
+	v = judgeCPU(r, floor, slots[:1], quiet, quiet)
+	one("a slot not there in one reading between windows", v, v.lacking, "slot b1.service has no reading at 45s")
+	r = storm(t, 90, alone, 30)
+	r[9].b.units["b1.service"] = cgroup{}
+	v = judgeCPU(r, floor, slots[:1], quiet, quiet)
+	one("a slot made anew between windows", v, v.lacking, "slot b1.service counts less CPU at 45s")
 
 	r = storm(t, 90, held, 30)
 	c := r[14].b.units["b2.service"]
