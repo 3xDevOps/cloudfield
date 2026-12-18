@@ -60,13 +60,16 @@ type Sessions struct {
 	// keys is set by StartLinked: the keys the fleet link's Serve trusts.
 	keys *fleetlink.LiveKeys
 
-	// mu is held while a link is opened, so a deny list is never marked
-	// owed between the check for it and the link.
+	// mu is held while a link is opened, so no deny list becomes owed or
+	// pending between the check for it and the link.
 	mu sync.Mutex
-	// denyOwed is set while the checks have not taken the deny list the
-	// fleet link holds: the link writes a list before it hands it on, so
-	// what the checks hold may be older.
-	denyOwed bool
+	// denyOwed is set from when the fleet link hands the checks a deny
+	// list until they took it: one they could not take may name any link.
+	// denyAgain hands them that list again.
+	denyOwed  bool
+	denyAgain func(now time.Time) error
+	// denyPending is what DenyListPending last took.
+	denyPending bool
 	// localReady is what LocalReady last took. Nothing else sets it.
 	localReady bool
 	closed     bool
@@ -135,7 +138,7 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if err = w.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("fleet sessions: put back in force what this machine holds: %w", err)
 	}
-	return &Sessions{worker: w, limits: limits, denyOwed: joined.DenyListEnvelope != ""}, nil
+	return &Sessions{worker: w, limits: limits, denyPending: true}, nil
 }
 
 // StartLinked is Start with the keys the fleet link's Serve trusts, for
@@ -165,19 +168,28 @@ func (s *Sessions) Options(opts fleetlink.Options) fleetlink.Options {
 }
 
 func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
-	s.DenyListPending(true)
-	err := s.worker.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
-	s.DenyListPending(err != nil)
+	ctx = context.WithoutCancel(ctx)
+	again := func(now time.Time) error {
+		return s.worker.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
+	}
+	s.mu.Lock()
+	s.denyOwed, s.denyAgain = true, again
+	s.mu.Unlock()
+	err := again(now)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.denyOwed = err != nil
 	return err
 }
 
-// DenyListPending takes whether the checks have yet to take the deny list
-// the fleet link holds. It waits for a link that is being opened, so none
-// opens across it.
+// DenyListPending takes whether the fleet link may hold a deny list the
+// checks have yet to take: true from the start, and whenever the link
+// cannot say. While it is, no link opens; a link that is open goes on. It
+// waits for a link that is being opened, so none opens across it.
 func (s *Sessions) DenyListPending(pending bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.denyOwed = pending
+	s.denyPending = pending
 }
 
 // LocalReady takes whether this machine's own self-test, as the fleet
@@ -190,14 +202,18 @@ func (s *Sessions) LocalReady(ready bool) {
 	s.localReady = ready
 }
 
-// open is nil until Close, while the checks hold the deny list the fleet
-// link holds. s.mu is held.
-func (s *Sessions) open() error {
-	switch {
-	case s.closed:
+// open is nil until Close, while the checks took every deny list they
+// were handed. One they could not take they are handed again here, so the
+// links it does not name go on as soon as it is in force. s.mu is held.
+func (s *Sessions) open(now time.Time) error {
+	if s.closed {
 		return errors.New("fleet sessions: this machine's session service is shut down")
-	case s.denyOwed:
-		return errors.New("fleet sessions: the deny list this machine's fleet link holds is not in force")
+	}
+	if s.denyOwed {
+		s.denyOwed = s.denyAgain(now) != nil
+	}
+	if s.denyOwed {
+		return errors.New("fleet sessions: a deny list this machine was handed is not in force")
 	}
 	return nil
 }
@@ -212,16 +228,18 @@ func (s *Sessions) Close() {
 
 // OpenLink opens a link for the controller that presents certificate with
 // the host key hostKey, as the worker's checks do, and cut holds the links
-// that closed. It asks them only while the deny list the fleet link holds
-// is in force and an identity key is: a certificate refused here raises no
+// that closed. It asks them only while no deny list is owed or pending
+// and an identity key is in force: a certificate refused here raises no
 // team's epoch and closes no link.
 func (s *Sessions) OpenLink(certificate string, hostKey []byte, now time.Time) (link *workercheck.Link, cut []*workercheck.Link, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err = s.open(); err != nil {
+	switch err = s.open(now); {
+	case err != nil:
 		return nil, nil, err
-	}
-	if s.keys != nil && len(s.keys.Identity(now)) == 0 {
+	case s.denyPending:
+		return nil, nil, errors.New("fleet sessions: this machine's fleet link has not said that its deny list is in force")
+	case s.keys != nil && len(s.keys.Identity(now)) == 0:
 		return nil, nil, errors.New("fleet sessions: this machine's fleet link is not serving it, or holds no identity key in force")
 	}
 	return s.worker.OpenLink(certificate, hostKey, now)
@@ -242,14 +260,15 @@ func WithLink(ctx context.Context, l *workercheck.Link) context.Context {
 // the worker's checks hold that link open. Nothing a call carries names
 // the team. A link outlasts the fleet link's Serve and its keys: a
 // controller goes on with what it has here until it is denied, its
-// team's epoch rises or the session path is closed.
+// team's epoch rises or the session path is closed. Only a deny list the
+// checks were handed and could not take holds it meanwhile.
 func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 	l, _ := ctx.Value(linkKey{}).(*workercheck.Link)
 	if l == nil {
 		return "", errors.New("fleet sessions: the call came on no link of a team's controller")
 	}
 	s.mu.Lock()
-	err := s.open()
+	err := s.open(time.Now())
 	s.mu.Unlock()
 	if err != nil {
 		return "", err
@@ -268,7 +287,7 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 // again from its record does not.
 func (s *Sessions) MayStart(team teamkey.Key) error {
 	s.mu.Lock()
-	ready, err := s.localReady, s.open()
+	ready, err := s.localReady, s.open(time.Now())
 	s.mu.Unlock()
 	switch {
 	case err != nil:

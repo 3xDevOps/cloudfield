@@ -128,6 +128,7 @@ func (b *bench) start() *Sessions {
 		b.t.Fatal(err)
 	}
 	s.LocalReady(true)
+	s.DenyListPending(false)
 	return s
 }
 
@@ -379,6 +380,7 @@ func TestNoVMStartsForATeamHeldToNoLimits(t *testing.T) {
 		t.Errorf("a VM after a restart, before any self-test: %v", err)
 	}
 	again.LocalReady(true)
+	again.DenyListPending(false)
 	if err := again.MayStart(teamA); err != nil {
 		t.Errorf("after a restart that put the limits back: %v", err)
 	}
@@ -513,20 +515,31 @@ func TestARestartThatFailsForOneTeamHasNoSessionPath(t *testing.T) {
 	}
 }
 
-// While the fleet link says its deny list is yet to be taken, no link
-// opens, whatever the checks hold.
+// Until the fleet link says its deny list is in force, and whenever it
+// says it may not be, no link opens, whatever the checks hold. A link
+// that is open goes on.
 func TestNoLinkOpensWhileADenyListIsPending(t *testing.T) {
 	b := newBench(t)
-	s := b.start()
-	if err := b.assign(s, teamA, 3, 1); err != nil {
+	s, err := Start(t.Context(), b.dir, b.joined, b.parts())
+	if err != nil {
 		t.Fatal(err)
 	}
-	s.DenyListPending(true)
-	if _, err := b.open(s, teamA, testKey(11)); err == nil || !strings.Contains(err.Error(), "deny list") {
-		t.Errorf("a link while a deny list is pending: %v", err)
+	if err = b.assign(s, teamA, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.open(s, teamA, testKey(11)); err == nil || !strings.Contains(err.Error(), "deny list") {
+		t.Errorf("a link before the fleet link said anything of its deny list: %v", err)
 	}
 	s.DenyListPending(false)
-	if _, err := b.open(s, teamA, testKey(11)); err != nil {
-		t.Errorf("a link once no deny list is pending: %v", err)
+	l, err := b.open(s, teamA, testKey(11))
+	if err != nil {
+		t.Fatalf("a link once no deny list is pending: %v", err)
+	}
+	s.DenyListPending(true)
+	if _, err = b.open(s, teamA, testKey(12)); err == nil || !strings.Contains(err.Error(), "deny list") {
+		t.Errorf("a link while a deny list is pending: %v", err)
+	}
+	if team, teamErr := s.Team(WithLink(t.Context(), l)); teamErr != nil || team != teamA {
+		t.Errorf("while a deny list is pending a call on an open link acts for %q, %v", team, teamErr)
 	}
 }
