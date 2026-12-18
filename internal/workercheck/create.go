@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,43 +12,78 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
+
+// Shape is a CPU and a memory ceiling. In a team's limits, zero means no
+// limit.
+type Shape = placementv1.Shape
+
+// Request is what a controller asks a worker to create.
+type Request struct {
+	Session string
+	Kind    string
+	Class   string
+	Shape   Shape
+	// EndsAt is when what is created ends on the worker.
+	EndsAt time.Time
+}
 
 // Created is a checked and journaled create.
 type Created struct {
-	Grant PlacementGrant
-	// Repeat says this same grant was journaled before: the caller answers
-	// with what it did then and starts nothing.
+	// ID is the id of the grant or create statement it was made under.
+	ID string
+	// Repeat says this same request under this same document was journaled
+	// before: the caller answers with what it did then and starts nothing.
 	Repeat bool
 }
 
-func (s Shape) inside(limit Shape) bool {
-	in := func(v, max int64) bool { return v > 0 && (max == 0 || v <= max) }
-	return in(s.VCPUs, limit.VCPUs) && in(s.MemoryBytes, limit.MemoryBytes) && in(s.DiskBytes, limit.DiskBytes)
-}
+func over(v, limit int64) bool { return limit != 0 && v > limit }
 
-// Create checks the placement grant a controller sends with a create on
-// link l against limits, the limits of the link's team on this machine,
-// and writes it to the journal. The caller starts the VM only after a nil
-// error with Repeat false.
-func (w *Worker) Create(l *Link, grant string, limits Shape, now time.Time) (Created, error) {
-	var g PlacementGrant
-	if err := verify(w.cfg.Placement, KindPlacementGrant, grant, &g); err != nil {
-		return Created{}, err
+// Create checks the placement grant a controller sends with the create r
+// on link l, against limits, the limits of the link's team on this
+// machine, and writes it to the journal. The caller starts the VM only
+// after a nil error with Repeat false.
+func (w *Worker) Create(l *Link, grant string, r Request, limits Shape, now time.Time) (Created, error) {
+	g, err := placementv1.Open(grant, w.cfg.Placement)
+	if err != nil {
+		return Created{}, fmt.Errorf("%w: %w", ErrDocument, err)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.live(l); err != nil {
 		return Created{}, err
 	}
-	return w.admit(l, grant, g, limits, now)
+	return w.admit(l, grant, g, r, limits, 0, now)
+}
+
+// statement opens a create statement signed with the host key of l's team
+// certificate and returns it as the grant it stands for.
+func (w *Worker) statement(l *Link, doc, under string, seq int64) (placementv1.Grant, error) {
+	var c CreateStatement
+	if err := open(doc, signed.LeaseCreate, ed25519.PublicKey(l.hostKey), &c, func(c *CreateStatement) int { return c.Version }); err != nil {
+		return placementv1.Grant{}, err
+	}
+	switch {
+	case c.Under != under || c.Seq != seq:
+		return placementv1.Grant{}, fmt.Errorf("%w: statement under %s %d, this create is under %s %d", ErrStale, c.Under, c.Seq, under, seq)
+	case c.Session == "" || c.Kind == "" || c.Generation < 1 || c.CreateID == "" || c.Shape.CPUMillis < 1 || c.Shape.MemoryBytes < 1 ||
+		c.IssuedAt.IsZero() || c.CreateBy.Before(c.IssuedAt.Time) || c.CreateBy.Sub(c.IssuedAt.Time) > placementv1.Life:
+		return placementv1.Grant{}, fmt.Errorf("%w: a create statement names a session, a kind, a generation, a shape and an id, and gives at most %s to start", ErrDocument, placementv1.Life)
+	}
+	return placementv1.Grant{
+		Cell: c.Cell, Worker: c.Worker, Team: c.Team, Controller: c.Controller, Epoch: c.Epoch,
+		Session: c.Session, Kind: c.Kind, Class: c.Class, Generation: c.Generation, Shape: c.Shape, EndBy: c.EndBy,
+		GrantID: c.CreateID, IssuedAt: c.IssuedAt, CreateBy: c.CreateBy,
+	}, nil
 }
 
 // CreateUnderOrder is Create on a worker with StatementCreates set: in
-// place of a grant the controller sends a statement signed with the host
-// key of its team certificate, for the serve order this worker holds for
-// its team now. Each statement is used once, as a grant is.
-func (w *Worker) CreateUnderOrder(l *Link, statement string, limits Shape, now time.Time) (Created, error) {
+// place of a grant the controller sends a create statement under the serve
+// order this worker holds for its team now. Each statement is used once,
+// as a grant is.
+func (w *Worker) CreateUnderOrder(l *Link, statement string, r Request, limits Shape, now time.Time) (Created, error) {
 	if !w.cfg.StatementCreates {
 		return Created{}, ErrNoStatements
 	}
@@ -56,57 +92,116 @@ func (w *Worker) CreateUnderOrder(l *Link, statement string, limits Shape, now t
 	if err := w.live(l); err != nil {
 		return Created{}, err
 	}
-	var c CreateStatement
-	if err := verify(ed25519.PublicKey(l.hostKey), KindCreateStatement, statement, &c); err != nil {
+	g, err := w.statement(l, statement, UnderOrder, w.state.Serve[l.Team.String()].Seq)
+	if err != nil {
 		return Created{}, err
 	}
-	order, served := w.state.Serve[l.Team.String()]
-	if !served || c.OrderSeq != order.Seq {
-		return Created{}, fmt.Errorf("%w: statement under serve order %d, holding %d", ErrStale, c.OrderSeq, order.Seq)
-	}
-	return w.admit(l, statement, PlacementGrant{
-		ID: c.ID, Cell: c.Cell, Worker: c.Worker, Team: c.Team, Epoch: c.Epoch, Session: c.Session, Generation: c.Generation,
-		Kind: c.Kind, Class: c.Class, Shape: c.Shape, IssuedAt: c.IssuedAt, CreateBy: c.CreateBy,
-	}, limits, now)
+	return w.admit(l, statement, g, r, limits, 0, now)
 }
 
-// admit checks what a verified grant says and journals it. token is the
-// signed bytes it came in. The journal is per team, so no team can use up
-// another's ids.
-func (w *Worker) admit(l *Link, token string, g PlacementGrant, limits Shape, now time.Time) (Created, error) {
+// CreateUnderLease is Create for a controller that cannot reach whoever
+// grants placements: it sends its team's placement lease and a create
+// statement under it. The worker counts the team's sandboxes of the
+// lease's class here, this one included, against the lease with the
+// highest seq it has seen.
+func (w *Worker) CreateUnderLease(l *Link, lease, statement string, r Request, limits Shape, now time.Time) (Created, error) {
+	var p PlacementLease
+	if err := open(lease, signed.PlacementLease, w.cfg.Placement, &p, func(p *PlacementLease) int { return p.Version }); err != nil {
+		return Created{}, err
+	}
 	switch {
-	case g.ID == "" || g.Session == "" || g.Generation == 0 || g.IssuedAt.IsZero() ||
-		!g.CreateBy.After(g.IssuedAt) || g.CreateBy.Sub(g.IssuedAt) > GrantLife:
-		return Created{}, fmt.Errorf("%w: a grant names a session and a generation and lives at most %s", ErrDocument, GrantLife)
-	case g.Cell != w.cfg.Cell || g.Worker != w.cfg.Worker:
-		return Created{}, fmt.Errorf("%w: grant for %q in %q", ErrScope, g.Worker, g.Cell)
-	case g.Team != l.Team.String():
-		return Created{}, ErrOtherTeam
-	case g.Epoch != l.Epoch:
+	case p.Class == "" || p.Residents < 1 || p.Seq < 1 || len(p.Workers) < 2 || p.IssuedAt.IsZero() ||
+		!p.NotAfter.After(p.IssuedAt.Time) || p.NotAfter.Sub(p.IssuedAt.Time) > LeaseLife:
+		return Created{}, fmt.Errorf("%w: a lease names a class, a count, at least two machines, and lives at most %s", ErrDocument, LeaseLife)
+	case p.Cell != w.cfg.Cell || !slices.Contains(p.Workers, w.cfg.Worker):
+		return Created{}, fmt.Errorf("%w: the lease does not name this machine", ErrScope)
+	case now.Before(p.IssuedAt.Add(-signed.ClockTolerance)):
+		return Created{}, fmt.Errorf("%w: lease", ErrNotYetValid)
+	case now.After(p.NotAfter.Add(signed.ClockTolerance)):
+		return Created{}, fmt.Errorf("%w: lease at %s", ErrExpired, p.NotAfter.Format(time.RFC3339))
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.live(l); err != nil {
+		return Created{}, err
+	}
+	team := l.Team.String()
+	held, known := w.state.Leases[team]
+	switch {
+	case p.Team != team || p.Epoch != l.Epoch:
+		return Created{}, fmt.Errorf("%w: the lease is for another team or epoch", ErrGrant)
+	case known && held.Epoch == p.Epoch && p.Seq < held.Seq:
+		return Created{}, fmt.Errorf("%w: lease %d, this machine has seen %d", ErrStale, p.Seq, held.Seq)
+	case r.Class != p.Class:
+		return Created{}, fmt.Errorf("%w: the lease is for class %q", ErrGrant, p.Class)
+	}
+	g, err := w.statement(l, statement, UnderLease, p.Seq)
+	if err != nil {
+		return Created{}, err
+	}
+	if !known || held.Epoch != p.Epoch || p.Seq > held.Seq {
+		if err := w.update(func(s *State) { put(&s.Leases, team, p) }); err != nil {
+			return Created{}, err
+		}
+	}
+	return w.admit(l, lease+"."+statement, g, r, limits, p.Residents, now)
+}
+
+// admit checks the create r against the verified grant g, whose signed
+// bytes are doc, and journals it. residents, when not zero, is the most
+// sandboxes of r's class the team may then have here. The journal is per
+// team, so no team can use up another's ids.
+func (w *Worker) admit(l *Link, doc string, g placementv1.Grant, r Request, limits Shape, residents int64, now time.Time) (Created, error) {
+	team := l.Team.String()
+	at := slices.IndexFunc(w.state.VMs, func(v VMRecord) bool { return v.Team == team && v.Session == r.Session })
+	next := int64(1)
+	if at >= 0 {
+		next = w.state.VMs[at].Generation + 1
+	}
+	entry := team + "/" + g.GrantID
+	ask, err := json.Marshal(r)
+	if err != nil {
+		return Created{}, err
+	}
+	digest := sha256.Sum256(append([]byte(doc+"\x00"), ask...))
+	used, repeat := w.state.Grants[entry]
+	if repeat && used.Digest == digest {
+		// The first use made the generation that now stands.
+		next--
+	}
+	if g.Epoch != l.Epoch {
 		return Created{}, fmt.Errorf("%w: grant at epoch %d, link at %d", ErrStaleEpoch, g.Epoch, l.Epoch)
-	case now.Before(g.IssuedAt.Add(-ClockSkew)):
-		return Created{}, fmt.Errorf("%w: grant", ErrNotYetValid)
-	case now.After(g.CreateBy.Add(ClockSkew)):
-		return Created{}, fmt.Errorf("%w: grant, create by %s", ErrExpired, g.CreateBy.Format(time.RFC3339))
-	case !g.Shape.inside(limits):
+	}
+	if err := g.Check(placementv1.Create{
+		Cell: w.cfg.Cell, Worker: w.cfg.Worker, Team: team, Controller: l.Controller, MinEpoch: l.Epoch,
+		Session: r.Session, Kind: r.Kind, Class: r.Class, MinGeneration: next, Shape: r.Shape, EndsAt: r.EndsAt,
+	}, now); err != nil {
+		return Created{}, fmt.Errorf("%w: %w", ErrGrant, err)
+	}
+	if over(g.Shape.CPUMillis, limits.CPUMillis) || over(g.Shape.MemoryBytes, limits.MemoryBytes) {
 		return Created{}, ErrOverLimits
 	}
-	entry := g.Team + "/" + g.ID
-	digest := sha256.Sum256([]byte(token))
-	if used, ok := w.state.Grants[entry]; ok {
+	if repeat {
 		if used.Digest != digest {
-			return Created{}, fmt.Errorf("%w: %s", ErrGrantUsed, g.ID)
+			return Created{}, fmt.Errorf("%w: %s", ErrGrantUsed, g.GrantID)
 		}
-		return Created{Grant: g, Repeat: true}, nil
+		return Created{ID: g.GrantID, Repeat: true}, nil
 	}
-	at := slices.IndexFunc(w.state.VMs, func(r VMRecord) bool { return r.Team == g.Team && r.Session == g.Session })
-	if at >= 0 && w.state.VMs[at].Generation >= g.Generation {
-		return Created{}, fmt.Errorf("%w: %d", ErrGeneration, g.Generation)
+	if residents > 0 {
+		var here int64
+		for _, v := range w.state.VMs {
+			if v.Team == team && v.Class == r.Class && v.Session != r.Session {
+				here++
+			}
+		}
+		if here >= residents {
+			return Created{}, fmt.Errorf("%w: %d of class %q", ErrLeaseFull, residents, r.Class)
+		}
 	}
-	record := VMRecord{Team: g.Team, Session: g.Session, Controller: l.Controller, Generation: g.Generation, Grant: g.ID}
+	record := VMRecord{Team: team, Session: r.Session, Controller: l.Controller, Kind: r.Kind, Class: r.Class, Generation: g.Generation, Grant: g.GrantID}
 	if err := w.update(func(s *State) {
-		maps.DeleteFunc(s.Grants, func(_ string, u UsedGrant) bool { return now.After(u.CreateBy.Add(ClockSkew)) })
-		put(&s.Grants, entry, UsedGrant{Digest: digest, CreateBy: g.CreateBy})
+		maps.DeleteFunc(s.Grants, func(_ string, u UsedGrant) bool { return now.After(u.CreateBy.Add(signed.ClockTolerance)) })
+		put(&s.Grants, entry, UsedGrant{Digest: digest, CreateBy: g.CreateBy.Time})
 		if at >= 0 {
 			s.VMs[at] = record
 		} else {
@@ -115,7 +210,7 @@ func (w *Worker) admit(l *Link, token string, g PlacementGrant, limits Shape, no
 	}); err != nil {
 		return Created{}, err
 	}
-	return Created{Grant: g}, nil
+	return Created{ID: g.GrantID}, nil
 }
 
 // find is the owner check: the record of session for the link's own team

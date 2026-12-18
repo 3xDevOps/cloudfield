@@ -1,22 +1,24 @@
-// Package checktest signs test documents the way internal/signed reads
-// them. The repository holds no signer of its own: this one is for tests
-// of the worker's checks.
+// Package checktest signs test documents. The repository holds no signer
+// of its own for the kinds the worker's checks read: this one is for their
+// tests.
 package checktest
 
 import (
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
+
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-func context(kind string) []byte { return []byte("cloudfield-" + kind + "-v1\x00") }
-
 // Sign encodes v and signs it as kind.
-func Sign(key ed25519.PrivateKey, kind string, v any) string {
+func Sign(key ed25519.PrivateKey, kind signed.Kind, v any) string {
 	payload, err := json.Marshal(v)
 	if err != nil {
 		panic(err)
 	}
-	sig := ed25519.Sign(key, append(context(kind), payload...))
-	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(sig)
+	doc, err := signed.Seal(key, kind, payload)
+	if err != nil {
+		panic(err)
+	}
+	return doc
 }

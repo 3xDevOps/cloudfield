@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/signed"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // Source is the link a document or a call arrived on.
@@ -53,7 +53,7 @@ type Worker struct {
 type Link struct {
 	Team       teamkey.Key
 	Controller string
-	Epoch      uint64
+	Epoch      int64
 
 	hostKey []byte
 }
@@ -85,6 +85,7 @@ func (w *Worker) update(change func(*State)) error {
 		Grants: maps.Clone(w.state.Grants),
 		Orders: maps.Clone(w.state.Orders),
 		VMs:    slices.Clone(w.state.VMs),
+		Leases: maps.Clone(w.state.Leases),
 	}
 	change(&next)
 	if err := w.cfg.Store.Save(next); err != nil {
@@ -99,13 +100,6 @@ func put[V any](m *map[string]V, key string, v V) {
 		*m = map[string]V{}
 	}
 	(*m)[key] = v
-}
-
-func verify[T any](key ed25519.PublicKey, kind, token string, dst *T) error {
-	if err := signed.Verify(key, kind, token, dst); err != nil {
-		return fmt.Errorf("%w: %w", ErrDocument, err)
-	}
-	return nil
 }
 
 // cut closes every live link that drop selects and returns them. The
@@ -133,23 +127,23 @@ func (w *Worker) denied(l *Link) bool {
 // epoch than the team's live links closes them: cut holds those.
 func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (link *Link, cut []*Link, err error) {
 	var c TeamCertificate
-	if err = verify(w.cfg.Identity, KindTeamCertificate, certificate, &c); err != nil {
+	if err = open(certificate, signed.TeamCertificate, w.cfg.Identity, &c, func(c *TeamCertificate) int { return c.Version }); err != nil {
 		return nil, nil, err
 	}
 	team, err := teamkey.Parse(c.Team)
 	switch {
 	case err != nil:
 		return nil, nil, fmt.Errorf("%w: %w", ErrDocument, err)
-	case c.Controller == "" || len(c.HostKey) == 0 || c.IssuedAt.IsZero() || !c.NotAfter.After(c.IssuedAt) ||
-		c.NotAfter.Sub(c.IssuedAt) > CertificateLife:
+	case c.Controller == "" || len(c.HostKey) == 0 || c.Epoch < 1 || c.IssuedAt.IsZero() ||
+		!c.NotAfter.After(c.IssuedAt.Time) || c.NotAfter.Sub(c.IssuedAt.Time) > CertificateLife:
 		return nil, nil, fmt.Errorf("%w: a team certificate names a controller and a host key and lives at most %s", ErrDocument, CertificateLife)
 	case c.Cell != w.cfg.Cell:
 		return nil, nil, fmt.Errorf("%w: certificate for cell %q, this machine is in %q", ErrScope, c.Cell, w.cfg.Cell)
 	case subtle.ConstantTimeCompare(c.HostKey, hostKey) != 1:
 		return nil, nil, ErrHostKey
-	case now.Before(c.IssuedAt.Add(-ClockSkew)):
+	case now.Before(c.IssuedAt.Add(-signed.ClockTolerance)):
 		return nil, nil, fmt.Errorf("%w: team certificate issued at %s", ErrNotYetValid, c.IssuedAt.Format(time.RFC3339))
-	case now.After(c.NotAfter.Add(ClockSkew)):
+	case now.After(c.NotAfter.Add(signed.ClockTolerance)):
 		return nil, nil, fmt.Errorf("%w: team certificate at %s", ErrExpired, c.NotAfter.Format(time.RFC3339))
 	}
 	l := &Link{Team: team, Controller: c.Controller, Epoch: c.Epoch, hostKey: c.HostKey}
@@ -206,7 +200,7 @@ func (w *Worker) ServeOrder(src Source, token string) (cut []*Link, err error) {
 		return nil, fmt.Errorf("%w: serve order", ErrNotFleetLink)
 	}
 	var o ServeOrder
-	if err = verify(w.cfg.Identity, KindServeOrder, token, &o); err != nil {
+	if err = open(token, signed.ServeOrder, w.cfg.Identity, &o, func(o *ServeOrder) int { return o.Version }); err != nil {
 		return nil, err
 	}
 	team, err := teamkey.Parse(o.Team)
@@ -246,7 +240,7 @@ func (w *Worker) DenyList(src Source, token string) (cut []*Link, err error) {
 		return nil, fmt.Errorf("%w: deny list", ErrNotFleetLink)
 	}
 	var d DenyList
-	if err := verify(w.cfg.Identity, KindDenyList, token, &d); err != nil {
+	if err := open(token, signed.DenyList, w.cfg.Identity, &d, func(d *DenyList) int { return d.Version }); err != nil {
 		return nil, err
 	}
 	if d.Cell != w.cfg.Cell {
@@ -271,7 +265,7 @@ func (w *Worker) Order(src Source, token string, now time.Time) (order MachineOr
 		return MachineOrder{}, nil, fmt.Errorf("%w: machine order", ErrNotFleetLink)
 	}
 	var o MachineOrder
-	if err = verify(w.cfg.Placement, KindMachineOrder, token, &o); err != nil {
+	if err = open(token, signed.MachineOrder, w.cfg.Placement, &o, func(o *MachineOrder) int { return o.Version }); err != nil {
 		return MachineOrder{}, nil, err
 	}
 	var team teamkey.Key
@@ -285,13 +279,13 @@ func (w *Worker) Order(src Source, token string, now time.Time) (order MachineOr
 		return MachineOrder{}, nil, fmt.Errorf("%w: unknown machine order %q", ErrDocument, o.Order)
 	}
 	switch {
-	case o.ID == "" || o.IssuedAt.IsZero() || !o.NotAfter.After(o.IssuedAt):
+	case o.ID == "" || o.IssuedAt.IsZero() || !o.NotAfter.After(o.IssuedAt.Time):
 		return MachineOrder{}, nil, fmt.Errorf("%w: a machine order has an id and an end", ErrDocument)
 	case o.Cell != w.cfg.Cell || o.Worker != w.cfg.Worker:
 		return MachineOrder{}, nil, fmt.Errorf("%w: machine order for %q in %q", ErrScope, o.Worker, o.Cell)
-	case now.Before(o.IssuedAt.Add(-ClockSkew)):
+	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
 		return MachineOrder{}, nil, fmt.Errorf("%w: machine order", ErrNotYetValid)
-	case now.After(o.NotAfter.Add(ClockSkew)):
+	case now.After(o.NotAfter.Add(signed.ClockTolerance)):
 		return MachineOrder{}, nil, fmt.Errorf("%w: machine order", ErrExpired)
 	}
 	w.mu.Lock()
@@ -300,8 +294,8 @@ func (w *Worker) Order(src Source, token string, now time.Time) (order MachineOr
 		return MachineOrder{}, nil, fmt.Errorf("%w: machine order %s", ErrGrantUsed, o.ID)
 	}
 	if err := w.update(func(s *State) {
-		maps.DeleteFunc(s.Orders, func(_ string, end time.Time) bool { return now.After(end.Add(ClockSkew)) })
-		put(&s.Orders, o.ID, o.NotAfter)
+		maps.DeleteFunc(s.Orders, func(_ string, end time.Time) bool { return now.After(end.Add(signed.ClockTolerance)) })
+		put(&s.Orders, o.ID, o.NotAfter.Time)
 		if o.Order == OrderRemoveTeam {
 			delete(s.Serve, o.Team)
 		}

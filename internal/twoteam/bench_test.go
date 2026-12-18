@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 const (
@@ -23,7 +26,7 @@ const (
 
 var (
 	start  = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	limits = workercheck.Shape{VCPUs: 8, MemoryBytes: 16 * gib, DiskBytes: 32 * gib}
+	limits = workercheck.Shape{CPUMillis: 8000, MemoryBytes: 16 * gib}
 )
 
 // memStore keeps a worker's state as a restart would find it.
@@ -108,7 +111,7 @@ type controller struct {
 	name    string
 	key     ed25519.PrivateKey
 	hostKey []byte
-	epoch   uint64
+	epoch   int64
 }
 
 // bench is one worker and what signs for it.
@@ -172,9 +175,9 @@ func (b *bench) restart() {
 	}
 }
 
-func (b *bench) serve(team teamkey.Key, epoch, seq uint64) string {
-	return checktest.Sign(b.identity, workercheck.KindServeOrder, workercheck.ServeOrder{
-		Cell: cell, Worker: worker, Team: team.String(), Address: "ctl.test:22", Epoch: epoch, Seq: seq,
+func (b *bench) serve(team teamkey.Key, epoch, seq int64) string {
+	return checktest.Sign(b.identity, signed.ServeOrder, workercheck.ServeOrder{
+		Version: 1, Cell: cell, Worker: worker, Team: team.String(), Address: "ctl.test:22", Epoch: epoch, Seq: seq,
 	})
 }
 
@@ -182,13 +185,13 @@ func (b *bench) serve(team teamkey.Key, epoch, seq uint64) string {
 // change.
 func (b *bench) cert(c controller, change func(*workercheck.TeamCertificate)) string {
 	cert := workercheck.TeamCertificate{
-		Cell: cell, Team: c.team.String(), Controller: c.name, HostKey: c.hostKey, Epoch: c.epoch,
-		IssuedAt: start, NotAfter: start.Add(24 * time.Hour),
+		Version: 1, Cell: cell, Team: c.team.String(), Controller: c.name, HostKey: c.hostKey, Epoch: c.epoch,
+		IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(24 * time.Hour)),
 	}
 	if change != nil {
 		change(&cert)
 	}
-	return checktest.Sign(b.identity, workercheck.KindTeamCertificate, cert)
+	return checktest.Sign(b.identity, signed.TeamCertificate, cert)
 }
 
 // link opens c's link at start and fails the test when it is refused: the
@@ -202,44 +205,87 @@ func (b *bench) link(c controller) *workercheck.Link {
 	return l
 }
 
+// req is the create of session that grant and statement cover.
+func req(session string) workercheck.Request {
+	return workercheck.Request{
+		Session: session, Kind: "session", Class: "std",
+		Shape:  workercheck.Shape{CPUMillis: 2000, MemoryBytes: 4 * gib},
+		EndsAt: start.Add(time.Hour),
+	}
+}
+
+func (b *bench) id() string {
+	b.grants++
+	return fmt.Sprintf("id%014d", b.grants)
+}
+
 // grant is a fresh grant for generation 1 of session for c on this
 // worker, issued at start, after change.
-func (b *bench) grant(c controller, session string, change func(*workercheck.PlacementGrant)) string {
-	b.grants++
-	g := workercheck.PlacementGrant{
-		ID: fmt.Sprintf("grant-%d", b.grants), Cell: cell, Worker: worker, Team: c.team.String(), Epoch: c.epoch,
-		Session: session, Generation: 1, Kind: "session", Class: "std",
-		Shape:    workercheck.Shape{VCPUs: 4, MemoryBytes: 8 * gib, DiskBytes: 16 * gib},
-		IssuedAt: start, CreateBy: start.Add(60 * time.Second),
+func (b *bench) grant(c controller, session string, change func(*placementv1.Grant)) string {
+	return b.grantBy(b.placement, c, session, change)
+}
+
+// grantBy is grant signed with key. It signs what change leaves, valid or
+// not: the worker is what refuses.
+func (b *bench) grantBy(key ed25519.PrivateKey, c controller, session string, change func(*placementv1.Grant)) string {
+	g := placementv1.Grant{
+		Version: 1, KeyID: placementv1.KeyID(key.Public().(ed25519.PublicKey)),
+		Cell: cell, Worker: worker, Team: c.team.String(), Controller: c.name, Epoch: c.epoch,
+		Session: session, Kind: "session", Class: "std", Generation: 1,
+		Shape: workercheck.Shape{CPUMillis: 4000, MemoryBytes: 8 * gib}, EndBy: signed.At(start.Add(2 * time.Hour)),
+		GrantID: b.id(), IssuedAt: signed.At(start), CreateBy: signed.At(start.Add(60 * time.Second)),
 	}
 	if change != nil {
 		change(&g)
 	}
-	return checktest.Sign(b.placement, workercheck.KindPlacementGrant, g)
+	return checktest.Sign(key, signed.PlacementGrant, g)
 }
 
 // statement is c's own create statement for generation 1 of session
-// under serve order seq, issued at start, after change.
-func (b *bench) statement(c controller, session string, seq uint64, change func(*workercheck.CreateStatement)) string {
-	b.grants++
+// under the serve order or lease numbered seq, issued at start, after
+// change.
+func (b *bench) statement(c controller, session, under string, seq int64, change func(*workercheck.CreateStatement)) string {
 	s := workercheck.CreateStatement{
-		ID: fmt.Sprintf("create-%d", b.grants), Cell: cell, Worker: worker, Team: c.team.String(), Epoch: c.epoch, OrderSeq: seq,
-		Session: session, Generation: 1, Kind: "session", Class: "std",
-		Shape:    workercheck.Shape{VCPUs: 4, MemoryBytes: 8 * gib, DiskBytes: 16 * gib},
-		IssuedAt: start, CreateBy: start.Add(60 * time.Second),
+		Version: 1, Cell: cell, Worker: worker, Team: c.team.String(), Controller: c.name, Epoch: c.epoch, Under: under, Seq: seq,
+		Session: session, Kind: "session", Class: "std", Generation: 1,
+		Shape: workercheck.Shape{CPUMillis: 4000, MemoryBytes: 8 * gib}, EndBy: signed.At(start.Add(2 * time.Hour)),
+		CreateID: b.id(), IssuedAt: signed.At(start), CreateBy: signed.At(start.Add(60 * time.Second)),
 	}
 	if change != nil {
 		change(&s)
 	}
-	return checktest.Sign(c.key, workercheck.KindCreateStatement, s)
+	return checktest.Sign(c.key, signed.LeaseCreate, s)
+}
+
+// lease is a 12-hour lease numbered seq for c: one resident of class std
+// on each of this worker and w2, after change.
+func (b *bench) lease(c controller, seq int64, change func(*workercheck.PlacementLease)) string {
+	p := workercheck.PlacementLease{
+		Version: 1, Cell: cell, Team: c.team.String(), Epoch: c.epoch, Class: "std", Workers: []string{worker, "w2"}, Residents: 1, Seq: seq,
+		IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(12 * time.Hour)),
+	}
+	if change != nil {
+		change(&p)
+	}
+	return checktest.Sign(b.placement, signed.PlacementLease, p)
 }
 
 // create makes session for c on l and fails the test when it is refused.
 func (b *bench) create(l *workercheck.Link, c controller, session string) {
 	b.t.Helper()
-	made, err := b.w.Create(l, b.grant(c, session, nil), limits, start)
+	made, err := b.w.Create(l, b.grant(c, session, nil), req(session), limits, start)
 	if err != nil || made.Repeat {
 		b.t.Fatalf("control: a valid create of %s for %s: repeat %v, %v", session, c.team, made.Repeat, err)
+	}
+}
+
+// leased makes session for c on l under lease, numbered seq, and fails
+// the test when it is refused.
+func (b *bench) leased(l *workercheck.Link, c controller, session, lease string, seq int64) {
+	b.t.Helper()
+	made, err := b.w.CreateUnderLease(l, lease, b.statement(c, session, workercheck.UnderLease, seq, nil), req(session), limits, start)
+	if err != nil || made.Repeat {
+		b.t.Fatalf("control: a valid create of %s under lease %d: repeat %v, %v", session, seq, made.Repeat, err)
 	}
 }
 
@@ -247,5 +293,14 @@ func refused(t *testing.T, what string, err, want error) {
 	t.Helper()
 	if !errors.Is(err, want) {
 		t.Errorf("%s: got %v, want %v", what, err, want)
+	}
+}
+
+// refusedFor is refused for the checks the grant itself makes, which share
+// one error: why names the one that must have fired.
+func refusedFor(t *testing.T, what string, err error, why string) {
+	t.Helper()
+	if !errors.Is(err, workercheck.ErrGrant) || !strings.Contains(err.Error(), why) {
+		t.Errorf("%s: got %v, want a refusal that says %q", what, err, why)
 	}
 }

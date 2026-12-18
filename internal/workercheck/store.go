@@ -13,7 +13,7 @@ import (
 // State is everything a worker must still know after a restart.
 type State struct {
 	// Epochs is the highest epoch seen for each team.
-	Epochs map[string]uint64 `json:"epochs,omitempty"`
+	Epochs map[string]int64 `json:"epochs,omitempty"`
 	// Serve is the current serve order of each team.
 	Serve map[string]ServeOrder `json:"serve,omitempty"`
 	Deny  DenyList              `json:"deny"`
@@ -24,6 +24,8 @@ type State struct {
 	// validity.
 	Orders map[string]time.Time `json:"orders,omitempty"`
 	VMs    []VMRecord           `json:"vms,omitempty"`
+	// Leases is the lease with the highest seq seen for each team.
+	Leases map[string]PlacementLease `json:"leases,omitempty"`
 }
 
 // UsedGrant is a journal entry. Digest is of the whole signed grant.
@@ -37,8 +39,12 @@ type VMRecord struct {
 	Team       string `json:"team"`
 	Session    string `json:"session"`
 	Controller string `json:"controller"`
-	Generation uint64 `json:"generation"`
-	Grant      string `json:"grant"`
+	Kind       string `json:"kind"`
+	Class      string `json:"class"`
+	Generation int64  `json:"generation"`
+	// Grant is the id of the grant or the create statement it was made
+	// under.
+	Grant string `json:"grant"`
 }
 
 // Store keeps a State. Save returns only once the state would survive a

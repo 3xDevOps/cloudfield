@@ -11,6 +11,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 func write(t *testing.T, path, content string) {
@@ -36,8 +38,9 @@ var g8 = []ruleCase{
 		}
 		write(t, filepath.Join(dirA, "stray"), "nobody has a record of it")
 
-		order := checktest.Sign(b.placement, workercheck.KindMachineOrder, workercheck.MachineOrder{
-			ID: "remove-a", Cell: cell, Worker: worker, Order: workercheck.OrderRemoveTeam, Team: b.a.team.String(), IssuedAt: start, NotAfter: start.Add(time.Minute),
+		order := checktest.Sign(b.placement, signed.MachineOrder, workercheck.MachineOrder{
+			Version: 1, ID: "remove-a", Cell: cell, Worker: worker, Order: workercheck.OrderRemoveTeam, Team: b.a.team.String(),
+			IssuedAt: signed.At(start), NotAfter: signed.At(start.Add(time.Minute)),
 		})
 		_, cut, err := b.w.Order(workercheck.SourceFleet, order, start)
 		if err != nil || len(cut) != 1 || cut[0] != la {
@@ -91,7 +94,7 @@ var g14 = []ruleCase{
 		}
 		// One more, with a grant the worker would take.
 		l := b.link(b.b)
-		if _, err := b.w.Create(l, b.grant(b.b, "one-more", nil), limits, start); err != nil {
+		if _, err := b.w.Create(l, b.grant(b.b, "one-more", nil), req("one-more"), limits, start); err != nil {
 			t.Fatalf("control: the grant itself is valid: %v", err)
 		}
 		err := teamslice.Admit(m, teams(5), settings())
@@ -112,10 +115,10 @@ var g17 = []ruleCase{
 		l := b.link(b.a)
 		// The limits are the worker's own reading of the operator's
 		// document. What the controller sends cannot raise them.
-		lower := workercheck.Shape{VCPUs: 2, MemoryBytes: 4 * gib, DiskBytes: 8 * gib}
-		_, err := b.w.Create(l, b.grant(b.a, "s1", nil), lower, start)
+		lower := workercheck.Shape{CPUMillis: 2000, MemoryBytes: 4 * gib}
+		_, err := b.w.Create(l, b.grant(b.a, "s1", nil), req("s1"), lower, start)
 		refused(t, "a granted shape over lowered limits", err, workercheck.ErrOverLimits)
-		if _, err := b.w.Create(l, b.grant(b.a, "s1", func(g *workercheck.PlacementGrant) { g.Shape = lower }), lower, start); err != nil {
+		if _, err := b.w.Create(l, b.grant(b.a, "s1", func(g *placementv1.Grant) { g.Shape = lower }), req("s1"), lower, start); err != nil {
 			t.Errorf("control: a shape at the lowered limits: %v", err)
 		}
 		if teamslice.Weight(4000) > teamslice.Weight(4001) || teamslice.Weight(1<<40) > 10000 {

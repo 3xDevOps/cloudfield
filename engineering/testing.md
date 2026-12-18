@@ -1936,7 +1936,8 @@ A team is the set of people one server serves. A worker is a machine
 that runs session VMs for a server on another machine, and one worker
 may serve several teams. `internal/twoteam` tests what keeps them apart:
 it puts two fake servers, each with its own team, on one worker's checks
-(`internal/workercheck`) and runs one row per rule.
+(`internal/workercheck`, and `internal/sharedhost` for the machine itself)
+and runs one row per rule.
 
 ```sh
 make test-two-team
