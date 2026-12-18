@@ -259,7 +259,8 @@ func (s *Scheduler) DecideSudo(ctx context.Context, run domain.RunID, request st
 	if allow {
 		verb = "allowed"
 	}
-	s.publishTimeline(ctx, entry.workspaceID, run, member, events.TimelineNote, verb+" sudo "+req.command)
+	s.publish(ctx, events.Event{WorkspaceID: entry.workspaceID, RunID: run, ActorID: member,
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: verb + " sudo " + req.command, AgentNamed: true}})
 	if err = s.sudoChangedLocked(ctx, entry); err != nil {
 		return fmt.Errorf("scheduler: %s the sudo request, then could not publish the session's pending requests: %w", verb, err)
 	}

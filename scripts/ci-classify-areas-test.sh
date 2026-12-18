@@ -127,8 +127,11 @@ internal/portable: the export file format, reached only through protocol
 internal/browser: the client of the browser companion, the same over Docker and VMs; the VM engine only relays its socket
 internal/carry: computes the paths hidden in a carried session home, one list for Docker and VMs; the VM side of the hiding is internal/hosthome, in the vm list, and a change here waits for the nightly VM run
 internal/carry/carrytest: test fakes the scheduler package unit tests use; the KVM tests do not
-internal/carry/credscan: the home credential scan internal/carry runs, the same for Docker and VMs
+internal/children: the subsession service the scheduler package unit tests build for a held start, the same for Docker and VMs; the KVM tests do not use it
+internal/secretscreen: pure text, the secret screening of what internal/carry records about a held push or a failed start, the same for Docker and VMs
+internal/carry/credscan: the git configuration scan internal/carry, the scheduler, gitengine and the guest helper run, the same for Docker and VMs; their unit tests cover it without a VM
 internal/carry/reason: the words of the carried-session decision, data only
+internal/class: pure classification of calls, questions and permission requests, the same for Docker and VMs
 internal/scheduler: the vm list names the files that restart a killed agent and start its keeper, which the KVM tests in it cover; a change elsewhere in it waits for the nightly VM run
 internal/acphost: the ACP client, the same over Docker and VMs
 internal/acphost/acpmock: the mock agent the scheduler tests run

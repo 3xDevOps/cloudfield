@@ -332,7 +332,7 @@ func TestSourceComparisonDoesNotUseWorkspaceNamesake(t *testing.T) {
 			if err = e.RemoveRunCheckout(ctx, r.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = e.ReopenRunCheckout(ctx, r, map[domain.WorkspaceID]string{"ws1": upstream}, false, false); err != nil {
+			if _, err = e.ReopenRunCheckout(ctx, r, map[domain.WorkspaceID]string{"ws1": upstream}, false, false, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

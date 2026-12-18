@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -481,7 +480,7 @@ func TestRestoreServesTheSharesTheGuestMountedAtBoot(t *testing.T) {
 	if err := h.engine.restore(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.units.last().launch.Home; got == nil || !reflect.DeepEqual(got.Shares, booted.Shares) {
+	if got := h.units.last().launch.Home; got == nil || !slices.Equal(got.Shares, booted.Shares) {
 		t.Errorf("restore serves %+v, the guest mounted %+v", got, booted)
 	}
 }

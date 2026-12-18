@@ -417,7 +417,7 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 		Kind:          runtime.MountCache,
 	}
 	if run.Permission == domain.PermissionIsolated {
-		overlay, err := s.ensureOverlay(run.ID, "cache")
+		overlay, err := s.ensureOverlay(run.ID, "cache", s.sandboxConfined(run.ID))
 		if err != nil {
 			slog.Warn("scheduler: build a waking isolated session's cache overlay", "run", run.ID, "error", err)
 			return

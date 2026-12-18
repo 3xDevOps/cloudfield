@@ -714,7 +714,7 @@ func TestEnhancedWakeForAWaitSaysWhenItWasReadAndHowOldItIs(t *testing.T) {
 			b := h.run(0)
 			lead := domain.WaitNoticeLead + "pr:acme/app#7:checks resolved: passed."
 			read := domain.WaitNoticeRead + "17:43Z on 2026-11-29."
-			if _, err := h.svc.NotifyRun(context.Background(), b, b, lead+"\n"+read+"\nNext: the checks passed; continue", "wait_1", "wait:wait_1:passed"); err != nil {
+			if _, err := h.svc.NotifyRun(context.Background(), b, b, "", lead+"\n"+read+"\nNext: the checks passed; continue", "wait_1", "wait:wait_1:passed"); err != nil {
 				t.Fatal(err)
 			}
 			late.Store(int64(tc.late))

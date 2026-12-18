@@ -123,4 +123,9 @@ type ChangeUntrusted struct {
 	ReportID string `json:"report_id,omitempty"`
 	Summary  string `json:"summary,omitempty"`
 	Reason   string `json:"reason,omitempty"`
+	// SummaryRedacted and ReasonRedacted mark text a carried session wrote
+	// that the caller does not read: the field is then the line that says
+	// who does.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
+	ReasonRedacted  bool `json:"reason_redacted,omitempty"`
 }
