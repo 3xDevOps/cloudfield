@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { buildLabel } from '@/lib/version'
 import { rootCommand, useSysbox } from '@/lib/use-sysbox'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
+import { AwakeSessionsRow } from '@/routes/settings/awake-sessions'
 import { ReleaseChannelSection } from '@/routes/settings/release-channel'
 import { useStore } from '@/store'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
@@ -129,10 +130,11 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
         />
       </SettingsSection>
       <ReleaseChannelSection client={client} />
-      {superAdmin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit')) && (
+      {superAdmin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit') || caps.hasMethod('server.awake_settings')) && (
         <SettingsSection title="Admin" scope="Server · admins">
           <RunLimitsRow client={client} />
           <LiveSessionLimitRow client={client} />
+          <AwakeSessionsRow client={client} />
           <DockerInRunsRow client={client} />
         </SettingsSection>
       )}

@@ -1,0 +1,68 @@
+package sshd
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+func TestServerAwakeSettings(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	set := protocol.ServerAwakeSettingsParams{Settings: &protocol.AwakeSettings{
+		MaxAwakeSessions: 2, StartWaitSeconds: 3600, CPUFloor: 0.5, SessionSliceWeight: 200, StartBrakes: true,
+	}}
+
+	// The seeded member is an admin, not a super admin.
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, struct{}{}); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("read as an admin = %v; want CodeDenied", perr)
+	}
+	asSuperAdmin(t, e)
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, struct{}{})
+	var got protocol.ServerAwakeSettings
+	if perr != nil || json.Unmarshal(raw, &got) != nil || got.Settings != (protocol.AwakeSettings{}) ||
+		got.Effective != (protocol.AwakeSettings{MaxWaitingStarts: 8, StartWaitSeconds: 86400, MaxSpares: 16}) {
+		t.Fatalf("read on a new server = %s, %v; want every setting off and the three defaults", raw, perr)
+	}
+	for _, bad := range []protocol.AwakeSettings{{MaxAwakeSessions: -1}, {CPUFloor: -0.5}, {SessionSliceWeight: 10001}} {
+		if _, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, protocol.ServerAwakeSettingsParams{Settings: &bad}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Fatalf("set %+v = %v; want CodeInvalidParams", bad, perr)
+		}
+	}
+	if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, set); perr != nil || json.Unmarshal(raw, &got) != nil || got.Settings != *set.Settings {
+		t.Fatalf("set as a super admin = %s, %v; want %+v", raw, perr, *set.Settings)
+	}
+	if got.Effective.MaxWaitingStarts != 8 || got.Effective.StartWaitSeconds != 3600 {
+		t.Fatalf("effective after the set = %+v; want the default 8 waiting and the 3600 s set", got.Effective)
+	}
+
+	// A setting the server cannot put in force is saved and says so.
+	e.runs.applyAwakeErr = errors.New("scheduler: no slice")
+	if _, perr = callJSON(t, e, e.member.ID, protocol.MethodServerAwakeSettings, set); perr == nil || perr.Code != protocol.CodeInternal {
+		t.Fatalf("set the server cannot apply = %v; want CodeInternal with the reason", perr)
+	}
+}
+
+func TestServerAwakeNamesTheSessionsTheMemberMayRead(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	if err := e.store.SetAwakeSettings(t.Context(), "", domain.AwakeSettings{MaxAwakeSessions: 2}); err != nil {
+		t.Fatal(err)
+	}
+	e.runs.awake = []domain.AwakeSession{{Run: e.run.ID, Member: e.member.ID, Working: true}, {Run: "run-admitted", Member: e.member.ID}}
+
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodServerAwake, struct{}{})
+	var got protocol.ServerAwake
+	want := protocol.ServerAwake{
+		Awake: 2, Limit: 2,
+		Holding: []protocol.AwakeHolder{{RunID: string(e.run.ID), Title: e.run.Task, Owner: e.member.DisplayName, Working: true, MayPause: true}},
+		Others:  []protocol.AwakeOthers{{Owner: e.member.DisplayName, Count: 1}},
+	}
+	if perr != nil || json.Unmarshal(raw, &got) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("server.awake = %s, %v; want %+v", raw, perr, want)
+	}
+}

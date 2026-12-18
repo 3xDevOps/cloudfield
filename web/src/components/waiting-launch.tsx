@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button'
 import { api, ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence, formatDuration, timeAgo } from '@/lib/format'
-import type { LaunchWaiting } from '@/lib/types'
+import type { LaunchWaiting, ServerAwake } from '@/lib/types'
 import { useStore } from '@/store'
+import { useCapability } from '@/store/hooks'
 import { keepsLaunches, launchOpen, refreshWaitingLaunches } from '@/store/waiting-launches'
 
 const retryMs = 5000
@@ -156,6 +157,7 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
                 </p>
               </>
             )}
+            {open && <AwakeHolders />}
           </div>
         </div>
         <div className="mt-2.5 flex flex-wrap gap-2">
@@ -173,6 +175,71 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
         </div>
       </div>
     </section>
+  )
+}
+
+/**
+ * The sessions awake now, under a launch that waits while the server is at
+ * its limit of awake sessions: the ones this member may read, each with
+ * Sleep now where they may pause it, and the rest as a count by owner.
+ */
+function AwakeHolders() {
+  const offered = useCapability().hasMethod('server.awake')
+  const navigate = useStore((s) => s.navigate)
+  const [awake, setAwake] = useState<ServerAwake | null>(null)
+  const [pausing, setPausing] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    if (!offered) return
+    const abort = new AbortController()
+    // A failed read keeps the last list: the refusal above already says why the launch waits.
+    const read = () => api.serverAwake(abort.signal).then((next) => !abort.signal.aborted && setAwake(next), () => {})
+    void read()
+    const timer = setInterval(read, retryMs)
+    return () => {
+      abort.abort()
+      clearInterval(timer)
+    }
+  }, [offered])
+  if (!awake || awake.limit === 0 || awake.awake < awake.limit) return null
+  const pause = (id: string) => {
+    setPausing((ids) => new Set(ids).add(id))
+    api.runPause(id)
+      .then(
+        () => api.serverAwake().then(setAwake),
+        (err: unknown) => toast.error(`Could not put the session to sleep: ${errorSentence(err)}`),
+      )
+      .finally(() => setPausing((ids) => new Set([...ids].filter((other) => other !== id))))
+  }
+  return (
+    <>
+      <p className="mt-1.5 text-ui-sm leading-5 text-muted">
+        {awake.awake} of {awake.limit} awake. A session that is idle sleeps by itself for this launch; one at work keeps its place.
+      </p>
+      <ul aria-label="Awake sessions" className="mt-1 divide-y divide-seam/60 border-y border-seam/60">
+        {awake.holding.map((h) => (
+          <li key={h.run_id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5">
+            <Button
+              variant="quiet"
+              className="block min-w-0 flex-1 shrink text-left font-normal whitespace-normal text-text hover:not-aria-disabled:no-underline"
+              onClick={() => navigate('run', { runId: h.run_id })}
+            >
+              <span className="block truncate text-ui leading-5">{h.title || h.run_id}</span>
+              <span className="block text-ui-sm leading-5 text-muted">{h.owner} · {h.working ? 'working' : 'idle'}</span>
+            </Button>
+            {h.may_pause && (
+              <Button variant="secondary" size="sm" disabled={pausing.has(h.run_id)} onClick={() => pause(h.run_id)}>
+                Sleep now
+              </Button>
+            )}
+          </li>
+        ))}
+        {awake.others.map((o) => (
+          <li key={o.owner} className="py-1.5 text-ui-sm leading-5 text-muted">
+            {o.count} {o.count === 1 ? 'session' : 'sessions'} of {o.owner}
+          </li>
+        ))}
+      </ul>
+    </>
   )
 }
 

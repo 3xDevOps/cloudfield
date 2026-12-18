@@ -27,8 +27,8 @@ func (d *DB) AwakeSettings(ctx context.Context) (domain.AwakeSettings, error) {
 		wait, floor, hostMillis int64
 	)
 	err := d.db.QueryRowContext(ctx, `SELECT max_awake_sessions, max_waiting_starts, start_wait_seconds, cpu_floor_millis,
-		host_reserve_millis, session_slice_weight, max_spares FROM awake_settings WHERE id = 1`).
-		Scan(&s.MaxAwakeSessions, &s.MaxWaitingStarts, &wait, &floor, &hostMillis, &s.SessionSliceWeight, &s.MaxSpares)
+		host_reserve_millis, session_slice_weight, max_spares, start_brakes FROM awake_settings WHERE id = 1`).
+		Scan(&s.MaxAwakeSessions, &s.MaxWaitingStarts, &wait, &floor, &hostMillis, &s.SessionSliceWeight, &s.MaxSpares, &s.StartBrakes)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.AwakeSettings{}, fmt.Errorf("store: awake settings: %w", err)
 	}
@@ -47,13 +47,13 @@ func (d *DB) SetAwakeSettings(ctx context.Context, by domain.MemberID, s domain.
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO awake_settings (id, max_awake_sessions, max_waiting_starts, start_wait_seconds,
-			cpu_floor_millis, host_reserve_millis, session_slice_weight, max_spares) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+			cpu_floor_millis, host_reserve_millis, session_slice_weight, max_spares, start_brakes) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET max_awake_sessions = excluded.max_awake_sessions, max_waiting_starts = excluded.max_waiting_starts,
 			start_wait_seconds = excluded.start_wait_seconds, cpu_floor_millis = excluded.cpu_floor_millis,
 			host_reserve_millis = excluded.host_reserve_millis, session_slice_weight = excluded.session_slice_weight,
-			max_spares = excluded.max_spares`,
+			max_spares = excluded.max_spares, start_brakes = excluded.start_brakes`,
 		s.MaxAwakeSessions, s.MaxWaitingStarts, int64(s.StartWait/time.Second), int64(math.Round(s.CPUFloor*1000)),
-		int64(math.Round(s.HostCPUReserve*1000)), s.SessionSliceWeight, s.MaxSpares); err != nil {
+		int64(math.Round(s.HostCPUReserve*1000)), s.SessionSliceWeight, s.MaxSpares, s.StartBrakes); err != nil {
 		return fmt.Errorf("store: set awake settings: %w", err)
 	}
 	if err = tx.Commit(); err != nil {

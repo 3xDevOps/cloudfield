@@ -23,7 +23,7 @@ func init() {
 func wireAwakeSettings(s domain.AwakeSettings) protocol.AwakeSettings {
 	return protocol.AwakeSettings{
 		MaxAwakeSessions: s.MaxAwakeSessions, MaxWaitingStarts: s.MaxWaitingStarts, StartWaitSeconds: int64(s.StartWait / time.Second),
-		CPUFloor: s.CPUFloor, HostCPUReserve: s.HostCPUReserve, SessionSliceWeight: s.SessionSliceWeight, MaxSpares: s.MaxSpares,
+		CPUFloor: s.CPUFloor, HostCPUReserve: s.HostCPUReserve, SessionSliceWeight: s.SessionSliceWeight, MaxSpares: s.MaxSpares, StartBrakes: s.StartBrakes,
 	}
 }
 
@@ -48,7 +48,7 @@ func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID
 		}
 		err := s.cfg.Store.SetAwakeSettings(ctx, member, domain.AwakeSettings{
 			MaxAwakeSessions: w.MaxAwakeSessions, MaxWaitingStarts: w.MaxWaitingStarts, StartWait: time.Duration(w.StartWaitSeconds) * time.Second,
-			CPUFloor: w.CPUFloor, HostCPUReserve: w.HostCPUReserve, SessionSliceWeight: w.SessionSliceWeight, MaxSpares: w.MaxSpares,
+			CPUFloor: w.CPUFloor, HostCPUReserve: w.HostCPUReserve, SessionSliceWeight: w.SessionSliceWeight, MaxSpares: w.MaxSpares, StartBrakes: w.StartBrakes,
 		})
 		if err != nil {
 			return nil, rpcError(err)

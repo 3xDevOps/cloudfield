@@ -78,6 +78,9 @@ type awakeGate struct {
 	// people counts the starts for people admitted since the last
 	// unattended one.
 	people int
+	// starts is when each new session of the last day was admitted, the
+	// oldest first, kept while the start brakes are on.
+	starts []time.Time
 }
 
 type awakeWait struct {
@@ -170,7 +173,13 @@ func (h awakeHold) release() {
 // sleep the sessions that only linger, keeps ask's place in the order and
 // returns an *AwakeRefusal. A wake from memory never passes here.
 func (s *Scheduler) admitAwake(ctx context.Context, ask domain.StartAsk) (awakeHold, error) {
-	return s.takeAwake(ctx, ask, false)
+	return s.takeAwake(ctx, ask, awakeResume)
+}
+
+// admitLaunch is admitAwake for a new session, which the start brakes
+// count.
+func (s *Scheduler) admitLaunch(ctx context.Context, ask domain.StartAsk) (awakeHold, error) {
+	return s.takeAwake(ctx, ask, awakeLaunch)
 }
 
 // admitWake is admitAwake for a sleeping session's wake from disk or the
@@ -178,19 +187,36 @@ func (s *Scheduler) admitAwake(ctx context.Context, ask domain.StartAsk) (awakeH
 // is awake, has ended or the start wait is over, and the scheduler wakes
 // the session when its turn comes.
 func (s *Scheduler) admitWake(ctx context.Context, ask domain.StartAsk) (awakeHold, error) {
-	return s.takeAwake(ctx, ask, true)
+	return s.takeAwake(ctx, ask, awakeWake)
 }
 
-func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, wake bool) (awakeHold, error) {
+type awakeKind int
+
+const (
+	awakeResume awakeKind = iota
+	awakeWake
+	awakeLaunch
+)
+
+func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awakeKind) (awakeHold, error) {
 	settings, err := s.cfg.Store.AwakeSettings(ctx)
 	if err != nil {
 		return awakeHold{}, fmt.Errorf("scheduler: read the awake settings: %w", err)
 	}
 	limit := awakeLimit(settings)
-	if limit == 0 && settings.CPUFloor == 0 {
+	braked := settings.StartBrakes && kind == awakeLaunch
+	if limit == 0 && settings.CPUFloor == 0 && !braked {
 		return awakeHold{}, nil
 	}
 	now := time.Now().UTC()
+	var brakes []startBrake
+	if braked {
+		members, lerr := s.cfg.Store.ListMembers(ctx)
+		if lerr != nil {
+			return awakeHold{}, fmt.Errorf("scheduler: count the members for the start limits: %w", lerr)
+		}
+		brakes = startBrakes(limit, len(members))
+	}
 	g := &s.awake
 	g.mu.Lock()
 	waited := g.waiting[ask.Run]
@@ -200,6 +226,13 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, wake boo
 	awake := s.awakeLocked()
 	refusal := &AwakeRefusal{Awake: len(awake), Limit: limit, CPUs: hostCPUs(), Floor: settings.CPUFloor, Reserve: settings.HostCPUReserve}
 	var over int
+	if brake := g.brakeLocked(brakes, ask, now); brake != nil {
+		if brake.Wait && ask.Run != "" {
+			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now}
+		}
+		g.mu.Unlock()
+		return awakeHold{}, brake
+	}
 	switch {
 	case ask.Run != "" && slices.ContainsFunc(awake, func(h domain.AwakeSession) bool { return h.Run == ask.Run }):
 		refusal = nil
@@ -214,7 +247,7 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, wake boo
 	}
 	if refusal != nil {
 		if ask.Run != "" {
-			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, wake: wake || waited.wake, trying: waited.trying}
+			g.waiting[ask.Run] = awakeWait{ask: ask, seen: now, wake: kind == awakeWake || waited.wake, trying: waited.trying}
 		}
 		g.mu.Unlock()
 		if over > 0 {
@@ -223,6 +256,9 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, wake boo
 		return awakeHold{}, refusal
 	}
 	delete(g.waiting, ask.Run)
+	if braked {
+		g.starts = append(g.starts, now)
+	}
 	if ask.Unattended {
 		g.people = 0
 	} else {

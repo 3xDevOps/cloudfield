@@ -511,6 +511,63 @@ waits instead, as it does for room
 is under the limit. The count and the new session are written in one
 transaction, so two launches at one below the limit never both start.
 
+### Awake sessions
+
+A session is awake while its sandbox runs: from the moment a start, a
+resume or a wake from disk is admitted until the sandbox sleeps, is paused
+or is removed. A [spare session](enhanced-sessions.md#spare-sessions), a
+paused sandbox and a sleeping one are not awake. A sandbox that sleeps
+with its memory kept wakes without being counted first.
+
+A super admin sets what bounds the awake sessions in **Settings → Server →
+Awake sessions**, which calls `server.awake_settings`. Every setting is
+`0` on a new server and after an upgrade, which keeps what the server did
+before:
+
+| Setting | What it does | `0` |
+|---|---|---|
+| `max_awake_sessions` | The most sessions awake at once, subsessions included, across all members. | No limit |
+| `cpu_floor` | CPUs each awake session is sure of. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's logical CPUs less `host_cpu_reserve`. | Not checked |
+| `host_cpu_reserve` | CPUs taken off the server's count before `cpu_floor` divides it. | None |
+| `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. A weight set stays until the host restarts or another is set; `0` does not put the old one back. A server whose sessions run in no such slice refuses it. | Left as it is |
+| `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
+| `start_wait_seconds` | How long a launch, a subsession or a wake waits before it gives up. | 24 hours |
+| `max_spares` | The most spare sessions the server keeps. | 16 |
+| `start_brakes` | `true` limits new sessions to `max(6, 3 × max_awake_sessions)` a minute, `max(30, 20 × members)` an hour and `max(120, 60 × members)` a day. An unattended start waits at a limit. A person's start goes ahead until twice the limit began in the window, waits until four times, and beyond that is refused with the time the next may begin. A wake and a resume are never counted. The counts are in the server's memory: a restart forgets them. | No limit |
+
+At the limit a start is refused with `Waiting for a free session. 2 of 2
+awake.`, and for want of CPU with `Waiting for room on the server. 4 awake
+sessions at 2 CPUs each leave no CPU for another: the server has 10, 2
+kept for the host.` Either is a refusal for room: a launch that asked to
+wait and a subsession wait for it as they do for memory
+([failure-handling.md](failure-handling.md#a-launch-that-waits-for-room)).
+Before it waits, the start puts to sleep the sessions that are awake only
+because their idle time has not run out, the one quiet longest first. A
+session with a turn, a request or an operation under way is never put to
+sleep for another.
+
+A free awake session goes to the starts that wait in one order, whichever
+way they were asked for: a person's start before an unattended one (a
+subsession, a scheduled session, a wake nobody asked for), then the start
+of the member with the fewest awake sessions, then the oldest. After four
+starts for people in a row, the first unattended one goes. A start that is
+not first is refused with `A start asked for earlier goes first.`
+
+A wake from disk or a new sandbox for an open session that is refused
+keeps its place in that order, in the server's memory, until
+`start_wait_seconds` pass or the server restarts. The server wakes the
+session itself when its turn comes; a prompt that was refused with the
+wake is not sent again.
+
+`server.awake` lists the awake sessions to a member whose launch waits.
+The launch's page shows those the member may read, each with **Sleep
+now** where they may pause it, and the rest as a count by owner. **Sleep
+now** pauses the session with `run.pause`: it frees its
+awake session at once, and its **Resume** takes one again, waiting like a
+start when none is free.
+
+Lowering the limit stops nothing that is awake.
+
 ## Sessions in virtual machines
 
 `--session-runtime` (config key `session-runtime`) defaults to `docker`. With

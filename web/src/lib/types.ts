@@ -2801,6 +2801,38 @@ export interface ServerLiveSessionLimit {
   most_live: number
 }
 
+/** The settings for sessions awake at once, from
+ * internal/protocol/run_limits.go. 0 keeps what the server does without
+ * the setting. */
+export interface AwakeSettings {
+  max_awake_sessions: number
+  max_waiting_starts: number
+  start_wait_seconds: number
+  cpu_floor: number
+  host_cpu_reserve: number
+  session_slice_weight: number
+  max_spares: number
+  start_brakes: boolean
+}
+
+/** server.awake_settings: `effective` has each default filled in, `awake`
+ * is the sessions awake now and `cpus` what the CPU floor divides. */
+export interface ServerAwakeSettings {
+  settings: AwakeSettings
+  effective: AwakeSettings
+  awake: number
+  cpus: number
+}
+
+/** server.awake: the awake sessions the caller may read, the one awake
+ * longest first, and the rest counted by owner. `limit` 0 is no limit. */
+export interface ServerAwake {
+  awake: number
+  limit: number
+  holding: { run_id: string; title: string; owner: string; working: boolean; may_pause: boolean }[]
+  others: { owner: string; count: number }[]
+}
+
 /** server.capacity, from internal/protocol/capacity.go: the one machine the
  * server runs on. A failed measurement leaves its figures zero and sets its
  * error. */

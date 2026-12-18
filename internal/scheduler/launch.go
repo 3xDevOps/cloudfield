@@ -371,7 +371,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
-		if awake, err = s.admitAwake(ctx, ask); err != nil {
+		if awake, err = s.admitLaunch(ctx, ask); err != nil {
 			return nil, err
 		}
 		// The session's record shows it awake once the launch returns.
