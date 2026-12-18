@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -91,8 +93,22 @@ func archiveSnapshot(dir, output string) (string, error) {
 	if _, err := store.ControllerEpoch(dir); err != nil {
 		return "", err
 	}
-	if _, err := checkRecoveryFiles(dir); err != nil {
+	path, err := checkRecoveryFiles(dir)
+	if err != nil {
 		return "", err
+	}
+	db, err := store.OpenReadOnly(path)
+	if err != nil {
+		return "", err
+	}
+	refusals, err := db.ListPublishRefusals(context.Background(), "")
+	if err = errors.Join(err, db.Close()); err != nil {
+		return "", err
+	}
+	for _, refusal := range refusals {
+		if refusal.Outcome == domain.PublishCheckoutKept || refusal.Outcome.Failed() {
+			return "", fmt.Errorf("%s: park the kept checkout before taking a backup", refusal.Key)
+		}
 	}
 	f, err := os.CreateTemp(filepath.Dir(output), ".backup-*")
 	if err != nil {
@@ -100,25 +116,34 @@ func archiveSnapshot(dir, output string) (string, error) {
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
 	defer func() { _ = f.Close() }()
+	parent, err := filepath.Abs(filepath.Dir(output))
+	if err != nil {
+		return "", err
+	}
+	overlay, err := os.MkdirTemp(parent, ".backup-state-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(overlay) }()
 	sum := sha256.New()
 	var stderr bytes.Buffer
 	// GNU tar retains sparse VM disks and hard links. The NUL list keeps
 	// member filenames out of tar's option parser.
-	cmd := exec.Command("tar", "--create", "--file=-", "--sparse", "--numeric-owner", "--no-recursion", "--null", "--files-from=-")
+	cmd := exec.Command("tar", "--create", "--file=-", "--sparse", "--numeric-owner", "--no-recursion", "--null", "--files-from=-", "--directory", overlay, "--recursion", ".")
 	cmd.Dir, cmd.Env = dir, []string{"LC_ALL=C"}
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(f, sum), &stderr
 	pipe, err := cmd.StdinPipe()
 	if err != nil {
 		return "", err
 	}
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
 		return "", err
 	}
 	list := bufio.NewWriter(pipe)
-	listErr := snapshotFiles(dir, list)
+	listErr := snapshotFiles(dir, overlay, list)
 	writeErr := list.Flush()
 	closeErr := pipe.Close()
-	if err := cmd.Wait(); err != nil {
+	if err = cmd.Wait(); err != nil {
 		return "", fmt.Errorf("tar: %w: %s", err, stderr.String())
 	}
 	if err := errors.Join(listErr, writeErr, closeErr); err != nil {
@@ -136,7 +161,7 @@ func archiveSnapshot(dir, output string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-func snapshotFiles(dir string, out io.Writer) error {
+func snapshotFiles(dir, overlay string, out io.Writer) error {
 	var root unix.Statx_t
 	if err := unix.Statx(unix.AT_FDCWD, dir, 0, unix.STATX_MNT_ID, &root); err != nil {
 		return err
@@ -147,6 +172,7 @@ func snapshotFiles(dir string, out io.Writer) error {
 		}
 		first, rest, _ := strings.Cut(name, "/")
 		include := false
+		var pause, alternate bool
 		switch first {
 		case "aether.db", "cloudfield.db", "aether.db-wal", "cloudfield.db-wal",
 			"controller-epoch", "preference-tombstones", "ssh", "edge", "push", "slack",
@@ -156,16 +182,21 @@ func snapshotFiles(dir string, out io.Writer) error {
 			include = true
 		case "scheduler":
 			child, _, _ := strings.Cut(rest, "/")
-			include = rest == "" || child == "vm-databases"
+			pause = rest == child && strings.HasSuffix(child, ".json") && strings.HasPrefix(child, "run-")
+			include = rest == "" || child == "vm-databases" || pause
 		case "checkouts":
 			child, mark, _ := strings.Cut(rest, "/")
 			include = rest == "" || strings.HasSuffix(child, ".diffsnap")
-			if include && (mark == "uncarried" || mark == "commit-refused") {
+			alternate = include && mark == "objects/info/alternates"
+			if include && (mark == "uncarried" || mark == "commit-refused" || mark == "copy-refused") {
 				return fmt.Errorf("%s: park the kept checkout before taking a backup", name)
 			}
 		case "vm":
 			include = rest == "" || rest == "images" || rest == "images/tags.json" ||
 				rest == "images/bases" || strings.HasPrefix(rest, "images/bases/local-")
+		}
+		if (first == "repos" || first == "checkouts" || first == "mirrors") && gitTransactionLock(rest) {
+			return nil
 		}
 		if !include {
 			if entry.IsDir() {
@@ -190,9 +221,59 @@ func snapshotFiles(dir string, out io.Writer) error {
 		if st.Mnt_id != root.Mnt_id || st.Mask&unix.STATX_MNT_ID == 0 {
 			return fmt.Errorf("%s: cannot verify a single snapshot mount", name)
 		}
+		if pause || alternate {
+			if !entry.Type().IsRegular() {
+				return fmt.Errorf("unsupported file in snapshot: %s", name)
+			}
+			return portableState(dir, overlay, name, pause)
+		}
 		_, err = io.WriteString(out, name+"\x00")
 		return err
 	})
+}
+
+func gitTransactionLock(rest string) bool {
+	_, file, _ := strings.Cut(rest, "/")
+	switch file {
+	case "packed-refs.lock", "HEAD.lock", "config.lock", "index.lock", "shallow.lock":
+		return true
+	}
+	return strings.HasPrefix(file, "refs/") && strings.HasSuffix(file, ".lock")
+}
+
+// Keep a person's pause without bringing a live container or keeper back.
+// Git resolves relative alternates from the borrowing objects directory.
+func portableState(dir, overlay, name string, pause bool) error {
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return err
+	}
+	if pause {
+		var state struct {
+			Run       string `json:"run_id"`
+			Workspace string `json:"workspace_id"`
+			Paused    bool   `json:"person_paused"`
+		}
+		if err = json.Unmarshal(data, &state); err != nil || !state.Paused {
+			return err
+		}
+		data, err = json.Marshal(state)
+		if err != nil {
+			return err
+		}
+	} else if path := strings.TrimSuffix(string(data), "\n"); filepath.IsAbs(path) {
+		store := strings.Split(name, "/")[1]
+		reader := filepath.Base(filepath.Dir(path))
+		if (reader != "checked-objects" && reader != "checkout-reader") || !strings.HasSuffix(path, "/"+store+"/"+reader+"/objects") {
+			return fmt.Errorf("unsupported file in snapshot: %s", name)
+		}
+		data = []byte("../" + reader + "/objects\n")
+	}
+	path := filepath.Join(overlay, name)
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0600)
 }
 
 func publishRecovery(temp, dest string) error {
@@ -269,14 +350,24 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 		return 0, err
 	}
 	defer func() { _ = f.Close() }()
+	// A writer on the backup volume can change an open file after
+	// verification. Extract only the private copy that was hashed.
+	verified, err := os.CreateTemp(filepath.Dir(target), ".verified-*")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = verified.Close() }()
+	if err = os.Remove(verified.Name()); err != nil {
+		return 0, err
+	}
 	sum := sha256.New()
-	if _, err = io.Copy(sum, f); err != nil {
+	if _, err = io.Copy(io.MultiWriter(verified, sum), f); err != nil {
 		return 0, err
 	}
 	if !bytes.Equal(sum.Sum(nil), want) {
 		return 0, errors.New("backup SHA-256 mismatch")
 	}
-	if _, err = f.Seek(0, io.SeekStart); err != nil {
+	if _, err = verified.Seek(0, io.SeekStart); err != nil {
 		return 0, err
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(target), ".restore-*")
@@ -285,7 +376,7 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 	cmd := exec.Command("tar", "--extract", "--numeric-owner", "--same-permissions", "--file=-")
-	cmd.Stdin, cmd.Dir, cmd.Env = f, stage, []string{"LC_ALL=C"}
+	cmd.Stdin, cmd.Dir, cmd.Env = verified, stage, []string{"LC_ALL=C"}
 	if out, tarErr := cmd.CombinedOutput(); tarErr != nil {
 		return 0, fmt.Errorf("tar: %w: %s", tarErr, out)
 	}
@@ -312,7 +403,7 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 	if err != nil {
 		return 0, err
 	}
-	if err = errors.Join(db.ReconcileRestore(context.Background()), db.Close()); err != nil {
+	if err = errors.Join(db.ReconcileRestore(context.Background(), target), db.Close()); err != nil {
 		return 0, err
 	}
 	if err = os.WriteFile(filepath.Join(stage, "controller-epoch"), fmt.Appendf(nil, "%d\n", epoch), 0600); err != nil {

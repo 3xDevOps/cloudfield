@@ -2382,7 +2382,8 @@ sudo env CLOUDFIELD_BACKUP=1 cfd-server restore \
   --data-dir /var/lib/recovered --epoch-floor "${epoch:?}" --source-off
 ```
 
-The target must not exist. Restore checks the digest, host key and database
+The target must not exist. Leave room beside it for the archive and the
+expanded data. Restore checks the digest, host key and database
 before publishing the directory. It stops if a host still needs to report
 or a session has a remote placement. Keep the archive and the original
 data directory intact if a check fails.
@@ -2392,8 +2393,10 @@ its configuration and the latest `preference-tombstones` file if available.
 Point `data-dir` at the recovered directory. Reapply member removals and
 credential changes made after the snapshot before allowing access.
 Check that a conversation opens and the server ID is unchanged. An open
-session resumes in a new sandbox. Check recent work before continuing a
-turn that may already have run.
+session resumes in a new sandbox. A session you paused stays paused.
+A launch that had no branch and a Background session without a resumable
+conversation return as interrupted. Check recent work before continuing
+a turn that may already have run.
 
 ### Data under the other name or set aside
 

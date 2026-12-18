@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -39,7 +40,7 @@ func TestBackupRestoreConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := &domain.Run{MemberID: m.ID, WorkspaceID: w.ID, Status: domain.RunRunning,
-		Mode: domain.LaunchTUI, Harness: "claude", Task: "check build"}
+		Mode: domain.LaunchTUI, Harness: "claude", Task: "check build", Branch: "feature", Worktree: filepath.Join(src, "checkouts", "old")}
 	if err = db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
@@ -57,10 +58,10 @@ func TestBackupRestoreConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := []string{"scheduler/vm-databases/" + r + "/disk.img",
-		"checkouts/" + r + ".diffsnap/summary", "repos/project.git/HEAD", "artifacts/park",
+		"checkouts/" + r + ".diffsnap/summary", "repos/project.git/HEAD", "homes/member/package.lock", "artifacts/park",
 		"vm/images/bases/local-test/base", "vm/images/tags.json", "homes/member/.config/file",
 		"logins/member/agent/login", "preference-tombstones", "controller-epoch"}
-	skipped := []string{"checkouts/" + r + "/live", "scheduler/" + r + ".json", "scratch/cache",
+	skipped := []string{"checkouts/" + r + "/live", "scratch/cache", "repos/project.git/packed-refs.lock", "repos/project.git/refs/heads/main.lock",
 		"vm/images/bases/other/base", "vm/" + r + "/memory", "operator.last.json"}
 	for _, name := range append(kept, skipped...) {
 		path := filepath.Join(src, name)
@@ -70,6 +71,18 @@ func TestBackupRestoreConversation(t *testing.T) {
 		if err = os.WriteFile(path, []byte("8\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	sidecar := filepath.Join("scheduler", r+".json")
+	if err = os.WriteFile(filepath.Join(src, sidecar), []byte(`{"person_paused":true,"container_id":"old","run_id":"`+r+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	historyDir := filepath.Join("checkouts", r+".diffsnap")
+	alternates := filepath.Join(historyDir, "objects", "info", "alternates")
+	if err = os.MkdirAll(filepath.Dir(filepath.Join(src, alternates)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(src, alternates), []byte(filepath.Join(src, historyDir, "checked-objects", "objects")+"\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	archive := filepath.Join(t.TempDir(), "backup.tar")
 	if err = recoveryCommand("backup", []string{"--snapshot", src, "--output", archive}, io.Discard); err == nil || !strings.Contains(err.Error(), "writable") {
@@ -110,6 +123,12 @@ func TestBackupRestoreConversation(t *testing.T) {
 	if got, idErr := serverID(dst); idErr != nil || got != id {
 		t.Fatalf("server identity changed: %v", idErr)
 	}
+	for name, want := range map[string]string{sidecar: `"person_paused":true`, alternates: "../checked-objects/objects\n"} {
+		data, readErr := os.ReadFile(filepath.Join(dst, name))
+		if readErr != nil || !strings.Contains(string(data), want) || bytes.Contains(data, []byte("container_id")) || bytes.Contains(data, []byte(src)) {
+			t.Errorf("%s: %q, %v", name, data, readErr)
+		}
+	}
 	for _, name := range kept {
 		if _, err = os.Stat(filepath.Join(dst, name)); err != nil {
 			t.Error(err)
@@ -138,11 +157,18 @@ func TestBackupRestoreConversation(t *testing.T) {
 	}
 	defer func() { _ = copyDB.Close() }()
 	got, err := copyDB.GetRun(ctx, run.ID)
-	if err != nil || got.HarnessSessionID != "conversation-1" || got.SandboxReleasedAt == nil || got.Status != domain.RunNeedsAttention {
+	if err != nil || got.HarnessSessionID != "conversation-1" || got.SandboxReleasedAt == nil || got.Worktree != "" || got.Status != domain.RunNeedsAttention {
 		t.Fatalf("restored session = %+v, %v", got, err)
 	}
 	if err = copyDB.ClaimRunSandbox(ctx, got); err != nil {
 		t.Fatal(err)
+	}
+	// The last VM watch can leave only a kept-checkout record.
+	if err = db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: run.ID, Key: run.ID, Workspace: w.ID, Outcome: domain.PublishCheckoutKept, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archiveSnapshot(src, archive+".kept"); err == nil || !strings.Contains(err.Error(), "park") {
+		t.Fatalf("unparked VM: %v", err)
 	}
 }
 
@@ -152,11 +178,16 @@ func TestBackupNeedsParkedCheckout(t *testing.T) {
 	if err := os.MkdirAll(held, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(held, "uncarried"), []byte("stash"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := snapshotFiles(dir, io.Discard); err == nil || !strings.Contains(err.Error(), "park") {
-		t.Fatalf("kept checkout: %v", err)
+	for _, mark := range []string{"uncarried", "commit-refused", "copy-refused"} {
+		if err := os.WriteFile(filepath.Join(held, mark), []byte("stash"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := snapshotFiles(dir, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), "park") {
+			t.Fatalf("kept checkout: %v", err)
+		}
+		if err := os.Remove(filepath.Join(held, mark)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

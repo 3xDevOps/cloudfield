@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -42,7 +43,7 @@ func ControllerEpoch(dataDir string) (uint64, error) {
 
 // ReconcileRestore runs on an unpublished copy. A failure discards the
 // whole copy, including any committed changes to individual sessions.
-func (d *DB) ReconcileRestore(ctx context.Context) error {
+func (d *DB) ReconcileRestore(ctx context.Context, target string) error {
 	var result string
 	if err := d.db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
 		return fmt.Errorf("check restored database: %w", err)
@@ -75,7 +76,16 @@ func (d *DB) ReconcileRestore(ctx context.Context) error {
 		WHERE state IN (?, ?)`, HostOpInterrupted, now.UnixNano(), HostOpSent, HostOpUnknown); err != nil {
 		return fmt.Errorf("interrupt pending host calls: %w", err)
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE runs SET sandbox_released_at = ? WHERE sandbox_released_at IS NULL`, now.UnixNano()); err != nil {
+	// No checkout is copied. The scheduler recreates the primary path on
+	// resume, but extra mounts take their paths directly from run_repos.
+	if _, err = tx.ExecContext(ctx, `UPDATE runs SET worktree = '', sandbox_released_at = coalesce(sandbox_released_at, ?)`, now.UnixNano()); err != nil {
+		return fmt.Errorf("release restored sessions: %w", err)
+	}
+	root, err := filepath.Abs(filepath.Join(target, "checkouts"))
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE run_repos SET worktree = ? || run_id || '-r' || position`, root+string(filepath.Separator)); err != nil {
 		return fmt.Errorf("release restored sessions: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -86,11 +96,17 @@ func (d *DB) ReconcileRestore(ctx context.Context) error {
 		return err
 	}
 	for _, run := range runs {
-		if run.Status == domain.RunNeedsAttention {
+		status, activity := domain.RunNeedsAttention, domain.ActivityNeedsYou
+		var finished *time.Time
+		// A launch without a checkout cannot resume. Background sessions
+		// without ACP need the mode conversion performed on reopening.
+		if run.Branch == "" || run.Mode == domain.LaunchHeadless && !run.ACP {
+			status, activity, finished = domain.RunInterrupted, "", &now
+		} else if run.Status == status {
 			continue
 		}
-		if _, err := d.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention,
-			"server restored from backup; check recent work before resuming", domain.ActivityNeedsYou, run.StartedAt, nil); err != nil {
+		if _, err := d.UpdateRunStatus(ctx, run.ID, status,
+			"server restored from backup; check recent work before resuming", activity, run.StartedAt, finished); err != nil {
 			return fmt.Errorf("restore session %s: %w", run.ID, err)
 		}
 	}
