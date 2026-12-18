@@ -18,8 +18,8 @@ import (
 )
 
 // keepAnswers is how long the journal keeps every call. Older calls are
-// dropped at start, except the last one of each run, which holds the
-// position the next call must be after.
+// dropped at start, except the ones compact names, which hold what the
+// next call is checked against.
 const keepAnswers = 24 * time.Hour
 
 const (
@@ -155,7 +155,9 @@ func parseLine(data []byte) (*entry, string, error) {
 }
 
 // compact keeps every call younger than keepAnswers and the last call of
-// each run, or of each generation of each run when apart.
+// each run. When apart it keeps the last call of each generation of each
+// run, and the call that asked for the run's highest generation: no later
+// one may ask for a lower.
 func compact(entries []*entry, now time.Time, apart bool) []*entry {
 	of := func(e *entry) lane {
 		if apart {
@@ -170,9 +172,15 @@ func compact(entries []*entry, now time.Time, apart bool) []*entry {
 			newest[of(e)] = e
 		}
 	}
+	top := map[string]*entry{}
+	for _, e := range entries {
+		if t := top[e.call.GetRunId()]; apart && makes(e.call) && (t == nil || t.call.GetGeneration() < e.call.GetGeneration()) {
+			top[e.call.GetRunId()] = e
+		}
+	}
 	var kept []*entry
 	for _, e := range entries {
-		if newest[of(e)] == e || now.Sub(e.at) < keepAnswers {
+		if newest[of(e)] == e || top[e.call.GetRunId()] == e || now.Sub(e.at) < keepAnswers {
 			kept = append(kept, e)
 		}
 	}
