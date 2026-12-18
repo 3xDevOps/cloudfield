@@ -21,6 +21,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/aether-edge cmd/aether-edge
 COPY internal internal
+# The root module replaces the wire module with this directory.
+COPY wire wire
 # The same stamping as the Makefile, which filters the version and commit
 # the same way and, like this, refuses a build or hotfix that is not digits.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \

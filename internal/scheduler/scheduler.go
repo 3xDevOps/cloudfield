@@ -23,6 +23,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -115,9 +116,11 @@ type Config struct {
 	Store          store.Store
 	// Holds keeps the operator's holds on single sessions; nil runs
 	// without any.
-	Holds   store.HoldStore
-	Runtime runtime.Runtime
-	Bus     events.Bus
+	Holds        store.HoldStore
+	Runtime      runtime.Runtime
+	Bus          events.Bus
+	StatePoints  StatePointStore
+	StateObjects *artifact.Folder
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions
@@ -323,8 +326,9 @@ type Scheduler struct {
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
-	oom  oomWatcher
-	held cpuHolds
+	oom        oomWatcher
+	held       cpuHolds
+	livePoints ctxlock.Mutex
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.
@@ -656,6 +660,8 @@ type supervised struct {
 	// forgets it.
 	guestFailingSince time.Time
 	startedAt         time.Time
+	pointPending      bool
+	nextPoint         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
 	paused            bool
@@ -1172,6 +1178,8 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg.RemoveAll = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	}
 	switch {
+	case (cfg.StateObjects == nil) != (cfg.StatePoints == nil):
+		return nil, errors.New("scheduler: state recovery requires both object storage and a point index")
 	case cfg.Store == nil:
 		return nil, errors.New("scheduler: config requires a Store")
 	case cfg.Runtime == nil:
@@ -1392,6 +1400,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
@@ -1410,6 +1419,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		case <-sweep.C:
 			s.goMove(func() { s.sweepHolds(s.superCtx) })
 			s.checkStalls(ctx)
+			s.queueLivePoints(time.Now())
 			s.sleepIdle(ctx)
 			s.sweepSpares()
 			s.refreshActivities(ctx)
@@ -1428,6 +1438,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.sweepScratch(ctx)

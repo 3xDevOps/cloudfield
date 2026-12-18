@@ -4807,7 +4807,18 @@ CREATE TABLE limit_episodes (
 	PRIMARY KEY (run_id, kind, limit_value)
 ) WITHOUT ROWID;
 `,
-	// v201: sessions the server's operator holds (store/run_holds.go).
+	// v201: verified session recovery points.
+	`
+CREATE TABLE state_points (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	captured_at INTEGER NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	point BLOB NOT NULL,
+	PRIMARY KEY (run_id, generation, captured_at)
+);
+`,
+	// v202: sessions the server's operator holds (store/run_holds.go).
 	`
 CREATE TABLE run_holds (
 	run_id   TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,

@@ -20,6 +20,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// forwardWait bounds each wait for a forward to act. CI runs this package
+// under -race beside three other test processes on one machine, where a
+// goroutine has gone unscheduled for seconds; the faults these tests catch
+// never act at all, so a long bound hides none of them.
+const forwardWait = 30 * time.Second
+
 type forwardTestPayload struct {
 	DestHost string
 	DestPort uint32
@@ -168,7 +174,7 @@ func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 	var backend net.Conn
 	select {
 	case backend = <-backendConn:
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("forward backend was not opened")
 	}
 	if err = client.Close(); err != nil {
@@ -176,7 +182,7 @@ func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 	}
 	select {
 	case <-backendFIN:
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("backend did not observe the client's full disconnect")
 	}
 
@@ -225,7 +231,7 @@ func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 	_ = freshClient.Close()
 	select {
 	case <-freshDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("fresh forward did not close")
 	}
 
@@ -236,7 +242,7 @@ func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 	}()
 	select {
 	case <-closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		// Unblock the pre-fix proxy so this test can fail without leaving
 		// Server.Close stuck in a test cleanup.
 		_ = backend.Close()
@@ -249,7 +255,7 @@ func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 	close(releaseBackend)
 	select {
 	case <-backendDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("backend helper did not exit")
 	}
 }
@@ -301,14 +307,14 @@ func TestDirectTCPIPDisconnectCancelsRelayAdmission(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		close(release)
 		t.Fatal("relay admission did not start")
 	}
 	_ = client.Close()
 	select {
 	case <-canceled:
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		close(release)
 		select {
 		case <-openResult:
@@ -321,7 +327,7 @@ func TestDirectTCPIPDisconnectCancelsRelayAdmission(t *testing.T) {
 		if err == nil {
 			t.Fatal("OpenChannel succeeded after client disconnect")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("OpenChannel remained blocked after client disconnect")
 	}
 }
@@ -781,7 +787,7 @@ func waitForwardClosed(t *testing.T, ch ssh.Channel, w *revocationWatch) {
 	t.Helper()
 	select {
 	case <-w.seen:
-	case <-time.After(5 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("forward did not recheck authorization after the revocation")
 	}
 	closed := make(chan error, 1)
@@ -798,7 +804,7 @@ func waitForwardClosed(t *testing.T, ch ssh.Channel, w *revocationWatch) {
 		if n := w.reads.Load(); n != 1 {
 			t.Fatalf("forward closed after %d checks read the revocation, want 1", n)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("forward remained open after authorization revocation")
 	}
 }
@@ -841,7 +847,7 @@ func readForwardBytes(t *testing.T, ch ssh.Channel, n int) []byte {
 			t.Fatalf("read %d bytes: %v", n, result.err)
 		}
 		return result.data
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatalf("timed out reading %d bytes", n)
 		return nil
 	}
@@ -860,7 +866,7 @@ func readForwardEOF(t *testing.T, ch ssh.Channel) {
 		if !errors.Is(err, io.EOF) {
 			t.Fatalf("read after half-close = %v, want EOF", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(forwardWait):
 		t.Fatal("timed out waiting for forwarding EOF")
 	}
 }
