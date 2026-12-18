@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // fakeWhoIs is a switchable WhoIsResolver: tests point it at the identity
@@ -290,14 +291,26 @@ func TestTailnetLoginRemoval(t *testing.T) {
 	}
 }
 
-// Removing your own tailnet login over that login holds the connection to
-// the limit from the mark, as every request that ends its own sign-in does:
-// with no time on the limit, it closes before the reply.
+type heldTailnetRemoval struct{ storetest.Unscoped }
+
+func (s heldTailnetRemoval) ClearMemberTailnetLogin(ctx context.Context, id domain.MemberID, login string) error {
+	err := s.Unscoped.ClearMemberTailnetLogin(ctx, id, login)
+	// Hold the reply until the connection's limit fires. Even a one-nanosecond
+	// timer can otherwise lose the race to a successful reply.
+	select {
+	case <-ctx.Done():
+		return err
+	case <-time.After(5 * time.Second):
+		return errors.New("connection still open during tailnet login removal")
+	}
+}
+
 func TestOwnTailnetLoginRemoveIsHeldToTheLimit(t *testing.T) {
 	t.Parallel()
 	whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
 	e := newTestEnv(t, func(c *Config) {
 		c.WhoIs = whois
+		c.Store = heldTailnetRemoval{c.Store.(storetest.Unscoped)}
 		c.ownCloseLimit = time.Nanosecond
 	})
 	ctx := context.Background()
