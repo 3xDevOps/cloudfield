@@ -1,0 +1,22 @@
+{
+  "lease": {
+    "payload": "{\"v\":1,\"key_id\":\"34750f98bd59fcfc\",\"cell\":\"c1\",\"team\":\"tabcdefghijkl\",\"epoch\":7,\"class\":\"standard\",\"workers\":[{\"worker\":\"w1\",\"residents\":3},{\"worker\":\"w2\",\"residents\":5}],\"seq\":12,\"issued_at\":\"2027-01-15T08:00:00Z\",\"not_after\":\"2027-01-15T20:00:00Z\"}",
+    "envelope": "eyJ2IjoxLCJrZXlfaWQiOiIzNDc1MGY5OGJkNTlmY2ZjIiwiY2VsbCI6ImMxIiwidGVhbSI6InRhYmNkZWZnaGlqa2wiLCJlcG9jaCI6NywiY2xhc3MiOiJzdGFuZGFyZCIsIndvcmtlcnMiOlt7IndvcmtlciI6IncxIiwicmVzaWRlbnRzIjozfSx7IndvcmtlciI6IncyIiwicmVzaWRlbnRzIjo1fV0sInNlcSI6MTIsImlzc3VlZF9hdCI6IjIwMjctMDEtMTVUMDg6MDA6MDBaIiwibm90X2FmdGVyIjoiMjAyNy0wMS0xNVQyMDowMDowMFoifQ.Qmy12YQG-q0KuA5fGnjSbQVDKFeHyXqQaPzCoxc_4WRBzhj7aTJ4pscuW2Zotkg1WlLqgJZ61DJ9IzZsvLoQCw",
+    "sha256": "7b157ba5ffd11d2499e3b22207069700d2921bd9f405e947a4bf12b6904a624e"
+  },
+  "lease_one_cap": {
+    "payload": "{\"v\":1,\"key_id\":\"34750f98bd59fcfc\",\"cell\":\"c1\",\"team\":\"tabcdefghijkl\",\"epoch\":7,\"class\":\"standard\",\"workers\":[{\"worker\":\"w1\",\"residents\":4},{\"worker\":\"w2\",\"residents\":4},{\"worker\":\"w3\",\"residents\":4}],\"seq\":13,\"issued_at\":\"2027-01-15T08:00:00Z\",\"not_after\":\"2027-01-15T20:00:00Z\"}",
+    "envelope": "eyJ2IjoxLCJrZXlfaWQiOiIzNDc1MGY5OGJkNTlmY2ZjIiwiY2VsbCI6ImMxIiwidGVhbSI6InRhYmNkZWZnaGlqa2wiLCJlcG9jaCI6NywiY2xhc3MiOiJzdGFuZGFyZCIsIndvcmtlcnMiOlt7IndvcmtlciI6IncxIiwicmVzaWRlbnRzIjo0fSx7IndvcmtlciI6IncyIiwicmVzaWRlbnRzIjo0fSx7IndvcmtlciI6InczIiwicmVzaWRlbnRzIjo0fV0sInNlcSI6MTMsImlzc3VlZF9hdCI6IjIwMjctMDEtMTVUMDg6MDA6MDBaIiwibm90X2FmdGVyIjoiMjAyNy0wMS0xNVQyMDowMDowMFoifQ.pDoLTfsviFeKLgAVH-c6zhbs24o3Khc_GjogV6ZAZUbSA1DVFnEcMHBAK-kihCYXonJiCQ0_g3kJYRJbOHCbBw",
+    "sha256": "4370a5601fc5d7cea4ef84332daabb293b42380cd41bd2f68d860d8260da3a7b"
+  },
+  "statement_under_lease": {
+    "payload": "{\"v\":1,\"cell\":\"c1\",\"worker\":\"w1\",\"team\":\"tabcdefghijkl\",\"controller\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"epoch\":7,\"under\":\"placement-lease\",\"seq\":12,\"session\":\"s1\",\"kind\":\"session\",\"class\":\"standard\",\"generation\":3,\"shape\":{\"cpu_millis\":2000,\"memory_bytes\":1073741824},\"end_by\":\"2027-01-15T09:00:00Z\",\"create_id\":\"fedcba9876543210\",\"issued_at\":\"2027-01-15T08:00:00Z\",\"create_by\":\"2027-01-15T08:01:00Z\"}",
+    "envelope": "eyJ2IjoxLCJjZWxsIjoiYzEiLCJ3b3JrZXIiOiJ3MSIsInRlYW0iOiJ0YWJjZGVmZ2hpamtsIiwiY29udHJvbGxlciI6ImdUbDNEcWg5RjE5V28xUm13MHgtek11TmlwRzA3amVpWGZZUFc0X0pzNVEiLCJlcG9jaCI6NywidW5kZXIiOiJwbGFjZW1lbnQtbGVhc2UiLCJzZXEiOjEyLCJzZXNzaW9uIjoiczEiLCJraW5kIjoic2Vzc2lvbiIsImNsYXNzIjoic3RhbmRhcmQiLCJnZW5lcmF0aW9uIjozLCJzaGFwZSI6eyJjcHVfbWlsbGlzIjoyMDAwLCJtZW1vcnlfYnl0ZXMiOjEwNzM3NDE4MjR9LCJlbmRfYnkiOiIyMDI3LTAxLTE1VDA5OjAwOjAwWiIsImNyZWF0ZV9pZCI6ImZlZGNiYTk4NzY1NDMyMTAiLCJpc3N1ZWRfYXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImNyZWF0ZV9ieSI6IjIwMjctMDEtMTVUMDg6MDE6MDBaIn0.HU7bmKWr9RMGLrSm5YIdJm8EH5xMc1mKtOj4nBKjX58OZ8rqoScGYmdg6QffxEKkejFEeF6yYBihR-sJL36-DA",
+    "sha256": "4df9b9e3065e92d49d4aca56152105f789c11ef1fae58942c8e7284727058386"
+  },
+  "statement_under_order": {
+    "payload": "{\"v\":1,\"cell\":\"c1\",\"worker\":\"w1\",\"team\":\"tabcdefghijkl\",\"controller\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"epoch\":7,\"under\":\"serve-order\",\"seq\":4,\"session\":\"s1\",\"kind\":\"session\",\"class\":\"standard\",\"generation\":3,\"shape\":{\"cpu_millis\":2000,\"memory_bytes\":1073741824},\"end_by\":\"2027-01-15T09:00:00Z\",\"create_id\":\"fedcba9876543210\",\"issued_at\":\"2027-01-15T08:00:00Z\",\"create_by\":\"2027-01-15T08:01:00Z\"}",
+    "envelope": "eyJ2IjoxLCJjZWxsIjoiYzEiLCJ3b3JrZXIiOiJ3MSIsInRlYW0iOiJ0YWJjZGVmZ2hpamtsIiwiY29udHJvbGxlciI6ImdUbDNEcWg5RjE5V28xUm13MHgtek11TmlwRzA3amVpWGZZUFc0X0pzNVEiLCJlcG9jaCI6NywidW5kZXIiOiJzZXJ2ZS1vcmRlciIsInNlcSI6NCwic2Vzc2lvbiI6InMxIiwia2luZCI6InNlc3Npb24iLCJjbGFzcyI6InN0YW5kYXJkIiwiZ2VuZXJhdGlvbiI6Mywic2hhcGUiOnsiY3B1X21pbGxpcyI6MjAwMCwibWVtb3J5X2J5dGVzIjoxMDczNzQxODI0fSwiZW5kX2J5IjoiMjAyNy0wMS0xNVQwOTowMDowMFoiLCJjcmVhdGVfaWQiOiJmZWRjYmE5ODc2NTQzMjEwIiwiaXNzdWVkX2F0IjoiMjAyNy0wMS0xNVQwODowMDowMFoiLCJjcmVhdGVfYnkiOiIyMDI3LTAxLTE1VDA4OjAxOjAwWiJ9.HOuTR4gmj5lXKHR-w6crGaJfi6u-v_8tLHy5l9QxpELlBlyqIraiqZ-JjhffFxSJWy--NoWmUXLtEN4QHG8sDw",
+    "sha256": "d20467712da9db16cf3c8f08e02fc3267ae3bd27f08d944822a0c0fcb512b215"
+  }
+}
