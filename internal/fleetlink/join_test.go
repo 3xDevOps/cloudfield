@@ -308,3 +308,25 @@ func TestARefusedJoinIsNotSentAgain(t *testing.T) {
 		t.Fatalf("Join = %v with %d joins sent; want the refusal after one", err, len(f.joins))
 	}
 }
+
+// The metadata service answers the document with a 404: the error names
+// the path and the status, and nothing of what the service sent back.
+func TestAnIdentityTheMetadataServiceDoesNotHave(t *testing.T) {
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/latest/api/token" {
+			_, _ = w.Write([]byte("session"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("body-the-service-sent"))
+	}))
+	defer metadata.Close()
+	_, err := AWSIdentity(context.Background(), metadata.URL)
+	if err == nil {
+		t.Fatal("AWSIdentity passed with no identity document")
+	}
+	const want = "read the instance metadata at /latest/dynamic/instance-identity/document: HTTP 404"
+	if got := err.Error(); got != want {
+		t.Fatalf("AWSIdentity = %q, want %q", got, want)
+	}
+}
