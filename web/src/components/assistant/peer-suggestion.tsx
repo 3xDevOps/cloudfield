@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { previewMemory } from '@/lib/api-peer-preview'
 import {
   listSuggestionsMethod, peerSuggestions, resolvePeerSuggestion, resolveSuggestionMethod,
   type ShareSuggestion, type SuggestionAction,
@@ -10,18 +11,53 @@ import { errorSentence } from '@/lib/format'
 import { memoryDate } from '@/routes/settings/memory-caption'
 import { type RootState, useStore } from '@/store'
 
-type Props = { workspaceID: string; workspaceName: string }
+type Workspace = { workspaceID: string; workspaceName: string }
+type Props = Workspace & { onShared?: () => void }
 
-function scope(s: RootState, { workspaceID, workspaceName }: Props) {
+function scope(s: RootState, { workspaceID, workspaceName }: Workspace, decision = false) {
   const ws = s.workspaces[workspaceID]
   const status = s.assistantStatus
   if (!s.hydrated || s.staleSince !== null || s.connection !== 'live' || s.unreachable || s.streamDead ||
-    !s.identityKey || !s.info?.member.id || s.info.member.pending || !s.info.features?.includes('assistant-memory-peer-suggestion') ||
-    status?.temporary || status?.preferences_enabled === false || status?.use_assistant === false ||
+    !s.identityKey || !s.info?.member.id || s.info.member.pending ||
+    !s.info.features?.includes('assistant-memory') || !s.info.features.includes('assistant-team') ||
+    !status || s.assistantStatusError || status.temporary || status.preferences_enabled === false || status.use_assistant === false ||
     !workspaceID || !workspaceName || ws?.name !== workspaceName || (ws.role !== 'admin' && ws.role !== 'collaborator')) return null
   const caps = capability(s.capabilities)
-  if (!caps.hasMethod(listSuggestionsMethod) || !caps.hasMethod(resolveSuggestionMethod)) return null
+  if (decision) {
+    if (!caps.hasMethod('assistant.memory.share')) return null
+  } else if (!s.info.features.includes('assistant-memory-peer-suggestion') ||
+    !caps.hasMethod(listSuggestionsMethod) || !caps.hasMethod(resolveSuggestionMethod)) return null
   return JSON.stringify([s.identityKey, s.identityEpoch, s.info.member.id, workspaceID])
+}
+
+/** Device features identify the caller. A matching result confirms participation in this workspace. */
+export function PeerMemoryAction({ decision, children, ...workspace }: Workspace & {
+  decision?: { id: string; version: number }
+  children: ReactNode
+}) {
+  const owner = useStore((s) => scope(s, workspace, !!decision))
+  const [confirmed, setConfirmed] = useState<string | null>(null)
+  const { workspaceID } = workspace
+  const id = decision?.id
+  const version = decision?.version
+  useEffect(() => {
+    setConfirmed(null)
+    if (!owner) return
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    const check = id !== undefined && version !== undefined
+      ? previewMemory(workspaceID, id, version, controller.signal).then(({ quote }) => quote?.id === id && quote.version === version)
+      : peerSuggestions(workspaceID, controller.signal).then(({ suggestions }) =>
+        suggestions.length > 0 && suggestions.every((item) => item.workspace_id === workspaceID))
+    check.catch(() => false).then((eligible) => {
+      if (eligible && !controller.signal.aborted) setConfirmed(owner)
+    }).finally(() => clearTimeout(timer))
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [owner, workspaceID, id, version])
+  return owner && owner === confirmed ? children : null
 }
 
 export function PeerSuggestion(props: Props) {
@@ -62,6 +98,7 @@ function Review({ owner, ...props }: Props & { owner: string }) {
         if (controller.signal.aborted) return
         setItems((current) => current.filter((item) => item !== choice.item))
         setStatus(choice.action === 'share' ? 'Shared' : 'Dismissed')
+        if (choice.action === 'share') props.onShared?.()
       } else {
         const { suggestions } = await peerSuggestions(props.workspaceID, controller.signal)
         if (controller.signal.aborted) return

@@ -16,7 +16,7 @@ const item = {
     body: '## Release\n[guide](https://example.com) <img src="example.png">',
   },
 }
-const info = { ...serverInfo, features: ['assistant-memory', 'assistant-memory-peer-suggestion'] }
+const info = { ...serverInfo, features: ['assistant-memory', 'assistant-team', 'assistant-memory-peer-suggestion'] }
 const view = <PeerSuggestion workspaceID={workspace.id} workspaceName={workspace.name} />
 const review = () => fireEvent.click(screen.getByRole('button', { name: 'Review share suggestions' }))
 
@@ -38,6 +38,8 @@ it('matches the brief without suggestions until the signed-in workspace is eligi
   const before = container.innerHTML
   const initial = useStore.getState()
   for (const state of [
+    ...info.features.map((feature) => ({ info: { ...info, features: info.features.filter((f) => f !== feature) } })),
+    { assistantStatus: null },
     { info: serverInfo }, { identityKey: null }, { hydrated: false }, { staleSince: 1 },
     { connection: 'reconnecting' as const }, { unreachable: 'device-revoked' as const },
     { workspaces: {} }, { workspaces: { [workspace.id]: { ...workspace, role: 'viewer' as const } } },

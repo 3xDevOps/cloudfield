@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
+import { PeerMemoryAction } from '@/components/assistant/peer-suggestion'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import { errorSentence } from '@/lib/format'
@@ -43,17 +45,10 @@ export function ShareControl({ entry, workspace, lookups, preview, readOnly, onS
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const value = shown ?? entry.share
-  const peerPreview = preview && !saving && entry.workspace_id && !unavailable(entry, 'shareable') && (
-    <PeerPreview key={entry.workspace_id} workspaceID={entry.workspace_id} workspace={workspace} id={entry.id} version={entry.version} />
+  const previewWorkspace = preview && !unavailable(entry, 'shareable') && entry.workspace_id
+  const peerPreview = previewWorkspace && !saving && (
+    <PeerPreview key={previewWorkspace} workspaceID={previewWorkspace} workspace={workspace} id={entry.id} version={entry.version} />
   )
-  if (readOnly) {
-    return (
-      <>
-        <p className="flex items-center gap-2 text-ui text-text">Who can read it<Badge>{names[entry.share]}</Badge></p>
-        {entry.kind === 'decision' && entry.state === 'active' && entry.share === 'shareable' && peerPreview}
-      </>
-    )
-  }
   const choose = async (next: string) => {
     if (next === value || next === 'private') return
     setShown(next as MemoryShare)
@@ -67,6 +62,23 @@ export function ShareControl({ entry, workspace, lookups, preview, readOnly, onS
       setShown(null)
       setSaving(false)
     }
+  }
+  if (readOnly) {
+    const sharedDecision = entry.kind === 'decision' && entry.state === 'active' && entry.share === 'shareable'
+    return (
+      <>
+        <p className="flex items-center gap-2 text-ui text-text">
+          Who can read it<Badge>{names[entry.share]}</Badge>
+          {sharedDecision && previewWorkspace && (
+            <PeerMemoryAction workspaceID={previewWorkspace} workspaceName={workspace} decision={entry}>
+              <Button size="sm" variant="secondary" hint={who('mine', workspace, lookups)} disabled={saving} onClick={() => void choose('mine')}>{names.mine}</Button>
+            </PeerMemoryAction>
+          )}
+        </p>
+        {sharedDecision && peerPreview}
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+      </>
+    )
   }
   return (
     <div className="flex flex-col gap-1">

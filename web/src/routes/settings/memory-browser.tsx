@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useAssistantAllowed } from '@/components/assistant/button'
+import { PeerMemoryAction, PeerSuggestion } from '@/components/assistant/peer-suggestion'
 import { Brain, ChevronLeft, CircleHelp } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -86,6 +87,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const cap = useCapability()
   const features = useStore((s) => s.info?.features)
   const team = features?.includes('assistant-team') === true
+  const selected = useStore((s) => team ? s.workspaces[s.activeWorkspace] : undefined)
   const live = useStore((s) => s.hydrated && s.identityKey !== null && s.staleSince === null)
   const preview = features?.includes('assistant-memory-peer-preview') === true && live && cap.hasMethod(peerPreviewMethod) &&
     status?.preferences_enabled !== false && !status?.temporary
@@ -456,6 +458,11 @@ export function MemoryBrowser({ client }: { client: Api }) {
     </>
   )
   const search = <MemorySearchBox onQuery={setQuery} />
+  const suggestions = selected && assistantOn && enabled && !entryParam && !query && !adding && (
+    <PeerMemoryAction workspaceID={selected.id} workspaceName={selected.name}>
+      <PeerSuggestion workspaceID={selected.id} workspaceName={selected.name} onShared={reload} />
+    </PeerMemoryAction>
+  )
   const files = asFiles && <MemoryFilesSection client={client} phone={phone} onPushed={(items) => {
     reload()
     if (!team || !items.some((item) => item.outcome === 'edit')) return
@@ -517,6 +524,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
       <div className="flex min-w-0 flex-col gap-4">
         {header}
         {search}
+        {suggestions}
         {notices}
         {query
           ? <SearchResults client={client} query={query} onOpen={(e) => open(e)} />
@@ -534,6 +542,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
       <div className="flex flex-col gap-3">
         {header}
         {search}
+        {suggestions}
       </div>
       {notices}
       {forgot && <p className="text-ui-sm text-muted">{forgot}</p>}
