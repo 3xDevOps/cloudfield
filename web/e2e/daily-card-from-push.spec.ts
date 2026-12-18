@@ -41,6 +41,8 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   const needsYou = page.getByRole('button', { name: /^Needs you/ }).first()
   await expect(needsYou).toHaveAccessibleName('Needs you')
   await planted.eventsOpen()
+  // The page has read Needs you and no read is in flight, so only the card's event can bring the card in.
+  await planted.settled()
 
   const card = pushCard('run-login-redirect')
   planted.raise(card)

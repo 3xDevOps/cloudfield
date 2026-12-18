@@ -1,4 +1,5 @@
 import type { ActionNames, AssistantAction } from '@/lib/assistant-actions'
+import { shellName } from '@/lib/shell-name'
 import { record, runName, text, type Phrase, type ToolRow } from './row'
 
 type Verb = [imperative: string, past: string, present: string]
@@ -21,6 +22,10 @@ function actions(table: Record<string, [method: string, verb: Verb | ((action: A
 const session = (a: AssistantAction, n: ActionNames) => `session ${runName(a, n)}`
 const ofSession = (what: string) => (a: AssistantAction, n: ActionNames) => `${what} of session ${runName(a, n)}`
 const inSession = (what: (a: AssistantAction) => string) => (a: AssistantAction, n: ActionNames) => `${what(a)} in session ${runName(a, n)}`
+const captureCount = (a: AssistantAction) => {
+  const n = Array.isArray(a.input.capture_ids) ? a.input.capture_ids.length : 0
+  return `${n} ${n === 1 ? 'capture' : 'captures'}`
+}
 const params = (a: AssistantAction) => record(a.input.params)
 const paths = (a: AssistantAction) => (Array.isArray(a.input.paths) ? a.input.paths.filter((p): p is string => typeof p === 'string') : [])
 const inWorkspace = (what: (p: Record<string, unknown>) => string) => (a: AssistantAction, n: ActionNames) => {
@@ -119,6 +124,16 @@ export const daily: Record<string, ToolRow> = {
     draft_recipe: ['daily.environment', ['Draft', 'Drafted', 'Drafting'], () => 'a recipe of your environment'],
     agent_install: ['daily.environment', ['Install', 'Installed', 'Installing'], (a, n) => `${agentName(a, n)}${a.input.enhanced === true ? ' with Enhanced mode' : ''} in your environment`],
     agent_remove: ['daily.environment', ['Remove', 'Removed', 'Removing'], (a, n) => `${agentName(a, n)} from your environment`],
+  }),
+  aether_session_drive: actions({
+    terminal_start: ['daily.drive', ['Start', 'Started', 'Starting'], inSession(() => 'a terminal')],
+    terminal_steps: ['daily.drive', ['Resize', 'Resized', 'Resizing'], inSession((a) => `terminal ${shellName(text(a.input.terminal_id) ?? '')}`.trimEnd())],
+    terminal_stop: ['daily.drive', ['Stop', 'Stopped', 'Stopping'], inSession((a) => `terminal ${shellName(text(a.input.terminal_id) ?? '')}`.trimEnd())],
+    browser_open: ['daily.drive', ['Open', 'Opened', 'Opening'], inSession(() => 'the browser')],
+    browser_steps: ['daily.drive', ['Use', 'Used', 'Using'], inSession(() => 'the browser')],
+    browser_close: ['daily.drive', ['Close', 'Closed', 'Closing'], inSession(() => 'the browser')],
+    captures_keep: ['daily.drive', ['Keep', 'Kept', 'Keeping'], inSession(captureCount)],
+    captures_delete: ['daily.drive', ['Delete', 'Deleted', 'Deleting'], inSession(captureCount)],
   }),
   aether_team_knowledge: actions({
     list: ['daily.knowledge.read', ['List', 'Listed', 'Listing'], teamIn('team knowledge')],

@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,6 +194,15 @@ type DevTerminal struct {
 	Cols        uint            `json:"cols"`
 	Rows        uint            `json:"rows"`
 	Process     DevProcessState `json:"process"`
+}
+
+// ShellName is t as its tab in the session's Terminal reads: the server
+// names an unnamed shell tab-N, which the tab shows as Shell N.
+func (t DevTerminal) ShellName() string {
+	if n, ok := strings.CutPrefix(t.Name, "tab-"); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+		return "Shell " + n
+	}
+	return cmp.Or(t.Name, t.TerminalID)
 }
 
 type DevTerminalListParams struct{ DevRunParams }
@@ -501,6 +511,9 @@ type DevBrowserPage struct {
 	Title        string `json:"title"`
 	Width        int    `json:"width"`
 	Height       int    `json:"height"`
+	// Loading is set while the page loads another document or its title
+	// is not read yet.
+	Loading bool `json:"loading,omitempty"`
 }
 
 type DevBrowserStatusParams struct{ DevRunParams }
@@ -717,6 +730,12 @@ type DevBrowserNetworkResult struct {
 type DevBrowserResetParams struct {
 	DevBrowserTarget
 	DevControlFence
+	// PageID, PageRevision and Host, when set, bind the reset to the
+	// selected page at that revision on that host; the browser refuses
+	// the reset otherwise.
+	PageID       string `json:"page_id,omitempty"`
+	PageRevision uint64 `json:"page_revision,omitempty"`
+	Host         string `json:"host,omitempty"`
 }
 
 type DevBrowserResetResult struct {

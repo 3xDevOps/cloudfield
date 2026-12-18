@@ -87,13 +87,18 @@ export async function startServer({ socketPath = '/aether-control/browser.sock',
       switch (request.url) {
         case '/command': {
           const operation = () => session.execute(body, controller.signal);
-          const result = body.operation === 'wait' ? await operation() : await serialize(operation, controller.signal);
+          // A wait polls the page, and the page list reads only what the
+          // companion holds; neither waits behind a step's navigation. A
+          // reset in progress still holds the list.
+          const unqueued = body.operation === 'wait' || (body.operation === 'pages' && !session.resetting);
+          const result = unqueued ? await operation() : await serialize(operation, controller.signal);
           if (!controller.signal.aborted) json(response, 200, result);
           break;
         }
         // This private socket endpoint is not a /command operation and is never
         // exposed by the public browser action allow-list.
         case '/release-input': {
+          session.stopLoads(body.session_id);
           const result = await serialize(() => session.releaseInput(body.session_id), controller.signal);
           if (!controller.signal.aborted) json(response, 200, result);
           break;

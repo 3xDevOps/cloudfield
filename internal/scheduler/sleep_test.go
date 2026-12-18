@@ -743,6 +743,39 @@ func TestWakeTriggers(t *testing.T) {
 	}
 }
 
+// TestACardReadWakesNothing: what the Assistant reads to make a card
+// neither wakes a sleeping session nor keeps one awake; it fails instead.
+func TestACardReadWakesNothing(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		cfg.Control = control.New(control.Config{})
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	target := protocol.DevBrowserTarget{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}, SessionID: "session"}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	for method, params := range map[string]any{
+		protocol.MethodDevBrowserSnapshot: protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{DevBrowserTarget: target, PageID: "page", PageRevision: 1}},
+		protocol.MethodDevBrowserStatus:   protocol.DevBrowserStatusParams{DevRunParams: target.DevRunParams},
+		protocol.MethodDevBrowserPages:    protocol.DevBrowserPagesParams{DevBrowserTarget: target},
+		protocol.MethodDevTerminalList:    protocol.DevTerminalListParams{DevRunParams: target.DevRunParams},
+	} {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = e.sched.CallDevelopment(ForACard(t.Context()), run.ID, assistant, method, raw, func() error { return nil }); !errors.Is(err, errAsleep) {
+			t.Errorf("card read %s of a sleeping session = %v, want %v", method, err, errAsleep)
+		}
+	}
+	if e.sched.Sleep(run.ID).AsleepSince == nil {
+		t.Fatal("a card read woke the session")
+	}
+}
+
 // Coordination mail whose delivery deadline passes during the wake still
 // wakes the session, and the coordination service's retry delivers it.
 func TestMailPastItsDeadlineStillWakesTheSession(t *testing.T) {
@@ -952,5 +985,39 @@ func TestAWakeStopsWaitingOnAContainerThatExited(t *testing.T) {
 	}
 	if cause := context.Cause(ctx); !strings.Contains(cause.Error(), "exited with status 3") {
 		t.Fatalf("cause = %v, want the container's exit", cause)
+	}
+}
+
+// TestBrowserStatusAnswersWhileAStepHoldsTheBrowser: the browser status,
+// which the Browser tab polls, answers while another browser call, such
+// as an Assistant's wait step, holds the session's browser.
+func TestBrowserStatusAnswersWhileAStepHoldsTheBrowser(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	watcher := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	raw := json.RawMessage(`{"run_id":"` + string(run.ID) + `"}`)
+	waitFor(t, "the browser status", func() bool {
+		_, err := e.sched.CallDevelopment(t.Context(), run.ID, watcher, protocol.MethodDevBrowserStatus, raw, func() error { return nil })
+		return err == nil
+	})
+	step := e.sched.developmentState().lock(run.ID)
+	step.Lock()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := e.sched.CallDevelopment(t.Context(), run.ID, watcher, protocol.MethodDevBrowserStatus, raw, func() error { return nil })
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		step.Unlock()
+		if err != nil {
+			t.Fatalf("browser status while a step holds the browser = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		step.Unlock()
+		<-answered
+		t.Fatal("browser status waited behind the step that holds the browser")
 	}
 }

@@ -130,7 +130,7 @@ func TestDailyLaunchCardShowsBranchEffortAndPromptsWhole(t *testing.T) {
 		t.Fatalf("daily card = %+v", d)
 	}
 	want := []protocol.DailyLine{{Label: "Launch", Value: "claude (acp, effort high) in shop, no fallback"}, {Label: "Effort", Value: "high"}, {Label: "Branch", Value: branch},
-		{Label: "Tool requests", Value: "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you"}}
+		{Label: "Always allow", Value: "Cloudfield answers every tool request from this session and its subsessions with allow once, and does not ask you."}}
 	if len(d.Lines) != len(want) {
 		t.Fatalf("lines = %+v, want %+v", d.Lines, want)
 	}
@@ -139,7 +139,7 @@ func TestDailyLaunchCardShowsBranchEffortAndPromptsWhole(t *testing.T) {
 			t.Fatalf("line %d = %+v, want %+v", i, d.Lines[i], want[i])
 		}
 	}
-	if d.Warning != "This session will run tools without asking you." || d.Confirm != "Launch without asking" {
+	if d.Warning != "This session will run tools without asking you." || d.Confirm != "Launch with Always allow" {
 		t.Fatalf("warning %q, confirm %q", d.Warning, d.Confirm)
 	}
 	if !strings.Contains(card.Summary, branch) || !strings.Contains(card.Summary, "tool requests always allowed") {

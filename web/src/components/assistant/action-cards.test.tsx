@@ -193,6 +193,37 @@ describe('action cards', () => {
     expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
+  it('says a browser card read that takes a second waits for the page, until its card shows', async () => {
+    const aside = await openPanel([item('turn_start', 1), say(1, 'user', 'Scroll the login page')])
+    await within(aside).findByText('Scroll the login page')
+    vi.useFakeTimers()
+    try {
+      const steps = { action: 'browser_steps', run_id: 'run_fix', steps: [{ kind: 'scroll', delta_y: 400 }] }
+      act(() => { assistantSocket().items(aether(1, 'd1', 'aether_session_drive', 'in_progress', { raw_input: steps }), aether(1, 'd2', 'aether_session_drive', 'in_progress', { raw_input: { action: 'terminal_steps', run_id: 'run_fix', terminal_id: 'tab-1', steps: [] } })) })
+      act(() => { vi.advanceTimersByTime(16) })
+      const browser = () => within(aside).getAllByRole('group').find((group) => group.dataset.slot === 'action-card' && /browser|page/.test(group.getAttribute('aria-label') ?? ''))
+      expect(browser()?.getAttribute('aria-label')).toBe('Using the browser in session fix-login. Running')
+      act(() => { vi.advanceTimersByTime(999) })
+      expect(browser()?.getAttribute('aria-label')).toBe('Using the browser in session fix-login. Running')
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(browser()?.getAttribute('aria-label')).toBe("Waiting for the page in the session's browser. Running")
+      act(() => { vi.advanceTimersByTime(5000) })
+      expect(within(aside).getByRole('group', { name: 'Resizing terminal Shell 1 in session fix-login. Running' })).toBeDefined()
+      const drive: AssistantConfirmation = { ...launch, id: 'c-drive', method: 'daily.drive', summary: 'Use the browser · fix-login', params: steps }
+      act(() => { assistantSocket().send({ status: status({ state: 'running', confirmations: [drive] }) }) })
+      act(() => { vi.advanceTimersByTime(16) })
+      expect(browser()?.getAttribute('aria-label')).toBe('Using the browser in session fix-login. Waiting for your approval')
+      act(() => { assistantSocket().send({ status: status({ state: 'running' }) }) })
+      act(() => { assistantSocket().items(aether(1, 'd1', 'aether_session_drive', 'failed', { raw_input: steps, raw_output: 'daily.drive: the page is still loading; ask again when it stops' })) })
+      act(() => { vi.advanceTimersByTime(16) })
+      const refused = within(aside).getByRole('group', { name: 'Use the browser in session fix-login. Failed' })
+      expect(within(refused).getByRole('alert').textContent).toBe('daily.drive: the page is still loading; ask again when it stops')
+      expect(within(refused).getByRole('button', { name: 'Retry' })).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('offers no Retry for a refusal the server repeats whatever the moment, and keeps it for any other error', async () => {
     const refusals = [
       "daily.environment: only you change an agent's config files, config snapshots and definitions, even on a card. Change them in the dashboard or with cloudfield profile and cloudfield agent.",
@@ -200,6 +231,11 @@ describe('action cards', () => {
       "daily.checkout.change: The Assistant does not change an agent's settings or sign-in files. Change them yourself.",
       "The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
       "run.children.allow: only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off",
+      'aether_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps',
+      'daily.drive: step 1 goes back, whose address the card cannot show; navigate to a URL instead',
+      'daily.drive: opens an address with a user name or password in it; a card never sends sign-in details in a URL',
+      'validating "arguments": validating root: validating /properties/steps: validating /properties/steps/items: type: scroll has type "string", want "object"',
+      'unknown argument "command"; this tool takes action, capture_ids, cols, notes, rows, run_id, steps, terminal_id, url',
     ]
     const aside = await openPanel([
       item('turn_start', 1),

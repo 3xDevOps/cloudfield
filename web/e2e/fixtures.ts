@@ -90,7 +90,7 @@ export interface Aether {
 let acpMock: string | undefined
 
 /** Static, so it runs in the busybox image; built once per worker. */
-function buildACPMock(): string {
+export function buildACPMock(): string {
   if (!acpMock) {
     acpMock = path.join(scratchDir(), 'acp-mock')
     execFileSync('go', ['build', '-o', acpMock, './internal/acphost/acpmock/agent'], {

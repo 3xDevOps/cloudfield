@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -42,11 +43,21 @@ func quietTerminal(t *testing.T) (*testEnv, domain.RunID, time.Time) {
 
 func browserCall(t *testing.T, e *testEnv, run domain.RunID, p control.Principal) {
 	t.Helper()
+	browserCallIn(t.Context(), t, e, run, p)
+}
+
+func browserCallIn(ctx context.Context, t *testing.T, e *testEnv, run domain.RunID, p control.Principal) {
+	t.Helper()
+	browserMethodIn(ctx, t, e, run, p, protocol.MethodDevBrowserOpen)
+}
+
+func browserMethodIn(ctx context.Context, t *testing.T, e *testEnv, run domain.RunID, p control.Principal, method string) {
+	t.Helper()
 	raw, err := json.Marshal(protocol.DevBrowserOpenParams{DevRunParams: protocol.DevRunParams{RunID: string(run)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = e.sched.CallDevelopment(t.Context(), run, p, protocol.MethodDevBrowserOpen, raw, func() error { return nil })
+	_, _ = e.sched.CallDevelopment(ctx, run, p, method, raw, func() error { return nil })
 }
 
 func TestWhatCountsAsUse(t *testing.T) {
@@ -74,6 +85,18 @@ func TestWhatCountsAsUse(t *testing.T) {
 		},
 		"a person's browser call": func(t *testing.T, e *testEnv, run domain.RunID) {
 			browserCall(t, e, run, control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID})
+		},
+		"a browser call of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserCall(t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID})
+		},
+		"a browser close of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}, protocol.MethodDevBrowserClose)
+		},
+		"a capture keep of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}, protocol.MethodDevArtifactRetain)
+		},
+		"a capture delete of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}, protocol.MethodDevArtifactDelete)
 		},
 		"a resume": func(t *testing.T, e *testEnv, run domain.RunID) {
 			if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
@@ -136,8 +159,20 @@ func TestWhatIsNoUse(t *testing.T) {
 			e.sched.mu.Unlock()
 			e.sched.flushLastUsed(t.Context())
 		},
+		"a person's close": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}, protocol.MethodDevBrowserClose)
+		},
 		"the agent's own browser call": func(t *testing.T, e *testEnv, run domain.RunID) {
 			browserCall(t, e, run, control.Principal{Kind: control.PrincipalRunAgent, RunID: run})
+		},
+		"a read of a person's Assistant for a card": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(ForACard(t.Context()), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}, protocol.MethodDevBrowserSnapshot)
+			e.sched.mu.Lock()
+			browsed := e.sched.runs[run].browsedAt
+			e.sched.mu.Unlock()
+			if !browsed.IsZero() {
+				t.Errorf("a card's read kept the browser awake from %s", browsed)
+			}
 		},
 		"output from an agent that reports nothing": func(t *testing.T, e *testEnv, run domain.RunID) {
 			// Its terminal's output reads as working.

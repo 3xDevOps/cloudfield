@@ -9,7 +9,7 @@
 // server's cards are covered by the daily_* tests in internal/sshd and
 // internal/assistant.
 
-import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import type { BrowserContext, Locator, Page, Route, WebSocketRoute } from '@playwright/test'
 import { type Aether, expect, type Member } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 import type { ServerOptions } from './harness/server'
@@ -21,7 +21,7 @@ export interface DailyCard {
   title: string
   target: { kind: string; id: string; label: string }
   lines: { label: string; value: string }[]
-  body?: { kind: 'text' | 'diff' | 'command' | 'table'; label: string; text?: string; rows?: string[][] }
+  body?: { kind: 'text' | 'diff' | 'command' | 'table'; label: string; text?: string; rows?: string[][]; times?: number[] }
   facts: { name: string; label: string; value: string }[]
   confirm?: string
   keep?: string
@@ -50,6 +50,17 @@ export async function headerHolds(card: Locator, daily: DailyCard) {
   if (daily.body) await expect(card.getByRole('region', { name: new RegExp(`^${daily.body.label}`) }).getByRole('heading')).toBeInViewport()
 }
 
+/**
+ * Waits until a click at the button's centre reaches the button. The conversation list takes no clicks while it
+ * scrolls, as it does to keep its end in view when an error line takes room under it.
+ */
+export async function reachable(button: Locator) {
+  await expect.poll(() => button.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+  })).toBe(true)
+}
+
 const at = (offset = 0) => new Date(Date.now() + offset).toISOString()
 
 /** A signed-in member with one workspace, `shop`. */
@@ -60,16 +71,21 @@ export async function shop(aether: Aether): Promise<{ alice: Member; workspace: 
   return { alice, workspace: workspaces[0]! }
 }
 
-export async function plantDaily(page: Page) {
+/** Answers for one page, or for every page of a context: one member's clients, sharing one Assistant. */
+export async function plantDaily(page: Page | BrowserContext) {
   const confirmed: { confirmation_id: string; approve: boolean; daily_digest?: string }[] = []
-  const waiting = new Map<string, { card: Card; created_at: string; expires_at: string }>()
-  let assistant: WebSocketRoute | undefined
-  let events: WebSocketRoute | undefined
+  // Cards waiting, and approved ones still running, which the server keeps listed until their call ends.
+  const waiting = new Map<string, { card: Card; created_at: string; expires_at: string; decided_at?: string; state?: 'approved' | 'running' }>()
+  // When each ended card was asked again, as the server marks it with the prompt that asks.
+  const askedAgain: Record<string, string> = {}
+  const assistants = new Set<WebSocketRoute>()
+  const events = new Set<WebSocketRoute>()
+  let failNext = false
   let seq = 0
   let turn = 0
   let calls = 0
 
-  const confirmation = ({ card, created_at, expires_at }: { card: Card; created_at: string; expires_at: string }) => ({
+  const confirmation = ({ card, created_at, expires_at, decided_at, state = 'running' }: { card: Card; created_at: string; expires_at: string; decided_at?: string; state?: 'approved' | 'running' }) => ({
     id: card.id,
     method: card.method,
     summary: card.summary,
@@ -79,6 +95,7 @@ export async function plantDaily(page: Page) {
     ...(card.reason && { reason: card.reason }),
     daily: card.daily,
     daily_digest: `digest-${card.id}`,
+    ...(decided_at ? { state, decided_at } : { state: 'pending' }),
   })
   const status = (state = 'idle') => ({
     state,
@@ -89,6 +106,7 @@ export async function plantDaily(page: Page) {
     suggest_auto_approve: false,
     approval_chosen: true,
     share_view: true,
+    ...(Object.keys(askedAgain).length > 0 && { asked_again: { ...askedAgain } }),
   })
   const frame = (kind: string, fields: Record<string, unknown>) => {
     seq++
@@ -101,35 +119,54 @@ export async function plantDaily(page: Page) {
   const history: unknown[] = []
   const stream = (...frames: unknown[]) => {
     history.push(...frames)
-    assistant?.send(frames.map((f) => JSON.stringify(f)).join('\n'))
+    for (const ws of assistants) ws.send(frames.map((f) => JSON.stringify(f)).join('\n'))
   }
   // Seq 0 is outside the server's own sequence, so the page applies it without replaying.
-  const cardsChanged = () => events?.send(JSON.stringify({ id: `evt-cards-${++calls}`, seq: 0, time: at(), workspace_id: '', run_id: '', actor_id: '', type: 'assistant.cards', payload: null }))
+  const cardsChanged = () => events.forEach((ws) => ws.send(JSON.stringify({ id: `evt-cards-${++calls}`, seq: 0, time: at(), workspace_id: '', run_id: '', actor_id: '', type: 'assistant.cards', payload: null })))
 
   await page.route('**/api/v1/assistant.status', (route) => route.fulfill({ json: status(waiting.size > 0 ? 'running' : 'idle') }))
   const prompts: string[] = []
   await page.route('**/api/v1/assistant.prompt', (route) => {
-    const { text } = route.request().postDataJSON() as { text: string }
+    const { text, ask_again: card } = route.request().postDataJSON() as { text: string; ask_again?: string }
+    if (failNext) {
+      failNext = false
+      return route.fulfill({ status: 503, json: { error: { code: -32004, message: 'assistant.prompt: the assistant is not running' } } })
+    }
+    if (card && askedAgain[card]) {
+      return route.fulfill({ status: 409, json: { error: { code: -32003, message: `assistant.prompt: card ${card} was already asked again at ${askedAgain[card]}` } } })
+    }
+    if (card) askedAgain[card] = at()
     prompts.push(text)
     turn++
-    stream(frame('turn_start', {}), frame('message', { message: { role: 'user', message_id: `prompt-${prompts.length}`, text, complete: true } }))
+    stream(frame('turn_start', {}), frame('message', { message: { role: 'user', message_id: `prompt-${prompts.length}`, text, complete: true } }), { status: status() })
     return route.fulfill({ json: {} })
   })
   await page.route('**/api/v1/assistant.confirm', (route) => {
     confirmed.push(route.request().postDataJSON() as (typeof confirmed)[number])
     return route.fulfill({ json: {} })
   })
+  let reading = 0
+  let readAt = 0
   await page.route('**/api/v1/attention.list', async (route) => {
+    reading++
+    try {
+      return await listed(route)
+    } finally {
+      reading--
+      readAt = Date.now()
+    }
+  })
+  const listed = async (route: Route) => {
     // A read still in flight when the test ends has no gateway left to answer it.
     const answer = await route.fetch().catch(() => undefined)
     if (!answer) return route.abort()
     const body = await answer.json() as { items?: unknown[] }
-    const cards = [...waiting.values()].map(({ card, created_at, expires_at }) => ({
+    const cards = [...waiting.values()].filter((w) => !w.decided_at).map(({ card, created_at, expires_at }) => ({
       kind: 'assistant_card', run_id: '', workspace_id: '', harness: '', title: card.daily.title, reason: card.daily.target.label, since: created_at,
       card: { id: card.id, expires_at },
     }))
     return route.fulfill({ response: answer, json: { ...body, items: [...cards, ...(body.items ?? [])] } })
-  })
+  }
   await page.routeWebSocket(/\/ws\/assistant/, (ws) => {
     let acked = false
     ws.onMessage(() => {
@@ -137,24 +174,48 @@ export async function plantDaily(page: Page) {
       if (acked) return
       acked = true
       if (history.length > 0) ws.send(history.map((f) => JSON.stringify(f)).join('\n'))
-      assistant = ws
+      assistants.add(ws)
     })
+    ws.onClose(() => assistants.delete(ws))
   })
   await page.routeWebSocket(/\/ws\/events/, (ws) => {
     ws.connectToServer()
-    events = ws
+    events.add(ws)
+    ws.onClose(() => events.delete(ws))
   })
 
   return {
     confirmed,
     /** The prompts the page sent, each streamed back as the member's message in a turn of its own. */
     prompts,
+    /** The next prompt fails as an Assistant that is not running refuses it, and takes nothing. */
+    failNextPrompt: () => {
+      failNext = true
+    },
     /** The card waits: its call runs in a new turn of the Assistant's, after `prompt` when given, and Needs you hears of it. */
     raise: (card: Card, prompt?: string) => {
       waiting.set(card.id, { card, created_at: at(), expires_at: at(600_000) })
       turn++
       const asked = prompt ? [frame('message', { message: { role: 'user', message_id: `ask-${card.id}`, text: prompt, complete: true } })] : []
       stream(frame('turn_start', {}), ...asked, call(card, 'in_progress'), { status: status('running') })
+      cardsChanged()
+    },
+    /** The turn that raised the card ends while the card still waits, as when the Assistant was stopped; a later approval still runs it. */
+    turnEnds: (card: Card) => {
+      stream(call(card, 'failed'), frame('turn_end', { stop_reason: 'cancelled' }), { status: status() })
+    },
+    /**
+     * The person approved the card and its call runs, or with `state` approved has not started yet: the server records
+     * the approval under the action id the end uses.
+     */
+    approve: (card: Card, state: 'approved' | 'running' = 'running') => {
+      const was = waiting.get(card.id)
+      if (was) waiting.set(card.id, { ...was, decided_at: at(), state })
+      const record = {
+        id: `rec-${card.id}`, method: card.method, summary: card.summary, target: { run_id: card.input.run_id, workspace_id: card.input.workspace_id },
+        outcome: 'approved', approval: 'card', confirmation_id: card.id, created_at: was?.created_at ?? at(), decided_at: at(), daily: card.daily,
+      }
+      stream({ status: status('running') }, frame('notice', { notice: { severity: 'info', title: `Approved: ${card.summary}`, action: record } }))
       cardsChanged()
     },
     /** The card ends as the server records it: done, a fact changed, declined or expired; the Assistant then says `reply` when given. */
@@ -177,12 +238,16 @@ export async function plantDaily(page: Page) {
       )
       cardsChanged()
     },
-    /** Both live sockets are open, so a raise reaches the page at once. */
-    connected: async () => {
-      await expect.poll(() => events !== undefined && assistant !== undefined).toBe(true)
+    /** Both live sockets of each of `clients` pages are open, so a raise reaches them at once. */
+    connected: async (clients = 1) => {
+      await expect.poll(() => events.size >= clients && assistants.size >= clients).toBe(true)
     },
     eventsOpen: async () => {
-      await expect.poll(() => events !== undefined).toBe(true)
+      await expect.poll(() => events.size > 0).toBe(true)
+    },
+    /** Needs you was read, and no read has been in flight for a second. */
+    settled: async () => {
+      await expect.poll(() => reading === 0 && readAt > 0 && Date.now() - readAt > 1000).toBe(true)
     },
   }
 }
@@ -237,10 +302,10 @@ export const launchCard = (workspace: { id: string; name: string }): Card => {
       body: { kind: 'text', label: 'Task', text: task },
       lines: [
         { label: 'Launch', value: starts },
-        { label: 'Tool requests', value: "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you" },
+        { label: 'Always allow', value: 'Cloudfield answers every tool request from this session and its subsessions with allow once, and does not ask you.' },
       ],
       facts: [],
-      confirm: 'Launch without asking',
+      confirm: 'Launch with Always allow',
       warning: 'This session will run tools without asking you.',
     },
   }

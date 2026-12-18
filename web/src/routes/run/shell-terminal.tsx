@@ -70,6 +70,9 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
   const incarnation = activeProcess?.incarnation
   const processRunning = activeProcess?.process.state === 'running'
   const [error, setError] = useState<string | null>(null)
+  // The refusal of control shown while someone else held the shell, which
+  // stops being true once this page holds it.
+  const refusedControl = useRef<string | null>(null)
   const [captureMessage, setCaptureMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [owner, setOwner] = useState<DevController | null>(null)
@@ -444,6 +447,7 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
         sessions.current[controlKey] = metadata.control_session_id
         if (!isCurrent()) return
         setControlState({ key: controlKey, held: metadata.has_control })
+        if (metadata.has_control) setError((shown) => (shown === refusedControl.current ? null : shown))
         sendPending.current()
       },
       onControlLost: () => {
@@ -457,7 +461,10 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
         readOwner().catch(reportError)
       },
       onControlResult: (result: { ok: boolean; error?: string }) => {
-        if (!result.ok && result.error && isCurrent()) setError(result.error)
+        if (!result.ok && result.error && isCurrent()) {
+          refusedControl.current = result.error
+          setError(result.error)
+        }
       },
       onWriteDenied: (message?: string) => refuse(message ?? shellRefusal),
       onExit: () => {
