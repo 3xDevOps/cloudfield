@@ -312,7 +312,7 @@ func stoppedLanding(ctx context.Context, parent, ref, landing string) (string, e
 	// Git exits with 1 for a ref that is not there; anything else says
 	// nothing of where the ref is.
 	var exit *exec.ExitError
-	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		return "", err
 	}
 	if strings.TrimSpace(current) == string(meant) {
