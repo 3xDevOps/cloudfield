@@ -38,7 +38,7 @@ import (
 // A controller pauses, resumes and stops its own VM of the
 // generation the checks and the machine both record, and is answered a
 // repeat of its own call alone. A call with no ID, a save, and a call that
-// makes, starts or removes a VM are not taken.
+// makes, starts or removes a VM are not taken: Create makes one.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
@@ -48,6 +48,8 @@ type Residents struct {
 	// outlets is how to open a stream on each link's connection, from
 	// Linked until that connection's context ends.
 	outlets map[*workercheck.Link]outlet
+
+	creating sessionLocks
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.
@@ -98,18 +100,23 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		reply.Error = fmt.Sprintf("the session has no VM of generation %d on this machine", req.GetGeneration())
 		return reply, nil
 	}
-	id := callID(record.Controller, req)
+	id := callID("call", record.Controller, req.GetRunId(), req.GetGeneration(), req.GetOpId())
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: req.GetOp(),
 	})
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "this machine cannot take the call")
 	}
+	return relayed(reply, answer, id), nil
+}
+
+// relayed is reply with the machine's answer to the call it recorded as
+// id, in words that name none of its paths and none of its other VMs.
+func relayed(reply, answer *hostpb.CallReply, id string) *hostpb.CallReply {
 	reply.Status, reply.Repeat, reply.State = answer.GetStatus(), answer.GetRepeat(), answer.GetState()
-	// The machine's own words name its paths and its other VMs.
 	switch {
 	case hostcall.NeverReceived(answer):
-		reply.Error = strings.ReplaceAll(answer.GetError(), id, req.GetOpId())
+		reply.Error = strings.ReplaceAll(answer.GetError(), id, reply.GetOpId())
 	case answer.GetStatus() == hostcall.StatusRefused:
 		reply.Error = "this machine refused the call"
 	case answer.GetStatus() == hostcall.StatusFailed:
@@ -117,15 +124,15 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	case answer.GetStatus() == hostcall.StatusInterrupted:
 		reply.Error = "this machine stopped during the call, which may have run"
 	}
-	return reply, nil
+	return reply
 }
 
-// callID names a call in the team's record of calls and answers by who
-// made it and the VM it is on as well as its own ID, so that one ID from
-// two controllers, or for two sessions or generations, is two calls and
-// neither is answered with the other's answer.
-func callID(controller string, req *hostpb.CallRequest) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %d %q", controller, req.GetRunId(), req.GetGeneration(), req.GetOpId()))
+// callID names a call in the team's record of calls and answers by what
+// it is for, who made it and the VM it is on as well as its own ID, so
+// that one ID from two controllers, or for two sessions or generations,
+// is two calls and neither is answered with the other's answer.
+func callID(what, controller, run string, generation int64, id string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %d %q", what, controller, run, generation, id))
 	return hex.EncodeToString(sum[:])
 }
 

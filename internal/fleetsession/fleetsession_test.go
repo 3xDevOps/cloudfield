@@ -107,6 +107,9 @@ type bench struct {
 	placement ed25519.PrivateKey
 	machine   *machine
 	now       time.Time
+	// statements lets a session path started after it is set take a
+	// create under a statement.
+	statements bool
 }
 
 func newBench(t *testing.T) *bench {
@@ -121,7 +124,7 @@ func newBench(t *testing.T) *bench {
 }
 
 func (b *bench) parts() Parts {
-	return Parts{Identity: keys(b.identity), Placement: keys(b.placement), Enforcer: b.machine}
+	return Parts{Identity: keys(b.identity), Placement: keys(b.placement), Enforcer: b.machine, StatementCreates: b.statements}
 }
 
 func (b *bench) start() *Sessions {

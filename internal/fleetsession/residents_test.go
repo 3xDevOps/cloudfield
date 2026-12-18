@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,9 @@ type engine struct {
 	unreadable map[string]error
 	// failing fails every call that changes a VM.
 	failing error
+	// making, when set, is told the key of each VM as its making begins
+	// and again for it to end: the making goes on once both are read.
+	making chan string
 }
 
 func (e *engine) did(call, key string) error {
@@ -48,7 +52,20 @@ func (e *engine) did(call, key string) error {
 }
 
 func (e *engine) Create(_ context.Context, spec runtime.Spec) error {
-	return e.did("create", spec.CreationKey)
+	if err := e.did("create", spec.CreationKey); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	making := e.making
+	e.mu.Unlock()
+	if making != nil {
+		making <- spec.CreationKey
+		making <- spec.CreationKey
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.vms = append(e.vms, vm.VM{Key: spec.CreationKey})
+	return nil
 }
 func (e *engine) Start(_ context.Context, key string) error { return e.did("start", key) }
 func (e *engine) Stop(_ context.Context, key string, _ time.Duration) error {
@@ -168,6 +185,9 @@ type house struct {
 	group   *group
 	teams   *hostvm.Teams
 	service *Residents
+	// full leaves the machine no room for a start, and draining shuts its
+	// gate to them.
+	full, draining atomic.Bool
 }
 
 var (
@@ -232,8 +252,17 @@ func newHouse(t *testing.T) *house {
 func (h *house) open() {
 	h.t.Helper()
 	h.s = h.start()
-	h.teams = hostvm.NewTeams(h.engine, h.egress, h.group, func() scheduler.MachineStatus { return scheduler.MachineStatus{} }, h.dir, h.s.Team,
-		func(string) (func(), error) { return func() {}, nil })
+	h.teams = hostvm.NewTeams(h.engine, h.egress, h.group, func() scheduler.MachineStatus {
+		if h.full.Load() {
+			return scheduler.MachineStatus{MemoryFloorBytes: 1}
+		}
+		return scheduler.MachineStatus{}
+	}, h.dir, h.s.Team, func(string) (func(), error) {
+		if h.draining.Load() {
+			return nil, errors.New("this machine is draining")
+		}
+		return func() {}, nil
+	})
 	teams := h.teams
 	h.t.Cleanup(func() { _ = teams.Close() })
 	h.service = h.s.Residents(h.teams)

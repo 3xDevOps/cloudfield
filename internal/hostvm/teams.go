@@ -205,6 +205,28 @@ func (t *Teams) VMKey(ctx context.Context, run string, generation int64) (string
 	return sc.key(run), nil
 }
 
+// Made is the generation of the VM this machine made for session run of
+// the team of ctx's link and has not destroyed: zero when it has none. A
+// VM it holds with no generation recorded is an error.
+func (t *Teams) Made(ctx context.Context, run string) (int64, error) {
+	s, sc, err := t.team(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !sc.fits(run) {
+		return 0, fmt.Errorf("no session %q", run)
+	}
+	if generation := s.gens.get(run); generation != 0 {
+		return generation, nil
+	}
+	if _, err = s.engine.State(ctx, run); err == nil {
+		return 0, fmt.Errorf("session %s has a VM of no recorded generation on this machine", run)
+	} else if !errors.Is(err, runtime.ErrNotFound) {
+		return 0, err
+	}
+	return 0, nil
+}
+
 // scope names what one team has on the machine. A team key holds no "-",
 // so no team's names start with another's, and none starts with "run-" as
 // the names of a machine that keeps no teams apart do.

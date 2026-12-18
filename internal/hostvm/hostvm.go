@@ -364,15 +364,11 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	run, start := req.GetRunId(), s.start(req)
 	switch req.GetOp() {
 	case "create":
-		spec, err := sessionSpec(run, req.GetSpec())
+		spec, err := asked(run, req.GetGeneration(), req.GetSpec())
 		if err != nil {
 			return refusal{err}
 		}
 		list := req.GetSpec().GetEgressList()
-		if list != nil && (list.GetRunId() != run || list.GetGeneration() != req.GetGeneration()) {
-			return refusal{fmt.Errorf("the egress list is for session %q generation %d, not this create's %q generation %d",
-				list.GetRunId(), list.GetGeneration(), run, req.GetGeneration())}
-		}
 		// A VM that exists keeps its generation, its list and the room its
 		// own create spent: this create is refused before it spends any.
 		if _, err = s.engine.State(ctx, run); err == nil {
@@ -480,6 +476,26 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 	}
 	st.Holds = s.held(v.Key)
 	return st
+}
+
+// Takes refuses the VM a create of session run at generation asks for
+// with h, as that create would, before anything is held or made for it.
+func Takes(run string, generation int64, h *hostpb.HostSpec) error {
+	_, err := asked(run, generation, h)
+	return err
+}
+
+// asked is the VM a create of run at generation asks for with h.
+func asked(run string, generation int64, h *hostpb.HostSpec) (runtime.Spec, error) {
+	spec, err := sessionSpec(run, h)
+	if err != nil {
+		return runtime.Spec{}, err
+	}
+	if list := h.GetEgressList(); list != nil && (list.GetRunId() != run || list.GetGeneration() != generation) {
+		return runtime.Spec{}, fmt.Errorf("the egress list is for session %q generation %d, not this create's %q generation %d",
+			list.GetRunId(), list.GetGeneration(), run, generation)
+	}
+	return spec, nil
 }
 
 // sessionSpec is the engine's spec for run's VM. Every path in it is the

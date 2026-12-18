@@ -39,6 +39,9 @@ type Parts struct {
 	// Enforcer holds each team on this machine to what the operator's
 	// documents say.
 	Enforcer workercheck.Enforcer
+	// StatementCreates lets a controller make a session's VM under a
+	// create statement of its own and its team's serve order.
+	StatementCreates bool
 }
 
 func (p Parts) check() error {
@@ -157,7 +160,7 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 		Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID,
 		Identity: parts.Identity, Placement: parts.Placement, Enforcer: s.limits,
 		Store:  workercheck.FileStore{Path: filepath.Join(dataDir, "host", "checks.json")},
-		Closed: s.cutLink,
+		Closed: s.cutLink, StatementCreates: parts.StatementCreates,
 	})
 	if err != nil {
 		return nil, err

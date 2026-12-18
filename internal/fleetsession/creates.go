@@ -1,0 +1,157 @@
+package fleetsession
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"math"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+)
+
+// kindSession is the kind a create statement gives a session's VM.
+const kindSession = "session"
+
+// Create makes the VM of a session for the controller of ctx's link, under
+// the create statement that controller signed for it and the serve order
+// this machine holds for its team. It is taken only where Parts lets
+// statements create.
+//
+// The statement names the session, its generation and the shape of its VM:
+// req asks for exactly those, and for a VM this machine takes, or nothing
+// is checked, held or made. A session this machine has a VM for, of any
+// generation and whoever made it, gets no other. The worker's checks then
+// record the create, and the machine admits and makes the VM as it does
+// any, in the room every team shares.
+//
+// A repeat of a create is answered from the records and makes nothing
+// again. A create the machine then refused stays refused: its controller
+// states another.
+func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return nil, refused(err)
+	}
+	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
+	key, err := base64.RawURLEncoding.DecodeString(l.Controller)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil, refused(err)
+	}
+	s, err := placementv1.OpenStatement(statement, key)
+	if err != nil {
+		reply.Error = "the create statement is not one this link's controller made"
+		return reply, nil
+	}
+	run, generation, spec := req.GetRunId(), req.GetGeneration(), req.GetSpec()
+	cpu := spec.GetCpuLimit() * 1000
+	shape := workercheck.Shape{CPUMillis: int64(math.Round(cpu)), MemoryBytes: spec.GetMemoryLimitBytes()}
+	switch {
+	case req.GetOpId() == "" || req.GetSeq() < 2:
+		reply.Error = "a create names its ID and is its generation's second call or a later one: the machine's own admission is the one before"
+		return reply, nil
+	case s.Team != l.Team.String() || s.Session != run || s.Generation != generation || s.Kind != kindSession:
+		reply.Error = "the create statement is for something else"
+		return reply, nil
+	case !(cpu > 0) || math.Abs(cpu-float64(shape.CPUMillis)) > 1e-6 || shape != s.Shape:
+		reply.Error = "the VM asked for is not of the create statement's shape"
+		return reply, nil
+	case hostvm.Takes(run, generation, spec) != nil:
+		reply.Error = "this machine does not take the VM asked for"
+		return reply, nil
+	}
+
+	defer r.creating.lock(l.Team.String() + "/" + run)()
+	made, err := r.teams.Made(ctx, run)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "this machine cannot take the create")
+	}
+	stands := func() bool {
+		record, vmErr := r.sessions.worker.VM(l, run)
+		return vmErr == nil && record.Generation == generation && record.Grant == s.CreateID
+	}
+	again := stands()
+	switch {
+	case made != 0 && (!again || made != generation):
+		reply.Error = "the session already has a VM on this machine"
+		return reply, nil
+	case made == 0 && r.sessions.MayStart(l.Team) != nil:
+		reply.Error = "this machine starts no VM for the team now"
+		return reply, nil
+	}
+	created, err := r.sessions.worker.CreateUnderOrder(l, statement, workercheck.Request{
+		Session: run, Kind: s.Kind, Class: s.Class, Shape: shape, EndsAt: s.EndBy.Time,
+	}, time.Now())
+	switch {
+	case err != nil:
+		reply.Error = "this machine's checks refused the create"
+		return reply, nil
+	case created.Repeat != again || !stands():
+		reply.Error = "the create statement was used for a create that no longer stands"
+		return reply, nil
+	}
+
+	controller := l.Controller
+	admit, err := r.teams.Call(ctx, &hostpb.CallRequest{
+		OpId: callID("admit", controller, run, generation, s.CreateID), RunId: run, Generation: generation, Seq: req.GetSeq() - 1, Op: "admit",
+	})
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "this machine cannot take the create")
+	}
+	if admit.GetStatus() != hostcall.StatusDone {
+		return relayed(reply, admit, ""), nil
+	}
+	id := callID("create", controller, run, generation, s.CreateID)
+	create, err := r.teams.Call(ctx, &hostpb.CallRequest{
+		OpId: id, RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "create", Spec: spec, Reservation: admit.GetReservation(),
+	})
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "this machine cannot take the create")
+	}
+	return relayed(reply, create, id), nil
+}
+
+// sessionLocks holds one lock for each session a create is being taken
+// for, so that two creates of one session are checked and made in turn
+// and one team's create waits for no other's.
+type sessionLocks struct {
+	mu   sync.Mutex
+	held map[string]*sessionLock
+}
+
+type sessionLock struct {
+	mu      sync.Mutex
+	waiting int
+}
+
+// lock takes key's lock and returns what gives it up.
+func (s *sessionLocks) lock(key string) (unlock func()) {
+	s.mu.Lock()
+	if s.held == nil {
+		s.held = map[string]*sessionLock{}
+	}
+	l := s.held[key]
+	if l == nil {
+		l = &sessionLock{}
+		s.held[key] = l
+	}
+	l.waiting++
+	s.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if l.waiting--; l.waiting == 0 {
+			delete(s.held, key)
+		}
+	}
+}
