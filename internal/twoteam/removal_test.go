@@ -212,9 +212,12 @@ var removalCases = []ruleCase{
 		// The team's limits arrive with the order sent again: they are
 		// taken, reach no slice and open nothing.
 		lower := func(d *operator.LimitsDocument) { d.Limits.VCPUs = 2 }
-		for what, envelope := range map[string]string{"the limits held": b.limitsOf(b.a.team, 1, nil), "newer limits": b.limitsOf(b.a.team, 2, lower)} {
-			if err := b.policy(signed.Limits, envelope); err != nil {
-				t.Errorf("%s of the removed team: %v", what, err)
+		for _, sent := range []struct{ what, envelope string }{
+			{"the limits held", b.limitsOf(b.a.team, 1, nil)},
+			{"newer limits", b.limitsOf(b.a.team, 2, lower)},
+		} {
+			if err := b.policy(signed.Limits, sent.envelope); err != nil {
+				t.Errorf("%s of the removed team: %v", sent.what, err)
 			}
 		}
 		if acts := b.e.done(); len(acts) != 0 {
