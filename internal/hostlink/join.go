@@ -1,6 +1,7 @@
 package hostlink
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
 
 // Joined is what a join made of this machine.
@@ -32,14 +35,24 @@ type Joined struct {
 // this machine's key under dataDir, and writes the link `host serve`
 // keeps. The primary joins the key when the SSH connection authenticates,
 // so from then on the link is written even if Hello fails: the code is
-// spent and the key is held, and only `host serve` can finish.
-func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
+// spent and the key is held, and only `host serve` can finish. bareVMs is
+// whether this machine runs bare VMs for the primary from now on.
+func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joined, error) {
 	if err := RefuseServerDataDir(dataDir); err != nil {
 		return nil, err
 	}
 	user, serverID, err := hostproto.JoinUser(code)
 	if err != nil {
 		return nil, err
+	}
+	// What an earlier join pinned stays: another primary cannot take this
+	// machine over, and the same primary cannot change its team or key.
+	var pinned Link
+	if old, readErr := ReadLink(dataDir); readErr == nil && old.Pinned() {
+		if old.ServerID != serverID {
+			return nil, fmt.Errorf("join %s: this machine is pinned to the Cloudfield server %s and its placement key, in %s; it joins no other", addr, old.ServerID, linkPath(dataDir))
+		}
+		pinned = old
 	}
 	_, statErr := os.Stat(KeyPath(dataDir))
 	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))
@@ -58,15 +71,19 @@ func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
 	}
 	defer client.Close() //nolint:errcheck // the join is over either way
 	j := &Joined{
-		Link:        Link{Primary: addr, ServerID: serverID},
+		Link:        Link{Primary: addr, ServerID: serverID, Team: pinned.Team, PlacementKey: pinned.PlacementKey, BareVMs: bareVMs},
 		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
 	}
 	// A status left by an earlier join would describe that join's host.
 	if err = os.Remove(statusPath(dataDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("the primary joined this machine, but %w", err)
 	}
-	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
-		return nil, fmt.Errorf("the primary joined this machine, but %w", err)
+	// A pinned record is rewritten only once the Hello showed the same
+	// team and key.
+	if !pinned.Pinned() {
+		if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
+			return nil, fmt.Errorf("the primary joined this machine, but %w", err)
+		}
 	}
 	pc, closePC, err := primaryClient(client)
 	if err != nil {
@@ -80,10 +97,36 @@ func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
 		return j, nil
 	}
 	j.HostID, j.Mode, j.PrimaryRelease = reply.GetHostId(), reply.GetMode(), reply.GetRelease()
+	if err = j.pin(reply.GetTeam(), reply.GetPlacementKey()); err != nil {
+		return nil, fmt.Errorf("join %s: %w", addr, err)
+	}
 	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
 		return nil, fmt.Errorf("the primary lists this machine as %s, but %w", j.HostID, err)
 	}
 	return j, nil
+}
+
+// pin takes the team and placement key the primary showed in the join's
+// Hello. A join that shows others than the pinned ones, or none, is
+// refused, and the record on disk keeps the pinned ones.
+func (j *Joined) pin(team string, key []byte) error {
+	if team == "" && len(key) == 0 {
+		if j.Pinned() {
+			return fmt.Errorf("the primary showed no team and placement key, and this machine pinned both when it first joined (team %s); the pinned ones stay", j.Team)
+		}
+		return nil
+	}
+	if err := workerv1.CheckTeam(team); err != nil {
+		return fmt.Errorf("the primary showed a placement key with %w", err)
+	}
+	if err := signed.CheckKey(key); err != nil {
+		return fmt.Errorf("the primary's placement key: %w", err)
+	}
+	if j.Pinned() && (j.Team != team || !bytes.Equal(j.PlacementKey, key)) {
+		return fmt.Errorf("the primary showed team %s and a placement key other than the ones this machine pinned when it first joined (team %s); the pinned ones stay", team, j.Team)
+	}
+	j.Team, j.PlacementKey = team, key
+	return nil
 }
 
 func machineName() string {

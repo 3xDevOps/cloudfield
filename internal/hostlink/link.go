@@ -53,6 +53,15 @@ func CallLink(ctx context.Context) uint64 {
 	return n
 }
 
+type callEpochKey struct{}
+
+// CallEpoch is the epoch the primary showed in the Hello of the link a
+// call came on; 0 from a primary that has none.
+func CallEpoch(ctx context.Context) int64 {
+	n, _ := ctx.Value(callEpochKey{}).(int64)
+	return n
+}
+
 // linker owns the link of one host: it alone dials, and dials again, both
 // of its connections.
 type linker struct {
@@ -77,6 +86,9 @@ type ServeOptions struct {
 	// host opens on each control connection once its mode is past joined.
 	// Nil opens none.
 	Calls hostpb.HostServer
+	// Services, when not nil, registers what else the host answers on the
+	// down channel, beside Calls.
+	Services func(grpc.ServiceRegistrar)
 	// Tunnel is this host's end of the tunnel. Nil refuses guest streams.
 	Tunnel Tunnel
 	// Guard, when not nil, is told of each link and each answer.
@@ -258,7 +270,7 @@ func (l *linker) session(ctx context.Context) error {
 		if l.opts.Guard != nil {
 			link = l.opts.Guard.Link()
 		}
-		go l.serveCalls(ctx, control, ch, link, lost)
+		go l.serveCalls(ctx, control, ch, link, reply.GetEpoch(), lost)
 		return nil
 	}
 	down := l.opts.Calls == nil
@@ -403,12 +415,15 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 // control, until either closes, each carrying link. Its end is the link's:
 // the primary closes the channel only with the connection. The caller reads
 // link while the link is up: read here, a Guard.Down could come first.
-func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, link uint64, lost chan<- error) {
+func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, link uint64, epoch int64, lost chan<- error) {
 	conn := chanconn.New(ch, control.LocalAddr(), control.RemoteAddr())
 	g := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		return handler(context.WithValue(ctx, callLinkKey{}, link), req)
+		return handler(context.WithValue(context.WithValue(ctx, callLinkKey{}, link), callEpochKey{}, epoch), req)
 	}))
 	hostpb.RegisterHostServer(g, l.opts.Calls)
+	if l.opts.Services != nil {
+		l.opts.Services(g)
+	}
 	go func() { _ = g.Serve(chanconn.Listen(conn)) }()
 	select {
 	case <-ctx.Done():

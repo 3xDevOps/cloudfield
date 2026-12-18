@@ -218,6 +218,57 @@ session on still stops its older VM. Any other call (`boot`, `stop`,
 is not the VM's is refused, and a `create` for a session that still has a
 VM is refused until that VM is destroyed.
 
+## Bare VMs on a host
+
+A bare VM is a VM made from a container image named by its digest, with
+no home directory, no login, no checkout, no network and a time at which
+it ends. The primary runs programs in it and reads their output. A host
+runs none unless it joined with `--bare-vms`:
+
+```sh
+sudo cfd-server host join server.example:2222 --bare-vms
+```
+
+A primary that places bare VMs shows its team and the public half of its
+placement key in the join's hello. The host writes both to
+`<data-dir>/host/link.json` and says so:
+
+```
+this machine also runs bare VMs for the server, for team tlocal: each needs a placement grant signed with the key the server showed, which this machine keeps in /var/lib/aether/host/link.json and takes from no later connection
+```
+
+Without them it prints `--bare-vms: the server showed no placement key, so
+this machine runs no bare VMs for it`. No server release shows a placement
+key yet, so today the flag changes nothing on a host of a real server.
+
+From then on the host:
+
+- makes a bare VM only for a placement grant signed with the pinned key,
+  for this host, this team and this VM, used once and within 60 seconds of
+  its issue. It records the grant's use in `<data-dir>/host/bare.json`
+  before it makes anything, so a repeat of the same call gets the first
+  answer and a changed one is refused;
+- answers a call about a VM only on a link of the primary it joined, at the
+  VM's generation;
+- ends each bare VM at its end, at most 24 hours after it was made, with
+  or without a link, and after a restart ends one whose creation it had
+  written down and not finished;
+- keeps a process's output in the VM, so the primary reads on from the
+  offset it had after the link was cut.
+
+What was pinned stays. A join to another server, or to this one showing
+another placement key or none, is refused and leaves `link.json` as it
+was:
+
+```
+join server.example:2222: this machine is pinned to the Cloudfield server <server id> and its placement key, in /var/lib/aether/host/link.json; it joins no other
+```
+
+No command moves a pinned machine to another server or to another key.
+To stop running bare VMs for the server, set `"bare_vms"` to `false` in
+that file and restart `aether-host.service`: the host makes no new one and
+still ends the ones it has at their ends.
+
 ## What a host is not
 
 - It is not a member and signs in as none: a host's key under any other SSH
