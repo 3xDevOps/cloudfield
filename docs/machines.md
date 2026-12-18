@@ -249,6 +249,10 @@ From then on the host:
   its issue. It records the grant's use in `<data-dir>/host/bare.json`
   before it makes anything, so a repeat of the same call gets the first
   answer and a changed one is refused;
+- makes one only after the primary has thawed the machine's VMs on the
+  link that is up, and only in the memory and disk the machine has left
+  beside the session starts it has admitted. A freeze of the machine's VMs
+  waits for a bare VM that is booting;
 - answers a call about a VM only on a link of the primary it joined, at the
   VM's generation;
 - ends each bare VM at its end, at most 24 hours after it booted, with

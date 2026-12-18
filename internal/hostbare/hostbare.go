@@ -82,8 +82,14 @@ type Config struct {
 	Pin  Pin
 	// Epoch is the epoch the primary showed on the link a call came on.
 	Epoch func(ctx context.Context) int64
-	// Room refuses a VM of this much memory when the machine has no room.
-	Room func(memoryBytes int64) error
+	// Room, when not nil, refuses a VM of this much memory when the
+	// machine has no room, and otherwise holds its room until release.
+	Room func(memoryBytes int64) (release func(), err error)
+	// Guard, when not nil, marks a create as an operation the machine's
+	// freeze waits for, until end is called, and refuses one while the
+	// primary has not let the machine's VMs run. The create goes on with
+	// the context it returns.
+	Guard func(ctx context.Context) (guarded context.Context, end func(), err error)
 	// Journal is the file the Service keeps its record in.
 	Journal string
 	Now     func() time.Time
@@ -408,10 +414,20 @@ func (s *Service) Create(ctx context.Context, req *workerv1.CreateRequest) (*wor
 	if old != nil && held.State != stateEnded {
 		return nil, status.Errorf(codes.AlreadyExists, "VM %s exists", id)
 	}
-	if s.cfg.Room != nil {
-		if err = s.cfg.Room(spec.GetMemoryBytes()); err != nil {
-			return nil, status.Error(codes.ResourceExhausted, err.Error())
+	if s.cfg.Guard != nil {
+		guarded, end, guardErr := s.cfg.Guard(ctx)
+		if guardErr != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "create VM %s: %v", id, guardErr)
 		}
+		defer end()
+		ctx = guarded
+	}
+	if s.cfg.Room != nil {
+		release, roomErr := s.cfg.Room(spec.GetMemoryBytes())
+		if roomErr != nil {
+			return nil, status.Error(codes.ResourceExhausted, roomErr.Error())
+		}
+		defer release()
 	}
 
 	// From here the grant is spent, whatever becomes of the VM. The
