@@ -45,6 +45,8 @@ test('the resource map sizes each session VM by the chosen resource and lists wh
   await expect(section.getByText('At least 8.25 of 10 cores used · at most 1.75 cores free')).toBeVisible()
   await expect(tiles).toHaveCount(5)
   await expect(section.getByText('1 session VM has no reading and is left out of the total.')).toBeVisible()
+  await expect(section.getByRole('list', { name: 'Session VMs by CPU' }).getByRole('listitem').filter({ hasText: /^Free/ })).toHaveText('FreeAt most 1.75 cores')
+  await expect(section.getByRole('button', { name: 'Free, at most 1.75 cores' })).toBeVisible()
   await expect(section.getByRole('list', { name: 'Session VMs by CPU' }).getByRole('listitem').filter({ hasText: 'A session you cannot open' })).toHaveText('A session you cannot openNot measured yet')
   expect(await clippedFigures(section)).toBe(0)
   await shoot(page, 'cpu', section)

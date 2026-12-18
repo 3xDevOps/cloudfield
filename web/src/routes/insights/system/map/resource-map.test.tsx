@@ -86,6 +86,17 @@ describe('resource map', () => {
     expect(within(map).getByRole('group', { name: 'Selected tile' }).textContent).toBe('Free5.0 GB15.2%')
   })
 
+  it('calls what is free an upper bound where a session VM has no reading', async () => {
+    renderSystem(['resource-map'])
+    const map = await screen.findByRole('region', { name: 'Resource map' })
+    await userEvent.click(await within(map).findByRole('tab', { name: 'CPU' }))
+
+    expect(rows('Session VMs by CPU').at(-1)?.textContent).toBe('FreeAt most 1.75 cores')
+    await userEvent.click(within(map).getByRole('button', { name: 'Free, at most 1.75 cores' }))
+    expect(within(map).getByRole('group', { name: 'Selected tile' }).textContent).toBe('FreeAt most 1.75 cores')
+    expect(within(map).queryByText('17.5%')).toBeNull()
+  })
+
   it('shows the real error, async () => {
     renderSystem(['resource-map'], { resourceMap: vi.fn(async () => { throw new Error('system.resource_map: the server was not started with -resource-map') }) })
     const map = await screen.findByRole('region', { name: 'Resource map' })

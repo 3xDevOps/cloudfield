@@ -3,7 +3,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Tooltip } from '@/components/ui/tooltip'
 import type { Api } from '@/lib/api'
 import { useDelayed, useElementSize } from '@/lib/hooks'
 import { runLabel } from '@/lib/status'
@@ -13,6 +12,7 @@ import { Section } from '@/routes/insights/sections'
 import { squarify, type Rect } from '@/routes/insights/system/map/layout'
 import {
   amountText,
+  freeText,
   mapMetrics,
   mapParts,
   mapView,
@@ -121,7 +121,8 @@ function Treemap({ view, metric, selected, onSelect }: { view: MapView; metric: 
     view.drawn.map((entry) => ({ item: entry, value: entry.amount.value! })),
     wide ? { x: 0, y: 0, w: size.width - strip, h: height } : { x: 0, y: 0, w: size.width, h: height - strip },
   )
-  const tile = 'absolute flex flex-col overflow-hidden rounded-control text-text outline-none ring-inset hover:ring-1 hover:ring-control focus-visible:ring-2 focus-visible:ring-focus aria-pressed:ring-2 aria-pressed:ring-accent'
+  const tile = 'absolute flex flex-col items-stretch justify-start gap-0 overflow-hidden font-normal whitespace-normal text-text ring-inset focus-visible:-outline-offset-2 hover:not-aria-disabled:no-underline hover:ring-1 hover:ring-control aria-pressed:ring-2 aria-pressed:ring-accent'
+  const freeLabel = freeText(view, metric)
   return (
     <div ref={ref} role="group" aria-label={`Map of session VMs by ${label}`} className="relative w-full overflow-hidden" style={{ height }}>
       {placed.map(({ item, rect }) => {
@@ -132,46 +133,45 @@ function Treemap({ view, metric, selected, onSelect }: { view: MapView; metric: 
         const share = shareText(value, view.box)
         const parts = partTiles(session, metric, rect, size.width)
         return (
-          <Tooltip key={item.key} content={[names.name(session), detail, amount, share].filter(Boolean).join(' · ')}>
-            <button
-              type="button"
-              data-kind={session.kind}
-              aria-label={[names.name(session), detail, amount, share].filter(Boolean).join(', ')}
-              aria-pressed={selected === item.key}
-              onClick={() => onSelect(item.key)}
-              className={cn(tile, tone(session))}
-              style={place(rect)}
-            >
-              <Labels
-                rect={parts.length > 0 ? { ...rect, h: partsHead } : rect}
-                name={names.name(session, true)}
-                amount={amount}
-                share={share}
-                detail={detail}
-                marks={<Marks session={session} />}
-              />
-              {parts.map(({ item: p, rect: r }) => (
-                <span key={`${p.part.kind}-${p.part.run_id ?? partName(p.part)}`} className={cn('absolute overflow-hidden rounded-chip', partTone[p.part.kind])} style={place(r)}>
-                  <Labels rect={r} name={partName(p.part)} amount={amountText(metric, p.value)} />
-                </span>
-              ))}
-            </button>
-          </Tooltip>
+          <Button
+            key={item.key}
+            variant="link"
+            data-kind={session.kind}
+            hint={[names.name(session), detail, amount, share].filter(Boolean).join(' · ')}
+            aria-label={[names.name(session), detail, amount, share].filter(Boolean).join(', ')}
+            aria-pressed={selected === item.key}
+            onClick={() => onSelect(item.key)}
+            className={cn(tile, tone(session))}
+            style={place(rect)}
+          >
+            <Labels
+              rect={parts.length > 0 ? { ...rect, h: partsHead } : rect}
+              name={names.name(session, true)}
+              amount={amount}
+              share={share}
+              detail={detail}
+              marks={<Marks session={session} />}
+            />
+            {parts.map(({ item: p, rect: r }) => (
+              <span key={`${p.part.kind}-${p.part.run_id ?? partName(p.part)}`} className={cn('absolute overflow-hidden rounded-chip', partTone[p.part.kind])} style={place(r)}>
+                <Labels rect={r} name={partName(p.part)} amount={amountText(metric, p.value)} />
+              </span>
+            ))}
+          </Button>
         )
       })}
-      {free > 0 && (
-        <Tooltip content={`Free · ${amountText(metric, free)} · ${shareText(free, view.box)}`}>
-          <button
-            type="button"
-            aria-label={`Free, ${amountText(metric, free)}, ${shareText(free, view.box)}`}
-            aria-pressed={selected === 'free'}
-            onClick={() => onSelect('free')}
-            className={cn(tile, freeTone)}
-            style={place(freeRect)}
-          >
-            <Labels rect={freeRect} name="Free" amount={amountText(metric, free)} share={shareText(free, view.box)} />
-          </button>
-        </Tooltip>
+      {freeLabel && free > 0 && (
+        <Button
+          variant="link"
+          hint={['Free', freeLabel.amount, freeLabel.share].filter(Boolean).join(' · ')}
+          aria-label={['Free', freeLabel.amount.replace('At most', 'at most'), freeLabel.share].filter(Boolean).join(', ')}
+          aria-pressed={selected === 'free'}
+          onClick={() => onSelect('free')}
+          className={cn(tile, freeTone)}
+          style={place(freeRect)}
+        >
+          <Labels rect={freeRect} name="Free" amount={freeLabel.amount} share={freeLabel.share} />
+        </Button>
       )}
     </div>
   )
@@ -242,18 +242,14 @@ function EntryRow({ entry, view, metric }: { entry: MapEntry; view: MapView; met
   )
 }
 
-function FreeRow({ view, metric }: { view: MapView; metric: MapMetric }) {
-  const free = view.total.free ?? 0
-  return <Row swatch={freeTone} name="Free" amount={amountText(metric, free)} share={shareText(free, view.box)} />
-}
-
 /** The tile last pressed, with nothing cut short: a tile too small for its words still has them here. */
 function Selected({ view, metric, selected }: { view: MapView; metric: MapMetric; selected: string }) {
   const entry = [...view.drawn, ...view.idle, ...view.missing].find((e) => e.key === selected)
-  if (!entry && (selected !== 'free' || view.over || view.total.free === undefined)) return <p className="text-ui-sm text-muted">Select a tile for its figures.</p>
+  const free = selected === 'free' ? freeText(view, metric) : undefined
+  if (!entry && !free) return <p className="text-ui-sm text-muted">Select a tile for its figures.</p>
   return (
     <div aria-label="Selected tile" role="group" className="min-w-0 rounded-control bg-chrome px-2">
-      {entry ? <EntryRow entry={entry} view={view} metric={metric} /> : <FreeRow view={view} metric={metric} />}
+      {entry ? <EntryRow entry={entry} view={view} metric={metric} /> : <Row swatch={freeTone} name="Free" {...free!} />}
     </div>
   )
 }
@@ -261,6 +257,7 @@ function Selected({ view, metric, selected }: { view: MapView; metric: MapMetric
 function Rows({ view, metric }: { view: MapView; metric: MapMetric }) {
   const names = useEntryNames()
   const label = mapMetrics.find((m) => m.id === metric)!.label
+  const free = freeText(view, metric)
   return (
     <ul aria-label={`Session VMs by ${label}`} className="flex min-w-0 flex-col divide-y divide-seam">
       {[...view.drawn, ...view.idle, ...view.missing].map((entry) => {
@@ -280,9 +277,9 @@ function Rows({ view, metric }: { view: MapView; metric: MapMetric }) {
           </li>
         )
       })}
-      {!view.over && view.total.free !== undefined && (
+      {free && (
         <li className="min-w-0">
-          <FreeRow view={view} metric={metric} />
+          <Row swatch={freeTone} name="Free" {...free} />
         </li>
       )}
     </ul>

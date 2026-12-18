@@ -14,7 +14,7 @@ export const mapMetrics: { id: MapMetric; label: string; caption: string }[] = [
     id: 'disk',
     label: 'Disk',
     caption:
-      'Every session VM on this server, sized by its own files and saved memory on disk. The base its checkout disks share is not counted, and nothing outside session VMs is, so the total is smaller than the filesystem under Storage.',
+      'Every session VM on this server, sized by its own files and saved memory on disk. The base its checkout disks share is not counted, and nothing outside session VMs is, so this total is not the filesystem figure under Storage.',
   },
 ]
 
@@ -31,6 +31,8 @@ export interface MapEntry {
  */
 export interface MapView {
   total: ResourceMapTotal
+  /** A session VM has no reading, so `total.used` is a floor and `total.free` a ceiling. */
+  partial: boolean
   box: number
   over: boolean
   drawn: MapEntry[]
@@ -45,6 +47,7 @@ export function mapView(result: ResourceMapResult, metric: MapMetric): MapView {
   const over = total.limit !== undefined && total.used > total.limit
   return {
     total,
+    partial: (total.unavailable ?? 0) > 0,
     box: total.limit !== undefined && !over ? total.limit : total.used,
     over,
     drawn: known.filter((e) => e.amount.value! > 0).sort((a, b) => b.amount.value! - a.amount.value!),
@@ -102,15 +105,21 @@ function limitText(metric: MapMetric, limit: number): string {
   return `${Number.isInteger(limit) ? limit : limit.toFixed(2)} cores`
 }
 
+/** What is free, or nothing where the map has no limit or is over it. With a session VM unread it is an upper bound, and has no share. */
+export function freeText(view: MapView, metric: MapMetric): { amount: string; share: string } | undefined {
+  if (view.over || view.total.free === undefined) return undefined
+  const amount = amountText(metric, view.total.free)
+  return view.partial ? { amount: `At most ${amount}`, share: '' } : { amount, share: shareText(view.total.free, view.box) }
+}
+
 /** The totals in words. Where a session VM has no reading the sum is a floor, and says so. */
 export function summaryText(view: MapView, metric: MapMetric): string {
   const { total } = view
   const verb = metric === 'memory' ? 'held' : 'used'
-  const partial = (total.unavailable ?? 0) > 0
-  const used = `${partial ? 'At least ' : ''}${amountText(metric, total.used)}`
+  const used = `${view.partial ? 'At least ' : ''}${amountText(metric, total.used)}`
   if (total.limit === undefined) return `${used} ${verb}. This team has no ${metric === 'cpu' ? 'CPU' : metric} limit, so the map shows use alone.`
   if (view.over) return `${used} ${verb}, over the limit of ${limitText(metric, total.limit)}.`
-  return `${metric === 'cpu' ? used.replace(' cores', '') : used} of ${limitText(metric, total.limit)} ${verb} · ${partial ? 'at most ' : ''}${amountText(metric, total.free ?? 0)} free`
+  return `${metric === 'cpu' ? used.replace(' cores', '') : used} of ${limitText(metric, total.limit)} ${verb} · ${view.partial ? 'at most ' : ''}${amountText(metric, total.free ?? 0)} free`
 }
 
 export function missingText(count: number): string {

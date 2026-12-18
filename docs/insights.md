@@ -162,7 +162,7 @@ it. The Activity tab is the 7-day history above; System is live.
   VM used over about the last minute, what its VM holds of the server's
   memory, or its own files and saved memory on disk. Disk leaves out the base
   its checkout disks share and everything outside session VMs, so its total
-  is smaller than the filesystem's under **Storage**. A
+  is not the filesystem figure under **Storage**. A
   session **asleep in memory** still holds its memory; one **asleep on disk**
   holds none. Where the server limits a resource for all sessions together,
   the whole map is that limit and **Free** is the strip at its right edge, or
@@ -186,7 +186,7 @@ it. The Activity tab is the 7-day history above; System is live.
   not reached it), `This server does not measure it` (the session runtime
   reports no host figure) or `The last reading failed`, a line says how many
   session VMs are left out of the total, and the total reads `At least` and
-  `at most`. The map reads again every 10 seconds while it is on screen.
+  `at most`, as does **Free**, which then has no share. The map reads again every 10 seconds while it is on screen.
 - **Storage.** The data filesystem, Cloudfield data by category, Docker storage,
   container writable layers, sessions by size (each sandbox against its
   [disk limit](failure-handling.md#disk-limit-per-session), and the
