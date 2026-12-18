@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,7 @@ const kvmRun = "run-kvmcreate"
 type kvmGuest struct {
 	t     *testing.T
 	team  string
+	key   ed25519.PrivateKey
 	ctx   context.Context
 	token string
 	reach hosttunnel.Dialer
@@ -151,6 +153,37 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 	t.Cleanup(func() { _ = h.teams.Close() })
 	h.service = h.s.Residents(h.teams)
 
+	var guests []*kvmGuest
+	for team, key := range map[string]ed25519.PrivateKey{teamA: firstOfA, teamB: onlyOfB} {
+		raw := make([]byte, 16)
+		if _, err = rand.Read(raw); err != nil {
+			t.Fatal(err)
+		}
+		ctx, l := h.on(team, key)
+		guests = append(guests, &kvmGuest{
+			t: t, team: team, key: key, ctx: ctx, token: hex.EncodeToString(raw), reach: h.service.Guests(l, host.VsockPath).(hosttunnel.Dialer),
+		})
+	}
+	first, second := guests[0], guests[1]
+	// carries is whether an answer holds what either guest alone was given.
+	carries := func(answer any) bool {
+		text := fmt.Sprint(answer)
+		return strings.Contains(text, first.token) || strings.Contains(text, second.token)
+	}
+	// lists fails the test unless g's controller is listed its one VM with
+	// the name of what its guest was given and no value.
+	lists := func(g *kvmGuest) {
+		t.Helper()
+		list, listErr := h.service.List(g.ctx, &hostpb.ListRequest{})
+		if listErr != nil || len(list.GetVms()) != 1 || list.GetVms()[0].GetRunId() != kvmRun {
+			t.Errorf("%s: its list has %d VMs, %v", g.team, len(list.GetVms()), listErr)
+			return
+		}
+		if named := slices.Contains(list.GetVms()[0].GetEnv(), "GIVEN"); !named || carries(list) {
+			t.Errorf("%s: its list names what its guest was given: %t; it carries a value a guest alone was given: %t", g.team, named, carries(list))
+		}
+	}
+
 	// call makes one call on g's VM, through the machine's own service
 	// where direct is set: a controller is given no boot.
 	call := func(g *kvmGuest, direct bool, id, op string, seq int64) *hostpb.CallReply {
@@ -164,8 +197,8 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		if callErr != nil {
 			t.Fatalf("%s: %s: %v", g.team, op, callErr)
 		}
-		if strings.Contains(fmt.Sprint(reply), g.token) {
-			t.Errorf("%s: the answer to %s carries what the guest alone was given", g.team, op)
+		if carries(reply) {
+			t.Errorf("%s: the answer to %s carries what a guest alone was given", g.team, op)
 		}
 		return reply
 	}
@@ -178,19 +211,12 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		return v
 	}
 
-	var guests []*kvmGuest
 	statements, asks := map[string]string{}, map[string]*hostpb.CallRequest{}
-	for team, key := range map[string]ed25519.PrivateKey{teamA: firstOfA, teamB: onlyOfB} {
-		raw := make([]byte, 16)
-		if _, err = rand.Read(raw); err != nil {
-			t.Fatal(err)
-		}
-		ctx, l := h.on(team, key)
-		g := &kvmGuest{t: t, team: team, ctx: ctx, token: hex.EncodeToString(raw), reach: h.service.Guests(l, host.VsockPath).(hosttunnel.Dialer)}
-		guests = append(guests, g)
+	for _, g := range guests {
+		team := g.team
 		// The first create fetches the image, so each statement is dated
 		// when it is made.
-		statements[team] = h.stated(key, team, kvmRun, 1, 1, func(s *placementv1.Statement) {
+		statements[team] = h.stated(g.key, team, kvmRun, 1, 1, func(s *placementv1.Statement) {
 			now := time.Now().UTC().Truncate(time.Second)
 			s.IssuedAt, s.CreateBy, s.EndBy = signed.At(now.Add(-10*time.Second)), signed.At(now.Add(50*time.Second)), signed.At(now.Add(time.Hour))
 		})
@@ -200,8 +226,8 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 			Env:     []string{"AETHER_RUN_ID=" + kvmRun, "HOME=/root", "GIVEN=" + g.token}, SecretEnv: []string{"GIVEN"},
 		}}
 		reply, createErr := h.service.Create(g.ctx, statements[team], asks[team])
-		if createErr != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() || strings.Contains(fmt.Sprint(reply), g.token) {
-			t.Fatalf("%s: the create: status %q, repeat %t, %v", team, reply.GetStatus(), reply.GetRepeat(), createErr)
+		if createErr != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() || carries(reply) {
+			t.Fatalf("%s: the create: status %q, repeat %t, %v; it carries a value a guest alone was given: %t", team, reply.GetStatus(), reply.GetRepeat(), createErr, carries(reply))
 		}
 		if v := state(g); v.Booted || v.Boots != 0 {
 			t.Fatalf("%s: a VM that was made and not started: booted %t, %d boots", team, v.Booted, v.Boots)
@@ -210,8 +236,6 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 			t.Fatalf("%s: the boot: status %q, repeat %t", team, reply.GetStatus(), reply.GetRepeat())
 		}
 	}
-	first, second := guests[0], guests[1]
-
 	ids := map[*kvmGuest]string{}
 	for _, g := range guests {
 		written, now := g.boots(1)
@@ -222,10 +246,7 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		if _, err = os.Stat(filepath.Join(dir, "teams", g.team, "vm", kvmRun)); err != nil {
 			t.Errorf("%s: its VM's folder: %v", g.team, err)
 		}
-		list, listErr := h.service.List(g.ctx, &hostpb.ListRequest{})
-		if listErr != nil || len(list.GetVms()) != 1 || list.GetVms()[0].GetRunId() != kvmRun || strings.Contains(fmt.Sprint(list), g.token) {
-			t.Errorf("%s: its list has %d VMs, %v, and carries what the guest alone was given: %t", g.team, len(list.GetVms()), listErr, strings.Contains(fmt.Sprint(list), g.token))
-		}
+		lists(g)
 	}
 	if ids[first] == ids[second] || first.token == second.token {
 		t.Fatal("the two teams reached one guest")
@@ -236,7 +257,7 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 
 	// The create and the boot asked again are answered from their records.
 	reply, err := h.service.Create(first.ctx, statements[first.team], asks[first.team])
-	if err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() || strings.Contains(fmt.Sprint(reply), first.token) {
+	if err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() || carries(reply) {
 		t.Fatalf("the create asked again: status %q, repeat %t, %v", reply.GetStatus(), reply.GetRepeat(), err)
 	}
 	if reply = call(first, true, "op-boot", "boot", 3); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
@@ -274,6 +295,9 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		t.Error("the other team's guest did not run on through the second boot")
 	}
 
+	lists(first)
+	lists(second)
+
 	if _, err = os.Stat(filepath.Join(dir, "host", "journal.jsonl")); !os.IsNotExist(err) {
 		t.Errorf("a journal that is no team's: %v", err)
 	}
@@ -288,10 +312,8 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		if lines := strings.Count(string(journal), "\n"); lines < want {
 			t.Errorf("%s: its journal has %d lines, want at least %d", g.team, lines, want)
 		}
-		for _, other := range guests {
-			if strings.Contains(string(journal), other.token) {
-				t.Errorf("%s: its journal carries what a guest alone was given", g.team)
-			}
+		if carries(string(journal)) {
+			t.Errorf("%s: its journal carries what a guest alone was given", g.team)
 		}
 	}
 }
