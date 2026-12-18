@@ -53,7 +53,7 @@ func (s Seconds) MarshalJSON() ([]byte, error) { return json.Marshal(s.Value) }
 
 type Settings struct {
 	VMUnloadSeconds       Seconds            `json:"vm_unload_seconds,omitzero"`
-	SparesPerMember       int                `json:"spares_per_member,omitempty"`
+	Spares                int                `json:"spares,omitempty"`
 	WaitSeconds           int                `json:"wait_seconds,omitempty"`
 	WaitingPerMember      int                `json:"waiting_per_member,omitempty"`
 	SessionSliceWeight    int                `json:"session_slice_weight,omitempty"`
@@ -225,7 +225,7 @@ func parse(data []byte) (Snapshot, error) {
 		"limits":        object{"awake_sessions": &l.AwakeSessions, "vcpus": &l.VCPUs, "memory_bytes": &l.MemoryBytes, "disk_bytes": &l.DiskBytes},
 		"settings": object{
 			"vm_unload_seconds":       &s.VMUnloadSeconds,
-			"spares_per_member":       &s.SparesPerMember,
+			"spares":                  &s.Spares,
 			"wait_seconds":            &s.WaitSeconds,
 			"waiting_per_member":      &s.WaitingPerMember,
 			"session_slice_weight":    &s.SessionSliceWeight,
@@ -352,7 +352,7 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 		{"session_slice_weight", old.Settings.SessionSliceWeight, v.Settings.SessionSliceWeight},
 		{"waiting_per_member", old.Settings.WaitingPerMember, v.Settings.WaitingPerMember},
 		{"wait_seconds", old.Settings.WaitSeconds, v.Settings.WaitSeconds},
-		{"spares_per_member", old.Settings.SparesPerMember, v.Settings.SparesPerMember},
+		{"spares", old.Settings.Spares, v.Settings.Spares},
 		{"vm_unload_seconds", old.Settings.VMUnloadSeconds, v.Settings.VMUnloadSeconds},
 		{"operator-owns", old.Managed, v.Managed},
 		{"boot_vcpus", old.Settings.BootVCPUs, v.Settings.BootVCPUs},

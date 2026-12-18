@@ -1070,6 +1070,8 @@ A refused change says `set by your operator`.
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
 (at least 256 MiB). Set `vm_unload_seconds` to override `vm-unload-after`
 for sleeping VMs. Zero saves a VM as soon as it falls asleep.
+The optional `settings.spares` value is a positive count for the whole
+server. Omit it to keep the local spare limit.
 
 For Claude Code and Codex, set `account_sharing` or
 `added_logins` to `"keys_only"` to exclude subscription logins from sharing
