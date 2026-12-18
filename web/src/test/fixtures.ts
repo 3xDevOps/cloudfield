@@ -609,6 +609,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     devArtifactDownload: vi.fn<Api['devArtifactDownload']>(async () => needsOverride('devArtifactDownload')),
     runDelete: vi.fn(async () => ({})),
     runPause: vi.fn(async () => ({})),
+    runStopWaiting: vi.fn(async () => ({})),
     runResume: vi.fn(async () => ({})),
     runWake: vi.fn(async () => ({})),
     runInterrupt: vi.fn(async () => ({})),

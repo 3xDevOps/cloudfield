@@ -578,6 +578,8 @@ export interface Run {
   reason?: string
   /** Decorated by the gateway from the scheduler; absent on legacy servers. */
   paused?: boolean
+  /** A person's Resume of the session waits for a free awake session; a pause stops the wait. */
+  resume_waiting?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
   /** The sleeping session's VM keeps every process, which a wake brings back. */
@@ -1542,6 +1544,9 @@ export interface RunSleepPayload {
   sandbox?: RunSandbox
   /** Only the sandbox's measured size is new: nothing woke or fell asleep. */
   reread?: boolean
+}
+export interface RunResumeWaitingPayload {
+  waiting: boolean
 }
 export interface RunProtectedPayload {
   protected: boolean

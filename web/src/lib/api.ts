@@ -814,6 +814,8 @@ export const api = {
     downloadArtifact(params, signal),
   runDelete: (runID: string) => call<unknown>('run.delete', { run_id: runID }),
   runPause: (runID: string) => call<unknown>('run.pause', { run_id: runID }),
+  /** Ends the wait of the session's Resume for a free awake session, and pauses nothing. */
+  runStopWaiting: (runID: string) => call<unknown>('run.pause', { run_id: runID, stop_waiting: true }),
   /** On an ended session, a server with the `sandbox` feature reopens it in a new sandbox; `detach` resumes a subsession whose parent ended on its own, reporting to no parent. */
   runResume: (runID: string, params: { account_member_id?: string; login?: string; detach?: boolean } = {}) =>
     call<unknown>('run.resume', { run_id: runID, ...params }),

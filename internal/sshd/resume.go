@@ -48,12 +48,18 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 		// for the lock: it is then resumed open, never waiting on that build.
 		if run, err = s.cfg.Store.GetRun(ctx, id); err == nil && run.Status.Terminal() {
 			defer s.authorizationMu.Unlock()
+			if perr = s.staleResume(ctx, run); perr != nil {
+				return nil, perr
+			}
 			return s.reopen(ctx, member, run, p, method)
 		}
 		s.authorizationMu.Unlock()
 		if err != nil {
 			return nil, rpcError(err)
 		}
+	}
+	if perr = s.staleResume(ctx, run); perr != nil {
+		return nil, perr
 	}
 	if p.AccountMemberID != "" || p.Login != "" {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is open, and only the resume of an ended session takes a login; change an open session's login with %s",
@@ -68,8 +74,15 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 		s.goStart(id, func(ctx context.Context) error { return s.cfg.Runs.Resume(ctx, id, member) })
 	default:
 		if err = s.cfg.Runs.Resume(ctx, id, member); err != nil {
-			return nil, s.agentStartError(ctx, err, id, method)
+			perr = s.agentStartError(ctx, err, id, method)
+			// A paused session's resume waits for the awake session it
+			// was refused; a sleeping one's wake waits in the scheduler.
+			if s.cfg.Runs.Paused(id) && s.keepResume(ctx, run, member, method, p, err) {
+				perr = waitingRefusal(perr)
+			}
+			return nil, perr
 		}
+		s.endResume(ctx, id, nil)
 	}
 	if run, err = s.cfg.Store.GetRun(ctx, id); err != nil {
 		return nil, rpcError(err)
@@ -98,8 +111,13 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 	}
 	reopened, err := s.cfg.Runs.ResumeSession(ctx, run.ID, member, opts)
 	if err != nil {
-		return nil, rpcError(err)
+		perr := rpcError(err)
+		if s.keepResume(ctx, run, member, method, p, err) {
+			perr = waitingRefusal(perr)
+		}
+		return nil, perr
 	}
+	s.endResume(ctx, run.ID, nil)
 	return protocol.RunResult{Run: s.runSnapshot(ctx, member, reopened)}, nil
 }
 

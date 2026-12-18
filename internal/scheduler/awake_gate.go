@@ -381,7 +381,8 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		refusal = nil
 	}
 	if refusal != nil {
-		// A resume keeps no place: nothing tries it again but the person.
+		// A resume takes its place through its queue (StartWaits), which
+		// tries it again; one no queue holds keeps none.
 		if ask.Run != "" && kind != awakeResume {
 			waited.ask, waited.seen, waited.wake = ask, now, kind == awakeWake || waited.wake
 			g.waiting[ask.Run] = waited
@@ -410,6 +411,35 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 	s.noteAwake("admitted")
 	return hold, nil
 }
+
+// checkCPUFloor refuses a new session whose own CPU limit, override over
+// the server's, is under the cores the floor counts for each awake session:
+// admitted, it would hold a share it can never use. It is no refusal for
+// room, so the launch does not wait.
+func (s *Scheduler) checkCPUFloor(ctx context.Context, override domain.RunLimits) error {
+	settings, err := s.AwakeSettings(ctx)
+	if err != nil || settings.CPUFloor == 0 {
+		return err
+	}
+	limits, err := s.runLimits(ctx, override)
+	if err != nil || millicores(limits.CPUs) >= millicores(settings.CPUFloor) {
+		return err
+	}
+	return &CPUFloorRefusal{Limit: limits.CPUs, Floor: settings.CPUFloor}
+}
+
+// CPUFloorRefusal refuses a new session whose CPU limit is under the CPU
+// floor. It matches ErrInvalidTransition: the request is right, and the
+// server's settings do not take it.
+type CPUFloorRefusal struct{ Limit, Floor float64 }
+
+func (e *CPUFloorRefusal) Error() string {
+	cores := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
+	return fmt.Sprintf("this session's CPU limit of %s cores is under the %s cores this server keeps for each awake session (cpu_floor), so it cannot start; raise the session's CPU limit to %[2]s or more, or have a super admin lower cpu_floor in Settings → Server → Awake sessions",
+		cores(e.Limit), cores(e.Floor))
+}
+
+func (e *CPUFloorRefusal) Is(target error) bool { return target == ErrInvalidTransition }
 
 // millicores is cores as the settings are stored: in thousandths.
 func millicores(cores float64) int { return int(math.Round(cores * 1000)) }
