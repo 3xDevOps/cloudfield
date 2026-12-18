@@ -331,6 +331,152 @@ func texts(t *testing.T, params []json.RawMessage) []string {
 	return out
 }
 
+// A message reaches only the one main conversation loaded in the app-server:
+// with none, or two, it is refused before anything is written, whichever
+// one the client follows or the run recorded.
+func TestSendNeedsExactlyOneMainConversation(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "main")
+	ctx := t.Context()
+	sent := func() int { return len(srv.Requests("turn/start")) + len(srv.Requests("turn/steer")) }
+	if err := c.Send(ctx, "before any thread"); !errors.Is(err, codexapp.ErrNoConversation) || !errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("Send with no conversation = %v, want ErrNoConversation, not sent", err)
+	}
+	srv.StartThread("main", false, "")
+	srv.StartThread("title", true, "")
+	srv.StartThread("subagent", false, "main")
+	waitThread(t, c)
+	if err := c.Send(ctx, "first"); err != nil {
+		t.Fatalf("Send to the one main conversation: %v", err)
+	}
+	srv.EndTurn("main", "completed")
+	srv.LoadThread("other", false, "", 9)
+	for _, send := range []func(context.Context, string) error{c.Send, c.StartTurn} {
+		if err := send(ctx, "which one"); !errors.Is(err, codexapp.ErrNoConversation) {
+			t.Fatalf("Send with two main conversations loaded = %v, want ErrNoConversation", err)
+		}
+	}
+	if got := sent(); got != 1 {
+		t.Fatalf("%d turns reached the app-server, want only the first", got)
+	}
+	srv.SetStatus("other", "notLoaded")
+	if err := c.Send(ctx, "again"); err != nil {
+		t.Fatalf("Send once the other conversation unloaded: %v", err)
+	}
+	var start struct {
+		ThreadID string `json:"threadId"`
+	}
+	starts := srv.Requests("turn/start")
+	if len(starts) != 2 || json.Unmarshal(starts[1], &start) != nil || start.ThreadID != "main" {
+		t.Fatalf("turn/start = %s, want the last on main", starts)
+	}
+}
+
+// A main conversation is any loaded thread that is not ephemeral, a
+// subagent's or an attached side chat, whatever its status: one whose last
+// turn failed is still the one, and the others never count as a second.
+func TestTheMainConversationIsCountedByKindNotStatus(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	for id, field := range map[string]string{"side": "attachedToThreadId", "nickname": "agentNickname", "role": "agentRole"} {
+		srv.LoadThread(id, false, "", 0)
+		srv.SetField(id, field, "main")
+	}
+	srv.LoadThread("spawned", false, "", 0)
+	srv.SetField("spawned", "source", map[string]any{"subAgent": map[string]any{"thread_spawn": map[string]any{}}})
+	srv.SetStatus("main", "systemError")
+	waitThread(t, c)
+	if err := c.Send(t.Context(), "try again"); err != nil {
+		t.Fatalf("Send to the one main conversation beside subagents and a side chat: %v", err)
+	}
+	srv.EndTurn("main", "completed")
+	srv.LoadThread("other", false, "", 0)
+	if err := c.Send(t.Context(), "which one"); !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Send with two main conversations loaded = %v, want ErrNoConversation", err)
+	}
+}
+
+// A refusal after a failed read says only the error's code, never Codex's
+// message or data, which can name paths and people.
+func TestARefusalShowsOnlyTheCodeOfCodexsError(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	srv.FailReads(map[string]any{"code": -32001, "message": "failed to read thread: /home/alice/.codex/sessions/rollout.jsonl", "data": map[string]any{"member": "alice"}})
+	err := c.Send(t.Context(), "hello")
+	if want := codexapp.ErrNoConversation.Error() + ": Codex answered error -32001"; err == nil || err.Error() != want || !errors.Is(err, codexapp.ErrNoConversation) {
+		t.Fatalf("Send after a failed read = %v, want %q", err, want)
+	}
+}
+
+// A turn Codex refuses was not sent, and the refusal names only its code,
+// not Codex's message with the thread.
+func TestATurnCodexRefusesIsNotSentAndNamesOnlyItsCode(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	srv.FailStarts()
+	err := c.Send(t.Context(), "hello")
+	if want := codexapp.ErrNoConversation.Error() + ": Codex answered error -32600"; err == nil || err.Error() != want || !errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("Send of a turn Codex refuses = %v, want %q", err, want)
+	}
+}
+
+// A steer whose answer the closing connection loses may have reached Codex,
+// so it does not read as not sent.
+func TestASteerCutOffByTheConnectionIsNotNotSent(t *testing.T) {
+	srv := codexmock.New()
+	toServer, clientOut := io.Pipe()
+	clientIn, fromServer := io.Pipe()
+	go srv.Serve(toServer, fromServer)
+	c, err := codexapp.Dial(t.Context(), clientIn, clientOut, codexapp.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	if err = c.Send(t.Context(), "first"); err != nil {
+		t.Fatal(err)
+	}
+	srv.SilentSteers()
+	sent := make(chan error, 1)
+	go func() { sent <- c.Send(t.Context(), "mid-turn") }()
+	for deadline := time.Now().Add(5 * time.Second); len(srv.Requests("turn/steer")) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the steer never reached the app-server")
+		}
+	}
+	_ = fromServer.Close()
+	if err = <-sent; err == nil || errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("Send whose steer lost its answer = %v, want an error that is not ErrPromptNotSent", err)
+	}
+}
+
+// A frozen app-server holds a send up for one bound, also for a caller
+// that sets none, and nothing is sent.
+func TestSendToAFrozenAppServerTimesOutNotSent(t *testing.T) {
+	codexapp.ShortSendTimeout(t, 200*time.Millisecond)
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	srv.SilentLists(0)
+	sent := make(chan error, 1)
+	go func() { sent <- c.Send(context.Background(), "hello") }()
+	select {
+	case err := <-sent:
+		if want := codexapp.ErrNoConversation.Error() + ": timed out"; err == nil || err.Error() != want {
+			t.Fatalf("Send to a frozen app-server = %v, want %q", err, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Send to a frozen app-server never returned")
+	}
+}
+
 // A caller that left before the turn is sent has had nothing sent, and the
 // error says so: the message is then stored not sent, not uncertain.
 func TestSendForACallerThatLeftSendsNothingAndIsNotSent(t *testing.T) {
