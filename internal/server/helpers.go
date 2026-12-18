@@ -51,6 +51,16 @@ func (h helperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 	return vm.HelperID(host, ref)
 }
 
+func (h helperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
+
+func (h helperVMs) HelperUser(ctx context.Context, host domain.RunID) (int, int, error) {
+	return h.vms.HelperUser(ctx, host)
+}
+
+func (h helperVMs) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]guest.Socket, map[uint32]string, error) {
+	return h.vms.HelperSockets(mounts, ports)
+}
+
 func (h helperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
 	return h.vms.StartHelperMain(ctx, id, spec)
 }

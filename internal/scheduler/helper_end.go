@@ -73,9 +73,11 @@ var errQuiesce = errors.New("the helper did not hold still")
 // ending when it never was placed; the error then is errQuiesce.
 //
 // discard ends a helper whose work may be left behind: a tree the
-// checkout cannot take and a file the home refuses do not keep the helper.
-// Without it the first such refusal ends the call with the slot ending and
-// the helper quiesced, for a later call to go on from: every step repeats.
+// checkout cannot take does not keep the helper. Without it such a tree
+// ends the call with the slot ending and the helper quiesced, for a later
+// call to go on from: every step repeats. A file of the helper's
+// conversations the home refuses never keeps the helper: it is left
+// behind and named in what the end returns.
 func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []string, ports []uint32, discard bool) (helperEnded, error) {
 	ref := guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation}
 	placed := slot.State == store.HelperPlaced
@@ -138,7 +140,8 @@ func (e helperEnder) park(ctx context.Context, ref guest.HelperRef, key string, 
 
 // copyHome copies the helper's conversations into the home. A copy that
 // refused a file does not stand for the quiesce, so RemoveHelper would
-// refuse: with discard it is made again to leave those files behind.
+// refuse: it is made again to leave those files behind. A copy that failed
+// is made again that way only with discard.
 func (e helperEnder) copyHome(ctx context.Context, ref guest.HelperRef, discard bool) (guest.HelperCopy, error) {
 	var copied guest.HelperCopy
 	err := e.call(ctx, e.limits.Copy, func(ctx context.Context) (err error) {
@@ -148,10 +151,7 @@ func (e helperEnder) copyHome(ctx context.Context, ref guest.HelperRef, discard 
 	if err == nil && len(copied.Refused) == 0 {
 		return copied, nil
 	}
-	if !discard || ctx.Err() != nil {
-		if err == nil {
-			err = fmt.Errorf("%d files of the helper's conversations were not copied into the home", len(copied.Refused))
-		}
+	if err != nil && !discard || ctx.Err() != nil {
 		return copied, err
 	}
 	first := copied

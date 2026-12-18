@@ -702,6 +702,9 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.removeSidecar(r.ID)
 }
 func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
+	if s.leaveHelper(ctx, r) {
+		return
+	}
 	if r.Status.Terminal() {
 		if sc, err := s.readSidecar(r.ID); err == nil {
 			if cleanupErr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), r.ID); cleanupErr != nil {

@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -61,5 +62,44 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 		if id != guest.MainID && p.spec.Helper != ref {
 			t.Errorf("process %s runs in %+v, want the helper %+v", id, p.spec.Helper, ref)
 		}
+	}
+}
+
+// Every process of a helper gets the environment of the helper's main
+// process over the VM's, which names the session the VM belongs to; and
+// stopping a helper ends its main process and leaves the session's alone.
+func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	r := &Runtime{vms: h.engine}
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	id := HelperID("run-a", ref)
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1", Env: []string{"EXTRA=1"}}); err != nil {
+		t.Fatal(err)
+	}
+	g := h.guest("run-a")
+	g.mu.Lock()
+	for pid, p := range g.procs {
+		want := "AETHER_RUN_ID=run-b"
+		if pid == guest.MainID {
+			want = "AETHER_RUN_ID=run-a"
+		}
+		if !slices.Contains(p.spec.Env, want) || !slices.Contains(p.spec.Env, "HOME=/root") {
+			t.Errorf("process %s has %v, want %s and the VM's HOME", pid, p.spec.Env, want)
+		}
+	}
+	main, session := g.procs[helperMainID(ref)], g.procs[guest.MainID]
+	g.mu.Unlock()
+	if err := r.Stop(t.Context(), id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Wait(t.Context(), id); err != nil {
+		t.Fatalf("wait for the stopped helper: %v", err)
+	}
+	if !main.exited() || session.exited() {
+		t.Fatalf("helper's main process exited = %v, session's = %v; want only the helper's ended", main.exited(), session.exited())
 	}
 }

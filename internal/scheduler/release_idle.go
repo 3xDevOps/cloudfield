@@ -137,6 +137,10 @@ func (e *supervised) releaseHoldLocked() string {
 	switch {
 	case e.spare != nil:
 		return "a spare session"
+	case e.helper != nil:
+		return "a subsession that runs beside its session, with no sandbox of its own"
+	case e.helpers > 0:
+		return "a subsession runs beside it, in its sandbox"
 	case !e.status.Live():
 		return "a session that is not open"
 	case !e.launchMode.Interactive():

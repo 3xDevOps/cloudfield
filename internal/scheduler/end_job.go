@@ -262,8 +262,12 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
+	// A helper has no sandbox to freeze or look for: its session's VM is
+	// not its own.
+	helper := entry.helper != nil
+	gone = gone || helper
 	s.mu.Unlock()
-	if intent.Disk && cid != "" && !asleep && !frozen {
+	if intent.Disk && cid != "" && !asleep && !frozen && !helper {
 		// Nothing writes to a sandbox at its disk limit while its agent stops.
 		if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
 			slog.Warn("scheduler: freeze a sandbox at its disk limit", "run", entry.runID, "error", err)
@@ -301,6 +305,19 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
+	if helper {
+		if !s.endHelperSandbox(ctx, entry, &intent, cid) {
+			return
+		}
+		if !s.writeEnd(ctx, entry) {
+			return
+		}
+		if err := s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
+			slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", entry.runID, "error", err)
+		}
+		s.dropRecord(ctx, entry)
+		return
+	}
 	if intent.Step == protocol.SandboxStepSave {
 		var stopped bool
 		if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
@@ -405,7 +422,7 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 	if err := s.prepareDevelopmentClose(stopCtx, run); err != nil {
 		slog.Warn("scheduler: stop the terminals of an ending session", "run", run, "error", err)
 	}
-	if cid == "" || still {
+	if cid == "" || still || entry.helper != nil {
 		return
 	}
 	if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {

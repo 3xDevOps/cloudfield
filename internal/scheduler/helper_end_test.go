@@ -31,6 +31,7 @@ type fakeHelperGuest struct {
 	parked  guest.Parked
 	// quiesced tells a park or copy that came before a quiesce succeeded.
 	quiesced bool
+	started  []guest.HelperSpec
 }
 
 func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
@@ -63,7 +64,10 @@ func (f *fakeHelperGuest) made() []string {
 func (f *fakeHelperGuest) Ping(context.Context) (guest.Info, error) {
 	return guest.Info{Helpers: true}, nil
 }
-func (f *fakeHelperGuest) StartHelper(ctx context.Context, _ guest.HelperSpec) error {
+func (f *fakeHelperGuest) StartHelper(ctx context.Context, spec guest.HelperSpec) error {
+	f.mu.Lock()
+	f.started = append(f.started, spec)
+	f.mu.Unlock()
 	return f.did(ctx, "start")
 }
 func (f *fakeHelperGuest) FreezeHelper(ctx context.Context, _ guest.HelperRef, frozen bool) error {

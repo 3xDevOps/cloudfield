@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -148,7 +149,15 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	// Docker's no-new-privileges covers every process of a session without
 	// sudo, so the image's own setuid sudo cannot skip the approval shim.
 	spec.NoNewPrivileges = !rec.Sudo
-	spec.Env = overrideEnv(rec.Env, spec.Env)
+	base := rec.Env
+	if spec.Helper.Run != "" {
+		// The VM's environment names its session; the helper's own names
+		// the helper.
+		e.mu.Lock()
+		base = overrideEnv(base, e.helperEnv[HelperID(domain.RunID(key), spec.Helper)])
+		e.mu.Unlock()
+	}
+	spec.Env = overrideEnv(base, spec.Env)
 	if spec.Dir == "" {
 		spec.Dir = rec.WorkingDir
 	}
@@ -189,7 +198,12 @@ func (e *engine) guestFor(ctx context.Context, key string) (helper, *record, err
 }
 
 func (e *engine) exec(ctx context.Context, key string, argv []string, workDir string) (int, string, string, error) {
-	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true})
+	return e.execIn(ctx, execPlace{key: key}, argv, workDir)
+}
+
+// execIn is exec in place: in the VM, or in a helper of its session.
+func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, workDir string) (int, string, string, error) {
+	p, att, err := e.spawn(ctx, place.key, guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper})
 	var start *guest.StartError
 	if errors.As(err, &start) {
 		return start.Code, "", err.Error(), nil

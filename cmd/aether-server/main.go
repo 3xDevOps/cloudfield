@@ -542,6 +542,9 @@ func serve(args []string) error {
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
 	}
+	if *o.sharedHelpers && (*o.helpersPerVM < 1 || *o.helpersPerVM > 64) {
+		return fmt.Errorf("-helpers-per-vm %d: want a number from 1 to 64", *o.helpersPerVM)
+	}
 
 	var harnesses map[string]scheduler.HarnessSpec
 	if *o.agentDefinitions != "" {

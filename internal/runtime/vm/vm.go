@@ -296,6 +296,9 @@ func (r *Runtime) Stop(ctx context.Context, id runtime.ID, grace time.Duration) 
 	if key, ok := vmKey(id); ok {
 		return r.vms.stop(ctx, key, grace)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.stopSessionHelper(ctx, place)
+	}
 	return r.Docker.Stop(ctx, id, grace)
 }
 
@@ -360,6 +363,9 @@ func (r *Runtime) ExecTTY(ctx context.Context, id runtime.ID, argv []string, wor
 func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDir string) (int, string, string, error) {
 	if key, ok := vmKey(id); ok {
 		return r.vms.exec(ctx, key, argv, workDir)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.execIn(ctx, place, argv, workDir)
 	}
 	return r.Docker.Exec(ctx, id, argv, workDir)
 }

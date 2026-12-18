@@ -41,6 +41,15 @@ type HelperRuntime interface {
 	// that is not made for helpers finds no sandbox by it.
 	HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID
 	// StartHelperMain starts the helper's main process, whose terminal
-	// Attach reaches and whose end Wait reports.
+	// Attach reaches and whose end Wait reports. Every later process of
+	// the helper gets spec.Env over the VM's own environment.
 	StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error
+	// ForgetHelper drops what the runtime keeps of a removed helper.
+	ForgetHelper(id runtime.ID)
+	// HelperUser is the user host's session runs as, which a helper of it
+	// runs as too.
+	HelperUser(ctx context.Context, host domain.RunID) (uid, gid int, err error)
+	// HelperSockets lists the sockets a helper gets of mounts, each on one
+	// of ports, and the host socket each port reaches.
+	HelperSockets(mounts []runtime.Mount, ports []uint32) ([]guest.Socket, map[uint32]string, error)
 }

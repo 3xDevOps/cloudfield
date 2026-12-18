@@ -616,7 +616,12 @@ type supervised struct {
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
-	task        string
+	// helper is set for a run that runs beside its session, in that
+	// session's VM, and has no sandbox of its own: containerID is then the
+	// helper's runtime ID. helpers counts the helpers beside this run.
+	helper  *helperSandbox
+	helpers int
+	task    string
 	// packed is the launch's reading of its workspace's knowledge switch,
 	// and launchPack the context pack its provision resolved, which its
 	// task or its Enhanced agent's first conversation carries.

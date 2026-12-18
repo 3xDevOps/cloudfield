@@ -1,12 +1,14 @@
 package vm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -30,7 +32,7 @@ type execPlace struct {
 
 // HelperID is the runtime ID of the helper ref beside host's session. Of
 // the calls that take a runtime ID, a helper answers StartExecPipe,
-// RecoverExec, Attach, Wait and Inspect; DialSocket answers
+// RecoverExec, Exec, Attach, Wait, Stop and Inspect; DialSocket answers
 // errors.ErrUnsupported, since the guest connects to a socket in the VM's
 // own view and not in a helper's, so the caller runs a process that dials
 // it.
@@ -70,12 +72,76 @@ func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runti
 	if !ok {
 		return fmt.Errorf("vm runtime: %s is not a helper", id)
 	}
+	r.vms.mu.Lock()
+	r.vms.helperEnv[id] = spec.Env
+	r.vms.mu.Unlock()
 	_, _, err := r.vms.spawn(ctx, place.key, guest.ProcessSpec{
-		ID: helperMainID(place.helper), Argv: spec.Argv, Env: spec.Env, User: spec.User, Dir: spec.WorkingDir,
+		ID: helperMainID(place.helper), Argv: spec.Argv, User: spec.User, Dir: spec.WorkingDir,
 		TTY: &guest.Size{Cols: uint16(spec.Cols), Rows: uint16(spec.Rows)}, Helper: place.helper,
 	})
 	if err != nil {
 		return fmt.Errorf("vm runtime: start helper %s in VM %s: %w", place.helper.Run, place.key, err)
+	}
+	return nil
+}
+
+// ForgetHelper drops what the runtime keeps of the helper id names, once
+// its guest removed it.
+func (r *Runtime) ForgetHelper(id runtime.ID) {
+	r.vms.mu.Lock()
+	delete(r.vms.helperEnv, id)
+	r.vms.mu.Unlock()
+}
+
+// HelperUser is the user host's session runs as, which owns the home and
+// the checkout a helper of it shares, as the numbers the guest takes.
+func (r *Runtime) HelperUser(ctx context.Context, host domain.RunID) (uid, gid int, err error) {
+	h, rec, err := r.vms.guestFor(ctx, string(host))
+	if err != nil {
+		return 0, 0, err
+	}
+	user, err := r.vms.numericUser(ctx, h, rec, rec.User)
+	if err != nil {
+		return 0, 0, err
+	}
+	u, g, _ := strings.Cut(user, ":")
+	if uid, err = strconv.Atoi(u); err == nil {
+		gid, err = strconv.Atoi(cmp.Or(g, u))
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("vm runtime: the user %q of VM %s: %w", user, host, err)
+	}
+	return uid, gid, nil
+}
+
+// HelperSockets lists the sockets a helper gets of mounts, each on one of
+// ports: those a session VM made with these mounts has forwarded to it.
+// links names the host socket each port reaches, for LinkHelperSockets.
+func (r *Runtime) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]guest.Socket, map[uint32]string, error) {
+	p, err := planMounts(nil, mounts, false, "", rootOnly)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(p.sockets) > len(ports) {
+		return nil, nil, fmt.Errorf("vm runtime: a helper has %d ports for its sockets, and these mounts hold %d", len(ports), len(p.sockets))
+	}
+	links := make(map[uint32]string, len(p.sockets))
+	for i, s := range p.sockets {
+		links[ports[i]] = p.links[vsockSocket+"_"+strconv.FormatUint(uint64(s.Port), 10)]
+		p.sockets[i].Port = ports[i]
+	}
+	return p.sockets, links, nil
+}
+
+// stopSessionHelper ends the helper's main process, which ends its Wait.
+// The helper's other processes end when its guest removes it.
+func (e *engine) stopSessionHelper(ctx context.Context, place execPlace) error {
+	h, err := e.helper(place.key)
+	if err != nil {
+		return err
+	}
+	if err = h.Process(helperMainID(place.helper)).Signal(ctx, syscall.SIGKILL); err != nil && !errors.Is(err, guest.ErrNotFound) {
+		return fmt.Errorf("vm runtime: stop helper %s of VM %s: %w", place.helper.Run, place.key, err)
 	}
 	return nil
 }
