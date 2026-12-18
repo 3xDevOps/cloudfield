@@ -51,6 +51,8 @@ same:
   and the controller's key one of 32 bytes of `0x02`.
 - `inventory/v1/testdata/vectors.json`: each signed payload, its envelope and
   the envelope's SHA-256. The worker's key has a seed of 32 bytes of `0x03`.
+  `snapshot.json` and `batch.json` beside it are the bytes of a snapshot and
+  of a batch of events, and the tests pin the digests of their headers.
 - `signed/signed_test.go` and `placement/v1/grant_test.go`: an envelope and
   a grant signed with the Ed25519 key whose seed is 32 bytes of `0x01`.
 
