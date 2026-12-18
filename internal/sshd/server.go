@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -50,6 +51,7 @@ const (
 )
 
 type Config struct {
+	Operator         *operator.Policy
 	ConnectionSignIn *connection.SignIns
 	ConnectionAccess func(context.Context, domain.MemberID) bool
 	Addr             string // default ":2222"

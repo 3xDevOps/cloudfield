@@ -35,6 +35,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -109,6 +110,7 @@ type CarryStarts interface {
 }
 
 type Config struct {
+	Operator       *operator.Policy
 	DurableHistory bool
 	Store          store.Store
 	Runtime        runtime.Runtime
@@ -164,6 +166,9 @@ type Config struct {
 	StreamQuietGrace     time.Duration // default 5m; see Config.stallLimit
 	PollInterval         time.Duration
 	StopGrace            time.Duration // default 10s
+	// LimitNotices tells a session's agent of the limits the session runs
+	// into and answers run.size.
+	LimitNotices bool
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -315,7 +320,8 @@ type Scheduler struct {
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
-	oom oomWatcher
+	oom  oomWatcher
+	held cpuHolds
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.
@@ -357,6 +363,7 @@ type Scheduler struct {
 	// startsClosed refuses every admission once a server update is
 	// committed (CloseStarts). Guarded by capacityGate.
 	startsClosed bool
+	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and
 	// sparesLeft the spares whose removal failed, both guarded by mu.
@@ -1380,6 +1387,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
+			s.retellLimits(ctx)
 			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)

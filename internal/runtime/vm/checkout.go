@@ -30,6 +30,10 @@ type CheckoutDisks interface {
 	// CheckoutReset records that the boot put the checkout key's Settings
 	// in place, and what that reset did.
 	CheckoutReset(key domain.RunID, reset guest.Reset) error
+	// RestoreVMCheckoutCarry gives the checkout key, on a disk a boot has
+	// yet to start its session on, the git work its last sandbox left
+	// that a commit could not hold, after Setup.
+	RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g *guest.Git) error
 }
 
 // checkoutDisk is a worktree mount whose checkout lives on its own disk.

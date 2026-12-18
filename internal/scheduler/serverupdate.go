@@ -146,6 +146,9 @@ func (s *Scheduler) admitStart(ctx context.Context) (func(), error) {
 		return nil, ctx.Err()
 	}
 	defer func() { <-s.capacityGate }()
+	if err := s.checkCompute(); err != nil {
+		return nil, err
+	}
 	if s.startsClosed {
 		return nil, ErrServerUpdating
 	}

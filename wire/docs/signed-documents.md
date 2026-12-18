@@ -34,9 +34,10 @@ for it. It never takes either from the document.
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
 | A worker's own key | `worker-join`, `worker-report` |
+| A certified worker | [`usage-record`](#the-usage-record) |
 
-This module defines the payload of `placement-grant`. The other kinds are
-named so that no two share a context.
+This module defines the payloads of `placement-grant` and `usage-record`.
+Each kind has its own signature context.
 
 ## Reading one
 
@@ -105,3 +106,39 @@ The worker writes the grant id to disk before it creates anything. A create
 that repeats an earlier one exactly, with the same grant, gets the earlier
 answer and creates nothing. The same grant with any other request is
 refused.
+
+## The usage record
+
+A worker signs one interval at a time with its certified key. Use
+[`usage/v1`](../usage/v1/record.go) and the ordinary 8192-byte envelope.
+The payload has these fields in order.
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Format version, 1 |
+| `worker`, `team`, `session` | The worker that ran the session and the team and session it ran |
+| `attempt`, `class` | The session attempt from 1 and its worker class |
+| `grant_id` or `lease_id` | Exactly one, from the placement that covered the work |
+| `limits_seq` | The limits in force, 0 where the team has none |
+| `state` | `awake`, `paused` or `stopped` |
+| `start`, `end` | First second included and first second excluded. End must be later |
+| `disk_bytes` | Session disk footprint at the end. Omit a missing reading and keep a measured zero |
+| `previous` | Lowercase hex SHA-256 of the preceding envelope, empty for the first record |
+
+Keep one chain per worker, team, session and attempt. To accept an interval,
+the reader must complete all four steps.
+
+1. Build the expected scope from the verified placement and limits. Use
+   the worker ID from that placement. Select the key from a verified
+   machine certificate for that exact worker ID, operator and cell. The
+   connection that delivered the record cannot choose the key.
+2. Call `usagev1.Verify` with the envelope, that key, the expected scope
+   and the last accepted head. Use `usagev1.Head{}` only for a new chain.
+   The function checks the signature, encoding, scope and previous digest
+   and refuses overlapping intervals. A gap carries no observation.
+3. Check that the certificate and the grant or lease authorize the entire
+   interval. For a grant, use the lifetime of the work through `end_by`.
+   The `create_by` deadline only governs when it can start. Refuse an end
+   later than the reader's clock plus `signed.ClockTolerance` (30 seconds).
+4. Store the signed envelope and advance the head together only if the
+   stored head still matches the one used to verify it.

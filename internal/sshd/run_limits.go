@@ -25,24 +25,24 @@ func init() {
 // held to the server's limits now.
 func (s *Server) grantedLimits(ctx context.Context, member domain.MemberID, attempt *launchAttempt, asked *protocol.RunLimits) (domain.RunLimits, error) {
 	if attempt != nil && attempt.intent.Limits != nil {
-		return *attempt.intent.Limits, nil
+		return s.cfg.Operator.ClampRun(*attempt.intent.Limits), nil
 	}
 	if asked == nil {
 		return domain.RunLimits{}, nil
 	}
-	if s.superAdmin(ctx, member) {
-		return domain.RunLimits{CPUs: asked.CPUs, MemoryBytes: asked.MemoryBytes, Pids: asked.Pids}, nil
+	if s.superAdmin(ctx, member) && !s.cfg.Operator.Current().Managed {
+		return s.cfg.Operator.ClampRun(domain.RunLimits{CPUs: asked.CPUs, MemoryBytes: asked.MemoryBytes, Pids: asked.Pids}), nil
 	}
 	saved, err := s.cfg.Store.ServerRunLimits(ctx)
 	if err != nil {
 		return domain.RunLimits{}, fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunLaunch, err)
 	}
 	auto := s.cfg.RunLimits
-	return domain.RunLimits{
+	return s.cfg.Operator.ClampRun(domain.RunLimits{
 		CPUs:        min(asked.CPUs, cmp.Or(saved.CPUs, auto.CPUs)),
 		MemoryBytes: min(asked.MemoryBytes, cmp.Or(saved.MemoryBytes, auto.MemoryBytes)),
 		Pids:        min(asked.Pids, cmp.Or(saved.Pids, auto.Pids)),
-	}, nil
+	}), nil
 }
 
 // limitsReceipt is a launch result's limits: what the launch's own limits
@@ -96,6 +96,9 @@ func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, ra
 		err    error
 	)
 	if p.CPUs != nil || p.MemoryBytes != nil || p.Pids != nil {
+		if s.cfg.Operator.Current().Managed {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "session limits set by your operator"}
+		}
 		if perr := s.requireSuperAdmin(ctx, member, protocol.MethodServerRunLimits); perr != nil {
 			return nil, perr
 		}
@@ -113,6 +116,10 @@ func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, ra
 		if err = scheduler.ValidateRunBudgets(cpus, memory, pids); err != nil {
 			return nil, invalidParams(err.Error())
 		}
+		requested := domain.RunLimits{CPUs: cpus, MemoryBytes: memory, Pids: pids}
+		if s.cfg.Operator.ClampRun(requested) != requested {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "session limits set by your operator"}
+		}
 		limits, err = s.cfg.Store.UpdateServerRunLimits(ctx, member, p.CPUs, p.MemoryBytes, p.Pids)
 	} else {
 		limits, err = s.cfg.Store.ServerRunLimits(ctx)
@@ -121,14 +128,15 @@ func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, ra
 		return nil, rpcError(err)
 	}
 	auto := s.cfg.RunLimits
+	effective := s.cfg.Operator.ClampRun(domain.RunLimits{
+		CPUs:        cmp.Or(limits.CPUs, auto.CPUs),
+		MemoryBytes: cmp.Or(limits.MemoryBytes, auto.MemoryBytes),
+		Pids:        cmp.Or(limits.Pids, auto.Pids),
+	})
 	return protocol.ServerRunLimits{
-		Limits:  protocol.RunLimits{CPUs: limits.CPUs, MemoryBytes: limits.MemoryBytes, Pids: limits.Pids},
-		Default: protocol.RunLimits{CPUs: auto.CPUs, MemoryBytes: auto.MemoryBytes, Pids: auto.Pids},
-		Effective: protocol.RunLimits{
-			CPUs:        cmp.Or(limits.CPUs, auto.CPUs),
-			MemoryBytes: cmp.Or(limits.MemoryBytes, auto.MemoryBytes),
-			Pids:        cmp.Or(limits.Pids, auto.Pids),
-		},
+		Limits:    protocol.RunLimits{CPUs: limits.CPUs, MemoryBytes: limits.MemoryBytes, Pids: limits.Pids},
+		Default:   protocol.RunLimits{CPUs: auto.CPUs, MemoryBytes: auto.MemoryBytes, Pids: auto.Pids},
+		Effective: protocol.RunLimits{CPUs: effective.CPUs, MemoryBytes: effective.MemoryBytes, Pids: effective.Pids},
 	}, nil
 }
 
@@ -141,6 +149,9 @@ func (s *Server) serverLiveSessionLimit(ctx context.Context, member domain.Membe
 		return nil, perr
 	}
 	if p.MaxLiveSessionsPerMember != nil {
+		if s.cfg.Operator.Current().Managed {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "session limits set by your operator"}
+		}
 		if *p.MaxLiveSessionsPerMember < 0 {
 			return nil, invalidParams(fmt.Sprintf("max_live_sessions_per_member must be 0 (no limit) or more, not %d", *p.MaxLiveSessionsPerMember))
 		}

@@ -280,6 +280,9 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 // launch makes a member's session, from their spare when it is the session
 // this launch would make, or with sp the spare a later launch may claim.
 func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions, sp *spare) (made *domain.Run, err error) {
+	if err = s.checkCompute(); err != nil {
+		return nil, err
+	}
 	ctx = runtime.WithSteps(ctx)
 	var target *spareTarget
 	admitted := func() {}
@@ -362,6 +365,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		err = s.checkLogin(ctx, workspace, member, account, harness, profile, mode)
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err = s.operatorLogin(member, domain.Account{Member: account, Login: opts.AccountLogin}, harness); err != nil {
 		return nil, err
 	}
 	perUse, err := s.LoginPerUse(ctx, member, domain.Account{Member: account, Login: opts.AccountLogin}, harness)
@@ -1116,6 +1122,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		entry.killShown = true
 	}
 	s.mu.Unlock()
+	s.watchCreated(cid)
 	if unshown {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
 	}

@@ -67,12 +67,18 @@ func (s *gitService) Stage(ctx context.Context, req *guestpb.StageRequest) (*gue
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	evidence := req.GetPurpose() == guestpb.StageRequest_PURPOSE_EVIDENCE
-	tree, head, err := s.engine.StageCheckout(fromOldServer(ctx), domain.RunID(req.GetKey()), evidence)
+	if req.GetPurpose() == guestpb.StageRequest_PURPOSE_EVIDENCE {
+		tree, head, err := s.engine.StageCheckout(fromOldServer(ctx), domain.RunID(req.GetKey()), true)
+		if err != nil {
+			return nil, gitStatus(err)
+		}
+		return &guestpb.StageReply{Tree: tree, Head: head}, nil
+	}
+	tree, head, before, err := s.engine.StageCommit(fromOldServer(ctx), domain.RunID(req.GetKey()))
 	if err != nil {
 		return nil, gitStatus(err)
 	}
-	return &guestpb.StageReply{Tree: tree, Head: head}, nil
+	return &guestpb.StageReply{Tree: tree, Head: head, Staged: before.Tree, StagedError: before.Problem}, nil
 }
 
 // unpackLimit is git's own transfer.unpackLimit.
@@ -158,6 +164,11 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 		tx.WriteString("prepare\ncommit\n")
 		if err := ownerGit(ctx, dir, strings.NewReader(tx.String()), "update-ref", "--stdin", "-m", first.GetReflogMessage()); err != nil {
 			return gitStatus(err)
+		}
+	}
+	for _, stash := range first.GetStashes() {
+		if err := ownerGit(ctx, dir, nil, "stash", "store", "--quiet", "--message", stash.GetMessage(), stash.GetCommit()); err != nil {
+			return gitStatus(fmt.Errorf("store stash %s: %w", stash.GetCommit(), err))
 		}
 	}
 	if tree := first.GetIndex(); tree != "" {

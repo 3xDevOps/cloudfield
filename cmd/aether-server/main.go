@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -362,6 +363,7 @@ type serveOptions struct {
 	// config is the config file as loadOptions read it, before flags.
 	config               map[string]string
 	dataDir              *string
+	operatorFile         *string
 	durableCommits       *bool
 	addr                 *string
 	webPort              *int
@@ -379,8 +381,10 @@ type serveOptions struct {
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
+	carryGitWork         *bool
 	agentUpdate          *bool
 	gitView              *bool
+	limitNotices         *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -405,6 +409,7 @@ type serveOptions struct {
 // --config itself, which selects the file rather than living in it.
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
+	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
 	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
@@ -443,8 +448,12 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.carryGitWork = fs.Bool("carry-git-work", false,
+		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
+	o.limitNotices = fs.Bool("limit-notices", false,
+		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -573,7 +582,12 @@ func serve(args []string) error {
 		drainMu.Unlock()
 		stopServe(errors.New("restarting for a server update"))
 	}
+	policy, err := operator.Open(*o.operatorFile, *o.dataDir)
+	if err != nil {
+		return err
+	}
 	srv, err := server.New(ctx, server.Config{
+		Operator:        policy,
 		DataDir:         *o.dataDir,
 		DurableCommits:  *o.durableCommits,
 		Addr:            *o.addr,
@@ -597,10 +611,13 @@ func serve(args []string) error {
 
 		AssistantMemory:  *o.assistantMemory,
 		AssistantScreens: *o.assistantScreens,
+		CarryGitWork:     *o.carryGitWork,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
 		GitView: *o.gitView,
+
+		LimitNotices: *o.limitNotices,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so

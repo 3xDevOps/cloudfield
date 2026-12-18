@@ -42,6 +42,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -103,6 +104,7 @@ func releaseImageTag(buildVersion string) string {
 // Config configures a Server. The zero value serves from DefaultDataDir on
 // DefaultAddr with the Docker runtime and all port forwards denied.
 type Config struct {
+	Operator *operator.Policy
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
 	DataDir        string
@@ -177,6 +179,10 @@ type Config struct {
 	// beyond the rule chip. It takes effect only while AssistantMemory is
 	// on.
 	AssistantScreens bool
+	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
+	// commit cannot hold goes to the session's private archive and comes
+	// back in its next sandbox. Off, its checkout is kept for that work.
+	CarryGitWork bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -225,6 +231,9 @@ type Config struct {
 	FirstEventGrace  time.Duration
 	StreamQuietGrace time.Duration
 	PollInterval     time.Duration
+	// LimitNotices is limit-notices: a session's agent is told of the
+	// limits the session runs into, and run.size answers.
+	LimitNotices     bool
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
@@ -486,6 +495,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:              s.bus,
 		EventLog:         s.log,
 		RemoveCheckout:   removeAgentFiles,
+		CarryGitWork:     cfg.CarryGitWork,
 		VM:               vmCheckouts,
 		View:             s.gitView,
 		Refusals:         s.db,
@@ -618,6 +628,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		Operator:       cfg.Operator,
 		DurableHistory: cfg.DurableCommits,
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
@@ -651,6 +662,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		FirstEventGrace:      cfg.FirstEventGrace,
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
+		LimitNotices:         cfg.LimitNotices,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
@@ -707,6 +719,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	workspaces := &workspaceDeletion{store: s.db, runs: s.sched, git: s.git, bus: s.bus, secrets: secrets}
 	sshCfg := sshd.Config{
+		Operator:        cfg.Operator,
 		Addr:            cfg.Addr,
 		HostKeyPath:     HostKeyPath(cfg.DataDir),
 		Store:           s.db,
@@ -843,7 +856,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
-		sshCfg.Services.Usage = quota.New(homes, logins)
+		usage := quota.New(homes, logins)
+		usage.Disabled = func() bool { return cfg.Operator.Current().Settings.UsageReads == "off" }
+		sshCfg.Services.Usage = usage
 	}
 	// The name the edge agent announces; an unreadable one leaves refusals
 	// unnamed.

@@ -72,6 +72,10 @@ type Config struct {
 	// mirrors. Production leaves it nil to use the system resolver; tests
 	// provide this narrow seam to avoid external DNS.
 	MirrorResolve MirrorResolveFunc
+	// CarryGitWork has a check for work a commit cannot carry copy what it
+	// can of that work to the session's private archive, so the checkout
+	// need not be kept for it.
+	CarryGitWork bool
 	// RemoveCheckout deletes a run checkout tree; nil uses os.RemoveAll.
 	RemoveCheckout func(ctx context.Context, path string) error
 	// VM, when set, puts every new session checkout on a disk of the
