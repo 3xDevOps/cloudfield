@@ -64,6 +64,9 @@ type Options struct {
 	StaleLimits func(now time.Time) []string
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
+	// Keys, when set, holds the identity and placement keys this Serve
+	// trusts for as long as it runs.
+	Keys *LiveKeys
 }
 
 type worker struct {
@@ -110,6 +113,10 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		return err
 	}
 	w := &worker{dataDir: dataDir, joined: joined, key: key, client: client, opts: opts}
+	if opts.Keys != nil {
+		opts.Keys.hold(&joined.trust)
+		defer opts.Keys.held.Store(nil)
+	}
 	w.denyListOwed = opts.ApplyDenyList != nil && joined.DenyListEnvelope != ""
 	if err = w.applyDenyList(ctx, time.Now()); err != nil {
 		slog.Warn("fleet deny list: not applied at start", "error", err)
@@ -209,6 +216,10 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	if err = j.save(w.dataDir); err != nil {
 		return false, err
 	}
+	// What was just written holds every key and floor this worker has.
+	if k := w.opts.Keys; k != nil && !k.holds(&j.trust) {
+		k.hold(&j.trust)
+	}
 	// The digest a report carries is read for it, and held to the fleet's
 	// build as the self-test held its own read: a report never says ready
 	// with a digest that did not pass.
@@ -293,6 +304,18 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		default:
 			keep(fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", d.Kind))
 		}
+	}
+	// Options.Keys answers from what is on disk, and holds this reply's
+	// keys and floors before a Check is handed them. A reply whose keys
+	// cannot be written does nothing else, and no key is answered with
+	// until a write holds.
+	if k := w.opts.Keys; k != nil && !k.holds(&j.trust) {
+		if err := j.save(w.dataDir); err != nil {
+			k.held.Store(nil)
+			keep(fmt.Errorf("keep the fleet's keys: %w", err))
+			return false, first
+		}
+		k.hold(&j.trust)
 	}
 	for _, d := range reply.Documents {
 		if d.Kind != signed.DenyList {
@@ -435,13 +458,9 @@ func (w *worker) hand(ctx context.Context, check Check, purpose string, kind sig
 	if check == nil {
 		return fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", kind)
 	}
-	var keys []ed25519.PublicKey
-	for _, c := range w.joined.keys(purpose, now) {
-		key, err := decodeKey(c.PublicKey)
-		if err != nil {
-			return fmt.Errorf("a %s key certificate: %w", purpose, err)
-		}
-		keys = append(keys, key)
+	keys, err := w.joined.publicKeys(purpose, now)
+	if err != nil {
+		return err
 	}
 	if len(keys) == 0 {
 		return fmt.Errorf("this machine holds no usable %s key for the %s", purpose, kind)
