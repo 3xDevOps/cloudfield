@@ -125,6 +125,11 @@ message CreateReply {
 
 message EndRequest {
   string vm_id = 1;
+  // The generation of the VM to end, at least 1. A VM of another
+  // generation is left as it is, and the call answers as for a VM that
+  // does not exist: a repeat of an earlier End never ends the VM that took
+  // the id since.
+  int64 generation = 2;
 }
 
 message EndReply {

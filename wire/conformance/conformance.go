@@ -76,6 +76,7 @@ func Run(t *testing.T, p Peer) {
 	t.Run("RefusedCreates", s.refusedCreates)
 	t.Run("RefusedGrants", s.refusedGrants)
 	t.Run("CreateRepeatEnd", s.createRepeatEnd)
+	t.Run("EndAfterReplacement", s.endAfterReplacement)
 	t.Run("Process", s.process)
 	t.Run("ReadFromOffset", s.readFromOffset)
 	t.Run("Signal", s.signal)
@@ -85,8 +86,22 @@ func Run(t *testing.T, p Peer) {
 	t.Run("NothingLeft", s.nothingLeft)
 }
 
+// vms is the worker's VM calls, an End sent with the generation of the VM
+// it names unless the case set one.
 func (s suite) vms(t testing.TB) workerv1.VMsClient {
-	return workerv1.NewVMsClient(s.p.Conn(t))
+	return endAtGeneration{workerv1.NewVMsClient(s.p.Conn(t)), s.made}
+}
+
+type endAtGeneration struct {
+	workerv1.VMsClient
+	made *sync.Map
+}
+
+func (c endAtGeneration) End(ctx context.Context, r *workerv1.EndRequest, opts ...grpc.CallOption) (*workerv1.EndReply, error) {
+	if g, ok := c.made.Load(r.GetVmId()); ok && r.GetGeneration() == 0 {
+		r.Generation = g.(int64)
+	}
+	return c.VMsClient.End(ctx, r, opts...)
 }
 
 // processes is the worker's process calls, each sent with the generation
@@ -186,7 +201,17 @@ func (s suite) createWith(t *testing.T, req *workerv1.CreateRequest) *workerv1.V
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), s.p.Boot)
 		defer cancel()
-		if _, err := s.vms(t).End(ctx, &workerv1.EndRequest{VmId: id}); err != nil {
+		end := &workerv1.EndRequest{VmId: id}
+		// A create that got no answer made its VM, if it made one, at the
+		// generation of its grant.
+		if _, made := s.made.Load(id); !made {
+			grant, err := placementv1.Open(req.GetGrant(), s.p.Key.Public().(ed25519.PublicKey))
+			if err != nil {
+				return
+			}
+			end.Generation = grant.Generation
+		}
+		if _, err := s.vms(t).End(ctx, end); err != nil {
 			t.Errorf("end %s: %v", id, err)
 		}
 	})
@@ -401,6 +426,80 @@ func (s suite) createRepeatEnd(t *testing.T) {
 	wantCode(t, "start in an ended VM", err, codes.NotFound)
 }
 
+// endAfterReplacement: an End names the generation it ends. One that names
+// a generation the VM does not have, as the repeat of an End does once the
+// id has a new VM, ends nothing.
+func (s suite) endAfterReplacement(t *testing.T) {
+	const id = "replace1"
+	first := s.create(t, id, 600)
+	end := func(generation int64) (*workerv1.EndReply, error) {
+		return workerv1.NewVMsClient(s.p.Conn(t)).End(within(t, s.p.Boot), &workerv1.EndRequest{VmId: id, Generation: generation})
+	}
+	for _, generation := range []int64{0, -1} {
+		_, err := end(generation)
+		wantCode(t, "end at a generation below 1", err, codes.InvalidArgument)
+	}
+	if got := s.listed(t)[id]; got.GetGeneration() != first.GetGeneration() {
+		t.Fatalf("after ends that name no generation, list shows %v", got)
+	}
+	if ended, err := end(first.GetGeneration()); err != nil || !ended.GetExisted() {
+		t.Fatalf("end at the VM's generation answered %v, %v", ended, err)
+	}
+	second := s.create(t, id, 600)
+	if second.GetGeneration() <= first.GetGeneration() {
+		t.Fatalf("the VM that took the id is of generation %d, after %d", second.GetGeneration(), first.GetGeneration())
+	}
+	s.start(t, id, "p1", `echo up; exec sleep 600`)
+	for _, generation := range []int64{first.GetGeneration(), second.GetGeneration() + 1} {
+		if ended, err := end(generation); err != nil || ended.GetExisted() {
+			t.Errorf("end at generation %d of a VM of generation %d answered %v, %v: want success with existed unset", generation, second.GetGeneration(), ended, err)
+		}
+	}
+	if got := s.listed(t)[id]; got.GetGeneration() != second.GetGeneration() || got.GetState() != workerv1.VMState_VM_STATE_RUNNING {
+		t.Errorf("after ends at other generations, list shows %v", got)
+	}
+	if state, err := s.processes(t).Status(within(t, time.Minute), &workerv1.StatusRequest{VmId: id, ProcessId: "p1"}); err != nil || state.GetExited() {
+		t.Errorf("after ends at other generations, the VM's process is %v, %v", state, err)
+	}
+	if ended, err := end(second.GetGeneration()); err != nil || !ended.GetExisted() {
+		t.Errorf("end at the VM's generation answered %v, %v", ended, err)
+	}
+}
+
+// readSome reads at most max bytes of stream at offset, again until a
+// byte arrives, and fails when the answer starts anywhere else.
+func (s suite) readSome(t *testing.T, vm, process string, stream workerv1.Stream, offset int64, max uint32) []byte {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		reply, err := s.processes(t).Read(within(t, time.Minute), &workerv1.ReadRequest{VmId: vm, ProcessId: process, Stream: stream, Offset: offset, MaxBytes: max, WaitMillis: 2000})
+		if err != nil {
+			t.Fatalf("read %s of %s at %d: %v", stream, process, offset, err)
+		}
+		if reply.GetOffset() != offset || len(reply.GetData()) > int(max) {
+			t.Fatalf("read of at most %d bytes of %s of %s at %d answered %d bytes from offset %d", max, stream, process, offset, len(reply.GetData()), reply.GetOffset())
+		}
+		if len(reply.GetData()) > 0 {
+			return reply.GetData()
+		}
+		if reply.GetEof() || time.Now().After(deadline) {
+			t.Fatalf("read %s of %s at %d: no byte, eof %t", stream, process, offset, reply.GetEof())
+		}
+	}
+}
+
+// readExactly reads the n bytes of stream from offset and never asks for,
+// or acknowledges, a byte past them: a read may answer with fewer bytes
+// than it was asked for.
+func (s suite) readExactly(t *testing.T, vm, process string, stream workerv1.Stream, offset int64, n int) []byte {
+	t.Helper()
+	var got []byte
+	for len(got) < n {
+		got = append(got, s.readSome(t, vm, process, stream, offset+int64(len(got)), uint32(n-len(got)))...)
+	}
+	return got
+}
+
 // readAll reads stream from offset until want bytes arrived or the stream
 // ended, and returns them with the offset after them.
 func (s suite) readAll(t *testing.T, vm, process string, stream workerv1.Stream, offset int64, want int) ([]byte, int64, bool) {
@@ -500,14 +599,21 @@ func (s suite) process(t *testing.T) {
 
 func (s suite) readFromOffset(t *testing.T) {
 	const vm = "offset1"
+	const out = workerv1.Stream_STREAM_STDOUT
 	s.create(t, vm, 600)
 	s.start(t, vm, "p1", `printf 0123456789; cat >/dev/null`)
-	s.readAll(t, vm, "p1", workerv1.Stream_STREAM_STDOUT, 0, 10)
+	if got := s.readExactly(t, vm, "p1", out, 0, 4); string(got) != "0123" {
+		t.Fatalf("the first 4 bytes are %q", got)
+	}
+	// A read that got no answer is sent again: nothing past offset 4 is
+	// acknowledged, so the worker still holds the bytes from there.
 	for range 2 {
-		reply, err := s.processes(t).Read(within(t, time.Minute), &workerv1.ReadRequest{VmId: vm, ProcessId: "p1", Stream: workerv1.Stream_STREAM_STDOUT, Offset: 4, MaxBytes: 3})
-		if err != nil || reply.GetOffset() != 4 || !bytes.Equal(reply.GetData(), []byte("456")) || reply.GetEof() {
-			t.Errorf("read of 3 bytes at 4 answered %v, %v: want 456 at 4", reply, err)
+		if got := s.readSome(t, vm, "p1", out, 4, 3); !bytes.HasPrefix([]byte("456"), got) {
+			t.Fatalf("a read of at most 3 bytes at 4 answered %q: want the start of 456", got)
 		}
+	}
+	if got := s.readExactly(t, vm, "p1", out, 4, 6); string(got) != "456789" {
+		t.Fatalf("the bytes from 4 are %q", got)
 	}
 	began := time.Now()
 	reply, err := s.processes(t).Read(within(t, time.Minute), &workerv1.ReadRequest{VmId: vm, ProcessId: "p1", Stream: workerv1.Stream_STREAM_STDOUT, Offset: 10, WaitMillis: 300})
