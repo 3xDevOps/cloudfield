@@ -59,7 +59,7 @@ func TestMemoryPullRefusesALink(t *testing.T) {
 	if err := os.Symlink(elsewhere, dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, given := range []string{dir, dir + "/"} {
+	for _, given := range []string{dir, dir + "/", dir + "/."} {
 		err := memoryPull(c, given, false, &strings.Builder{})
 		if err == nil || err.Error() != given+" is a link; pull into a new folder" {
 			t.Fatalf("pull into %s = %v", given, err)
@@ -67,6 +67,22 @@ func TestMemoryPullRefusesALink(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 || export.params() != nil {
 		t.Fatalf("a refused pull wrote %d entries, exported %s", len(entries), export.params())
+	}
+}
+
+func TestMemoryPullThroughALinkedParent(t *testing.T) {
+	export := &fakeReply{result: protocol.MemoryExportResult{Files: []protocol.MemoryFile{{Path: "lessons/flaky-ci.md", Content: "retry once"}}}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemoryExportFolder: export})
+	elsewhere := t.TempDir()
+	parent := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(elsewhere, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := memoryPull(c, filepath.Join(parent, "memory"), false, &strings.Builder{}); err != nil {
+		t.Fatalf("pull under a linked parent = %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(elsewhere, "memory", "lessons", "flaky-ci.md")); err != nil || string(got) != "retry once" {
+		t.Fatalf("file = %q, %v", got, err)
 	}
 }
 
