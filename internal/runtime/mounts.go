@@ -50,6 +50,9 @@ type MountPolicy struct {
 	// caller vouches for the pair's provenance; the child must appear after
 	// its parent in the mount list.
 	AllowedNestings map[string]string
+	// HiddenAnywhere allows Hidden on a mount that is no overlay: only a
+	// session VM's file service answers such a path as absent.
+	HiddenAnywhere bool
 }
 
 // ValidateMounts checks every mount against policy and reports the first
@@ -162,7 +165,7 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 				return fmt.Errorf("runtime: mount %d: %w", i, err)
 			}
 		}
-		if err := validateHidden(m); err != nil {
+		if err := validateHidden(m, policy.HiddenAnywhere); err != nil {
 			return fmt.Errorf("runtime: mount %d: %w", i, err)
 		}
 		if worktreeHost != "" && (mounted == worktreeHost ||

@@ -12,11 +12,11 @@ import (
 	"syscall"
 )
 
-func validateHidden(m Mount) error {
+func validateHidden(m Mount, anywhere bool) error {
 	if m.Hidden == "" {
 		return nil
 	}
-	if m.Overlay == "" {
+	if m.Overlay == "" && !anywhere {
 		return errors.New("hidden paths need an overlay mount")
 	}
 	for _, h := range m.HiddenPaths() {

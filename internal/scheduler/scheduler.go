@@ -151,6 +151,14 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	// ScopedSessions gives a session less of its member and its machine: a
+	// home of its own with only the running agent's login, conversations,
+	// settings and program from the member home, a GitHub token for the
+	// workspace's repository from RepositoryTokens in place of the member's
+	// own login, and no memory saved to disk at VMUnloadAfter, where its VM
+	// is stopped with its disks kept. It needs session VMs and a
+	// VMUnloadAfter above zero.
+	ScopedSessions bool
 	// RunReleaseAfter is how long an open session goes without use before
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.
