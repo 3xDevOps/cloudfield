@@ -194,10 +194,11 @@ func (f *service) linked() *Sessions {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	s, err := StartLinked(f.t.Context(), f.dir, joined, f.machine, func() error { return f.unready })
+	s, err := StartLinked(f.t.Context(), f.dir, joined, f.machine)
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	s.LocalReady(true)
 	return s
 }
 
@@ -232,12 +233,15 @@ func TestALinkOutlastsTheFleetLinkAndNotTheSessionPath(t *testing.T) {
 		t.Error("a VM may start for a team the fleet link did not assign")
 	}
 
-	f.unready = errors.New("the self-test found no /dev/kvm")
-	if err = s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "no /dev/kvm") {
+	s.LocalReady(false)
+	if err = s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
 		t.Errorf("a VM on a machine whose self-test refuses it: %v", err)
 	}
 	acts("on a machine whose self-test refuses it")
-	f.unready = nil
+	if _, err = f.open(s, teamA, testKey(15)); err != nil {
+		t.Errorf("a link on a machine whose self-test refuses it: %v", err)
+	}
+	s.LocalReady(true)
 
 	f.srv.Close()
 	acts("with the fleet service out of reach")

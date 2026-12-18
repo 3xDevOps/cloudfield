@@ -34,11 +34,6 @@ type Parts struct {
 	// Enforcer holds each team on this machine to what the operator's
 	// documents say.
 	Enforcer workercheck.Enforcer
-	// Ready is nil while this machine's own self-test, run by the fleet
-	// link that serves it now, says it may take a new VM: not before that
-	// test, not once it refused, not while the machine drains. It answers
-	// from this process, never from a file an earlier one left.
-	Ready func() error
 }
 
 func (p Parts) check() error {
@@ -52,9 +47,6 @@ func (p Parts) check() error {
 	if p.Enforcer == nil {
 		missing = append(missing, "what holds a team to its limits")
 	}
-	if p.Ready == nil {
-		missing = append(missing, "what says its self-test passed")
-	}
 	if len(missing) != 0 {
 		return fmt.Errorf("fleet sessions: this machine lacks %s", strings.Join(missing, ", "))
 	}
@@ -65,7 +57,6 @@ func (p Parts) check() error {
 type Sessions struct {
 	worker *workercheck.Worker
 	limits *applied
-	ready  func() error
 	// keys is set by StartLinked: the keys the fleet link's Serve trusts.
 	keys *fleetlink.LiveKeys
 
@@ -76,7 +67,9 @@ type Sessions struct {
 	// fleet link holds: the link writes a list before it hands it on, so
 	// what the checks hold may be older.
 	denyOwed bool
-	closed   bool
+	// localReady is what LocalReady last took. Nothing else sets it.
+	localReady bool
+	closed     bool
 }
 
 // applied is the Enforcer the checks act through, and which teams it now
@@ -142,16 +135,16 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if err = w.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("fleet sessions: put back in force what this machine holds: %w", err)
 	}
-	return &Sessions{worker: w, limits: limits, ready: parts.Ready, denyOwed: joined.DenyListEnvelope != ""}, nil
+	return &Sessions{worker: w, limits: limits, denyOwed: joined.DenyListEnvelope != ""}, nil
 }
 
 // StartLinked is Start with the keys the fleet link's Serve trusts, for
 // the one Serve at a time that runs with the Options of what it returns.
 // While none runs, or the one that does could not keep its keys, no
 // controller opens a link. A link opened earlier goes on.
-func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, ready func() error) (*Sessions, error) {
+func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer) (*Sessions, error) {
 	keys := &fleetlink.LiveKeys{}
-	s, err := Start(ctx, dataDir, joined, Parts{Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer, Ready: ready})
+	s, err := Start(ctx, dataDir, joined, Parts{Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer})
 	if err != nil {
 		return nil, err
 	}
@@ -172,14 +165,29 @@ func (s *Sessions) Options(opts fleetlink.Options) fleetlink.Options {
 }
 
 func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
-	s.mu.Lock()
-	s.denyOwed = true
-	s.mu.Unlock()
+	s.DenyListPending(true)
 	err := s.worker.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
+	s.DenyListPending(err != nil)
+	return err
+}
+
+// DenyListPending takes whether the checks have yet to take the deny list
+// the fleet link holds. It waits for a link that is being opened, so none
+// opens across it.
+func (s *Sessions) DenyListPending(pending bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.denyOwed = err != nil
-	return err
+	s.denyOwed = pending
+}
+
+// LocalReady takes whether this machine's own self-test, as the fleet
+// link that serves it now ran it, lets the machine take a new VM. Until
+// it took true, and after it took false, no VM starts. It bears on
+// nothing else: documents, links and the calls of a VM that is here go on.
+func (s *Sessions) LocalReady(ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.localReady = ready
 }
 
 // open is nil until Close, while the checks hold the deny list the fleet
@@ -260,13 +268,13 @@ func (s *Sessions) Team(ctx context.Context) (teamkey.Key, error) {
 // again from its record does not.
 func (s *Sessions) MayStart(team teamkey.Key) error {
 	s.mu.Lock()
-	err := s.open()
+	ready, err := s.localReady, s.open()
 	s.mu.Unlock()
-	if err != nil {
+	switch {
+	case err != nil:
 		return err
-	}
-	if err = s.ready(); err != nil {
-		return fmt.Errorf("fleet sessions: this machine takes no new VM: %w", err)
+	case !ready:
+		return errors.New("fleet sessions: this machine's self-test has not said it may take a new VM")
 	}
 	s.limits.mu.Lock()
 	defer s.limits.mu.Unlock()

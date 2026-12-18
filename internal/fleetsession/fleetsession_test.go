@@ -104,8 +104,6 @@ type bench struct {
 	placement ed25519.PrivateKey
 	machine   *machine
 	now       time.Time
-	// unready is what the machine's self-test says against a new VM.
-	unready error
 }
 
 func newBench(t *testing.T) *bench {
@@ -120,7 +118,7 @@ func newBench(t *testing.T) *bench {
 }
 
 func (b *bench) parts() Parts {
-	return Parts{Identity: keys(b.identity), Placement: keys(b.placement), Enforcer: b.machine, Ready: func() error { return b.unready }}
+	return Parts{Identity: keys(b.identity), Placement: keys(b.placement), Enforcer: b.machine}
 }
 
 func (b *bench) start() *Sessions {
@@ -129,6 +127,7 @@ func (b *bench) start() *Sessions {
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	s.LocalReady(true)
 	return s
 }
 
@@ -215,7 +214,6 @@ func TestAMachineThatLacksAPartHasNoSessionPath(t *testing.T) {
 		"the identity keys in force":      func(p *Parts) { p.Identity = nil },
 		"the placement keys in force":     func(p *Parts) { p.Placement = nil },
 		"what holds a team to its limits": func(p *Parts) { p.Enforcer = nil },
-		"what says its self-test passed":  func(p *Parts) { p.Ready = nil },
 	} {
 		parts := b.parts()
 		strip(&parts)
@@ -223,7 +221,7 @@ func TestAMachineThatLacksAPartHasNoSessionPath(t *testing.T) {
 			t.Errorf("start without %s = %v", name, err)
 		}
 	}
-	if _, err := Start(t.Context(), b.dir, b.joined, Parts{}); err == nil || strings.Count(err.Error(), ",") != 3 {
+	if _, err := Start(t.Context(), b.dir, b.joined, Parts{}); err == nil || strings.Count(err.Error(), ",") != 2 {
 		t.Errorf("start with no part = %v", err)
 	}
 	unnamed := &fleetlink.Joined{WorkerID: testWorker}
@@ -353,11 +351,11 @@ func TestNoVMStartsForATeamHeldToNoLimits(t *testing.T) {
 		t.Error("team A's limits let team B start")
 	}
 	// The limits stand and the machine's self-test does not.
-	b.unready = errors.New("the self-test has not run")
-	if err := s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "the self-test has not run") {
-		t.Errorf("a VM on a machine whose self-test did not pass: %v", err)
+	s.LocalReady(false)
+	if err := s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
+		t.Errorf("a VM on a machine whose self-test refused it: %v", err)
 	}
-	b.unready = nil
+	s.LocalReady(true)
 
 	// Limits the machine did not take hold the team to nothing.
 	b.machine.mu.Lock()
@@ -370,9 +368,17 @@ func TestNoVMStartsForATeamHeldToNoLimits(t *testing.T) {
 		t.Error("a VM may start after limits the machine did not take")
 	}
 
-	// A restart knows only what it put back in force itself.
+	// A restart knows only what it put back in force itself, and nothing
+	// of a self-test before it.
 	b.machine = &machine{}
-	again := b.start()
+	again, err := Start(t.Context(), b.dir, b.joined, b.parts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = again.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
+		t.Errorf("a VM after a restart, before any self-test: %v", err)
+	}
+	again.LocalReady(true)
 	if err := again.MayStart(teamA); err != nil {
 		t.Errorf("after a restart that put the limits back: %v", err)
 	}
@@ -504,5 +510,23 @@ func TestARestartThatFailsForOneTeamHasNoSessionPath(t *testing.T) {
 	}
 	if got := b.machine.done(); !slices.Equal(got, []string{"settings", "limits " + min(teamA, teamB)}) {
 		t.Errorf("the start put in force %v before it failed", got)
+	}
+}
+
+// While the fleet link says its deny list is yet to be taken, no link
+// opens, whatever the checks hold.
+func TestNoLinkOpensWhileADenyListIsPending(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	if err := b.assign(s, teamA, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	s.DenyListPending(true)
+	if _, err := b.open(s, teamA, testKey(11)); err == nil || !strings.Contains(err.Error(), "deny list") {
+		t.Errorf("a link while a deny list is pending: %v", err)
+	}
+	s.DenyListPending(false)
+	if _, err := b.open(s, teamA, testKey(11)); err != nil {
+		t.Errorf("a link once no deny list is pending: %v", err)
 	}
 }
