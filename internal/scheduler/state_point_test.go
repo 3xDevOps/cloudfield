@@ -209,7 +209,7 @@ func TestLiveStatePointSchedule(t *testing.T) {
 		t.Fatalf("periodic capture: %d clones and %d points", vm.clones, len(points.points))
 	}
 	p := points.points[0]
-	if p.Generation != 2 || p.Wake != 3 || p.Clean || p.Run != run.ID {
+	if p.Generation != 2 || p.Wake != 3 || !p.Live || p.Clean || p.Run != run.ID {
 		t.Fatalf("incorrect live point: %+v", p)
 	}
 	turn := func() {

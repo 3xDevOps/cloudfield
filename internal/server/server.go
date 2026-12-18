@@ -635,6 +635,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
 		}
+		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
 	if s.sched, err = scheduler.New(scheduler.Config{

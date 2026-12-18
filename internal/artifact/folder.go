@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
 )
 
 const BlockSize = 4 << 20
@@ -35,6 +37,7 @@ func (d *Digest) UnmarshalText(b []byte) error {
 // A Folder belongs to one team. The caller supplies the team's encryption
 // key and a directory on the controller's persistent volume.
 type Folder struct {
+	Ledger    *disk.Ledger
 	transfers sync.RWMutex
 	dir       string
 	aead      cipher.AEAD
@@ -80,6 +83,10 @@ func (s *Folder) path(d Digest) string {
 // Put never replaces a block, even when another transfer wins the race.
 // Existing bytes must pass the same check as a fresh transfer.
 func (s *Folder) Put(ctx context.Context, d Digest, data []byte) error {
+	return s.put(ctx, d, data, disk.Save)
+}
+
+func (s *Folder) put(ctx context.Context, d Digest, data []byte, class disk.Class) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -90,6 +97,13 @@ func (s *Folder) Put(ctx context.Context, d Digest, data []byte) error {
 		return s.Durable(ctx, d)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	if s.Ledger != nil {
+		release, err := s.Ledger.Book(class, uint64(len(data)+s.aead.Overhead()), "a session recovery block")
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	f, err := os.CreateTemp(s.dir, ".put-")
 	if err != nil {

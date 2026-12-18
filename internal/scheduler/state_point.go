@@ -232,7 +232,7 @@ func (s *Scheduler) takeLivePoint(ctx context.Context, entry *supervised) (time.
 }
 
 func (s *Scheduler) cloneState(ctx context.Context, run domain.RunID, cid runtime.ID) (*os.File, []string, artifact.Capture, error) {
-	c := artifact.Capture{Run: run, At: time.Now().UTC()}
+	c := artifact.Capture{Run: run, At: time.Now().UTC(), Live: true}
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil || r.Spare || elsewhere(r) {
 		return nil, nil, c, err
