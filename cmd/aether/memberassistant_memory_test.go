@@ -59,9 +59,11 @@ func TestMemoryPullRefusesALink(t *testing.T) {
 	if err := os.Symlink(elsewhere, dir); err != nil {
 		t.Fatal(err)
 	}
-	err := memoryPull(c, dir, false, &strings.Builder{})
-	if err == nil || err.Error() != dir+" is a link; pull into a new folder" {
-		t.Fatalf("pull into a link = %v", err)
+	for _, given := range []string{dir, dir + "/"} {
+		err := memoryPull(c, given, false, &strings.Builder{})
+		if err == nil || err.Error() != given+" is a link; pull into a new folder" {
+			t.Fatalf("pull into %s = %v", given, err)
+		}
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 || export.params() != nil {
 		t.Fatalf("a refused pull wrote %d entries, exported %s", len(entries), export.params())
