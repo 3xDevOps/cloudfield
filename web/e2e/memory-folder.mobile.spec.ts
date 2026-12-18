@@ -43,6 +43,6 @@ test('a phone exports its memory and pushes a zip with an edit and a new file', 
   const { entry: edited } = await a.api.rpc<{ entry: { body: string; source: string; trust: string } }>('assistant.memory.read', { id: entry.id })
   expect(edited).toMatchObject({ body: 'Tag after three green runs.', source: 'import', trust: 'person' })
   await section.getByRole('button', { name: 'Review' }).tap()
-  await expect(page.getByRole('heading', { name: 'Quarantined' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Quarantined', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: /context\/rollback\.md/ })).toBeVisible()
 })
