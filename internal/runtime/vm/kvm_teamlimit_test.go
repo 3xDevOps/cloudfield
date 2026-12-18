@@ -470,6 +470,9 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 
 	vms := &teamMemoryVMs{t: t, b: b, grower: grower, pausedSince: pausedSince}
 	guard := &teamlimit.CapGuard{Settings: settings, Slice: b.slice, VMs: vms}
+	if err := guard.AfterCap(t.Context(), b.key, limits.MemoryBytes); err != nil {
+		t.Fatal(err)
+	}
 	var peak uint64
 	deadline := time.Now().Add(4 * time.Minute)
 	for len(vms.frozen) == 0 {
@@ -478,7 +481,7 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 		}
 		time.Sleep(250 * time.Millisecond)
 		peak = max(peak, b.usage(t).MemoryBytes)
-		if err := guard.BeforeCap(t.Context(), b.key, limits.MemoryBytes); err != nil {
+		if err := guard.Check(t.Context(), b.key); err != nil {
 			if !errors.Is(err, teamlimit.ErrPending) {
 				t.Fatal(err)
 			}
@@ -512,9 +515,18 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 		}
 	}
 
-	b.apply(t, teamlimit.Settings{}, teamlimit.Limits{})
-	if err := b.e.thaw(grower); err != nil {
+	if err := guard.BeforeCap(t.Context(), b.key, 0); err != nil {
 		t.Fatal(err)
+	}
+	if !b.e.frozen(grower) {
+		t.Fatalf("%s thawed before the cap was lifted", grower)
+	}
+	b.apply(t, teamlimit.Settings{}, teamlimit.Limits{})
+	if err := guard.AfterCap(t.Context(), b.key, 0); err != nil {
+		t.Fatal(err)
+	}
+	if b.e.frozen(grower) {
+		t.Fatalf("%s is still frozen after the cap was lifted", grower)
 	}
 	if out, code := vmRun(t, b.e, grower, "true"); code != 0 {
 		t.Errorf("the VM that was frozen does not answer after its thaw: %d %s", code, out)
