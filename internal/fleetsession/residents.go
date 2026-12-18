@@ -3,12 +3,14 @@ package fleetsession
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
@@ -95,4 +97,46 @@ func (r *Residents) Group(ctx context.Context, _ *hostpb.GroupRequest) (*hostpb.
 		return nil, refused(err)
 	}
 	return nil, status.Error(codes.Unimplemented, "this machine's VMs are no one controller's to freeze, thaw or read as a group")
+}
+
+// Guests is the VMs a controller may open a stream into on l, for the
+// hosttunnel.Host of l's connection alone: its own, at the generation both
+// the worker's checks and the machine record. vsock is vm.Host.VsockPath.
+// A session of another team, of the team's other controller and one
+// nobody has are refused alike, and no answer carries a path of the
+// machine. A stream that is open ends with the connection, which the
+// link's shut closes.
+func (r *Residents) Guests(l *workercheck.Link, vsock func(key string) (string, error)) hosttunnel.VMs {
+	return guests{residents: r, ctx: WithLink(context.Background(), l), vsock: vsock}
+}
+
+type guests struct {
+	residents *Residents
+	ctx       context.Context
+	vsock     func(key string) (string, error)
+}
+
+func (g guests) Vsock(run string, generation int64) (string, error) {
+	l, err := g.residents.sessions.link(g.ctx)
+	if err != nil {
+		return "", fmt.Errorf("this link speaks for no team: %w", err)
+	}
+	record, err := g.residents.sessions.worker.VM(l, run)
+	switch {
+	case errors.Is(err, workercheck.ErrNoSuchSession):
+		return "", errors.New("no such session")
+	case err != nil:
+		return "", fmt.Errorf("this link speaks for no team: %w", err)
+	case generation != record.Generation:
+		return "", fmt.Errorf("the session is at generation %d here, not %d", record.Generation, generation)
+	}
+	key, err := g.residents.teams.VMKey(g.ctx, run, generation)
+	if err != nil {
+		return "", fmt.Errorf("the session has no VM of generation %d on this machine", generation)
+	}
+	path, err := g.vsock(key)
+	if err != nil {
+		return "", errors.New("this machine cannot reach the session's VM")
+	}
+	return path, nil
 }

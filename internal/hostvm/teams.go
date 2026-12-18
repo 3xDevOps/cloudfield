@@ -191,6 +191,20 @@ func (t *Teams) Sessions(ctx context.Context, generations map[string]int64) ([]*
 	return vms, nil
 }
 
+// VMKey is the engine's key of the VM that session run of the team of
+// ctx's link has here at exactly generation, and an error when it has none
+// at that generation.
+func (t *Teams) VMKey(ctx context.Context, run string, generation int64) (string, error) {
+	s, sc, err := t.team(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !sc.fits(run) || generation < 1 || s.gens.get(run) != generation {
+		return "", fmt.Errorf("session %s has no VM of generation %d on this machine", run, generation)
+	}
+	return sc.key(run), nil
+}
+
 // scope names what one team has on the machine. A team key holds no "-",
 // so no team's names start with another's, and none starts with "run-" as
 // the names of a machine that keeps no teams apart do.
