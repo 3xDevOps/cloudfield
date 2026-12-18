@@ -48,6 +48,9 @@ type Usage struct {
 	// Sessions are taken per reading, largest first, and overlap every
 	// category above.
 	Sessions []Session
+
+	cappedWarnings   int
+	vanishedWarnings int
 }
 
 // Session is what one session holds of the disk: its sandbox at the
@@ -155,9 +158,9 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 	sort.SliceStable(top, func(i, j int) bool { return top[i].Name() == reposDir && top[j].Name() != reposDir })
 	var roots []string
 	for _, dir := range top {
-		// WalkDir stats its root and would follow even an in-tree symlink.
-		// ReadDir metadata does not follow links, so skip them before walking.
-		if dir.Type()&fs.ModeSymlink != 0 || only != nil && !slices.Contains(only, dir.Name()) {
+		// WalkDir opens its root to stat it. Skip links, sockets and other
+		// special files before that open can follow a link, fail or block.
+		if !dir.IsDir() && !dir.Type().IsRegular() || only != nil && !slices.Contains(only, dir.Name()) {
 			continue
 		}
 		roots = append(roots, dir.Name())
@@ -229,10 +232,17 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 				}
 			}
 			if err != nil {
-				e.Uncounted = e.Uncounted || errors.Is(err, errTooDeep) || errors.Is(err, errTooMany)
+				capped := errors.Is(err, errTooDeep) || errors.Is(err, errTooMany)
+				e.Uncounted = e.Uncounted || capped
 				e.Error = measurementError(err)
 				warning := kind + ": partial measurement: " + e.Error
 				if !warnings[warning] {
+					switch {
+					case capped:
+						u.cappedWarnings++
+					case errors.Is(err, fs.ErrNotExist):
+						u.vanishedWarnings++
+					}
 					warnings[warning] = true
 					u.Warnings = append(u.Warnings, warning)
 				}

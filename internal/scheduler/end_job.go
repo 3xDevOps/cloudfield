@@ -269,8 +269,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	// The guest of a VM that does not run answers nothing: the helpers
 	// beside its session are ended once the save has booted it.
 	down := asleep || entry.exitObserved
+	paused := entry.paused
 	s.mu.Unlock()
-	if !helper && !spare && !down && !s.endHelpersOf(ctx, entry, &intent, false) {
+	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused) {
 		return
 	}
 	if intent.Disk && cid != "" && !asleep && !frozen && !helper {
@@ -779,5 +780,6 @@ func (s *Scheduler) dropRecord(ctx context.Context, entry *supervised) {
 		s.syncRunUserReservationsLocked()
 	}
 	s.mu.Unlock()
+	s.noteAwake("ended")
 	s.publishSleep(entry)
 }

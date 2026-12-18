@@ -374,10 +374,25 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
+	var awake awakeHold
 	if sp == nil {
 		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
 			return nil, err
 		}
+		if err = s.checkCPUFloor(ctx, opts.Limits); err != nil {
+			return nil, err
+		}
+		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
+		if opts.Scheduled {
+			if err = s.scheduledInTime(ctx, ask); err != nil {
+				return nil, err
+			}
+		}
+		if awake, err = s.admitLaunch(ctx, ask); err != nil {
+			return nil, err
+		}
+		// The session's record shows it awake once the launch returns.
+		defer awake.release()
 	}
 	if sp != nil || reserved != "" || s.cfg.Helpers == nil {
 		// A spare, and a subsession reserved under one, has a VM of its own.
@@ -393,7 +408,16 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if opts, err = s.launchBranch(ctx, run, opts); err != nil {
 			return nil, err
 		}
-		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, opts)
+		// The claim is the member's session from the moment its row is
+		// theirs, whatever fails after: it counts as a start from there.
+		claim := opts
+		claim.Created = func(id domain.RunID) {
+			awake.name(id)
+			if opts.Created != nil {
+				opts.Created(id)
+			}
+		}
+		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, claim)
 		if claimed != nil && !opts.Scheduled {
 			target = &kind
 		}
@@ -486,6 +510,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		opts.Created(run.ID)
 	}
 	launched = run.ID
+	awake.name(run.ID)
 	if opts.Admitted != nil {
 		opts.Admitted()
 	}
@@ -551,6 +576,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		}
 		return err
 	}
+	s.noteUsage("start")
 	run.Status = domain.RunProvisioning
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
 		if held, ok := errors.AsType[*carry.HeldError](err); ok && s.holdLaunch(ctx, entry, err) {
@@ -1364,7 +1390,7 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 		delete(s.runs, run.ID)
 	}
 	s.mu.Unlock()
-
+	s.noteUsage("start failed")
 }
 
 // freshen re-reads the run so callers see the row exactly as persisted

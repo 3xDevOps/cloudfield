@@ -40,7 +40,7 @@ import { errorSentence, message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
-import { canResumeOpen } from '@/lib/resume'
+import { canResumeOpen, resumeWaitNotice } from '@/lib/resume'
 import { exporting, exportSession } from '@/lib/session-export'
 import { shellQuote } from '@/lib/shell'
 import { discardFeature, releaseFeature, resumeBackgroundFeature, sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
@@ -283,8 +283,20 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   const mayProtect = allowed('protect', self, target)
   const list: Command[] = []
 
+  // Only the wait ends: a press that lands after the session resumed pauses nothing.
+  if (maySteer && run.resume_waiting) {
+    list.push({
+      id: 'stop-waiting',
+      label: 'Stop waiting',
+      Icon: Square,
+      value: 'cancel resume queue free session',
+      done: 'Stopped waiting',
+      failed: 'Stop waiting',
+      perform: (d) => d.api.runStopWaiting(id),
+    })
+  }
   // A delete pending on the run may yet remove it.
-  if (maySteer && !ctx.predicting && canResumeEnded(run, cap)) {
+  if (maySteer && !run.resume_waiting && !ctx.predicting && canResumeEnded(run, cap)) {
     // The server refuses to reopen a subsession whose parent ended unless the person chose how.
     const held = serves(sandboxFeature) && outcomeHeld(run)
     // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
@@ -337,7 +349,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   }
 
   if (!finished && maySteer) {
-    if (paused === true || canResumeOpen(run)) {
+    if (!run.resume_waiting && (paused === true || canResumeOpen(run))) {
       list.push({
         id: 'resume',
         label: 'Resume session',
@@ -998,7 +1010,9 @@ async function settle(done: string, failed: string, runID: string, attempt: () =
     return
   }
   if (!outcome.unanswered) {
-    toast.error(`${failed} failed: ${outcome.error}`)
+    const waits = resumeWaitNotice(outcome.cause)
+    if (waits) toast.info(waits)
+    else toast.error(`${failed} failed: ${outcome.error}`)
     return
   }
   const landing = await landed
@@ -1023,8 +1037,12 @@ async function settle(done: string, failed: string, runID: string, attempt: () =
     : undefined
   if (id !== undefined) dismissOnIdentityChange(id, press.same)
   press.toast = id
-  void outcome.refused?.then((error) => {
-    if (!press.confirmed && press.same()) toast.error(`${failed} failed: ${error}`, { id, action: undefined, duration: undefined })
+  void outcome.refusedWith?.then((cause) => {
+    if (press.confirmed || !press.same()) return
+    const waits = resumeWaitNotice(cause)
+    // A Resume the server kept is no failure and has nothing to retry, however late it answers.
+    if (waits) toast.info(waits, { id, action: undefined, duration: undefined })
+    else toast.error(`${failed} failed: ${errorSentence(cause)}`, { id, action: undefined, duration: undefined })
   })
 }
 
@@ -1100,6 +1118,11 @@ export function useCommandRunner(
         const [text, options] = command.report?.(value) ?? [done]
         toast.success(text, options)
       } catch (err) {
+        const waits = resumeWaitNotice(err)
+        if (waits) {
+          toast.info(waits)
+          return
+        }
         const text = `${failed} failed: ${errorSentence(err)}`
         if (onFailed) onFailed(text)
         else toast.error(text)

@@ -239,28 +239,69 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		if err != nil {
 			return helperEnded{}, up, err
 		}
-		// Nothing runs in a helper that was held still for its end.
-		if commit != "" && slot.State == store.HelperPlaced {
-			code, _, errOut, execErr := s.cfg.Runtime.Exec(ctx, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
-			if execErr == nil && code != 0 {
-				execErr = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
-			}
-			if execErr != nil {
-				return helperEnded{}, up, fmt.Errorf("commit the subsession's work in its tree: %w", execErr)
-			}
-		}
 		ender := helperEnder{
 			guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() },
 			unlink: func(ports []uint32) { hr.UnlinkHelperSockets(slot.Host, ports) },
 		}
+		thaw := func() error {
+			return ender.call(ctx, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) })
+		}
 		// A start that did not finish has no work to save.
-		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, commit == "" || slot.State == store.HelperStarting)
+		save := commit != "" && slot.State != store.HelperStarting
+		// Nothing is started in a helper whose environment the VM's record
+		// does not hold: its work is parked as it was committed.
+		var kept bool
+		if kept, err = hr.HelperEnvKept(hr.HelperID(slot.Host, ref)); err != nil {
+			return helperEnded{}, up, err
+		}
+		commits := save && kept
+		if commits && slot.State == store.HelperEnding {
+			// An earlier end held the helper still and did not finish: what
+			// its tree holds since is committed in it, thawed, as in one
+			// that runs.
+			if commits = thaw() == nil; commits {
+				if err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperPlaced, ender.now(), store.HelperEnding); err != nil {
+					return helperEnded{}, up, err
+				}
+				slot.State = store.HelperPlaced
+			}
+		}
+		if commits {
+			commitIn := func() error {
+				code, _, errOut, execErr := s.cfg.Runtime.Exec(ctx, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
+				if execErr == nil && code != 0 {
+					execErr = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
+				}
+				return execErr
+			}
+			err = commitIn()
+			// FAILED_PRECONDITION is the guest's answer for a helper that
+			// takes no process: one frozen, as under a pause, which a thaw
+			// ends, or one whose tree was never cut.
+			if status.Code(err) == codes.FailedPrecondition && thaw() == nil {
+				err = commitIn()
+			}
+			switch status.Code(err) {
+			case codes.OK:
+			case codes.NotFound:
+				// The guest holds no such helper: the quiesce below says so
+				// too, and closes the row.
+			case codes.FailedPrecondition:
+				// Nothing ran in a tree that was never cut, so it holds no
+				// work.
+				save = false
+			default:
+				return helperEnded{}, up, fmt.Errorf("commit the subsession's work in its tree: %w", err)
+			}
+		}
+		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save)
 		if errors.Is(err, errQuiesce) && status.Code(err) == codes.NotFound {
-			// The guest holds no record of the helper, as when its start
-			// wrote none or its removal ended before the row moved: nothing
-			// of it is left to park or remove.
+			// NOT_FOUND is the guest's answer for a helper it holds no
+			// record of, as when its start wrote none or its removal ended
+			// before the row moved: nothing of it is left to park or remove.
 			hr.UnlinkHelperSockets(slot.Host, ports)
-			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperEnding)
+			ended.NoRecord = true
+			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
 		}
 	}
 	if err != nil {

@@ -60,6 +60,9 @@ type helperEnded struct {
 	// home.
 	Kept    []string
 	Refused map[string]string
+	// NoRecord is a helper the guest held no record of: nothing of it was
+	// parked or removed.
+	NoRecord bool
 }
 
 // errQuiesce is an end that stopped before anything of the helper was

@@ -2314,10 +2314,31 @@ not `removed` (`saveForEnd`), ends each helper in it as above, and then
 saves the session's own work. Where the boot is refused, the end keeps
 the session's checkout, closes each row without a call to the guest, and
 notes on the subsession that its files stay with that checkout: nothing
-committed or parked them. An end does not wait on a helper that has no
-work to park: a row still `starting` is ended without a commit and leaves
-behind what the checkout cannot take, and a row whose helper the guest
-holds no record of is closed.
+committed or parked them.
+
+An end does not wait on a state it can leave (`endHelperWhere`):
+
+- A row still `starting` is ended without a commit and leaves behind what
+  the checkout cannot take: no subsession worked in its tree.
+- A saving end that finds the row `ending`, left by an end that did not
+  finish, thaws the helper, moves the row back to `placed` and commits
+  what the tree holds now, then runs the order again.
+- A commit the guest refuses with `FAILED_PRECONDITION` is tried once
+  more after a thaw. Refused again, the helper's tree was never cut and
+  nothing ran in it: the end goes on without a commit and leaves behind
+  what the checkout cannot take.
+- A helper the guest answers `NOT_FOUND` for at the quiesce has no record
+  in the VM: the row is closed, and a note on the subsession says nothing
+  of it was committed or parked.
+- A pause of the session holds its helpers still with it, and a commit is
+  a process in the helper. The end of a paused session that has a helper
+  resumes the VM for the helpers' ends and pauses it again for its own
+  (`endHelpersBeside`). The end of a subsession beside a paused session
+  waits, and is due as soon as the session is resumed or its own end has
+  removed the helper.
+
+A commit is started only in a helper whose environment the VM's record
+holds (`helper_env`): the VM runtime starts no process in any other.
 
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released

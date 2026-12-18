@@ -450,16 +450,19 @@ func TestAHelperAFailedStartLeftIsEndedByTheRetry(t *testing.T) {
 }
 
 // A helper that a server from before its environment and sockets were
-// stored placed is not taken up: the starting server starts no process in
-// it, not even the commit of its tree, and ends it as interrupted by the
-// end that parks what it had committed.
+// stored placed is not taken up: the starting server starts no process of
+// the subsession and ends it as interrupted. Only where the VM's record
+// holds the helper's environment does that end commit its tree, by a
+// process in the helper; where it does not, nothing is started in it and
+// the end parks what it had committed.
 func TestAServerRestartEndsAHelperAnEarlierServerPlaced(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		strip func(sc *sidecar, vms *fakeHelperVMs, id runtime.ID)
+		name    string
+		commits bool
+		strip   func(sc *sidecar, vms *fakeHelperVMs, id runtime.ID)
 	}{
-		{name: "no record of its host or sockets", strip: func(sc *sidecar, _ *fakeHelperVMs, _ runtime.ID) { sc.HelperHost, sc.HelperLinks = "", nil }},
+		{name: "no record of its host or sockets", commits: true, strip: func(sc *sidecar, _ *fakeHelperVMs, _ runtime.ID) { sc.HelperHost, sc.HelperLinks = "", nil }},
 		{name: "no environment kept", strip: func(_ *sidecar, vms *fakeHelperVMs, id runtime.ID) {
 			vms.mu.Lock()
 			delete(vms.mains, id)
@@ -507,15 +510,20 @@ func TestAServerRestartEndsAHelperAnEarlierServerPlaced(t *testing.T) {
 				got, getErr := e.db.GetRun(t.Context(), child.ID)
 				return getErr == nil && got.Status == domain.RunInterrupted && e.slot(t, child.ID).State == store.HelperRemoved
 			})
-			if got, want := vms.guest.made(), []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got[calls:], want) {
+			want := []string{"quiesce", "park " + string(child.ID), "copy", "remove"}
+			if tc.commits {
+				want = append([]string{"thaw"}, want...)
+			}
+			if got := vms.guest.made(); !slices.Equal(got[calls:], want) {
 				t.Fatalf("guest calls after the restart = %v, want the end's %v", got[calls:], want)
 			}
 			started := commands() - execs
 			rt.mu.Lock()
 			ran := slices.ContainsFunc(rt.execRunCalls, func(c fakeExecCall) bool { return c.id == id })
+			other := slices.ContainsFunc(rt.execRunCalls, func(c fakeExecCall) bool { return c.id == id && !slices.Contains(c.argv, helperCommitScript) })
 			rt.mu.Unlock()
-			if started != 0 || ran {
-				t.Fatalf("after the restart %d commands were started for the subsession and one ran in its helper = %v; want none", started, ran)
+			if started != 0 || ran != tc.commits || other {
+				t.Fatalf("after the restart %d commands were started for the subsession, one ran in its helper = %v and one other than the commit = %v; want none started and a commit = %v", started, ran, other, tc.commits)
 			}
 			if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
 				t.Fatalf("session after the restart = %+v, %v; want it open", got, getErr)

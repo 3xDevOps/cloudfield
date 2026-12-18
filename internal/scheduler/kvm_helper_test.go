@@ -159,6 +159,9 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 		disks.Engine, cfg.Git, cfg.StandardImage = git, git, kvmHelperImage
 		cfg.Helpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		// TestMain keeps the tests off the host's procfs, which the boot
+		// for an end reads for the host's memory.
+		cfg.hostMemory = func() (total, available uint64, err error) { return 32 << 30, 24 << 30, nil }
 		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).DB.WithSpares(), cfg.Bus)
 		t.Cleanup(func() { _ = proxy.Close() })
 		cfg.Egress = proxy

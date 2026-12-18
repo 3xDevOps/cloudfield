@@ -258,6 +258,8 @@ var sweepParams = map[string]any{
 	protocol.MethodScheduleDelete:          protocol.ScheduleDeleteParams{Template: "zebu"},
 	protocol.MethodScheduleList:            protocol.ScheduleListParams{},
 	protocol.MethodScheduleSave:            protocol.ScheduleSaveParams{Template: "zebu", Cron: "0 9 * * 1"},
+	protocol.MethodServerAwake:             sweepIDs{},
+	protocol.MethodServerAwakeSettings:     protocol.ServerAwakeSettingsParams{},
 	protocol.MethodServerCapacity:          sweepIDs{},
 	protocol.MethodServerDisk:              sweepIDs{},
 	protocol.MethodServerEdge:              sweepIDs{},
@@ -718,7 +720,9 @@ func TestCarriedTextSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
-	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantCarryAnswers, c.AssistantMemory, c.AssistantScreens = true, true, true }}
+	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) {
+		c.AssistantCarryAnswers, c.AssistantMemory, c.AssistantScreens, c.AwakeSettings = true, true, true, true
+	}}
 	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})
 	defer close(release)
