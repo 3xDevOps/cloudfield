@@ -33,7 +33,13 @@ func (s PeerPolicyStore) device(ctx context.Context, d peer.Device, ws domain.Wo
 		if err != nil {
 			return err
 		}
-		return op(tx, a)
+		if err = op(tx, a); err != nil {
+			return err
+		}
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+			return peer.ErrUnavailable
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("store: team policy: %w", err)

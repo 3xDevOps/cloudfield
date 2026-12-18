@@ -42,6 +42,9 @@ func peerSuggestions(s *Server, ctx context.Context, member domain.MemberID, raw
 			if items == nil {
 				items = []protocol.PeerSuggestion{}
 			}
+			if !s.peerDevice(ctx, member) {
+				return nil, peer.ErrUnavailable
+			}
 			return protocol.PeerSuggestionsResult{Suggestions: items}, nil
 		})
 }
@@ -62,9 +65,14 @@ func peerSuggestionCall(s *Server, ctx context.Context, member domain.MemberID, 
 	defer cancel()
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	denied := &protocol.Error{Code: protocol.CodeDenied, Message: "Unavailable"}
-	if member == "" || id.edgeSignIn || !s.peerDevice(ctx, member) {
+	if member == "" || id.edgeSignIn {
 		return nil, denied
 	}
+	ctx, release, ok := s.peerDeviceContext(ctx, member)
+	if !ok {
+		return nil, denied
+	}
+	defer release()
 	p, ok := protocol.DecodePeerSuggestion(method, raw)
 	if !ok {
 		if method == protocol.MethodAssistantMemoryPeerSuggestions {

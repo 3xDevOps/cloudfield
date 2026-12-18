@@ -394,14 +394,25 @@ func memoryShare(ctx context.Context, c memoryCall, p protocol.AssistantMemorySh
 	if err := sameMember(c.member, p.ExpectedMemberID); err != nil {
 		return nil, err
 	}
-	if c.s.cfg.PeerPreview != nil && p.Share == string(memstore.ShareShareable) && !c.s.peerDevice(ctx, c.member) {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
+	teamShare := c.s.cfg.PeerPreview != nil && p.Share == string(memstore.ShareShareable)
+	if teamShare {
+		var cancel context.CancelFunc
+		var ok bool
+		ctx, cancel, ok = c.s.peerDeviceContext(ctx, c.member)
+		if !ok {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
+		}
+		defer cancel()
 	}
 	e, err := c.s.cfg.Store.SetMemoryShare(ctx, c.member, p.ID, memstore.Share(p.Share), p.ExpectedVersion, c.device)
-	if err != nil {
-		return nil, err
+	var out any
+	if err == nil {
+		out, err = memoryEntryResult(ctx, c, e)
 	}
-	return memoryEntryResult(ctx, c, e)
+	if teamShare && (!c.s.peerDevice(ctx, c.member) || ctx.Err() != nil) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
+	}
+	return out, err
 }
 
 func memoryKeep(ctx context.Context, c memoryCall, p protocol.AssistantMemoryChangeParams) (any, error) {
