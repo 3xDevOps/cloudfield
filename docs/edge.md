@@ -2659,16 +2659,17 @@ request was sent, and opens it once. The request is sent once: a redirect
 is not followed. Any other answer, a socket that
 cannot be dialed, or no answer within 10 seconds ends the hold with the same
 `503`, and the edge logs `relay: server not started for a connection` with
-the error. Answer a server id your program does not start with a non-`2xx`
-status at once, so its connections are refused without the wait.
+the error. If your program does not manage a server id, return a non-`2xx`
+status for it immediately.
 
 - Only an SSH connection whose device token is valid and whose account the
   server's directory admits starts a server. A bad token, a non-member, an
   unknown server and a claim connection never reach the socket.
 - Connections to one server share one request and its hold, and a request
   names one server id. The hold ends when the server enrolls, when the
-  request is refused or fails, or after the 10 seconds. The first connection
-  after it ends sends a new request.
+  request is refused or fails, or after the 10 seconds. If the server is
+  still disconnected after the hold ends, the next admitted SSH connection
+  can request another start.
 - At most 64 servers are being started at once, and at most 4 of them for
   the connections of one account: a start counts for the account whose
   connection began it until its hold ends, also after that connection
