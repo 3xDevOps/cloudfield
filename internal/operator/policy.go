@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -54,6 +55,7 @@ type Snapshot struct {
 type Policy struct {
 	Verified     func() (Limits, bool)
 	VerifiedHold func() (paused, unsupported bool)
+	signed       *SignedLimits
 	current      atomic.Pointer[Snapshot]
 	path, cache  string
 }
@@ -95,11 +97,25 @@ func (p *Policy) lookup(v Snapshot, local Limits) Limits {
 
 type Status struct {
 	Snapshot
-	Limits Limits `json:"limits"`
+	Limits      Limits `json:"limits"`
+	SignedSeq   uint64 `json:"signed_seq,omitempty"`
+	Stale       bool   `json:"stale,omitempty"`
+	Unsupported bool   `json:"unsupported,omitempty"`
 }
 
 func (p *Policy) Status() Status {
 	v := p.Current()
+	if p != nil && p.signed != nil {
+		p.signed.mu.RLock()
+		doc := p.signed.current
+		p.signed.mu.RUnlock()
+		if doc.Seq != 0 {
+			if doc.Hold != nil && doc.MinReader <= 1 {
+				v.Compute, v.ReasonCode = "paused", doc.Hold.ReasonCode
+			}
+			return Status{Snapshot: v, Limits: doc.Limits, SignedSeq: doc.Seq, Stale: doc.Stale(time.Now()), Unsupported: doc.MinReader > 1}
+		}
+	}
 	return Status{Snapshot: v, Limits: p.lookup(v, Limits{})}
 }
 
@@ -288,7 +304,7 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	if v.Digest == old.Digest {
 		return nil
 	}
-	if old.Seq > 0 && v.TeamID != old.TeamID {
+	if old.Seq > 0 && v.TeamID != old.TeamID || p.signed != nil && v.TeamID != p.signed.team {
 		return errors.New("team_id changed")
 	}
 	if v.Seq <= old.Seq {
