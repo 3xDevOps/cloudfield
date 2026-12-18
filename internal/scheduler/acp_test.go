@@ -1501,7 +1501,10 @@ func TestEnhancedRunRefusesOnlyImagesWithoutImageSupport(t *testing.T) {
 		t.Fatalf("file prompt blocks = %+v", blocks)
 	}
 	link := blocks[1].ResourceLink
-	if link.Uri != wantURI || link.Name != "Q3 report.pdf" || link.MimeType == nil || *link.MimeType != "application/pdf" || link.Size == nil || *link.Size != len(data) {
+	if link.Name != file {
+		t.Fatalf("an agent that reads only the link name got %q, want the sandbox path %q", link.Name, file)
+	}
+	if link.Uri != wantURI || link.MimeType == nil || *link.MimeType != "application/pdf" || link.Size == nil || *link.Size != len(data) {
 		t.Fatalf("resource link = %+v", link)
 	}
 	waitItems(t, e.sched, run.ID, "file link in history", func(items []acphost.Item) bool {

@@ -1655,8 +1655,9 @@ room message. Enhanced delivery resolves validated image bytes into ACP image
 blocks; their short `aether://room/<message_id>/<index>` URIs identify
 authorized previews, not public download URLs. Image bytes are not copied into
 the session item log. Each other file becomes a `resource_link` block whose
-`uri` is the `file://` URL of its container path, with `name`, `size` and a
-`mimeType` sniffed from its first 512 bytes; the agent reads the file itself,
+`name` is the absolute path in the sandbox and whose `uri` is that path as a
+`file://` URL. The block includes `size` and a `mimeType` sniffed from the
+first 512 bytes. The agent reads the file itself,
 and the session item log keeps that URI. An image attached for an agent
 without `prompt_images` refuses the message as **Not sent**; other files need
 no capability.
