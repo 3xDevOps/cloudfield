@@ -111,6 +111,7 @@ internal/runtime: the Docker runtime; the vm list names the files the VM engine 
 internal/coordtransport: the VM engine reads two of its constants
 internal/protocol: reached only through coordtransport
 internal/store: reached only through coordtransport
+internal/artifact: the controller verifies and restores encrypted blocks from files, covered by the disk and backup tests without booting a VM
 internal/contextlevel: reached only through the store; it computes Assistant context levels in code, with no VM
 internal/shadow: reached only through the store; it records the picks of the Assistant in code, with no VM
 internal/ops: reached only through the unit tests in the scheduler of the tools of the Assistant
