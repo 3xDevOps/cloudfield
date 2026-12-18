@@ -27,6 +27,16 @@ func TestRunHoldsCommitWithTheirAudit(t *testing.T) {
 	if err := db.HoldRun(ctx, RunHold{Run: run, Source: "other", Reason: "r", At: at}, audit("operator.hold")); err == nil {
 		t.Fatal("stored a hold with an unknown source")
 	}
+	spare := &domain.Run{WorkspaceID: created.WorkspaceID, MemberID: created.MemberID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true}
+	if err := db.CreateRun(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.HoldRun(ctx, RunHold{Run: spare.ID, Source: HoldProvider, Reason: "r", At: at}, audit("operator.hold")); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("hold of a spare session: %v", err)
+	}
+	if stored, err := db.RunHolds(ctx); err != nil || len(stored) != 0 {
+		t.Fatalf("holds after refused ones: %+v, %v", stored, err)
+	}
 	if entries, err := db.ListAudit(ctx, AuditQuery{Method: "operator.hold", Limit: 10}); err != nil || len(entries) != 0 {
 		t.Fatalf("audit of refused holds: %v, %v", entries, err)
 	}
