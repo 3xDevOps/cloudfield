@@ -93,7 +93,7 @@ func TestTeamShareUsesCurrentDevice(t *testing.T) {
 	if perr != nil || json.Unmarshal(res, &receipt) != nil || receipt.Entry.Share != "shareable" || receipt.Refresh {
 		t.Fatalf("personal choice = %+v, %v", receipt, perr)
 	}
-	if err := e.db.EnableAssistantTeam(ctx); err != nil {
+	if err = e.db.EnableAssistantTeam(ctx); err != nil {
 		t.Fatal(err)
 	}
 	e.srv.cfg.PeerPreview = func(context.Context, peer.Device, domain.WorkspaceID, string, int) (*protocol.PeerPreviewQuote, error) {

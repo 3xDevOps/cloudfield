@@ -28,7 +28,7 @@ func TestPeerShareSelectedVersionAcrossEnable(t *testing.T) {
 				version = -1
 			}
 			if choice == "revoked" {
-				if _, err := f.DB.db.ExecContext(ctx, "UPDATE member_devices SET status='revoked' WHERE id=?", device); err != nil {
+				if _, err = f.DB.db.ExecContext(ctx, "UPDATE member_devices SET status='revoked' WHERE id=?", device); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -44,7 +44,7 @@ func TestPeerShareSelectedVersionAcrossEnable(t *testing.T) {
 				t.Fatalf("Team off share = %+v, %v", shared, err)
 			}
 			if choice == "revoked" {
-				if _, err := f.DB.db.ExecContext(ctx, "UPDATE member_devices SET status='approved' WHERE id=?", device); err != nil {
+				if _, err = f.DB.db.ExecContext(ctx, "UPDATE member_devices SET status='approved' WHERE id=?", device); err != nil {
 					t.Fatal(err)
 				}
 			}
