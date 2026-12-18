@@ -7,12 +7,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { expect, test } from './mobile'
+import { signInAdmin } from './harness/setup'
 import { MemorySettings } from './pages/memory-settings'
 
 test.use({ colorScheme: 'dark', serverOptions: { args: ['--assistant-memory', '--assistant-access', '--assistant-actions'] }, viewport: { width: 390, height: 844 } })
 
 test('a phone exports its memory and pushes a zip with an edit and a new file', async ({ page, aether }) => {
   const a = await aether.member('member-a')
+  await signInAdmin(a, aether.server)
   const { entry } = await a.api.rpc<{ entry: { id: string } }>('assistant.memory.edit', { path: 'procedures/release.md', body: 'Tag after two green runs.', expected_version: 0 })
   await MemorySettings.open(page, a.url)
 

@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { strFromU8, unzipSync } from 'fflate'
 import { expect, test } from './fixtures'
+import { signInAdmin } from './harness/setup'
 import { MemorySettings } from './pages/memory-settings'
 
 test.use({ colorScheme: 'dark', serverOptions: { args: ['--assistant-memory', '--assistant-access', '--assistant-actions'] } })
 
 test('export, push unchanged, then push an edit beside a refused rule change', async ({ page, aether }) => {
   const a = await aether.member('member-a')
+  await signInAdmin(a, aether.server)
   const { entry } = await a.api.rpc<{ entry: { id: string } }>('assistant.memory.edit', { path: 'procedures/release.md', body: 'Tag after two green runs.', expected_version: 0 })
   await a.api.rpc('assistant.memory.edit', { path: 'private/diary.md', body: 'A private note.', expected_version: 0 })
   await page.setViewportSize({ width: 1280, height: 900 })
