@@ -24,7 +24,7 @@ environment terminal left running from before the restart is removed, with
 what it had not saved to its image, and the next open starts a new one.
 Defining an agent, or changing one's login paths, stops your running
 terminal the same way before the definition is saved: it was made before
-those paths were hidden. `cloudfield agent register` is refused, with the
+those paths were hidden. `cloudfield agent add` is refused, with the
 reason, while that terminal cannot be stopped.
 
 ## What a scoped session sees of the home
