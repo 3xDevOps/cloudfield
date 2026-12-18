@@ -494,8 +494,8 @@ func TestWakeStartsPerAccount(t *testing.T) {
 
 	other := newAsleep(t, e, "2")
 	held = append(held, dialSoon(t.Context(), e, other.id, other.token))
-	eventually(t, "another account's connection held", func() bool { return waiting(e, other.id) == 1 })
-	if got := w.called(); len(got) != 5 || slices.Contains(got, fifth.id) {
+	eventually(t, "another account's server started", func() bool { return waiting(e, other.id) == 1 && len(w.called()) == 5 })
+	if got := w.called(); slices.Contains(got, fifth.id) {
 		t.Fatalf("Wake calls %v, want the first account's four servers and the other account's", got)
 	}
 
