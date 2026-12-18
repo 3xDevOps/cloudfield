@@ -23,8 +23,9 @@ var (
 
 // takebackVMs boots for capture as the VM runtime does: a saved VM's
 // memory is restored, and a halted VM's vCPUs started, each with its
-// session frozen; a VM whose restore fails, or that was stopped, starts
-// from its disks with the capture's stand-in, which its record keeps, so
+// session frozen; one still up with its session is reattached as it is; a
+// VM whose restore fails, or that was stopped, starts from its disks with
+// the capture's stand-in, which its record keeps, so
 // CaptureCold reports it while it runs, past EndCapture and a server
 // restart, and it is never saved. Halting stops a VM's vCPUs and leaves its
 // session as it is; Resume starts them and thaws the session. A stopped VM
@@ -195,6 +196,11 @@ func (r *takebackVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	case halted:
 		r.setDown(id, false)
 		return r.freezeSession(ctx, id)
+	}
+	if c, err := r.get(id); err == nil {
+		if state := containerState(c); state == "running" || state == "paused" {
+			return nil
+		}
 	}
 	if err := r.Start(ctx, id); err != nil {
 		return err
@@ -553,4 +559,60 @@ func TestATimedReleaseTakenBackWhoseCaptureVMWillNotStopWakesFromDisk(t *testing
 	if vr.command(cid) == nil || vr.CaptureCold(cid) {
 		t.Fatalf("command %q, cold %v; want the wake to start the VM from its disks with its own command", vr.command(cid), vr.CaptureCold(cid))
 	}
+}
+
+// A server that restored a saved VM to commit its work and stopped during
+// the proof leaves the VM running its session, frozen. The next server
+// boots it for capture again, which reattaches to it, and the failed proof
+// halts it with its memory: nothing stops the session.
+func TestARestartDuringTheProofOfARestoredVMHaltsItInMemory(t *testing.T) {
+	t.Parallel()
+	p := &proofs{err: errors.New("one tree has no copy")}
+	e, vr := takebackEnv(t, p, false)
+	ctx := t.Context()
+	run := e.finishedAsleep(t, 2*time.Hour)
+	cid := e.cid(t, run)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	sc, seen, asleep := entry.sidecar(), sandboxInstance(entry), entry.asleepSince
+	e.sched.mu.Unlock()
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := vr.BootForCapture(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+	vr.EndCapture(cid)
+	if c, err := vr.get(cid); err != nil || containerState(c) != "paused" || vr.CaptureCold(cid) {
+		t.Fatalf("the restored VM is %v, cold %v; want it running its session, frozen", err, vr.CaptureCold(cid))
+	}
+	now := time.Now().UTC()
+	sc.Ending = &endIntent{
+		Kind: endKindReleasing, Prefix: "wip: ", Step: protocol.SandboxStepSave, Reason: timedFinishedReason,
+		Timed: &timedIntent{Rule: timedFinished, Due: now.Add(-time.Minute), Sandbox: seen, Asleep: asleep, Base: now.Add(time.Hour)},
+	}
+	if err := e.sched.writeSidecar(sc); err != nil {
+		t.Fatal(err)
+	}
+	s2 := e.startNextACP(t)
+	waitFor(t, "the release to be taken back", func() bool {
+		s2.drainOne(ctx)
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		got := s2.runs[run]
+		return got != nil && got.end == nil && got.endDone == nil && got.timedHold == "F5: one tree has no copy"
+	})
+	s2.mu.Lock()
+	entry = s2.runs[run]
+	f := sleepFlags{saved: entry.asleepSaved, running: entry.asleepRunning, halted: entry.asleepHalted, held: entry.asleepHeld}
+	s2.mu.Unlock()
+	if f != (sleepFlags{running: true, halted: true}) {
+		t.Fatalf("after the take-back the record reads %+v; want halted in memory and not saved", f)
+	}
+	info, err := vr.Inspect(ctx, cid)
+	if err != nil || info.Exited || !vr.Halted(ctx, cid) || vr.lingers(cid) || vr.CaptureCold(cid) || vr.isSaved(cid) {
+		t.Fatalf("the VM reads %+v, %v, halted %v, lingering %v, cold %v, saved %v; want its session halted in memory",
+			info, err, vr.Halted(ctx, cid), vr.lingers(cid), vr.CaptureCold(cid), vr.isSaved(cid))
+	}
+	e.waitAwake(t, s2, run, cid, vr)
 }
