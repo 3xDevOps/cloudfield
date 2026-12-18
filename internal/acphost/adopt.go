@@ -65,6 +65,7 @@ func (s *Session) adopt(openTurn bool) error {
 	started := LastItem(s.log, KindTurnStart)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.proj.omp = s.conn.Info().Name == "omp"
 	s.seedOptionsLocked(res)
 	s.restoreStateLocked()
 	s.inputsLocked()

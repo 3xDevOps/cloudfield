@@ -431,7 +431,12 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
   with the first one and starts folded. Click it for one row each, running
   ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
-  chat.
+  chat. Once the session finishes and every subagent and workflow succeeded,
+  open the work header in Chat to see them again.
+- With omp, a single `task` call can start several subagents. Each gets its
+  own row. Open one for its assignment, the tool previews omp reported and
+  its result. For background agents, omp sends only the last lines of output,
+  not a full transcript.
 - Under it, in the same box, while the agent keeps a to-do list, a folded
   bar shows how many are done and the one in progress ("To-dos 2/5 Run the
   tests"). Click it for the whole list, scrolled to the one in progress. It

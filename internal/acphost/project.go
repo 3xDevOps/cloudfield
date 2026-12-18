@@ -50,6 +50,7 @@ type projector struct {
 	labels map[string]subagentLabels
 	usage  Usage
 	title  string
+	omp    bool
 	// framed takes thinking text from claudeFrame, not thought chunks.
 	// chunked holds, by subagent, the message of a thought taken from
 	// chunks whose frame has not come: its chunks keep coming and its frame
@@ -77,6 +78,7 @@ type toolState struct {
 	emittedTitle  string
 	skipped       int
 	updated       uint64
+	ompAgents     map[string]*ompAgent
 	// ended is set when a turn ends.
 	ended bool
 	// present marks a call of the Assistant's aether_present tool, which
@@ -630,7 +632,7 @@ func (p *projector) tool(id string, patch toolPatch) {
 		st.truncated = st.truncated || cut
 	}
 	sub := c.Subagent
-	if in, ok := patch.rawInput.(map[string]any); ok {
+	if in, ok := patch.rawInput.(map[string]any); ok && !p.omp {
 		description, _ := in["description"].(string)
 		kind, _ := in["subagent_type"].(string)
 		for _, key := range []string{"agent", "agent_type"} {
@@ -655,7 +657,11 @@ func (p *projector) tool(id string, patch toolPatch) {
 	relabelled := (sub == nil) != (c.Subagent == nil) || sub != nil && *sub != *c.Subagent
 	if patch.rawOutput != nil {
 		var cut bool
-		c.RawOutput, cut = capRaw(withoutPictures(patch.rawOutput, false), maxRawBytes)
+		out := withoutPictures(patch.rawOutput, false)
+		if p.omp {
+			p.ompSubagents(st, out)
+		}
+		c.RawOutput, cut = capRaw(out, maxRawBytes)
 		st.truncated = st.truncated || cut
 	}
 	st.present = st.present || presentCall(c)
