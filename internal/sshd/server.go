@@ -131,6 +131,16 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// CarryAnswers is whether the assistant-carry-answers option takes
+	// effect: off, the setup methods are refused and server.info does not
+	// list the feature.
+	CarryAnswers bool
+	// CarryAnswersNote is what server.info says of the option when it is
+	// set but does not take effect.
+	CarryAnswersNote string
+	// Setup is what the setup methods read and write beside their own
+	// record; nil refuses them.
+	Setup SetupWiring
 	// AssistantActions is the server's assistant-actions option; a handler
 	// serves what it adds for the Assistant only with it on.
 	AssistantActions bool
@@ -156,6 +166,13 @@ type Config struct {
 	// Carry holds carried sessions' lifts and requests; nil, its methods
 	// answer CodeUnavailable.
 	Carry *carry.Service
+	// CarryAnswersOn reports whether assistant-carry-answers is on; nil is
+	// off, and the assistant.carry methods answer CodeUnavailable.
+	CarryAnswersOn func(context.Context) bool
+	// ReleaseHeldTree releases member's held pushes in the session tree
+	// rooted at root, once carry.set left it no longer carried, and has the
+	// push path read their sessions again; nil releases none.
+	ReleaseHeldTree func(ctx context.Context, member domain.MemberID, root domain.RunID) error
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
@@ -196,9 +213,7 @@ type Server struct {
 	cfg            Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
-	// carryAsks holds a *ctxlock.Mutex per carried run and pull request for
-	// its merge requests.
-	carryAsks sync.Map
+	carryAsks       carryAskLocks
 	// revisions holds the checkout reads Needs you shares.
 	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last

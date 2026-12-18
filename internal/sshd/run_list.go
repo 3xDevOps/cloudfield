@@ -54,7 +54,7 @@ func (s *Server) runList(ctx context.Context, member domain.MemberID, params jso
 	case p.Any && (p.WorkspaceID == "" || actor.Reaches(domain.WorkspaceID(p.WorkspaceID))):
 		words := strings.Fields(p.Query)
 		slices.Sort(words)
-		runs, err = s.cfg.Store.SearchRuns(ctx, store.RunFilter{Workspace: domain.WorkspaceID(p.WorkspaceID), Reach: reach, Member: domain.MemberID(p.MemberID)},
+		runs, err = s.cfg.Store.SearchRuns(ctx, store.RunFilter{Workspace: domain.WorkspaceID(p.WorkspaceID), Reach: reach, Member: domain.MemberID(p.MemberID), Searcher: carrySearcher(ctx, member)},
 			slices.Compact(words), protocol.RunListPage)
 	case p.WorkspaceID == "" || actor.Reaches(domain.WorkspaceID(p.WorkspaceID)):
 		runs, history, err = s.listRuns(ctx, reach, member, p)
@@ -80,7 +80,7 @@ func (s *Server) runList(ctx context.Context, member domain.MemberID, params jso
 			continue
 		}
 		seen[r.ID] = struct{}{}
-		row := s.runSnapshot(r)
+		row := s.runSnapshot(ctx, member, r)
 		if len(row.Task) > protocol.RunListTaskBytes {
 			row.TaskBytes = len(row.Task)
 			row.Task = strings.ToValidUTF8(row.Task[:protocol.RunListTaskBytes], "")
@@ -148,7 +148,7 @@ func runCursor(text string) (*store.RunCursor, error) {
 // awaits a review or keeps a container, the second by RunListPage, so
 // neither grows with the sessions ever run or the workspaces they ran in.
 func (s *Server) listRuns(ctx context.Context, reach []domain.WorkspaceID, member domain.MemberID, p protocol.RunListParams) ([]*domain.Run, []protocol.RunHistory, error) {
-	filter := store.RunFilter{Workspace: domain.WorkspaceID(p.WorkspaceID), Reach: reach, Member: domain.MemberID(p.MemberID), Query: p.Query, TopLevel: p.TopLevel}
+	filter := store.RunFilter{Workspace: domain.WorkspaceID(p.WorkspaceID), Reach: reach, Member: domain.MemberID(p.MemberID), Query: p.Query, TopLevel: p.TopLevel, Searcher: carrySearcher(ctx, member)}
 	var runs []*domain.Run
 	if !p.Archived && p.Before == "" {
 		var kept []domain.RunID

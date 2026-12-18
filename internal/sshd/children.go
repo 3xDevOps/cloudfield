@@ -3,10 +3,12 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // ChildService is the human side of child runs.
@@ -59,7 +61,7 @@ func (s *Server) childSettings(ctx context.Context, member domain.MemberID, raw 
 	return childResult(out, err)
 }
 
-func (s *Server) runChildren(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runChildren(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	svc, perr := s.children()
 	if perr != nil {
 		return nil, perr
@@ -69,7 +71,24 @@ func (s *Server) runChildren(ctx context.Context, _ domain.MemberID, raw json.Ra
 		return nil, perr
 	}
 	out, err := svc.Children(ctx, domain.RunID(p.RunID))
-	return childResult(out, err)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	for i := range out.Children {
+		c := &out.Children[i]
+		var run *domain.Run
+		if c.Error != "" || c.Branch != "" && !reads.HidesNothing() {
+			if run, err = s.cfg.Store.GetRun(ctx, domain.RunID(c.RunID)); errors.Is(err, store.ErrNotFound) {
+				run, err = nil, nil
+			}
+			if err != nil {
+				return nil, rpcError(err)
+			}
+		}
+		reads.WireChild(ctx, c, run)
+	}
+	return out, nil
 }
 
 func (s *Server) runChildrenAllow(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

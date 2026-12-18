@@ -94,6 +94,13 @@ export interface AttentionRequest {
   tool_kind?: string
   /** Set by the server on a carried session's request to its person (internal/carry): its options are the answers. */
   carry?: boolean
+  /** A carried session's request's kind (internal/carry RequestKind), such as `merge` or `unconfined_start`. */
+  carry_kind?: string
+  /** A start request's title in parts, on a person's own read: the question, why the session cannot start carried, and
+   * the error of the start allowed before, which is text from git or a tool. */
+  carry_question?: string
+  carry_reason?: string
+  carry_failed?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */
@@ -146,6 +153,8 @@ export interface AttentionQuestion {
   current_dirty?: boolean
   /** Set while new pictures were asked for this version, by anyone. */
   pictures_requested?: { at: string; by_name: string }
+  /** Why the viewer's Assistant level did not answer it alone, from their waiting Assistant card that would. */
+  not_alone?: string
 }
 
 /** The checkout a person saw a decision against when confirming: the list's current_revision and current_dirty. */
@@ -234,7 +243,7 @@ export interface AttentionItem {
   message?: { id: string; body: string; from?: string }
   question?: AttentionQuestion
   /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
-  card?: { id: string; expires_at: string }
+  card?: { id: string; expires_at: string; not_alone?: string }
 }
 
 export interface RunInputRespondResult {
@@ -431,6 +440,51 @@ export interface PublishRefusal {
   kept?: boolean
 }
 
+/** A carried tree's mark, as `assistant.carry.set` writes it. */
+export type CarryMark = 'carried' | 'ask_first' | 'taken_over'
+
+/**
+ * A session's carried state, sent to its owner only. `reason` says why a carried session is in `fallback`; `lifted_at`
+ * is when its tree was let merge; `version` is the mark's, 0 for none. `pre_setup` marks a live root session no mark
+ * carries that started before setup.
+ */
+export interface RunCarryState {
+  mode: 'confined' | 'fallback' | 'off'
+  reason?: string
+  lifted_at?: string
+  liftable?: boolean
+  mark?: CarryMark
+  version: number
+  pre_setup?: boolean
+  /** A live root session no mark carries, started after setup where the launch rule carries the owner's launches now. */
+  ordinary?: boolean
+  /** Sent while the server carries no session, for one that started as a carried session and still runs as one. */
+  still_carried?: boolean
+  /** The sessions of the tree below its root, which its mark covers too. */
+  subsessions?: number
+  /** Set while a Pause holds for the owner's Assistant: their own, the workspace's or the server's. */
+  paused?: boolean
+  /** Each Pause that holds, in this order. */
+  paused_by?: ('own' | 'workspace' | 'server')[]
+  /** The name of the workspace whose Pause holds. */
+  paused_workspace?: string
+  paused_elsewhere?: boolean
+  /** The session's newest sandbox started unconfined: it runs with the owner's GitHub login. */
+  unconfined?: boolean
+  /** Why the caller cannot change the mark now; absent when they can. */
+  locked?: string
+  /** The call came with no signed-in device: carry.lift refuses it, as locked says. */
+  no_device?: boolean
+}
+
+/** `assistant.carry.set`'s and `assistant.carry.adopt`'s answer for one session. */
+export interface RunCarry {
+  run_id: string
+  root_run_id: string
+  mark?: CarryMark
+  version: number
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -552,6 +606,8 @@ export interface Run {
   publish_refusals?: PublishRefusal[]
   /** An open session's diff that a refusal of its checkout's objects stopped, since that refusal began: a check past its ceiling or a cut-short loose object, never one that runs or waits to run again. */
   checkout_refused?: NotCurrent
+  /** Sent to the session's owner only, while the server carries sessions. */
+  carry?: RunCarryState
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
@@ -1431,6 +1487,8 @@ export interface RunStatusPayload {
   finish_unopened?: boolean
   review?: RunReview
   review_changed_at?: string
+  /** While the session is held for its owner, when the hold began: the age a person reads for its status. */
+  held_since?: string
 }
 
 export interface RunReviewPayload {

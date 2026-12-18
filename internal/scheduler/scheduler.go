@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -88,6 +89,23 @@ type Confiner interface {
 	// Sandbox is the stored confinement of run's newest sandbox; ok is
 	// false for an unconfined one.
 	Sandbox(ctx context.Context, run domain.RunID) (c carry.Confinement, ok bool, err error)
+	// InScope reports, from memory, whether run or its tree's root is
+	// carried or started a sandbox confined.
+	InScope(run domain.RunID) bool
+}
+
+// CarryStarts is the carry service's side of a start held to a carried
+// session: TakeStart uses up a start the owner allowed, RequestStart asks
+// them for one, RequestHeldStart asks for one when none was asked for a
+// held start, WithdrawStarts withdraws the requests of a held start
+// another start ended, and FailStart records the error of an allowed start
+// that failed on the request it took.
+type CarryStarts interface {
+	RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error)
+	RequestHeldStart(ctx context.Context, run domain.Run) error
+	TakeStart(ctx context.Context, run domain.RunID) (bool, error)
+	WithdrawStarts(ctx context.Context, run domain.RunID) error
+	FailStart(ctx context.Context, run domain.RunID, err error) error
 }
 
 type Config struct {
@@ -135,6 +153,9 @@ type Config struct {
 	Egress EgressProxy
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
+	// CarryStarts asks the owner of a session held to a carried start that
+	// cannot be one to let it start as an ordinary session; nil asks nobody.
+	CarryStarts CarryStarts
 	// DefaultStandardImage is this build's image; a server update moves the
 	// standard image only when StandardImage still equals it.
 	DefaultStandardImage string
@@ -275,6 +296,8 @@ type Scheduler struct {
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
 	recoveredConfined sync.Map // domain.RunID to carry.Confinement
+	// linkat, when set, links a carried install in place of linkat(2).
+	linkat linkFunc
 
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (holdForLaunch). launchHolds
@@ -598,6 +621,9 @@ type supervised struct {
 	// confined is what the current sandbox start decided for a carried
 	// session; mutated only under Scheduler.mu.
 	confined carry.Confinement
+	// allowedStart is whether the current sandbox start took a start its
+	// owner allowed; mutated only under Scheduler.mu.
+	allowedStart bool
 	// Mutated only under Scheduler.mu. reason and activity are the row's
 	// since its last transition; cause is what chose activity and wait is
 	// the evidence behind the reported wait it shows.
@@ -1015,6 +1041,9 @@ type supervised struct {
 	startStop  context.CancelCauseFunc
 	startClaim func()
 	startErr   string
+	// heldReason is the carry reason of startErr when it holds the start
+	// for the run's owner.
+	heldReason reason.Reason
 	// returnWaits is set while the last build was refused for room: the
 	// scheduler builds again in the session's turn, with no person asking.
 	returnWaits *returnWait

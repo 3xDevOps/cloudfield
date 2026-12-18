@@ -47,7 +47,7 @@ func TestSwitchAtSameCommitSurvivesResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &domain.Run{ID: "run1", WorkspaceID: "ws1", Branch: backup, BaseCommit: base, BaseBranch: "main", WorkingBranch: p.WorkingBranch}
-	if _, err = e.ReopenRunCheckout(ctx, r, nil, false, false); err != nil {
+	if _, err = e.ReopenRunCheckout(ctx, r, nil, false, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if name := gitc(t, checkout, "branch", "--show-current"); name != "backports/auth" {

@@ -74,7 +74,7 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 	if run, err = s.cfg.Store.GetRun(ctx, id); err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 // reopen resumes ended session run for member. The caller holds
@@ -100,7 +100,7 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(reopened)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, reopened)}, nil
 }
 
 // reopenAllowed refuses member's resume of ended session ended: they steer

@@ -404,6 +404,133 @@ warning shown under the button. Either answer is stored with your settings;
 a member who already set auto-approval, from Settings or the CLI, or answered
 the suggestion to turn it on, is not asked.
 
+On a server with the option `assistant-carry-answers` on
+([install.md](install.md#server-options)), the panel shows **How I work** in
+place of that question, the first time you open it after sign-in: how much the
+Assistant does without asking and what it always asks you first, checked
+against your [rules](assistant-memory.md#settings--rules). The option takes
+effect only on a server that checks rules.
+Closing it sets
+no level. **Use defaults for now** sets **Carry it end to end**, or the most
+your team allows where it caps that everywhere. Either way it shows once more
+on your next visit. An
+open with a card waiting, or from a notification, leaves it for the next. A
+member who used the Assistant before gets a card instead, **Review how I work**
+or **Keep current settings**, and nothing changes until they save. Only you save
+these answers, in the Cloudfield app on a signed-in device. A level above your
+team's limit in every workspace stays a choice, tagged with the most any
+workspace allows. It is saved, and in each workspace the Assistant works at
+that workspace's limit. A save that keeps your level leaves your workspace
+grants as they are.
+
+The ask-first answers follow your rules in **Settings > Rules**: one you turn
+off there shows unticked, and one you turn on shows ticked. A topic whose rule
+you forgot but kept as a [restriction](assistant-memory.md#change-a-rule)
+stays ticked, with `Restriction kept · Review or lift in Rules`. One you edited
+there shows `Edited in Rules · Open Rules`, and the setup leaves it to Rules. A
+rule changed in Rules while the questions are open makes **Save** say so and
+show the answers again. With `assistant-memory` off, the answers show as they
+are and only the level changes.
+
+**Settings > Assistant > How I work** shows your level, each workspace where a
+cap, a Pause or a revoked grant changes it, what the Assistant asks you first
+about, and every change with its words. **Change** sets the level,
+**Review all answers** opens the setup questions again, and **All rules** opens
+**Settings > Rules** on a server that keeps them. With the Assistant off, what
+you save there applies once you turn it on. The setup questions and an
+**Ordinary sessions** row in Settings say which of your agents start sessions
+as ordinary sessions, with your GitHub login, rather than carried sessions, and
+why. They check your launch-default
+agent and then each agent you have a login for, five agents at most, and only
+the agent and its login; a reason that comes from a repository, such as Git
+LFS, shows when a session starts there.
+
+### What your Assistant does on a session
+
+While the server carries sessions (`assistant-carry-answers`), a line under
+the header of each of your sessions says what your Assistant does on its tree.
+It ends with `· with N subsessions` when the tree has subsessions, which the
+line covers too. Only you see it.
+
+- `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
+- `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
+- `Carried by your Assistant: answers only with this session's own default · runs with your GitHub login · <reason>`,
+  when its sandbox started unconfined: it holds your GitHub login and
+  merges with it
+- `Carried by your Assistant · may merge`, after **Let this one merge**
+- `Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume`
+  (or `· may merge`, or `· runs with your GitHub login`), while you have
+  paused it
+- `Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace <name>`
+- `Carried, but Assistants are paused in the workspace <name>: it answers nothing · …`,
+  when the paused workspace is another one the session reaches through an
+  extra repository
+- `Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`
+
+  When more than one Pause holds, the line starts with the first of yours,
+  the workspace's and the server's, and names who resumes each, one line
+  per Pause, as on a phone. Click or tap a command to copy it.
+- `Your Assistant asks you first on this one`
+- `You took this over. Your Assistant does nothing here.`
+- `Not carried: started before you set up your Assistant`, on a live session
+  you started before you set up your Assistant, which is your first setup
+  saved with **Use defaults for now**, your answers or **Keep current
+  settings** (saving it again later does not move that time); until you set
+  it up there is no line, and **Carry this one** is refused with `set up
+  your Assistant first`
+- `Not carried: it started as an ordinary session`, on a live session you
+  started after that setup without it being carried, such as one a
+  connector started. It shows while your sessions in its workspace are
+  carried now: your level is saved, your Assistant is on and your grant
+  there answers questions. Under its **Carry this one** the strip says what
+  carrying it does: `Until its next start it runs with your GitHub login
+  and your Assistant answers only with this session's own default; from its
+  next start it runs in a restricted sandbox and cannot merge until you
+  allow it.` A session that continues a branch or pull request cannot be
+  carried usefully: it can push only its backup branch. Take it over to
+  push the branch. **Carry this one** is refused for a session started
+  with `--continue-branch` or from a pull request, as a carried launch
+  that continues a branch is, with `a carried session can push only its
+  own new branch; this session continues <branch>: finish it here, or
+  start a new session on a new branch to carry`.
+
+With the option off, a session that started as a carried session keeps
+running as one. Its line reads `This session started as a carried session
+and still runs as one. Its merges come to you as requests on Needs you.`,
+with no buttons, and `cloudfield session lift` is refused with `started as
+a carried session and still runs as one, but it is not carried now`.
+
+The buttons beside the line, stacked below it on a phone, change it for the
+whole tree: **Ask me first on this one**, **Let it answer**, **Take over**,
+**Carry it again**, **Carry this one**, **Let this one merge** and **Stop
+merging**, which makes merges requests again (`carry.lift.undo`). After each
+press the page reads the tree again, so the line shows what the server holds
+whether the change went through or not. A refused change shows `Could not
+<button>: <the server's error>` under the line; when another device changed
+the tree first, that error says so. **Let this one merge** and **Stop
+merging** send the version of the line they were pressed on
+(`expected_version`), so a press on a line another device has changed since
+is refused the same way and changes nothing; `cloudfield session lift` names
+the session and sends none. A lift or its undo from any device updates the
+line on every open page.
+
+When the press got no answer and the read after it failed too, the line reads
+`Not known until this session is read again` and only **Read again** shows.
+When the change went through but the read failed, the error reads `<button>
+went through, but reading this session again failed: <error>`.
+
+The mark buttons are off, with the reason under the line, where the server
+refuses a change of mark:
+
+- `Change this from the Cloudfield app or the cloudfield CLI on a signed-in device`,
+  when the session was read without a signed-in device, as your Assistant
+  and a connector read it
+- `<name> controls this session now`, while another member controls the
+  session or its tree's top session
+
+Without a signed-in device, **Let this one merge** is off too; **Stop
+merging** stays on.
+
 ### Same account as your sessions
 
 Once the first start has recorded the assistant's account, the panel's empty
@@ -1120,16 +1247,16 @@ This release grants two capabilities. Any other name is refused with
 cfd grant show [--workspace <name>]
 cfd grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
 cfd grant revoke --workspace <name>
-cfd grant ceiling [--workspace <name>] [--set <capability>,...]
-cfd grant pause
-cfd grant resume
+cfd grant ceiling [--workspace <name>] [--set <capability>,... | --level <level>]
+cfd grant pause [--workspace <name> | --server]
+cfd grant resume [--workspace <name> | --server]
 ```
 
 ```text
 workspace  ws-1a2b3c4d5e
 grant      v2 answer.questions, observe, expires 2026-12-08 09:00:00
 ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.steer, answer.permissions, answer.questions, observe
-pause      off
+my pause   off
 ```
 
 A grant does not reach a session handed to you until you run `cfd adopt
@@ -1152,6 +1279,64 @@ it asked for waits on a 24-hour card or is refused, grant or not, and
 approval rules and auto-approval never pass it. While paused, a card a rule or auto-approval
 would pass asks you. Every grant, ceiling, Pause and resume change is a
 security entry in the audit log, naming who made it and how.
+
+Your level says what your assistant does without asking: `ask_everything`,
+`answer_routine`, `keep_moving` or `carry`. It is one setting for all your
+workspaces, saved with the `assistant.level.set` method; Cloudfield writes it
+as a grant in each workspace you reach when you save it, and in a workspace
+you reach later at your next session there. A workspace where you revoked the
+grant stays revoked, and one where you set a grant by capabilities keeps it.
+`cfd grant show` prints the level and the one that holds
+in that workspace:
+
+```text
+level      carry (v3, settings 2026-12-20) effective answer_routine (capped)
+```
+
+A grant your level wrote answers a question alone only when the checks of
+carried sessions pass that answer as it would run. Otherwise the question
+waits on a card that says why, such as `Ada controls this session, so it is
+theirs to answer.`, and its notification says the same; neither an approval
+rule nor auto-approval passes that card. A grant you set by capabilities is
+not checked this way. In a session tree you took over or set to ask first,
+no grant answers alone, whichever wrote it: the question waits on a card
+that says `This one is yours: you took this session over.` or `This one is
+yours: this session is set to ask you first.`
+
+A workspace admin can cap every assistant in the workspace at a level
+(`cfd grant ceiling --workspace <name> --level answer_routine`) or pause them
+all (`cfd grant pause --workspace <name>`); the server's super admin can pause
+every assistant (`cfd grant pause --server`). `cfd grant resume` with the same
+flag lifts it. While paused, nothing is done alone there and every question
+comes to its person. `cfd grant show` prints a `paused` line for each Pause
+that holds in the workspace, its own and the server's, with who set it and
+when; `my pause` is your own. Under a cap the level that holds in the
+workspace decides what your
+Assistant does alone there, the one `cfd grant show` and **How I work**
+name: a cap by capabilities brings it down to the highest level whose whole
+set the cap allows, and the card says `This workspace's admin capped
+Assistants at <level>, so this one is yours.` Raising a cap, to a higher
+level or by capabilities that allow more, or lifting a workspace or server
+Pause needs the Cloudfield app or CLI on a signed-in device, otherwise the
+server refuses it with `lifting a limit on Assistants needs the Cloudfield
+app or CLI on a signed-in device`. The
+methods are `assistant.level.get`, `assistant.level.set` (`level`,
+`base_version`: the version you read, 0 when none was saved; a level saved
+since is refused as a conflict that carries it), `delegate.scope.pause` and
+`delegate.scope.resume` (`workspace_id`, or `server: true`);
+`ceiling.set` takes `level` or `capabilities`. Raising your own level also
+needs a signed-in device and is refused with `changing what the Assistant may
+do without asking needs the Cloudfield app or CLI on a signed-in device`;
+lowering it does not. A level is saved only after you set up your Assistant;
+before that `assistant.level.set` is refused with `set up your Assistant
+first`. With `assistant-carry-answers` off, or where it takes no effect,
+`assistant.level.get`, `assistant.level.set`, `delegate.scope.pause` and
+`ceiling.set` by `level` are refused with `carrying is not switched on on this server
+(assistant-carry-answers)`, a grant a level wrote passes nothing, and
+`cfd grant show` prints that refusal on its `level` line. Grants and caps you set
+by capabilities still hold, and `delegate.scope.resume` still lifts a Pause.
+On the tailnet dashboard, **Settings > Assistant > How
+I work** offers only your level and those below it.
 
 With an `answer.questions` grant, the assistant answers a question your own
 session asked, picking one of its options, without a card, in a turn that is
@@ -1287,6 +1472,8 @@ Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you
 [Pause](#grants-and-pause), in a workspace whose grant you revoked, while
 its sign-in has ended, or until its account's usage limit resets.
+While a workspace or the server is paused (`cfd grant pause --workspace`
+or `--server`), a turn records no pick for a session there.
 Turning the assistant off, Pause and revoking a grant stop a one-off
 session that runs. A message you send meanwhile waits behind it. Its
 transcript is kept 30 days under `one-offs/` in your assistant

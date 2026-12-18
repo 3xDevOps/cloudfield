@@ -80,7 +80,7 @@ func (s *Scheduler) recordAgentSession(ctx context.Context, entry *supervised) {
 	}
 	// The record follows the agent, and the timeline keeps what it held.
 	if earlier != "" && earlier != session {
-		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, "the agent's conversation is now "+session+"; the earlier one was "+earlier)
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", "the agent's conversation is now "+session+"; the earlier one was "+earlier)
 	}
 }
 

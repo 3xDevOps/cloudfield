@@ -1217,9 +1217,6 @@ func (w *blockingPackWriter) Close() error {
 	w.closeOnce.Do(func() { close(w.release) })
 	return nil
 }
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
 
 func waitForPIDFile(t *testing.T, path string) int {
 	t.Helper()

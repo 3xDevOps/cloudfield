@@ -140,8 +140,8 @@ func TestSudoAsksAPersonAndRunsAsRootOnceAllowed(t *testing.T) {
 	for {
 		ev := waitTimelineEvent(t, sub, run.ID, events.TimelineNote)
 		if ev.Payload.(events.TimelinePayload).Message == "allowed sudo as root in /workspace/src: apt-get install -y jq" {
-			if ev.ActorID != e.member.ID {
-				t.Fatalf("timeline actor = %q, want %q", ev.ActorID, e.member.ID)
+			if ev.ActorID != e.member.ID || !ev.Payload.(events.TimelinePayload).AgentNamed {
+				t.Fatalf("timeline note %+v, want it from %q and marked as naming the agent's command", ev, e.member.ID)
 			}
 			break
 		}

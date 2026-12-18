@@ -105,6 +105,22 @@ function shownDetail(item: AttentionItem, reason = item.reason): string | undefi
   return raw?.trim() && !reason.includes(raw) ? raw : undefined
 }
 
+/** A start request's question, why the session cannot start carried, and the error of the start allowed before. */
+function StartParts({ request }: { request: NonNullable<AttentionItem['request']> }) {
+  return (
+    <>
+      <p className="mt-1.5 break-words text-text">{request.carry_question}</p>
+      <p className="mt-1 break-words text-text">{request.carry_reason}</p>
+      {request.carry_failed && (
+        <>
+          <p className="mt-1.5 text-muted">The start you allowed before failed:</p>
+          <CodeBlock className="mt-1 break-words whitespace-pre-wrap">{request.carry_failed}</CodeBlock>
+        </>
+      )}
+    </>
+  )
+}
+
 /** The title the server gives a permission request whose tool call has none (internal/acphost/conn.go). */
 const untitled = 'Permission requested'
 
@@ -222,6 +238,9 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   const { allow, deny } = decisionOptions(item)!
   const request = item.request!
   const navigate = useStore((s) => s.navigate)
+  // The server's own dashboard has no signed-in device, which starting a carried session's held start needs.
+  const noDevice = useStore((s) => s.capabilities?.gateway === 'server')
+  const whyID = useId()
   // The permission's preview is in the session view, whatever tab the session last showed.
   const review = () => {
     const route = runRoute(item.run_id, 'session')
@@ -239,8 +258,18 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   if (answered) return <Answered />
   // A carried session's request names in its title all its answer acts on: the server's own labels answer it here.
   if (request.carry) {
-    const answers: DecisionAnswers = { approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary' }
-    return <div className="grid grid-cols-2 gap-2"><DecisionButtons decide={decide} answers={answers} /></div>
+    const start = request.carry_kind === 'unconfined_start'
+    const blocked = start && noDevice
+    const answers: DecisionAnswers = {
+      approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary',
+      approveVariant: blocked ? 'secondary' : start ? 'primary' : undefined, approveBlockedBy: blocked ? whyID : undefined,
+    }
+    return (
+      <div className="grid gap-2 coarse:gap-3 md:grid-cols-2">
+        <DecisionButtons decide={decide} answers={answers} />
+        {blocked && <p id={whyID} className="text-ui-sm text-muted md:col-start-2">Starting it needs the Cloudfield app or CLI on a signed-in device.</p>}
+      </div>
+    )
   }
   // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
   if (toolRequest(request) === allow.id && pageAnswerableKinds.has(request.tool_kind ?? '') && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
@@ -476,7 +505,14 @@ function DiscardKept({ run }: { run: RunRecord }) {
   return may ? <RequestAction label="Discard…" onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
 }
 
-function AttentionCard({ item }: { item: AttentionItem }) {
+/** `focus` is the route that links to the card: each navigation to it, the same request again included, brings it into view and focus. */
+function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object }) {
+  const ref = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    ref.current?.scrollIntoView?.({ block: 'center' })
+    ref.current?.focus({ preventScroll: true })
+  }, [focus])
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
@@ -503,8 +539,11 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const detail = shownDetail(item, reason)
   const checkouts = item.kind === 'checkout-kept' ? run?.publish_refusals?.filter((r) => r.outcome === 'checkout-kept') : undefined
   const noteID = useId()
+  // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
+  // says in full why it waits and since when.
+  const start = item.request?.carry_kind === 'unconfined_start'
   return (
-    <li>
+    <li ref={ref} tabIndex={-1} className="rounded-panel outline-none focus-visible:ring-2 focus-visible:ring-accent">
       <RequestCard
         aria-label={item.title}
         tone={tones[item.kind] ?? 'needs-you'}
@@ -514,8 +553,14 @@ function AttentionCard({ item }: { item: AttentionItem }) {
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
-        meta={item.since && <RelativeTime at={item.since} compact />}
-        description={(
+        meta={!start && item.since && <RelativeTime at={item.since} compact />}
+        description={start ? (
+          <>
+            <span className="text-text">Start request</span>
+            {item.since && <span className="text-muted"> · Waiting <RelativeTime at={item.since} compact /></span>}
+            {item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="mt-1.5 break-words text-text">{detail}</p>}
+          </>
+        ) : (
           <>
             {item.kind === 'checkout-kept' ? (
               <KeptCheckouts checkouts={checkouts?.length ? checkouts : [{ branch: '', error: reason.replace(/^Checkout kept for branch [^:]+: /, ''), note: '' }]} />
@@ -653,6 +698,8 @@ function NeedsYou() {
   const defaulted = useAttention((s) => s.defaulted)
   const went = wentAhead(defaulted, looked)
   const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
+  // A start request's push links to it here, where it is answered.
+  const linked = useStore((s) => (s.route.name === 'needs-you' && s.route.params.request ? s.route : undefined))
   const { merges } = useAccountNeeds()
   const edge = useEdgeNeed()
   const edgeError = useStore((s) => s.edgeError)
@@ -757,7 +804,7 @@ function NeedsYou() {
             if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
             return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
               : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
-                : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} />
+                : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} focus={item.request?.carry === true && item.request.id === linked?.params.request ? linked : undefined} />
           })}
         </ul>
       )}

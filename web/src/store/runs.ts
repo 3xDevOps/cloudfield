@@ -466,7 +466,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         deletingRuns: pruneRuns(s.deletingRuns, other),
       }
     }),
-  applyRunStatus: (runID, { to, reason, warning, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
+  applyRunStatus: (runID, { to, reason, warning, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at, held_since }, time) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current || status_seq <= current.status_seq) return {}
@@ -482,8 +482,8 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         stalled,
         wait,
         status_seq,
-        stateChangedAt: changed ? time : current.stateChangedAt,
-        stateChangedAtEstimated: !changed && current.stateChangedAtEstimated,
+        stateChangedAt: held_since ?? (changed ? time : current.stateChangedAt),
+        stateChangedAtEstimated: !held_since && !changed && current.stateChangedAtEstimated,
         outcome_unseen,
         finish_unopened,
         review,

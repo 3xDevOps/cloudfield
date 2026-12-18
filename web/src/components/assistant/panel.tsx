@@ -10,6 +10,7 @@ import { HeldResume } from '@/components/assistant/held'
 import { TemporaryChatToggle } from '@/components/assistant/temporary'
 import { AssistantFailed, AssistantSetup, EmptyConversation } from '@/components/assistant/states'
 import { ApprovalChoice, AutoApproveConfirm } from '@/components/assistant/approval-choice'
+import { SetupSlot, useSetupClaims } from '@/components/assistant/setup/setup-slot'
 import { AssistantSheet, AutoApproveSuggestion } from '@/components/assistant/suggestion'
 import { assistantRows, Transcript, unsent } from '@/components/assistant/transcript'
 import { Confirm } from '@/components/confirm'
@@ -23,6 +24,7 @@ import { StateLine } from '@/components/ui/status-dot'
 import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
+import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { message } from '@/lib/format'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
 import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
@@ -216,6 +218,9 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   const waitingPrompts = useStore((s) => unsent(s.assistantStatus?.queue ?? [], undefined).length > 0)
   const hasRows = useMemo(() => (session ? assistantRows(session).length > 0 : false), [session]) || waitingPrompts
   const waiting = confirmations.length > 0 || (session?.pending.length ?? 0) > 0
+  const setupClaims = useSetupClaims(waiting)
+  // With carried answers on, the setup takes the approval question's place.
+  const unasked = useStore((s) => s.assistantStatus?.approval_chosen === false && !s.info?.features?.includes(carryAnswersFeature))
 
   if (!status) {
     return error ? (
@@ -284,9 +289,9 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         </div>
       ) : !session ? (
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
-      ) : hasRows ? (
+      ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
-      ) : waiting || unreadable || status.approval_chosen === false ? (
+      ) : waiting || unreadable || unasked ? (
         <div className="flex-1" />
       ) : (
         <>
@@ -302,8 +307,9 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <p role="status" className="shrink-0 px-3 pb-1 text-ui-sm text-muted">{connection}</p>
       )}
       <ApprovalChoice />
+      <SetupSlot hold={waiting} />
       <AutoApproveConfirm />
-      {status.approval_chosen !== false && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
+      {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
       {!failed && (
         <AssistantComposer
           textarea={textarea}

@@ -252,7 +252,7 @@ func stateMountDirs(t *testing.T, e *testEnv, run domain.RunID, dirs ...string) 
 	for _, dir := range dirs {
 		profile.VMState = append(profile.VMState, harness.VMState{Dir: dir})
 	}
-	mounts, err := e.sched.vmStateMounts(run, e.member.ID, profile, "/root", map[string]string{})
+	mounts, err := e.sched.vmStateMounts(run, false, e.member.ID, profile, "/root", map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestAnOlderStateDiskGetsItsListOnce(t *testing.T) {
 	if dirs, err := readStateDirs(disk); err != nil || !slices.Equal(dirs, want) {
 		t.Errorf("the second start listed %q, %v, want %q kept", dirs, err, want)
 	}
-	mounts, err := e.sched.vmStateMounts(r.ID, e.member.ID, omp, "/root", map[string]string{})
+	mounts, err := e.sched.vmStateMounts(r.ID, false, e.member.ID, omp, "/root", map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +180,9 @@ func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *do
 	}
 	if p.Confined {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, carry.EmptiedNote(p.Emptied))
+		if len(p.LeftOut) > 0 {
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, instructionsNote(p.LeftOut))
+		}
 	}
 	return s.startRunContainer(ctx, entry, run, home, argv, profile, p, unlockCaches, open)
 }
@@ -220,6 +224,10 @@ func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.disk = diskMeasure{}
 	if why != nil {
 		entry.startErr = publicRunStatusReason(why.Error())
+		entry.heldReason = ""
+		if held, ok := errors.AsType[*carry.HeldError](why); ok {
+			entry.heldReason = held.Reason
+		}
 	}
 	if entry.releasedAt.IsZero() {
 		entry.releasedAt = time.Now().UTC()
@@ -469,7 +477,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if err = s.decideConfinement(ctx, entry, run, ws, home); err != nil {
+	if err = s.decideStart(ctx, entry, run, ws, home); err != nil {
 		return err
 	}
 	origins, err := s.checkoutOrigins(ctx, run, ws)
@@ -480,7 +488,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried); err != nil {
+	resetAfter, err := s.checkoutResetAfter(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried, resetAfter); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
 	s.mu.Lock()
@@ -507,12 +519,17 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if !resumable(run) {
+	first := heldNeverStarted(run)
+	if !first && !resumable(run) {
 		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
 	}
 	var argv []string
 	switch {
 	case run.ACP:
+	case first:
+		if argv, _, _, err = s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...); err != nil {
+			return err
+		}
 	case run.Mode == domain.LaunchTUI:
 		// A terminal agent is told nothing it was not asked: the line is for
 		// the person, in the terminal and on the timeline, and reaches the
@@ -622,14 +639,18 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
-	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
-		if terr := s.endServerReasonLocked(ctx, entry); terr != nil {
+	if first || strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
+		tctx := ctx
+		if first {
+			tctx = context.WithValue(ctx, firstStart{}, true)
+		}
+		if terr := s.endServerReasonLocked(tctx, entry); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}
 	}
 	s.mu.Unlock()
 	if line != "" {
-		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, line)
+		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)
 	}
 	s.startSupervision(entry)
 	if shell == "" || s.shellStarted(ctx, cid) {
@@ -684,6 +705,15 @@ func (s *Scheduler) supersedeReport(ctx context.Context, run domain.RunID) {
 	}
 }
 
+// heldNeverStarted reports whether run is a session held for its owner
+// whose agent never started: its next start, whichever it is, starts the
+// agent on its task as its launch would have. A start of it that failed
+// for another reason replaces its held reason, so its row also records
+// that a start of it was held.
+func heldNeverStarted(run *domain.Run) bool {
+	return run.StartedAt == nil && (domain.CarriedRefusal(run.Reason) || run.HeldForOwnerAt != nil)
+}
+
 // resumable reports whether a new sandbox can take up run's conversation:
 // a background session's agent cannot be started again.
 func resumable(run *domain.Run) bool {
@@ -703,10 +733,21 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		s.sandboxGone(entry, nil)
 		return errStartStopped
 	}
+	s.mu.Lock()
+	allowed := entry.allowedStart
+	s.mu.Unlock()
+	if starts := s.carryStarts(); allowed && starts != nil {
+		if failErr := starts.FailStart(context.WithoutCancel(ctx), entry.runID, err); failErr != nil {
+			slog.Warn("scheduler: record the failed start the owner allowed", "run", entry.runID, "error", failErr)
+		}
+	}
 	waits := s.markReturn(ctx, entry, err)
 	s.sandboxGone(entry, err)
 	if !waits {
 		s.showNotStarted(ctx, entry)
+	}
+	if held, ok := errors.AsType[*carry.HeldError](err); ok {
+		s.askToStart(context.WithoutCancel(ctx), entry.runID, held.Reason)
 	}
 	return err
 }
@@ -717,7 +758,11 @@ func (s *Scheduler) showNotStarted(ctx context.Context, entry *supervised) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.runs[entry.runID] == entry && entry.status.Live() && entry.startErr != "" {
-		if err := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, ""); err != nil {
+		cause := causeUnattended
+		if domain.CarriedRefusal(entry.startErr) {
+			cause = causeHeld
+		}
+		if err := s.transitionOutcomeLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, "", cause); err != nil {
 			slog.Warn("scheduler: show that a session's sandbox did not start", "run", entry.runID, "error", err)
 		}
 	}
@@ -833,6 +878,69 @@ func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool
 	return ever, nil
 }
 
+// checkoutResetAfter names the confined sandbox whose writes to run's kept
+// checkouts this start replaces (gitengine.ResetCarriedGit), by runtime ID
+// and start time: run's newest sandbox when it was confined and this start
+// is not, or "".
+func (s *Scheduler) checkoutResetAfter(ctx context.Context, run domain.RunID) (string, error) {
+	confiner := s.confiner()
+	if confiner == nil || s.sandboxConfined(run) {
+		return "", nil
+	}
+	newest, confined, err := confiner.Sandbox(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("scheduler: read how the session last started: %w", err)
+	}
+	if !confined {
+		return "", nil
+	}
+	// A VM session's sandboxes share one runtime ID, so the start time
+	// tells two of them apart.
+	return string(newest.Sandbox) + "@" + strconv.FormatInt(newest.StartedAt.UnixNano(), 10), nil
+}
+
+// noteCheckoutReset writes, once, for a run in the carry scope, timeline
+// notes on what the reset of each of run's checkouts after a confined
+// sandbox did, a checkout at a time, named by its path in the session when
+// the session has more than one: the keys and paths it removed, never a value, past maxNamedLeftOut
+// counted, then every one of its sentences, such as where it moved
+// something and the command that puts it back, maxNamedLeftOut sentences
+// to a note at most. The notes name paths the session's agent chose and
+// are marked so (AgentNamed).
+func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
+	if !s.carryScoped(run.ID) {
+		return
+	}
+	checkouts := append([]domain.RunRepo{{Key: run.ID, Path: domain.PrimaryRepoPath}}, run.Extras...)
+	for _, c := range checkouts {
+		got, err := s.cfg.Git.TakeCheckoutReset(c.Key)
+		if err != nil {
+			slog.Warn("scheduler: read what a reset of the git settings did", "run", run.ID, "checkout", c.Key, "error", err)
+			continue
+		}
+		var text []string
+		if len(got.Removed) > 0 {
+			named, more := got.Removed, ""
+			if len(got.Removed) > maxNamedLeftOut {
+				named = got.Removed[:maxNamedLeftOut]
+				more = "; and " + strconv.Itoa(len(got.Removed)-maxNamedLeftOut) + " more"
+			}
+			text = append(text, "Removed from this session's git settings after its carried sandbox: "+strings.Join(named, "; ")+more+".")
+		}
+		text = append(text, got.Notes...)
+		prefix := ""
+		if len(checkouts) > 1 {
+			prefix = "In " + c.Path + ": "
+		}
+		for len(text) > 0 {
+			n := min(len(text), maxNamedLeftOut)
+			s.publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID,
+				Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: prefix + strings.Join(text[:n], " "), AgentNamed: true}})
+			text = text[n:]
+		}
+	}
+}
+
 func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {
 	confined := s.sandboxConfined(run.ID)
 	origins := map[domain.WorkspaceID]string{ws.ID: checkoutOrigin(run, ws, confined)}
@@ -846,25 +954,43 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 	return origins, nil
 }
 
-// viewReason is why run's sandbox cannot be given the confined view: its
-// member home at home, with what its earlier sandboxes left in the home
-// overlay (carry.HomeReason with reset), or a checkout it keeps
+// viewReason is why run's sandbox cannot be given the carried home: the
+// account's settings it copies cannot be read (writeCarriedSetting), an
+// install cannot be linked (linkCarriedInstall), or a checkout it keeps
 // (checkoutReason).
-func (s *Scheduler) viewReason(run *domain.Run, home string, logins []string, reset bool) (reason.Reason, error) {
-	why, err := carry.HomeReason(home, s.homeUpper(run.ID), logins, reset)
-	if why != "" || err != nil {
-		return why, err
+func (s *Scheduler) viewReason(ctx context.Context, run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
+	if why, detail, err := s.writeCarriedSetting(run, profile); why != "" || err != nil {
+		return why, detail, err
 	}
-	return s.checkoutReason(run)
+	home, err := s.carriedInstallHome(run, profile)
+	if err != nil {
+		return reason.InstallLink, "Detail: " + err.Error(), nil
+	}
+	if home != "" {
+		if why, detail, linkErr := s.linkCarriedInstall(run.ID, home, profile); why != "" || linkErr != nil {
+			return why, detail, linkErr
+		}
+	}
+	why, err := s.checkoutReason(ctx, run)
+	return why, "", err
 }
 
 // checkoutReason is reason.CheckoutCredential when a checkout of run that
 // its next sandbox keeps holds a credential in its own git configuration,
 // sends a push or fetch elsewhere than its origin, or cannot be shown to do
-// neither. A checkout on a VM disk is read only by
-// its VM: one is taken to hold none only when its VM last started confined,
-// as the checkout records.
-func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
+// neither. A redirect is let through when run's newest sandbox was
+// confined, as a carried start drops it (gitengine.DropRedirects). A
+// checkout on a VM disk is read only by its VM: one is taken to hold none
+// only when its VM last started confined, as the checkout records.
+func (s *Scheduler) checkoutReason(ctx context.Context, run *domain.Run) (reason.Reason, error) {
+	wasConfined := false
+	if confiner := s.confiner(); confiner != nil {
+		_, confined, err := confiner.Sandbox(ctx, run.ID)
+		if err != nil {
+			return "", err
+		}
+		wasConfined = confined
+	}
 	keys := []domain.RunID{run.ID}
 	for _, extra := range run.Extras {
 		keys = append(keys, extra.Key)
@@ -883,26 +1009,29 @@ func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
 			}
 			continue
 		}
-		held, err := checkoutUnconfinable(kept.Path)
+		held, redirects, err := checkoutUnconfinable(kept.Path)
 		if err != nil {
 			return "", fmt.Errorf("read the checkout of %s: %w", key, err)
 		}
-		if held {
+		if held || redirects && !wasConfined {
 			return reason.CheckoutCredential, nil
 		}
 	}
 	return "", nil
 }
 
-func checkoutUnconfinable(checkout string) (bool, error) {
+// checkoutUnconfinable reports whether the checkout's git configuration
+// holds a credential or cannot be read, and whether it redirects a push or
+// fetch.
+func checkoutUnconfinable(checkout string) (held, redirects bool, err error) {
 	root, err := os.OpenRoot(checkout)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer func() { _ = root.Close() }()
-	found, redirects, err := credscan.CheckoutConfig(root)
+	found, redirected, err := credscan.CheckoutConfig(root)
 	if _, unreadable := errors.AsType[*credscan.Unreadable](err); unreadable {
-		return true, nil
+		return true, false, nil
 	}
-	return len(found) > 0 || redirects, err
+	return len(found) > 0, len(redirected) > 0, err
 }
