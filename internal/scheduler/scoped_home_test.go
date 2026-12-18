@@ -363,6 +363,38 @@ func TestAScopedSessionDoesNotStartBesideALoginLinkedIntoItsFiles(t *testing.T) 
 	}
 }
 
+// A login file that holds no token signs nothing in. Beside a Console
+// sign-in, which a scoped home never holds, a Claude session on it would
+// start signed out: it does not start. A file that signs in starts it.
+func TestAScopedSessionRefusesASignedOutLoginFileBesideAConsoleSignIn(t *testing.T) {
+	t.Parallel()
+	for name, files := range consoleSignIns {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, member, homePath := scopedScheduler(t)
+			for rel, body := range files {
+				writeHomeFile(t, homePath, rel, body)
+			}
+			if own, ownErr := s.cfg.Homes.OwnerLogin(member.ID, "claude"); ownErr != nil || own == nil {
+				t.Fatalf("the made-up Console sign-in does not read as one: %v, %v", own, ownErr)
+			}
+			claude, _ := harness.Lookup("claude")
+			start := func() error {
+				_, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+				return err
+			}
+			writeHomeFile(t, homePath, ".claude/.credentials.json", fixtureNoToken)
+			if err := start(); !errors.Is(err, ErrScopedSessions) || !strings.Contains(err.Error(), "cloudfield agent login claude --as <name> --console") {
+				t.Fatalf("on a login file with no token beside a Console sign-in: %v, want a refusal that names the way out", err)
+			}
+			writeHomeFile(t, homePath, ".claude/.credentials.json", signedIn())
+			if err := start(); err != nil {
+				t.Fatalf("on a login file that signs in: %v", err)
+			}
+		})
+	}
+}
+
 // Copilot's login is a GitHub login, which no scoped session holds: it
 // does not start, where it would start signed out or on the member's login.
 func TestAScopedSessionRefusesAnAgentWhoseLoginIsAGitHubLogin(t *testing.T) {
