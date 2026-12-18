@@ -1604,7 +1604,9 @@ A launch the server has no memory or disk for is refused with the reason,
 such as `scheduler: insufficient host memory headroom: ...`. A client that
 sends `wait` with `run.launch` has it kept instead: the launch waits and the
 server starts it when there is room. A wake of a sleeping session never
-waits: it stays asleep with the refusal shown. Nor does a launch the
+waits: it stays asleep with the refusal shown, unless the server bounds
+its [awake sessions](environments.md#awake-sessions), where a wake from
+disk keeps its place. Nor does a launch the
 built-in assistant makes: what asked for it, a connector or a device behind
 the assistant's turn, could not be checked again when it started.
 
@@ -1636,7 +1638,10 @@ the assistant's turn, could not be checked again when it started.
   try that fails on something that may pass, such as a database read or a
   repository that cannot be reached, leaves it waiting; the fifth such try
   in a row ends it `refused` with that error.
-- **Order.** Oldest first. Every launch needs the same room, so the oldest
+- **Order.** Oldest first, unless the server bounds its
+  [awake sessions](environments.md#awake-sessions): then a free awake
+  session goes to the member with the fewest awake, in one order with
+  subsessions and wakes. Every launch needs the same room, so the oldest
   never holds up one that would fit. A launch that asks to wait while others
   wait goes behind them without a try of its own, and is tried within 5
   seconds, unless it claims its member's
