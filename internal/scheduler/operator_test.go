@@ -98,3 +98,28 @@ func TestOperatorLoginSharing(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOperatorPauseKeepsContainer(t *testing.T) {
+	var paused atomic.Bool
+	e := newTestEnv(t, func(c *Config) {
+		c.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
+	})
+	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
+	run, c := e.launchFake(t, "pause")
+	defer c.exitNow(0)
+	paused.Store(true)
+	ctx := t.Context()
+	if err := e.sched.SleepForOperator(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sched.Busy(ctx); got.Paused != 1 {
+		t.Fatalf("busy %+v", got)
+	}
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err == nil {
+		t.Fatal("resumed during compute pause")
+	}
+	paused.Store(false)
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+}

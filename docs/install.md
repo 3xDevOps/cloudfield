@@ -1086,9 +1086,11 @@ sudo mv /etc/aether/operator.next /etc/aether/operator.json
 
 To pause compute, set `"compute": "paused"` and include a short
 `"reason_code": "maintenance"` at the top level. The server blocks starts
-and wakes and saves running session VMs. A failed save is retried.
+and wakes, saves running session VMs and freezes session containers.
+A failed save is retried.
 Reading history and signing in remain available. To resume, send a higher
-sequence with `"compute": "active"`. Sessions wake on use.
+sequence with `"compute": "active"`. Session VMs wake on use.
+Use Resume for frozen containers.
 
 Before a planned reboot, ask the server to save session VMs and block
 starts until restart.

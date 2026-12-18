@@ -44,6 +44,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 // open is resumed as Resume does it, but one with no sandbox is answered as
 // it is: its build, or the start error it left, shows on it.
 func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor domain.MemberID, opts ResumeOptions) (*domain.Run, error) {
+	if err := s.checkCompute(); err != nil {
+		return nil, err
+	}
 	old, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return nil, err

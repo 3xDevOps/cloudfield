@@ -307,9 +307,6 @@ func (s *Scheduler) holdSandbox(ctx context.Context, run domain.RunID, conn bool
 // wake starts entry's stopped container, once however many callers ask at
 // the same time: the first runs the wake and the others wait for its result.
 func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
-	if err := s.checkCompute(); err != nil {
-		return err
-	}
 	timed := runtime.WithParts(runtime.WithSteps(s.superCtx))
 	// Callers that ask while this wake runs share it and its counter.
 	if ctx.Value(autoWake{}) != nil {
@@ -320,6 +317,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 	}
 	waited := false
 	for {
+		if err := s.checkCompute(); err != nil {
+			return err
+		}
 		s.mu.Lock()
 		switch {
 		case s.runs[entry.runID] != entry:
@@ -506,6 +506,9 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 // agent again. A failure puts the run back to sleep, with nothing half
 // started.
 func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, err error) {
+	if err = s.checkCompute(); err != nil {
+		return woke{}, err
+	}
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return woke{}, err
 	}
