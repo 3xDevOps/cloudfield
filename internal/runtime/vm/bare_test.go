@@ -1,0 +1,126 @@
+package vm
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
+)
+
+const bareImage = "registry.example/tools/base@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func TestCreateBareMakesAVMOfItsImageAlone(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	ends := time.Now().Add(10 * time.Minute)
+	if err := host.CreateBare(t.Context(), "bare-tlocal-a", BareSpec{Image: bareImage, CPUMillis: 1500, MemoryBytes: 1 << 30, EndsAt: ends}); err != nil {
+		t.Fatal(err)
+	}
+	rec := mustLoad(t, h.engine, "bare-tlocal-a")
+	if rec.Kind != vmkind.Bare || rec.session() || !rec.EndsAt.Equal(ends) || rec.Net != offline {
+		t.Errorf("the record is kind %q, session %v, ends %s, network %d", rec.Kind, rec.session(), rec.EndsAt, rec.Net)
+	}
+	if len(rec.Mounts)+len(rec.Programs)+len(rec.Checkouts)+len(rec.CheckoutDisks)+len(rec.Serves)+len(rec.OwnedDirs)+len(rec.SecretEnv) != 0 ||
+		rec.SetupScript != "" || rec.User != "" || rec.Sudo || rec.NestedDocker || rec.Egress || rec.BrowserImage != "" {
+		t.Errorf("a bare VM's record has more than its image: %+v", rec)
+	}
+	if rec.CPULimit != 1.5 || rec.CPUs != 2 || rec.MemoryMiB != 1024 {
+		t.Errorf("the record's shape is %v CPUs (%d vCPUs), %d MiB", rec.CPULimit, rec.CPUs, rec.MemoryMiB)
+	}
+	if err := host.Start(t.Context(), "bare-tlocal-a"); err != nil {
+		t.Fatal(err)
+	}
+	last := h.units.last()
+	if slices.Contains(last.launch.Args, "--net") || strings.Contains(strings.Join(last.launch.Args, " "), "aether.net=") {
+		t.Errorf("a bare VM has a network: %v", last.launch.Args)
+	}
+	if !slices.ContainsFunc(last.properties, func(p string) bool {
+		return p == "RuntimeMaxSec=599" || p == "RuntimeMaxSec=598"
+	}) {
+		t.Errorf("properties = %v, want the time left until the end", last.properties)
+	}
+	state, err := host.State(t.Context(), "bare-tlocal-a")
+	if err != nil || state.Kind != vmkind.Bare || !state.EndsAt.Equal(ends) {
+		t.Errorf("State = %+v, %v", state, err)
+	}
+}
+
+func TestEngineRefusesABareVMWithMoreThanItsImage(t *testing.T) {
+	h := newHarness(t)
+	ends := time.Now().Add(time.Minute)
+	good := options{Kind: vmkind.Bare, Offline: true, EndsAt: ends}
+	for name, tc := range map[string]struct {
+		spec func(*runtime.Spec)
+		opts func(*options)
+		want string
+	}{
+		"an environment":     {spec: func(s *runtime.Spec) { s.Env = map[string]string{"AETHER_RUN_ID": "bare-a"} }, want: "no mounts"},
+		"a mount":            {spec: func(s *runtime.Spec) { s.Mounts = []runtime.Mount{{HostPath: "/home/m1", ContainerPath: "/root"}} }, want: "no mounts"},
+		"a checkout":         {spec: func(s *runtime.Spec) { s.WorktreeHostPath, s.WorktreeMountPath = "/srv/w", "/workspace" }, want: "no mounts"},
+		"a program":          {spec: func(s *runtime.Spec) { s.Programs = []runtime.Program{{}} }, want: "no mounts"},
+		"a setup script":     {spec: func(s *runtime.Spec) { s.SetupScript = "true" }, want: "no mounts"},
+		"a user":             {spec: func(s *runtime.Spec) { s.User = "1000:1000" }, want: "no mounts"},
+		"sudo":               {spec: func(s *runtime.Spec) { s.Sudo = true }, want: "no mounts"},
+		"egress":             {spec: func(s *runtime.Spec) { s.Egress = true }, want: "no mounts"},
+		"another command":    {spec: func(s *runtime.Spec) { s.Command = []string{"/bin/agent"} }, want: "no mounts"},
+		"another name's key": {spec: func(s *runtime.Spec) { s.CreationKey = "run-a" }, want: "no mounts"},
+		"an image by tag":    {spec: func(s *runtime.Spec) { s.Image = "registry.example/tools/base:latest" }, want: "by digest"},
+		"no CPU limit":       {spec: func(s *runtime.Spec) { s.CPULimit = 0 }, want: "CPU limit"},
+		"a network":          {opts: func(o *options) { o.Offline = false }, want: "no network"},
+		"a browser":          {opts: func(o *options) { o.Browser = true }, want: "no network"},
+		"a served socket":    {opts: func(o *options) { o.Serves = []guest.Socket{{Port: 9, Path: "/run/s"}} }, want: "no network"},
+		"a made directory":   {opts: func(o *options) { o.OwnedDirs = []string{"/run/d"} }, want: "no network"},
+		"a fixed lifetime":   {opts: func(o *options) { o.Lifetime = time.Hour }, want: "no network"},
+		"no end":             {opts: func(o *options) { o.EndsAt = time.Time{} }, want: "an end"},
+		"an end that passed": {opts: func(o *options) { o.EndsAt = time.Now().Add(-time.Second) }, want: "an end"},
+	} {
+		spec := bareSpec("bare-a", BareSpec{Image: bareImage, CPUMillis: 1000, MemoryBytes: 1 << 30})
+		opts := good
+		if tc.spec != nil {
+			tc.spec(&spec)
+		}
+		if tc.opts != nil {
+			tc.opts(&opts)
+		}
+		if _, err := h.engine.create(t.Context(), "bare-a", spec, opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: create = %v, want an error with %q", name, err, tc.want)
+		}
+		if _, err := h.engine.load("bare-a"); err == nil {
+			t.Fatalf("%s: the refused create left a VM", name)
+		}
+	}
+}
+
+// The end is a time, not a duration from each start: a start close to it
+// gets what is left, and none after it.
+func TestABareVMDoesNotStartPastItsEnd(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	if err := host.CreateBare(t.Context(), "bare-tlocal-a", BareSpec{Image: bareImage, CPUMillis: 1000, MemoryBytes: 1 << 30, EndsAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	rec := mustLoad(t, h.engine, "bare-tlocal-a")
+	if left, err := lifetimeLeft(rec, rec.EndsAt.Add(-90*time.Second)); err != nil || left != 90*time.Second {
+		t.Errorf("90 s before the end: %s, %v", left, err)
+	}
+	for _, at := range []time.Duration{-500 * time.Millisecond, 0, time.Hour} {
+		if left, err := lifetimeLeft(rec, rec.EndsAt.Add(at)); err == nil {
+			t.Errorf("%s from the end, the VM may run %s", at, left)
+		}
+	}
+	rec.EndsAt = time.Now().Add(-time.Minute)
+	if err := h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	starts := len(h.units.started)
+	if err := host.Start(t.Context(), "bare-tlocal-a"); err == nil || !strings.Contains(err.Error(), "ended at") {
+		t.Fatalf("start past the end = %v", err)
+	}
+	if len(h.units.started) != starts {
+		t.Error("a VM past its end got a unit")
+	}
+}

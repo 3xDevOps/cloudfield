@@ -231,7 +231,7 @@ example:
   sudo cloudfield-server member link <member-id> --github <login>
 `,
 	"host": `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
-       cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
+       cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service] [--bare-vms]
        cloudfield-server host serve [--data-dir <dir>]
        cloudfield-server host status [--data-dir <dir>]
        cloudfield-server host list [--config <file>]
@@ -247,7 +247,11 @@ port. It refuses to run while the database is older than this binary
 
 join, on the new machine, reads the code (input hidden, or stdin), checks
 the server's key against it, joins, and installs and starts
-aether-host.service; --no-service leaves running host serve to you
+aether-host.service; --no-service leaves running host serve to you.
+--bare-vms, off by default, also lets the server run bare VMs here: VMs
+made from an image by its digest, with no home, login or network, each
+ended at a time this machine enforces. It takes effect only with a server
+that shows a placement key at the join, which the machine keeps from then on
 
 serve keeps the link; status prints it and exits 0 when connected, 3 when not
 

@@ -40,6 +40,14 @@ message HelloReply {
   string mode = 6;
   // 30
   int32 grace_seconds = 7;
+  // What a host pins when it joins and takes from no later Hello: the team
+  // the primary speaks for and the public half of the key that signs its
+  // placement grants. A primary that signs none sends neither.
+  string team = 8;
+  bytes placement_key = 9;
+  // Grows when the primary is restored or replaced. 0 from a primary that
+  // signs no placement grants.
+  int64 epoch = 10;
 }
 
 message HeartbeatRequest {

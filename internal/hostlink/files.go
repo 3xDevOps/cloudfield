@@ -19,7 +19,10 @@ import (
 // KeyPath is where a host keeps its SSH key, as a server keeps its host key.
 func KeyPath(dataDir string) string { return filepath.Join(dataDir, "ssh", "host_ed25519_key") }
 
-func linkPath(dataDir string) string   { return filepath.Join(dataDir, "host", "link.json") }
+func linkPath(dataDir string) string { return filepath.Join(dataDir, "host", "link.json") }
+
+// LinkPath is where a host keeps the link its join wrote.
+func LinkPath(dataDir string) string   { return linkPath(dataDir) }
 func statusPath(dataDir string) string { return filepath.Join(dataDir, "host", "status.json") }
 
 // Link is what a host keeps of the primary it joined.
@@ -27,7 +30,19 @@ type Link struct {
 	Primary  string `json:"primary"`
 	ServerID string `json:"server_id"`
 	HostID   string `json:"host_id"`
+	// Team and PlacementKey are what the primary showed when this machine
+	// joined it: the team it speaks for and the public half of the key
+	// that signs its placement grants. Only a join writes them, and none
+	// replaces them. A primary that signs no grants leaves both empty.
+	Team         string `json:"team,omitempty"`
+	PlacementKey []byte `json:"placement_key,omitempty"`
+	// BareVMs is this machine's own choice, made at its join, to run bare
+	// VMs for the primary. It runs none without a pinned placement key.
+	BareVMs bool `json:"bare_vms,omitempty"`
 }
+
+// Pinned reports whether the join pinned a team and a placement key.
+func (l Link) Pinned() bool { return l.Team != "" && len(l.PlacementKey) != 0 }
 
 // ReadLink reads the link a join wrote.
 func ReadLink(dataDir string) (Link, error) {

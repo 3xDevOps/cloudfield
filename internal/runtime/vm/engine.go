@@ -271,6 +271,9 @@ type options struct {
 	// Lifetime has systemd end the VM after it, even when no server is
 	// left to: the VM of a check that a crash interrupted.
 	Lifetime time.Duration
+	// EndsAt has systemd end the VM at that time, however often the VM or
+	// this machine started before it.
+	EndsAt time.Time
 	// OwnedDirs are made in the VM, owned by the spec's user, before the
 	// main process starts.
 	OwnedDirs []string
@@ -289,6 +292,11 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	}
 	if _, ok := vmkind.Of(opts.Kind); !ok {
 		return "", fmt.Errorf("vm runtime: create %s: %q is not a kind of VM", key, opts.Kind)
+	}
+	if opts.Kind == vmkind.Bare {
+		if err = checkBare(key, spec, opts, time.Now()); err != nil {
+			return "", fmt.Errorf("vm runtime: create %s: %w", key, err)
+		}
 	}
 	memMiB, err := memoryMiB(spec.MemoryLimitBytes)
 	if err != nil {
@@ -356,7 +364,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		SetupScript: spec.SetupScript, SecretEnv: spec.SecretEnv, NestedDocker: spec.NestedDocker, Sudo: spec.Sudo,
 		CPUs: cpus, CPULimit: limit, MemoryMiB: memMiB, PidsLimit: spec.PidsLimit, Checkouts: shared, CheckoutDisks: disks, Mounts: spec.Mounts, Programs: spec.Programs, Net: index, Egress: spec.Egress,
 		CacheUnpublished: spec.CacheUnpublished,
-		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
+		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
 	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
@@ -706,7 +714,7 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err := writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
+	if err = writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -722,8 +730,12 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if rec.CPULimit > 0 {
 		properties = append(properties, fmt.Sprintf("CPUQuota=%d%%", int(math.Ceil(rec.CPULimit*100))))
 	}
-	if rec.Lifetime > 0 {
-		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
+	lifetime, err := lifetimeLeft(rec, time.Now())
+	if err != nil {
+		return err
+	}
+	if lifetime > 0 {
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(lifetime.Seconds())))
 	}
 	// A spare no member has claimed starts beside the launch it follows,
 	// and nobody waits for it.
