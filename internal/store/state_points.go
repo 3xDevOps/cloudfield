@@ -1,12 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -32,9 +34,33 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 	if err != nil {
 		return artifact.Point{}, err
 	}
+	previous, err := d.StatePoints(ctx, c.Run)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	// Read the disk outside the write transaction. A transient I/O error
+	// must not retire a good point.
+	var invalid []byte
+	if len(previous) == 2 && previous[0].Manifest != point.Manifest {
+		check := objects.CheckState(ctx, previous[0])
+		switch {
+		case errors.Is(check, fs.ErrNotExist), errors.Is(check, artifact.ErrCorrupt):
+			invalid = previous[0].Manifest[:]
+		case check != nil:
+			return artifact.Point{}, check
+		}
+	}
 	commitErr := d.inTx(ctx, func(tx *sql.Tx) error {
 		if syncErr := requireDurableWriter(ctx, tx); syncErr != nil {
 			return syncErr
+		}
+		var current []byte
+		if readErr := tx.QueryRowContext(ctx, `SELECT (SELECT manifest FROM state_points WHERE run_id = ?
+			ORDER BY generation DESC, captured_at DESC LIMIT 1)`, c.Run).Scan(&current); readErr != nil {
+			return readErr
+		}
+		if len(previous) == 0 && current != nil || len(previous) > 0 && !bytes.Equal(current, previous[0].Manifest[:]) {
+			return ErrConflict
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO state_points (run_id, generation, captured_at, manifest, point)
 			SELECT id, vm_generation, ?, ?, ? FROM runs WHERE id = ? AND vm_generation = ?
@@ -53,8 +79,8 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 			return ErrConflict
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM state_points WHERE run_id = ? AND rowid NOT IN (
-			SELECT rowid FROM state_points WHERE run_id = ? ORDER BY generation DESC, captured_at DESC LIMIT 2
-		)`, point.Run, point.Run)
+			SELECT rowid FROM state_points WHERE run_id = ? AND manifest IS NOT ? ORDER BY generation DESC, captured_at DESC LIMIT 2
+		)`, point.Run, point.Run, invalid)
 		return err
 	})
 	if commitErr != nil {

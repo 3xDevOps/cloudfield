@@ -96,6 +96,25 @@ func (s *Folder) saveDisk(ctx context.Context, m diskManifest, disk io.Reader) (
 	return Point{Capture: m.Capture, Manifest: id, Size: m.Size, Disk: m.Disk}, nil
 }
 
+// CheckState verifies the previous point before the controller drops its
+// fallback. The manifest binds block order and lengths to the original disk.
+func (s *Folder) CheckState(ctx context.Context, p Point) error {
+	m, err := s.diskManifest(ctx, p, "state", "")
+	if err != nil {
+		return err
+	}
+	seen := make(map[Digest]bool)
+	for _, id := range m.Blocks {
+		if !seen[id] {
+			if _, err := s.Get(ctx, id); err != nil {
+				return err
+			}
+			seen[id] = true
+		}
+	}
+	return nil
+}
+
 // RestoreState publishes a complete state directory under the session lock.
 // It never modifies an existing disk. The directory numbers in the guest
 // depend on the exact order of dirs.json.

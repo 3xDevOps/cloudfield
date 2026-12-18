@@ -17,6 +17,8 @@ import (
 
 const BlockSize = 4 << 20
 
+var ErrCorrupt = errors.New("artifact: block verification failed")
+
 type Digest [sha256.Size]byte
 
 func (d Digest) MarshalText() ([]byte, error) { return hex.AppendEncode(nil, d[:]), nil }
@@ -128,11 +130,11 @@ func (s *Folder) read(ctx context.Context, path string, d Digest) ([]byte, error
 		return nil, err
 	}
 	if int64(len(raw)) == limit {
-		return nil, errors.New("artifact: oversized block")
+		return nil, fmt.Errorf("%w: oversized block", ErrCorrupt)
 	}
 	data, err := s.aead.Open(nil, nil, raw, append([]byte(s.team), d[:]...))
 	if err != nil || sha256.Sum256(data) != d {
-		return nil, errors.New("artifact: block verification failed")
+		return nil, ErrCorrupt
 	}
 	return data, nil
 }

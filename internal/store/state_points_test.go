@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,7 +20,8 @@ func TestStatePointRetention(t *testing.T) {
 	ws := mustCreateWorkspace(t, db)
 	m := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
-	objects, err := artifact.Open(t.TempDir(), "team", [32]byte{1})
+	root := t.TempDir()
+	objects, err := artifact.Open(root, "team", [32]byte{1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,13 +62,29 @@ func TestStatePointRetention(t *testing.T) {
 	}
 	for i, want := range []string{"three", "two"} {
 		dir := filepath.Join(t.TempDir(), "restore")
-		if err := objects.RestoreState(ctx, points[i], dir); err != nil {
+		if err = objects.RestoreState(ctx, points[i], dir); err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(filepath.Join(dir, "disk.img"))
-		if err != nil || string(data) != want {
-			t.Fatalf("restored %q: %v", data, err)
+		data, readErr := os.ReadFile(filepath.Join(dir, "disk.img"))
+		if readErr != nil || string(data) != want {
+			t.Fatalf("restored %q: %v", data, readErr)
 		}
+	}
+	// Lose a block of the newest point, then take another. A restore must
+	// still have the older good point as its fallback.
+	blocks, err := filepath.Glob(filepath.Join(root, "*", hex.EncodeToString(points[0].Disk[:])))
+	if err != nil || len(blocks) != 1 {
+		t.Fatalf("newest disk block: %v, %v", blocks, err)
+	}
+	if err = os.Remove(blocks[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = capture(4, 0, "four"); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := db.StatePoints(ctx, run.ID)
+	if err != nil || len(kept) != 2 || kept[1] != points[1] {
+		t.Fatalf("lost the last good fallback: %v, %v", kept, err)
 	}
 	if err := db.DeleteRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
