@@ -974,6 +974,44 @@ func TestPushRefusesAZeroDateUntil(t *testing.T) {
 	pushRefused(t, preview(t, db, a, files).Items[0], "assistant.memory.push: lessons/flaky-ci.md: until 0001-01-01 has already passed; a push does not retire an entry")
 }
 
+func TestPushRefusesANewFileWhoseUntilHasPassed(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	ws := mustCreateWorkspace(t, db).ID
+	if err := db.GrantWorkspace(ctx, ws, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	ended := mustCreateRun(t, db, ws, a, domain.RunCompleted)
+	running := mustCreateRun(t, db, ws, a, domain.RunRunning)
+	newFile := func(until string) []memstore.File {
+		return []memstore.File{{Path: "context/rollback.md", Content: "---\nuntil: " + until + "\n---\nRoll back before you debug.\n"}}
+	}
+	for _, until := range []string{"2020-01-01", "0001-01-01", "session_ended:" + string(ended.ID)} {
+		files := newFile(until)
+		p := preview(t, db, a, files)
+		pushRefused(t, p.Items[0], "assistant.memory.push: context/rollback.md: until "+until+" has already passed; a push does not retire an entry")
+		if w, err := db.PushMemoryFolder(ctx, a, files, memstore.Push{Plan: p.Hash}); err != nil || w.Written || memoryVersionCount(t, db, a) != 0 {
+			t.Fatalf("until %s: a refused new file wrote: %+v, %v", until, w, err)
+		}
+	}
+	files := newFile("session_ended:" + string(running.ID))
+	p := preview(t, db, a, files)
+	if p.Items[0].Outcome != memstore.PushNew {
+		t.Fatalf("until a running session = %+v, want new", p.Items[0])
+	}
+	if _, err := db.db.Exec(`UPDATE runs SET status = 'completed' WHERE id = ?`, running.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.PushMemoryFolder(ctx, a, files, memstore.Push{Plan: p.Hash}); !errors.Is(err, memstore.ErrStalePlan) {
+		t.Fatalf("a write after the session ended = %v, want ErrStalePlan", err)
+	}
+	if n := memoryVersionCount(t, db, a); n != 0 {
+		t.Fatalf("versions = %d, want 0", n)
+	}
+}
+
 func TestPushPatchShowsTheNextVersion(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)

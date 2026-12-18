@@ -385,8 +385,8 @@ func planEdit(f File, cur Entry, h Header, body string, st PushState) PushStep {
 		if err != nil {
 			return refused(err.Error())
 		}
-		if h.Until != "" && (untilEvent == nil && !untilAt.After(st.Now) || untilEvent != nil && st.Happened[untilEvent.String()]) {
-			return refused("until " + h.Until + " has already passed; a push does not retire an entry")
+		if untilPassed(h.Until, untilAt, untilEvent, st) {
+			return untilRefused(h.Until)
 		}
 		next.UntilAt, next.UntilEvent = untilAt, untilEvent
 	}
@@ -413,12 +413,25 @@ func planNew(path string, kind Kind, slug string, h Header, body string, st Push
 	if err != nil {
 		return refused(err.Error())
 	}
+	if untilPassed(h.Until, untilAt, untilEvent, st) {
+		return untilRefused(h.Until)
+	}
 	w := Write{Kind: kind, Slug: slug, Body: body, Reason: h.Reason, WrittenBy: ByPerson, SourceKind: SourceImport,
 		Trust: LevelOutside, State: StateQuarantined, UntilAt: untilAt, UntilEvent: untilEvent}
 	if h.Reason != "" {
 		w.ReasonBy = ByPerson
 	}
 	return PushStep{PushItem: PushItem{Outcome: PushNew}, New: w}
+}
+
+// untilPassed is whether a pushed until names a date not after now or an
+// event that already happened.
+func untilPassed(until string, at time.Time, ev *UntilEvent, st PushState) bool {
+	return until != "" && (ev == nil && !at.After(st.Now) || ev != nil && st.Happened[ev.String()])
+}
+
+func untilRefused(until string) PushStep {
+	return refused("until " + until + " has already passed; a push does not retire an entry")
 }
 
 // pushLimits refuses, in path order, each edit or new file past the

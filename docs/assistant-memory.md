@@ -436,7 +436,7 @@ a backup restore and removing a member do are in
 | `assistant.memory.push: <path>: changed since the export: version <n> is current; pull again` | Pull into a new folder and make the change there |
 | `assistant.memory.push: <path>: the push would keep <n> entries apart for review; at most 50 can wait` | Keep or drop entries in **Quarantined**, or push fewer new files |
 | `assistant.memory.push: your memory or the folder changed since the preview; preview again` | Push the folder again to see a new preview |
-| `assistant.memory.push: <path>: until <value> has already passed; a push does not retire an entry` | Set a later `until`, or put the line back as exported |
+| `assistant.memory.push: <path>: until <value> has already passed; a push does not retire an entry` | Set a later `until`; in an edited file you can instead put the line back as exported, in a new file remove it |
 | `assistant.memory.push: <path>: until <value> does not name a session id` | Write the session's run id after `session_ended:` or `session_merged:` |
 | `signed in as a different member. Reload the page to push as the member you are signed in as.` | The dashboard signed in as another member after you picked the folder: reload the page and push again |
 | `<dir> is a link; pull into a new folder` | Pass a path that does not exist yet |
