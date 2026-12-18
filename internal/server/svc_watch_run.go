@@ -36,9 +36,20 @@ func init() {
 				watches.UseRunNotifier(n)
 			}
 		}
+		if d.Config.TerminalWaits {
+			watches.UseTerminals(terminalExits{runs: d.Runs})
+		}
 		d.Runs.UseRunWaits(watches)
 		return &waitRefresher{bus: d.Bus, runs: d.Runs, db: d.Store}, nil
 	})
+}
+
+// terminalExits reads a session's terminals for the watch service.
+type terminalExits struct{ runs *scheduler.Scheduler }
+
+func (t terminalExits) TerminalExit(ctx context.Context, run domain.RunID, terminal, incarnation string) (watch.TerminalExit, error) {
+	exit, err := t.runs.DevelopmentTerminalExit(ctx, run, terminal, incarnation)
+	return watch.TerminalExit(exit), err
 }
 
 // storeWaitConditions is the scheduler's view of a run's wait conditions,

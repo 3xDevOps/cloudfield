@@ -16,6 +16,9 @@ const (
 	WaitKindPRMerged    = "pr_merged"
 	WaitKindPRChecks    = "pr_checks"
 	WaitKindRunFinished = "run_finished"
+	// WaitKindTerminalExit waits for the command of one of the run's own
+	// terminals to end.
+	WaitKindTerminalExit = "terminal_exit"
 )
 
 // Resolved, expired and error wake the run.
@@ -33,7 +36,7 @@ const (
 	WatchChannelRunInbox = "run_inbox"
 )
 
-const WaitGrammar = "pr:<owner>/<repo>#<n>:merged, pr:<owner>/<repo>#<n>:checks[@<head-sha>] or run:<run-id>:finished"
+const WaitGrammar = "pr:<owner>/<repo>#<n>:merged, pr:<owner>/<repo>#<n>:checks[@<head-sha>], run:<run-id>:finished or terminal:<terminal-id>:<incarnation>:exit"
 
 // WaitSpec is one parsed until condition. Spec is its canonical text.
 // HeadSHA is a prefix of 7 to 40 hex digits.
@@ -44,11 +47,16 @@ type WaitSpec struct {
 	Number  int
 	RunID   string
 	HeadSHA string
+	// TerminalID and Incarnation name one start of a terminal of the
+	// waiting run.
+	TerminalID  string
+	Incarnation string
 }
 
 var (
-	waitPRPattern  = regexp.MustCompile(`^pr:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,9}):(merged|checks(?:@([0-9a-f]{7,40}))?)$`)
-	waitRunPattern = regexp.MustCompile(`^run:([a-z0-9][a-z0-9-]{0,63}):finished$`)
+	waitPRPattern       = regexp.MustCompile(`^pr:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,9}):(merged|checks(?:@([0-9a-f]{7,40}))?)$`)
+	waitRunPattern      = regexp.MustCompile(`^run:([a-z0-9][a-z0-9-]{0,63}):finished$`)
+	waitTerminalPattern = regexp.MustCompile(`^terminal:([a-z0-9-]{1,32}):([0-9a-f]{8,64}):exit$`)
 )
 
 // ParseWaitSpec's error names the condition and the grammar.
@@ -67,6 +75,9 @@ func ParseWaitSpec(raw string) (WaitSpec, error) {
 	}
 	if m := waitRunPattern.FindStringSubmatch(raw); m != nil {
 		return WaitSpec{Spec: raw, Kind: WaitKindRunFinished, RunID: m[1]}, nil
+	}
+	if m := waitTerminalPattern.FindStringSubmatch(raw); m != nil {
+		return WaitSpec{Spec: raw, Kind: WaitKindTerminalExit, TerminalID: m[1], Incarnation: m[2]}, nil
 	}
 	return WaitSpec{}, fmt.Errorf("until %q is not a condition; expected %s", raw, WaitGrammar)
 }
@@ -87,6 +98,10 @@ type WaitObserved struct {
 	MergedAt  string      `json:"merged_at,omitempty"`
 	Checks    *WaitChecks `json:"checks,omitempty"`
 	RunStatus string      `json:"run_status,omitempty"`
+	// TerminalState is running, exited, stopped or lost for a terminal
+	// wait, and ExitCode the command's exit status when it left one.
+	TerminalState string `json:"terminal_state,omitempty"`
+	ExitCode      *int   `json:"exit_code,omitempty"`
 	// InMergeQueue is whether GitHub last said the pull request of a merged
 	// wait is in the merge queue; nil when it was not read. ReadySince is
 	// when a read first said it can merge and is not queued, unbroken

@@ -8,9 +8,11 @@ import (
 func TestParseWaitSpec(t *testing.T) {
 	t.Parallel()
 	for raw, want := range map[string]WaitSpec{
-		"pr:acme/app#7:merged":                    {Spec: "pr:acme/app#7:merged", Kind: WaitKindPRMerged, Repo: "acme/app", Number: 7},
-		"pr:Acme/My.App_2#123:checks":             {Spec: "pr:acme/my.app_2#123:checks", Kind: WaitKindPRChecks, Repo: "acme/my.app_2", Number: 123},
-		"run:run-7k2m9q4xbd:finished":             {Spec: "run:run-7k2m9q4xbd:finished", Kind: WaitKindRunFinished, RunID: "run-7k2m9q4xbd"},
+		"pr:acme/app#7:merged":        {Spec: "pr:acme/app#7:merged", Kind: WaitKindPRMerged, Repo: "acme/app", Number: 7},
+		"pr:Acme/My.App_2#123:checks": {Spec: "pr:acme/my.app_2#123:checks", Kind: WaitKindPRChecks, Repo: "acme/my.app_2", Number: 123},
+		"run:run-7k2m9q4xbd:finished": {Spec: "run:run-7k2m9q4xbd:finished", Kind: WaitKindRunFinished, RunID: "run-7k2m9q4xbd"},
+		"terminal:build:0123456789abcdef0123456789abcdef0123456789abcdef:exit": {Spec: "terminal:build:0123456789abcdef0123456789abcdef0123456789abcdef:exit",
+			Kind: WaitKindTerminalExit, TerminalID: "build", Incarnation: "0123456789abcdef0123456789abcdef0123456789abcdef"},
 		"run:01hzx3k9v8q2w5e7r4t6y1u0aa:finished": {Spec: "run:01hzx3k9v8q2w5e7r4t6y1u0aa:finished", Kind: WaitKindRunFinished, RunID: "01hzx3k9v8q2w5e7r4t6y1u0aa"},
 	} {
 		got, err := ParseWaitSpec(raw)
@@ -23,6 +25,8 @@ func TestParseWaitSpec(t *testing.T) {
 		"pr:acme/app#7:Merged", "pr:acme/app#7:closed", "run:run-x:done", "run:Run-X:finished", " run:run-x:finished",
 		"pr:acme/app#7:merged\n", "https://github.com/acme/app/pull/7", "ci finishes",
 		"pr:acme/app#7:checks@abc12", "pr:acme/app#7:checks@ABC1234", "pr:acme/app#7:merged@abc1234",
+		"terminal:build:exit", "terminal:Build:0123456789abcdef:exit", "terminal:build:0123456:exit", "terminal:build:0123456789ABCDEF:exit",
+		"terminal:build:0123456789abcdef:exited", "terminal::0123456789abcdef:exit",
 		"pr:-acme/app#7:merged", "pr:acme-/app#7:merged", "pr:acme/.#7:merged", "pr:acme/..#7:merged",
 		"pr:" + strings.Repeat("a", 40) + "/app#7:merged", "pr:acme/" + strings.Repeat("a", 101) + "#7:merged",
 	} {

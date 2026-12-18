@@ -347,8 +347,11 @@ func waitBody(w *store.RunWait, link string) string {
 	}
 	if w.Detail != "" {
 		from := "GitHub"
-		if w.Kind == protocol.WaitKindRunFinished {
+		switch w.Kind {
+		case protocol.WaitKindRunFinished:
 			from = "another agent"
+		case protocol.WaitKindTerminalExit:
+			from = "this server's record of the terminal"
 		}
 		if w.WaitState == protocol.WaitError {
 			from = "the read that failed"
@@ -377,6 +380,12 @@ func nextStep(w *store.RunWait) string {
 		return "that run reported failure and is still open; read its report, then retry it, take it over or report"
 	case w.Kind == protocol.WaitKindRunFinished:
 		return "that run ended " + w.Outcome + " without finishing its work; decide whether to retry, take it over or report"
+	case w.Kind == protocol.WaitKindTerminalExit && w.Outcome == "exited":
+		return "the command ended by itself; read the terminal's output, judge its exit code and continue"
+	case w.Kind == protocol.WaitKindTerminalExit && w.Outcome == "stopped":
+		return "the terminal was stopped before its command ended by itself; read its output and decide whether to run the command again"
+	case w.Kind == protocol.WaitKindTerminalExit:
+		return "the command's exit status is lost, which is not a failure and not a success; check what it left behind before you run it again"
 	}
 	switch w.Outcome {
 	case "merged":

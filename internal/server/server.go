@@ -223,7 +223,10 @@ type Config struct {
 	PollInterval     time.Duration
 	// LimitNotices is limit-notices: a session's agent is told of the
 	// limits the session runs into, and run.size answers.
-	LimitNotices     bool
+	LimitNotices bool
+	// TerminalWaits is terminal-waits: a session's agent may wait on the
+	// exit of one of the session's terminals.
+	TerminalWaits    bool
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration

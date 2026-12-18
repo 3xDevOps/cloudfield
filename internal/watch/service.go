@@ -140,8 +140,10 @@ type Service struct {
 	now      func() time.Time
 	pr       PRSource
 	notifier RunNotifier
-	grants   *grant.Decider
-	events   Events
+	// terminals is nil while the terminal_exit condition is off.
+	terminals Terminals
+	grants    *grant.Decider
+	events    Events
 
 	assistant Assistant
 	amu       sync.Mutex

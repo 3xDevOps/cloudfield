@@ -67,13 +67,21 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 			Spec: spec.Spec, Kind: spec.Kind, TargetRun: domain.RunID(spec.RunID), HeadSHA: spec.HeadSHA,
 		}
 		w.TargetKind = protocol.WatchTargetPR
-		if spec.Kind == protocol.WaitKindRunFinished {
+		switch spec.Kind {
+		case protocol.WaitKindRunFinished:
 			w.TargetKind = protocol.WatchTargetRun
 			if err := s.waitTargetVisible(ctx, owner, w.TargetRun); err != nil {
 				return false, err
 			}
-		} else if _, ok := s.pr.(prSnapshots); !ok {
-			return false, invalid("until %q: this server does not read pull requests", spec.Spec)
+		case protocol.WaitKindTerminalExit:
+			w.TargetKind = protocol.WatchTargetRun
+			if err := s.terminalWaitKnown(ctx, owner, spec); err != nil {
+				return false, err
+			}
+		default:
+			if _, ok := s.pr.(prSnapshots); !ok {
+				return false, invalid("until %q: this server does not read pull requests", spec.Spec)
+			}
 		}
 		waits = append(waits, w)
 	}
@@ -207,7 +215,8 @@ var errWaitUnreadable = errors.New("unreadable")
 
 // evaluateWait reads wait id unless it is not due: a pull request wait in
 // backoff or between polls is left to its next check, as events about the
-// owner run say nothing about it. A run target is read on its every event. inline marks the read of the report
+// owner run say nothing about it. A run target is read on its every event,
+// and a terminal on every event of its own run. inline marks the read of the report
 // that registered it, which returns a resolution to the agent itself and
 // reads GitHub afresh.
 func (s *Service) evaluateWait(ctx context.Context, id string, inline bool) error {
@@ -245,7 +254,7 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, inline bool)
 	}
 	expired := !w.ExpiresAt.After(now)
 	notDue := w.NextCheckAt != nil && now.Before(*w.NextCheckAt)
-	if !inline && !expired && notDue && w.Kind != protocol.WaitKindRunFinished {
+	if !inline && !expired && notDue && w.Kind != protocol.WaitKindRunFinished && w.Kind != protocol.WaitKindTerminalExit {
 		return nil
 	}
 	if err = s.allowed(ctx, &w.Watch); errors.Is(err, errRevoked) {
@@ -378,8 +387,11 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time, fresh bool) (waitReading, error) {
-	if w.Kind == protocol.WaitKindRunFinished {
+	switch w.Kind {
+	case protocol.WaitKindRunFinished:
 		return s.readWaitRun(ctx, w, now)
+	case protocol.WaitKindTerminalExit:
+		return s.readWaitTerminal(ctx, w, now)
 	}
 	return s.readWaitPR(ctx, w, owner.HomeMember(), now, fresh)
 }
