@@ -339,7 +339,9 @@ the audit log.
 
 For a session whose agent cannot answer [side questions](enhanced-sessions.md#side-questions),
 **Ask my Assistant** uses your Claude Code Assistant. Each question needs
-your approval. A separate tool-free CLI runs in a clean sandbox with your
+your approval. In Enhanced sessions this shares recent activity, including
+excerpts of tool output and code changes, which can contain sensitive data.
+A separate tool-free CLI runs in a clean sandbox with your
 verified sign-in. It does not use or change the Assistant conversation, switch
 agents or turn the Assistant on. The session's viewers can read the question
 and answer. If the Assistant is busy, wait for it to finish before asking.

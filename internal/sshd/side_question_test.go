@@ -207,11 +207,11 @@ func TestSideQuestionsRespectOverridesAndAssistantOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, agent := range list {
-		if e.runs.overridden[agent.Name] && (agent.SideQuestions || agent.StandardSideQuestions || agent.AssistantSideQuestions) {
-			t.Fatalf("offered side questions on an override: %s", agent.Name)
+		if e.runs.overridden[agent.Name] && (agent.SideQuestions || agent.StandardSideQuestions || !agent.AssistantSideQuestions) {
+			t.Fatalf("want only Assistant answers for an override: %s", agent.Name)
 		}
 	}
-	p := protocol.RunSideAskParams{RunID: string(run.ID), Question: "Status?", IdempotencyKey: "ask", UseAssistant: true}
+	p := protocol.RunSideAskParams{RunID: string(run.ID), Question: "Status?", IdempotencyKey: "ask"}
 	refused := func() {
 		t.Helper()
 		if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunSideAsk, p); perr == nil || perr.Code != protocol.CodeInvalidState {
@@ -222,7 +222,7 @@ func TestSideQuestionsRespectOverridesAndAssistantOff(t *testing.T) {
 		}
 	}
 	refused()
-	e.runs.overridden = nil
+	p.UseAssistant = true
 	if err = e.store.PutAssistantSettings(t.Context(), e.member.ID, store.AssistantSettings{Off: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -241,13 +241,14 @@ func (a sideAssistant) AnswerSideQuestion(_ context.Context, member domain.Membe
 
 func TestAssistantSideQuestionRequiresConsentFromTheAsker(t *testing.T) {
 	t.Parallel()
-	for _, agent := range []string{"antigravity", "codex", "copilot", "cursor", "gemini", "opencode"} {
+	for _, agent := range []string{"antigravity", "codex", "copilot", "cursor", "gemini", "opencode", "mycli", "custom", "pi"} {
 		t.Run(agent, func(t *testing.T) {
 			mode := domain.LaunchACP
 			if agent == "antigravity" {
 				mode = domain.LaunchTUI
 			}
 			e, run := newSideQuestionEnv(t, agent, mode)
+			e.runs.overridden = map[string]bool{"pi": true}
 			_, asker := addMember(t, e, "Sam", domain.RoleAdmin, false)
 			_, viewer := addMember(t, e, "Vic", domain.RoleViewer, false)
 			a := sideAssistant{asked: make(chan domain.MemberID, 3)}
@@ -261,6 +262,7 @@ func TestAssistantSideQuestionRequiresConsentFromTheAsker(t *testing.T) {
 				t.Fatalf("without consent: %v", perr)
 			}
 			p.UseAssistant = true
+			p.IncludeActivity = mode == domain.LaunchACP
 			if perr := ask(viewer.ID); perr == nil || perr.Code != protocol.CodeDenied {
 				t.Fatalf("viewer: %v", perr)
 			}

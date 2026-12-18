@@ -200,7 +200,7 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 // describeAgent describes a launch by member on account. A member's own
 // definition runs only on their own account, so it has no install command.
 func (s *Server) describeAgent(member, account domain.MemberID, profile harness.Profile, source, executable string) (protocol.AgentInfo, error) {
-	builtin := source == "shipped" && !s.cfg.Runs.AgentOverridden(profile.Name)
+	nativeSide := source == "shipped" && len(profile.SideQuestionArgs) > 0 && !s.cfg.Runs.AgentOverridden(profile.Name)
 	info := protocol.AgentInfo{
 		Name:                   profile.Name,
 		DisplayName:            profile.Label(),
@@ -209,9 +209,9 @@ func (s *Server) describeAgent(member, account domain.MemberID, profile harness.
 		Source:                 source,
 		Enhanced:               string(profile.EnhancedSupport()),
 		Switchable:             profile.Capabilities.ModeSwitch,
-		SideQuestions:          builtin && len(profile.SideQuestionArgs) > 0,
-		StandardSideQuestions:  builtin && len(profile.SideQuestionArgs) > 0,
-		AssistantSideQuestions: builtin && len(profile.SideQuestionArgs) == 0,
+		SideQuestions:          nativeSide,
+		StandardSideQuestions:  nativeSide,
+		AssistantSideQuestions: !nativeSide,
 		DefaultMode:            string(domain.LaunchTUI),
 		EnhancedDefault:        profile.Capabilities.EnhancedDefault,
 		EffortLevels:           profile.EffortLevels,

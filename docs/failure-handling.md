@@ -2800,8 +2800,9 @@ with `the session's sandbox was removed at its disk limit (<size> of
 <limit>); only a person's Resume starts a new one`, and mail from another
 session is answered `<status>, whose sandbox Cloudfield removed at its
 disk limit, and this message starts none: ...`. The session's page shows
-the row **Sandbox removed at its disk limit**. Choose **Resume** there or,
-if you see [**Checkout kept**](#a-kept-checkout), beside that summary.
+the row **Sandbox removed at its disk limit**. Choose **Resume** in the
+session header. The row also offers **Resume** unless the server
+[kept the checkout](#a-kept-checkout).
 `cfd sessions <session-id>` prints `removed  at its disk limit: <size> of
 <limit>`, and `cfd message` prints `its sandbox was removed at its disk
 limit: <size> of <limit>` with the resume command. A parent session hears
@@ -3435,8 +3436,10 @@ Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes
 `Cloudfield keeps this session's checkout of branch <branch>:` with the
 reason. Expand **Checkout kept** on the session page to see the reason
-for each repository and copy the error. **Resume** and **Discard…** stay
-beside the summary. The session's outcome, such as **Merged**, is separate
+for each repository and copy the error. **Resume** stays in the header,
+**Discard…** beside the summary. If a publish failed too, expand the
+unpublished branch warning to see both reasons.
+The session's outcome, such as **Merged**, is separate
 from this decision. `cfd sessions <session-id>` shows the checkout on an
 `unpublished` line, followed by the commands for both. An open session with
 no sandbox shows it too. An ended session's kept checkout is in its
