@@ -91,6 +91,8 @@ type Config struct {
 	// beside it (engineering/vm-guest.md#helpers). Off, as it is unless a
 	// caller sets it, the guest refuses every helper call.
 	Helpers bool
+	// Teams, when set, keeps each team's VMs on a host apart.
+	Teams *TeamLayout
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
@@ -27,15 +28,20 @@ func NewHost(cfg Config) (*Host, error) {
 	if cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
 		return nil, errors.New("vm runtime: the image store, the monitor command, the helper binary and the host check are required")
 	}
+	if err := cfg.Teams.check(cfg.DataDir); err != nil {
+		return nil, err
+	}
 	e := newEngine(cfg, SystemdUnits{}, dialHelper)
 	go e.settle(context.Background())
 	e.warmBrowser()
 	return &Host{e: e}, nil
 }
 
-// Create makes the VM of a session's spec; a host runs nothing else.
+// Create makes the VM of a session's spec; a host runs nothing else. The
+// guest of a session carries its run ID, which is the VM's key and, on a
+// host that keeps teams apart, the key of a team's VM without its team.
 func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
-	if !isSession(spec) {
+	if run := h.e.place(spec.CreationKey).name; run == "" || spec.Env[coordtransport.RunIDEnv] != run {
 		return fmt.Errorf("vm runtime: %q is not a session; a host runs session VMs only", spec.CreationKey)
 	}
 	if err := h.e.cfg.HostCheck(); err != nil {
@@ -187,23 +193,25 @@ type VM struct {
 	// their kind, which is a session's.
 	Kind vmkind.Kind
 	// EndsAt is set for a VM with an end.
-	EndsAt       time.Time
-	Partial      bool
-	UnitActive   bool
-	Frozen       bool
-	Booted       bool
-	Booting      bool
-	Boots        int
-	WakeCount    uint64
-	Exited       bool
-	ExitCode     int
-	Saved        bool
-	Snapshot     bool
-	Paused       bool
-	Image        string
-	Fingerprint  string
-	User         string
-	Env          []string
+	EndsAt      time.Time
+	Partial     bool
+	UnitActive  bool
+	Frozen      bool
+	Booted      bool
+	Booting     bool
+	Boots       int
+	WakeCount   uint64
+	Exited      bool
+	ExitCode    int
+	Saved       bool
+	Snapshot    bool
+	Paused      bool
+	Image       string
+	Fingerprint string
+	User        string
+	Env         []string
+	// SecretEnv names the variables of Env whose values are secrets.
+	SecretEnv    []string
 	WorkingDir   string
 	Sudo         bool
 	MountTargets []string
@@ -248,26 +256,20 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	// A frozen monitor takes the API's connection and never answers.
 	halted := up && !vm.Frozen && !h.groupFrozen() && h.e.halted(ctx, key)
 	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
-	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
+	vm.Image, vm.Fingerprint, vm.User, vm.Env, vm.SecretEnv = rec.Image, rec.Fingerprint, rec.User, rec.Env, rec.SecretEnv
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
 	return vm, nil
 }
 
 // List reads every VM directory, partial ones included.
 func (h *Host) List(ctx context.Context) ([]VM, error) {
-	entries, err := os.ReadDir(h.e.root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	folders, err := h.e.folders()
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+		return nil, err
 	}
 	var vms []VM
-	for _, entry := range entries {
-		if !entry.IsDir() || checkKey(entry.Name()) != nil {
-			continue
-		}
-		vm, err := h.State(ctx, entry.Name())
+	for _, key := range folders {
+		vm, err := h.State(ctx, key)
 		if errors.Is(err, runtime.ErrNotFound) {
 			continue
 		}
