@@ -39,7 +39,7 @@ func TestAnOpeningEdgeConnIsCountedOnce(t *testing.T) {
 		eventually(t, "the connection counted once", func() bool {
 			e.srv.mu.Lock()
 			defer e.srv.mu.Unlock()
-			return e.srv.localCalls == 0 && len(e.srv.conns)+e.srv.held == 1
+			return e.srv.opening.Load() == 0 && len(e.srv.conns)+e.srv.held == 1
 		})
 		if closed {
 			if e.srv.KeepClosed() {

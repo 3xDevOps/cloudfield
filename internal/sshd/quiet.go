@@ -21,7 +21,7 @@ func errClientsClosed() *protocol.Error {
 func (s *Server) Use() (open int, last time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.conns) - s.hostLinks + s.localCalls + s.held, s.lastUse
+	return len(s.conns) - s.hostLinks + s.localCalls + s.held + int(s.opening.Load()), s.lastUse
 }
 
 // CloseToClients closes the server to clients and reports true, when no
@@ -34,7 +34,7 @@ func (s *Server) Use() (open int, last time.Time) {
 func (s *Server) CloseToClients() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.quiet != nil || len(s.conns)-s.hostLinks+s.localCalls > 0 {
+	if s.quiet != nil || len(s.conns)-s.hostLinks+s.localCalls+int(s.opening.Load()) > 0 {
 		return false
 	}
 	s.quiet, s.arrived = make(chan struct{}), false
@@ -103,19 +103,17 @@ func (s *Server) HoldRequest() (func(), bool) {
 
 // EdgeConnOpening counts one connection the edge was told to send as open
 // until the returned func runs, and as one that came when the server is
-// closed to clients. It is no use by a member.
+// closed to clients. It is no use by a member. trackConn runs the func
+// through the connection's EdgeConnCounted while it holds s.mu, so the
+// func takes no lock.
 func (s *Server) EdgeConnOpening() func() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.quiet != nil {
 		s.arrived = true
 	}
-	s.localCalls++
-	return sync.OnceFunc(func() {
-		s.mu.Lock()
-		s.localCalls--
-		s.mu.Unlock()
-	})
+	s.opening.Add(1)
+	return sync.OnceFunc(func() { s.opening.Add(-1) })
 }
 
 // hostLink counts a worker host's connection, which is no client, until

@@ -95,7 +95,8 @@ func (a *Agent) reply(s *session, m edgeproto.Message) {
 // until the connection closes; ending ctx closes it. A regional relay
 // that cannot be attached at is left out of s's choice until its next
 // measurement, and the edge told at once that this server has no relay.
-// opened runs once the connection is handed on or has failed.
+// opened runs once the connection has failed, or SSH counts it
+// (EdgeConnCounted) or returns without it, or an http one is handed on.
 func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant edgeproto.Grant, slots chan struct{}, opened func()) {
 	url, bearer := a.origin+edgeproto.DataPath(m.ConnID), m.Ticket
 	if m.RegionalRelay != "" {
@@ -118,6 +119,7 @@ func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant 
 		Conn:     websocket.NetConn(ctx, c, websocket.MessageBinary),
 		id:       m.ConnID,
 		deviceID: grant.DeviceID,
+		opened:   opened,
 	}
 	rc.release = func() {
 		cancel()
@@ -139,15 +141,16 @@ func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant 
 	}
 	slog.Debug("edge: relayed connection", "conn", m.ConnID, "kind", m.Kind, "client", m.ClientAddr,
 		"provider", grant.Account.Provider, "subject", grant.Account.Subject, "device", grant.DeviceID)
-	opened()
 	switch m.Kind {
 	case edgeproto.KindHTTP:
+		opened()
 		a.serveHTTP(ctx, s, rc)
 	case edgeproto.KindClaim:
 		a.cfg.SSH.ServeEdgeClaim(ctx, rc, grant, a.claimAttempt(grant))
 	default:
 		a.cfg.SSH.ServeEdgeConn(ctx, rc, grant)
 	}
+	opened()
 	_ = rc.Close()
 }
 
@@ -278,6 +281,7 @@ type relayConn struct {
 	id       string
 	deviceID string
 	release  func()
+	opened   func()
 	once     sync.Once
 	logged   sync.Once
 }
@@ -291,6 +295,9 @@ func (rc *relayConn) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// EdgeConnCounted is for SSH to say it counts the connection as open.
+func (rc *relayConn) EdgeConnCounted() { rc.opened() }
 
 func (rc *relayConn) Close() error {
 	err := rc.Conn.Close()

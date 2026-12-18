@@ -327,12 +327,14 @@ type Server struct {
 	// the server is closed to clients (CloseToClients), holds each new
 	// connection until it is closed: held counts those, arrived records
 	// that one came, or a call, and stopping that the server stays closed
-	// (KeepClosed).
+	// (KeepClosed). opening counts the connections the edge was told to
+	// send that are not in conns or held yet (EdgeConnOpening).
 	hostLinks  int
 	localCalls int
 	lastUse    time.Time
 	quiet      chan struct{}
 	held       int
+	opening    atomic.Int32
 	arrived    bool
 	stopping   bool
 	baseCtx    context.Context
@@ -641,6 +643,9 @@ func (s *Server) authCtx() context.Context {
 func (s *Server) trackConn(c net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if o, ok := c.(interface{ EdgeConnCounted() }); ok {
+		o.EdgeConnCounted()
+	}
 	for s.quiet != nil && !s.closed && !s.stopping {
 		held := s.quiet
 		s.arrived = true
