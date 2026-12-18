@@ -4,7 +4,8 @@ import { create } from 'zustand'
 import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { RecordedPullRequest } from '@/lib/types'
+import type { RecordedPullRequest, Run } from '@/lib/types'
+import { targetLink } from '@/lib/watches'
 import type { summarizePR } from '@/routes/diff/publish-pr'
 import { useStore } from '@/store'
 import { coalesce } from '@/store/coalesce'
@@ -76,14 +77,19 @@ export function useRecordedPullRequestReads(run: RunRecord) {
   }, [run.id, ended, checkable, own, recorded])
 }
 
-const same = (a: SessionPullRequest, b: SessionPullRequest) => a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase()
+const same = (a: SessionPullRequest, b: Pick<SessionPullRequest, 'number' | 'repository'>) => a.number === b.number && a.repository.toLowerCase() === b.repository.toLowerCase()
 
 /** Newest first, as `run.get` lists them, after the tracked pull requests the server has not recorded. */
-export function joinPullRequests(recorded: RecordedPullRequest[], tracked: SessionPullRequest[]): SessionPullRequest[] {
-  return [
+export function joinPullRequests(recorded: RecordedPullRequest[], tracked: SessionPullRequest[], start?: Run['start_pr']): SessionPullRequest[] {
+  const rows: SessionPullRequest[] = [
     ...tracked.filter((live) => !recorded.some((pr) => same(pr, live))),
     ...recorded.map((pr) => ({ ...pr, ...tracked.find((live) => same(pr, live)) })),
   ]
+  // A launch names a PR, but says nothing about its current state. Count it just once, even before the first read.
+  if (start && !rows.some((pr) => same(pr, start))) {
+    rows.push({ ...start, state: 'at-launch', url: targetLink({ kind: 'pr', repo: start.repository, number: start.number }) })
+  }
+  return rows
 }
 
 const rank = (pr: SessionPullRequest) => (pr.state !== 'open' ? 2 : pr.checks ? 0 : 1)
@@ -92,11 +98,14 @@ export const byRank = (a: SessionPullRequest, b: SessionPullRequest) => rank(a) 
 
 const severity: Partial<Record<Tone, number>> = { failed: 3, working: 2, neutral: 1 }
 
-export function leadPullRequest(rows: SessionPullRequest[]): SessionPullRequest | undefined {
+export function leadPullRequest(rows: SessionPullRequest[], start?: Run['start_pr']): SessionPullRequest | undefined {
   const tracked = rows.filter((pr) => pr.checks && pr.state === 'open')
+  const selected = start && rows.find((pr) => same(pr, start))
   return tracked.find((pr) => !pr.repo)
     ?? tracked.sort((a, b) => (severity[b.checks!.tone] ?? 0) - (severity[a.checks!.tone] ?? 0))[0]
+    ?? (selected?.state === 'open' ? selected : undefined)
     ?? rows.find((pr) => pr.state === 'open')
     ?? rows.find((pr) => pr.checks && !pr.repo)
+    ?? selected
     ?? rows[0]
 }

@@ -469,14 +469,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	removeAgentFiles := runtime.Remover(s.rt, cfg.StandardImage)
 
 	if s.git, err = gitengine.New(gitengine.Config{
-		ReposDir:       filepath.Join(cfg.DataDir, "repos"),
-		CheckoutsDir:   filepath.Join(cfg.DataDir, "checkouts"),
-		Bus:            s.bus,
-		EventLog:       s.log,
-		RemoveCheckout: removeAgentFiles,
-		VM:             vmCheckouts,
-		View:           s.gitView,
-		Refusals:       s.db,
+		ReposDir:         filepath.Join(cfg.DataDir, "repos"),
+		CheckoutsDir:     filepath.Join(cfg.DataDir, "checkouts"),
+		Bus:              s.bus,
+		EventLog:         s.log,
+		RemoveCheckout:   removeAgentFiles,
+		VM:               vmCheckouts,
+		View:             s.gitView,
+		Refusals:         s.db,
+		OnCheckoutBranch: s.db.RecordWorkingBranch,
 		OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
 			if s.sched == nil {
 				return

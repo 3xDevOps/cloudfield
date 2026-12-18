@@ -46,6 +46,7 @@ type fakeCoordinator struct {
 	idleWakes      []domain.RunID
 	provisional    []provisionalCall
 	opened         []domain.RunID
+	refusedWakes   []domain.RunID
 	cleared        []domain.RunID
 	coAuthors      map[domain.RunID][]string
 	coAuthorWrites map[domain.RunID]int
@@ -152,6 +153,14 @@ func (f *fakeCoordinator) EnhancedSessionOpened(run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, run)
+}
+
+func (f *fakeCoordinator) EnhancedWakeEnded(run domain.RunID, refused bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if refused {
+		f.refusedWakes = append(f.refusedWakes, run)
+	}
 }
 
 func (f *fakeCoordinator) ConversationCleared(run domain.RunID) {
@@ -570,7 +579,7 @@ func TestDisabledCoordinationKeepsTasklessDiscoveryWithoutLifecycleHooks(t *test
 			}
 			// Instructions are still launch-scoped; no fake user task or
 			// lifecycle callback may be substituted to get them delivered.
-			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
+			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
 			if strings.Contains(card, "--outcome") {
 				t.Fatalf("instructions without lifecycle reporting carry the report rule: %q", card)
 			}
@@ -619,7 +628,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				// The container it creates has the new command name.
-				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}
+				g := coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}

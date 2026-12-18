@@ -374,12 +374,12 @@ function useDraftResume(run: RunRecord): () => Promise<boolean> {
 }
 
 // Asked beside the conversation: no control, no moderation, and nothing reaches the agent's turn.
-async function sendSideQuestion(runID: string, latest: ComposerDraft, question: string, assistant: boolean) {
+async function sendSideQuestion(runID: string, latest: ComposerDraft, question: string, assistant?: 'tui' | 'acp') {
   const idempotency = draftSendKey(latest, question, [])
   const request = beginDraftRequest(runID, 'busy', { idempotency, error: undefined, busyPrompt: true })
   try {
     const result = assistant
-      ? await api.runSideAsk(runID, question, idempotency.key, true)
+      ? await api.runSideAsk(runID, question, idempotency.key, assistant)
       : await api.runSideAsk(runID, question, idempotency.key)
     useStore.getState().upsertSideQuestion(result)
     useStore.getState().openSideQuestions(runID)
@@ -427,7 +427,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
     } else if (assistant) {
       setReview({ body: latest.body, harness: run.harness, mode: run.mode })
     } else {
-      void sendSideQuestion(run.id, latest, side, false)
+      void sendSideQuestion(run.id, latest, side)
     }
   }
   const confirmation = reviewing && side ? (
@@ -435,7 +435,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
       title="Ask your Claude Code Assistant?"
       description={(
         <>
-          <span className="block">Claude Code receives your question, {assistantQuestionContext(run.mode === 'tui')} and earlier side questions and answers. No terminal captures or tools.</span>
+          <span className="block">Claude Code receives your question and earlier side questions and answers. It also receives {assistantQuestionContext(run.mode === 'tui')}. No terminal captures. It can’t run tools.</span>
           <span className="mt-2 block">Usage is charged to your own Claude Code sign-in. Everyone with access to this session can see the question and answer.</span>
         </>
       )}
@@ -452,7 +452,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
           useStore.getState().navigate('settings', { section: 'assistant' })
           return
         }
-        await sendSideQuestion(run.id, latest, side, true)
+        await sendSideQuestion(run.id, latest, side, run.mode === 'acp' ? 'acp' : 'tui')
       }}
     >
       <blockquote className="max-h-32 overflow-y-auto rounded-md bg-chrome p-3 text-ui-sm break-words whitespace-pre-wrap">{side}</blockquote>

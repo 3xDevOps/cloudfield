@@ -219,7 +219,7 @@ CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
 `integration (server-rest, browser)` skips those names, so it runs every
 other test in the package, a new one included. The name lists are the
-`SERVER_*_TESTS` variables in `.github/server-test-lists.env`.
+`SERVER_*_TESTS` variables, and the scheduler tests that need the standard image are `SCHEDULER_IMAGE_TESTS`, in `.github/server-test-lists.env`.
 To repeat a job that failed:
 
 | CI job | Variables |
@@ -227,7 +227,7 @@ To repeat a job that failed:
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests, then `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, which runs the watchdog test alone after the rest |
-| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
 `main` also runs the `arm64` job: the standard-image and browser-image builds, the smoke tests,
@@ -280,7 +280,7 @@ Some tests take an image from the environment:
 | `AETHER_BROWSER_TEST_IMAGE` | `TestDockerBrowser*` and the server's browser scenarios | `aether/browser:test`, which `make browser-image` builds ([The browser companion](#the-browser-companion)) |
 | `AETHER_BROWSER_IMAGE` | The companion image a server under test starts | The build's default companion image |
 | `AETHER_NESTED_DOCKER_TEST_IMAGE` | `TestDockerNestedDocker` ([inside a session](#running-the-docker-suites-inside-a-session)) | The test skips |
-| `AETHER_ACP_IMAGE` | Enhanced-mode adapter tests ([Enhanced mode](#enhanced-mode)), `TestIntegrationAssistantIgnoresPlantedGatewayDocker` and `TestIntegrationAssistantIssuerMatchesTheBundledCLIs`, which install the assistant's adapters from the npm registry | The test skips, or uses busybox only |
+| `AETHER_ACP_IMAGE` | Enhanced-mode adapter tests ([Enhanced mode](#enhanced-mode)), the `SCHEDULER_IMAGE_TESTS` tests in `internal/scheduler`, which install the assistant's adapters from the npm registry | The test skips, or uses busybox only |
 
 The resource tests check real cgroup limits, PID exhaustion and OOM
 containment. The capacity test starts its own `dockerd` and `containerd` in
@@ -1982,6 +1982,37 @@ file only: the files it serves and the `aether.exe` that downloads them are
 scanned as before. `update-smoke.ps1` refuses to run unless these two
 exclusions are the only ones, and fails on any Defender detection made while
 it runs. Nothing Cloudfield ships is excluded.
+
+GitHub's runners can restart Defender after boot, even after it has answered
+as ready. `Prepare` passes on one snapshot of `Get-MpComputerStatus` and
+`Get-MpPreference` in which protection is running and every setting and
+exclusion is as above. A wrong setting or a changed exclusion fails at
+once, even in a snapshot where protection reads off, and so does a disabled
+`WinDefend` service. While Defender restarts, the status can read protection
+off, and cmdlets and `MpCmdRun.exe` fail with `0x800106ba`. Until 5 minutes
+after the script starts, it retries a snapshot whose settings and exclusions
+are right but whose protection reads off, a failure that carries
+`0x800106ba` or `0x80070652`, and any error from reading Defender's status
+while waiting for it to answer as ready. Each snapshot is printed to the job
+log, with Defender's platform and service versions; when protection still
+reads off at that limit, the failure names the `WinDefend` service status.
+The limit is read after a failed attempt, so the last attempt can start up
+to 10 seconds past it.
+`Prepare` starts a stopped `WinDefend` service. Before their own final
+Defender checks, `install-smoke.ps1` and `update-smoke.ps1` run
+`windows-defender.ps1 -Mode Verify`, then read Defender's detections.
+`Verify` makes the same check with the same wait, records no detection
+baseline and starts nothing: a stopped service fails at the limit with its
+status. `install-smoke.ps1` scans its install again, after `Verify`, only
+when `MpCmdRun.exe` exits non-zero with `0x800106ba` in its output, and
+starts no scan more than 5 minutes after the first.
+
+`scripts/windows-defender-test.ps1` checks those rules with every Defender
+cmdlet replaced by a stub, so it needs no Defender and runs on Linux too:
+
+```powershell
+pwsh -NoProfile -File scripts/windows-defender-test.ps1
+```
 
 ## How CI runs the suites
 

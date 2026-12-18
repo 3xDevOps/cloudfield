@@ -227,7 +227,12 @@ type Op struct {
 	// closed drops additionalProperties from the input's object
 	// properties too, for an op whose handler checks them itself.
 	closed bool
-	add    func(srv *mcp.Server, t *mcp.Tool, c calls, o Op)
+	// check judges the raw arguments before they are decoded; openItems
+	// are the array fields whose items' fields it judges, which the
+	// schema leaves open.
+	check     func(args map[string]json.RawMessage) error
+	openItems []string
+	add       func(srv *mcp.Server, t *mcp.Tool, c calls, o Op)
 }
 
 // fieldDefault is an optional input's value on one surface when the
@@ -258,6 +263,9 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 		defaults := o.defaults[c.surface]
 		mcp.AddTool(srv, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			args, err := knownArguments(req, schema)
+			if err == nil && o.check != nil {
+				err = o.check(args)
+			}
 			if err != nil {
 				return failed(err), nil, nil
 			}
@@ -337,6 +345,13 @@ func (o Op) hints(destructive, openWorld bool) Op {
 
 func (o Op) waiting() Op {
 	o.waits = true
+	return o
+}
+
+// checking has check judge the op's raw arguments before they are decoded,
+// and the items of the array fields openItems, whose fields it judges.
+func (o Op) checking(check func(args map[string]json.RawMessage) error, openItems ...string) Op {
+	o.check, o.openItems = check, openItems
 	return o
 }
 
@@ -434,9 +449,9 @@ func (o Op) shape(c calls, schema *jsonschema.Schema) {
 			prop.Items.Enum = values
 			continue
 		}
-		// An optional value sent empty means its default, as it did
+		// An optional input field sent empty means its default, as it did
 		// before the enum.
-		if !slices.Contains(parent.Required, path[strings.LastIndex(path, ".")+1:]) {
+		if key := path[strings.LastIndex(path, ".")+1:]; !slices.Contains(parent.Required, key) {
 			values = append([]any{""}, values...)
 		}
 		prop.Enum = values
@@ -465,6 +480,11 @@ func (o Op) shape(c calls, schema *jsonschema.Schema) {
 			prop.AdditionalProperties = nil
 		}
 	}
+	for _, field := range o.openItems {
+		if prop := schema.Properties[field]; prop != nil && prop.Items != nil {
+			prop.Items.AdditionalProperties = nil
+		}
+	}
 }
 
 // description is what s shows the model: the assistant's names the tier.
@@ -476,6 +496,9 @@ func (o Op) description(s Surface) string {
 	case TierReversible:
 		return "Reversible tier, runs immediately. " + o.Does
 	case TierConfirmed:
+		if o.Daily {
+			return "Waits for the member's card approval; fails if declined or unanswered. " + o.Does
+		}
 		return "Confirmed tier: asks the member to approve first, and blocks until they answer. " + o.Does +
 			" Fails if the member declines or does not answer."
 	}

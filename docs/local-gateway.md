@@ -254,7 +254,7 @@ whose second run creates a duplicate (`run.launch`, `template.launch`,
 `workspace.add`, `member.invitation.create`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
 `run.pr.*`, `dev.*`, `agent.login.api_key`), or fails where the first succeeded (`run.delete`,
-`run.pause`, `agent.remove`, `home.rename`). The full list is `noReplay`
+`run.pause`, `run.restore_branch`, `agent.remove`, `home.rename`). The full list is `noReplay`
 in `internal/localgw/backend.go`. Their lost response may follow a committed write,
 so uncertainty surfaces immediately. A subsequent explicit request can
 reconnect. A call with no answer after 60 seconds fails with `-32004`
@@ -908,6 +908,30 @@ Session snapshots carry `linear_issue` (`ENG-123`) and `linear_issue_url`
 has no link. The link is fixed at launch. A subsession gets the first Linear
 issue link in its own task, else its parent's link.
 
+With `branch-start` in `server.info`, `workspace.branches` takes
+`{"workspace_id":"...","query":"release","page":1}`. `query` and `page` are
+optional. It returns `branches` (each `name` and `workspace: true` for a
+workspace copy beside a mirror), open GitHub `pull_requests`, `next_page`
+when there is more and `error` for a failed lookup. Search `#42` for one PR.
+
+On `run.launch`, `from_branch` chooses the primary checkout's starting point.
+`from_workspace: true` reads it from the workspace instead of the mirror.
+Pass `continue_branch: true` to keep that name instead of creating a new
+branch. `pull_request` is a positive PR number on the workspace's adopted
+GitHub source. It continues the PR's head and takes no branch options.
+Pass `pull_request_repository` (`owner/repo`) with a PR you selected from
+`workspace.branches`. If the source changes, select the PR again. With only
+the number, the server looks it up on the current source.
+These selections are for direct dashboard and CLI launches, not the Assistant
+or connectors. A queued launch keeps the selected commit. Omit `cached_base`.
+
+Read `working_branch` on a session or repository for the checkout name
+(`HEAD` if detached). When absent it matches `branch`, the workspace backup.
+A switch can send `run.diff` with `working_branch` without changing files.
+`base_commit` is the starting commit. `base_branch` is the review target.
+`start_pr`, when present, gives `number`, `title`, `repository`, `base_branch`,
+`head_repository` and `head_branch` as they were at launch.
+
 `run.launch` takes an optional `branch`, the name of the session's branch in
 its workspace's repository. The server trims the space around it and uses it
 as given, case included, with no prefix or session id added; an extra
@@ -1193,7 +1217,7 @@ many of them ended `failed` or `interrupted`.
 | `workspace_id`, `member_id` | Only that workspace's sessions, only that member's |
 | `active_only` | Only open sessions, and no `history` |
 | `archived` | A page of the archived sessions, and no current ones |
-| `query` | Only sessions holding every word in their title, task, branch, ID, agent or workspace name |
+| `query` | Only sessions holding every word in their title, task, current or backup branch, starting PR (`owner/repo#42`), ID, agent or workspace name |
 | `any` | With `query`, a search: the 100 sessions holding the most of its words, at least one, best first, and no `history` |
 | `before` | The workspace's next page of finished sessions, and no current ones |
 | `ids` | Exactly these sessions, at most 100, whatever their status, and no `history` |
@@ -1219,8 +1243,7 @@ final disposition (`merged`, `abandoned`, `failed`, or `interrupted`) can be
 archived, and archiving any other status returns `-32002` naming the session's
 real status. A `completed` session is also refused with `-32002`, naming what it
 holds, while its result awaits review or `run.close_check` would warn of live
-subsessions, a pull request not merged, sessions waiting on it or pending
-cleanup.
+subsessions or sessions waiting on it. Archiving does not close a pull request.
 Archiving an already-archived session is a no-op that leaves its timestamp
 unchanged; calling it with `"archived":false` restores the session. The response
 is a `RunResult` with `run.archived_at` set while archived and absent otherwise.
@@ -1565,7 +1588,7 @@ unchanged with no `outcome` when the agent no longer held it queued; or
 failed. A member without **Steer** on the session is denied (`-32001`) by the
 route's guard before the repeat is looked at, as for any `run.inject`. A
 repeat that sends nothing because its text or attachments differ from the
-stored message, the session is protected, the member does not control it, the
+stored message, the member does not control the session, the
 session is paused, still waking or starting, or the agent does not support
 steering returns the message as stored, still queued, with the reason in
 `not_delivered`. A message that protecting the session cancelled comes back as
@@ -1674,8 +1697,9 @@ or the CLI defaults, not changes made later inside the terminal.
   starts no MCP server.
   A Standard Claude Code session uses `claude` directly.
 - oh-my-pi and pi run in RPC mode without tools or session persistence.
-- For other built-in agents the caller must explicitly set `use_assistant:
-  true` with the asker's consent on this question and have **Launch** as well
+- For any other agent, including custom and overridden CLIs, the caller must
+  explicitly set `use_assistant: true` with the asker's consent on this
+  question and have **Launch** as well
   as **Steer**. A separate tool-free CLI in a clean Assistant sandbox answers
   with the asker's Claude Code sign-in. Neither the
   session's account nor the Assistant's existing conversation is used.
@@ -1684,7 +1708,16 @@ Except for native Claude Code, the question includes recent text: in Enhanced,
 up to 32 KiB from the newest 256 main Chat messages since the last reset or
 switch from Standard; in Standard, the task, up to ten recent sent messages
 and the latest report, each cut to 2,000 characters. It also includes up to
-32 KiB of recent complete side exchanges. It never includes terminal output.
+32 KiB of recent complete side exchanges. It never includes terminal captures.
+
+Enhanced oh-my-pi and pi questions also include reported activity. To share
+this with the asker's Assistant, disclose it and set `include_activity: true`
+alongside `use_assistant: true` for that question. Without it the Assistant
+gets Chat text and side exchanges only. Activity includes the latest plan,
+background tasks, the latest report and up to 20 recent tool calls, including
+subagent calls, with status, exit code, paths and excerpts of command output
+and diffs. These can contain sensitive data. `include_activity` is not valid
+for Standard sessions or native answers.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is
@@ -1958,9 +1991,9 @@ The dashboard also calls these methods through the same route:
 | `env.save` | none | `EnvSaveResult` (`{"image":"aether/member-<id>:<unix-seconds>"}`) - commits the running environment terminal and, once its file owners pass the [check](environments.md#saved-image-checks), makes it the member's image. Answers within 11 minutes |
 | `env.reset` | none | empty result; stops the environment, forgets and removes the saved and previous images |
 | `env.draft` | `{"overwrite":false}` | `{"draft":"#!/bin/sh\n...","written":true}` - runs read-only detection in the caller's environment, starting it if needed, and writes the [recipe](environments.md#recipe) to `~/.aether/environment.sh` unless one exists and `overwrite` is false; `written` says whether it did. Needs the Launch capability. Answers within 11 minutes |
-| `assistant.status` | none | `AssistantStatus` - `state` (`setup`, `idle`, `installing`, `starting`, `running`, `failed`), `agent`, each agent's readiness and reason, `error`, the conversation's `queue` (waiting and running entries, then the latest 50 that ended), the open `confirmations` (each with `state` `pending`, `approved` or `running`, the turn's `origin` `{door, client, connector_id}`, and `other_member` and `other_owner`, the owner's name, when the session belongs to another member, `private` when the card saves, forgets or sends a saved preference, so a notification shows only what kind of action it is, and `rule` when the card may become an [approval rule](assistant.md#approval-rules): `{"key":{...},"wording":"Always approve ...","suggested":true}`, `suggested` after three cards of that kind approved by hand in a row), `auto_approve`, `suggest_auto_approve`, `share_view` and `sign_in_recorded`, true once a sign-in for the assistant began for any agent. `installing` means a start is installing the agent in the assistant's container |
+| `assistant.status` | none | `AssistantStatus` - `state` (`setup`, `idle`, `installing`, `starting`, `running`, `failed`), `agent`, each agent's readiness and reason, `error`, the conversation's `queue` (waiting and running entries, then the latest 50 that ended), `asked_again` (each of the conversation's cards asked again for, by id, with when), the open `confirmations` (each with `state` `pending`, `approved` or `running`, the turn's `origin` `{door, client, connector_id}`, and `other_member` and `other_owner`, the owner's name, when the session belongs to another member, `private` when the card saves, forgets or sends a saved preference, so a notification shows only what kind of action it is, and `rule` when the card may become an [approval rule](assistant.md#approval-rules): `{"key":{...},"wording":"Always approve ...","suggested":true}`, `suggested` after three cards of that kind approved by hand in a row), `auto_approve`, `suggest_auto_approve`, `share_view` and `sign_in_recorded`, true once a sign-in for the assistant began for any agent. `installing` means a start is installing the agent in the assistant's container |
 | `assistant.start` | `{"agent":"claude"}` (optional) | `AssistantStatus` - starts the caller's assistant, an Enhanced session of their agent in the caller's assistant container, resuming the stored session. `agent` defaults to the stored agent, which is never replaced unasked: when it is not ready the call fails with `<Agent> is not ready: <reason>; sign in again or start with another agent` (`-32004`). With no stored agent it picks the first ready of `claude`, `codex`. Naming a different agent begins a new conversation |
-| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone"}` (`view_context` and `door` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as a `cloudfield://view-context` resource (`aether://view-context` from a server before this release). With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
+| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone","ask_again":"<card id>"}` (`view_context`, `door` and `ask_again` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `ask_again` names the caller's daily card that expired or can no longer run that the prompt asks again for: the prompt is queued and the card marked in one step, and `assistant.status` then lists it under `asked_again` with the time. Only the caller's own dashboard sends it; from a connector or the Assistant's tool socket it is refused with `-32001`. Another card answers `-32002` (`assistant: card <id> is <state>, so it cannot be asked again: ...`) or `-32000` `assistant: card <id> is no longer kept; ask the Assistant in your own words` when the server does not keep it for the caller, a card of an earlier conversation than the caller's `-32002` `assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`, and a card already asked `-32003` `assistant.prompt: card <id> was already asked again at <time>`, with that time in `data.asked_again_at`. A prompt that is not taken, or that is removed or fails before the agent had it, leaves the card unmarked. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as a `cloudfield://view-context` resource (`aether://view-context` from a server before this release). With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
 | `assistant.view` | `{"view_context":{...}}` | empty result; replaces the caller's held view context, which the assistant reads with `aether_view_context` along with its `source` (`prompt` or `navigation`) and `age_seconds`, unless `share_view` is off. An update whose `captured_at` is before the held view's is dropped while that view is under 10 seconds old, so a late update never replaces the view a prompt just carried; after that the last one received wins, whatever the device's clock. One without `route` forgets the held view: the member removed the page from their draft. Kept in memory only |
 | `assistant.cancel` | none | empty result; cancels the turn in flight; the next queued prompt then runs |
 | `assistant.queue.remove` | `{"entry_id":"..."}` | empty result; removes one of the caller's queued prompts before it runs, or dismisses one that failed or was interrupted. One running or done is `not found`. The assistant's tool socket and connectors cannot call it |
@@ -2173,6 +2206,15 @@ resends `member.signins.export` or `member.signins.import` after a lost
 connection: a resent import would answer that the plan changed after
 adding the logins, and a resent export would make a second file, audit
 entry and notice.
+
+`run.saved_branches` takes `{"run_id":"..."}` and an optional `repo` for
+an extra repository. The session owner gets `branches`, each with `branch`
+and `commit`. `run.restore_branch` takes the same session and repository,
+the exact `branch` and `commit` pair, and `name` for a new workspace branch.
+It requires the owner's steering and push access. It returns the new
+`branch` and `commit`, never overwrites a branch or pushes upstream.
+If the connection drops before the reply, check `workspace.branches` for
+that name before retrying. The gateway does not replay the restore.
 
 ### Session branch and pull request methods
 

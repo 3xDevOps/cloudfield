@@ -1057,6 +1057,11 @@ type Run struct {
 	Activity RunActivity
 	// StatusSeq increases on every change of status, reason or activity.
 	StatusSeq int64
+	// StatusChangedSeq is the StatusSeq at which the run entered its
+	// current status, or its current reason while it needs attention; 0
+	// until its first such change since it was created or claimed, or since
+	// the column existed. A report made at a lower StatusSeq is moved past.
+	StatusChangedSeq int64
 	// Branch is the session's branch in its workspace's repository: a name
 	// under cloudfield/, or aether/run-<slug>-<id> for sessions created
 	// before the rename and in a workspace with a branch named cloudfield,
@@ -1064,6 +1069,10 @@ type Run struct {
 	Branch string
 	// BranchSource is who named Branch.
 	BranchSource BranchSource
+	// WorkingBranch is the checkout's local name when it differs from the
+	// session's backup branch. HEAD means detached, never a push target.
+	WorkingBranch string
+	StartPR       *BranchPR
 	// LastCommit is the most recently published commit on the run branch.
 	LastCommit   string
 	LastCommitAt time.Time
@@ -1278,14 +1287,15 @@ func (b ServerBusy) Idle() bool {
 }
 
 type RunRepo struct {
-	WorkspaceID WorkspaceID
-	Name        string
-	Path        string
-	Branch      string
-	BaseBranch  string
-	BaseCommit  string
-	Worktree    string
-	Key         RunID
+	WorkspaceID   WorkspaceID
+	Name          string
+	Path          string
+	Branch        string
+	WorkingBranch string
+	BaseBranch    string
+	BaseCommit    string
+	Worktree      string
+	Key           RunID
 }
 
 const PrimaryRepoPath = "/workspace"

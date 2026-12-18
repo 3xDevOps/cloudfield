@@ -67,7 +67,9 @@ func (s *Service) RestoreSurface(run string, surface Surface, record SurfaceLeas
 	}
 	state := &surfaceState{}
 	state.generation = record.Generation
-	if h := record.Holder; h != nil {
+	// A restart ends an Assistant lease: the batch that held it ended with
+	// the process.
+	if h := record.Holder; h != nil && h.Kind != PrincipalAssistant {
 		state.principal = Principal{Kind: h.Kind, MemberID: h.MemberID}
 		if h.Kind == PrincipalRunAgent {
 			state.principal.RunID = domain.RunID(run)

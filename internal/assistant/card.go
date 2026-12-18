@@ -532,6 +532,36 @@ func (s *Service) withdrawCard(ctx context.Context, m *member, id string, cause 
 	return moved, nil
 }
 
+// StopApproved ends member's approved card id as failed with why before any
+// claim runs it, and reports whether it did; a card no longer approved is
+// left as it is.
+func (s *Service) StopApproved(ctx context.Context, member domain.MemberID, id, why string) (bool, error) {
+	m := s.member(member)
+	card, err := s.Card(ctx, member, id)
+	if err != nil {
+		return false, fmt.Errorf("assistant: stop card %s: %w", id, err)
+	}
+	m.raising.Lock()
+	defer m.raising.Unlock()
+	moved, err := s.cfg.Store.MoveAssistantCard(ctx, member, id, []string{protocol.AssistantCardApproved},
+		store.AssistantCardMove{State: protocol.AssistantCardFailed, Error: why})
+	if err != nil || !moved {
+		if err != nil {
+			err = fmt.Errorf("assistant: stop card %s: %w", id, err)
+		}
+		return false, err
+	}
+	m.notify()
+	s.cardsChanged(member)
+	if current, cerr := s.current(ctx, m, card.Generation); cerr != nil || !current {
+		return true, cerr
+	}
+	a := newAction(card.AssistantConfirmation)
+	a.ConfirmationID, a.DecidedAt = id, time.Now().UTC()
+	a.Outcome, a.Error, a.FinishedAt = protocol.AssistantActionFailed, why, a.DecidedAt
+	return true, s.noteOutcome(m.conversation(), m, a, why)
+}
+
 // endCard withdraws card id, claimed for a call that a reset discarded
 // the conversation of before the call ran.
 func (s *Service) endCard(m *member, id string) error {
@@ -702,9 +732,9 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		}
 	}
 	if rpcErr != nil {
-		a.Outcome, a.Approval, a.Error, a.FinishedAt = protocol.AssistantActionFailed, "", rpcErr.Message, time.Now().UTC()
+		a.Outcome, a.Approval, a.Error, a.FinishedAt = protocol.AssistantActionFailed, "", protocol.DailyCardMessage(rpcErr), time.Now().UTC()
 		a.Again = tools.FactChanged(rpcErr)
-		if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {
+		if nerr := s.noteOutcome(conv, m, a, a.Error); nerr != nil {
 			slog.Warn("assistant: record the approved card's failure", "member", m.id, "card", id, "error", nerr)
 		}
 		return
@@ -744,10 +774,42 @@ func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfi
 		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)
 	}
-	if !same {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
+	if same {
+		return nil
 	}
-	return nil
+	if fresh.Summary == c.Summary {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\n%s changed after the card was made.", dailyChange(c.Daily, fresh.Daily))}
+	}
+	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
+}
+
+// dailyChange names the first part of daily card was that now reads
+// otherwise in now.
+func dailyChange(before, after *protocol.DailyCard) string {
+	if before == nil || after == nil {
+		return "What the card shows"
+	}
+	was, now := protocol.PinnedDailyCard(*before), protocol.PinnedDailyCard(*after)
+	for i, line := range was.Lines {
+		if i >= len(now.Lines) || now.Lines[i] != line {
+			return line.Label
+		}
+	}
+	if len(now.Lines) > len(was.Lines) {
+		return now.Lines[len(was.Lines)].Label
+	}
+	if !reflect.DeepEqual(was.Body, now.Body) {
+		if was.Body != nil {
+			return cmp.Or(was.Body.Label, "The card's table")
+		}
+		return cmp.Or(now.Body.Label, "The card's table")
+	}
+	for i, fact := range was.Facts {
+		if i >= len(now.Facts) || now.Facts[i] != fact {
+			return fact.Label
+		}
+	}
+	return "What the card shows"
 }
 
 // untitled is card summary with the quoted title of session id taken out.

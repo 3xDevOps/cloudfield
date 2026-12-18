@@ -49,7 +49,7 @@ const (
 
 // createVMCheckout claims the run branch and records the checkout; its
 // disk is made when the VM is created, which knows the user who owns it.
-func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, prefix, task, named, origin string, spare bool) (string, string, error) {
+func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, prefix, task, named, working, origin string, spare bool) (string, string, error) {
 	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, baseBranch, prefix, run, task, named, spare)
 	if err != nil {
 		return "", "", err
@@ -64,7 +64,11 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 		release()
 		return "", "", fmt.Errorf("gitengine: create checkout for session %s: %w", run, err)
 	}
-	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Confined: domain.CarriedOrigin(origin), Spare: spare, RecordsWatch: true}
+	meta := runMeta{Base: baseCommit, Branch: branch, WorkingBranch: working, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Confined: domain.CarriedOrigin(origin), Spare: spare, RecordsWatch: true}
+	if working != "" {
+		// First boot resets the branch instead of renaming over an existing default branch.
+		meta.Head = baseCommit
+	}
 	if err := e.writeRunMeta(run, meta); err != nil {
 		release()
 		return "", "", err
@@ -167,7 +171,7 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
-		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
+		Key: string(key), Workspace: string(meta.Workspace), Branch: cmp.Or(meta.WorkingBranch, meta.Branch),
 		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare, Head: meta.Head,
 	}
 }

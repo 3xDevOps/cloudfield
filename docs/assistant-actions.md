@@ -25,7 +25,28 @@ on changed, shows those values under **When it was made** and offers
 **Ask again**. One tap sends `Ask again: <title>` to
 the Assistant, which makes a new card from the current state. While a turn
 runs, the prompt waits in the queue, as a typed one does. What you typed in
-the message box stays there, unsent.
+the message box stays there, unsent. The server marks the card asked
+again as it takes the prompt, once: the button turns off on every device
+signed in as you, and the card says `Asked again at 6:46 PM.` A second
+**Ask again**, from any device, sends nothing:
+`assistant.prompt: card <id> was already asked again at <time>`, and the
+card shows that time with the button off. If the
+prompt never reaches the Assistant (it could not be sent, failed before the
+Assistant took it, or you removed it from the queue), the mark goes and the
+button turns on again on every device. A prompt that may have reached it,
+such as one a server restart interrupted, keeps the mark. A card from
+before **New conversation** is not asked again:
+`assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`. The server keeps an ended card for 30 days; asking again for an older one
+turns the button off and answers
+`assistant: card <id> is no longer kept; ask the Assistant in your own words`.
+With the server's `assistant-actions` option off, **Ask again** sends its
+prompt each time and marks no card.
+
+A one-off session, the turn the Assistant starts on its own with the
+server option `assistant-wake` on
+([assistant.md](assistant.md#while-you-are-away)), is offered no daily
+actions: none of the tools on this page that need `assistant-actions`,
+and none of the fields that option adds to its other tools.
 
 ## Checkouts
 
@@ -394,11 +415,11 @@ card, after you tap **Approve**: no approval rule, grant or auto-approval
 passes it, and its card offers no **Always approve**. With
 `assistant-actions` off, the server refuses both from the Assistant:
 `run.launch: branch needs the server option assistant-actions, which is off`. The card shows the
-branch, the effort, the choice and the whole task. For `allow` it reads
-"Always allow: Cloudfield answers this session's tool requests, and its
-subsessions', with allow once, without asking you" and warns "This session
-will run tools without asking you." Its button is **Launch without
-asking**. A launch that names `effort` alone
+branch, the effort, the choice and the whole task. For `allow` its
+**Always allow** line reads "Cloudfield answers every tool request from
+this session and its subsessions with allow once, and does not ask you."
+and warns "This session will run tools without asking you." Its button is **Launch with Always
+allow**. A launch that names `effort` alone
 passes a rule whose key names the same effort, as before.
 
 The card of a launch with extra repositories (`extra_workspace_ids`) or a
@@ -567,6 +588,258 @@ them changed, nothing is saved, for example `Nothing was run: Knowledge in
 the workspace changed after the card was made. It was on; it is now off.`
 The Assistant never writes, approves, supersedes, withdraws or restores a
 rule.
+
+## Session terminals
+
+With `assistant-actions` on, the Assistant starts, resizes and stops a
+session's shell ([terminal.md](terminal.md#session-shells)) through the tool
+`aether_session_drive`. Every call is a card you approve; no approval rule,
+grant or auto-approval passes it.
+
+| Action | Takes | The card shows | Button |
+|---|---|---|---|
+| `terminal_start` | `run_id`, and `cols` and `rows` (80 × 24 when left out) | The command `/bin/bash -l`, which runs in the session's checkout with the Cloudfield home and git identity of the person who started the session (a handoff keeps them), in a line that reads `Runs with: your Cloudfield home and git identity` or `Runs with: Ada's Cloudfield home and git identity`; the agent sign-in the session spends, and `This session's agent sign-in is in this sandbox.` A session without bash fails the start; no other shell runs | **Start terminal** |
+| `terminal_steps` | `run_id`, `terminal_id`, and `steps`: 1 to 20 resizes, each `{"kind":"resize","cols":120,"rows":40}`, 1 to 500 columns and rows | Every step, numbered | **Resize** |
+| `terminal_stop` | `run_id`, `terminal_id` | The shell, who started it and its size, and that stopping ends its process | **Stop terminal** |
+
+Only you type into a shell or start one with a command. The Assistant
+refuses both before any card:
+
+```text
+daily.drive: only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal
+daily.drive: only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell
+```
+
+A session keeps four shells you started, ended ones included. When a new
+shell needs the place of an ended one, whose output its tab still shows,
+the Assistant's start refuses rather than close it:
+
+```text
+scheduler: shell limit reached: starting a shell would close the ended tab Shell 2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place
+```
+
+Making a terminal or browser card reads the session as it is: on a session asleep or
+falling asleep the Assistant makes no card, gets
+`daily.drive: the session is not awake; wake or resume it, then ask again`,
+and wakes nothing. Approving the card reads the session again, so a card
+approved after its session fell asleep runs nothing, wakes nothing and
+ends in the same words. A session that falls asleep after that read,
+before the steps start, is woken by them but never built a sandbox. A
+session with none, released or with its sandbox removed while it slept,
+refuses the card's call; resume the session first:
+
+```text
+scheduler: the session has no live environment: the session has no sandbox; resume it first
+```
+
+A start card pins, by member id, whose session it is, whose home the shell
+runs in and whose agent sign-in it spends; another member taking the
+session, one of the same name included, runs nothing:
+`Not run: terminal start changed after this card was made.` A card names
+a shell as its tab reads, such as `Shell 1` for the shell whose
+`terminal_id` is `tab-1`. A resize or
+stop card pins the shell's incarnation, shown as its first 32 hex digits. A shell started again under the same name runs nothing:
+`Not run: terminal Shell 1 changed after this card was made.`
+A shell whose process has ended gets no resize or stop card, and a card
+approved after it ended runs nothing:
+`daily.drive: Shell 1 has ended; start a new shell`. A shell that ends
+while the steps run stops them in the same words:
+`Stopped at step 2: Shell 1 has ended; start a new shell`.
+
+The card's steps run only while nobody drives the shell:
+`Someone is driving Shell 1. The Assistant waits until it is free.` The
+Assistant then holds the shell, and its toolbar reads **The Assistant
+controls this shell.**, until the steps end, for at most 2 minutes. While
+they run, the card shows **Stop steps**, which stays at the card's foot on a
+phone. The approved card in the list of cards shows Stop steps while the card in
+the conversation is out of sight, so it stays in reach with another card
+waiting or after the Assistant's turn ended, and the panel never shows two.
+Stop steps pressed from the moment you approve, before the first step, runs none
+of them, a server restart in between included, and the card says
+`Stopped: you pressed Stop steps.`; a start card has no Stop steps. Once the last
+step has returned, Stop steps says `Nothing to stop: the steps already ended.` The steps end before the next
+one, and the card says why:
+
+- `Stopped at step 2: you pressed Stop steps.`
+- `Stopped at step 2: Pat took over.`, after **Take control** in the Terminal
+  tab.
+- `Stopped at step 2: the Assistant was turned off.` or
+  `Stopped at step 2: the Assistant was paused.`
+- `Stopped at step 2: 2 minutes passed.`
+
+A stop card succeeds only when the shell's process is seen to end. Otherwise
+the card, the Assistant's tool result and its record of the card fail with
+`Stop not confirmed: terminal Shell 1's process was not seen to end; it may still be running.`
+The audit log records that call with code `-32006`, which no other failure
+uses.
+
+A server restart ends them too. Your steer on the session, your membership
+and the session's login are read again before each step. A card that ran
+marks each step it sent with ✓, a step that took effect before Off, Pause
+or a failed check ended the steps included:
+`Stopped at step 3: the Assistant was paused.` marks steps 1 and 2. The Assistant reads back the shell's name,
+size and process state, never its screen.
+
+## Session browser and captures
+
+The same tool, `aether_session_drive`, opens, steps and closes a session's
+browser, the one its Browser tab shows, and keeps or deletes the session's
+captures: PNG screenshots of its browser or a terminal, each with the id of
+32 hex digits the server gave it
+([coordination.md](coordination.md#development-terminals-browser-and-captures)).
+Every call is a card you approve; no approval rule, grant or auto-approval
+passes it. A browser card opens a page, navigates, scrolls, sets the
+viewport, waits for text, an address or the page to load, resets the
+browser, or closes the page.
+
+| Action | Takes | The card shows | Button |
+|---|---|---|---|
+| `browser_open` | `run_id`, `url`, an http or https address | The URL, its Host line, and whether the browser is running (`Running; opens a new page`) or not (`Not started; opening starts it`) | **Open browser** |
+| `browser_steps` | `run_id`, `steps`: 1 to 20 | The selected page's address and title, a Host line for each host its steps navigate to, and every step, numbered. Titled `Reset the browser` for a reset alone, and `Use and reset the browser` for steps that end in one | **Use the browser**, or **Reset browser** when the last step is a reset |
+| `browser_close` | `run_id` | The selected page's address and title, and `the page closes, with anything typed in it and not saved.` | **Close browser** |
+| `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture in a row: what it is of, `Browser: <address>` or `Terminal Shell 1`, when it was taken in your clock, then its id; the notes whole, in Notes lines; `Kept for: Your team, as the session's evidence`; `Kept with them: The session's checkout revision and its transcript` | **Keep** |
+| `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay.` | **Delete** |
+
+A card shows an address it opens or navigates to whole, path and query
+included, or there is no card; the selected page's own address is cut to a
+card line, as below. It shows, pins and runs the address as the browser
+writes it: the
+host in lower case and international names in punycode, so `bücher.example`
+reads `xn--bcher-kva.example`; `127.1` as `127.0.0.1`; an IPv6 address in
+its short form; no default port, so `http://LOCALHOST:80/` reads
+`http://localhost/`. Each part of an address is screened on its own: a host
+such as `auth.localhost:3000` shows, a token in the path or query refuses
+the card. It also refuses an address with sign-in details in it, a step it
+cannot show where it goes, and a card with more hosts than it has lines:
+
+```text
+daily.drive: step 1 navigates to an address with a user name or password in it; a card never sends sign-in details in a URL
+daily.drive: step 1 goes back, whose address the card cannot show; navigate to a URL instead
+daily.drive: the steps go to 15 hosts; this card shows at most 13
+```
+
+| Step | Takes | The card shows |
+|---|---|---|
+| `navigate` | `url`, or `direction`: `reload` | `navigate: http://localhost:3000/settings` |
+| `scroll` | `delta_x`, `delta_y`; it turns the mouse wheel at the middle of the view, so it scrolls what is under that point: a scrollable panel there, else the page | `scroll by 0, 400 at the middle of the view` |
+| `viewport` | `width`, `height` | `viewport to 390 × 844` |
+| `wait` | `condition`: `text` or `url` with `match`, or `load` | `wait for text: "Saved"` |
+| `reset` | nothing; only as the last step. The card's Lost line reads `every page in the session's browser closes, with anything typed in it and not saved.` | `reset: every page in the session's browser closes, and a new browser starts` |
+
+Clicking, choosing and typing in a page stay with you, in the session's
+Browser tab. When a task needs one of them, the Assistant tells you at once
+and makes no card for it. The tool and the server refuse such a step,
+whatever the case of its kind or the element it names, steps on an action
+that takes none, a step its action does not take, and a step that is not a
+JSON object, names a field twice or in another case, or whose kind is not
+text, before they read the session:
+
+```text
+daily.drive: only you click, choose or type in a page; do it in the session's Browser tab
+daily.drive: browser_open takes no steps; only terminal_steps and browser_steps take steps
+daily.drive: step 1 is not a step; a step is a JSON object that names each field once, in lower case
+daily.drive: step 1 is "hover"; a browser step is navigate, scroll, viewport, wait or reset
+daily.drive: step 1 is "click"; a terminal step is a resize
+```
+
+A card pins the browser's incarnation, shown as its first 32 hex digits,
+the selected page, its address and its revision. If one changed before you
+approve, nothing runs:
+`Not run: the browser changed after this card was made.` The revision
+moves when the page loads another document or its address changes in any
+part, also past where the card cuts it; not when a frame inside it loads
+or the page rewrites its history at the same address. The browser checks
+it again before each step and once more right before a step acts, so a
+page whose address changed after you approved runs nothing, and a wait
+whose address moved before it answered is refused. A page the browser
+has just opened counts as loading until the browser follows its
+address. A step on a page it cannot follow does not run, and an action
+on that page in the Browser tab reads
+`The browser cannot follow this page's address; reset the browser`. The page's title
+is shown, not pinned, and the session's title is shown as the card's
+target only: a new title of either changes nothing.
+
+A card is made only on a page that has loaded and has its title: the
+Assistant waits up to 5 seconds for it. A browser or capture call that
+goes a second with no card reads
+`Waiting for the page in the session's browser` in the panel until its card
+shows or it ends. A page still loading after the wait gets no card:
+`daily.drive: the page is still loading; ask again when it stops`. A
+title holding a character a card cannot show, such as a direction mark,
+shows as the session's id. A page address or title longer than a card line,
+or holding such a character, is cut there and marked, such as
+`cut at 6 characters: Orders`; the card is still made.
+
+Any step that leaves the page on another host than the card shows, a
+scroll or a reload included, stops the steps after it ran. A reset runs
+only on the page, revision and host the steps before it left; the browser
+checks them again just before it closes its pages. A browser that cannot be
+reached is not restarted for it, and a browser started before this check
+existed refuses it and closes nothing:
+
+- `Stopped at step 3: the page went to sso.example.com, not localhost:3000.`,
+  or `Stopped after step 3: …` when it was the last step. The Assistant
+  reads `Stopped at step 3: the page left the host the card showed.`, and
+  no host at all.
+- `Stopped at step 4: the page changed; the browser was not reset.`
+- `Stopped at step 4: the session's browser is older than this server and cannot check a reset. Restart the session's browser, or reset it yourself in the Browser tab.`
+- `Stopped at step 2: the wait timed out after 10 seconds.`
+
+The Assistant uses only the server browser, never a [desktop
+preview](local-gateway.md#forwarding-a-port) you share from the Browser tab's **Desktop**
+button. While you share one, it makes no browser card, an approved card
+runs nothing, and steps under way stop before the next:
+`daily.drive: this session is showing a desktop preview; the Assistant uses only the server browser. Switch the Browser tab to Server browser, then ask again`,
+or after a step, `Stopped at step 2: this session is showing a desktop preview; ...`
+in the same words. Retry works once you switch back to **Server browser**.
+
+The steps take the browser only while nobody drives it:
+`Someone is driving the browser. The Assistant waits until it is free.`
+Opening or using the Assistant hands back the browser if you are driving
+it, so a browser card you approve runs; nobody else's hold is ever taken.
+A shell you drive is not handed back this way: press **Release** first.
+While they run, the Browser tab's toolbar reads **The Assistant is
+driving** with **Take over** beside it, also while a step's page is
+still loading, and the card shows **Stop steps**. A spinner on the
+reload button marks a page still loading. **Take over** pressed during a
+step's page load takes effect when that load ends or reaches its time
+limit; until then the button reads **Taking over when the page finishes
+loading** and takes no second press. If the steps end first, as after
+Stop steps, the waiting takeover takes the page when nobody holds it, and
+otherwise the toolbar names who drives, with **Take over** again. To end
+the steps at once, press **Stop steps**: on the card, or beside **Take over** in the Browser tab
+while your own Assistant drives, where it says what the card's Stop
+steps says until the card ends. Stop steps, Off, Pause, a takeover, the
+2 minutes and a server restart end them as they end a terminal's steps; a
+takeover during a wait ends them at that wait, naming who took over even
+when the page changed under the wait. A page still loading from a step
+they sent stops loading when they end or the step's time limit passes,
+so it stays on the page it was on.
+The same holds for anyone's load from the Browser tab when their hold on
+the browser ends. When the browser is reset
+or restarted while they run, the card says
+`Stopped at step 2: the Assistant no longer holds the browser.` A failure
+the browser or its connection reports reads
+`Stopped at step 2: the browser did not complete the step.`, or
+`Stopped: the browser did not complete the step.` before the first step,
+and a first open that fails reads
+`Stopped at step 1: the browser is unavailable; the session's Browser tab says why.`
+The Assistant never gets the page's, the browser's or the connection's
+own words for a failure, a timeout included, only fixed sentences: a card it
+cannot make reads `daily.drive: the browser is unavailable; the session's Browser tab says why`
+or `daily.drive: the browser could not read the page; ask again in a moment`.
+The Assistant
+reads back how many steps ran, never the page's address, title or anything
+it shows. A kept capture is kept once per card, in the evidence packet
+whose id the Assistant reads back. As for a terminal, a step whose own call
+took effect before it failed is marked ✓, a capture deleted or kept
+included; a page read before a step never marks it.
+
+A capture keeps the first 2048 characters of its page's address. The
+keep or delete card marks a longer one as cut:
+`Browser, address cut at 2048 characters: http://…`. Captures whose table
+is over 32 KiB get no card:
+`daily.drive: these captures make a table of 42836 bytes; a card shows at most 32768 bytes. Name fewer captures.`
 
 ## Your environment
 

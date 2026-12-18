@@ -142,6 +142,9 @@ export interface AssistantSlice {
   notePreferenceUndo: () => void
   setAssistantOpen: (open: boolean) => void
   setAssistantCard: (card: string | null) => void
+  /** Running drive cards whose Stop the conversation shows in sight, so the dock offers none. */
+  driveStopsInView: string[]
+  setDriveStopInView: (card: string, inView: boolean) => void
   setAssistantWidth: (width: number) => void
   setAssistantStatus: (status: AssistantStatus) => void
   setAssistantStatusError: (error: string | null) => void
@@ -200,6 +203,12 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
   notePreferenceUndo: () => set((s) => ({ preferenceUndos: s.preferenceUndos + 1 })),
   setAssistantOpen: (assistantOpen) => set(assistantOpen ? { assistantOpen, assistantNotices: 0 } : { assistantOpen }),
   setAssistantCard: (assistantCard) => set({ assistantCard }),
+  driveStopsInView: [],
+  setDriveStopInView: (card, inView) => set((s) => {
+    const listed = s.driveStopsInView.includes(card)
+    if (listed === inView) return s
+    return { driveStopsInView: inView ? [...s.driveStopsInView, card] : s.driveStopsInView.filter((id) => id !== card) }
+  }),
   setAssistantWidth: (width) => set({ assistantWidth: clampAssistantWidth(width) }),
   setAssistantStatus: (assistantStatus) =>
     set({ assistantStatus, assistantStatusError: null, assistantConfirmations: assistantStatus.confirmations ?? [] }),

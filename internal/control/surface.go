@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -61,6 +62,22 @@ type surfaceState struct {
 	cleanup       func() error
 	cleanupNeeded bool
 	cleanupErr    error
+	// admitted is the lease an admitted mutation runs under, published so
+	// it reads without waiting for the mutation, which holds mu.
+	peek     sync.Mutex
+	admitted *SurfaceSnapshot
+}
+
+func (state *surfaceState) publish(admitted *SurfaceSnapshot) {
+	state.peek.Lock()
+	defer state.peek.Unlock()
+	state.admitted = admitted
+}
+
+func (state *surfaceState) published() *SurfaceSnapshot {
+	state.peek.Lock()
+	defer state.peek.Unlock()
+	return state.admitted
 }
 
 func (s *Service) validateSurface(run string, surface Surface) error {
@@ -80,6 +97,10 @@ func (s *Service) validatePrincipal(run string, p Principal) error {
 		}
 	case PrincipalRunAgent:
 		if p.MemberID == "" && p.RunID == domain.RunID(run) && p.RunID != "" {
+			return nil
+		}
+	case PrincipalAssistant:
+		if p.MemberID != "" && p.RunID == "" {
 			return nil
 		}
 	}
@@ -136,7 +157,8 @@ func (s *Service) cleanSurfaceLocked(state *surfaceState) error {
 }
 
 func (s *Service) expireSurfaceLocked(run string, surface Surface, state *surfaceState, now time.Time) {
-	if state.current != nil && !state.current.connected && !state.current.expiresAt.After(now) {
+	c := state.current
+	if c != nil && (!c.connected || state.principal.Kind == PrincipalAssistant && !c.expiresAt.IsZero()) && !c.expiresAt.After(now) {
 		state.current = nil
 		_ = s.cleanSurfaceLocked(state)
 		_ = s.recordSurfaceStateLocked(run, surface, state)
@@ -168,6 +190,9 @@ func (s *Service) AcquireSurface(run string, surface Surface, principal Principa
 	}
 	if force && principal.Kind == PrincipalRunAgent {
 		return SurfaceSnapshot{}, nil, ErrAgentTakeover
+	}
+	if force && principal.Kind == PrincipalAssistant {
+		return SurfaceSnapshot{}, nil, ErrAssistantTakeover
 	}
 	if authorize == nil {
 		return SurfaceSnapshot{}, nil, ErrInvalid
@@ -206,7 +231,9 @@ func (s *Service) AcquireSurface(run string, surface Surface, principal Principa
 			c.generation = generation
 			c.connected = true
 			c.restored = false
-			c.expiresAt = time.Time{}
+			if principal.Kind != PrincipalAssistant {
+				c.expiresAt = time.Time{}
+			}
 			return surfaceSnapshot(run, surface, state), nil, nil
 		}
 		if !force {
@@ -228,6 +255,9 @@ func (s *Service) AcquireSurface(run string, surface Surface, principal Principa
 		return SurfaceSnapshot{}, nil, errors.Join(err, s.recordSurfaceStateLocked(run, surface, state))
 	}
 	next := &lease{sessionID: session, generation: state.generation + 1, connected: true, acquiredAt: now}
+	if principal.Kind == PrincipalAssistant {
+		next.expiresAt = now.Add(AssistantLeaseMax)
+	}
 	if err := s.recordSurfaceLocked(run, surface, next.generation, principal, next); err != nil {
 		return SurfaceSnapshot{}, nil, err
 	}
@@ -282,6 +312,9 @@ func (s *Service) AdmitSurface(run string, surface Surface, principal Principal,
 			return ErrStale
 		}
 		state.cleanupNeeded = state.cleanup != nil
+		admitted := surfaceSnapshot(run, surface, state)
+		state.publish(&admitted)
+		defer state.publish(nil)
 		err := fn()
 		if err == nil && readmit {
 			c.connected, c.restored, c.expiresAt = true, false, time.Time{}
@@ -318,7 +351,10 @@ func (s *Service) DisconnectSurface(run string, surface Surface, principal Princ
 	_ = s.withSurface(run, surface, func(state *surfaceState) error {
 		if s.matchSurface(state, principal, session, generation, true) {
 			state.current.connected = false
-			state.current.expiresAt = s.now().Add(s.reconnectWindow)
+			expires := s.now().Add(s.reconnectWindow)
+			if principal.Kind != PrincipalAssistant || expires.Before(state.current.expiresAt) {
+				state.current.expiresAt = expires
+			}
 			_ = s.cleanSurfaceLocked(state)
 		}
 		return nil
@@ -326,15 +362,38 @@ func (s *Service) DisconnectSurface(run string, surface Surface, principal Princ
 }
 
 func (s *Service) SurfaceStatus(run string, surface Surface) (SurfaceSnapshot, bool) {
-	var result SurfaceSnapshot
-	present := false
-	_ = s.withSurface(run, surface, func(state *surfaceState) error {
-		if state.current != nil {
-			result, present = surfaceSnapshot(run, surface, state), true
+	if s.validateSurface(run, surface) != nil {
+		return SurfaceSnapshot{}, false
+	}
+	runState := s.stateFor(domain.RunID(run), false)
+	if runState == nil {
+		return SurfaceSnapshot{}, false
+	}
+	state := s.surfaceStateFor(run, surface, false)
+	if state == nil {
+		return SurfaceSnapshot{}, false
+	}
+	// A mutation can hold the surface for as long as a page takes to load;
+	// the lease it was admitted under is the holder meanwhile.
+	for {
+		if admitted := state.published(); admitted != nil {
+			return *admitted, true
 		}
-		return nil
-	})
-	return result, present
+		if runState.surfaceGate.TryRLock() {
+			if state.mu.TryLock() {
+				break
+			}
+			runState.surfaceGate.RUnlock()
+		}
+		time.Sleep(time.Millisecond)
+	}
+	defer runState.surfaceGate.RUnlock()
+	defer state.mu.Unlock()
+	s.expireSurfaceLocked(run, surface, state, s.now())
+	if state.current == nil {
+		return SurfaceSnapshot{}, false
+	}
+	return surfaceSnapshot(run, surface, state), true
 }
 
 func (s *Service) fenceSurfaceLocked(run string, surface Surface, state *surfaceState) (*SurfaceSnapshot, error) {

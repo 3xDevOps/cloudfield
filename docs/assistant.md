@@ -339,7 +339,9 @@ the audit log.
 
 For a session whose agent cannot answer [side questions](enhanced-sessions.md#side-questions),
 **Ask my Assistant** uses your Claude Code Assistant. Each question needs
-your approval. A separate tool-free CLI runs in a clean sandbox with your
+your approval. In Enhanced sessions this shares recent activity, including
+excerpts of tool output and code changes, which can contain sensitive data.
+A separate tool-free CLI runs in a clean sandbox with your
 verified sign-in. It does not use or change the Assistant conversation, switch
 agents or turn the Assistant on. The session's viewers can read the question
 and answer. If the Assistant is busy, wait for it to finish before asking.
@@ -649,8 +651,9 @@ when its name, or the `name`, `key`, `variable` or `var` field beside it,
 has a word such as password, passwd, pwd, pass, passphrase, secret, token,
 key, auth, credential, cookie, session or private, or a joined form such as
 `apiKey`, but for a few listed fields that hold no secret: a file entry's
-`kind`, a session list's ids and sizes, a mirror's `auth` mode, and a
-Linear `url_key` or team `key`; a field a read marks as an environment
+`kind`, a session list's ids and sizes, a mirror's `auth` mode, a
+Linear `url_key` or team `key`, and a browser's `session_id`, the
+incarnation the next browser read names; a field a read marks as an environment
 reads `[secret]` whole, names and values, whatever it holds, `true`,
 `false` and `null` too. The lines of an array are judged together, so a value
 continued on later lines reads `[secret]` whole.
@@ -773,7 +776,9 @@ cells or colours: the tool socket refuses `dev.terminal.output` with `format`
 and `dev.terminal.wait` with `contains`, answering `invalid params: json:
 unknown field "format"` or `"contains"`. A read starts no released sandbox and
 no browser and takes no control; nothing the assistant can call types, clicks,
-navigates, snapshots a page or takes a screenshot.
+snapshots a page or takes a screenshot. With `assistant-actions` on, a card
+you approve navigates and scrolls the session's browser
+([assistant-actions.md](assistant-actions.md#session-browser-and-captures)).
 
 The assistant reads only the server browser. While you share a desktop
 preview of a session ([local-gateway.md](local-gateway.md)), its browser
@@ -1175,7 +1180,7 @@ says whether you approved it or auto-approval passed it, and links to the sessio
 pull request or environment. A failure shows the server's error as is.
 **Retry** adds `Retry: <what it tried>` to the message box for you to edit and
 send. A call the server refuses for what was asked, such as an action only you
-take, has no **Retry**; a refusal over content or settings that can change,
+take, a drive step a card cannot show or arguments its tool refuses before any call, has no **Retry**; a refusal over content or settings that can change,
 such as a card that would show text shaped like a secret, keeps it. A launch card adds what started, such as `session · api · Claude Code opus ·
 your account`. A session the assistant launched that is still going reads
 **Working in the background** with how you hear back; it keeps running after
@@ -1466,8 +1471,10 @@ section describes the option off.
 With `assistant-memory` off, the assistant never saves anything you did not
 ask it to, never imports your agent's own memory files or past conversations,
 and never stores pull request, CI or session state. With it on, the assistant
-also writes memory entries without being asked; each waits, unused, until you
-keep it. [What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
+also writes memory entries without being asked. One written at `own`, `team`
+or `outside` waits, unused, until you keep it; one written at `person` or
+`server` is used at once ([levels](assistant-memory.md#what-the-assistant-writes)).
+[What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
 says what keeps pull request, CI and session state out of an entry.
 What forgetting does not remove is listed in
 [Privacy](privacy.md#assistant-preferences).
@@ -1501,7 +1508,10 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. If the conversation can be read by then, for example because you started a new one on another device, it is kept and shown instead. The cause is in the server log (`sudo journalctl -u aether-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
+| `assistant.prompt: card <id> was already asked again at <time>` | **Ask again** was tapped for this card already, on this or another device. The card shows `Asked again at <time>.`; read the Assistant's reply to that prompt |
+| `assistant.prompt: only you ask again for a card, in the Assistant panel` | Only the card's member, in their own Assistant panel, asks again for a card. A connector or another member cannot |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |
+| `The card changed after you approved it, so nothing was run.` followed by `<part> changed after the card was made.` | The card's title still reads the same, but the named line, table or fact changed while the card waited. Ask again for a card made on it now |
 | `the server restarted while it ran; check before retrying` | The call may or may not have taken effect. Check the session before you ask again |
 | `<method> was not approved: record the approval: <error>` | The approval could not be saved, so the action did not run. Try again |
 | `the assistant is not configured on this server` | The server runs without the assistant |

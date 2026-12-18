@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -73,5 +74,22 @@ func TestDailyToolsFitTheirBudget(t *testing.T) {
 	t.Logf("assistant-actions adds %d bytes to the assistant's tool list", added)
 	if added > dailyToolBudget {
 		t.Fatalf("assistant-actions adds %d bytes, want at most %d", added, dailyToolBudget)
+	}
+}
+
+// TestOnlyDailyToolsTakeTheCardFrame: the short card frame describes the
+// tools behind assistant-actions and no other confirmed tool.
+func TestOnlyDailyToolsTakeTheCardFrame(t *testing.T) {
+	const frame = "Waits for the member's card approval; fails if declined or unanswered. "
+	for _, o := range Ops {
+		if o.Tier != TierConfirmed {
+			continue
+		}
+		if got := strings.HasPrefix(o.description(Assistant), frame); got != o.Daily {
+			t.Errorf("%s (daily %v) takes the card frame: %v", o.Name, o.Daily, got)
+		}
+		if strings.Contains(o.description(Connector), frame) {
+			t.Errorf("%s shows the card frame to a connector", o.Name)
+		}
 	}
 }

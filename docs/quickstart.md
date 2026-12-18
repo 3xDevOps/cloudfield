@@ -156,8 +156,8 @@ Optional - set the name and email your agents commit as with
 
 ## 4. Create a workspace
 
-A **workspace** is one repository, its **base branch** (the branch new sessions
-start from), and the sessions started from it. Only an admin or super admin can create one, and the creator owns it ([workspace access](teams.md#workspace-access)).
+A **workspace** is one repository, its **base branch** (the default starting
+point), and the sessions started from it. Only an admin or super admin can create one, and the creator owns it ([workspace access](teams.md#workspace-access)).
 
 Open the **dashboard**, the web app where you work with Cloudfield. The desktop
 app shows it, and so does `cloudfield gui`, which serves it in a browser tab from
@@ -307,7 +307,11 @@ agent may change outside its checkout: `root`, `default` (the default) or
 The first session on a server pulls the environment image, so it starts slower. To
 let an agent hand parts of a task to other agents, see [subsessions](teams.md#subsessions).
 
-**Developer nightly.** The agent [names the branch](coordination.md#name-the-session-branch).
+**Developer nightly.** By default the agent [names a new branch](coordination.md#name-the-session-branch).
+In **New session**, select the branch beside **New branch** to start elsewhere.
+Use **Continue** to work on that branch, or select an open GitHub pull request
+by title or number. Launch only code you trust: setup scripts can run in your
+sandbox. [Branch choices and CLI examples](teams.md#working-on-branches).
 A launch can [wait for room](agents.md#6-launch-the-first-session).
 Ctrl-C while waiting cancels the launch.
 
@@ -373,7 +377,7 @@ Open a session to see its views:
 | --- | --- |
 | **Chat** | An Enhanced session's messages, tool calls and approvals, with a message box |
 | **Terminal** | A Standard session's agent terminal, and extra shells in its container |
-| **Changes** | The diff against the base branch |
+| **Changes** | The session's edits, starting at the commit you launched from |
 | **Files** | The session's checkout. **Save** writes your edit into it. |
 | **Browser** | A Chromium on the server beside the session, where `localhost` is the session's own app |
 
@@ -431,6 +435,11 @@ the session is open. It pushes only commits. Check the pull request link.
 **Before closing**, check **Changes** against the pull request. Commit and publish
 any remaining changes you want reviewed with **Publish…**. Copy out files you need that
 Git ignores and anything you want to keep from `/tmp`.
+
+**Developer nightly.** To push without opening a pull request, clear
+**Open a pull request** and choose **Push branch**. To finish without
+merging, use **Mark complete** or `cloudfield close <session-id> --outcome completed`.
+Neither closing nor marking complete pushes upstream.
 
 After merging on GitHub, choose **More → Close session… → Close as merged** or run
 `cloudfield close <session-id> --outcome merged`. If you decided against

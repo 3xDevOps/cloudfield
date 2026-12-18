@@ -32,7 +32,10 @@ test('an Enhanced session exports every page of its history under a header of th
   ]
   const client = fakeApi({
     runWithPullRequests: vi.fn(async () => ({
-      run: run({ id: 'run-abc123', acp: true, status: 'failed', reason: 'sandbox lost', model: 'opus', title: 'Fix login' }),
+      run: run({
+        id: 'run-abc123', acp: true, status: 'failed', reason: 'sandbox lost', model: 'opus', title: 'Fix login', working_branch: 'fix/login',
+        start_pr: { repository: 'acme/shop', number: 7, title: 'Fix login', head_repository: 'alice/shop', head_branch: 'fix/login', base_branch: 'release' },
+      }),
       pull_requests: [{ repository: 'acme/shop', number: 7, url: 'https://github.com/acme/shop/pull/7', state: 'open', checked_at: '2026-08-14T11:00:00Z' }],
     })),
     runACPHistory: vi.fn(async (_run: string, before?: number) =>
@@ -51,7 +54,9 @@ test('an Enhanced session exports every page of its history under a header of th
     '',
     '- Session: `run-abc123`',
     '- Workspace: shop',
-    '- Branch: `aether/run-1-checkout`',
+    '- Branch: `fix/login`',
+    '- Started from: acme/shop#7 (`alice/shop:fix/login` → `release`)',
+    '- Cloudfield backup: `aether/run-1-checkout`',
     '- Agent: claude, opus',
     '- Status: failed (sandbox lost)',
     '- Pull request: https://github.com/acme/shop/pull/7 (open)',

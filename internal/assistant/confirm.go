@@ -586,8 +586,11 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 }
 
 // record notes the outcome of a's call in conv, from what the screen passes
-// of it alone.
+// of it alone. A failure whose card says more is noted in the card's words.
 func (c actionCaller) record(conv context.Context, method string, a protocol.AssistantAction, params, result json.RawMessage, rpcErr *protocol.Error) {
+	if rpcErr != nil {
+		rpcErr = &protocol.Error{Code: rpcErr.Code, Message: protocol.DailyCardMessage(rpcErr), Data: rpcErr.Data}
+	}
 	result, rpcErr = tools.ScreenedReply(method, params, result, rpcErr)
 	a.FinishedAt = time.Now().UTC()
 	body := ""

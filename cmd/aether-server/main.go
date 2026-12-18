@@ -516,9 +516,6 @@ func serve(args []string) error {
 	if *o.assistantWake && !*o.assistantSandbox {
 		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
 	}
-	if *o.assistantSandbox && *o.assistantMemory {
-		return errors.New("assistant-sandbox and assistant-memory cannot both be on yet: set assistant-sandbox=false or assistant-memory=false")
-	}
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
 	}

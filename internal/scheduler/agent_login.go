@@ -138,8 +138,15 @@ func (s *Scheduler) loginStamp(account domain.MemberID, agent string, profile ha
 // and everyone the account is shared with reads this.
 func (s *Scheduler) loginRefused(account domain.Account, agent, stamp string, cause error) {
 	message := "Authentication required"
-	if refused := (*acp.RequestError)(nil); errors.As(cause, &refused) && refused.Message != "" {
-		message = refused.Message
+	if refused := (*acp.RequestError)(nil); errors.As(cause, &refused) {
+		// A stale local profile says nothing about the account's current
+		// login. Its error (including the path) belongs to this session only.
+		if refused.Code != acp.NewAuthRequired(nil).Code {
+			return
+		}
+		if refused.Message != "" {
+			message = refused.Message
+		}
 	}
 	if runes := []rune(message); len(runes) > maxExitDetail {
 		message = string(runes[:maxExitDetail-3]) + "..."

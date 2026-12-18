@@ -40,11 +40,16 @@ func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range []*domain.Member{on, off, never} {
-		run := mustCreateRun(t, old, ws.ID, m.ID, domain.RunRunning)
+		runID := "run-" + string(m.ID)
+		if _, err := old.db.Exec(`INSERT INTO runs
+			(id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES (?, ?, ?, ?, ?, 'pick', 'claude', 'acp', 'running', ?, ?, 1)`, runID, ws.ID, m.ID, m.ID, m.ID, runID, runID); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := old.db.Exec(`INSERT INTO questions
 			(id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, urgency, state, created_at)
 			VALUES (?, ?, ?, ?, 'ask', 'pick', 'Choose a color', 'blocking', 'open', 1)`,
-			"question-"+string(m.ID), run.ID, ws.ID, m.ID); err != nil {
+			"question-"+string(m.ID), runID, ws.ID, m.ID); err != nil {
 			t.Fatal(err)
 		}
 		if m != never {

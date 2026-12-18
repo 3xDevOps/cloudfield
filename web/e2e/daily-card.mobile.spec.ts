@@ -124,9 +124,9 @@ test('allow warning visible with Confirm', async ({ page, aether }) => {
   expect(await warning.evaluate((line) => getComputedStyle(line).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   // The title names the workspace, so the line under it does not repeat it.
   await expect(waiting.getByText(workspace.name, { exact: true })).toHaveCount(0)
-  const launch = bar.getByRole('button', { name: 'Launch without asking', exact: true })
+  const launch = bar.getByRole('button', { name: 'Launch with Always allow', exact: true })
   await expect(launch).toBeInViewport()
-  await inReach(page, waiting, 'Launch without asking')
+  await inReach(page, waiting, 'Launch with Always allow')
   // The longer label keeps one line, whole, and neither button runs into the other.
   const primary = (await launch.boundingBox())!
   const decline = (await bar.getByRole('button', { name: 'Decline', exact: true }).boundingBox())!
@@ -174,6 +174,38 @@ test('below-fold size shown', async ({ page, aether }) => {
   await waiting.locator('[data-slot="daily-input"] code').last().scrollIntoViewIfNeeded()
   await waiting.locator('dl').last().scrollIntoViewIfNeeded()
   await expect(bar.getByText(/more changed line/)).toBeHidden()
+})
+
+test('a table fits the phone: a long address wraps like any row, and a time reads in the clock', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  const address = `https://shop.example.test/checkout/slow?phone=${'4'.repeat(120)}`
+  const taken = '2026-12-16T09:43:33Z'
+  const card: Card = {
+    ...wakeCard('run-nightly-export', 'Add a retry to the nightly export job'),
+    id: 'card-captures',
+    daily: {
+      title: 'Keep 1 capture',
+      target: { kind: 'run', id: 'run-nightly-export', label: 'Add a retry to the nightly export job' },
+      lines: [],
+      body: { kind: 'table', label: 'Captures', rows: [['Capture', 'Taken', 'Id'], [`Browser: ${address}`, taken, '0f1e2d3c4b5a69788796a5b4c3d2e1f0']], times: [1] },
+      facts: [],
+      confirm: 'Keep',
+    },
+  }
+  await page.goto(alice.url)
+  await planted.eventsOpen()
+  planted.raise(card)
+
+  const { waiting } = await openFromNeedsYou(page, card)
+  const box = waiting.locator('[data-slot="daily-input"]')
+  await expect.poll(() => box.evaluate((input) => input.scrollWidth <= input.clientWidth)).toBe(true)
+  await expect(waiting.getByText('Scrolls inside the card. Nothing is cut.')).toBeHidden()
+  const time = box.locator('td time')
+  await expect(time).toHaveAttribute('datetime', taken)
+  await expect(time).not.toHaveText(taken)
+  await expect(time).toHaveText(/\d{1,2}:\d{2}/)
+  for (const header of ['Capture', 'Taken', 'Id']) await expect(box.getByRole('columnheader', { name: header })).toBeInViewport({ ratio: 1 })
 })
 
 test('an answer card the session replaced can no longer run, with Dismiss and Ask again in reach', async ({ page, aether }) => {

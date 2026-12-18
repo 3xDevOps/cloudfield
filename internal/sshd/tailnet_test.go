@@ -290,6 +290,40 @@ func TestTailnetLoginRemoval(t *testing.T) {
 	}
 }
 
+// Removing your own tailnet login over that login holds the connection to
+// the limit from the mark, as every request that ends its own sign-in does:
+// with no time on the limit, it closes before the reply.
+func TestOwnTailnetLoginRemoveIsHeldToTheLimit(t *testing.T) {
+	t.Parallel()
+	whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
+	e := newTestEnv(t, func(c *Config) {
+		c.WhoIs = whois
+		c.ownCloseLimit = time.Nanosecond
+	})
+	ctx := context.Background()
+	ada, err := e.store.GetMember(ctx, e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada.TailnetLogin = "ada@example.com"
+	if err = e.db.UpdateMember(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
+	byLogin, err := e.dialAs("aether", nil)
+	whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
+	if err != nil {
+		t.Fatalf("tailnet login: %v", err)
+	}
+	t.Cleanup(func() { _ = byLogin.Close() })
+	err = controlClientOn(t, byLogin).Call(protocol.MethodMemberIdentityRemove,
+		protocol.MemberIdentityRemoveParams{MemberID: string(ada.ID), Provider: protocol.ProviderTailnet, Subject: "ada@example.com"}, nil)
+	if err == nil || errors.As(err, new(*protocol.Error)) {
+		t.Fatalf("removing the login of this connection = %v, want the connection closed by its limit", err)
+	}
+	waitClosed(t, byLogin)
+}
+
 // Acceptance 3: with tailscaled down (resolver errors) signed-in devices
 // still connect; tailnet-only members are refused with a clear banner.
 func TestTailnetResolverErrorFallsBackToKeys(t *testing.T) {

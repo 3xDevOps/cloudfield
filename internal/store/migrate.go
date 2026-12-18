@@ -4569,7 +4569,34 @@ UPDATE assistant_memory_versions SET reason = '', reason_by = ''
 	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '')
 	AND entry_id IN (SELECT id FROM assistant_memory WHERE kind <> 'rule');
 `,
-	// v191: revoke saved Team answers in the transaction that changes
+	// v191: the status_seq at which a run entered its current status, or
+	// its current reason while it needs attention (store/runs.go); a report
+	// recorded at a lower sequence number is moved past. 0 until the run's
+	// next status change, on rows from before it too, which moves no report
+	// past. A report not yet settled whose session changed status after it
+	// was recorded is settled here as a reading of the session settles it.
+	`
+ALTER TABLE runs ADD COLUMN status_changed_seq INTEGER NOT NULL DEFAULT 0;
+UPDATE member_events AS e SET state = 'handled', handled_at = unixepoch() * 1000000000, batch_id = NULL
+	WHERE state IN ('open', 'inbox', 'woken', 'over_budget') AND substr(need_key, 1, 7) = 'report:'
+	AND EXISTS (SELECT 1 FROM visible_runs sr WHERE sr.id = e.run_id AND sr.status_changed_at > e.created_at);
+`,
+	// v192: keep the checkout branch separate from the workspace backup.
+	`
+ALTER TABLE runs ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_repos ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE launch_intents ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
+`,
+	// v193: when the member asked again for an ended daily card, 0 before;
+	// set with the prompt that asks, so a card is asked again once, and
+	// the card that prompt asks again for.
+	`
+ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
+`,
+	// v194: revoke saved Team answers in the transaction that changes
 	// their sources, including reads omitted from an answer's citations.
 	`
 CREATE INDEX peer_quote_session ON peer_request(json_extract(subject, '$.run_id'))
@@ -4633,7 +4660,7 @@ BEGIN
 	);
 END;
 `,
-	// v192: only the owner's device matches a completed empty search.
+	// v195: only the owner's device matches a completed empty search.
 	`
 ALTER TABLE peer_request ADD COLUMN suggestion_id TEXT;
 ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion_version > 0);

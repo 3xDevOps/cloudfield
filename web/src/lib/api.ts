@@ -175,6 +175,8 @@ import type {
   UpdateBuildStatus,
   UpdateStatus,
   Workspace,
+  WorkspaceBranches,
+  SavedBranch,
   WorkspaceEnvironment,
   WorkspaceVariable,
   SystemStatsParams,
@@ -340,6 +342,7 @@ export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retire
 export const codeNotFound = -32000
 export const codeDenied = -32001
 export const codeInvalidState = -32002
+export const codeConflict = -32003
 export const codeUnavailable = -32004
 export const codeUpgradeRequired = -32005
 export const codeMethodNotFound = -32601
@@ -584,6 +587,11 @@ export interface RunLaunchParams {
   linear_issue_url?: string
   /** The session's branch, used as given; absent lets the agent name it. */
   branch?: string
+  from_branch?: string
+  from_workspace?: boolean
+  continue_branch?: boolean
+  pull_request?: number
+  pull_request_repository?: string
   workspace_id: string
   task?: string
   harness: string
@@ -721,6 +729,10 @@ export const api = {
   /** Without limits it reads them; an admin's limits change them. */
   workspaceChildLimits: (workspaceID: string, limits: Partial<ChildLimits> = {}) =>
     call<ChildLimits>('workspace.child_limits', { workspace_id: workspaceID, ...limits }),
+  savedBranches: (runID: string, repo?: string) =>
+    call<{ branches: SavedBranch[] }>('run.saved_branches', { run_id: runID, repo }).then((r) => r.branches),
+  restoreBranch: (runID: string, saved: SavedBranch, name: string, repo?: string) =>
+    call<SavedBranch>('run.restore_branch', { run_id: runID, repo, ...saved, name }),
   runGitStatus: (params: RunGitStatusParams) =>
     call<RunGitStatusResult>('run.git.status', params),
   runGitDiff: (params: RunGitDiffParams) =>
@@ -823,8 +835,12 @@ export const api = {
   runCaptureFeedback: (params: { run_id: string; evidence_packet_id: string; artifact_id: string; pins: { x: number; y: number; note: string }[]; note?: string; idempotency_key: string }) =>
     call<RoomPostResult>('run.capture.feedback', params),
   /** Answers at once with the question pending; a `run.side_question` event says when the answer lands. */
-  runSideAsk: (runID: string, question: string, idempotencyKey: string, useAssistant = false) =>
-    call<{ side_question: SideQuestion }>('run.side.ask', { run_id: runID, question, idempotency_key: idempotencyKey, use_assistant: useAssistant || undefined }).then((r) => r.side_question),
+  runSideAsk: (runID: string, question: string, idempotencyKey: string, assistantContext?: 'acp' | 'tui') =>
+    call<{ side_question: SideQuestion }>('run.side.ask', {
+      run_id: runID, question, idempotency_key: idempotencyKey,
+      use_assistant: assistantContext ? true : undefined,
+      include_activity: assistantContext === 'acp' ? true : undefined,
+    }).then((r) => r.side_question),
   /** The session's newest 100 side questions, oldest first. */
   runSideList: (runID: string) =>
     call<{ side_questions: SideQuestion[] }>('run.side.list', { run_id: runID }).then((r) => r.side_questions),
@@ -866,8 +882,11 @@ export const api = {
   questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
-  assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
-    call<unknown>('assistant.prompt', { text, idempotency_key: idempotencyKey, ...(viewContext ? { view_context: viewContext } : {}), ...(door ? { door } : {}) }, signal),
+  /** With askAgain, the prompt asks again for that ended daily card, which the server then marks once. */
+  assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal, askAgain?: string) =>
+    call<unknown>('assistant.prompt', {
+      text, idempotency_key: idempotencyKey, ...(viewContext ? { view_context: viewContext } : {}), ...(door ? { door } : {}), ...(askAgain ? { ask_again: askAgain } : {}),
+    }, signal),
   assistantQueueRemove: (entryID: string) => call<unknown>('assistant.queue.remove', { entry_id: entryID }),
   /** Replaces the member's latest view context. */
   assistantView: (viewContext: ViewContext) => call<unknown>('assistant.view', { view_context: viewContext }),
@@ -876,6 +895,7 @@ export const api = {
     call<unknown>('assistant.answer', { request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
   assistantConfirm: (confirmationID: string, approve: boolean, dailyDigest?: string) =>
     call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve, ...(dailyDigest ? { daily_digest: dailyDigest } : {}) }),
+  dailyDriveStop: (cardID: string) => call<{ stopped: boolean }>('daily.drive.stop', { card_id: cardID }),
   assistantApproveAlways: (confirmationID: string) =>
     call<{ rule?: AssistantRule }>('assistant.confirm', { confirmation_id: confirmationID, approve: true, always: true }),
   assistantRules: () => call<{ rules: AssistantRule[] }>('assistant.rules', {}).then((r) => r.rules),
@@ -1103,6 +1123,8 @@ export const api = {
     call<{ workspace: Workspace }>('workspace.add', params).then(
       (r) => r.workspace,
     ),
+  workspaceBranches: (workspaceID: string, query?: string, page?: number) =>
+    call<WorkspaceBranches>('workspace.branches', { workspace_id: workspaceID, query, page }),
   workspaceListFull: () =>
     call<{ workspaces: Workspace[] }>('workspace.list').then(
       (r) => r.workspaces,

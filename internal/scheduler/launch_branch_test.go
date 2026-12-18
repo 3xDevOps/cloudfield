@@ -76,6 +76,30 @@ func TestALaunchNamedBranchIsExactAndFinal(t *testing.T) {
 	}
 }
 
+func TestContinueBranchDoesNotMoveSharedWork(t *testing.T) {
+	e, bare := namingEnv(t)
+	ctx := t.Context()
+	base := runGit(t, bare, "rev-parse", "main")
+	runGit(t, bare, "branch", "release/next", base)
+	for _, working := range []string{"release/next", "main"} {
+		r := e.launchNamed(t, "work on the release", domain.LaunchOptions{Base: &domain.LaunchBase{Commit: base, Branch: "main", WorkingBranch: working}})
+		if r.WorkingBranch != working || r.Branch == working || r.Branch == "main" || runGit(t, r.Worktree, "branch", "--show-current") != working {
+			t.Fatalf("working branch = %q, backup = %q; want independent checkout of %q", r.WorkingBranch, r.Branch, working)
+		}
+		runGit(t, r.Worktree, "-c", "user.name=Editor", "-c", "user.email=editor@example.org", "commit", "--allow-empty", "-m", "local work")
+		tip := runGit(t, r.Worktree, "rev-parse", "HEAD")
+		if _, err := e.sched.cfg.Git.PublishRunBranch(ctx, r.ID); err != nil {
+			t.Fatal(err)
+		}
+		if runGit(t, bare, "rev-parse", r.Branch) != tip || runGit(t, bare, "rev-parse", working) != base {
+			t.Fatalf("saving moved the shared %s branch or missed the backup", working)
+		}
+		if _, err := e.sched.NameBranch(ctx, r.ID, "renamed", domain.BranchByAgent); err == nil {
+			t.Fatal("a continued branch was renamed by the agent")
+		}
+	}
+}
+
 // A blank name lets the server name the branch, as a launch without one.
 func TestALaunchWithABlankBranchNameNamesItAsBefore(t *testing.T) {
 	t.Parallel()

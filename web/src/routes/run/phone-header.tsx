@@ -46,7 +46,7 @@ function leave() {
   else redirectRoute(useStore, { name: 'sessions', params: {} })
 }
 
-export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, pullRequest }: {
+export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, branch, pullRequest }: {
   run: RunRecord
   view: RunView
   views: RunView[]
@@ -61,6 +61,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   onWorkflow: (opener: HTMLElement | null) => void
   sideQuestions?: ExtraItem
   extra: ExtraItem[]
+  branch?: React.ReactNode
   /** Kept to the Changes tab, where it cannot crowd the tabs. */
   pullRequest: React.ReactNode
 }) {
@@ -119,20 +120,21 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
       <div className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
         <TabsList aria-label="Session views" className="h-11 min-w-0 flex-1 gap-0 coarse:h-11">
           {tabs.map((item) => (
-            <TabsTrigger key={item} value={item} className="min-w-0 flex-1 justify-center px-2">
-              {runViewLabel[item]}
+            <TabsTrigger key={item} value={item} className="min-w-0 flex-1 flex-col justify-center gap-0 px-2">
+              <span className="max-w-full truncate">{runViewLabel[item]}</span>
               {item === 'changes' && notCurrent && (
-                <span className="text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
+                <span className="max-w-full truncate text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
               )}
               {item === 'changes' && totals && (totals.additions > 0 || totals.deletions > 0) && (
-                <span aria-hidden className={cn('text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>
+                <span aria-hidden className={cn('max-w-full truncate text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>
               )}
             </TabsTrigger>
           ))}
         </TabsList>
+        {!keyboard && branch}
       </div>
       {!keyboard && view === 'changes' && pullRequest && (
-        <div className="flex h-11 shrink-0 items-center border-b border-seam px-2 [&>[role=group]]:ml-0 [&>[role=group]]:pl-0">{pullRequest}</div>
+        <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-seam px-2 [&>[role=group]]:ml-0 [&>[role=group]]:pl-0">{pullRequest}</div>
       )}
       <ConnectionLine className="border-b border-seam px-4 py-1" />
     </>

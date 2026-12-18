@@ -150,6 +150,9 @@ type Config struct {
 	// written to the agent, as soon as the write returns, with the turn the
 	// prompt starts and the write's error.
 	OnPromptWritten func(turn int64, err error)
+	// OnMailWakeEnd reports a mail prompt's success or sign-in refusal,
+	// even when the agent streamed an update before refusing.
+	OnMailWakeEnd func(refused bool)
 	// OnCleared reports a prompt that asks the agent to start a new
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.

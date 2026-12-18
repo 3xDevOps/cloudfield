@@ -398,7 +398,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		shell    string
 		// rode is told whether the held message that rides the boot command
 		// as its prompt (riding) reached an agent that kept running.
-		rode   = func(bool) {}
+		rode   = func(bool) bool { return true }
 		riding bool
 	)
 	defer func() { rode(false) }()
@@ -511,18 +511,22 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		note := s.newSandboxLine(run, reopened, false)
 		line = strings.TrimPrefix(note, fromCloudfield)
 		var boot, prompt string
+		var first func() string
 		if profile.ResumeTakesPrompt() {
-			if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
-				prompt = note + "\n\n" + prompt
+			first = func() string {
+				if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
+					prompt = note + "\n\n" + prompt
+				}
+				return prompt
 			}
 		}
-		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, prompt); err != nil {
+		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, first); err != nil {
 			return err
 		}
 		riding = prompt != "" && argv != nil
 		if riding {
-			// On disk before the room stops showing it held, so a restart
-			// before the agent starts holds it again.
+			// On disk before the agent starts, so a restart once it
+			// started records that the agent has it.
 			s.mu.Lock()
 			intent := *entry.starting
 			intent.Boot = boot
@@ -532,7 +536,6 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			if err != nil {
 				return fmt.Errorf("record the message the agent starts with: %w", err)
 			}
-			s.changedHold(run.ID, boot)
 		}
 		if open != nil {
 			run.MemberID = open.run.MemberID
@@ -569,7 +572,21 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err == nil && (open.carried() || riding) {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
-	rode(riding && started == nil)
+	saved := rode(riding && started == nil)
+	if exited := (exitedAtStartError{}); riding && saved && errors.As(started, &exited) {
+		// Off disk only once the give-back saved why the message waits, so a
+		// restart finds it named here or waiting, never neither.
+		s.mu.Lock()
+		if entry.starting != nil {
+			intent := *entry.starting
+			intent.Boot = ""
+			entry.starting = &intent
+			if werr := s.writeSidecar(entry.sidecar()); werr != nil {
+				slog.Warn("scheduler: forget the message the agent did not start with", "run", run.ID, "error", werr)
+			}
+		}
+		s.mu.Unlock()
+	}
 	s.finishStandard(ctx, entry, open, started)
 	open = nil
 	if err != nil {
@@ -806,7 +823,7 @@ func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool
 
 func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {
 	confined := s.sandboxConfined(run.ID)
-	origins := map[domain.WorkspaceID]string{ws.ID: carry.Origin(ws, confined)}
+	origins := map[domain.WorkspaceID]string{ws.ID: checkoutOrigin(run, ws, confined)}
 	for _, extra := range run.Extras {
 		extraWS, err := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
 		if err != nil {

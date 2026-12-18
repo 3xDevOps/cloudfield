@@ -442,7 +442,10 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 	if p, ok := grants.PassOf(ctx); ok && via == ViaAssistant {
 		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion = p.Origin, p.NeedKey, store.ApprovalGrant, p.GrantID, p.GrantVersion
 	}
-	if card := s.dailyCardOf(ctx, member, method, params); card != "" {
+	// A call whose caller went away is still recorded as run from its card.
+	cardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
+	defer cancel()
+	if card := s.dailyCardOf(cardCtx, member, method, params); card != "" {
 		e.Approval, e.CardID = store.ApprovalCard, card
 		if perr == nil && protocol.DailyFailure(result) != "" {
 			e.Code = protocol.CodeInternal

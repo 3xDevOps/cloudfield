@@ -24,6 +24,8 @@ export interface BrowserFixture {
   snapshot: () => Promise<DevBrowserSnapshotResult>
   waitText: (text: string) => Promise<void>
   hotUpdate: () => Promise<void>
+  /** Answers every load of the app's /slow page waiting so far. */
+  releaseSlow: () => Promise<void>
   stop: () => Promise<void>
 }
 
@@ -84,6 +86,9 @@ export async function launchBrowserFixture(aether: Aether): Promise<BrowserFixtu
     },
     hotUpdate: async () => {
       await exec('docker', ['exec', container, 'sh', '-c', 'printf \'export const title = "Updated without logout";\\n\' > /workspace/theme.mjs'])
+    },
+    releaseSlow: async () => {
+      await exec('docker', ['exec', appContainer, 'node', '-e', 'fetch("http://127.0.0.1:31873/release").then((r) => process.exit(r.ok ? 0 : 1))'])
     },
     stop: async () => { await removeContainers([appContainer]); await member.api.rpc('run.kill', { run_id: run.id }) },
   }
