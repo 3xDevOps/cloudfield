@@ -180,9 +180,12 @@ func AWSIdentity(ctx context.Context, base string) (Credential, error) {
 			return nil, fmt.Errorf("read the instance metadata at %s: %w", path, err)
 		}
 		defer resp.Body.Close() //nolint:errcheck // read below
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("read the instance metadata at %s: HTTP %d", path, resp.StatusCode)
+		}
 		b, err := io.ReadAll(io.LimitReader(resp.Body, fleet.MaxRequest))
-		if err != nil || resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("read the instance metadata at %s: HTTP %d: %w", path, resp.StatusCode, err)
+		if err != nil {
+			return nil, fmt.Errorf("read the instance metadata at %s: %w", path, err)
 		}
 		return b, nil
 	}
