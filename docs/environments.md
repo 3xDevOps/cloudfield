@@ -439,6 +439,16 @@ the server's limits does not change sessions that exist. A launch that is
 waiting for room keeps the limits it set itself; its empty fields follow
 the server's limits when it starts.
 
+For session VMs, an [operator](install.md#operator-managed-servers) can
+set `settings.boot_vcpus` and `settings.boot_memory_bytes` in the file
+selected by `--operator-file`. Each replaces the corresponding flag as
+the default and caps every new VM, including a super admin's launch.
+The smaller of that setting and the corresponding operator limit applies.
+For example, `"boot_memory_bytes": 17179869184` sets a 16 GiB ceiling.
+A queued launch is checked again when it starts. Check **Settings →
+Server → Session limits** for the effective values. Omit both settings
+to use the server defaults.
+
 A new limit applies to containers created afterwards. Docker must report
 support for CPU quotas, memory and swap limits, and PID limits, or new
 containers are refused.
