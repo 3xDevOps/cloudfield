@@ -1948,7 +1948,9 @@ it.
 `Park` works on a quiesced helper. It refuses a tree with uncommitted
 files or with commits its branch does not hold, unless `discard` is set.
 Then, as the checkout's owner, it reads where the checkout has the branch
-and fetches the branch's objects from the tree's repository:
+and fetches the branch's objects from the tree's repository. It reads a
+checkout's ref by its exact full name (`git for-each-ref`), so a branch
+whose name ends with that name is not taken for it:
 
 - Where the git service left it at the cut or the last park, `Park` moves
   it with `git update-ref <ref> <new> <old>`, which git refuses once the
@@ -1959,16 +1961,32 @@ and fetches the branch's objects from the tree's repository:
   `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, a ref of this
   helper's life: nothing else writes it, a later life of the run gets
   another, and a carry of the checkout takes it with the other refs.
-  `ParkReply.kept` names that ref.
+  `ParkReply.kept` names that ref. The write is
+  `git update-ref --no-deref`: a symbolic ref of that name is replaced
+  and what it pointed at stays. After the fetch, a kept ref that already
+  is a plain ref at the commit is left as it is, with no write.
 
 Either way it leaves the marker `helpers/<run>.parked.<key>` with the
-quiesce it parked in, the commit and the kept ref. A park whose checkout
-does not take the objects or the ref, as on a full disk or with the branch
-locked, fails and changes nothing of the tree. With `discard` no later
-park follows, so a branch that could not be moved gets its commit under
-the kept ref too; only when the checkout takes neither the objects nor
-that ref does the park end with no commit in the marker and
-`ParkReply.dropped` set, so `RemoveHelper` can free the tree.
+helper's incarnation, the quiesce it parked in, the commit and the kept
+ref. A park whose checkout does not take the objects or the ref, as on a
+full disk or with the branch locked, fails and changes nothing of the
+tree. With `discard` no later park follows, so the commit goes under the
+kept ref too when the branch could not be moved, and when git cannot read
+where the checkout has the branch; only when the checkout takes neither
+the objects nor that ref does the park end with no commit in the marker
+and `ParkReply.dropped` set, so `RemoveHelper` can free the tree.
+
+A park leaves no marker and stays repeatable when its call ended before it
+did, whatever git said by then and also for a tree that was never cut, when the tree's own repository or a record
+of the guest cannot be read, and, without `discard`, when the checkout
+took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
+lock files it holds, and is killed five seconds later. A guest that stops
+inside a ref write, or git killed there, can leave git's lock
+(`<ref>.lock`) in the checkout, and nothing of the guest removes it. Until
+the session does, a write of that ref is refused: with the lock on the
+checkout's branch a park fails, or with `discard` keeps the commit under
+the kept ref; with it on the kept ref a park fails, or with `discard` ends
+as dropped, unless that ref already is at the commit.
 
 Before it moves the checkout's branch the git service writes the commit it
 moves the branch to in `helpers/<run>.landing.<key>`. A park after one
@@ -1985,20 +2003,33 @@ helper that was replaced cannot touch its replacement. `Spawn`, `Cut` and
 `Park` name the helper by the same `HelperRef` and are refused the same
 way; a call that waited for a removal to end is refused once it ended.
 
-`FreezeHelper` freezes or thaws the helper's cgroup alone. `QuiesceHelper`
-records that the helper takes no more processes and freezes it, so its
-trees hold still for `Park`. A thaw of a quiesced helper makes it active
-again and removes its park markers.
+`FreezeHelper` freezes or thaws the helper's cgroup alone; a freeze of a
+frozen helper does nothing. `QuiesceHelper` freezes the helper first,
+while no new process of it can start, and only then records that it takes
+no more processes and counts the quiesce: `Park`, which reads the record,
+is refused until the trees hold still. A freeze that fails leaves the
+helper's processes running, its record active and the count as it was. A
+record that cannot be written thaws the helper again and returns the
+error. A repeat for a helper that is quiesced and frozen does nothing. A
+thaw of a quiesced helper makes it active again and removes its park
+markers; the helper is active from then on also when that record cannot
+be written, so its next quiesce is a new one and nothing removes it
+before. After a boot a quiesced helper has no process: PID 1 places it and
+freezes it, and a freeze that fails there is made up for by the next
+`QuiesceHelper`, or leaves the helper active if that fails too.
 
 The record counts the helper's quiesces, and a park marker names the one
 its park read from the record. PID 1 and the git service are two
 processes, so a park may end after its caller gave up and the helper ran
 on: its marker then names an earlier quiesce, `RemoveHelper` does not
-take it, and the next `Park` parks again.
+take it, and the next `Park` parks again. A marker is one life's: `Park`
+and `RemoveHelper` take none of another incarnation, and `StartHelper` for
+a new life removes the files the git service left of the run's trees
+(`.parked.`, `.cut.`, `.branch.`, `.landing.`).
 
 `RemoveHelper` needs a quiesced helper and, for every tree, a park marker
-of the quiesce it is in. For a helper with conversation directories it
-also needs a copy made in that quiesce
+of its incarnation and the quiesce it is in. For a helper with conversation
+directories it also needs a copy made in that quiesce
 ([a helper's conversations](#a-helpers-conversations)).
 It records `removing`, kills the helper's cgroup and holder, waits for the
 cgroup to empty, closes the sockets and loopback listeners, removes the

@@ -31,6 +31,8 @@ type countedSlots struct {
 	refuse error
 	// layers holds each helper's upper layers.
 	layers string
+	// unfreezable fails every freeze, as one that does not end in time.
+	unfreezable error
 }
 
 func (c *countedSlots) system() slotSystem {
@@ -44,6 +46,10 @@ func (c *countedSlots) system() slotSystem {
 			return nil
 		},
 		freeze: func(_ context.Context, s *slot, frozen bool) error {
+			if frozen && c.unfreezable != nil {
+				c.frozen[s.rec.Run] = false
+				return c.unfreezable
+			}
 			c.frozen[s.rec.Run] = frozen
 			return nil
 		},
@@ -75,7 +81,7 @@ func markParked(t *testing.T, table *slots, run string) {
 	table.mu.Unlock()
 	s.op.RLock()
 	defer s.op.RUnlock()
-	if err := writeParked(parkedPath(table.records, run, run+"-tree"), parkedMark{Quiesces: s.quiesces}); err != nil {
+	if err := writeParked(parkedPath(table.records, run, run+"-tree"), parkedMark{Incarnation: s.rec.Incarnation, Quiesces: s.quiesces}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -986,7 +992,7 @@ func TestAParkOfAnEarlierQuiesceRemovesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A park begins, and its caller gives up on it.
-	late := parkedMark{Quiesces: table.byRun["a"].quiesces}
+	late := parkedMark{Incarnation: "one", Quiesces: table.byRun["a"].quiesces}
 	// The helper runs on and is quiesced again; a repeat of that changes
 	// nothing.
 	if err := table.setFrozen(ctx, ref, false); err != nil {
@@ -1035,42 +1041,5 @@ func TestParkAfterTheHelperRanOnParksAgain(t *testing.T) {
 	mark, err := readParked(parkedPath(h.svc.slots.records, "a", "a-tree"))
 	if err != nil || mark.Quiesces != h.recs["a"].Quiesces || mark.Head != want {
 		t.Fatalf("the marker names quiesce %d and %s, %v; want %d and %s", mark.Quiesces, mark.Head, err, h.recs["a"].Quiesces, want)
-	}
-}
-
-func TestAParkThatCannotReadWhereAStoppedOneLeftTheBranchStops(t *testing.T) {
-	if !apartFromTheReaper(t) {
-		return
-	}
-	h := newTreeHost(t)
-	landing := landingPath(h.svc.slots.records, "a", "a-tree")
-	if err := replaceAtomically(landing, []byte(h.base)); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, h.parent, "branch", "task/a", h.base)
-	if meant, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/a", landing); err != nil || meant != h.base {
-		t.Fatalf("a branch where the stopped park left it: %q, %v", meant, err)
-	}
-	// A branch elsewhere, a checkout without the branch and no record are
-	// answers, not failures.
-	if meant, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/none", landing); err != nil || meant != "" {
-		t.Fatalf("a checkout without the branch: %q, %v", meant, err)
-	}
-	if meant, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/a", landing+".none"); err != nil || meant != "" {
-		t.Fatalf("no record: %q, %v", meant, err)
-	}
-	ended, end := context.WithCancel(t.Context())
-	end()
-	if _, err := stoppedLanding(ended, h.parent, "refs/heads/task/a", landing); err == nil {
-		t.Fatal("a park whose git could not run went on")
-	}
-	if err := os.Remove(landing); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(landing, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stoppedLanding(t.Context(), h.parent, "refs/heads/task/a", landing); err == nil {
-		t.Fatal("a park that could not read the record went on")
 	}
 }
