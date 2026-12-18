@@ -536,6 +536,7 @@ type sidecar struct {
 	// kept until a sandbox starts.
 	Starting     *startIntent `json:"starting,omitempty"`
 	StartError   string       `json:"start_error,omitempty"`
+	ReturnWaits  *returnWait  `json:"return_waits,omitempty"`
 	PersonPaused bool         `json:"person_paused,omitempty"`
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
 	// Ending is the end under way, written before its agent stops.
@@ -675,6 +676,7 @@ func (e *supervised) sidecar() sidecar {
 		Spare:               e.spare.record(),
 		Starting:            e.starting,
 		StartError:          e.startErr,
+		ReturnWaits:         e.returnWaits,
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
 		Ending:              e.end,

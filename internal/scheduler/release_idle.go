@@ -423,6 +423,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	}
 	s.sandboxGoneLocked(entry, why)
 	s.mu.Unlock()
+	s.noteUsage("released")
 	entry.branchMu.Lock()
 	entry.branchFinal = false
 	entry.branchMu.Unlock()

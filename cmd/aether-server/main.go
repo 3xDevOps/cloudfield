@@ -381,6 +381,7 @@ type serveOptions struct {
 	assistantAccess      *bool
 	assistantCarry       *bool
 	assistantActions     *bool
+	awakeSettings        *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
@@ -403,6 +404,7 @@ type serveOptions struct {
 	runMemory            *runCountValue
 	runPids              *runCountValue
 	runDisk              *int64
+	usageMetrics         *bool
 	containerRuntime     *string
 	sessionRuntime       *string
 	vmKernel             *string
@@ -449,6 +451,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once")
 	o.assistantActions = fs.Bool("assistant-actions", false,
 		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
+	o.awakeSettings = fs.Bool("awake-settings", false,
+		"let a super admin bound the sessions awake at once, in Settings → Server → Awake sessions (docs/environments.md#awake-sessions)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
@@ -490,6 +494,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.runMemory, "run-memory", "memory ceiling in bytes per session/member environment (0 = automatic 8GiB)")
 	o.runPids = new(runCountValue)
 	fs.Var(o.runPids, "run-pids", "process ceiling per session/member environment (0 = automatic 4096)")
+	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
 		"disk ceiling in bytes per session sandbox, saved memory included: at it the work is committed to the session's branch and the sandbox removed, "+
 			"and the session stays open for a person to resume, or a Background session ends (0 = automatic 32GiB, negative = no limit)")
@@ -621,6 +626,7 @@ func serve(args []string) error {
 		AssistantAccess:       *o.assistantAccess,
 		AssistantCarryAnswers: *o.assistantCarry,
 		AssistantActions:      *o.assistantActions,
+		AwakeSettings:         *o.awakeSettings,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 
@@ -656,6 +662,7 @@ func serve(args []string) error {
 		RunMemoryBytes:   int64(*o.runMemory),
 		RunPidsLimit:     int64(*o.runPids),
 		RunDiskBytes:     *o.runDisk,
+		UsageMetrics:     *o.usageMetrics,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

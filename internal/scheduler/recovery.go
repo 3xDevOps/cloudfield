@@ -1481,6 +1481,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		done:               make(chan struct{}),
 		starting:           sc.Starting,
 		startErr:           sc.StartError,
+		returnWaits:        sc.ReturnWaits,
 		// A record an older server wrote has no person's pause of its own,
 		// nor an end, whose freeze is no pause.
 		personPaused:  sc.PersonPaused || sc.Paused && sc.AsleepSince == nil && !sc.DiskHeld && sc.Ending == nil,

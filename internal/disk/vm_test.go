@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // A VM's sparse disks, its data disk and its session's database disk, count
@@ -74,6 +76,10 @@ func TestVMDisks(t *testing.T) {
 	}
 	if u.VMStateBytes != 500 || u.VMBytes != 2400+got[[2]string{"vm", "run-1"}]+db || u.OtherBytes != 7 || len(u.Warnings) != 0 {
 		t.Errorf("VM bytes %d, saved state %d, other %d, warnings %v", u.VMBytes, u.VMStateBytes, u.OtherBytes, u.Warnings)
+	}
+	controller, sessions, partial, err := UsageBytes(dir, map[domain.RunID]bool{"run-1": true})
+	if err != nil || partial || controller != 1907 || sessions != 500+got[[2]string{"vm", "run-1"}]+db {
+		t.Fatalf("usage: controller %d, sessions %d, error %v", controller, sessions, err)
 	}
 }
 

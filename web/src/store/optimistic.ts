@@ -20,10 +20,14 @@ export type Outcome<T> =
   | {
       ok: false
       error: string
+      /** What the server refused with, on an answered outcome. */
+      cause?: unknown
       unanswered: boolean
       retry: () => Promise<Outcome<T>>
       /** On an unanswered outcome: resolves with the server's refusal if that request is refused later. */
       refused?: Promise<string>
+      /** Resolves with what that later refusal was, as `cause` is of one in time. */
+      refusedWith?: Promise<unknown>
     }
 
 /** A JSON-RPC error the server sent. The local gateway answers a dead hop with
@@ -50,6 +54,7 @@ export function optimistic<T>(mutation: Mutation<T>): Promise<Outcome<T>> {
   return new Promise((resolve) => {
     let settled = false
     let refuse = (_: string) => {}
+    let refuseWith = (_: unknown) => {}
     const timer = setTimeout(() => {
       settled = true
       const answer = answered()
@@ -61,6 +66,7 @@ export function optimistic<T>(mutation: Mutation<T>): Promise<Outcome<T>> {
         unanswered: true,
         retry,
         refused: new Promise((resolve) => (refuse = resolve)),
+        refusedWith: new Promise((resolve) => (refuseWith = resolve)),
       })
     }, optimisticDeadlineMs)
     mutation.send().then(
@@ -75,7 +81,10 @@ export function optimistic<T>(mutation: Mutation<T>): Promise<Outcome<T>> {
       (cause: unknown) => {
         const refused = refusedByServer(cause)
         if (settled) {
-          if (refused && !answered()) refuse(errorSentence(cause))
+          if (refused && !answered()) {
+            refuse(errorSentence(cause))
+            refuseWith(cause)
+          }
           return
         }
         settled = true
@@ -83,7 +92,7 @@ export function optimistic<T>(mutation: Mutation<T>): Promise<Outcome<T>> {
         const answer = answered()
         if (answer) return resolve({ ok: true, result: answer.result })
         mutation.revert()
-        resolve({ ok: false, error: errorSentence(cause), unanswered: !refused, retry })
+        resolve({ ok: false, error: errorSentence(cause), cause, unanswered: !refused, retry })
       },
     )
   })

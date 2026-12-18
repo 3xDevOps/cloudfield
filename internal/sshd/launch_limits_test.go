@@ -151,7 +151,7 @@ func TestAWaitingLaunchFromBeforeLimitsWereHeldIsHeldWhenItStarts(t *testing.T) 
 	}
 	old := *e.intent(first.Waiting.ID)
 	old.IdempotencyKey, old.Limits = "k-old", nil
-	stored, _, err := e.db.CreateLaunchIntent(t.Context(), &old, maxWaitingLaunches, maxDailyWaiting)
+	stored, _, err := e.db.CreateLaunchIntent(t.Context(), &old, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}

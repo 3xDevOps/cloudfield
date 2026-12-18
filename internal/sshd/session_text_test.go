@@ -35,6 +35,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodPRQueue:               "prQueue: prLine of each entry",
 	protocol.MethodRunChildren:           "runChildren: WireChild",
 	protocol.MethodRunCloseCheck:         "visibleRuns: Title",
+	protocol.MethodServerAwake:           "serverAwake: DomainRun, then its title or task",
 	protocol.MethodRunEvidenceGet:        "wirePackets: WirePacket",
 	protocol.MethodRunEvidenceList:       "wirePackets: WirePacket",
 	protocol.MethodRunEvidenceTranscript: "runEvidenceTranscript: refuses with Line",
@@ -120,6 +121,7 @@ func init() {
 		"answers with the server, its hosts, limits, disks, updates and the calls members made; names no session's text": {
 			protocol.MethodServerInfo, protocol.MethodServerCapacity, protocol.MethodServerDisk, protocol.MethodServerEdge,
 			protocol.MethodServerEdgeClaimCode, protocol.MethodServerLiveSessionLimit, protocol.MethodServerRunLimits,
+			protocol.MethodServerAwakeSettings,
 			protocol.MethodServerOwnerTransfer, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
 			protocol.MethodServerUpdate, protocol.MethodServerUpdateStatus, protocol.MethodServerSysboxInstall,
 			protocol.MethodServerSysboxStatus, protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostRemove,

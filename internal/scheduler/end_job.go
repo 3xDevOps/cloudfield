@@ -780,5 +780,6 @@ func (s *Scheduler) dropRecord(ctx context.Context, entry *supervised) {
 		s.syncRunUserReservationsLocked()
 	}
 	s.mu.Unlock()
+	s.noteAwake("ended")
 	s.publishSleep(entry)
 }

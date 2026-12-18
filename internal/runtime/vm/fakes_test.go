@@ -481,6 +481,18 @@ func (u *fakeUnits) ManagerVersion(context.Context) (int, error) {
 	return 255, nil
 }
 
+// Property reads the CPUWeight SetProperty wrote, "[not set]" where none.
+func (u *fakeUnits) Property(_ context.Context, name, property string) (string, error) {
+	if property != "CPUWeight" {
+		return "", fmt.Errorf("fake units: show %s", property)
+	}
+	data, err := os.ReadFile(filepath.Join(u.cgroup(name), "cpu.weight"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "[not set]", nil
+	}
+	return strings.TrimSpace(string(data)), err
+}
+
 // SetProperty writes a MemoryMax to the unit's memory.max and a CPUWeight
 // to its cpu.weight, as systemd does.
 func (u *fakeUnits) SetProperty(_ context.Context, name, property string) error {

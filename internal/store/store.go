@@ -340,6 +340,7 @@ type Store interface {
 	RunLimitStore
 	LimitEpisodeStore
 	SessionCapStore
+	AwakeSettingsStore
 	DelegateGrantStore
 	CloseCheckStore
 	CapacityStore
