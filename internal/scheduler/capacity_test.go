@@ -635,6 +635,7 @@ func TestOperatorSessionBootLimits(t *testing.T) {
 	}
 	e := newTestEnv(t, func(c *Config) {
 		c.Operator = policy
+		c.LimitNotices = true
 		c.RunCPULimit, c.RunMemoryBytes = 8, 8<<30
 		c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
 	})
@@ -652,5 +653,13 @@ func TestOperatorSessionBootLimits(t *testing.T) {
 		if err != nil || got.CPUs != tt.cpu || got.MemoryBytes != tt.memory {
 			t.Errorf("%s: %+v, %v", tt.name, got, err)
 		}
+	}
+	run, vm := e.launchFake(t, "check the session size")
+	size, err := e.sched.RunSize(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(size.Sizes) != 1 || size.Sizes[0].VCPUs != vm.spec.CPULimit || size.Sizes[0].MemoryBytes != vm.spec.MemoryLimitBytes {
+		t.Fatalf("reported sizes %+v, launched with %g CPUs and %d bytes", size.Sizes, vm.spec.CPULimit, vm.spec.MemoryLimitBytes)
 	}
 }
