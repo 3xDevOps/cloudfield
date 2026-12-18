@@ -105,7 +105,7 @@ func (w *Worker) update(change func(*State)) error {
 	next.Epochs, next.Serve, next.ServeRefs = maps.Clone(next.Epochs), maps.Clone(next.Serve), maps.Clone(next.ServeRefs)
 	next.Removed, next.Grants, next.Orders = maps.Clone(next.Removed), maps.Clone(next.Grants), maps.Clone(next.Orders)
 	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
-	next.Leases, next.Limits = maps.Clone(next.Leases), maps.Clone(next.Limits)
+	next.Leases, next.Limits, next.Generations = maps.Clone(next.Leases), maps.Clone(next.Limits), maps.Clone(next.Generations)
 	change(&next)
 	if err := w.cfg.Store.Save(next); err != nil {
 		return err

@@ -43,6 +43,10 @@ type State struct {
 	// Ended is each VM generation that was replaced or destroyed, with
 	// what it was admitted under, until Settle drops it.
 	Ended []VMRecord `json:"ended,omitempty"`
+	// Generations is the highest generation ever admitted for each
+	// session, as team/session. Nothing takes an entry out: a generation
+	// that ended does not come back.
+	Generations map[string]int64 `json:"generations,omitempty"`
 	// Limits is the limits document with the highest seq taken for each
 	// team, and Settings the cell's.
 	Limits   map[string]limitsv1.Document `json:"limits,omitempty"`

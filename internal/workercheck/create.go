@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -209,7 +210,11 @@ func (w *Worker) CreateUnderLease(l *Link, lease, made string, r Request, now ti
 	}
 	// The statement is checked as admit will check it, so a lease takes
 	// the place of the one held only with a create it covers.
-	if err = a.check(w.asked(l, r, w.next(team, r.Session)), now); err != nil {
+	next, err := w.next(team, r.Session)
+	if err != nil {
+		return Created{}, err
+	}
+	if err = a.check(w.asked(l, r, next), now); err != nil {
 		return Created{}, err
 	}
 	if !known || p.Seq > held.Lease.Seq {
@@ -238,14 +243,21 @@ func (w *Worker) used(team, id, doc string, r Request) (UsedGrant, bool) {
 	return entry, ok && err == nil && entry.Digest == digest
 }
 
-// next is the generation the next create of team's session makes at least.
-func (w *Worker) next(team, session string) int64 {
+// next is the generation the next create of team's session makes at
+// least: one above every generation the session ever had here, standing,
+// ended or settled. A journal written before Generations was kept has
+// the standing record in its place.
+func (w *Worker) next(team, session string) (int64, error) {
+	highest := w.state.Generations[team+"/"+session]
 	for _, v := range w.state.VMs {
 		if v.Team == team && v.Session == session {
-			return v.Generation + 1
+			highest = max(highest, v.Generation)
 		}
 	}
-	return 1
+	if highest == math.MaxInt64 {
+		return highest, fmt.Errorf("%w: %s has had its last generation", ErrGrant, session)
+	}
+	return highest + 1, nil
 }
 
 // asked is r as a document checks it, for a generation of at least next.
@@ -266,17 +278,20 @@ func (w *Worker) asked(l *Link, r Request, next int64) placementv1.Create {
 func (w *Worker) admit(l *Link, doc string, a authority, r Request, residents int64, now time.Time) (Created, error) {
 	team := l.Team.String()
 	at := slices.IndexFunc(w.state.VMs, func(v VMRecord) bool { return v.Team == team && v.Session == r.Session })
-	next := w.next(team, r.Session)
 	entry := team + "/" + a.id
 	digest, err := journalDigest(doc, r)
 	if err != nil {
 		return Created{}, err
 	}
 	used, repeat := w.state.Grants[entry]
+	next, err := w.next(team, r.Session)
 	if repeat {
 		// The first use made a generation that stands or has ended, and
 		// a used id admits nothing: it is a repeat or ErrGrantUsed.
-		next = min(next, a.generation)
+		next, err = min(next, a.generation), nil
+	}
+	if err != nil {
+		return Created{}, err
 	}
 	if err = a.check(w.asked(l, r, next), now); err != nil {
 		return Created{}, err
@@ -318,6 +333,7 @@ func (w *Worker) admit(l *Link, doc string, a authority, r Request, residents in
 	if err := w.update(func(s *State) {
 		maps.DeleteFunc(s.Grants, func(_ string, u UsedGrant) bool { return now.After(u.CreateBy.Add(signed.ClockTolerance)) })
 		put(&s.Grants, entry, UsedGrant{Digest: digest, CreateBy: a.createBy, Admission: a.admission})
+		put(&s.Generations, team+"/"+r.Session, a.generation)
 		if at >= 0 {
 			s.Ended = append(s.Ended, s.VMs[at])
 			s.VMs[at] = record

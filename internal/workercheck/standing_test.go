@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,12 +69,13 @@ type vectorWorld struct {
 	t      *testing.T
 	store  FileStore
 	worker string
+	team   string
 	// rotated also signs leases and orders, beside the vectors' keys.
 	rotated ed25519.PrivateKey
 }
 
 func newVectorWorld(t *testing.T, worker string) vectorWorld {
-	return vectorWorld{t: t, store: FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}, worker: worker, rotated: seeded(9)}
+	return vectorWorld{t: t, store: FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}, worker: worker, team: vectorTeam, rotated: seeded(9)}
 }
 
 func public(keys ...ed25519.PrivateKey) []ed25519.PublicKey {
@@ -102,7 +104,7 @@ func (v vectorWorld) link(w *Worker) *Link {
 	v.t.Helper()
 	host := seeded(2).Public().(ed25519.PublicKey)
 	cert := checktest.Sign(seeded(3), signed.TeamCertificate, TeamCertificate{
-		Version: 1, Operator: "o", CellID: "c1", TeamID: vectorTeam, Epoch: 7, PublicKey: placementv1.ControllerName(host),
+		Version: 1, Operator: "o", CellID: "c1", TeamID: v.team, Epoch: 7, PublicKey: placementv1.ControllerName(host),
 		IssuedAt: signed.At(vectorNow.Add(-time.Minute)), NotAfter: signed.At(vectorNow.Add(time.Hour)),
 	})
 	l, _, err := w.OpenLink(cert, host, vectorNow)
@@ -119,7 +121,7 @@ func (v vectorWorld) apply(w *Worker, envelope string) error {
 // order is a serve order assigning the vectors' team to this worker.
 func (v vectorWorld) order(key ed25519.PrivateKey, seq int64) string {
 	return checktest.Sign(key, signed.ServeOrder, ServeOrder{
-		Version: 1, Operator: "o", CellID: "c1", WorkerID: v.worker, TeamID: vectorTeam, Epoch: 7,
+		Version: 1, Operator: "o", CellID: "c1", WorkerID: v.worker, TeamID: v.team, Epoch: 7,
 		Action: ActionAssign, Address: "controller.example.test:443", Seq: seq, IssuedAt: signed.At(vectorNow.Add(-10 * time.Second)),
 	})
 }
@@ -128,7 +130,7 @@ func (v vectorWorld) order(key ed25519.PrivateKey, seq int64) string {
 func (v vectorWorld) serve(w *Worker) {
 	v.t.Helper()
 	envelope := vectorOrder
-	if v.worker != "w1" {
+	if v.worker != "w1" || v.team != vectorTeam {
 		envelope = v.order(seeded(3), 4)
 	}
 	if err := v.apply(w, envelope); err != nil {
@@ -139,7 +141,7 @@ func (v vectorWorld) serve(w *Worker) {
 func (v vectorWorld) lease(key ed25519.PrivateKey, class string, seq int64, workers ...placementv1.LeaseWorker) string {
 	v.t.Helper()
 	doc, err := placementv1.SignLease(key, placementv1.Lease{
-		Version: 1, Cell: "c1", Team: vectorTeam, Epoch: 7, Class: class, Workers: workers, Seq: seq,
+		Version: 1, Cell: "c1", Team: v.team, Epoch: 7, Class: class, Workers: workers, Seq: seq,
 		IssuedAt: signed.At(vectorNow.Add(-10 * time.Second)), NotAfter: signed.At(vectorNow.Add(time.Hour)),
 	})
 	if err != nil {
@@ -154,7 +156,7 @@ func (v vectorWorld) made(under string, seq int64, r Request, generation int64, 
 	v.t.Helper()
 	id = fmt.Sprintf("create%010d", n)
 	doc, err := placementv1.SignStatement(seeded(2), placementv1.Statement{
-		Version: 1, Cell: "c1", Worker: v.worker, Team: vectorTeam, Epoch: 7, Under: under, Seq: seq,
+		Version: 1, Cell: "c1", Worker: v.worker, Team: v.team, Epoch: 7, Under: under, Seq: seq,
 		Session: r.Session, Kind: r.Kind, Class: r.Class, Generation: generation, Shape: r.Shape, EndBy: signed.At(r.EndsAt),
 		CreateID: id, IssuedAt: signed.At(vectorNow.Add(-10 * time.Second)), CreateBy: signed.At(vectorNow.Add(50 * time.Second)),
 	})
@@ -545,7 +547,11 @@ func TestJournalWithoutAReferenceIsNotFilledIn(t *testing.T) {
 	if _, ok := state["serve_refs"]; !ok {
 		t.Fatal("the journal has no order reference to take out")
 	}
+	if _, ok := state["generations"]; !ok {
+		t.Fatal("the journal has no generations to take out")
+	}
 	delete(state, "serve_refs")
+	delete(state, "generations")
 	var vms []map[string]json.RawMessage
 	if err = json.Unmarshal(state["vms"], &vms); err != nil || len(vms) != 1 || vms[0]["admission"] == nil {
 		t.Fatalf("the journal has no stored admission to take out: %v", err)
@@ -577,10 +583,87 @@ func TestJournalWithoutAReferenceIsNotFilledIn(t *testing.T) {
 	if err = v.apply(w, next); err != nil {
 		t.Fatal(err)
 	}
+	made, _ = v.made(UnderOrder, 5, r, 3, 4)
+	_, err = w.CreateUnderOrder(l, made, r, vectorNow)
+	wantRefusal(t, "a new create at the generation that stands", err, ErrGrant)
 	made, id := v.made(UnderOrder, 5, r2, 1, 3)
 	got, err := w.CreateUnderOrder(l, made, r2, vectorNow)
 	wantAdmission(t, "a create under the next order", got.Admission, err,
 		Admission{Under: UnderOrder, GrantID: Reference(next), Epoch: 7, Seq: 5, CreateID: id})
 	_, err = w.Admitted(l, "s1", 3)
 	wantRefusal(t, "the earlier generation once a reference is held again", err, ErrNoReference)
+}
+
+func TestEndedGenerationDoesNotComeBack(t *testing.T) {
+	for _, settled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settled=%t", settled), func(t *testing.T) {
+			v := newVectorWorld(t, "w1")
+			w := v.open()
+			v.serve(w)
+			l := v.link(w)
+			r := vectorAsk("s1", "standard")
+			original, id := v.made(UnderOrder, 4, r, 3, 1)
+			first := Admission{Under: UnderOrder, GrantID: vectorOrderRef, Epoch: 7, Seq: 4, CreateID: id}
+			got, err := w.CreateUnderOrder(l, original, r, vectorNow)
+			wantAdmission(t, "generation 3", got.Admission, err, first)
+			last := vectorAsk("m", "standard")
+			final, _ := v.made(UnderOrder, 4, last, math.MaxInt64, 2)
+			if _, err = w.CreateUnderOrder(l, final, last, vectorNow); err != nil {
+				t.Fatalf("the highest generation there is: %v", err)
+			}
+			for session, generation := range map[string]int64{"s1": 3, "m": math.MaxInt64} {
+				if err = w.Destroy(l, session, generation); err != nil {
+					t.Fatal(err)
+				}
+				if settled {
+					if err = w.Settle(l, session, generation); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			w = v.open()
+			l = v.link(w)
+			got, err = w.CreateUnderOrder(l, original, r, vectorLater)
+			wantAdmission(t, "the same statement again", got.Admission, err, first)
+			if !got.Repeat {
+				t.Fatal("a repeat started something")
+			}
+			if got, err = w.CreateUnderOrder(l, final, last, vectorLater); err != nil || !got.Repeat {
+				t.Fatalf("the highest generation again: %+v, %v", got, err)
+			}
+			for n, generation := range []int64{3, 2} {
+				fresh, _ := v.made(UnderOrder, 4, r, generation, 3+n)
+				_, err = w.CreateUnderOrder(l, fresh, r, vectorNow)
+				wantRefusal(t, fmt.Sprintf("a new create at generation %d", generation), err, ErrGrant)
+			}
+			for n, generation := range []int64{math.MaxInt64, 1} {
+				fresh, _ := v.made(UnderOrder, 4, last, generation, 5+n)
+				_, err = w.CreateUnderOrder(l, fresh, last, vectorNow)
+				wantRefusal(t, fmt.Sprintf("a new create after the highest generation, at %d", generation), err, ErrGrant)
+			}
+			under, _ := v.made(UnderLease, 12, r, 3, 7)
+			_, err = w.CreateUnderLease(l, vectors(t)["lease"].Envelope, under, r, vectorNow)
+			wantRefusal(t, "a new create at generation 3 under a lease", err, ErrGrant)
+			if !settled {
+				kept, err := w.Admitted(l, "s1", 3)
+				wantAdmission(t, "the ended generation after the refusals", kept, err, first)
+			}
+
+			// The same session name of another team is another session.
+			other := v
+			other.team = "tmnopqrstuvwx"
+			other.serve(w)
+			lo := other.link(w)
+			theirs, id := other.made(UnderOrder, 4, r, 3, 8)
+			got, err = w.CreateUnderOrder(lo, theirs, r, vectorNow)
+			wantAdmission(t, "another team's session of the same name at generation 3", got.Admission, err,
+				Admission{Under: UnderOrder, GrantID: Reference(other.order(seeded(3), 4)), Epoch: 7, Seq: 4, CreateID: id})
+
+			newer, id := v.made(UnderOrder, 4, r, 4, 9)
+			got, err = w.CreateUnderOrder(l, newer, r, vectorNow)
+			wantAdmission(t, "the next generation", got.Admission, err,
+				Admission{Under: UnderOrder, GrantID: vectorOrderRef, Epoch: 7, Seq: 4, CreateID: id})
+		})
+	}
 }
