@@ -321,8 +321,16 @@ type Server struct {
 	// Expanded control frames retain their slot through dispatch/response.
 	controlFrames map[domain.MemberID]struct{}
 	closed        bool
-	baseCtx       context.Context
-	baseCancel    context.CancelFunc
+	// hostLinks counts the connections in conns that are worker hosts'
+	// links, localCalls the in-process calls under way, and lastUse is when
+	// a member's connection or call last began or ended. quiet refuses new
+	// connections and calls (CloseToClients).
+	hostLinks  int
+	localCalls int
+	lastUse    time.Time
+	quiet      bool
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 
 	// controlMu lets takeover cancel the displaced transport immediately;
 	// the control service remains the fenced source of truth. Incarnations
@@ -624,7 +632,7 @@ func (s *Server) authCtx() context.Context {
 func (s *Server) trackConn(c net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.quiet {
 		return false
 	}
 	s.conns[c] = struct{}{}
@@ -634,6 +642,9 @@ func (s *Server) trackConn(c net.Conn) bool {
 func (s *Server) untrackConn(c net.Conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, bound := s.connIdentities[c]; bound {
+		s.lastUse = time.Now()
+	}
 	delete(s.conns, c)
 	delete(s.connIdentities, c)
 }

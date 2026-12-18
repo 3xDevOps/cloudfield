@@ -194,6 +194,14 @@ type Config struct {
 	// (the local tailscaled socket when present). The E2E suite stubs it
 	// so join and fallback scenarios need no real tailnet.
 	WhoIs sshd.WhoIsResolver
+	// LifecycleSocket is -lifecycle-socket: the unix socket that answers
+	// whether the server is ready and whether anything uses it, and stops
+	// it by Sleep once nothing has for SleepAfter (0 = DefaultSleepAfter).
+	// With it the server joins its edge only once it is ready. Empty opens
+	// no socket and never stops the server.
+	LifecycleSocket string
+	SleepAfter      time.Duration
+	Sleep           func()
 	// SelfUpdate overrides the server self-update service's release feed
 	// and restart mechanics; the zero value is the pinned GitHub releases
 	// and no host controls. Store, Bus, StateDir, and Database are the
@@ -304,6 +312,8 @@ type Server struct {
 	web      *servergw.Gateway
 	tailnet  servergw.Tailnet
 	services []namedService
+	// lifecycle serves Config.LifecycleSocket; nil without one.
+	lifecycle *lifecycle
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -950,6 +960,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		s.ssh.SetEdgeOwner(s.edge)
 	}
+	if s.lifecycle, err = newLifecycle(s, cfg); err != nil {
+		return nil, err
+	}
 	if cfg.WebPort != 0 {
 		if cfg.WebPort < 0 || cfg.WebPort > 65535 {
 			return nil, fmt.Errorf("server: web-port %d is not a port", cfg.WebPort)
@@ -1190,6 +1203,11 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}
+	if s.lifecycle != nil {
+		if err := s.lifecycle.Start(); err != nil {
+			return errors.Join(err, s.Close())
+		}
+	}
 	if err := s.startServices(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
@@ -1233,6 +1251,15 @@ func (s *Server) Run(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if s.lifecycle != nil {
+				// A connection the edge held for this start is not sent
+				// to a server that cannot serve it yet.
+				select {
+				case <-runCtx.Done():
+					return
+				case <-s.sched.RecoveryReady():
+				}
+			}
 			s.edge.Run(runCtx)
 		}()
 	}
@@ -1370,6 +1397,9 @@ func (s *Server) Close() error {
 			if err := stoplog.Step(name, waitsOn, fn); err != nil {
 				errs = append(errs, err)
 			}
+		}
+		if s.lifecycle != nil {
+			step("lifecycle socket", "open lifecycle requests to be answered", s.lifecycle.Close)
 		}
 		if s.pty != nil {
 			step("terminals", "every kept terminal's attachment to close and its transcript to be written", s.pty.Close)
