@@ -70,13 +70,13 @@ func TestHostJoinTeamSessions(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "still holds session VMs of its teams (tlocal-run-a)") || same.Joined() {
 		t.Fatalf("turned off with a team's VM on the machine: %v, code spent %v", err, same.Joined())
 	}
-	if err := refuseTeamSessionsLeft(dir); err == nil || !strings.Contains(err.Error(), "tlocal-run-a") {
+	if err = refuseTeamSessionsLeft(dir); err == nil || !strings.Contains(err.Error(), "tlocal-run-a") {
 		t.Errorf("serving a team's VM with teams not kept apart: %v", err)
 	}
-	if err := os.RemoveAll(held); err != nil {
+	if err = os.RemoveAll(held); err != nil {
 		t.Fatal(err)
 	}
-	if err := refuseTeamSessionsLeft(dir); err != nil {
+	if err = refuseTeamSessionsLeft(dir); err != nil {
 		t.Errorf("no team's VM left: %v", err)
 	}
 	off := "--team-sessions=false: this machine no longer keeps teams apart; what it kept of their calls stays in " + filepath.Join(dir, "teams") + "\n"
@@ -86,7 +86,7 @@ func TestHostJoinTeamSessions(t *testing.T) {
 	if got := again(nil, false); strings.Contains(got, "team") && strings.Contains(got, "apart") {
 		t.Errorf("a join after it was turned off printed %q", got)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "vm", "run-b"), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Join(dir, "vm", "run-b"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	same = first.Rekeyed(t)
@@ -275,8 +275,8 @@ func TestADrainCountsEveryTeamsVMs(t *testing.T) {
 	}
 	count := func(want int, when string) {
 		t.Helper()
-		if n, err := residentVMs(dir); err != nil || n != want {
-			t.Fatalf("%s: %d VMs, %v; want %d", when, n, err, want)
+		if n, countErr := residentVMs(dir); countErr != nil || n != want {
+			t.Fatalf("%s: %d VMs, %v; want %d", when, n, countErr, want)
 		}
 	}
 	count(4, "three folders and one start with none")

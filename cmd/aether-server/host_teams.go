@@ -41,9 +41,9 @@ func teamSessionsMayChange(dataDir string, apart *bool) error {
 	if apart == nil || *apart == link.TeamSessions {
 		return nil
 	}
+	var held []string
 	if !*apart {
-		held, err := teamVMs(dataDir)
-		if err != nil {
+		if held, err = teamVMs(dataDir); err != nil {
 			return err
 		}
 		if len(held) != 0 {
@@ -55,7 +55,6 @@ func teamSessionsMayChange(dataDir string, apart *bool) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	var held []string
 	for _, e := range entries {
 		if e.IsDir() && strings.HasPrefix(e.Name(), "run-") {
 			held = append(held, e.Name())
