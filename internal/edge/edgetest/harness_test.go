@@ -955,8 +955,8 @@ func (s *serverNode) start() {
 		s.firstOwnerLost = nil
 		take := agentCfg.FirstOwner
 		agentCfg.FirstOwner = func(ctx context.Context, edgeOwner edgeproto.Account, begun *edgeagent.FirstOwnerUse, begin func(edgeagent.FirstOwnerUse) error) (edgeproto.Account, error) {
-			if _, err := take(ctx, edgeOwner, begun, begin); err != nil {
-				return edgeproto.Account{}, err
+			if _, takeErr := take(ctx, edgeOwner, begun, begin); takeErr != nil {
+				return edgeproto.Account{}, takeErr
 			}
 			return edgeproto.Account{}, lost
 		}
