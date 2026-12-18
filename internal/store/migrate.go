@@ -4886,6 +4886,9 @@ BEGIN
 		WHERE id=NEW.id;
 END;
 `,
+	// v202: record whether the owner selected the exact version to share.
+	`ALTER TABLE assistant_memory_versions ADD COLUMN share_selected INTEGER NOT NULL DEFAULT 0
+		CHECK (share_selected IN (0,1));`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

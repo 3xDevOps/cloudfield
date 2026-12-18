@@ -12,6 +12,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 )
 
+// A checked share records the owner's version selection in the version row.
+// The entry and its public history use the ordinary shareable setting.
+const (
+	changeShareSelected = "share_selected"
+	peerShareEligible   = `m.kind <> 'rule' AND EXISTS (
+		SELECT 1 FROM assistant_memory_versions v JOIN member_devices d ON d.id = v.device
+		WHERE v.entry_id = m.id AND v.version = m.version AND d.member_id = m.member_id
+		AND v.change = 'share' AND v.changed_by = 'person' AND v.share = 'shareable' AND v.share_selected = 1
+		AND v.workspace_id = m.workspace_id AND v.body = m.body
+	)`
+)
+
 // errShareUnreached refuses shareable for a workspace its owner no longer
 // reaches.
 var errShareUnreached = &memstore.ShareRefusal{Reason: "this entry is scoped to a workspace you no longer reach, so it cannot be shared"}
@@ -96,7 +108,7 @@ func (d *DB) memoryShareChange(ctx context.Context, member domain.MemberID, shar
 				return e, "", errShareUnreached
 			}
 			e.Share = share
-			return e, memstore.ChangeShare, nil
+			return e, changeShareSelected, nil
 		}
 		return e, "", &memstore.ShareRefusal{Reason: "share must be mine or shareable"}
 	}

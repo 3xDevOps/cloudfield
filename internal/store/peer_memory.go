@@ -105,10 +105,7 @@ func (f *quoteFacts) add(q peer.Quote) (json.RawMessage, bool, error) {
 }
 
 func sharedQuotes(ctx context.Context, tx *sql.Tx, owner domain.MemberID, ws domain.WorkspaceID, now time.Time, filter string, args ...any) ([]peer.Quote, error) {
-	const eligible = ` AND m.kind <> 'rule' AND (m.until_at IS NULL OR m.until_at > ?)
-		AND EXISTS (SELECT 1 FROM assistant_memory_versions v JOIN member_devices d ON d.id=v.device
-			WHERE v.entry_id=m.id AND v.version=m.version AND v.change='share' AND v.share='shareable' AND v.changed_by='person'
-			AND v.workspace_id=m.workspace_id AND v.body=m.body AND d.member_id=m.member_id)`
+	const eligible = ` AND ` + peerShareEligible + ` AND (m.until_at IS NULL OR m.until_at > ?)`
 	entries, err := sharedMemoryEntriesTx(ctx, tx, owner, ws, memstore.Audience{Kind: memstore.AudienceKindTeammate},
 		memstore.MaxActiveEntries, eligible+filter, append([]any{now.UnixMilli()}, args...)...)
 	if err != nil {
@@ -292,6 +289,9 @@ func (s PeerPolicyStore) quotes(ctx context.Context, tx *sql.Tx, p peer.Record, 
 	reach, err := s.quoteReach(ctx, tx, p)
 	if err != nil {
 		return peer.Answer{}, nil, err
+	}
+	if live := s.Now(); live.After(now) {
+		now = live
 	}
 	r := p.Request
 	var reads []peer.Read

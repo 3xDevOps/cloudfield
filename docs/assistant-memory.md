@@ -79,6 +79,9 @@ not used`. Its buttons:
   off, teammates’ Assistants receive no entries. With lookups on, share
   a specific version from a signed-in device. Editing or restoring the
   entry returns it to **Mine**. Share the new version separately.
+  When Team lookups start, entries without a record that you selected
+  the current version return to **Mine**. To stop sharing a decision,
+  choose **Mine** beside its **Shareable** badge.
 - With lookups on, select **Preview as teammate** from a signed-in device
   to check the whole quote for this workspace and version. The quote
   includes the text, source, writer, date and version. A whole quote must

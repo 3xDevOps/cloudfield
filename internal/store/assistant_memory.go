@@ -363,12 +363,16 @@ func writeMemoryVersionTx(ctx context.Context, tx *sql.Tx, old, next memstore.En
 }
 
 func insertMemoryVersionTx(ctx context.Context, tx *sql.Tx, e memstore.Entry, change, changedBy, device string) error {
+	selected := change == changeShareSelected
+	if selected {
+		change = memstore.ChangeShare
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO assistant_memory_versions (entry_id, version, change, body, reason,
 		reason_by, state, share, written_by, source_kind, source_ref, trust, touched_private, workspace_id, until_at,
-		until_event, changed_by, device, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		until_event, changed_by, device, created_at, share_selected) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.Version, change, e.Body, e.Reason, e.ReasonBy, string(e.State), string(e.Share), e.WrittenBy,
 		e.SourceKind, e.SourceRef, string(e.Trust), e.TouchedPrivate, nullText(string(e.WorkspaceID)), nullMS(e.UntilAt),
-		untilEventText(e.UntilEvent), changedBy, device, e.UpdatedAt.UnixMilli()); err != nil {
+		untilEventText(e.UntilEvent), changedBy, device, e.UpdatedAt.UnixMilli(), selected); err != nil {
 		return fmt.Errorf("store: write memory version: %w", err)
 	}
 	return nil
@@ -398,11 +402,19 @@ func (d *DB) changeMemoryEntry(ctx context.Context, member domain.MemberID, id s
 	if err != nil {
 		return old, cur, err
 	}
-	if d.memory.team.Load() && next.Share == memstore.ShareShareable && kind != memstore.ChangeShare {
+	if kind == changeShareSelected && expectVersion < 1 {
+		kind = memstore.ChangeShare
+	}
+	if d.memory.team.Load() && next.Share == memstore.ShareShareable && kind != changeShareSelected {
 		next.Share = memstore.ShareMine
 	}
 	if cur, err = writeMemoryVersionTx(ctx, tx, old, next, kind, changedBy, device); err != nil {
 		return old, cur, err
+	}
+	if kind == changeShareSelected && d.memory.team.Load() {
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+			return old, cur, context.DeadlineExceeded
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return old, cur, fmt.Errorf("store: change memory entry: %w", err)

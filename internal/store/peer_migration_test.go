@@ -131,3 +131,40 @@ func TestPeerMigrationKeepsCarrySetupSeparate(t *testing.T) {
 		}
 	}
 }
+
+func TestPeerMigrationKeepsPersonalShareUntilTeamStarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "share.db")
+	old := &DB{db: openLegacy(t, path, 201), launch: &launchMark{}, scope: newCarryScope()}
+	owner := mustCreateMember(t, old)
+	ws := mustCreateWorkspace(t, old)
+	if _, err := old.db.Exec(`INSERT INTO assistant_memory
+		(id,member_id,kind,slug,workspace_id,share,state,written_by,source_kind,trust,confirmed,touched_private,version,body,created_at,updated_at)
+		VALUES ('mem-note',?,'context','note',?,'shareable','active','person','settings','person',1,0,2,'Note',1,2)`, owner.ID, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`INSERT INTO assistant_memory_versions
+		(entry_id,version,change,body,state,share,written_by,source_kind,trust,workspace_id,changed_by,device,created_at)
+		VALUES ('mem-note',2,'share','Note','active','shareable','person','settings','person',?,'person','device-a',2)`, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for _, want := range []string{"shareable", "mine"} {
+		if want == "mine" {
+			enableTeamForTest(t, db)
+		}
+		var share, history string
+		var selected bool
+		if err = db.db.QueryRow(`SELECT m.share,v.share,v.share_selected FROM assistant_memory m
+			JOIN assistant_memory_versions v ON v.entry_id=m.id AND v.version=m.version WHERE m.id='mem-note'`).Scan(&share, &history, &selected); err != nil || share != want || history != "shareable" || selected {
+			t.Fatalf("entry %q, history %q, selected %t, want %q: %v", share, history, selected, want, err)
+		}
+		checkPeerOff(t, db)
+	}
+}

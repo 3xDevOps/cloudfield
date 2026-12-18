@@ -30,12 +30,7 @@ func (d *DB) SetAssistantMemory(on bool) { d.memory.on.Store(on) }
 // to the version the member selected, including across restarts.
 func (d *DB) EnableAssistantTeam(ctx context.Context) error {
 	if _, err := d.db.ExecContext(ctx, `UPDATE assistant_memory AS m SET share = 'mine'
-		WHERE m.share = 'shareable' AND (m.kind = 'rule' OR NOT EXISTS (
-			SELECT 1 FROM assistant_memory_versions v JOIN member_devices d ON d.id = v.device
-			WHERE v.entry_id = m.id AND v.version = m.version AND d.member_id = m.member_id
-			AND v.change = 'share' AND v.changed_by = 'person' AND v.share = 'shareable'
-			AND v.workspace_id = m.workspace_id AND v.body = m.body
-		))`); err != nil {
+		WHERE m.share = 'shareable' AND NOT (`+peerShareEligible+`)`); err != nil {
 		return fmt.Errorf("store: apply team sharing choices: %w", err)
 	}
 	d.memory.team.Store(true)
