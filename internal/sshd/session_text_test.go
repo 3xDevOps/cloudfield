@@ -187,6 +187,9 @@ func init() {
 			protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
 		},
 		"the caller's own audio and its transcript": {protocol.MethodDictationStream, protocol.MethodDictationTranscribe},
+		"refuses the Assistant and connectors, so a person reads every branch name it answers with: the workspace's branches and pull requests to start from, and the session owner's own saved branch tips": {
+			protocol.MethodWorkspaceBranches, protocol.MethodRunSavedBranches, protocol.MethodRunRestoreBranch,
+		},
 		"answers with who is present and typing: member and session ids": {
 			protocol.MethodPresenceHeartbeat, protocol.MethodPresenceRoster, protocol.MethodPresenceTyping,
 		},
