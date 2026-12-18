@@ -2320,6 +2320,16 @@ the keeper does not answer, ends as interrupted by the end above, which
 parks its work and frees the place, and waits while the guest does not
 answer.
 
+The VM runtime starts no process of a helper whose environment the VM's
+record does not hold (`ErrNoHelperEnv`), so none ever gets the VM's own
+environment, which names the session. A helper placed by a server from
+before these were stored has no `helper_env` and no `helper_links`: the
+starting server writes `helper_host` into the run's record from the row,
+moves the row to `ending` and ends the run as interrupted. That end
+starts nothing in the helper, so it commits nothing and parks what the
+helper had committed; files it had not committed keep the end waiting
+until the host ends without saving.
+
 A launch the last server did not finish left a row and no record of a
 sandbox. The starting server ends that helper at once
 (`endLeftHelper`). It asks the guest for the status of the helper's main
