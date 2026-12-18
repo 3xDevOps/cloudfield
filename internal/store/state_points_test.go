@@ -94,6 +94,19 @@ func TestStatePointRetention(t *testing.T) {
 	if err != nil || len(kept) != 2 || kept[1] != points[1] {
 		t.Fatalf("lost the last good fallback: %v, %v", kept, err)
 	}
+	// The stopped capture read the list before the live point at 4
+	// committed. Recheck its fallback against the new head.
+	stopped, err := objects.SaveState(ctx, artifact.Capture{Run: run.ID, At: time.Unix(5, 0), Clean: true}, []string{"state"}, strings.NewReader("stopped"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.retainStatePoint(ctx, objects, stopped, points); err != nil {
+		t.Fatalf("stopped capture after overlapping live save: %v", err)
+	}
+	latest, err := db.StatePoints(ctx, run.ID)
+	if err != nil || len(latest) != 2 || latest[0] != stopped || latest[1] != kept[0] {
+		t.Fatalf("overlapping saves: %v, %v", latest, err)
+	}
 	if err := db.DeleteRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}

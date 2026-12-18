@@ -508,6 +508,15 @@ func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
 	spec := sessionSpec("run-a")
 	spec.Mounts = []runtime.Mount{{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
 	h.createStarted("run-a", spec)
+	// Simulate a VM started before wake counts were recorded.
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.WakeCount = 0
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
 	rt := &Runtime{vms: h.engine}
 	id := runtime.ID(idPrefix + "run-a")
 	failure := errors.New("store unavailable")
