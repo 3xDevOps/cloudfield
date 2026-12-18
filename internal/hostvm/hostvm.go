@@ -75,9 +75,19 @@ type Service struct {
 	egress Egress
 	holds  Holds
 	gens   *generations
-	admit  *admission
+	admit  room
+	budget *admission
 	gate   func(run string) (leave func(), err error)
 	runner *hostcall.Runner
+}
+
+// room is the admission as one Service spends it, under its own names for
+// its runs.
+type room interface {
+	admit(run string) ([]byte, time.Time, error)
+	spend(run string, token []byte) error
+	created(run string)
+	release(run string)
 }
 
 // opTimeout bounds one engine call, which runs on after its caller has
@@ -91,7 +101,12 @@ const opTimeout = 30 * time.Minute
 // it returns until it has ended, so whoever shut the gate can tell a VM
 // that is still being made from none.
 func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time, gate func(run string) (leave func(), err error)) (*Service, error) {
-	s := &Service{engine: engine, egress: egress, holds: holds, admit: newAdmission(measure, time.Now), gate: gate}
+	budget := newAdmission(measure, time.Now)
+	return newService(engine, egress, holds, budget, budget, journal, now, gate)
+}
+
+func newService(engine Engine, egress Egress, holds Holds, admit room, budget *admission, journal string, now time.Time, gate func(run string) (leave func(), err error)) (*Service, error) {
+	s := &Service{engine: engine, egress: egress, holds: holds, admit: admit, budget: budget, gate: gate}
 	runner, err := hostcall.Open(journal, s.do, now)
 	if err != nil {
 		return nil, err
@@ -107,7 +122,7 @@ func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.Mac
 // admission the sessions' starts share, until release is called. It
 // refuses a VM the machine has no room for.
 func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
-	return s.admit.reserve(uint64(memoryBytes))
+	return s.budget.reserve(uint64(memoryBytes))
 }
 
 // Close closes the journal; later calls are refused.
