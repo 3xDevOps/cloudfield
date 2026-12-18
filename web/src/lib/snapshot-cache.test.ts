@@ -137,6 +137,28 @@ describe('snapshot cache', () => {
     expect(fresh.getState().runsLeft[run().workspace_id]).toMatchObject({ finished: 1200, archived: 60, failed: 50, owners: { [alice.id]: { finished: 300, failed: 12 } } })
   })
 
+  it('keeps no session\'s carried state, saved or painted from an older entry', () => {
+    window.localStorage.clear()
+    const live = createRootStore()
+    live.getState().setCapabilities(desktop)
+    live.getState().setInfo(serverInfo)
+    live.getState().setIdentityKey('o\u0000h\u0000m1')
+    live.getState().setRuns([run({ id: 'run_1', carry: { mode: 'confined', mark: 'carried', version: 1, paused: true } })])
+    live.getState().setHydrated(true)
+    saveSnapshot(live)
+    const raw = window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`) ?? ''
+    expect(raw).toContain('run_1')
+    expect(raw).not.toContain('"carry"')
+
+    const older = JSON.parse(raw) as { runs: Record<string, unknown>[] }
+    older.runs[0].carry = { mode: 'confined', mark: 'carried', version: 1 }
+    window.localStorage.setItem(`aether.snapshot.v1:${window.location.origin}`, JSON.stringify(older))
+    const fresh = createRootStore()
+    paintSnapshot(fresh)
+    expect(fresh.getState().runs.run_1).toBeDefined()
+    expect(fresh.getState().runs.run_1.carry).toBeUndefined()
+  })
+
   it('saves the current pause and the confirmed change time', () => {
     window.localStorage.clear()
     const live = createRootStore()

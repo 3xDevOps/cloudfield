@@ -785,5 +785,8 @@ func (s *Service) SetPrefs(ctx context.Context, member domain.MemberID, p protoc
 	if err := s.store.PutNotifyPrefs(ctx, member, rec); err != nil {
 		return protocol.NotifyPrefs{}, err
 	}
+	if s.push != nil {
+		s.push.PrefsChanged()
+	}
 	return s.prefsProto(ctx, member, rec)
 }

@@ -732,6 +732,9 @@ func (d *DB) AcceptMerge(ctx context.Context, a MergeAccept) (_ *MemberMerge, er
 	for _, before := range []domain.Role{survivor.Member.Role, absorbed.Member.Role} {
 		demoted = demoted || (before.Admin() && roleRank[role] < roleRank[before])
 	}
+	if err = d.offAbsorbedWideningsTx(ctx, tx, absorbed.Member.ID, a.Now); err != nil {
+		return nil, err
+	}
 	if err = mergeRows(ctx, tx, survivor.Member, absorbed.Member, role, demoted, a.Now); err != nil {
 		return nil, err
 	}

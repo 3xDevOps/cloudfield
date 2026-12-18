@@ -13,7 +13,7 @@ const pageIDs: Record<string, string> = {
   'needs-you': 'question',
 }
 
-const keys = ['run', 'view', 'main', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'tab', 'assistant', 'card']
+const keys = ['run', 'view', 'main', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'tab', 'request', 'assistant', 'card']
 
 const boardRoute: Route = { name: 'board', params: {} }
 
@@ -36,6 +36,7 @@ export function routeQuery(route: Route): URLSearchParams {
   if (route.name === 'settings' && route.params.watch) query.set('watch', route.params.watch)
   if (route.name === 'settings' && route.params.entry) query.set('entry', route.params.entry)
   if (route.name === 'needs-you' && route.params.tab) query.set('tab', route.params.tab)
+  if (route.name === 'needs-you' && route.params.request) query.set('request', route.params.request)
   return query
 }
 
@@ -57,7 +58,8 @@ export function routeFromQuery(query: URLSearchParams): Route {
   const watch = page === 'settings' ? query.get('watch') : null
   const entry = page === 'settings' ? query.get('entry') : null
   const tab = page === 'needs-you' ? query.get('tab') : null
-  return { name: page, params: { ...(param && id ? { [param]: id } : {}), ...(watch ? { watch } : {}), ...(entry ? { entry } : {}), ...(tab ? { tab } : {}) } }
+  const request = page === 'needs-you' ? query.get('request') : null
+  return { name: page, params: { ...(param && id ? { [param]: id } : {}), ...(watch ? { watch } : {}), ...(entry ? { entry } : {}), ...(tab ? { tab } : {}), ...(request ? { request } : {}) } }
 }
 
 export function hrefFor(href: string, route: Route): string {

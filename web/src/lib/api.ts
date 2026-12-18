@@ -140,6 +140,8 @@ import type {
   CloseOutcome,
   LaunchWaiting,
   Run,
+  RunCarry,
+  CarryMark,
   RunListParams,
   RunListResult,
   RunCloseCheck,
@@ -1283,6 +1285,14 @@ export const api = {
   agentInstall: (name: string, enhanced: boolean) =>
     call<AgentInstallResult>('agent.install', { name, ...(enhanced ? { enhanced } : {}) }),
   agentRemove: (name: string) => call<AgentRemoveResult>('agent.remove', { name }),
+  /** Changes the mark of the session's tree; `expectedVersion` is the version shown, 0 for none. */
+  carrySet: (runID: string, state: CarryMark, expectedVersion: number) =>
+    call<RunCarry>('assistant.carry.set', { run_id: runID, state, expected_version: expectedVersion }),
+  carryAdopt: (runIDs: string[]) => call<RunCarry[]>('assistant.carry.adopt', { run_ids: runIDs }),
+  /** Lets a carried session's tree merge its own pull requests. */
+  /** `version` is the version of the tree's mark the page shows: another one is refused as a conflict. */
+  carryLift: (runID: string, version: number) => call<Record<string, never>>('carry.lift', { run_id: runID, expected_version: version }),
+  carryLiftUndo: (runID: string, version: number) => call<Record<string, never>>('carry.lift.undo', { run_id: runID, expected_version: version }),
   runProtect: (runID: string, protect: boolean) =>
     call<unknown>('run.protect', { run_id: runID, protected: protect }),
   runArchive: (runID: string, archived: boolean) =>

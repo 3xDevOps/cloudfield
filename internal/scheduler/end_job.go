@@ -328,7 +328,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			if removed {
 				said = leftSavedNote
 			}
-			s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, leftNote+fmt.Sprintf(said, r.Branch))
+			s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", leftNote+fmt.Sprintf(said, r.Branch))
 		}
 		if releasing {
 			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {

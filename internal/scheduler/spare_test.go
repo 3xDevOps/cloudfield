@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"slices"
@@ -123,7 +124,7 @@ func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) 
 // can stand in for.
 func (e *testEnv) launchClaude(t *testing.T, task string, opts domain.LaunchOptions) *domain.Run {
 	t.Helper()
-	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, "claude", domain.LaunchACP, opts)
+	run, err := e.sched.LaunchWithOptions(domain.WithInPerson(t.Context()), e.ws.ID, e.member.ID, e.member.ID, task, "claude", domain.LaunchACP, opts)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -962,5 +963,73 @@ func TestALaunchThatClaimsTheSpareRecordsItsPermissionPromptsChoice(t *testing.T
 	}
 	if !a.On || a.From != domain.AutoAllowSession || a.SetBy != e.member.ID || a.Source != domain.AutoAllowSourceLaunch || a.Client != domain.AutoAllowClientCLI {
 		t.Fatalf("the claimed session's choice: %+v", a)
+	}
+}
+
+// TestLaunchCarriedAtLaunchNeverClaimsSpare holds that a launch the launch
+// rule carries never claims a spare, which is not carried: it goes on
+// cold, and its insert marks it.
+func TestLaunchCarriedAtLaunchNeverClaimsSpare(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	e.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) { return "grant-1", 1, true, nil })
+	launched := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	if launched.ID == spare {
+		t.Fatalf("the carried launch claimed the spare %s", spare)
+	}
+	tree, err := e.db.CarriedTreeOf(t.Context(), e.member.ID, launched.ID)
+	if err != nil || tree.State != store.CarriedCarried || tree.Source != store.CarrySourceLaunch {
+		t.Fatalf("the carried launch's tree is %+v, %v; want it carried from its launch", tree, err)
+	}
+	if e.spare() != spare {
+		t.Fatalf("the member's spare is %q, want %s kept", e.spare(), spare)
+	}
+}
+
+// TestALaunchCarriedByItsClaimGoesOnCold: a launch the launch rule first
+// leaves ordinary, and carries by the time the spare is claimed, leaves
+// the spare and goes on cold, where its insert marks it.
+func TestALaunchCarriedByItsClaimGoesOnCold(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	var asked atomic.Int32
+	e.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) {
+		return "grant-1", 1, asked.Add(1) > 1, nil
+	})
+	launched := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	if launched.ID == spare {
+		t.Fatalf("the launch carried by its claim claimed the spare %s", spare)
+	}
+	tree, err := e.db.CarriedTreeOf(t.Context(), e.member.ID, launched.ID)
+	if err != nil || tree.State != store.CarriedCarried || tree.Source != store.CarrySourceLaunch {
+		t.Fatalf("the launch's tree is %+v, %v; want it carried from its launch", tree, err)
+	}
+	if asked.Load() < 3 {
+		t.Fatalf("the launch rule was read %d times; want at the choice, the claim and the insert", asked.Load())
+	}
+}
+
+// TestALaunchNotMadeInPersonIsNotCarried: a launch no person made in
+// person, such as a schedule's, is not carried from its launch, and may
+// claim the member's spare.
+func TestALaunchNotMadeInPersonIsNotCarried(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	e.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) { return "grant-1", 1, true, nil })
+	launched, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{Scheduled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launched.ID != spare {
+		t.Fatalf("the scheduled launch is %s; want it to claim the spare %s", launched.ID, spare)
+	}
+	if _, err = e.db.CarriedTreeOf(t.Context(), e.member.ID, launched.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the scheduled launch's tree: %v; want none", err)
 	}
 }

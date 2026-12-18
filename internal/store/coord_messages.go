@@ -52,7 +52,7 @@ func (d *DB) ListRunMessages(ctx context.Context, f RunMessageFilter) (*RunMessa
 	limit := normalizeCollaborationLimit(f.Limit)
 	query := `SELECT m.rowid, m.id, m.workspace_id, m.from_run, m.to_run, m.body, m.kind,
 			m.correlation_id, m.idempotency_key, m.delivery_token, m.created_at, m.delivered_at,
-			m.acked_at, m.retired_at, report.outcome, report.summary, report.next_action,
+			m.acked_at, m.retired_at, m.source_run, report.outcome, report.summary, report.next_action,
 			length(CAST(report.body AS BLOB)), CASE WHEN ? THEN report.body ELSE '' END
 		FROM run_messages m
 		LEFT JOIN coord_reports report ON m.kind = 'message'
@@ -144,10 +144,11 @@ func scanListedRunMessage(row interface{ Scan(...any) error }) (*ListedRunMessag
 		outcome, summary, nextAction    sql.NullString
 		reportBody                      sql.NullString
 		reportBodyBytes                 sql.NullInt64
+		sourceRun                       sql.NullString
 	)
 	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.FromRun, &m.ToRun, &m.Body,
 		&m.Kind, &m.CorrelationID, &m.IdempotencyKey, &m.DeliveryToken,
-		&createdAt, &deliveredAt, &ackedAt, &retiredAt,
+		&createdAt, &deliveredAt, &ackedAt, &retiredAt, &sourceRun,
 		&outcome, &summary, &nextAction, &reportBodyBytes, &reportBody); err != nil {
 		return nil, err
 	}
@@ -155,6 +156,7 @@ func scanListedRunMessage(row interface{ Scan(...any) error }) (*ListedRunMessag
 	m.DeliveredAt = decodeTimePtr(deliveredAt)
 	m.AckedAt = decodeTimePtr(ackedAt)
 	m.RetiredAt = decodeTimePtr(retiredAt)
+	m.SourceRun = domain.RunID(sourceRun.String)
 	if outcome.Valid {
 		m.Report = &CoordReport{
 			ID: m.CorrelationID, RunID: m.FromRun, Outcome: CoordOutcome(outcome.String),

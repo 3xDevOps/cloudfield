@@ -78,6 +78,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
 
 - Linux on amd64 or arm64 with systemd running and root access for setup.
   A headless server is fine. Windows and macOS run only clients.
+- `/proc` mounted, as systemd mounts it. The server opens directories in
+  checkouts and homes through `/proc/self/fd`; without it those opens fail
+  with `rootfs: retain directory "<name>": ...`.
 - **Developer nightly.** Check `uname -r` for Linux 5.14 or newer.
   Naming which session holds a lock on a home file (`home.locks`,
   [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose
@@ -1007,6 +1010,7 @@ after the key and value of `config set`.
 | `assistant-sandbox` | off | Run each member's Assistant with no shell or file tools and no network but its agent's own hosts ([assistant.md](assistant.md#with-assistant-sandbox-on)). |
 | `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. |
 | `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
+| `assistant-carry-answers` | off | Let each member's Assistant answer their own sessions' routine questions and allow or deny a tool's permission once, after the member's setup. Off, every question comes to the person with the Assistant's pick, the setup questions are not shown, reading or setting a level or a workspace or server Pause is refused, and a grant a level wrote passes nothing. It takes effect only on a server that checks Ask me first rules, where `assistant-memory` is on or was used before: a rule or memory was saved. With `assistant-memory` off and nothing ever saved, it works as off, and the server log at start and `server.info` (`carry_answers_note`) say so. |
 | `assistant-actions` | off | Let each member's assistant offer, each on a card you approve, the actions [What it does on a card](assistant.md#what-it-does-on-a-card) lists. Needs `assistant-access`: with this on and that off, the server refuses to start with `-assistant-actions needs -assistant-access: turn both on, or neither`. With `assistant-memory` also on, members can [edit their memory as files](assistant-memory.md#edit-your-memory-as-files). |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `operator-file` | off | Path to the root-owned JSON file for [operator-managed servers](#operator-managed-servers). |

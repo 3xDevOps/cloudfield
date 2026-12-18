@@ -18,16 +18,49 @@ type CarryStore interface {
 	// CarryTreeOwner returns the root of run's session tree and the member
 	// whose home the root uses: whose GitHub login forwards and merges.
 	CarryTreeOwner(ctx context.Context, run domain.RunID) (root domain.RunID, owner domain.MemberID, err error)
+	// Marked reports whether run's tree is carried for run's own member.
+	Marked(ctx context.Context, run domain.RunID) (bool, error)
+	// CarriedSince is when this database first ran under a server that
+	// carries sessions.
+	CarriedSince() time.Time
+	// WroteCarried returns the tree owner what run writes is carried for:
+	// the one recorded when its tree was carried, when it started in a
+	// carried tree or under a confined parent, or when a sandbox of it
+	// started confined; "" when it is not a carried session's.
+	WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error)
+	// PersonTitle reports whether title is one a member's message gave run.
+	PersonTitle(ctx context.Context, run domain.RunID, title string) (bool, error)
+	// BranchOf returns run's branch and how it was named, both "" for a
+	// run that is gone.
+	BranchOf(ctx context.Context, run domain.RunID) (string, domain.BranchSource, error)
 	// CarryTree returns root and the attached runs of its tree.
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
+	// GetPause returns member's Pause, nil when not paused.
+	GetPause(ctx context.Context, member domain.MemberID) (*Pause, error)
+	// InCarryScope reports whether run, or its tree's root, is carried or
+	// started a sandbox confined; no statement.
+	InCarryScope(run domain.RunID) bool
+	// CarriesNothing reports whether nothing on the store is carried,
+	// started confined or writes as carried; no statement.
+	CarriesNothing() bool
+	// GetScopePause returns the Pause of scope, nil when none holds.
+	GetScopePause(ctx context.Context, scope string) (*ScopedPause, error)
+	// SetUpAt returns when member set up their Assistant; ok is false
+	// before they have.
+	SetUpAt(ctx context.Context, member domain.MemberID) (at time.Time, ok bool, err error)
+	// CarryRuleHolds reports whether the launch rule carries a launch
+	// member makes for themselves in ws now; it writes nothing.
+	CarryRuleHolds(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error)
 
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.
 	NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error)
 	MarkedCarryRuns(ctx context.Context) (map[domain.RunID]bool, error)
+	// CarriedTreeOf returns member's row of run's tree, or ErrNotFound.
+	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*CarriedTree, error)
 
 	LiftCarry(ctx context.Context, l CarryLift) error
-	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error
+	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time, seen *int) error
 	CarryLifted(ctx context.Context, member domain.MemberID, root domain.RunID) (CarryLift, bool, error)
 
 	PutCarryForward(ctx context.Context, f CarryForward) error
@@ -42,16 +75,36 @@ type CarryStore interface {
 	// workspace, kind, ref, repository and pull request number, or
 	// ErrNotFound.
 	WaitingCarryRequest(ctx context.Context, r CarryRequest) (*CarryRequest, error)
-	// SetCarryRequestCommits sets the old and new commits a waiting
-	// request names.
-	SetCarryRequestCommits(ctx context.Context, id, old, head string) error
 	// ReplaceCarryRequest withdraws waiting request old as replaced and
 	// creates r in its place in one transaction.
 	ReplaceCarryRequest(ctx context.Context, old string, r *CarryRequest, at time.Time) error
+	// ReplaceCarryMerges withdraws, as result, the waiting merge requests
+	// of r's run for r's pull request and creates r, in one transaction;
+	// it returns the withdrawn requests.
+	ReplaceCarryMerges(ctx context.Context, r *CarryRequest, result string, at time.Time) ([]CarryRequest, error)
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
 	ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
+	// RaiseCarryStart stores start request r unless run's newest start
+	// request waits for the same reason or was allowed at or after
+	// notBefore and not taken: then r becomes that one. One that waits for
+	// another reason is withdrawn as replaced and r, waiting since it, is
+	// stored. It reports whether r was stored and the id it replaced.
+	RaiseCarryStart(ctx context.Context, r *CarryRequest, notBefore time.Time) (bool, string, error)
+	// ConsumeCarryStart marks done run's newest start request when it was
+	// allowed at or after notBefore and returns its id, or "" when it was
+	// not: an allowance a newer start request followed is never taken.
+	ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore time.Time) (string, error)
+	// FailCarryStart marks failed, with failed, the start request of run
+	// its newest start took.
+	FailCarryStart(ctx context.Context, run domain.RunID, failed string) error
+	// NewestCarryStart returns run's newest start request raised at or
+	// after since, in any state, or ErrNotFound.
+	NewestCarryStart(ctx context.Context, run domain.RunID, since time.Time) (*CarryRequest, error)
+	// WithdrawCarryStarts withdraws run's waiting and allowed start
+	// requests and returns them.
+	WithdrawCarryStarts(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error)
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	// WithdrawCarryMerges withdraws run's waiting merge requests for pull
@@ -76,7 +129,9 @@ type CarrySandbox struct {
 }
 
 // CarryLift is one lift of a tree's merge floor by the tree's owner.
-// UndoneAt is zero while it holds.
+// UndoneAt is zero while it holds. Seen, when set, is the version of the
+// tree's mark the owner saw; LiftCarry writes nothing when it is no longer
+// the tree's.
 type CarryLift struct {
 	MemberID     domain.MemberID
 	RootRunID    domain.RunID
@@ -86,6 +141,34 @@ type CarryLift struct {
 	UndoneAt     time.Time
 	UndoneBy     domain.MemberID
 	UndoneDevice string
+	Seen         *int
+}
+
+// checkSeen returns ErrCarryChanged when seen is set and is not the
+// version of the mark member keeps for root, 0 for none.
+func checkSeen(ctx context.Context, tx *sql.Tx, member domain.MemberID, root domain.RunID, seen *int) error {
+	if seen == nil {
+		return nil
+	}
+	var version int
+	err := tx.QueryRowContext(ctx, `SELECT version FROM carried_trees WHERE member_id = ? AND root_run_id = ?`, member, root).Scan(&version)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: read the carried mark of %s: %w", root, err)
+	}
+	if version != *seen {
+		return fmt.Errorf("store: carried mark of %s is at version %d, not %d: %w", root, version, *seen, ErrCarryChanged)
+	}
+	return nil
+}
+
+// advanceMark advances the version of the mark member keeps for root, the
+// one revision a lift, its undo and a mark change each advance; a tree
+// with no mark has none to advance.
+func advanceMark(ctx context.Context, tx *sql.Tx, member domain.MemberID, root domain.RunID) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE carried_trees SET version = version + 1 WHERE member_id = ? AND root_run_id = ?`, member, root); err != nil {
+		return fmt.Errorf("store: advance the carried mark of %s: %w", root, err)
+	}
+	return nil
 }
 
 // CarryForward is the last head the server forwarded for a run's branch.
@@ -135,6 +218,15 @@ type CarryRequest struct {
 	DecidedBy     domain.MemberID
 	DecidedDevice string
 	Result        string
+	// Pushes is how often a request to start a session was pushed to the
+	// member it waits on, and FirstPushedAt when a device first took one;
+	// zero before, and again once a member merge moves it to another.
+	Pushes        int
+	FirstPushedAt time.Time
+	// Failed is, on a start request, the error of the start its owner
+	// allowed that failed before it was raised; on a request taken by a
+	// start that failed, that error.
+	Failed string
 }
 
 func (d *DB) CarryTreeOwner(ctx context.Context, run domain.RunID) (domain.RunID, domain.MemberID, error) {
@@ -174,12 +266,23 @@ func (d *DB) CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, 
 	return out, nil
 }
 
+// RecordCarrySandbox records s; a sandbox that started confined records,
+// with it, its run's tree owner as the run's carried writer.
 func (d *DB) RecordCarrySandbox(ctx context.Context, s CarrySandbox) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO carry_sandboxes (run_id, sandbox, confined, reason, started_at) VALUES (?, ?, ?, ?, ?)`,
-		s.RunID, s.Sandbox, s.Confined, s.Reason, s.StartedAt.UnixNano())
+	err := d.carryTx(ctx, func(tx *sql.Tx, adds *scopeAdds) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO carry_sandboxes (run_id, sandbox, confined, reason, started_at) VALUES (?, ?, ?, ?, ?)`,
+			s.RunID, s.Sandbox, s.Confined, s.Reason, s.StartedAt.UnixNano()); err != nil {
+			return mapConstraint(err, ErrNotFound)
+		}
+		if !s.Confined {
+			return nil
+		}
+		adds.run(s.RunID)
+		return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = `+writerOwner+` WHERE id = ?1 AND carried_writer IS NULL RETURNING id, carried_writer`, s.RunID)
+	})
 	if err != nil {
-		return fmt.Errorf("store: record carry sandbox: %w", mapConstraint(err, ErrNotFound))
+		return fmt.Errorf("store: record carry sandbox: %w", err)
 	}
 	return nil
 }
@@ -245,13 +348,16 @@ func scanLift(row interface{ Scan(...any) error }, l *CarryLift) error {
 }
 
 // LiftCarry writes a lift of root's merge floor. It returns ErrConflict
-// when the tree is already lifted.
+// when the tree is already lifted, and ErrCarryChanged as checkSeen does.
 func (d *DB) LiftCarry(ctx context.Context, l CarryLift) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin carry lift: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = checkSeen(ctx, tx, l.MemberID, l.RootRunID, l.Seen); err != nil {
+		return err
+	}
 	var newest CarryLift
 	err = scanLift(tx.QueryRowContext(ctx, newestLiftQuery, l.MemberID, l.RootRunID), &newest)
 	switch {
@@ -268,6 +374,9 @@ func (d *DB) LiftCarry(ctx context.Context, l CarryLift) error {
 		l.MemberID, l.RootRunID, l.LiftedAt.UnixNano(), l.LiftedBy, l.LiftedDevice); err != nil {
 		return fmt.Errorf("store: carry lift: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err = advanceMark(ctx, tx, l.MemberID, l.RootRunID); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit carry lift: %w", err)
 	}
@@ -275,17 +384,34 @@ func (d *DB) LiftCarry(ctx context.Context, l CarryLift) error {
 }
 
 // UndoCarryLift ends root's lift. It returns ErrNotFound when the tree is
-// not lifted.
-func (d *DB) UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+// not lifted, and ErrCarryChanged as checkSeen does for seen.
+func (d *DB) UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time, seen *int) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin undo carry lift: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = checkSeen(ctx, tx, member, root, seen); err != nil {
+		return err
+	}
+	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE carry_lifts SET undone_at = ?, undone_by = ?, undone_device = ?
 		WHERE member_id = ? AND root_run_id = ? AND undone_at IS NULL
 			AND lifted_at = (SELECT MAX(lifted_at) FROM carry_lifts WHERE member_id = ? AND root_run_id = ?)`,
 		at.UnixNano(), by, device, member, root, member, root))
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if err != nil {
 		return fmt.Errorf("store: undo carry lift: %w", err)
 	}
-	return err
+	if err = advanceMark(ctx, tx, member, root); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit undo carry lift: %w", err)
+	}
+	return nil
 }
 
 // CarryLifted returns root's newest lift and whether it holds.
@@ -347,21 +473,24 @@ func (d *DB) InsertCarryRefusal(ctx context.Context, r *CarryRefusal) error {
 
 const carryRequestColumns = `id, run_id, workspace_id, kind, ref, old, new, pr_number,
 	repository, head, base, login, merge_method, state,
-	created_at, decided_at, decided_by, decided_device, result`
+	created_at, decided_at, decided_by, decided_device, result, pushes, first_pushed_at, failed`
 
 func scanCarryRequest(row interface{ Scan(...any) error }) (*CarryRequest, error) {
 	var r CarryRequest
 	var created int64
-	var decided sql.NullInt64
+	var decided, first sql.NullInt64
 	var by, device sql.NullString
 	if err := row.Scan(&r.ID, &r.RunID, &r.WorkspaceID, &r.Kind, &r.Ref, &r.Old, &r.New, &r.PRNumber,
 		&r.Repository, &r.Head, &r.Base, &r.Login, &r.MergeMethod, &r.State,
-		&created, &decided, &by, &device, &r.Result); err != nil {
+		&created, &decided, &by, &device, &r.Result, &r.Pushes, &first, &r.Failed); err != nil {
 		return nil, err
 	}
 	r.CreatedAt = time.Unix(0, created)
 	if decided.Valid {
 		r.DecidedAt = time.Unix(0, decided.Int64)
+	}
+	if first.Valid {
+		r.FirstPushedAt = time.Unix(0, first.Int64)
 	}
 	r.DecidedBy, r.DecidedDevice = domain.MemberID(by.String), device.String
 	return &r, nil
@@ -406,6 +535,37 @@ func (d *DB) ReplaceCarryRequest(ctx context.Context, old string, r *CarryReques
 	})
 }
 
+func (d *DB) ReplaceCarryMerges(ctx context.Context, r *CarryRequest, result string, at time.Time) ([]CarryRequest, error) {
+	var gone []CarryRequest
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `UPDATE carry_requests SET state = 'withdrawn', result = ?, decided_at = ?
+			WHERE run_id = ? AND kind = 'merge' AND state = 'waiting' AND repository = ? AND pr_number = ?
+			RETURNING `+carryRequestColumns, result, at.UnixNano(), r.RunID, r.Repository, r.PRNumber)
+		if err != nil {
+			return fmt.Errorf("store: withdraw carry merge requests: %w", err)
+		}
+		defer rows.Close() //nolint:errcheck // closed again after the scan
+		for rows.Next() {
+			w, serr := scanCarryRequest(rows)
+			if serr != nil {
+				return fmt.Errorf("store: withdraw carry merge requests: %w", serr)
+			}
+			gone = append(gone, *w)
+		}
+		if err = rows.Err(); err != nil {
+			return fmt.Errorf("store: withdraw carry merge requests: %w", err)
+		}
+		if err = rows.Close(); err != nil {
+			return fmt.Errorf("store: withdraw carry merge requests: %w", err)
+		}
+		return insertCarryRequest(ctx, tx, r)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gone, nil
+}
+
 func insertCarryRequest(ctx context.Context, db interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }, r *CarryRequest) error {
@@ -415,10 +575,10 @@ func insertCarryRequest(ctx context.Context, db interface {
 	}
 	if _, err = db.ExecContext(ctx,
 		`INSERT INTO carry_requests (id, run_id, workspace_id, kind, ref, old, new, pr_number,
-			repository, head, base, login, merge_method, state, created_at, result)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
+			repository, head, base, login, merge_method, state, created_at, result, failed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)`,
 		id, r.RunID, r.WorkspaceID, r.Kind, r.Ref, r.Old, r.New, r.PRNumber,
-		r.Repository, r.Head, r.Base, r.Login, r.MergeMethod, r.CreatedAt.UnixNano(), r.Result); err != nil {
+		r.Repository, r.Head, r.Base, r.Login, r.MergeMethod, r.CreatedAt.UnixNano(), r.Result, r.Failed); err != nil {
 		return fmt.Errorf("store: create carry request: %w", err)
 	}
 	r.ID, r.State = id, "waiting"
@@ -452,15 +612,6 @@ func (d *DB) WaitingCarryRequest(ctx context.Context, key CarryRequest) (*CarryR
 		return nil, fmt.Errorf("store: read carry request: %w", err)
 	}
 	return r, nil
-}
-
-func (d *DB) SetCarryRequestCommits(ctx context.Context, id, old, head string) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE carry_requests SET old = ?, new = ? WHERE id = ? AND state = 'waiting'`, old, head, id))
-	if err != nil {
-		return fmt.Errorf("store: set carry request commits: %w", err)
-	}
-	return nil
 }
 
 // DecideCarryRequest moves a waiting request to state. It returns
@@ -533,6 +684,90 @@ func (d *DB) carryRewrite(ctx context.Context, what, query string, run domain.Ru
 	return id, nil
 }
 
+func (d *DB) ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore time.Time) (string, error) {
+	var id string
+	err := d.db.QueryRowContext(ctx,
+		`UPDATE carry_requests SET state = 'done', result = 'started' WHERE id = (`+newestStart+`)
+			AND state = 'allowed' AND decided_at >= ?2 RETURNING id`, run, notBefore.UnixNano()).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: consume carry start: %w", err)
+	}
+	return id, nil
+}
+
+// newestStart selects the id of run ?1's newest start request, the one a
+// start takes and a new start request reuses.
+const newestStart = `SELECT id FROM carry_requests WHERE run_id = ?1 AND kind = 'unconfined_start'
+	ORDER BY created_at DESC, rowid DESC LIMIT 1`
+
+// RaiseCarryStart is CarryStore.RaiseCarryStart, in one transaction.
+func (d *DB) RaiseCarryStart(ctx context.Context, r *CarryRequest, notBefore time.Time) (bool, string, error) {
+	stored, replaced := false, ""
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		current, err := scanCarryRequest(tx.QueryRowContext(ctx,
+			`SELECT `+carryRequestColumns+` FROM carry_requests WHERE id = (`+newestStart+`)
+			AND (state = 'waiting' OR state = 'allowed' AND decided_at >= ?2)`, r.RunID, notBefore.UnixNano()))
+		switch {
+		case err == nil && current.State == "waiting" && current.Result != r.Result:
+			if _, err = tx.ExecContext(ctx, `UPDATE carry_requests SET state = 'withdrawn', result = 'replaced', decided_at = ? WHERE id = ?`,
+				r.CreatedAt.UnixNano(), current.ID); err != nil {
+				return err
+			}
+			replaced, r.CreatedAt = current.ID, current.CreatedAt
+		case err == nil:
+			*r = *current
+			return nil
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		stored = true
+		return insertCarryRequest(ctx, tx, r)
+	})
+	if err != nil {
+		return false, "", fmt.Errorf("store: raise carry start request: %w", err)
+	}
+	return stored, replaced, nil
+}
+
+func (d *DB) FailCarryStart(ctx context.Context, run domain.RunID, failed string) error {
+	if _, err := d.db.ExecContext(ctx,
+		`UPDATE carry_requests SET state = 'failed', failed = ? WHERE id = (
+			SELECT id FROM carry_requests WHERE run_id = ? AND kind = 'unconfined_start' AND state = 'done'
+			ORDER BY decided_at DESC, rowid DESC LIMIT 1)`, failed, run); err != nil {
+		return fmt.Errorf("store: mark the taken carry start failed: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) NewestCarryStart(ctx context.Context, run domain.RunID, since time.Time) (*CarryRequest, error) {
+	r, err := scanCarryRequest(d.db.QueryRowContext(ctx,
+		`SELECT `+carryRequestColumns+` FROM carry_requests
+		WHERE run_id = ? AND kind = 'unconfined_start' AND created_at >= ?
+		ORDER BY created_at DESC, rowid DESC LIMIT 1`, run, since.UnixNano()))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: read the newest carry start request: %w", err)
+	}
+	return r, nil
+}
+
+// SetCarryRequestPushes records that request id was pushed pushes times,
+// the first at first; a count already that high stays, and so does a
+// first time already kept.
+func (d *DB) SetCarryRequestPushes(ctx context.Context, id string, pushes int, first time.Time) error {
+	if _, err := d.db.ExecContext(ctx,
+		`UPDATE carry_requests SET pushes = ?1, first_pushed_at = COALESCE(first_pushed_at, ?2) WHERE id = ?3 AND pushes < ?1`,
+		pushes, first.UnixNano(), id); err != nil {
+		return fmt.Errorf("store: record the pushes of carry request %s: %w", id, err)
+	}
+	return nil
+}
+
 // StaleCarryForcePushes withdraws run's waiting or allowed force-push
 // requests for ref as stale and returns them.
 func (d *DB) StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error) {
@@ -548,6 +783,13 @@ func (d *DB) WithdrawCarryRequests(ctx context.Context, run domain.RunID, at tim
 	return d.queryCarryRequests(ctx, "withdraw carry requests",
 		`UPDATE carry_requests SET state = 'withdrawn', result = 'closed', decided_at = COALESCE(decided_at, ?)
 		WHERE run_id = ? AND state IN ('waiting', 'allowed')
+		RETURNING `+carryRequestColumns, at.UnixNano(), run)
+}
+
+func (d *DB) WithdrawCarryStarts(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error) {
+	return d.queryCarryRequests(ctx, "withdraw carry start requests",
+		`UPDATE carry_requests SET state = 'withdrawn', decided_at = COALESCE(decided_at, ?)
+		WHERE run_id = ? AND kind = 'unconfined_start' AND state IN ('waiting', 'allowed')
 		RETURNING `+carryRequestColumns, at.UnixNano(), run)
 }
 

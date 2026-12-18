@@ -499,7 +499,33 @@ func (s *Server) runEvidenceList(ctx context.Context, member domain.MemberID, ra
 	for i := range result.Packets {
 		result.Packets[i] = assistantPacket(ctx, result.Packets[i])
 	}
+	if err = s.wirePackets(ctx, member, result.Packets); err != nil {
+		return nil, rpcError(err)
+	}
 	return result, nil
+}
+
+// wirePackets puts in each packet, in place of what a carried session wrote
+// that member's agent does not read, the line (carry.Reads.WirePacket).
+func (s *Server) wirePackets(ctx context.Context, member domain.MemberID, packets []protocol.EvidencePacket) error {
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if reads == nil {
+		return nil
+	}
+	parents := map[domain.RunID]domain.RunID{}
+	for i := range packets {
+		id := domain.RunID(packets[i].RunID)
+		parent, ok := parents[id]
+		if !ok {
+			run, err := s.cfg.Store.GetRun(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read the session of evidence packet %s: %w", packets[i].ID, err)
+			}
+			parent, parents[id] = run.ParentRunID, run.ParentRunID
+		}
+		reads.WirePacket(ctx, &packets[i], parent)
+	}
+	return nil
 }
 
 // assistantPacket is packet as the caller may read it: the Assistant reads
@@ -519,7 +545,7 @@ func assistantPacket(ctx context.Context, packet protocol.EvidencePacket) protoc
 	return packet
 }
 
-func (s *Server) runEvidenceGet(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runEvidenceGet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	ev, perr := s.evidence()
 	if perr != nil {
 		return nil, perr
@@ -535,10 +561,14 @@ func (s *Server) runEvidenceGet(ctx context.Context, _ domain.MemberID, raw json
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RunEvidenceGetResult{Packet: assistantPacket(ctx, packet)}, nil
+	packets := []protocol.EvidencePacket{assistantPacket(ctx, packet)}
+	if err = s.wirePackets(ctx, member, packets); err != nil {
+		return nil, rpcError(err)
+	}
+	return protocol.RunEvidenceGetResult{Packet: packets[0]}, nil
 }
 
-func (s *Server) runEvidencePatch(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runEvidencePatch(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	ev, perr := s.evidence()
 	if perr != nil {
 		return nil, perr
@@ -557,14 +587,21 @@ func (s *Server) runEvidencePatch(ctx context.Context, _ domain.MemberID, raw js
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
+	if refusal := s.transcriptRefusal(ctx, member, domain.RunID(packet.RunID)); refusal != nil {
+		return nil, refusal
+	}
 	patch, err := ev.RenderPatch(ctx, domain.WorkspaceID(p.WorkspaceID), p.PacketID, p.MaxBytes)
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RunEvidencePatchResult{Packet: assistantPacket(ctx, packet), Patch: patch.Text, Truncated: patch.Truncated}, nil
+	packets := []protocol.EvidencePacket{assistantPacket(ctx, packet)}
+	if err = s.wirePackets(ctx, member, packets); err != nil {
+		return nil, rpcError(err)
+	}
+	return protocol.RunEvidencePatchResult{Packet: packets[0], Patch: patch.Text, Truncated: patch.Truncated}, nil
 }
 
-func (s *Server) runEvidenceTranscript(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runEvidenceTranscript(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	ev, perr := s.evidence()
 	if perr != nil {
 		return nil, perr
@@ -583,11 +620,18 @@ func (s *Server) runEvidenceTranscript(ctx context.Context, _ domain.MemberID, r
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
+	packets := []protocol.EvidencePacket{assistantPacket(ctx, packet)}
+	if err = s.wirePackets(ctx, member, packets); err != nil {
+		return nil, rpcError(err)
+	}
+	if line := s.cfg.Carry.Reads(carryViewer(ctx, member)).Line(ctx, domain.RunID(packet.RunID)); line != "" {
+		return protocol.RunEvidenceTranscriptResult{Packet: packets[0], DataBase64: base64.StdEncoding.EncodeToString([]byte(line))}, nil
+	}
 	data, truncated, err := ev.ReadTranscript(ctx, domain.WorkspaceID(p.WorkspaceID), p.PacketID, p.MaxBytes)
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RunEvidenceTranscriptResult{Packet: assistantPacket(ctx, packet), DataBase64: base64.StdEncoding.EncodeToString(data), Truncated: truncated}, nil
+	return protocol.RunEvidenceTranscriptResult{Packet: packets[0], DataBase64: base64.StdEncoding.EncodeToString(data), Truncated: truncated}, nil
 }
 
 func validateCollaborationPage(before string, limit int) *protocol.Error {

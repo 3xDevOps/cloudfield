@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -371,6 +373,9 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 type methodHandler func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error)
 
 var methodHandlers = map[string]methodHandler{}
+
+// Methods returns the name of every method the control channel serves.
+func Methods() []string { return slices.Sorted(maps.Keys(methodHandlers)) }
 
 // registerMethod adds a control-channel handler. Call from init() so later
 // waves can add methods without editing a central map.

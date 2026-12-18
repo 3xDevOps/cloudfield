@@ -21,6 +21,8 @@ const interactiveControlQueueSize = 16
 
 var errInteractiveControlQueueFull = errors.New("sshd: interactive control queue full")
 
+var errTranscriptRefused = errors.New("sshd: the session's output is refused to this reader")
+
 // attachConn is the ordered io.ReadWriter handed to PTY host attachments.
 type attachConn struct {
 	ch                subsystemConn
@@ -48,6 +50,8 @@ type attachConn struct {
 	sent              bool
 	first             chan struct{}
 	writeErr          error
+	refuse            func() *protocol.Error
+	refused           *protocol.Error
 }
 
 func newAttachConn(ch subsystemConn, r *bufio.Reader, ack any, framed bool, beforeAck func() error) *attachConn {
@@ -170,6 +174,9 @@ func (c *attachConn) setReplayLocked(n int) {
 func (c *attachConn) WriteReplay(replay io.Reader, bytes int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.refuseLocked(); err != nil {
+		return err
+	}
 	c.setReplayLocked(bytes)
 	c.sendOKLocked()
 	if c.writeErr != nil {
@@ -250,6 +257,35 @@ func writeTerminalReplay(w io.Writer, replay io.Reader, bytes int, framed bool) 
 		remaining -= read
 	}
 	return nil
+}
+
+// refuseLocked ends the stream when refuse refuses it: before the ack the
+// refusal is the attach's answer (refusal); after it, the stream carries
+// its message, as a control record when framed, and nothing more.
+func (c *attachConn) refuseLocked() error {
+	if c.refuse == nil || c.writeErr != nil {
+		return nil
+	}
+	perr := c.refuse()
+	if perr == nil {
+		return nil
+	}
+	c.refused, c.writeErr = perr, errTranscriptRefused
+	if !c.sent {
+		return c.writeErr
+	}
+	if c.framed {
+		_ = protocol.WriteTerminalControl(c.ch, protocol.DashAttachControl{Type: protocol.DashAttachControlFrame, Code: perr.Code, Error: perr.Message})
+	} else {
+		_, _ = io.WriteString(c.ch, perr.Message+"\r\n")
+	}
+	return c.writeErr
+}
+
+func (c *attachConn) refusal() *protocol.Error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.refused
 }
 
 func (c *attachConn) okSent() bool {
@@ -386,6 +422,9 @@ func (c *attachConn) Close() error {
 func (c *attachConn) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.refuseLocked(); err != nil {
+		return 0, err
+	}
 	c.sendOKLocked()
 	if c.writeErr != nil {
 		return 0, c.writeErr

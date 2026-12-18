@@ -75,6 +75,9 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		turn := origin.ForGrant(entry != "")
 		d, derr := s.authority(ctx, grant.Call{Origin: turn, Member: m.id, Method: c.Method,
 			Params: c.Params, Confirmed: true, OtherMember: c.OtherMember})
+		if d.Kind == grant.CardOnly {
+			c.NotAlone = d.NotAlone
+		}
 		d = s.privateReadGate(ctx, m, &c, d)
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
@@ -316,7 +319,7 @@ func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protoco
 	if err := s.noteAction(ctx, conv, m, a, fmt.Sprintf("%s passed without a card: your grant covers %s.", c.Method, d.Capability)); err != nil {
 		return false, fmt.Errorf("record the approval: %w", err)
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: turn.Name, NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion}, entry)
+	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: turn.Name, NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion, Judged: d.Judged}, entry)
 	return true, nil
 }
 

@@ -63,7 +63,7 @@ func TestAutoAnswerOnlyWhileTheChooserCouldAnswer(t *testing.T) {
 	select {
 	case ev := <-sub.Events():
 		note, isNote := ev.Payload.(events.TimelinePayload)
-		if !isNote || ev.RunID != run.ID || !strings.Contains(note.Message, "allowed automatically") ||
+		if !isNote || ev.RunID != run.ID || !note.AgentNamed || !strings.Contains(note.Message, "allowed automatically") ||
 			!strings.Contains(note.Message, "Bob") || !strings.HasSuffix(note.Message, req.Title) {
 			t.Fatalf("timeline entry = %+v", ev)
 		}
