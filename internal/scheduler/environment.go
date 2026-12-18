@@ -257,10 +257,21 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		// carried home, which holds less.
 		layered := scoped && !confined
 		var scope homeScope
+		var known map[string][]string
+		if s.cfg.ScopedSessions {
+			if known, err = s.agentLogins(ctx, member.ID); err != nil {
+				return nil, err
+			}
+		}
 		switch {
 		case layered:
-			if scope, err = scopeFor(profile, purpose == EnvironmentPurposeLogin, run.AccountLogin.Added()); err != nil {
+			if scope, err = scopeFor(profile, purpose == EnvironmentPurposeLogin, run.AccountLogin.Added(), isolated, known); err != nil {
 				return nil, err
+			}
+			if purpose == EnvironmentPurposeRun && !run.AccountLogin.Added() {
+				if err = s.scopedOwnerLogin(member.ID, profile); err != nil {
+					return nil, err
+				}
 			}
 			if homeMount, err = s.scopedHomeLayer(ctx, run, purpose, home, user); err != nil {
 				return nil, err
@@ -290,7 +301,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		plan.Emptied = view.Emptied
 		confineGitConfig(env, home, confined)
 		if s.cfg.ScopedSessions && purpose == EnvironmentPurposeTerminal {
-			hidden, hiddenErr := terminalHidden(homePath, home)
+			hidden, hiddenErr := terminalHidden(homePath, home, known)
 			if hiddenErr != nil {
 				return nil, hiddenErr
 			}
@@ -301,7 +312,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		if layered {
 			plan.Emptied = carry.ClearForgeTokens(env)
 			confineGitConfig(env, home, true)
-			exports, exportErr := s.scopedHomeMounts(member.ID, scope, profile, homePath, home)
+			layer := ""
+			if purpose == EnvironmentPurposeRun {
+				layer = homeMount.HostPath
+			}
+			exports, exportErr := s.scopedHomeMounts(member.ID, scope, profile, homePath, home, layer)
 			if exportErr != nil {
 				return nil, exportErr
 			}
@@ -442,7 +457,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
 			}
 		}
-		if s.ompFront != nil && purpose != EnvironmentPurposeLogin && !confined {
+		// With scoped sessions only omp's own sessions reach the broker,
+		// which serves the member's omp logins to whoever holds its socket.
+		if s.ompFront != nil && purpose != EnvironmentPurposeLogin && !confined && (!s.cfg.ScopedSessions || purpose == EnvironmentPurposeRun && profile.LoginBroker) {
 			broker, brokerErr := s.ompBrokerMount(member.ID, run, profile, home, env)
 			if brokerErr != nil {
 				return nil, brokerErr

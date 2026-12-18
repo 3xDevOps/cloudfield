@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,7 +20,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -71,6 +74,9 @@ func fromHome(t *testing.T, plan *EnvironmentPlan, homes string) map[string]bool
 			if m.ContainerPath != filepath.Join(plan.Home, m.Subpath) {
 				t.Errorf("~/%s is mounted at %s", m.Subpath, m.ContainerPath)
 			}
+			if !m.NoSymlinks {
+				t.Errorf("the mount of ~/%s follows symlinks", m.Subpath)
+			}
 			out[m.Subpath] = m.ReadOnly
 		}
 	}
@@ -83,7 +89,8 @@ func TestAScopedSessionSeesOnlyItsAgentOfTheHome(t *testing.T) {
 		".claude/.credentials.json", ".claude/settings.json", ".claude/skills/review/SKILL.md", ".claude/projects/p/c.jsonl",
 		".claude/.config.json", ".claude.json", ".claude/backups/.claude.json.backup.1", ".codex/auth.json", ".codex/config.toml", ".ssh/id_ed25519", ".gnupg/key", ".config/gh/hosts.yml",
 		".netrc", ".bashrc", ".local/bin/claude", ".local/bin/tool", ".local/share/claude/versions/1", ".local/share/opencode/auth.json")
-	if err := os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte("[user]\n\tname = Test Member\n"), 0o600); err != nil {
+	const gitConfig = "[user]\n\tname = Test Member\n"
+	if err := os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte(gitConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(homePath, ".claude", ".config.json"), []byte(`{"oauthAccount":{"emailAddress":"member@example.com"}}`), 0o600); err != nil {
@@ -112,7 +119,7 @@ func TestAScopedSessionSeesOnlyItsAgentOfTheHome(t *testing.T) {
 	got := fromHome(t, plan, s.cfg.Homes.Root())
 	want := map[string]bool{
 		".claude/.credentials.json": false, ".claude/projects": false, ".claude/file-history": false,
-		".claude/settings.json": true, ".claude/skills": true, ".gitconfig": true,
+		".claude/settings.json": true, ".claude/skills": true,
 		".local/bin": true, ".local/share/claude": true,
 	}
 	for rel, readOnly := range want {
@@ -129,6 +136,18 @@ func TestAScopedSessionSeesOnlyItsAgentOfTheHome(t *testing.T) {
 		return m.Subpath == ".claude/.credentials.json" && m.Kind == runtime.MountPinned
 	}) {
 		t.Error("the agent's login file is not pinned")
+	}
+	// Its git configuration is a copy made at the plan: what the member's
+	// file holds later does not reach it.
+	copied := runtime.Mount{HostPath: filepath.Join(s.scratchRoot(), "run-1", scopedGitConfigName), ContainerPath: "/root/.gitconfig", ReadOnly: true}
+	if !slices.Contains(plan.Mounts, copied) {
+		t.Fatalf("the session has no copy of ~/.gitconfig at %s: %+v", copied.HostPath, plan.Mounts)
+	}
+	if err = os.WriteFile(filepath.Join(homePath, ".gitconfig"), []byte("[credential]\n\thelper = store\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if data, readErr := os.ReadFile(copied.HostPath); readErr != nil || string(data) != gitConfig {
+		t.Fatalf("the session's git configuration reads %q, %v after the member's changed", data, readErr)
 	}
 	config := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.claude/.claude.json" })
 	if config < 0 || !strings.HasPrefix(plan.Mounts[config].HostPath, s.accountConfigRoot()) || plan.Env["CLAUDE_CONFIG_DIR"] != "/root/.claude" {
@@ -147,6 +166,7 @@ func TestAScopedSessionLeavesOutAGitConfigThatCouldWidenIt(t *testing.T) {
 		"an extra header":        "[http]\n\textraheader = Authorization: Basic bWFkZS11cA==\n",
 		"an include that has it": "[include]\n\tpath = ~/.gitconfig-more\n",
 		"an unreadable include":  "[include]\n\tpath = /etc/gitconfig-elsewhere\n",
+		"a quoted include":       "[include]\n\tpath = \"~/.gitconfig-more\" ; made up\n",
 		"a symlink":              "",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -171,23 +191,31 @@ func TestAScopedSessionLeavesOutAGitConfigThatCouldWidenIt(t *testing.T) {
 					t.Errorf("~/%s is in the session", rel)
 				}
 			}
+			if slices.ContainsFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.gitconfig" }) {
+				t.Error("the session has a git configuration")
+			}
+			// An earlier plan's copy does not outlive the file it copied.
+			if _, statErr := os.Lstat(filepath.Join(s.scratchRoot(), "run-1", scopedGitConfigName)); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("a copy of the git configuration is kept: %v", statErr)
+			}
 		})
 	}
 }
 
 // Two agents may keep their logins under one folder, which is then one
-// agent's settings folder: the other's login stays out.
+// agent's settings folder: the other's login stays out, also where the
+// other agent is one the server or the member defined.
 func TestAScopedSessionNeverSeesAnotherAgentsLoginInItsSettings(t *testing.T) {
 	t.Parallel()
-	s, member, _ := scopedScheduler(t, ".gemini/oauth_creds.json", ".gemini/settings.json",
-		".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-cli/state.json")
-	profile := harness.Profile{Name: "agent", CredentialPaths: []string{".gemini/oauth_creds.json"}, LocalRoot: ".gemini", Conversations: []string{".gemini/sessions"}}
+	s, member, _ := scopedScheduler(t, ".agent/login.json", ".agent/settings.json", ".agent/other/token", ".agent/other/state.json", ".codex/auth.json")
+	s.harnesses = map[string]HarnessSpec{"other": {CredentialPaths: []string{"~/.agent/other/token"}}}
+	profile := harness.Profile{Name: "agent", CredentialPaths: []string{".agent/login.json"}, LocalRoot: ".agent", Conversations: []string{".agent/sessions"}}
 	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, &domain.Workspace{ID: "ws"}, member, profile, EnvironmentPurposeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := fromHome(t, plan, s.cfg.Homes.Root())
-	want := map[string]bool{".gemini/oauth_creds.json": false, ".gemini/sessions": false, ".gemini/settings.json": true, ".gemini/antigravity-cli/state.json": true}
+	want := map[string]bool{".agent/login.json": false, ".agent/sessions": false, ".agent/settings.json": true, ".agent/other/state.json": true}
 	if len(got) != len(want) {
 		t.Fatalf("mounted %v, want %v", got, want)
 	}
@@ -196,10 +224,214 @@ func TestAScopedSessionNeverSeesAnotherAgentsLoginInItsSettings(t *testing.T) {
 			t.Errorf("~/%s: mounted %v read-only %v, want read-only %v", rel, ok, ro, readOnly)
 		}
 	}
-	inside := harness.Profile{Name: "agent", CredentialPaths: []string{".gemini"}}
-	_, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-2"}, &domain.Workspace{ID: "ws"}, member, inside, EnvironmentPurposeRun)
-	if !errors.Is(err, ErrScopedSessions) {
-		t.Fatalf("a login folder that holds another agent's login: %v, want a refusal", err)
+	for name, paths := range map[string][]string{
+		"a login folder that holds another agent's login": {".agent"},
+		"another agent's login file":                      {".codex/auth.json"},
+		"a folder inside another agent's login":           {".omp/agent/mine"},
+		"a GitHub login":                                  {".config/gh/hosts.yml"},
+		"the SSH keys":                                    {".ssh"},
+	} {
+		claims := harness.Profile{Name: "agent", CredentialPaths: paths}
+		_, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-2"}, &domain.Workspace{ID: "ws"}, member, claims, EnvironmentPurposeRun)
+		if !errors.Is(err, ErrScopedSessions) {
+			t.Errorf("%s as an agent's login: %v, want a refusal", name, err)
+		}
+	}
+}
+
+// An agent a member defined keeps its login where the definition says: no
+// other agent's session gets it, and the terminal hides it.
+func TestAMemberDefinedAgentsLoginStaysItsOwn(t *testing.T) {
+	t.Parallel()
+	s, _, _ := scopedScheduler(t)
+	db := s.cfg.Store.(*store.DB)
+	member := &domain.Member{DisplayName: "Made Up", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := db.CreateMember(t.Context(), member); err != nil {
+		t.Fatal(err)
+	}
+	homePath, err := s.cfg.Homes.Path(member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".claude/.credentials.json", ".claude/tools/mine/token", ".claude/tools/mine/notes"} {
+		if err = os.MkdirAll(filepath.Dir(filepath.Join(homePath, name)), 0o700); err == nil {
+			err = os.WriteFile(filepath.Join(homePath, name), []byte("made-up "+name+"\n"), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	blob, err := json.Marshal(harness.Definition{Name: "mine", TUIArgs: []string{"mine"}, CredentialPaths: []string{"~/.claude/tools/mine/token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.UpsertHarnessDefinition(t.Context(), &store.HarnessDefinition{MemberID: member.ID, Name: "mine", Definition: blob}); err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := harness.Lookup("claude")
+	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fromHome(t, plan, s.cfg.Homes.Root())
+	if _, notes := got[".claude/tools/mine/notes"]; !notes {
+		t.Errorf("the Claude session lost its own files beside the other agent's login: %v", got)
+	}
+	for rel := range got {
+		if rel == ".claude/tools/mine/token" || rel == ".claude/tools/mine" || rel == ".claude/tools" || rel == ".claude" {
+			t.Errorf("the Claude session mounts ~/%s, which holds the login of an agent the member defined", rel)
+		}
+	}
+	terminal, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden := terminal.Mounts[0].HiddenPaths(); !slices.Contains(hidden, ".claude/tools/mine/token") {
+		t.Errorf("the terminal does not hide the member-defined agent's login: %v", hidden)
+	}
+}
+
+// A login another session does not get may have a second name in what this
+// one mounts: the session does not start.
+func TestAScopedSessionDoesNotStartBesideALoginWithAnotherName(t *testing.T) {
+	t.Parallel()
+	s, member, homePath := scopedScheduler(t, ".claude/.credentials.json", ".claude/skills/review/SKILL.md", ".codex/auth.json", ".ssh/id_ed25519")
+	claude, _ := harness.Lookup("claude")
+	start := func() error {
+		_, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+		return err
+	}
+	if err := start(); err != nil {
+		t.Fatalf("over a plain home: %v", err)
+	}
+	for _, login := range []string{".codex/auth.json", ".ssh/id_ed25519"} {
+		second := filepath.Join(homePath, ".claude/skills/review/notes")
+		if err := os.Link(filepath.Join(homePath, login), second); err != nil {
+			t.Fatal(err)
+		}
+		if err := start(); !errors.Is(err, ErrScopedSessions) {
+			t.Errorf("with a second name for ~/%s among the session's files: %v, want a refusal", login, err)
+		}
+		if err := os.Remove(second); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Copilot's login is a GitHub login, which no scoped session holds: it
+// does not start, where it would start signed out or on the member's login.
+func TestAScopedSessionRefusesAnAgentWhoseLoginIsAGitHubLogin(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".copilot/config.json")
+	copilot, _ := harness.Lookup("copilot")
+	_, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1"}, &domain.Workspace{ID: "ws"}, member, copilot, EnvironmentPurposeRun)
+	if !errors.Is(err, ErrScopedSessions) || !strings.Contains(err.Error(), "cannot run copilot: its login is a GitHub login, which a scoped session never holds") {
+		t.Fatalf("a scoped Copilot session: %v, want a refusal that says why", err)
+	}
+}
+
+// The omp broker serves a member's omp logins to whoever holds its socket:
+// with scoped sessions only an omp session has one.
+func TestOnlyAScopedOmpSessionReachesTheOmpBroker(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json", ".omp/agent/agent.db")
+	s.useOMPBroker(ompbroker.NewManager(ompbroker.Config{Dir: t.TempDir()}))
+	if s.ompFront == nil {
+		t.Fatal("no omp broker to keep from a session")
+	}
+	reaches := func(profile harness.Profile, purpose EnvironmentPurpose) bool {
+		t.Helper()
+		var run *domain.Run
+		var ws *domain.Workspace
+		if purpose == EnvironmentPurposeRun {
+			run, ws = &domain.Run{ID: domain.RunID("run-" + profile.Name), MemberID: member.ID}, &domain.Workspace{ID: "ws"}
+		}
+		plan, err := s.BuildEnvironmentPlan(context.Background(), run, ws, member, profile, purpose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan.Env["OMP_AUTH_BROKER_URL"] != "" || slices.ContainsFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == ompBrokerDir })
+	}
+	claude, _ := harness.Lookup("claude")
+	omp, _ := harness.Lookup("omp")
+	if reaches(claude, EnvironmentPurposeRun) {
+		t.Error("a scoped Claude session reaches the omp broker")
+	}
+	if reaches(harness.Profile{}, EnvironmentPurposeTerminal) {
+		t.Error("a scoped terminal reaches the omp broker")
+	}
+	if !reaches(omp, EnvironmentPurposeRun) {
+		t.Error("a scoped omp session does not reach its broker")
+	}
+}
+
+// Claude Code's Console sign-in is kept outside its login file. No other
+// agent's session and no terminal sees it, and a Claude session that has
+// only that sign-in does not start signed out.
+func TestAScopedSessionNeverHoldsTheConsoleSignIn(t *testing.T) {
+	t.Parallel()
+	s, member, homePath := scopedScheduler(t, ".codex/auth.json", ".config/anthropic/configs/default.json", ".config/anthropic/credentials/default.json")
+	for name, content := range map[string]string{
+		"configs/default.json":     `{"authentication":{"type":"user_oauth"}}`,
+		"credentials/default.json": `{"access_token":"made-up","refresh_token":"made-up"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(homePath, ".config/anthropic", name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	codex, _ := harness.Lookup("codex")
+	plan, err := s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID}, &domain.Workspace{ID: "ws"}, member, codex, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel := range fromHome(t, plan, s.cfg.Homes.Root()) {
+		if strings.HasPrefix(rel, ".config") {
+			t.Errorf("a Codex session mounts ~/%s", rel)
+		}
+	}
+	terminal, err := s.BuildEnvironmentPlan(context.Background(), nil, nil, member, harness.Profile{}, EnvironmentPurposeTerminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden := terminal.Mounts[0].HiddenPaths(); !slices.Contains(hidden, ".config/anthropic") {
+		t.Errorf("the terminal does not hide the Console sign-in: %v", hidden)
+	}
+	if own, ownErr := s.cfg.Homes.OwnerLogin(member.ID, "claude"); ownErr != nil || own == nil {
+		t.Fatalf("the made-up Console profile does not read as a sign-in: %v, %v", own, ownErr)
+	}
+	claude, _ := harness.Lookup("claude")
+	_, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-2", MemberID: member.ID}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun)
+	if !errors.Is(err, ErrScopedSessions) || !strings.Contains(err.Error(), "cloudfield agent login claude --as <name> --console") {
+		t.Fatalf("a Claude session on a Console sign-in alone: %v, want a refusal that names the way out", err)
+	}
+}
+
+// An Isolated session's conversations stay in its own home: nothing it
+// writes reaches the member's, and a login kept as a folder is read-only.
+func TestAnIsolatedScopedSessionWritesNoConversationToTheHome(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t, ".claude/.credentials.json", ".claude/projects/p/c.jsonl", ".claude/settings.json", ".omp/agent/agent.db", ".omp/agent/sessions/s.jsonl")
+	for agent, login := range map[string]string{"claude": ".claude/.credentials.json", "omp": ".omp/agent"} {
+		profile, _ := harness.Lookup(agent)
+		run := &domain.Run{ID: domain.RunID("run-" + agent), MemberID: member.ID, Permission: domain.PermissionIsolated}
+		plan, err := s.BuildEnvironmentPlan(context.Background(), run, &domain.Workspace{ID: "ws"}, member, profile, EnvironmentPurposeRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := fromHome(t, plan, s.cfg.Homes.Root())
+		for rel, readOnly := range got {
+			if slices.ContainsFunc(profile.Conversations, func(c string) bool { return rel == c || strings.HasPrefix(rel, c+"/") }) {
+				t.Errorf("the Isolated %s session mounts the member's conversations at ~/%s", agent, rel)
+			}
+			if !readOnly && rel != ".claude/.credentials.json" {
+				t.Errorf("the Isolated %s session writes ~/%s of the member home", agent, rel)
+			}
+		}
+		if agent == "claude" {
+			if _, ok := got[login]; !ok {
+				t.Errorf("the Isolated %s session has no login: %v", agent, got)
+			}
+		}
 	}
 }
 
@@ -344,7 +576,7 @@ func TestAScopedTerminalHidesEveryCredential(t *testing.T) {
 		t.Fatalf("the terminal's home is %+v, want the member home, writable", home)
 	}
 	hidden := home.HiddenPaths()
-	for _, rel := range []string{".claude/.credentials.json", ".claude.json", ".claude/.config.json", ".claude/backups", ".codex/auth.json", ".ssh",
+	for _, rel := range []string{".claude/.credentials.json", ".claude.json", ".claude/.config.json", ".claude/backups", ".codex/auth.json", ".ssh", ".config/anthropic",
 		".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials", ".netrc", ".local/share/opencode/auth.json",
 		".docker/config.json", ".npmrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials.toml", ".gem/credentials", ".aws", ".azure",
 		".config/gcloud", ".kube/config", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub"} {
@@ -404,8 +636,9 @@ func TestAScopedTerminalHidesAGitConfigThatHoldsACredential(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(homePath, ".gitconfig.local"), []byte("[includeIf \"gitdir:~/work/\"]\n\tpath = work/gitconfig\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := hidden("[user]\n\tname = Made Up\n[include]\n\tpath = ~/.gitconfig.local\n\tpath = \"/root/.gitconfig.second\"\n")
-	for _, rel := range []string{".gitconfig", ".gitconfig.local", ".gitconfig.second", "work/gitconfig"} {
+	got := hidden("[user]\n\tname = Made Up\n[include]\n\tpath = ~/.gitconfig.local\n\tpath = \"/root/.gitconfig.second\"\n" +
+		"\tpath = \"~/.gitconfig.third\" # made up\n\tpath = ~/.gitconfig.fourth ; made up\n\tpath = \"~/.gitconfig \\\"fifth\\\"\"\n[include] path = ~/.gitconfig.sixth\n")
+	for _, rel := range []string{".gitconfig", ".gitconfig.local", ".gitconfig.second", ".gitconfig.third", ".gitconfig.fourth", `.gitconfig "fifth"`, ".gitconfig.sixth", "work/gitconfig"} {
 		if !slices.Contains(got, rel) {
 			t.Errorf("~/%s, a git configuration with or by an include, is not hidden from the terminal: %v", rel, got)
 		}
@@ -533,7 +766,7 @@ func TestScopedSessionsRefuseWhatTheyDoNotOffer(t *testing.T) {
 func TestScopeCheckRefusesAStrayHomeMount(t *testing.T) {
 	t.Parallel()
 	claude, _ := harness.Lookup("claude")
-	scope, err := scopeFor(claude, false, false)
+	scope, err := scopeFor(claude, false, false, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,5 +816,39 @@ func TestAScopedSessionStartsWithoutAWorkspacesGitHubLogin(t *testing.T) {
 	}
 	if plan.Env["KEPT"] != "1" || plan.Env["GIT_CONFIG_GLOBAL"] != "/root/.gitconfig" {
 		t.Fatalf("KEPT is %q and GIT_CONFIG_GLOBAL %q", plan.Env["KEPT"], plan.Env["GIT_CONFIG_GLOBAL"])
+	}
+}
+
+// A terminal left running by a server without scoped sessions shows the
+// whole home: the next server, with them on, removes it and starts another.
+func TestATerminalBuiltBeforeScopedSessionsIsReplaced(t *testing.T) {
+	t.Parallel()
+	for name, scoped := range map[string]bool{"scoped sessions turned on": true, "scoped sessions still off": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+			if err != nil {
+				t.Fatalf("EnsureTerminal: %v", err)
+			}
+			if err = e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			e.cfg.ScopedSessions, e.cfg.VMUnloadAfter = scoped, time.Hour
+			next := e.newScheduler(t, e.rt, newFakePTY())
+			startScheduler(t, next)
+			terminal, err := next.EnsureTerminal(t.Context(), e.member.ID)
+			if err != nil {
+				t.Fatalf("EnsureTerminal on the next server: %v", err)
+			}
+			_, gone := e.rt.get(runtime.ID(first.ContainerID))
+			if kept := terminal.ContainerID == first.ContainerID; kept == scoped || (gone != nil) != scoped {
+				t.Fatalf("the next server kept the terminal %v, and the first one reads %v; with scoped sessions %v", kept, gone, scoped)
+			}
+			info, err := e.rt.Inspect(t.Context(), runtime.ID(terminal.ContainerID))
+			if err != nil || strings.HasPrefix(info.Fingerprint, scopedTerminalMark) != scoped {
+				t.Fatalf("the terminal's fingerprint is %q, %v; with scoped sessions %v", info.Fingerprint, err, scoped)
+			}
+		})
 	}
 }

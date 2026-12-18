@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -17,22 +18,12 @@ const (
 
 // staysPausedLocked reports whether a scoped session's VM stays paused in
 // memory past its stop mark: a stop would lose the conversation of an agent
-// that does not resume one, or the request a person has yet to answer.
+// that does not resume one or has recorded none to resume, or the request a
+// person has yet to answer.
 // Caller holds s.mu.
 func (s *Scheduler) staysPausedLocked(e *supervised) bool {
-	return !s.resumes(e.harness) || len(e.pendingInputs) > 0 || len(e.sudo) > 0
-}
-
-// stopScoped is stopVMKeepingDisks for a scoped session, whose token no
-// stopped VM keeps: its next wake asks for a new one.
-func (s *Scheduler) stopScoped(ctx context.Context, entry *supervised, why, note string) error {
-	if err := s.stopVMKeepingDisks(ctx, entry, why, note); err != nil {
-		return err
-	}
-	if err := s.dropRepositoryToken(entry.runID); err != nil {
-		slog.Warn("scheduler: remove a stopped session's repository token", "run", entry.runID, "error", err)
-	}
-	return nil
+	conversation := e.agentSessionID != "" && (e.launchMode != domain.LaunchTUI || domain.ValidAgentSessionID(e.agentSessionID))
+	return !s.resumes(e.harness) || !conversation || len(e.pendingInputs) > 0 || len(e.sudo) > 0
 }
 
 // pauseRecoveredAsleep pauses in memory the running VM of a scoped session

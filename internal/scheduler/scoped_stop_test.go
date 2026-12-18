@@ -60,23 +60,39 @@ func TestAScopedVMIsStoppedAtItsMarkAndWakesFromItsDisk(t *testing.T) {
 		t.Fatalf("agents after the wake = %d, want a second one started from the disks", n)
 	}
 	waitItems(t, e.sched, run, "a turn after the wake", turnEnded("end_turn", 2))
+	// The stop left no saved memory, so its wake reports no failed restore.
+	e.sched.publishTimeline(t.Context(), e.ws.ID, run, "", events.TimelineNote, "the wake is over")
+	for {
+		msg := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload).Message
+		if msg == "the wake is over" {
+			break
+		}
+		if strings.Contains(msg, "could not restore") {
+			t.Fatalf("the wake of a stopped VM noted %q", msg)
+		}
+	}
 }
 
 func TestAScopedVMStaysPausedWhereAStopWouldLoseSomething(t *testing.T) {
 	t.Parallel()
-	for name, card := range map[string]bool{"a request waits for an answer": true, "the agent resumes no conversation": false} {
+	for name, lose := range map[string]func(*supervised){
+		"a request waits for an answer":         func(entry *supervised) { entry.pendingInputs = []domain.RunInputRequest{{}} },
+		"the agent recorded no conversation":    func(entry *supervised) { entry.agentSessionID = "" },
+		"its terminal's conversation has no id": func(entry *supervised) { entry.launchMode, entry.agentSessionID = domain.LaunchTUI, "not an id" },
+		"the agent resumes no conversation":     nil,
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, hr, cid := newScopedStopEnv(t, time.Nanosecond, func(cfg *Config) { cfg.sleepAnyAgent = card })
+			e, hr, cid := newScopedStopEnv(t, time.Nanosecond, func(cfg *Config) { cfg.sleepAnyAgent = lose != nil })
 			run := e.runOf(t, cid)
 			e.sleepRun(t, run)
 			e.sched.mu.Lock()
 			entry := e.sched.runs[run]
-			if card {
+			if lose != nil {
 				if e.sched.staysPausedLocked(entry) {
-					t.Error("the session would stay paused with no request open")
+					t.Error("the session would stay paused with nothing to lose")
 				}
-				entry.pendingInputs = []domain.RunInputRequest{{}}
+				lose(entry)
 			}
 			e.sched.mu.Unlock()
 			if err := e.sched.unloadIdle(t.Context(), entry); err != errStayAwake {
@@ -192,8 +208,19 @@ func (b *vmStateTokens) Token(context.Context, string) (repotoken.Token, error) 
 
 func TestAScopedVMLosesItsTokenAtItsStopAndHasANewOneBeforeItStarts(t *testing.T) {
 	t.Parallel()
+	for name, mark := range map[string]time.Duration{"at its stop mark": 200 * time.Millisecond, "at its disk limit": time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scopedVMLosesItsToken(t, mark)
+		})
+	}
+}
+
+// scopedVMLosesItsToken stops a paused scoped VM, at its stop mark when
+// mark is short and else as one whose save would pass its disk limit.
+func scopedVMLosesItsToken(t *testing.T, mark time.Duration) {
 	tokens := &vmStateTokens{}
-	e, hr, cid := newScopedStopEnv(t, 200*time.Millisecond, func(cfg *Config) { cfg.RepositoryTokens = tokens })
+	e, hr, cid := newScopedStopEnv(t, mark, func(cfg *Config) { cfg.RepositoryTokens = tokens })
 	run := e.runOf(t, cid)
 	tokens.mu.Lock()
 	tokens.state = func() string {
@@ -212,7 +239,21 @@ func TestAScopedVMLosesItsTokenAtItsStopAndHasANewOneBeforeItStarts(t *testing.T
 	if len(holders(t, "made-up-token-0", dir)) != 2 {
 		t.Fatal("a paused session lost its token")
 	}
-	stopAtMark(t, e, e.sched, run)
+	if mark < time.Hour {
+		stopAtMark(t, e, e.sched, run)
+	} else {
+		e.sched.mu.Lock()
+		entry := e.sched.runs[run]
+		e.sched.mu.Unlock()
+		if err := entry.lockLifecycle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		err := e.sched.stopOverLimit(t.Context(), entry)
+		entry.lifecycleMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	waitFor(t, "the stopped VM's token removed", func() bool { return len(holders(t, "made-up-token", dir)) == 0 })
 	e.prompt(t, e.sched, run, "after the stop")
 	tokens.mu.Lock()
@@ -283,5 +324,36 @@ func TestASandboxBuiltBeforeScopedSessionsIsReleasedAndNotWoken(t *testing.T) {
 	e.sched.mu.Unlock()
 	if !scoped {
 		t.Fatal("the session's next sandbox is not scoped")
+	}
+}
+
+// A VM a server without scoped sessions halted in memory mounts the whole
+// home: the next server, with them on, does not run it again to take it up.
+func TestAHaltedSandboxBuiltBeforeScopedSessionsIsNotTakenUp(t *testing.T) {
+	t.Parallel()
+	for name, scoped := range map[string]bool{"scoped sessions turned on": true, "scoped sessions still off": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var hr *haltRuntime
+			e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+				hr = &haltRuntime{memoryRuntime: mr}
+				return scopedVMs{hr}
+			}, func(cfg *Config) { cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour })
+			cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+			run := e.runOf(t, cid)
+			e.sleepRun(t, run)
+			if !hr.Halted(t.Context(), cid) {
+				t.Fatal("the idle VM was not halted in memory")
+			}
+			e.cfg.ScopedSessions = scoped
+			s2 := e.restartACP(t)
+			s2.takeUpHalted(t.Context())
+			if n := hr.unhalts.Load(); scoped != (n == 0) {
+				t.Fatalf("the next server ran the halted VM %d times with scoped sessions %v", n, scoped)
+			}
+			if scoped && !hr.Halted(t.Context(), cid) {
+				t.Fatal("the whole-home VM runs")
+			}
+		})
 	}
 }

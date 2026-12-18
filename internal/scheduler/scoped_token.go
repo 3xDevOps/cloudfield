@@ -39,10 +39,11 @@ const (
 	repositoryTokenRecord = "repository-token.json"
 	// repositoryTokenRenew is how long before its expiry an awake
 	// session's token is replaced.
-	repositoryTokenRenew   = 20 * time.Minute
-	repositoryTokenTimeout = 15 * time.Second
-	ghHosts                = "hosts.yml"
-	gitCredentials         = "git-credentials"
+	repositoryTokenRenew    = 20 * time.Minute
+	repositoryTokenTimeout  = 15 * time.Second
+	repositoryTokenLostNote = "This session's GitHub token for %s could not be renewed, so it has none until one can be had: %v"
+	ghHosts                 = "hosts.yml"
+	gitCredentials          = "git-credentials"
 )
 
 type repositoryTokenState struct {
@@ -195,7 +196,13 @@ func (s *Scheduler) renewRepositoryTokens(ctx context.Context) {
 			var err error
 			switch {
 			case !asleep:
+				had, _ := s.repositoryTokenState(entry.runID)
 				err = s.freshRepositoryToken(ctx, entry.runID)
+				// A token that could not be had leaves none, so the next
+				// sweep's failure is not noted again.
+				if err != nil && !had.ExpiresAt.IsZero() {
+					s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(repositoryTokenLostNote, had.Repository, err))
+				}
 			case !running:
 				err = s.dropRepositoryToken(entry.runID)
 			}

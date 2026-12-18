@@ -19,7 +19,9 @@ sudo systemctl restart cloudfield-server
 A sandbox built before the restart mounts the whole home. The server does
 not wake it: it releases the sandbox once the session sleeps, keeping the
 session and its committed work, and the next message starts a scoped one.
-A message sent before the release is refused with the reason.
+A message sent before the release is refused with the reason. An
+environment terminal left running from before the restart is removed, with
+what it had not saved to its image, and the next open starts a new one.
 
 ## What a scoped session sees of the home
 
@@ -30,13 +32,17 @@ it. From the member's home the server mounts only:
 | Path | In the session |
 | -- | -- |
 | The running agent's login files and conversation folders | Read-write |
-| The running agent's settings folder, `~/.gitconfig`, `~/.local/bin`, `~/.local/lib` and the agent's install directory | Read-only |
+| The running agent's settings folder, `~/.local/bin`, `~/.local/lib` and the agent's install directory | Read-only |
+| A copy of `~/.gitconfig`, made when the sandbox is planned | Read-only |
 | Everything else in the home | Not mounted |
 
 Another agent's login, `~/.ssh`, `~/.gnupg`, the `gh` login and other
-dotfiles are not mounted, so nothing in the session can read them. The
-server lists the mounts itself, entry by entry where a folder holds both
-kinds of file, and mounts no symlink.
+dotfiles are not mounted, so nothing in the session can read them. That
+holds for the login of every agent: the ones Cloudfield ships, the ones
+the server defines and the ones you define
+([Agents](agents.md)). The server lists the mounts itself, entry by entry
+where a folder holds both kinds of file, mounts no symlink and follows
+none on the way to a mount.
 
 What follows from that:
 
@@ -47,7 +53,8 @@ What follows from that:
 - `~/.gitconfig` is left out when it has a `credential`, `http`, `url`,
   `include` or `includeIf` section, a URL with a password or a token the
   secret scanner finds, or is a symlink. The session then has no global
-  git configuration.
+  git configuration. A change to the file reaches a session's next
+  sandbox, not the running one.
 - The agent's backups of the member's account file, such as
   `~/.claude/backups`, are left out: the session's account file is a copy
   of its own.
@@ -57,7 +64,21 @@ What follows from that:
   holds less: the agent's login and install, and a git configuration the
   server writes.
 - An agent whose login folder also holds another agent's login is refused,
-  with the path. The server never falls back to the whole home.
+  with the path, and so is an agent defined with a login path that is
+  another agent's login or one of the credential paths in the table
+  below. The server never falls back to the whole home.
+- GitHub Copilot CLI does not start: its login is a GitHub login, which a
+  scoped session never holds.
+- Claude Code signed in only with the Anthropic Console, which it keeps in
+  `~/.config/anthropic` or its account file and not in its login file,
+  does not start on that sign-in. The error names the way out:
+  `cloudfield agent login claude --as <name> --console` adds the Console
+  sign-in as a login of its own.
+- Only an omp session reaches the member's omp logins.
+- A session does not start while a login it does not get has a second
+  hard link. The error names the path; remove the extra link.
+- An Isolated session keeps its conversations in its own home, which goes
+  with its sandbox, and reads a login that is a folder without writing it.
 
 A sign-in gets the agent's program and the login it creates, and nothing
 else of the home: no copy of the member's `~/.claude.json` either. Its own
@@ -68,7 +89,7 @@ edits persist. These paths are hidden from it:
 
 | Hidden from the terminal | Paths under the home |
 | -- | -- |
-| Agent logins | Every agent's login file, `.claude.json`, `.claude/.config.json`, `.claude/backups` |
+| Agent logins | The login files of every agent, the ones the server or you define included, `.claude.json`, `.claude/.config.json`, `.claude/backups`, `.config/anthropic` |
 | Keys | `.ssh`, `.gnupg` |
 | Git and forges | `.config/gh/hosts.yml`, `.git-credentials`, `.config/git/credentials`, `.git-credential-cache/socket`, `.cache/git/credential/socket`, `.netrc`, `_netrc`, `.copilot/config.json`, `.config/glab-cli`, `.config/hub` |
 | Git configuration | `.gitconfig` and `.config/git/config` when the file has a `credential`, `http`, `url`, `include` or `includeIf` section, a URL with a password or a token the secret scanner finds; and every file under the home that one of them includes |
@@ -109,10 +130,10 @@ disks, instead of saving its memory to disk. The timeline says so. The next
 message boots the VM from its disks: files are as they were, the agent
 resumes its conversation, and processes that ran in the VM are gone.
 
-A VM stays paused in memory past that mark in two cases, where a stop
-would lose something:
+A VM stays paused in memory past that mark where a stop would lose
+something:
 
-- its agent cannot resume a conversation;
+- its agent cannot resume a conversation, or has recorded none to resume;
 - a request in the session waits for a person's answer.
 
 A failed wake and a server restart also stop or pause the VM. Only the
@@ -171,12 +192,14 @@ credential store. The server:
   follows no redirect;
 - replaces the token 20 minutes before it expires while the session is
   awake;
-- removes it when the session's VM stops, and asks for a new one before
-  the VM starts again. A VM paused in memory keeps its token, which is
-  replaced before the VM runs again if it has 20 minutes or less to live;
+- removes it when the session's VM stops, whatever stopped it, and asks
+  for a new one before the VM starts again. A VM paused in memory keeps
+  its token, which is replaced before the VM runs again if it has 20
+  minutes or less to live;
 - keeps no other copy and has no fallback. When the broker refuses, the
   session has no GitHub credential and its timeline shows the broker's
-  answer.
+  answer. A renewal that fails removes the token, says so on the timeline
+  once, and is tried again while the session is awake.
 
 A session with extra repositories gets a token for its workspace's
 repository only.
@@ -193,3 +216,14 @@ gh auth status     # the token account, or not logged in without a broker
 
 To go back, set `scoped-sessions` to `false` and restart the server. A
 sandbox keeps the home it started with until it is released.
+
+With a token broker, empty its six settings first: the server does not
+start with a broker and no scoped sessions.
+
+```sh
+for key in broker ca cert key team-certificate key-certificate; do
+  sudo cfd-server config set "repository-token-$key" ""
+done
+sudo cfd-server config set scoped-sessions false
+sudo systemctl restart cloudfield-server
+```

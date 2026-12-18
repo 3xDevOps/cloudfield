@@ -763,7 +763,7 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	s.mu.Unlock()
 	if saver, saving := s.saver(cid); saving {
 		if s.cfg.ScopedSessions {
-			return s.stopScoped(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
+			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
 		}
 		return s.resaveAsleep(ctx, entry, saver)
 	}

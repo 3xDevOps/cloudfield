@@ -333,6 +333,9 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		Sudo:             plan.Sudo,
 	}
 	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
+	if s.cfg.ScopedSessions {
+		spec.Fingerprint = scopedTerminalMark + spec.Fingerprint
+	}
 	// A container this call creates runs as plan.User; a kept one or a
 	// root one leaves its user to inspection.
 	createdUser := plan.User
@@ -763,7 +766,8 @@ type terminalAdoption struct {
 // exited container is left in place: the caller either starts it again or
 // replaces it, depending on its fingerprint. The probe mirrors
 // recoverSupervised: a short non-destructive Wait whose deadline means
-// "still running".
+// "still running". With scoped sessions a running one planned without them
+// is removed and not adopted.
 func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member, row *domain.Terminal, cid runtime.ID) (*terminalAdoption, bool, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
 	_, waitErr := s.cfg.Runtime.Wait(probeCtx, cid)
@@ -778,6 +782,20 @@ func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member,
 	default:
 		s.retainTerminalAfterRuntimeError(member, row, cid, terminalUnknownUser)
 		return nil, false, fmt.Errorf("scheduler: probe terminal container: %w", waitErr)
+	}
+	if s.cfg.ScopedSessions {
+		info, err := s.cfg.Runtime.Inspect(ctx, cid)
+		if err != nil {
+			return nil, false, fmt.Errorf("scheduler: inspect terminal container: %w", err)
+		}
+		if !strings.HasPrefix(info.Fingerprint, scopedTerminalMark) {
+			// It was made before scoped sessions were on and shows the
+			// whole home, so it does not run on.
+			if err = s.destroyTerminalContainer(ctx, cid); err != nil {
+				return nil, false, fmt.Errorf("scheduler: %w cannot keep a terminal that shows the whole home, and could not remove it: %w", ErrScopedSessions, err)
+			}
+			return nil, false, nil
+		}
 	}
 	return s.pendingTerminalAdoption(member, row, cid, terminalUnknownUser), true, nil
 }

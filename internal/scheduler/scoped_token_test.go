@@ -20,10 +20,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/repotoken"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -232,5 +234,51 @@ func TestAScopedSessionWithoutATokenGetsNoOtherLogin(t *testing.T) {
 				t.Errorf("GH_CONFIG_DIR is %q", plan.Env["GH_CONFIG_DIR"])
 			}
 		})
+	}
+}
+
+// refusingTokens refuses every token.
+type refusingTokens struct{ asked atomic.Int32 }
+
+func (r *refusingTokens) Token(context.Context, string) (repotoken.Token, error) {
+	r.asked.Add(1)
+	return repotoken.Token{}, errors.New("made-up refusal")
+}
+
+// An awake session whose token cannot be renewed is left with none, and
+// its timeline says so once, not at every sweep.
+func TestAScopedSessionWhoseTokenIsNotRenewedIsToldOnce(t *testing.T) {
+	t.Parallel()
+	s, _, _ := scopedScheduler(t)
+	tokens := &refusingTokens{}
+	s.cfg.RepositoryTokens = tokens
+	sub, err := s.cfg.Bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Workspace: "ws"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	s.runs = map[domain.RunID]*supervised{"run-1": {runID: "run-1", workspaceID: "ws"}}
+	if err = s.writeRepositoryToken("run-1", "example/alpha", repotoken.Token{Value: "made-up-token-0", ExpiresAt: time.Now().Add(repositoryTokenRenew - time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		s.renewRepositoryTokens(context.Background())
+		s.wg.Wait()
+	}
+	if got := holders(t, "made-up-token", s.cfg.StateDir); tokens.asked.Load() != 3 || len(got) != 0 {
+		t.Fatalf("asked %d times, and the token is still in %v; want it asked for at each sweep and removed", tokens.asked.Load(), got)
+	}
+	s.publishTimeline(context.Background(), "ws", "run-1", "", events.TimelineNote, "the sweeps are over")
+	var notes []string
+	for {
+		msg := waitTimelineEvent(t, sub, "run-1", events.TimelineNote).Payload.(events.TimelinePayload).Message
+		if msg == "the sweeps are over" {
+			break
+		}
+		notes = append(notes, msg)
+	}
+	const want = "This session's GitHub token for example/alpha could not be renewed, so it has none until one can be had: made-up refusal"
+	if !slices.Equal(notes, []string{want}) {
+		t.Fatalf("the timeline notes %q, want one: %q", notes, want)
 	}
 }
