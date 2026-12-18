@@ -86,6 +86,14 @@ func (f *fakeRuns) tried() int {
 
 func (f *fakeRuns) CapacityRefused(err error) bool { return errors.Is(err, errNoRoom) }
 
+func (f *fakeRuns) StartOrder(_ context.Context, asks []domain.StartAsk) ([]domain.RunID, error) {
+	ids := make([]domain.RunID, len(asks))
+	for i, ask := range asks {
+		ids[i] = ask.Run
+	}
+	return ids, nil
+}
+
 func (f *fakeRuns) RunCLI(_ context.Context, run domain.RunID) string {
 	if f.newCLI[run] {
 		return coordhooks.NewCLI
@@ -583,6 +591,7 @@ func TestStartReservesASpareWithTheLaunchItsDispatchMakes(t *testing.T) {
 	}
 	launched := h.runs.launched[0]
 	launched.ReservedRunID, launched.Admitted, launched.Created = "", nil, nil
+	launched.Unattended, launched.AskedAt = false, time.Time{}
 	if got := h.runs.reserved[0]; got.account != h.runs.accounts[0] || got.opts.AccountLogin != h.runs.startLogin || !reflect.DeepEqual(got.opts, launched) {
 		t.Fatalf("asked for a spare for a launch on %s with %+v, and launched on %s with %+v", got.account, got.opts, h.runs.accounts[0], launched)
 	}
@@ -1892,7 +1901,7 @@ func TestSubsessionWithNoRoomWaitsAndStartsLater(t *testing.T) {
 	}
 }
 
-// After capacityWaitLimit a capacity refusal is final, as it was at once
+// After the default start wait a capacity refusal is final, as it was at once
 // before subsessions waited.
 func TestSubsessionWithNoRoomIsRefusedAfterADay(t *testing.T) {
 	h := newHarness(t)
@@ -1901,7 +1910,7 @@ func TestSubsessionWithNoRoomIsRefusedAfterADay(t *testing.T) {
 	h.runs.full = errNoRoom
 	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
 	h.settle()
-	h.now = h.now.Add(capacityWaitLimit + time.Minute)
+	h.now = h.now.Add(domain.DefaultStartWait + time.Minute)
 	h.settle()
 	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
 	if err != nil || child.State != domain.ChildRefused || child.Error != errNoRoom.Error() {

@@ -263,7 +263,7 @@ func TestAWaitingLaunchExpiresAfterADay(t *testing.T) {
 		t.Fatalf("launch = %+v, %v", w, perr)
 	}
 	tried := e.launches()
-	e.srv.startWaitingLaunches(t.Context(), e.intent(w.Waiting.ID).CreatedAt.Add(launchWaitLimit))
+	e.srv.startWaitingLaunches(t.Context(), e.intent(w.Waiting.ID).CreatedAt.Add(domain.DefaultStartWait))
 	in := e.intent(w.Waiting.ID)
 	if in.State != domain.IntentExpired || !strings.Contains(in.Refusal, errTestNoRoom.Error()) || e.launches() != tried {
 		t.Fatalf("after a day = %+v, want it expired with the last refusal and not tried", in)
@@ -277,7 +277,7 @@ func TestAWaitingLaunchExpiresAfterADay(t *testing.T) {
 // it always got.
 func TestWaitingLaunchesAreCappedPerMember(t *testing.T) {
 	e := newWaitEnv(t)
-	for i := range maxWaitingLaunches {
+	for i := range domain.DefaultMaxWaitingStarts {
 		if w, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: fmt.Sprintf("wait %d", i), Wait: true}); perr != nil || w.Waiting == nil {
 			t.Fatalf("launch %d = %+v, %v", i, w, perr)
 		}
@@ -330,7 +330,7 @@ func TestAWaitingLaunchOfARemovedConnectorDoesNotStart(t *testing.T) {
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch,
 		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"from a connector"}`, e.ws.ID)),
 		Via:    "ChatGPT", Connector: "con-removed", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestAWaitingLaunchOfARevokedDeviceDoesNotStart(t *testing.T) {
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch,
 		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"from a device"}`, e.ws.ID)),
 		Device: "dev-gone", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func (e waitEnv) connectorLaunch(connectors *scriptedConnectors) *domain.LaunchI
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch,
 		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"from a connector"}`, e.ws.ID)),
 		Via:    "ChatGPT", Connector: "con-1", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -701,7 +701,7 @@ func TestAMergedInKeyIsNotAnsweredToAnotherRequest(t *testing.T) {
 	first, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 		MemberID: survivor.ID, WorkspaceID: e.ws.ID, IdempotencyKey: "k-merged", Method: protocol.MethodRunLaunch, Params: e.intent(absorbed.Waiting.ID).Params,
 		Harness: "claude", Task: "task X", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -834,7 +834,7 @@ func TestAStartedLaunchsKeyWithNoReceiptIsRefused(t *testing.T) {
 	in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, IdempotencyKey: "k-merged", Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{}`),
 		Harness: "claude", Task: "task X", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -865,7 +865,7 @@ func TestAMergeOfKeysAnEarlierMergeLeftWithoutReceipts(t *testing.T) {
 		in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 			MemberID: member, WorkspaceID: e.ws.ID, IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{}`),
 			Harness: "claude", Task: task, Refusal: errTestNoRoom.Error(),
-		}, maxWaitingLaunches, maxDailyWaiting)
+		}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 		if err != nil {
 			t.Fatal(err)
 		}

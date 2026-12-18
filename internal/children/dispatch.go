@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,19 +19,36 @@ import (
 )
 
 // dispatch starts queued children while their parent has free slots, the
-// oldest request first.
+// oldest request first, the parents in the order awake sessions go to
+// their first child.
 func (s *Service) dispatch(ctx context.Context) error {
 	queued, err := s.cfg.Store.ChildrenInState(ctx, domain.ChildQueued)
+	if err != nil {
+		return err
+	}
+	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	if err != nil {
+		return err
+	}
+	waitLimit := settings.Wait()
+	asks := make([]domain.StartAsk, len(queued))
+	for i, c := range queued {
+		asks[i] = domain.StartAsk{Run: c.RunID, Member: c.OwnerID, Unattended: true, AskedAt: c.CreatedAt}
+	}
+	first, err := s.cfg.Runs.StartOrder(ctx, asks)
 	if err != nil {
 		return err
 	}
 	parents := map[domain.RunID][]*domain.ChildReservation{}
 	var order []domain.RunID
 	for _, c := range queued {
-		if parents[c.ParentRunID] == nil {
-			order = append(order, c.ParentRunID)
-		}
 		parents[c.ParentRunID] = append(parents[c.ParentRunID], c)
+	}
+	for _, id := range first {
+		parent := queued[slices.IndexFunc(queued, func(c *domain.ChildReservation) bool { return c.RunID == id })].ParentRunID
+		if !slices.Contains(order, parent) {
+			order = append(order, parent)
+		}
 	}
 	for _, parent := range order {
 		list := parents[parent]
@@ -49,7 +67,7 @@ func (s *Service) dispatch(ctx context.Context) error {
 			// that another member's subsession waits for; it shows the
 			// limit as what it waits on. Once its wait has run out it is
 			// tried, to be refused.
-			if c.Error != "" && !s.held(c.RunID) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
+			if c.Error != "" && !s.held(c.RunID) && s.cfg.Now().Sub(c.CreatedAt) < waitLimit {
 				var limit *store.LiveSessionLimitError
 				if err = s.cfg.Store.CheckLiveSessionLimit(ctx, c.OwnerID); errors.As(err, &limit) {
 					if limit.Error() != c.Error {
@@ -83,7 +101,7 @@ func (s *Service) dispatch(ctx context.Context) error {
 				}
 				return err
 			}
-			go s.launch(ctx, c)
+			go s.launch(ctx, c, waitLimit)
 			// Its younger siblings wait for how its attempt ends.
 			if c.Error != "" {
 				break
@@ -94,16 +112,17 @@ func (s *Service) dispatch(ctx context.Context) error {
 }
 
 // launch starts a reserved child, again while its attempt asks for that.
-func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
+func (s *Service) launch(ctx context.Context, c *domain.ChildReservation, waitLimit time.Duration) {
 	defer s.setInFlight(c.RunID, false)
-	for s.attempt(ctx, c) {
+	for s.attempt(ctx, c, waitLimit) {
 	}
 }
 
 // attempt re-admits a reserved child exactly as a run launch is admitted,
 // then hands it to the scheduler under its reserved ID. It reports whether
-// the launch is to be tried again at once.
-func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (again bool) {
+// the launch is to be tried again at once. A subsession asked for waitLimit
+// ago no longer waits for room.
+func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitLimit time.Duration) (again bool) {
 	// An attempt that ended any other way than waiting again did not show
 	// the server full: the next one waiting is tried without the delay.
 	waits := false
@@ -181,6 +200,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 	created := false
 	var startedAt time.Time
 	opts.ReservedRunID, opts.Retry, opts.Admitted = c.RunID, c.Error != "", unlock
+	opts.Unattended, opts.AskedAt = true, c.CreatedAt
 	opts.Created = func(domain.RunID) {
 		created, startedAt = true, s.cfg.Now()
 		if stateErr := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildLaunching); stateErr != nil {
@@ -188,7 +208,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 		}
 	}
 	_, err = s.cfg.Runs.LaunchWithOptions(ctx, c.WorkspaceID, c.OwnerID, account, c.Task, c.Harness, c.Mode, opts)
-	if err != nil && !created && s.cfg.Runs.SpareMissed(err) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
+	if err != nil && !created && s.cfg.Runs.SpareMissed(err) && s.cfg.Now().Sub(c.CreatedAt) < waitLimit {
 		// The removal of the spare it missed is waited for with the lock
 		// released: every launch on the server takes that lock.
 		unlock()
@@ -204,7 +224,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 		}
 		// Queued again before the lock goes, so a cancel behind it finds
 		// the subsession in the queue.
-		waits = (limit != nil || s.cfg.Runs.CapacityRefused(err)) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit && s.wait(ctx, c, err.Error())
+		waits = (limit != nil || s.cfg.Runs.CapacityRefused(err)) && s.cfg.Now().Sub(c.CreatedAt) < waitLimit && s.wait(ctx, c, err.Error())
 		unlock()
 		if waits {
 			s.toldWaiting(ctx, c, err.Error())
@@ -221,15 +241,12 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 	return false
 }
 
-const (
-	// capacityRetryEvery is the least time between two attempts to start
-	// any subsession the server had no room for: each attempt may reclaim
-	// disk or save idle VMs under the launch lock.
-	capacityRetryEvery = 30 * time.Second
-	// capacityWaitLimit is how long after it was asked for a subsession
-	// still waits for room; after it a capacity refusal is final.
-	capacityWaitLimit = 24 * time.Hour
-)
+// capacityRetryEvery is the least time between two attempts to start any
+// subsession the server had no room for: each attempt may reclaim disk or
+// save idle VMs under the launch lock. How long after it was asked for a
+// subsession still waits for room is the awake setting start_wait_seconds;
+// after it a capacity refusal is final.
+const capacityRetryEvery = 30 * time.Second
 
 // wait returns a subsession the server had no room for to the queue, to be
 // tried again after capacityRetryEvery, and reports whether it did.

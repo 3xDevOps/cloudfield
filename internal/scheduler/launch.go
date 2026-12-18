@@ -365,10 +365,17 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
+	var awake awakeHold
 	if sp == nil {
 		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
 			return nil, err
 		}
+		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
+		if awake, err = s.admitAwake(ctx, ask); err != nil {
+			return nil, err
+		}
+		// The session's record shows it awake once the launch returns.
+		defer awake.release()
 	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
@@ -469,6 +476,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		opts.Created(run.ID)
 	}
 	launched = run.ID
+	awake.name(run.ID)
 	if opts.Admitted != nil {
 		opts.Admitted()
 	}

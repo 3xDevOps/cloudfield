@@ -26,6 +26,12 @@ const (
 	setPropertyTimeout = 30 * time.Second
 )
 
+// SetSessionSliceWeight sets, until the host restarts, the CPU weight of the
+// slice every session VM runs in against the host's other slices.
+func (r *Runtime) SetSessionSliceWeight(ctx context.Context, weight int) error {
+	return r.vms.units.SetProperty(ctx, runtime.SessionSlice, "CPUWeight="+strconv.Itoa(weight))
+}
+
 // EndStartPriority never waits: the unit's weight changes behind the call.
 func (r *Runtime) EndStartPriority(id runtime.ID) {
 	if key, ok := vmKey(id); ok {

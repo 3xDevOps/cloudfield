@@ -318,6 +318,9 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	if ctx.Value(shellWake{}) != nil {
 		buildCtx = context.WithValue(buildCtx, shellWake{}, true)
 	}
+	if ctx.Value(unattendedWake{}) != nil {
+		buildCtx = context.WithValue(buildCtx, unattendedWake{}, true)
+	}
 	released := entry.endedBefore == nil && !entry.releasedAt.IsZero()
 	build := &sandboxBuild{run: entry.runID, began: time.Now()}
 	buildCtx = context.WithValue(buildCtx, buildKey{}, build)
@@ -382,6 +385,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	s.mu.Lock()
 	release := entry.startClaim
 	entry.startClaim = nil
+	member := entry.memberID
 	ending := s.runs[entry.runID] != entry || entry.killRequested || entry.finalizing || entry.status.Terminal() || entry.ending > 0
 	s.mu.Unlock()
 	if release != nil {
@@ -426,6 +430,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		err = s.startFailed(ctx, entry, err)
 	}()
 	if release == nil {
+		awake, awakeErr := s.admitWake(ctx, domain.StartAsk{Run: entry.runID, Member: member, Unattended: ctx.Value(unattendedWake{}) != nil})
+		if awakeErr != nil {
+			return awakeErr
+		}
+		defer awake.release()
 		admitted, admitErr := s.admitStart(ctx)
 		if admitErr != nil {
 			return admitErr

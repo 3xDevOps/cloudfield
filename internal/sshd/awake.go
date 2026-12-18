@@ -1,0 +1,120 @@
+package sshd
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	goruntime "runtime"
+	"slices"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+func init() {
+	registerMethod(protocol.MethodServerAwakeSettings, (*Server).serverAwakeSettings)
+	registerMethod(protocol.MethodServerAwake, (*Server).serverAwake)
+}
+
+func wireAwakeSettings(s domain.AwakeSettings) protocol.AwakeSettings {
+	return protocol.AwakeSettings{
+		MaxAwakeSessions: s.MaxAwakeSessions, MaxWaitingStarts: s.MaxWaitingStarts, StartWaitSeconds: int64(s.StartWait / time.Second),
+		CPUFloor: s.CPUFloor, HostCPUReserve: s.HostCPUReserve, SessionSliceWeight: s.SessionSliceWeight, MaxSpares: s.MaxSpares,
+	}
+}
+
+func (s *Server) serverAwakeSettings(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	const method = protocol.MethodServerAwakeSettings
+	p, perr := decodeParams[protocol.ServerAwakeSettingsParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.requireSuperAdmin(ctx, member, method); perr != nil {
+		return nil, perr
+	}
+	if w := p.Settings; w != nil {
+		cpus := func(v float64) bool { return !math.IsNaN(v) && v >= 0 && v <= float64(goruntime.NumCPU()) }
+		switch {
+		case w.MaxAwakeSessions < 0 || w.MaxWaitingStarts < 0 || w.StartWaitSeconds < 0 || w.MaxSpares < 0:
+			return nil, invalidParams(method + ": max_awake_sessions, max_waiting_starts, start_wait_seconds and max_spares must be 0 or more")
+		case !cpus(w.CPUFloor) || !cpus(w.HostCPUReserve):
+			return nil, invalidParams(fmt.Sprintf("%s: cpu_floor and host_cpu_reserve must be between 0 and the server's %d CPUs", method, goruntime.NumCPU()))
+		case w.SessionSliceWeight != 0 && (w.SessionSliceWeight < 1 || w.SessionSliceWeight > 10000):
+			return nil, invalidParams(fmt.Sprintf("%s: session_slice_weight must be 0 (not set) or 1 to 10000, not %d", method, w.SessionSliceWeight))
+		}
+		err := s.cfg.Store.SetAwakeSettings(ctx, member, domain.AwakeSettings{
+			MaxAwakeSessions: w.MaxAwakeSessions, MaxWaitingStarts: w.MaxWaitingStarts, StartWait: time.Duration(w.StartWaitSeconds) * time.Second,
+			CPUFloor: w.CPUFloor, HostCPUReserve: w.HostCPUReserve, SessionSliceWeight: w.SessionSliceWeight, MaxSpares: w.MaxSpares,
+		})
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		if err = s.cfg.Runs.ApplyAwakeSettings(ctx); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: fmt.Sprintf("%s: the settings are saved, and not all are in force: %v", method, err)}
+		}
+		// A higher limit is room for a start that waits.
+		s.RoomAppeared()
+	}
+	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	effective := settings
+	effective.MaxWaitingStarts, effective.StartWait, effective.MaxSpares = settings.WaitingStarts(), settings.Wait(), settings.Spares()
+	return protocol.ServerAwakeSettings{
+		Settings: wireAwakeSettings(settings), Effective: wireAwakeSettings(effective),
+		Awake: len(s.cfg.Runs.AwakeSessions()), CPUs: goruntime.NumCPU(),
+	}, nil
+}
+
+// serverAwake names the awake sessions to a member whose start waits for
+// one: those the member may read, and the rest as a count by owner.
+func (s *Server) serverAwake(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	awake := s.cfg.Runs.AwakeSessions()
+	out := protocol.ServerAwake{Awake: len(awake), Limit: settings.MaxAwakeSessions, Holding: []protocol.AwakeHolder{}, Others: []protocol.AwakeOthers{}}
+	names := map[domain.MemberID]string{}
+	owner := func(id domain.MemberID) string {
+		if _, ok := names[id]; !ok {
+			names[id] = string(id)
+			if m, getErr := s.cfg.Store.GetMember(ctx, id); getErr == nil {
+				names[id] = cmp.Or(m.DisplayName, string(id))
+			}
+		}
+		return names[id]
+	}
+	others := map[string]int{}
+	for _, h := range awake {
+		// A start admitted a moment ago has no row yet, and is its member's.
+		r, runErr := s.cfg.Store.GetRun(ctx, h.Run)
+		if runErr != nil {
+			others[owner(h.Member)]++
+			continue
+		}
+		ws, wsErr := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID)
+		if wsErr != nil || permissions.Check(permissions.View, actor, runTargetOf(r, ws)) != nil {
+			others[owner(r.MemberID)]++
+			continue
+		}
+		out.Holding = append(out.Holding, protocol.AwakeHolder{
+			RunID: string(r.ID), Title: cmp.Or(r.Title, r.Task), Owner: owner(r.MemberID), Working: h.Working,
+			MayPause: permissions.Check(permissions.Steer, actor, runTargetOf(r, ws)) == nil,
+		})
+	}
+	for name, count := range others {
+		out.Others = append(out.Others, protocol.AwakeOthers{Owner: name, Count: count})
+	}
+	slices.SortFunc(out.Others, func(a, b protocol.AwakeOthers) int { return cmp.Compare(a.Owner, b.Owner) })
+	return out, nil
+}

@@ -147,14 +147,24 @@ func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 // launch's admission and hands it to the build. login, when set, is
 // written to the reopened row for the build to mount.
 func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin, detach bool) (*domain.Run, error) {
-	admitted, err := s.admitStart(ctx)
+	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: actor})
 	if err != nil {
 		return nil, err
 	}
-	release, err := s.reserveLaunch(ctx, run, false, nil)
+	admitted, err := s.admitStart(ctx)
+	if err != nil {
+		awake.release()
+		return nil, err
+	}
+	reserved, err := s.reserveLaunch(ctx, run, false, nil)
 	admitted()
 	if err != nil {
+		awake.release()
 		return nil, err
+	}
+	release := func() {
+		reserved()
+		awake.release()
 	}
 	now := time.Now().UTC()
 	s.archiveMu.Lock()
