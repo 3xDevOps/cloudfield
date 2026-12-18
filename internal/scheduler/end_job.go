@@ -188,6 +188,16 @@ func (s *Scheduler) runEnd(entry *supervised) {
 	}
 }
 
+// The sandbox status and delete response are shared. Only the owner
+// sees why a checkout needed parking.
+func (end *endIntent) waitReason() string {
+	reason := cmp.Or(end.RemoveError, end.BootError)
+	if end.Park != nil && reason != "" {
+		return "the server could not finish removing the sandbox"
+	}
+	return reason
+}
+
 // endWaitsLocked answers a delete of entry's session while its end waits
 // to go on, after a failed step or a boot host memory refused; nil while
 // its job runs or no end is recorded. The caller holds Scheduler.mu.
@@ -197,7 +207,7 @@ func (s *Scheduler) endWaitsLocked(entry *supervised) error {
 	}
 	end := entry.end
 	return fmt.Errorf("%w; it tries again from %s: %s; delete session %s again once its end is done",
-		errEnding, end.RetryAt.UTC().Format(time.RFC3339), cmp.Or(end.RemoveError, end.BootError), entry.runID)
+		errEnding, end.RetryAt.UTC().Format(time.RFC3339), end.waitReason(), entry.runID)
 }
 
 // updateEnd changes entry's recorded end and publishes the sandbox state.

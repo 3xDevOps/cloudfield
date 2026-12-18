@@ -451,7 +451,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 		note = fmt.Sprintf(releasedDueNote, intent.Reason)
 	}
 	if intent.Park != nil {
-		note += " The server saved the whole checkout because it could not verify all the Git work. The next sandbox uses that checkout."
+		note += "The session stays open."
 	} else if r != nil {
 		said := releasedSavedNote
 		if kept {
