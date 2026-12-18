@@ -364,6 +364,7 @@ func (s *Server) DispatchWaitingLaunches(ctx context.Context) {
 				continue
 			}
 			signalled, tried = false, now
+			s.resumeWaiting(ctx, now)
 			s.startWaitingLaunches(ctx, now)
 		}
 	}

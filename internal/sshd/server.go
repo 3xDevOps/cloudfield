@@ -298,7 +298,11 @@ type Server struct {
 	// launchPass keeps passes over the waiting launches from overlapping.
 	launchPass sync.Mutex
 	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
-	launchRoom   chan struct{}
+	launchRoom chan struct{}
+	// resumeWaits are the resumes that wait for an awake session; resumeMu
+	// is held over a try of one, so a pause of its session comes after.
+	resumeMu     sync.Mutex
+	resumeWaits  map[domain.RunID]*resumeWait
 	launchKeysMu sync.Mutex
 	launchKeys   map[launchKey]*launchKeyLock
 
@@ -415,6 +419,7 @@ func New(cfg Config) (*Server, error) {
 		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
+		resumeWaits:      make(map[domain.RunID]*resumeWait),
 		hosts:            newHostRegistry(),
 		tailscaledSocket: DefaultTailscaledSocket,
 	}

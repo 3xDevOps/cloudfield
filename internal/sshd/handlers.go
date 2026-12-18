@@ -768,8 +768,18 @@ func (s *Server) runSeen(ctx context.Context, member domain.MemberID, params jso
 	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
+// runPause pauses a session, and ends the wait of a resume of it: a pause
+// of a session that is paused already and whose resume waited only does
+// that.
 func (s *Server) runPause(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	return s.runAct(ctx, member, params, s.cfg.Runs.Pause)
+	return s.runAct(ctx, member, params, func(ctx context.Context, run domain.RunID, member domain.MemberID) error {
+		waited := s.dropResume(ctx, run)
+		err := s.cfg.Runs.Pause(ctx, run, member)
+		if waited && errors.Is(err, scheduler.ErrInvalidTransition) && s.cfg.Runs.Paused(run) {
+			return nil
+		}
+		return err
+	})
 }
 
 const agentStartTheirs = "the shell in its agent's terminal is theirs to end"

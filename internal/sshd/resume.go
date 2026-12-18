@@ -68,8 +68,15 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 		s.goStart(id, func(ctx context.Context) error { return s.cfg.Runs.Resume(ctx, id, member) })
 	default:
 		if err = s.cfg.Runs.Resume(ctx, id, member); err != nil {
-			return nil, s.agentStartError(ctx, err, id, method)
+			perr = s.agentStartError(ctx, err, id, method)
+			// A paused session's resume waits for the awake session it
+			// was refused; a sleeping one's wake waits in the scheduler.
+			if errors.Is(err, scheduler.ErrAwakeLimit) && s.cfg.Runs.Paused(id) && s.keepResume(ctx, id, member, err) {
+				perr = &protocol.Error{Code: perr.Code, Message: perr.Message + resumeWaitsNote, Data: perr.Data}
+			}
+			return nil, perr
 		}
+		s.dropResume(ctx, id)
 	}
 	if run, err = s.cfg.Store.GetRun(ctx, id); err != nil {
 		return nil, rpcError(err)
