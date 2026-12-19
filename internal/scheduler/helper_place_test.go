@@ -125,17 +125,26 @@ func TestASubsessionsSecretVariablesDecideItsPlace(t *testing.T) {
 	place := func() string {
 		return e.sched.HelperPlacement(t.Context(), parent, e.member.ID, parent.Account(), parent.Harness, domain.LaunchACP, parent.Permission, 4)
 	}
+	// A variable the VM may keep under the same name is asked about too,
+	// secret to the workspace or not.
+	if e.ws.Environment.Variables == nil {
+		e.ws.Environment.Variables = map[string]string{}
+	}
+	e.ws.Environment.Variables["ONCE_SECRET"] = "pla1n-v4lue"
+	if err = e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
 	place()
 	vms.mu.Lock()
 	asked := vms.asked
 	vms.valuesErr = errors.New("the helper's value of the variable TOKEN is not the one the VM keeps")
 	vms.mu.Unlock()
-	if !slices.Equal(asked[0], []string{"TOKEN=0ther-v4lue"}) || !slices.Equal(asked[1], []string{"TOKEN"}) {
-		t.Fatalf("the runtime was asked about %v named %v, want the workspace's secret variable", asked[0], asked[1])
+	if !slices.Contains(asked[0], "TOKEN=0ther-v4lue") || !slices.Contains(asked[0], "ONCE_SECRET=pla1n-v4lue") || !slices.Equal(asked[1], []string{"TOKEN"}) {
+		t.Fatalf("the runtime was asked with secret names %v, want TOKEN, and with the workspace's variables, secret and plain", asked[1])
 	}
 	calls := len(vms.guest.made())
 	reason := place()
-	if !strings.Contains(reason, "the variable TOKEN") || strings.Contains(reason, "0ther") {
+	if !strings.Contains(reason, "the variable TOKEN") || strings.Contains(reason, "0ther") || strings.Contains(reason, "pla1n") {
 		t.Fatalf("placement where the VM does not keep the value = %q, want a VM of its own for a reason that names TOKEN and no value", reason)
 	}
 	if got := vms.guest.made()[calls:]; len(got) != 0 {

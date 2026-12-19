@@ -2524,8 +2524,11 @@ environment (`engine.env`), also after a restart. `StartHelperMain`
 refuses a helper whose value differs, or whose secret variable the VM
 keeps no value of, with an error that names the variable. The comparison
 and the write are one step under the record's lock. The placement asks
-first, so such a subsession takes a VM of its own; a variable changed
-between the placement and the start fails that start. A variable removed
+first, with the variables the start builds from the workspace and the
+agent's profile (`explicitEnvironment`), so such a subsession takes a VM
+of its own. A variable changed between the placement and the start fails
+that start, and so does a secret named as a variable the start sets
+after those: `HOME`, `TERM`, `PATH` and the model's launch variables. A variable removed
 from the workspace since the VM was made still reaches the helper with
 the VM's value, as it reaches the session's own processes. The record of
 any other VM keeps a helper's environment whole.

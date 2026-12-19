@@ -31,19 +31,23 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 	if !p.Enabled {
 		return placeHelper(p)
 	}
-	// The subsession's secrets are its workspace's, which is its parent's.
-	_, secrets, err := s.workspaceEnvironment(ctx, &domain.Workspace{ID: parent.WorkspaceID})
-	if err != nil {
-		return err.Error()
-	}
-	var pairs, names []string
-	for _, name := range slices.Sorted(maps.Keys(secrets)) {
-		if !ServerSets(name) {
-			pairs, names = append(pairs, name+"="+secrets[name]), append(names, name)
-		}
-	}
-	p.ValuesErr = s.cfg.Helpers.HelperValues(parent.ID, pairs, names)
 	profile, _, err := s.launchProfile(ctx, owner, account.Member, harnessName)
+	if err == nil {
+		// The runtime is asked with the variables the start builds from
+		// the subsession's workspace, which is its parent's.
+		var ws *domain.Workspace
+		var secrets, env map[string]string
+		if ws, err = s.cfg.Store.GetWorkspace(ctx, parent.WorkspaceID); err == nil {
+			ws, secrets, err = s.workspaceEnvironment(ctx, ws)
+		}
+		if err == nil {
+			env, err = explicitEnvironment(profile, ws, secrets)
+		}
+		if err != nil {
+			return err.Error()
+		}
+		p.ValuesErr = s.cfg.Helpers.HelperValues(parent.ID, runtime.EnvList(env), slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets))
+	}
 	if err == nil && profile.LoginBroker {
 		err = fmt.Errorf("%w: %s signs in through the auth broker, whose socket no helper has", errHelperOwnVM, profile.Name)
 	}
