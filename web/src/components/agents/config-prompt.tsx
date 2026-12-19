@@ -41,7 +41,7 @@ export function ConfigPrompt() {
         {configPrompt}
       </CodeBlock>
       <div className="flex flex-wrap gap-2">
-        <CopyButton text={configPrompt} source={prompt} variant="primary" size="sm">Copy prompt</CopyButton>
+        <CopyButton text={configPrompt} source={prompt} variant="secondary" size="sm">Copy prompt</CopyButton>
         <Button size="sm" variant="secondary" onClick={() => navigate('files', { home: 'open' })}>
           Open remote files
         </Button>

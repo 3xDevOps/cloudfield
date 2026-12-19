@@ -64,7 +64,7 @@ describe('login list', () => {
     expect(client.accountUsage).toHaveBeenCalledWith({ login: 'lgn-work0000001' })
 
     expect(within(row('default')).queryByRole('button', { name: 'More for default' })).toBeNull()
-    expect(within(row('default')).queryByRole('button', { name: 'More for default' })).toBeNull()
+    expect(row('default').textContent).toContain('Your default login, kept in your home. It cannot be renamed or removed.')
     expect(within(row('work')).getByRole('button', { name: 'More for work' })).toBeDefined()
     expect(within(row('default')).getByRole('button', { name: 'Move default up' })).toHaveProperty('disabled', true)
     expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', false)
@@ -183,7 +183,7 @@ describe('login list', () => {
         providers: [{ provider: 'claude' as const, status: 'ok' as const, windows: windows[params.login ?? 'default'] ?? [], checked_at: at(0) }],
       })),
     })
-    expect(await within(row('work')).findByText('work: At its limit (7 days) · resets in 1d 16h')).toBeDefined()
+    expect(await within(row('work')).findByText('work: At its limit (7 days), resets in 1d 16h')).toBeDefined()
     expect(await within(row('default')).findByText('resets in 3d 18h')).toBeDefined()
     expect(row('default').textContent).not.toContain('At its limit')
     expect(row('console').textContent).not.toContain('At its limit')

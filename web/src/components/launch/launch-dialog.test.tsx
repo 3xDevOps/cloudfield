@@ -2351,7 +2351,7 @@ describe('login', () => {
     await waitFor(() => expect(api.accountUsage).toHaveBeenCalledWith({}))
     await act(async () => {})
     const menu = await openSelect(picker)
-    expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription · Automatic off · At its limit (7 days) · resets in 1d 16h')
+    expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription · Automatic off · At its limit (7 days), resets in 1d 16h')
     expect(within(menu).getByRole('option', { name: 'work' }).textContent).toBe('workSubscription')
     expect(api.accountUsage).not.toHaveBeenCalledWith(expect.objectContaining({ login: expect.anything() }))
   })

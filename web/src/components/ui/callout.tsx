@@ -71,7 +71,7 @@ export function Callout({
             {children && (title ? <span className="text-ui-sm text-muted">{children}</span> : children)}
           </div>
         )}
-        {actions && <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
     </div>
   )

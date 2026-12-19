@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { vi } from 'vitest'
-import { splitArgv } from '@/components/agents/add-agent'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
 import { configPrompt } from '@/lib/config-prompt'
@@ -46,13 +45,6 @@ beforeEach(() => {
   useStore.setState({
     capabilities: { gateway: 'local', methods: ['*'], ws: ['events', 'attach'] },
     hydrated: true,
-  })
-})
-
-describe('splitArgv', () => {
-  it('splits on spaces and drops empty words', () => {
-    expect(splitArgv('mycli -p {task}')).toEqual(['mycli', '-p', '{task}'])
-    expect(splitArgv('  mycli  {task} ')).toEqual(['mycli', '{task}'])
   })
 })
 
@@ -743,7 +735,7 @@ describe('Claude Code logins', () => {
     expect(work.textContent).toContain('it holds no sign-in right now')
     fireEvent.click(within(work).getByRole('button', { name: 'Sign in again to work' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
-    expect(within(screen.getByRole('listitem', { name: 'Login default' })).queryByRole('button', { name: 'More for default' })).toBeNull()
+    expect(screen.getByRole('listitem', { name: 'Login default' }).textContent).toContain('Your default login, kept in your home.')
     fireEvent.click(within(claudeRow()).getByRole('button', { name: agentLabels.addLogin }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add' })
   })

@@ -412,6 +412,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {[kindWords(login), who].filter(Boolean).join(' / ')}
           <LoginPerUseBadge login={login} />
         </div>
+        {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
         {problem && <span className="font-code text-ui-sm text-state-needs-you">{problem}</span>}
         {limit && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{login.name}: {limit}</span>}
         {(perUseWindows || usageError || windows.length > 0) && (

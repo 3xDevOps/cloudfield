@@ -210,7 +210,8 @@ problem is.
   sentence in `text-ui` 500, then the detail in `text-ui-sm` `text-muted` on the same line, wrapping under it when
   narrow: one flow, never two columns; a detail that is its own paragraph, a list or a command starts under the
   sentence. At the trailing end one Small `secondary` button, and Dismiss where it can go away. The buttons drop under
-  the text, at the trailing end, when the text would get narrower than 192px. A banner's one button is `secondary`
+  the text, at the trailing end, when the text would get narrower than 192px, and wrap onto a second line when they
+  are wider than the callout. A banner's one button is `secondary`
   even when it is Update now ([controls.md](controls.md#one-main-action-per-view)); a second choice such as Continue
   anyway is a `quiet` text button.
 - A notice that is one block of text, such as a raw error, has no sentence above it: the block is `text-ui` at 400.

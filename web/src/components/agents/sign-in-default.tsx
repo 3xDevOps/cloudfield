@@ -254,7 +254,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <StepIndicator steps={failure ? [steps[0]!, saving ? 'Save unconfirmed' : 'Not signed in'] : steps} current={1} failed={!!failure} />
+        <StepIndicator steps={failure ? [steps[0]!, saving ? 'Save unconfirmed' : 'Not signed in'] : steps} current={failure ? 1 : steps.length} failed={!!failure} />
         {failure ? (
           saving ? (
             <>

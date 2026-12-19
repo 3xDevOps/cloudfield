@@ -616,6 +616,7 @@ describe('sign-in dialog: default login', () => {
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [{ ...fallback, kind: 'console', per_use: true }] }))
     act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
     await within(dialog).findByRole('button', { name: 'Done' })
+    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Sign in, doneDone, done')
     const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
     expect(document.getElementById(share.getAttribute('aria-describedby')!)!.textContent).toBe('A share cannot use this kind of login.')
   })

@@ -3870,7 +3870,7 @@ shut or open. The menu is as wide as the
 field and its options wrap; each shows as muted detail "Tries <name> first"
 for Automatic, and for a login its kind and plan ("Subscription / pro",
 "Console · billed per use"), an Automatic that is off, and
-"At its limit (<window>) · resets in …", by the same rule as the Agents
+"At its limit (<window>), resets in …", by the same rule as the Agents
 page, when the dialog already read its usage (the default login's, read with the account's when there are several
 accounts; the dialog reads no usage per login). A teammate's account never
 shows it: only a login's owner names one.
@@ -9121,7 +9121,7 @@ until **Retry** lands a list. "Logins not read" and **Retry** appear above
 the login list or on the Claude Code row when no list is visible.
 Each login shows its name, kind and plan, "Tried first" on the
 first eligible automatic login, a **Billed per use** badge,
-and, in the needs-you colour with a gauge icon, "At its limit (<window>) ·
+and, in the needs-you colour with a gauge icon, "At its limit (<window>),
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
 resets last: those are the windows and the read the server starts and moves

@@ -166,7 +166,7 @@ export function AgentList({
             </InsetListItem>
           )
         }
-        const tile = <IconTile className="self-start @min-[44rem]/list:self-center"><AgentGlyph agent={glyph} colored className="size-4" /></IconTile>
+        const tile = <IconTile><AgentGlyph agent={glyph} colored className="size-4" /></IconTile>
         if (!installed) {
           return (
             <li key={agent.name} className={row}>
@@ -193,12 +193,7 @@ export function AgentList({
         return (
           <li key={agent.name} className={cn(row, selected === agent.name && 'bg-selection')}>
             {tile}
-            <div className="col-start-2 row-start-1 min-w-0">
-              <h3 className="truncate text-ui font-medium text-text">{name}</h3>
-              {problem && problem.toLowerCase() !== status.toLowerCase() && (
-                <p className="line-clamp-2 font-code text-ui-sm wrap-anywhere text-muted" title={problem}>{problem}</p>
-              )}
-            </div>
+            <h3 className="col-start-2 row-start-1 min-w-0 truncate text-ui font-medium text-text">{name}</h3>
             <div className="col-start-2 col-end-[-1] row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @min-[44rem]/list:contents">
               <div className="flex min-w-0 @min-[44rem]/list:col-start-3 @min-[44rem]/list:row-start-1">{badge}</div>
               {mode && <div className="min-w-0 @min-[44rem]/list:col-start-4 @min-[44rem]/list:row-start-1">{mode(agent)}</div>}
@@ -206,6 +201,7 @@ export function AgentList({
             <div className={actionCell}>{button}</div>
             <div className={menuCell}>{more}</div>
             <div className="col-start-2 col-end-[-1] row-start-3 hidden min-w-0 flex-col gap-2.5 has-[>:not(:empty)]:flex @min-[44rem]/list:row-start-2">
+              {problem && problem.toLowerCase() !== status.toLowerCase() && <p className="font-code text-ui-sm wrap-anywhere text-muted">{problem}</p>}
               <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
                 {settings(agent, !!runnable, recover && (
                   <Button size="sm" variant="secondary" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>

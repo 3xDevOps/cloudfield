@@ -28,6 +28,11 @@ describe('AgentList', () => {
     expect(screen.getByRole('button', { name: 'Log in Claude Code' })).toBeDefined()
   })
 
+  it("shows a signed-out login's whole error under the row on Agents", () => {
+    render(<AgentList agents={[agentInfo({ display_name: 'Claude Code', login_found: true, login_problem: problem, login_blocks_launch: true })]} settings={() => null} onRun={vi.fn()} />)
+    expect(screen.getByText(problem).className).not.toContain('line-clamp')
+  })
+
   it('offers Run on a working login', () => {
     render(<AgentList agents={[agentInfo({ display_name: 'Claude Code', login_found: true })]} onRun={vi.fn()} onSetUp={vi.fn()} />)
     expect(screen.getByRole('listitem').textContent).toContain('Installed / Login found')

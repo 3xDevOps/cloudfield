@@ -206,8 +206,8 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   by `--seam` lines. A row, left to right: the [logo](status-identity.md#agent-logos) in colour on a 28px
   [icon tile](surfaces.md#icon-tiles-and-wells), the name, the [state badge](status-identity.md#state-badge), the
   default mode as a quiet select, the main action as a Small button (Run, Sign in, Sign in again, Log in) and `⋯`
-  (Set up again; Remove… in `--state-failed`). A signed-out login's real error sits under the name in code, two lines
-  at most.
+  (Set up again; Remove… in `--state-failed`). A signed-out login's real error sits under the row, indented to the
+  name, in code and in full.
 - **Badges:** Ready, Installed and Login found are Done; No login found, Signed out and Sign-in refused are Needs you;
   Sign-in in progress is Working; Needs attention (a limit, Automatic off, a read error) is a warning tag.
 - **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
@@ -221,12 +221,13 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   install the first **Set up** is the page's ink button. A quiet **More agents** link beside the installed heading
   jumps to it.
 - **Agent settings:** the heading, "Shared by all your agents.", and a card of three [folds](surfaces.md#folds): Git
-  identity, GitHub, Agent config files.
+  identity, GitHub, Agent config files. Connect GitHub and Copy prompt are `secondary`: neither is the page's main
+  action.
 - **Logins:** **N logins** opens Claude Code's logins (**N private logins**, Codex's) beside the list from 900px of
   page, in half the page up to 640px after a `--seam` line, its 44px head sticking while it scrolls; below 900px they
   open as a full page with **All agents**. The row whose logins are open takes `bg-selection`. A login row: its rank,
   the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
-  meters; Automatic and Use for shares as compact [switches](forms.md#switches); its sign-in action. Above the list one
+  on the default login, that it cannot be renamed or removed; meters; Automatic and Use for shares as compact [switches](forms.md#switches); its sign-in action. Above the list one
   line of help with How logins work, the sharing line, and a How it works fold.
 - **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%.
 - **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
