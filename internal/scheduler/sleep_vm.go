@@ -639,6 +639,7 @@ func (s *Scheduler) recordSaved(entry *supervised, saved bool) error {
 	if err != nil {
 		return fmt.Errorf("record whether the sleeping session is saved: %w", err)
 	}
+	s.observeSizes(context.WithoutCancel(s.superCtx))
 	if s.cfg.StateObjects == nil {
 		return nil
 	}

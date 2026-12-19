@@ -90,8 +90,14 @@ type SizeOpStore interface {
 	OpenSizeOps(ctx context.Context) ([]*SizeOp, error)
 	// AdvanceSizeOp moves operation id from state from to state to with
 	// detail, and returns it. ErrConflict when it is not in from, so of two
-	// callers that take the same step one does.
+	// callers that take the same step one does. It does not end an
+	// operation as done: CompleteSizeOp does.
 	AdvanceSizeOp(ctx context.Context, id string, from, to SizeOpState, detail string, at time.Time) (*SizeOp, error)
+	// CompleteSizeOp ends starting operation id as done: its session's
+	// sandbox runs at the new size. With usage it writes the size change to
+	// the usage ledger in the same step. ErrConflict when the operation is
+	// not starting.
+	CompleteSizeOp(ctx context.Context, id string, usage bool, at time.Time) (*SizeOp, error)
 	// SizeOpsSince lists run's operations created at or after since,
 	// oldest first.
 	SizeOpsSince(ctx context.Context, run domain.RunID, since time.Time) ([]*SizeOp, error)
@@ -107,8 +113,13 @@ type SizeOpStore interface {
 	// operation with the launch memory, or nil when the size stays: one a
 	// person took outlasts a stop. ErrNotFound when run has the launch
 	// size already, so a second call ends nothing; ErrConflict when a newer
-	// operation than expect gave the size.
-	ReturnRunSize(ctx context.Context, run domain.RunID, expect string, removed bool, at time.Time) (*SizeOp, error)
+	// operation than expect gave the size. With usage it writes the change
+	// back to the launch size to the usage ledger in the same step.
+	ReturnRunSize(ctx context.Context, run domain.RunID, expect string, removed, usage bool, at time.Time) (*SizeOp, error)
+	// RecordSizeHeld and RecoverSizeUsage keep the usage ledger's clock of
+	// the size each session VM holds.
+	RecordSizeHeld(ctx context.Context, run domain.RunID, size string, at time.Time) error
+	RecoverSizeUsage(ctx context.Context, held map[domain.RunID]string, at time.Time) error
 	// OwedSizeReturn is run's operation whose stopped sandbox has yet to be
 	// given its launch memory; ErrNotFound when none is owed.
 	OwedSizeReturn(ctx context.Context, run domain.RunID) (*SizeOp, error)
@@ -215,8 +226,8 @@ func (d *DB) OpenSizeOps(ctx context.Context) ([]*SizeOp, error) {
 }
 
 func (d *DB) AdvanceSizeOp(ctx context.Context, id string, from, to SizeOpState, detail string, at time.Time) (*SizeOp, error) {
-	if from.Ended() {
-		return nil, fmt.Errorf("store: advance size operation %s: it ended %s", id, from)
+	if from.Ended() || to == SizeOpDone {
+		return nil, fmt.Errorf("store: advance size operation %s: no step from %s to %s", id, from, to)
 	}
 	stamp, err := encodeTime(at)
 	if err != nil {
@@ -233,6 +244,30 @@ func (d *DB) AdvanceSizeOp(ctx context.Context, id string, from, to SizeOpState,
 	}
 	if err != nil {
 		return nil, fmt.Errorf("store: advance size operation %s: %w", id, err)
+	}
+	return op, nil
+}
+
+func (d *DB) CompleteSizeOp(ctx context.Context, id string, usage bool, at time.Time) (*SizeOp, error) {
+	stamp, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: complete size operation %s: %w", id, err)
+	}
+	var op *SizeOp
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		var scanErr error
+		op, scanErr = scanSizeOp(tx.QueryRowContext(ctx, `UPDATE run_size_ops SET state = ?, detail = '', updated_at = ?, ended_at = ?
+			WHERE id = ? AND state = ? RETURNING `+sizeOpCols, SizeOpDone, stamp, stamp, id, SizeOpStarting))
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			return fmt.Errorf("it is not %s: %w", SizeOpStarting, ErrConflict)
+		}
+		if scanErr != nil || !usage {
+			return scanErr
+		}
+		return recordSizeChange(ctx, tx, op.RunID, op.FromSize, op.ToSize, true, at)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: complete size operation %s: %w", id, err)
 	}
 	return op, nil
 }
@@ -274,20 +309,20 @@ func (d *DB) HeldSizeOps(ctx context.Context) ([]*SizeOp, error) {
 	return collect(rows, scanSizeOp)
 }
 
-func (d *DB) ReturnRunSize(ctx context.Context, run domain.RunID, expect string, removed bool, at time.Time) (*SizeOp, error) {
+func (d *DB) ReturnRunSize(ctx context.Context, run domain.RunID, expect string, removed, usage bool, at time.Time) (*SizeOp, error) {
 	stamp, err := encodeTime(at)
 	if err != nil {
 		return nil, fmt.Errorf("store: return the size of %s: %w", run, err)
 	}
 	var returned *SizeOp
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		held, err := scanSizeOp(tx.QueryRowContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
+		held, txErr := scanSizeOp(tx.QueryRowContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
 			WHERE run_id = ? AND `+heldSizeOp+` ORDER BY ended_at DESC, id DESC LIMIT 1`, run))
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(txErr, sql.ErrNoRows) {
 			return ErrNotFound
 		}
-		if err != nil {
-			return err
+		if txErr != nil {
+			return txErr
 		}
 		if held.ID != expect {
 			return fmt.Errorf("its size is from operation %s, not %s: %w", held.ID, expect, ErrConflict)
@@ -295,17 +330,21 @@ func (d *DB) ReturnRunSize(ctx context.Context, run domain.RunID, expect string,
 		if !removed && !held.ByAgent {
 			return nil
 		}
-		var launch int64
-		if err := tx.QueryRowContext(ctx, `SELECT from_memory FROM run_size_ops
-			WHERE run_id = ? AND `+heldSizeOp+` ORDER BY ended_at, id LIMIT 1`, run).Scan(&launch); err != nil {
-			return err
+		var launch string
+		var launchMemory int64
+		if txErr = tx.QueryRowContext(ctx, `SELECT from_size, from_memory FROM run_size_ops
+			WHERE run_id = ? AND `+heldSizeOp+` ORDER BY ended_at, id LIMIT 1`, run).Scan(&launch, &launchMemory); txErr != nil {
+			return txErr
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE run_size_ops SET released_at = ? WHERE run_id = ? AND `+heldSizeOp, stamp, run); err != nil {
-			return err
+		if _, txErr = tx.ExecContext(ctx, `UPDATE run_size_ops SET released_at = ? WHERE run_id = ? AND `+heldSizeOp, stamp, run); txErr != nil {
+			return txErr
 		}
-		returned, err = scanSizeOp(tx.QueryRowContext(ctx, `UPDATE run_size_ops SET return_memory = ?, return_owed = ?, line_owed = by_agent
-			WHERE id = ? RETURNING `+sizeOpCols, launch, !removed, held.ID))
-		return err
+		returned, txErr = scanSizeOp(tx.QueryRowContext(ctx, `UPDATE run_size_ops SET return_memory = ?, return_owed = ?, line_owed = by_agent
+			WHERE id = ? RETURNING `+sizeOpCols, launchMemory, !removed, held.ID))
+		if txErr != nil || !usage {
+			return txErr
+		}
+		return recordSizeChange(ctx, tx, run, held.ToSize, launch, false, at)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: return the size of %s: %w", run, err)

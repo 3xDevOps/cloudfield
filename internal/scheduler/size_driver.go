@@ -105,11 +105,11 @@ func (s *Scheduler) settleSize(ctx context.Context, run domain.RunID, id string)
 	f.ask.recent = slices.DeleteFunc(f.ask.recent, func(o *store.SizeOp) bool { return o.ID == op.ID })
 	verdict, err := judgeSize(f.ask)
 	if err != nil || verdict.Outcome != SizeAccepted {
-		why := verdict.Outcome + ": " + verdict.Detail
+		refused := verdict.Outcome + ": " + verdict.Detail
 		if err != nil {
-			why = err.Error()
+			refused = err.Error()
 		}
-		s.dropSize(ctx, op, why, false)
+		s.dropSize(ctx, op, refused, false)
 		return true, 0
 	}
 	asker := ""
@@ -310,7 +310,7 @@ func (s *Scheduler) finishSize(ctx context.Context, entry *supervised, op *store
 		startErr = s.wakeAfterSize(ctx, entry)
 	}
 	if startErr == nil {
-		if _, err := s.cfg.Store.AdvanceSizeOp(ctx, op.ID, store.SizeOpStarting, store.SizeOpDone, "", s.cfg.Now()); err != nil {
+		if _, err := s.cfg.Store.CompleteSizeOp(ctx, op.ID, s.recordsSizes(), s.cfg.Now()); err != nil {
 			slog.Warn("scheduler: record a finished size change", "run", run, "error", err)
 			return
 		}
@@ -398,6 +398,7 @@ func (s *Scheduler) recoverSizes(ctx context.Context) {
 	for _, op := range open {
 		s.recoverSize(ctx, op)
 	}
+	defer s.recoverSizeUsage(ctx)
 	held, err := s.cfg.Store.HeldSizeOps(ctx)
 	if err != nil {
 		slog.Warn("scheduler: list the sizes sessions hold", "error", err)
@@ -455,7 +456,13 @@ func (s *Scheduler) recoverSize(ctx context.Context, op *store.SizeOp) {
 	if step == sizeStepStartNew {
 		setErr = limits.SetMemoryLimit(ctx, cid, op.ToMemory)
 	}
-	moved, err := s.cfg.Store.AdvanceSizeOp(ctx, op.ID, op.State, next, detail, s.cfg.Now())
+	var moved *store.SizeOp
+	var err error
+	if next == store.SizeOpDone {
+		moved, err = s.cfg.Store.CompleteSizeOp(ctx, op.ID, s.recordsSizes(), s.cfg.Now())
+	} else {
+		moved, err = s.cfg.Store.AdvanceSizeOp(ctx, op.ID, op.State, next, detail, s.cfg.Now())
+	}
 	if err != nil {
 		slog.Warn("scheduler: go on with a size change a restart left open", "run", op.RunID, "error", err)
 		return
@@ -499,7 +506,7 @@ func (s *Scheduler) returnSize(ctx context.Context, run domain.RunID, cid runtim
 	}
 	var returned *store.SizeOp
 	if err == nil {
-		returned, err = s.cfg.Store.ReturnRunSize(ctx, run, held.ID, removed, s.cfg.Now())
+		returned, err = s.cfg.Store.ReturnRunSize(ctx, run, held.ID, removed, s.recordsSizes(), s.cfg.Now())
 	}
 	if err != nil {
 		slog.Warn("scheduler: end the size of a session's sandbox", "run", run, "error", err)

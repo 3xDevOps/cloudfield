@@ -190,9 +190,9 @@ func (s *Scheduler) readSizeFacts(ctx context.Context, run domain.RunID, asker d
 	f.stops.prompts += len(s.acp.behind[run])
 	s.acp.mu.Unlock()
 	if d := s.developmentState(); d.manager != nil {
-		journals, err := d.manager.Journals()
-		if err != nil {
-			return nil, fmt.Errorf("scheduler: read whether %s has a browser: %w", run, err)
+		journals, journalErr := d.manager.Journals()
+		if journalErr != nil {
+			return nil, fmt.Errorf("scheduler: read whether %s has a browser: %w", run, journalErr)
 		}
 		for _, status := range journals {
 			f.stops.browser = f.stops.browser || domain.RunID(status.RunID) == run
@@ -289,7 +289,7 @@ func (s *Scheduler) SetRunSize(ctx context.Context, run domain.RunID, asker doma
 	s.mu.Lock()
 	turn := f.entry.turnStartedAt
 	s.mu.Unlock()
-	if err := s.cfg.Store.CreateSizeOp(ctx, op); errors.Is(err, store.ErrConflict) {
+	if err = s.cfg.Store.CreateSizeOp(ctx, op); errors.Is(err, store.ErrConflict) {
 		return protocol.RunSizeSetResult{Outcome: SizeTooSoon, Detail: "another size change of this session is accepted and has not happened yet"}, nil
 	} else if err != nil {
 		return protocol.RunSizeSetResult{}, fmt.Errorf("scheduler: record the size change of %s: %w", run, err)

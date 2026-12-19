@@ -40,7 +40,8 @@ func TestASessionHasOneOpenSizeOperation(t *testing.T) {
 		got.Reason != op.Reason || !got.CreatedAt.Equal(at) || got.EndedAt != nil {
 		t.Fatalf("open operation = %+v, %v; want the one recorded, pending", got, err)
 	}
-	if open, err := db.OpenSizeOps(ctx); err != nil || len(open) != 2 {
+	open, err := db.OpenSizeOps(ctx)
+	if err != nil || len(open) != 2 {
 		t.Fatalf("open operations = %+v, %v; want both sessions'", open, err)
 	}
 
@@ -109,7 +110,7 @@ func TestEachStepOfASizeOperationIsTakenOnce(t *testing.T) {
 	if _, err = db.HeldSizeOp(ctx, run.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("size while the operation runs = %v, want the launch size", err)
 	}
-	done, err := db.AdvanceSizeOp(ctx, op.ID, SizeOpStarting, SizeOpDone, "", at.Add(4*time.Second))
+	done, err := db.CompleteSizeOp(ctx, op.ID, false, at.Add(4*time.Second))
 	if err != nil || done.EndedAt == nil || !done.EndedAt.Equal(at.Add(4*time.Second)) {
 		t.Fatalf("done = %+v, %v", done, err)
 	}
@@ -124,17 +125,17 @@ func TestEachStepOfASizeOperationIsTakenOnce(t *testing.T) {
 	if err != nil || held.ToSize != "mem-32" || held.ToMemory != 32<<30 {
 		t.Fatalf("size after the operation = %+v, %v; want mem-32", held, err)
 	}
-	if _, err = db.ReturnRunSize(ctx, run.ID, "szo-other", true, at.Add(time.Hour)); !errors.Is(err, ErrConflict) {
+	if _, err = db.ReturnRunSize(ctx, run.ID, "szo-other", true, false, at.Add(time.Hour)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a return naming another operation = %v, want a conflict", err)
 	}
-	returned, err := db.ReturnRunSize(ctx, run.ID, op.ID, true, at.Add(time.Hour))
+	returned, err := db.ReturnRunSize(ctx, run.ID, op.ID, true, false, at.Add(time.Hour))
 	if err != nil || returned == nil || returned.ReturnMemory != 16<<30 || returned.ReturnOwed || !returned.LineOwed || returned.ReleasedAt == nil {
 		t.Fatalf("return at the sandbox's removal = %+v, %v; want the launch memory, nothing owed to a sandbox and the agent's line owed", returned, err)
 	}
 	if _, err = db.HeldSizeOp(ctx, run.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("size after its sandbox ended = %v, want the launch size", err)
 	}
-	if _, err = db.ReturnRunSize(ctx, run.ID, op.ID, true, at.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
+	if _, err = db.ReturnRunSize(ctx, run.ID, op.ID, true, false, at.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a second return = %v, want nothing left to end", err)
 	}
 	lines, err := db.OwedSizeLines(ctx)
@@ -157,10 +158,13 @@ func doneSizeOp(t *testing.T, db *DB, op *SizeOp, at time.Time) {
 	if err := db.CreateSizeOp(ctx, op); err != nil {
 		t.Fatal(err)
 	}
-	for i, step := range [][2]SizeOpState{{SizeOpPending, SizeOpStopping}, {SizeOpStopping, SizeOpStarting}, {SizeOpStarting, SizeOpDone}} {
+	for i, step := range [][2]SizeOpState{{SizeOpPending, SizeOpStopping}, {SizeOpStopping, SizeOpStarting}} {
 		if _, err := db.AdvanceSizeOp(ctx, op.ID, step[0], step[1], "", at.Add(time.Duration(i+1)*time.Second)); err != nil {
 			t.Fatalf("%s to %s: %v", step[0], step[1], err)
 		}
+	}
+	if _, err := db.CompleteSizeOp(ctx, op.ID, false, at.Add(3*time.Second)); err != nil {
+		t.Fatalf("starting to done: %v", err)
 	}
 }
 
@@ -175,28 +179,30 @@ func TestAStopEndsOnlyAnAgentsSizeAndNeverUnderAPersonsNewerOne(t *testing.T) {
 	person := &SizeOp{RunID: run.ID, WorkspaceID: run.WorkspaceID, FromSize: "mem-32", FromMemory: 32 << 30, ToSize: "mem-48", ToMemory: 48 << 30, AskedBy: member.ID}
 	doneSizeOp(t, db, person, at.Add(time.Hour))
 
-	if _, err := db.ReturnRunSize(ctx, run.ID, agent.ID, false, at.Add(2*time.Hour)); !errors.Is(err, ErrConflict) {
+	if _, err := db.ReturnRunSize(ctx, run.ID, agent.ID, false, false, at.Add(2*time.Hour)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a stop that names the agent's older size = %v, want a conflict: a person chose since", err)
 	}
-	kept, err := db.ReturnRunSize(ctx, run.ID, person.ID, false, at.Add(2*time.Hour))
+	kept, err := db.ReturnRunSize(ctx, run.ID, person.ID, false, false, at.Add(2*time.Hour))
 	if err != nil || kept != nil {
 		t.Fatalf("a stop under a person's size = %+v, %v; want the size kept", kept, err)
 	}
-	if held, err := db.HeldSizeOp(ctx, run.ID); err != nil || held.ID != person.ID {
+	held, err := db.HeldSizeOp(ctx, run.ID)
+	if err != nil || held.ID != person.ID {
 		t.Fatalf("size after the stop = %+v, %v; want the person's", held, err)
 	}
-	returned, err := db.ReturnRunSize(ctx, run.ID, person.ID, true, at.Add(3*time.Hour))
+	returned, err := db.ReturnRunSize(ctx, run.ID, person.ID, true, false, at.Add(3*time.Hour))
 	if err != nil || returned == nil || returned.ID != person.ID || returned.ReturnMemory != 16<<30 || returned.LineOwed {
 		t.Fatalf("return at removal = %+v, %v; want the person's size ended at the launch memory of the chain, with no line owed", returned, err)
 	}
-	if held, err := db.HeldSizeOps(ctx); err != nil || len(held) != 0 {
-		t.Fatalf("held sizes after the removal = %+v, %v; want the whole chain ended", held, err)
+	all, err := db.HeldSizeOps(ctx)
+	if err != nil || len(all) != 0 {
+		t.Fatalf("held sizes after the removal = %+v, %v; want the whole chain ended", all, err)
 	}
 
 	second := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
 	taken := sizeOpFor(second, at)
 	doneSizeOp(t, db, taken, at)
-	stopped, err := db.ReturnRunSize(ctx, second.ID, taken.ID, false, at.Add(time.Hour))
+	stopped, err := db.ReturnRunSize(ctx, second.ID, taken.ID, false, false, at.Add(time.Hour))
 	if err != nil || stopped == nil || !stopped.ReturnOwed || !stopped.LineOwed || stopped.ReturnMemory != 16<<30 {
 		t.Fatalf("a stop under an agent's size = %+v, %v; want it ended, the sandbox's memory and the agent's line owed", stopped, err)
 	}
@@ -345,5 +351,70 @@ func TestADeferredSizeOperationKeepsItsDeadlineUntilItsAgentIsTold(t *testing.T)
 	}
 	if untold, err = db.UntoldDeferredSizeOps(ctx); err != nil || len(untold) != 0 {
 		t.Fatalf("untold after telling: %+v, %v", untold, err)
+	}
+}
+
+// A size change reaches the usage ledger in the step that ends its
+// operation as done, and the return to the launch size in the step that
+// ends the size: once each, and never without the step.
+func TestTheUsageLedgerGetsASizeChangeWithItsOperation(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	workspace, member := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	if err := db.RecordSizeHeld(ctx, run.ID, "base", at); err != nil {
+		t.Fatal(err)
+	}
+	op := sizeOpFor(run, at)
+	if err := db.CreateSizeOp(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CompleteSizeOp(ctx, op.ID, true, at.Add(time.Minute)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a pending operation completed: %v", err)
+	}
+	for i, step := range [][2]SizeOpState{{SizeOpPending, SizeOpStopping}, {SizeOpStopping, SizeOpStarting}} {
+		if _, err := db.AdvanceSizeOp(ctx, op.ID, step[0], step[1], "", at.Add(time.Duration(i+1)*time.Second)); err != nil {
+			t.Fatalf("%s to %s: %v", step[0], step[1], err)
+		}
+	}
+	if _, err := db.AdvanceSizeOp(ctx, op.ID, SizeOpStarting, SizeOpDone, "", at.Add(time.Minute)); err == nil {
+		t.Fatal("an operation ended as done without its ledger step")
+	}
+	changes := func() []sizeChange {
+		var out []sizeChange
+		for _, r := range readSizeUsage(t, db) {
+			if r.Change != nil {
+				out = append(out, *r.Change)
+			}
+		}
+		return out
+	}
+	if got := changes(); len(got) != 0 {
+		t.Fatalf("changes before the operation is done = %+v", got)
+	}
+	if _, err := db.CompleteSizeOp(ctx, op.ID, true, at.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CompleteSizeOp(ctx, op.ID, true, at.Add(11*time.Minute)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a done operation completed again: %v", err)
+	}
+	got := changes()
+	if len(got) != 1 || got[0].Run != run.ID || got[0].From != "base" || got[0].To != "mem-32" || !got[0].At.Equal(at.Add(10*time.Minute)) {
+		t.Fatalf("changes once done = %+v; want base to mem-32 once", got)
+	}
+	if _, err := db.ReturnRunSize(ctx, run.ID, op.ID, false, true, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReturnRunSize(ctx, run.ID, op.ID, true, true, at.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a second return: %v", err)
+	}
+	got = changes()
+	if len(got) != 2 || got[1].From != "mem-32" || got[1].To != "base" || !got[1].At.Equal(at.Add(time.Hour)) {
+		t.Fatalf("changes after the return = %+v; want mem-32 to base once", got)
+	}
+	var clocks int
+	if err := db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_size").Scan(&clocks); err != nil || clocks != 0 {
+		t.Fatalf("%d clocks after the return, %v; want none: the sandbox holds no memory", clocks, err)
 	}
 }

@@ -503,6 +503,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		runtime.LogSteps(wakeCtx, "scheduler: wake steps", steps...)
 		s.noteAwake("woke")
+		s.observeSizes(context.WithoutCancel(ctx))
 		return nil
 	}
 }
