@@ -2406,6 +2406,12 @@ which a publish needs, stays until the session's end has published. That
 end holds the subsession as `holdKept` does, from before the row is
 `removed` until it has discarded the record, so a resume in between is
 answered as still ending and builds no checkout the discard would take.
+Until a thaw the guest answers a park with what an earlier park of the
+same quiesce answered, also one made with discard. So a park that left
+files behind stays on the row (`left_behind`) for the end that follows:
+a fetch whose helper then did not thaw writes it, an end that is tried
+again reads it, and a thaw that succeeds clears it, since the tree still
+holds those files and the commit that follows takes them.
 The two ends take the subsession's lifecycle lock one after the other,
 and the one that runs last discards the record: the subsession's own end
 when it finds the row `removed`, the session's end when it finds the
