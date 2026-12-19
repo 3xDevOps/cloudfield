@@ -165,9 +165,10 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 		}
 	}
 	ender := helperEnder{guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() }}
-	// A prompt to the session waits behind this, so the quiesce and the
-	// park are asked for once: the next report or the end publishes. The
-	// thaw keeps its tries, as a helper it leaves held still is ended.
+	// A pause of the session and whatever else takes its lifecycle lock
+	// wait behind this, so the quiesce and the park are asked for once:
+	// the next report or the end publishes. The thaw keeps its tries, as a
+	// helper it leaves held still is ended.
 	once := ender
 	once.limits.Tries = 1
 	err = once.call(ctx, once.limits.Quiesce, func(ctx context.Context) error { return g.QuiesceHelper(ctx, ref) })

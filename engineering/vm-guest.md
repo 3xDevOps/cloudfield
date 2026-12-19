@@ -2335,7 +2335,9 @@ parent's VM and moves the branch as a session's publish does). It asks the
 guest for the checkout's `Head` first and ignores the answer: the guest
 packs from its checked copy of the checkout's objects, which that read
 brings up to date, and a park moves a ref that is not HEAD, so no snapshot
-did. Three things publish it:
+did. That read and the lookup of the git service share one limit, the
+engine's step for a record of a VM's HEAD (30 s): an end's context has
+none, and the receive's own starts later. Three things publish it:
 
 - A report of success or failure by a subsession that stays open
   (`FinishReported`). `publishHelper` commits what the tree holds, makes
@@ -2347,7 +2349,8 @@ did. Three things publish it:
   so the next report or the end parks again. The commit is the reporting
   turn's: a publish that gets the helper's lock only after the subsession
   has a later report or a new turn commits nothing and publishes what the
-  branch holds, as a fetch does. A server that starts makes the publish
+  branch holds, as a fetch does. It reads that again once it has found
+  the guest, right before the commit. A server that starts makes the publish
   again for a subsession that holds a report and no turn since, in case
   the last server stopped before it did.
 - The parent's `child.fetch`, before it fetches the branch. It makes no
@@ -2370,19 +2373,26 @@ the helper is thawed, and a publish beside a paused session fails and
 holds nothing still. The session's lock is let go after the thaw: the
 copy of the commit into the workspace's repository runs under the
 helper's lock alone.
-Finding the guest has the limit an end gives it. A prompt to the session
-waits behind those locks, so a publish asks for the quiesce and the park
-once where an end asks three times; the thaw keeps its three tries, as a
-helper it leaves held still is ended. From the quiesce on the
-calls no longer end with their caller, so a fetch whose client went away
-still thaws the helper.
+Finding the guest has the limit an end gives it. What takes the session's
+lifecycle lock waits until the thaw: a pause, a resume, an operator's
+hold, a switch of mode or account, a new conversation and the session's
+end. A prompt to a session that runs takes neither lock and does not
+wait. So that those wait no longer than they must, a publish asks for the
+quiesce and the park once where an end asks three times; the thaw keeps
+its three tries, as a helper it leaves held still is ended. The park, the
+thaw and the write of the row go on when their caller has gone, so a
+fetch whose client went away still thaws the helper; the write has a
+limit of its own. The quiesce and the receive end with their caller.
 
 A helper that does not thaw after a publish's park answers no prompt, so
 the subsession is ended as interrupted. That end asks the guest for
 nothing (`endIntent.KeepPlace`): the row stays `placed` and the tree as it
 is, with a note on the run, until the session's end commits and parks it
 or a person deletes the subsession. The git engine's record of the run,
-which a publish needs, stays until the session's end has published.
+which a publish needs, stays until the session's end has published. That
+end holds the subsession as `holdKept` does, from before the row is
+`removed` until it has discarded the record, so a resume in between is
+answered as still ending and builds no checkout the discard would take.
 
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
@@ -2511,7 +2521,11 @@ session is taken up, an end beside a session that is not there yet waits.
 A run whose record cannot be read and whose row is `placed` or `ending`
 is not such a start: the run ends as interrupted, its helper is held
 still where the guest answers, and the row and the tree stay for the
-session's end, which commits and parks the tree.
+session's end, which commits and parks the tree. Where the server took up
+neither that run nor its session and the session has ended, no end is
+left to close the place: `closeLostPlace` closes that life of it once
+every session is taken up, and a note on the subsession says its work
+went with the sandbox. A row it cannot read the session of stays.
 
 A server that starts over a VM that stopped gives its session, where it
 has a row that is not `removed`, the end that boots the VM, with the
