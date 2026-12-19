@@ -332,14 +332,14 @@ func (p *Pool) Acquire(a Ask) (Decision, error) {
 		switch {
 		case live.after(a.Hold):
 			return Decision{}, ErrStale
-		case a.Hold.after(live):
+		case a.after(live):
 			return Decision{}, ErrBusy
 		case s.state == Uncertain:
 			return Decision{Unsettled: true}, nil
 		}
 		return Decision{Admitted: true, Again: true}, nil
 	}
-	if last, ok := p.ended[a.ID]; ok && !a.Hold.after(last) {
+	if last, ok := p.ended[a.ID]; ok && !a.after(last) {
 		return Decision{}, ErrStale
 	}
 	slept := a.Generation
@@ -362,7 +362,7 @@ func (p *Pool) Acquire(a Ask) (Decision, error) {
 		p.waiters[a.ID] = w
 	case w.hold.after(a.Hold):
 		return Decision{}, ErrStale
-	case a.Hold.after(w.hold):
+	case a.after(w.hold):
 		return Decision{}, ErrBusy
 	}
 	w.unattended = a.Unattended

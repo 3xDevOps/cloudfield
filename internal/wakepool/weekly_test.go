@@ -64,9 +64,9 @@ func TestStepTakesAWeekOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, week := range []uint64{3, 2, 1} {
-		again, err := a.Step(week, slow, true)
-		if err != nil {
-			t.Fatal(err)
+		again, stepErr := a.Step(week, slow, true)
+		if stepErr != nil {
+			t.Fatal(stepErr)
 		}
 		if again != a {
 			t.Fatalf("week %d after week 3 gave %+v, want %+v unchanged", week, again, a)
