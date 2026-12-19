@@ -249,7 +249,7 @@ func (s *Scheduler) publishCaptured(ctx context.Context, entry *supervised, inte
 	}
 	if err == nil && intent.Published == "" {
 		if err = s.commitCaptured(ctx, entry, intent, r, cid); errors.Is(err, gitengine.ErrCapturePublishBound) {
-			return s.parkCaptured(ctx, entry, intent, r, err)
+			return s.parkCaptured(entry, intent, r, err)
 		}
 	}
 	if err == nil && s.parks != nil {
@@ -314,7 +314,7 @@ func (s *Scheduler) commitCaptured(ctx context.Context, entry *supervised, inten
 // The decision is on disk before the removal, which parks the checkouts
 // under the capture's wake and state checks; the new park replaces any
 // earlier one, and nothing retires it.
-func (s *Scheduler) parkCaptured(ctx context.Context, entry *supervised, intent *endIntent, r *domain.Run, cause error) bool {
+func (s *Scheduler) parkCaptured(entry *supervised, intent *endIntent, r *domain.Run, cause error) bool {
 	if s.images == nil || s.parks == nil || s.cfg.StateObjects == nil {
 		s.retryEnd(entry, fmt.Errorf("release the captured work: %w", cause))
 		return false

@@ -248,8 +248,7 @@ func (f *capturedFixture) reopen(t *testing.T) {
 	f.db = db
 }
 
-// writeState gives the session a state disk holding content.
-func (f *capturedFixture) writeState(t *testing.T, s *Scheduler, content string) {
+func (f *capturedFixture) writeState(t *testing.T, s *Scheduler) {
 	t.Helper()
 	dir := s.vmStateDir(f.run.ID, false)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -259,7 +258,7 @@ func (f *capturedFixture) writeState(t *testing.T, s *Scheduler, content string)
 		t.Fatal(err)
 	}
 	f.vm.disk = filepath.Join(dir, "disk.img")
-	if err := os.WriteFile(f.vm.disk, []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(f.vm.disk, []byte("state at wake 4"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -307,7 +306,7 @@ func TestACapturedReleaseRemovesTheStoppedSandboxWithoutABoot(t *testing.T) {
 	ctx := t.Context()
 	f := newCapturedFixture(t)
 	s, entry := f.scheduler(t)
-	f.writeState(t, s, "state at wake 4")
+	f.writeState(t, s)
 	if !f.sleep(t, s, entry) || !f.vm.frozen || f.vm.thaws != 0 {
 		t.Fatalf("staged work leaves the session frozen through its save: frozen %t, thaws %d", f.vm.frozen, f.vm.thaws)
 	}
@@ -409,7 +408,7 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 	t.Run("the state disk changed before removal", func(t *testing.T) {
 		f := newCapturedFixture(t)
 		s, entry := f.scheduler(t)
-		f.writeState(t, s, "state at wake 4")
+		f.writeState(t, s)
 		f.sleep(t, s, entry)
 		intent := *entry.end
 		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); !ok {
@@ -536,7 +535,7 @@ func TestAReclaimAfterTheCaptureKeepsTheCapturedRelease(t *testing.T) {
 	ctx := t.Context()
 	f := newCapturedFixture(t)
 	s, entry := f.scheduler(t)
-	f.writeState(t, s, "state at wake 4")
+	f.writeState(t, s)
 	if !f.sleep(t, s, entry) {
 		t.Fatal("nothing staged")
 	}
@@ -746,7 +745,7 @@ func TestACapturedReleaseRetiresAStaleParkBeforeRemoval(t *testing.T) {
 		f := newCapturedFixture(t)
 		f.parkStale(t)
 		s, entry := f.scheduler(t)
-		f.writeState(t, s, "state at wake 4")
+		f.writeState(t, s)
 		f.sleep(t, s, entry)
 		intent := *entry.end
 		if !s.releaseCaptured(ctx, entry, &intent, "vm") {
@@ -791,7 +790,7 @@ func TestACapturedPublishPastItsBoundParksTheCheckouts(t *testing.T) {
 	f.git.bound = true
 	f.parkStale(t)
 	s, entry := f.scheduler(t)
-	f.writeState(t, s, "state at wake 4")
+	f.writeState(t, s)
 	f.sleep(t, s, entry)
 	intent := *entry.end
 	if !s.releaseCaptured(ctx, entry, &intent, "vm") {
