@@ -379,11 +379,13 @@ func TestARescueForAnExplicitRelease(t *testing.T) {
 			switch failure {
 			case "older extra", "older extra after setup refusal", "older extra at another wake":
 				git.legacy = f.run.Extras[0].Key
-				vm.lane = missingRescueImage{vm.wake}
-				if failure == "older extra after setup refusal" {
+				switch failure {
+				case "older extra after setup refusal":
 					vm.lane = rescueMountFailure{wake: vm.wake}
-				} else if failure == "older extra at another wake" {
+				case "older extra at another wake":
 					vm.lane = missingRescueImage{vm.wake - 1}
+				default:
+					vm.lane = missingRescueImage{vm.wake}
 				}
 			case "missing stock image":
 				vm.lane = missingRescueImage{vm.wake}
