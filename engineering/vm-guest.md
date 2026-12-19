@@ -2556,8 +2556,10 @@ neither that run nor its session and the session has ended, no end is
 left to close the place: `closeLostPlace` closes that life of it once
 every session is taken up, where the runtime knows no VM of the session
 any more, and a note on the subsession says its work went with the
-sandbox. A row it cannot read the session of stays, and so does one whose
-session's VM the runtime still knows: the helper may be in it.
+sandbox. A row it cannot read the session of stays. So does one whose
+session's VM the runtime still knows, as the helper may be in it: the
+same start takes up that session's end, which ends the helper and then
+removes the VM.
 
 A server that starts over a VM that stopped gives its session, where it
 has a row that is not `removed`, the end that boots the VM, with the

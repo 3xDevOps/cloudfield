@@ -136,7 +136,7 @@ func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot)
 // is pending that would close it, and the VM the helper was in runs no
 // more, so what the helper had not parked went with it. A place it cannot
 // tell that of stays, as does one whose session's VM the runtime still
-// knows.
+// knows: recovery takes up that session's end, which closes it.
 func (s *Scheduler) closeLostPlace(ctx context.Context, slot *store.HelperSlot) {
 	s.mu.Lock()
 	held := s.runs[slot.Host] != nil || s.runs[slot.Run] != nil

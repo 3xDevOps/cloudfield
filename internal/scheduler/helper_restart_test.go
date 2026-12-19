@@ -528,7 +528,8 @@ func TestARestartLeavesAPlacedSubsessionWhoseRecordCannotBeRead(t *testing.T) {
 // its session ends both runs with no end pending. Where the runtime knows
 // no VM of the session any more, the place is closed then, with a note on
 // the subsession, and the subsession can be opened again. Where it still
-// knows one, the place stays: the helper may be in it.
+// knows one, the place stays for the session's end, which the same start
+// takes up.
 func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *testing.T) {
 	t.Parallel()
 	for name, gone := range map[string]bool{"the session's VM is gone": true, "the runtime still knows the session's VM": false} {
@@ -544,7 +545,9 @@ func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *tes
 					t.Fatal(err)
 				}
 			}
-			vms.down = func(domain.RunID) bool { return true }
+			var down atomic.Bool
+			down.Store(true)
+			vms.down = func(domain.RunID) bool { return down.Load() }
 			if gone {
 				id, err := rt.FindByCreationKey(t.Context(), string(parent.ID))
 				if err == nil {
@@ -567,6 +570,27 @@ func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *tes
 			if !gone {
 				if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced || err == nil {
 					t.Fatalf("slot after the restart = %s, opening the subsession again = %v; want the place kept and the opening refused", slot.State, err)
+				}
+				// The same start took up the ended session's end, which ends
+				// the helper beside it once the VM answers.
+				down.Store(false)
+				waitFor(t, "the session's end to close the place", func() bool {
+					next.mu.Lock()
+					entry := next.runs[parent.ID]
+					next.mu.Unlock()
+					if entry != nil {
+						next.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+						next.mu.Lock()
+						done := next.goEndLocked(entry)
+						next.mu.Unlock()
+						if done != nil {
+							<-done
+						}
+					}
+					return e.slot(t, child.ID).State == store.HelperRemoved
+				})
+				if _, err := rt.FindByCreationKey(t.Context(), string(parent.ID)); !errors.Is(err, runtime.ErrNotFound) {
+					t.Fatalf("the session's VM after its end: %v, want it removed", err)
 				}
 				return
 			}
