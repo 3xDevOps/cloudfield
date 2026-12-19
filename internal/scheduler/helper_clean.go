@@ -180,7 +180,7 @@ func (s *Scheduler) helperReturns(ctx context.Context, entry *supervised) (bool,
 	parent, err := s.cfg.Store.GetRun(ctx, host)
 	switch {
 	case reason != "":
-	case errors.Is(err, store.ErrNotFound) || err == nil && parent.Status.Terminal():
+	case errors.Is(err, store.ErrNotFound):
 		reason = "the session it ran beside has ended"
 	case err != nil:
 		return false, err

@@ -370,3 +370,104 @@ func TestACleanedSubsessionWhoseSessionEndedStartsInASandboxOfItsOwn(t *testing.
 		t.Fatalf("slot after the new start = %+v, want removed", slot)
 	}
 }
+
+// A server that starts takes up a subsession whose tree was removed as an
+// open session with no sandbox that is still its session's subsession:
+// its next message places it beside that session again.
+func TestARestartKeepsACleanedSubsessionOpen(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := cleanedHelper(t)
+	first := e.slot(t, child.ID).Incarnation
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := e.startNextACP(t)
+	waitFor(t, "the subsession to be taken up", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		entry := next.runs[child.ID]
+		return entry != nil && entry.gone && entry.helper != nil && entry.helper.host == parent.ID && next.runs[parent.ID] != nil
+	})
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after the restart = %+v, %v; want open", got, err)
+	}
+	before := len(vms.guest.made())
+	if err := next.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the restart: %v", err)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced || slot.Incarnation == first {
+		t.Fatalf("slot after the new start = %+v, want placed in a new life", slot)
+	}
+	if got, want := vms.guest.made()[before:], []string{"start", "cut " + string(child.ID)}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the new start = %v, want %v", got, want)
+	}
+}
+
+// A server that stops while a cleanup waits to publish goes on with it
+// when it starts: the tree is removed once its commit is published, and
+// the subsession stays open.
+func TestARestartGoesOnWithACleanupItsPublishHeld(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "first", true)
+	vms.guest.mu.Lock()
+	quiesces := 0
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "quiesce" {
+			if quiesces++; quiesces == 2 {
+				e.git.mu.Lock()
+				e.git.helperPublishErr = errors.New("git: the workspace's repository refused the push")
+				e.git.mu.Unlock()
+			}
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	if e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatal("the tree was removed though its commit was not published")
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.git.mu.Lock()
+	e.git.helperPublishErr = nil
+	e.git.mu.Unlock()
+	before := len(vms.guest.made())
+
+	next := e.startNextACP(t)
+	// The cleanup waits for the time its last try set: it is made due.
+	var entry *supervised
+	waitFor(t, "the cleanup to be taken up", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		entry = next.runs[child.ID]
+		return entry != nil && entry.end != nil && entry.endDone == nil
+	})
+	next.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+	next.mu.Lock()
+	done := next.goEndLocked(entry)
+	next.mu.Unlock()
+	<-done
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the next server's try = %+v, want removed", slot)
+	}
+	next.mu.Lock()
+	left := next.runs[child.ID] == entry && entry.gone && entry.end == nil && entry.helper != nil
+	next.mu.Unlock()
+	if !left {
+		t.Fatal("the subsession is not left open with no sandbox, still its session's subsession")
+	}
+	if made := vms.guest.made()[before:]; slices.Contains(made, "park-discard "+tree) || !slices.Contains(made, "remove") {
+		t.Fatalf("guest calls after the restart = %v, want a removal and no park that leaves work behind", made)
+	}
+	if slot := e.slot(t, child.ID); slot.LeftBehind {
+		t.Fatalf("slot after the cleanup = %+v, want nothing left behind", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() || got.SandboxReleasedAt == nil {
+		t.Fatalf("subsession after the restart = %+v, %v; want open with no sandbox", got, err)
+	}
+}
