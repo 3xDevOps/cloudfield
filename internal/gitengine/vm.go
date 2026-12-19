@@ -329,6 +329,17 @@ func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID
 	if err != nil {
 		return "", err
 	}
+	g, err := e.vmGit(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	// The guest packs from its checked copy of the checkout's objects, which
+	// a snapshot or a read of HEAD brings up to date. A park moves a ref
+	// that is not HEAD, so no snapshot followed it: this read does, as the
+	// one before a session's own publish.
+	if _, err = g.Head(ctx, string(host)); err != nil {
+		return "", vmErr(err)
+	}
 	return e.publishVMHead(ctx, run, host, meta, head)
 }
 
