@@ -631,3 +631,28 @@ func TestAFailedCapturedPublishKeepsTheSandboxAsleep(t *testing.T) {
 		t.Fatalf("removal: removed %t, booted %d, %v", f.vm.removed, f.vm.boots, err)
 	}
 }
+
+func TestACapturedReleaseRetriesAnUnrecordedRemovalFromSave(t *testing.T) {
+	f := newCapturedFixture(t)
+	s, entry := f.scheduler(t)
+	entry.end.Step = protocol.SandboxStepSave
+	entry.end.Captured = &capturedRelease{Generation: f.run.VMGeneration, Wake: f.vm.wake}
+	s.cfg.StateDir = filepath.Join(t.TempDir(), "missing")
+	remove := func(i *endIntent) { i.Step = protocol.SandboxStepRemove }
+	err := s.persistEnd(entry, remove)
+	if err == nil {
+		t.Fatal("recorded removal without a state directory")
+	}
+	s.retryEnd(entry, err)
+	if entry.end.Step != protocol.SandboxStepSave || entry.end.Captured == nil {
+		t.Fatalf("a retry would skip recording the release before publication: %+v", entry.end)
+	}
+	s.cfg.StateDir = f.data
+	if err = s.persistEnd(entry, remove); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := s.readSidecar(f.run.ID)
+	if err != nil || sc.Ending == nil || sc.Ending.Step != protocol.SandboxStepRemove || sc.Ending.Captured == nil {
+		t.Fatalf("recorded end after retry = %+v, %v", sc.Ending, err)
+	}
+}

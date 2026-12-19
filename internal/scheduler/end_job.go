@@ -248,11 +248,16 @@ func (s *Scheduler) persistEndLocked(entry *supervised, change func(*endIntent))
 	}
 	next := *entry.end
 	change(&next)
-	entry.end = &next
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
+	sc := entry.sidecar()
+	sc.Ending = &next
+	if err := s.writeSidecar(sc); err != nil {
 		return err
 	}
-	return fsyncDir(s.cfg.StateDir)
+	if err := fsyncDir(s.cfg.StateDir); err != nil {
+		return err
+	}
+	entry.end = &next
+	return nil
 }
 
 // endJob ends entry's session under its lifecycle lock, held for the whole
