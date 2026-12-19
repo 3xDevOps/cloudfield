@@ -142,10 +142,11 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	return true
 }
 
-// endHelperOfEnded ends the helper of a run that has ended and is not
-// supervised, whose place beside its session a restart left, before the
-// run is deleted: no row goes while the guest holds the helper. Nothing is
-// saved, as nothing of a deleted run is kept.
+// endHelperOfEnded ends the helper of a run whose start beside its session
+// a restart left unfinished, or of an ended run before it is deleted: no
+// row goes while the guest holds the helper. Nothing is saved: no
+// subsession worked in the tree of an unfinished start, and nothing of a
+// deleted run is kept.
 func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) error {
 	if s.cfg.HelperSlots == nil {
 		return nil
@@ -171,6 +172,17 @@ func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) erro
 		cid := host.containerID
 		s.mu.Unlock()
 		defer s.needGuest(cid)()
+	}
+	s.mu.Lock()
+	own := s.runs[run]
+	s.mu.Unlock()
+	if own != nil {
+		// Nor does the run's own end. The session's lock is taken first,
+		// as in the session's end.
+		if err = own.lockLifecycle(ctx); err != nil {
+			return err
+		}
+		defer own.lifecycleMu.Unlock()
 	}
 	if err = s.endHelper(ctx, run); err != nil {
 		return fmt.Errorf("%w: subsession %s still has a place in the VM of session %s, which could not be ended: %v. Try again while that session runs, or end that session", ErrInvalidTransition, run, slot.Host, err)
