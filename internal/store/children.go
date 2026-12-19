@@ -407,7 +407,7 @@ func (d *DB) OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild
 	if err != nil {
 		return nil, fmt.Errorf("store: open subsessions: %w", err)
 	}
-	defer rows.Close()
+	defer rows.Close() //nolint:errcheck // read-only iteration
 	var out []OpenChild
 	for rows.Next() {
 		var c OpenChild

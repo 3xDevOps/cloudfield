@@ -1247,7 +1247,7 @@ func TestALeadsSuccessIsRefusedUntilItEndsItsSubsessions(t *testing.T) {
 			t.Fatalf("success with both subsessions open = %v; want it refused, naming both and how to end them", err)
 		}
 		for _, outcome := range []store.CoordOutcome{store.CoordOutcomeFailure, store.CoordOutcomeBlocked} {
-			if err := svc.ValidateReport(h.ctx, lead.ID, outcome); err != nil {
+			if err = svc.ValidateReport(h.ctx, lead.ID, outcome); err != nil {
 				t.Fatalf("%s report = %v; want it accepted", outcome, err)
 			}
 		}
