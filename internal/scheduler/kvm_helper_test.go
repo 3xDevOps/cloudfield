@@ -461,7 +461,7 @@ func TestKVMHelperRestart(t *testing.T) {
 // commit made, and the helper runs on. The subsession's end commits that
 // file and publishes what it parks.
 func TestKVMHelperReportPublishes(t *testing.T) {
-	e, vms, _, child, _, hid := kvmHelperPair(t)
+	e, vms, parent, child, _, hid := kvmHelperPair(t)
 	repo, err := e.cfg.Git.(*gitengine.Engine).InitWorkspaceRepo(t.Context(), e.ws.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -530,6 +530,31 @@ func TestKVMHelperReportPublishes(t *testing.T) {
 		t.Fatalf("a prompt after the fetch: %v", err)
 	}
 	waitItems(t, e.sched, child.ID, "the turn after the fetch", turnEnded("end_turn", 3))
+
+	// A fetch beside a paused session says so and holds nothing still: once
+	// the session is resumed the subsession answers a prompt, and a fetch
+	// publishes.
+	if err = e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatalf("pause the session: %v", err)
+	}
+	if _, fetchErr := e.sched.PublishHelper(t.Context(), child.ID); fetchErr == nil || !strings.Contains(fetchErr.Error(), "is paused") {
+		t.Fatalf("publish for a fetch beside a paused session = %v, want it to say the session is paused", fetchErr)
+	}
+	if err = e.sched.Resume(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatalf("resume the session: %v", err)
+	}
+	if _, err = e.sched.Inject(t.Context(), child.ID, e.member.ID, domain.AgentPrompt{Text: "after the pause"}, false, nil); err != nil {
+		t.Fatalf("a prompt after the pause: %v", err)
+	}
+	waitItems(t, e.sched, child.ID, "the turn after the pause", turnEnded("end_turn", 4))
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > after-the-pause && git add after-the-pause && git -c user.name=Test -c user.email=test@localhost commit -q -m after-the-pause")
+	committed = kvmSh(t, vms, hid, e.cfg.WorktreeMount, "git rev-parse HEAD")
+	if beside, fetchErr := e.sched.PublishHelper(t.Context(), child.ID); fetchErr != nil || !beside {
+		t.Fatalf("publish for a fetch after the resume = %v, %v; want it published", beside, fetchErr)
+	}
+	if head := published("after-the-pause"); head != committed {
+		t.Fatalf("the fetch after the resume published %s, want the tree's commit %s", head, committed)
+	}
 
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > at-the-end")
 	if err = e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
