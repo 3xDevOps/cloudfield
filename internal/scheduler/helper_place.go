@@ -29,6 +29,7 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 	if !p.Enabled {
 		return placeHelper(p)
 	}
+	p.TeamVM = s.cfg.Helpers.TeamHost(parent.ID)
 	profile, _, err := s.launchProfile(ctx, owner, account.Member, harnessName)
 	if err == nil && profile.LoginBroker {
 		err = fmt.Errorf("%w: %s signs in through the auth broker, whose socket no helper has", errHelperOwnVM, profile.Name)
@@ -237,6 +238,8 @@ type helperPlacing struct {
 	// Carried is whether the parent runs as a carried session, whose home
 	// and network are not an ordinary session's.
 	Carried bool
+	// TeamVM is whether the parent's VM is a team's.
+	TeamVM bool
 	// AgentErr is why the agent's state does not fit a shared VM
 	// (helperStateOf), nil when it does.
 	AgentErr error
@@ -297,6 +300,8 @@ func placeHelper(p helperPlacing) string {
 	switch {
 	case p.Carried:
 		return "the parent runs as a carried session"
+	case p.TeamVM:
+		return "the parent's VM is a team's, and a helper's environment is kept in the VM's record, which holds no value of a team's named variables"
 	case len(parent.Extras) > 0:
 		return "the parent has extra repositories, and a helper gets one tree"
 	case p.AgentErr != nil:

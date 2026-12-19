@@ -50,6 +50,9 @@ func TestPlaceHelper(t *testing.T) {
 		{"a Standard parent", func(p *helperPlacing) { p.Parent.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
 		{"another permission", func(p *helperPlacing) { p.Permission = domain.PermissionDefault }, "another permission"},
 		{"a carried parent", func(p *helperPlacing) { p.Carried = true }, "carried session"},
+		{"a parent in a team's VM", func(p *helperPlacing) {
+			p.TeamVM, p.Guest = true, func() (guest.Info, error) { panic("the guest was asked") }
+		}, "the parent's VM is a team's"},
 		{"a parent with extra repositories", func(p *helperPlacing) { p.Parent.Extras = []domain.RunRepo{{}} }, "extra repositories"},
 		{"an agent not for a shared VM", func(p *helperPlacing) { p.AgentErr = errors.New("not for a shared VM: its login") }, "not for a shared VM"},
 		{"a guest that cannot be asked", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, errors.New("the VM is asleep")) }, "the VM is asleep"},
@@ -89,5 +92,21 @@ func TestNoHelperBesideASessionThatCanBecomeRoot(t *testing.T) {
 	p.Guest = guestSays(guest.Info{Helpers: true, HelperKeepers: true}, nil)
 	if reason := placeHelper(p); reason != "" {
 		t.Fatalf("placeHelper beside an Isolated session = %q, want it shared", reason)
+	}
+}
+
+// A subsession of a session whose VM is a team's takes a VM of its own,
+// and the session's guest is not asked.
+func TestASubsessionTakesAVMOfItsOwnBesideATeamsVM(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, _ := withHelper(t)
+	vms.team.Store(true)
+	asked := len(vms.guest.made())
+	reason := e.sched.HelperPlacement(t.Context(), parent, e.member.ID, parent.Account(), parent.Harness, domain.LaunchACP, parent.Permission, 4)
+	if !strings.Contains(reason, "the parent's VM is a team's") {
+		t.Fatalf("placement beside a team's VM = %q, want a VM of its own for that reason", reason)
+	}
+	if got := vms.guest.made()[asked:]; len(got) != 0 {
+		t.Fatalf("guest calls = %v, want none", got)
 	}
 }

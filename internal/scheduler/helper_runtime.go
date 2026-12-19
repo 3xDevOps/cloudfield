@@ -48,6 +48,9 @@ type HelperRuntime interface {
 	// environment StartHelperMain gave it for the helper, without which
 	// it starts no process of the helper.
 	HelperEnvKept(id runtime.ID) (bool, error)
+	// TeamHost reports whether host's VM is a team's, whose record keeps
+	// no helper's environment.
+	TeamHost(host domain.RunID) bool
 	// HostFrozen reports whether the record of host's VM reads its session
 	// as paused. A freeze is recorded before the guest is asked for it,
 	// and one that failed and could not be undone stays recorded.

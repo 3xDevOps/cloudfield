@@ -118,6 +118,9 @@ func (e *engine) setHelperEnv(ctx context.Context, place execPlace, env []string
 	if err != nil {
 		return err
 	}
+	if !remove && e.place(place.key).team != "" {
+		return fmt.Errorf("vm runtime: %s is a team's VM, and a helper's environment is kept in the VM's record, which holds no value of a team's named variables", place.key)
+	}
 	if remove {
 		if _, held := rec.HelperEnv[place.helper.Run]; !held {
 			return nil
@@ -142,6 +145,12 @@ func (r *Runtime) ForgetHelper(id runtime.ID) {
 	if err := r.vms.setHelperEnv(context.Background(), place, nil, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 		slog.Warn("vm runtime: forget a helper's environment", "vm", place.key, "helper", place.helper.Run, "error", err)
 	}
+}
+
+// TeamHost reports whether the VM of host's session is a team's. No
+// helper starts in one: StartHelperMain refuses it.
+func (r *Runtime) TeamHost(host domain.RunID) bool {
+	return r.vms.place(string(host)).team != ""
 }
 
 // HostFrozen reports whether the record of host's VM reads its session as

@@ -48,7 +48,11 @@ type fakeHelperVMs struct {
 	// silent is a guest that answers no lookup: one ends at its deadline,
 	// and one without a deadline when its caller goes.
 	silent atomic.Bool
+	// team is a VM that is a team's.
+	team atomic.Bool
 }
+
+func (f *fakeHelperVMs) TeamHost(domain.RunID) bool { return f.team.Load() }
 
 func (f *fakeHelperVMs) HelperGuest(ctx context.Context, host domain.RunID) (HelperGuest, error) {
 	if _, ok := ctx.Deadline(); !ok {
