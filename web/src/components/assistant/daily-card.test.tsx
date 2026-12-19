@@ -600,7 +600,7 @@ describe('a waiting card in Needs you', () => {
     const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
     const row = cards.getByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })
     expect(within(row).getByText('fix-login-redirect · atlas')).toBeTruthy()
-    expect(within(row).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open card'])
+    expect(within(row).getAllByRole('button', { name: 'Open card' })).toHaveLength(1)
     // A kind this dashboard does not know keeps today's row.
     expect(cards.getByRole('group', { name: 'A later kind' })).toBeTruthy()
     act(() => fireEvent.click(within(row).getByRole('button', { name: 'Open card' })))

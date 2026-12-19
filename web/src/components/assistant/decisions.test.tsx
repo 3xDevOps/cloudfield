@@ -122,7 +122,7 @@ describe('Focus in the Assistant', () => {
     expect(vi.mocked(api.questionAnswer).mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }])
     expect(await view.findByText('Answer sent to the session')).toBeDefined()
     expect(await view.findByText('1 decision left. 1 blocks work.')).toBeDefined()
-    expect(view.getByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(view.getByText('Confirmed B, Hourly map')).toBeDefined()
     expect(api.assistantPrompt).not.toHaveBeenCalled()
   })
 
@@ -222,7 +222,7 @@ describe('Focus in the Assistant, round 1', () => {
     fireEvent.click(panel.getByRole('button', { name: 'Sending…' }))
     items = [ask(week)]
     await act(async () => land({ state: 'answered', version: 2 }))
-    expect((await screen.findAllByText('Confirmed A · Daily bars')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Confirmed A, Daily bars')).length).toBeGreaterThan(0)
     expect(vi.mocked(api.questionAnswer).mock.calls).toEqual([['q-chart', { option_id: 'a' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
