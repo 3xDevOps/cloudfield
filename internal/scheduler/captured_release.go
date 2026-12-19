@@ -142,11 +142,12 @@ func (s *Scheduler) capturedFor(ctx context.Context, r *domain.Run, wake uint64,
 }
 
 // storedCapture is r's captured work checked against itself: the wake
-// and the state receipt it was recorded with.
-func (s *Scheduler) storedCapture(ctx context.Context, r *domain.Run) ([]artifact.Receipt, capturedRelease, error) {
+// and the state receipt it was recorded with, and head, r's newest
+// recovery point, zero when the capture holds no state disk.
+func (s *Scheduler) storedCapture(ctx context.Context, r *domain.Run) ([]artifact.Receipt, capturedRelease, artifact.Point, error) {
 	receipts, err := s.captures.CapturedWork(ctx, r.ID)
 	if err != nil || len(receipts) == 0 {
-		return nil, capturedRelease{}, errors.Join(errors.New("scheduler: no captured work"), err)
+		return nil, capturedRelease{}, artifact.Point{}, errors.Join(errors.New("scheduler: no captured work"), err)
 	}
 	c := capturedRelease{Generation: r.VMGeneration, Wake: receipts[0].Wake}
 	var disk artifact.Digest
@@ -155,39 +156,101 @@ func (s *Scheduler) storedCapture(ctx context.Context, r *domain.Run) ([]artifac
 			disk, c.At = receipt.Disk, receipt.At
 		}
 	}
-	receipts, err = s.capturedFor(ctx, r, c.Wake, disk)
-	return receipts, c, err
+	if receipts, err = s.capturedFor(ctx, r, c.Wake, disk); err != nil {
+		return nil, c, artifact.Point{}, err
+	}
+	var head artifact.Point
+	if disk != (artifact.Digest{}) {
+		head, err = s.capturedHead(ctx, r, c, disk)
+	}
+	return receipts, c, head, err
 }
 
-// checkCaptured checks that r's stored captured work is still the one c
-// recorded.
-func (s *Scheduler) checkCaptured(ctx context.Context, r *domain.Run, c capturedRelease) error {
-	_, stored, err := s.storedCapture(ctx, r)
+// capturedHead returns r's newest recovery point, which must be of the
+// stopped VM whose state disk, with digest disk, c captured. A later
+// point of the same wake and disk, as a reclaim that stops the saved VM
+// records, stands for the same VM; one of another wake or disk makes the
+// capture stale.
+func (s *Scheduler) capturedHead(ctx context.Context, r *domain.Run, c capturedRelease, disk artifact.Digest) (artifact.Point, error) {
+	if s.cfg.StatePoints == nil {
+		return artifact.Point{}, errors.New("scheduler: recovery points are unavailable")
+	}
+	points, err := s.cfg.StatePoints.StatePoints(ctx, r.ID)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	if len(points) == 0 || points[0].Generation != c.Generation || points[0].Wake != c.Wake || points[0].Disk != disk || points[0].At.Before(c.At) {
+		return artifact.Point{}, errors.New("scheduler: the state disk was recorded again since its work was captured")
+	}
+	return points[0], nil
+}
+
+// checkCaptured returns r's stored captured work and newest recovery
+// point when the work is still the one c recorded.
+func (s *Scheduler) checkCaptured(ctx context.Context, r *domain.Run, c capturedRelease) ([]artifact.Receipt, artifact.Point, error) {
+	receipts, stored, head, err := s.storedCapture(ctx, r)
 	if err == nil && (stored.Generation != c.Generation || stored.Wake != c.Wake || !stored.At.Equal(c.At)) {
 		err = errors.New("scheduler: the captured work changed during the release")
 	}
-	return err
+	return receipts, head, err
 }
 
-// releaseCaptured makes the final commit of the release of entry's
-// sleeping sandbox cid from its captured work, and records it in intent.
-// It reports whether it did. One that did not, including a publish of any
-// checkout that failed, leaves the release to boot the VM, whose own
-// commit and checks decide what is kept: no checkout goes on the strength
-// of an incomplete publish.
+// releaseCaptured chooses, at the save step of the release of entry's
+// sleeping sandbox cid, to release it from its captured work instead of
+// booting it, and records that in intent. Nothing is published here:
+// publishCaptured commits the work once the removal is recorded. Work
+// that is missing or stale leaves the release to boot the VM, as without
+// a capture.
 func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) bool {
-	if !s.capturing() || intent.Kind != endKindReleasing || cid == "" {
+	err := errors.New("scheduler: no release from captured work")
+	var c capturedRelease
+	if s.capturing() && intent.Kind == endKindReleasing && cid != "" {
+		var r *domain.Run
+		if r, err = s.cfg.Store.GetRun(ctx, entry.runID); err == nil {
+			_, c, _, err = s.storedCapture(ctx, r)
+		}
+		if err == nil {
+			err = s.stoppedAtWake(ctx, cid, c.Wake)
+		}
+		if err != nil {
+			slog.Info("scheduler: the release boots the sandbox: its captured work is not usable", "run", entry.runID, "error", err)
+		}
+	}
+	if err != nil {
+		if intent.Captured != nil {
+			intent.Captured = nil
+			s.updateEnd(entry, func(i *endIntent) { i.Captured = nil })
+		}
 		return false
 	}
-	run := entry.runID
-	r, err := s.cfg.Store.GetRun(ctx, run)
+	intent.Captured = &c
+	s.updateEnd(entry, func(i *endIntent) { i.Captured = &c })
+	return true
+}
+
+// publishCaptured makes the final commit of the release of entry's
+// sandbox cid from the work intent.Captured names, once its removal is
+// recorded, and then drops the checkout images that work replaces. A
+// failure keeps the VM as it sleeps and the release recorded, to try
+// again: a publish may have moved some branches already, so this release
+// never boots the VM, and nothing is removed. PublishCaptured makes the
+// same commit however often it runs.
+func (s *Scheduler) publishCaptured(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) bool {
+	run, c := entry.runID, *intent.Captured
+	err := errors.New("scheduler: captured work is unavailable")
+	var r *domain.Run
 	var receipts []artifact.Receipt
-	var c capturedRelease
-	if err == nil {
-		receipts, c, err = s.storedCapture(ctx, r)
+	if s.capturing() {
+		r, err = s.cfg.Store.GetRun(ctx, run)
 	}
 	if err == nil {
-		err = s.stoppedAtWake(ctx, cid, c.Wake)
+		receipts, _, err = s.checkCaptured(ctx, r, c)
+	}
+	// A VM gone since the removal was recorded can no longer run.
+	if err == nil && cid != "" {
+		if err = s.stoppedAtWake(ctx, cid, c.Wake); errors.Is(err, runtime.ErrNotFound) {
+			err = nil
+		}
 	}
 	var res finalResult
 	if err == nil {
@@ -206,11 +269,7 @@ func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, inte
 		}
 	}
 	if err != nil {
-		slog.Info("scheduler: the release boots the sandbox: its captured work is not usable", "run", run, "error", err)
-		if intent.Captured != nil {
-			intent.Captured = nil
-			s.updateEnd(entry, func(i *endIntent) { i.Captured = nil })
-		}
+		s.retryEnd(entry, fmt.Errorf("publish the captured work: %w", err))
 		return false
 	}
 	res.published = res.committed
@@ -222,8 +281,14 @@ func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, inte
 		entry.evidenceIdentity = finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, entry.exitCode)
 	}
 	s.mu.Unlock()
-	intent.Published, intent.Captured = res.published, &c
-	s.updateEnd(entry, func(i *endIntent) { i.Published, i.Captured = res.published, &c })
+	intent.Published = res.published
+	s.updateEnd(entry, func(i *endIntent) { i.Published = res.published })
+	// As saveForEnd lets a verified carry drop the images it replaced.
+	if s.parks != nil {
+		if err = s.parks.SupersedeParks(ctx, run, checkoutKeys(r)); err != nil {
+			slog.Info("scheduler: keep the parked checkout images", "run", run, "error", err)
+		}
+	}
 	return true
 }
 
@@ -248,22 +313,14 @@ func (s *Scheduler) stoppedAtWake(ctx context.Context, cid runtime.ID, wake uint
 	return err
 }
 
-// proveCaptured is the work proof of a timed release recorded by
-// releaseCaptured: the captured work is still the one it published from.
-// It drops the checkout images that work replaces, as the work proof of a
-// release that booted does.
+// proveCaptured is the work proof of a timed release chosen by
+// releaseCaptured: the captured work is still the one it chose.
 func (s *Scheduler) proveCaptured(ctx context.Context, run domain.RunID, c capturedRelease) error {
 	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		return err
+	if err == nil {
+		_, _, err = s.checkCaptured(ctx, r, c)
 	}
-	if err = s.checkCaptured(ctx, r, c); err != nil {
-		return err
-	}
-	if s.parks == nil {
-		return nil
-	}
-	return s.parks.SupersedeParks(ctx, run, checkoutKeys(r))
+	return err
 }
 
 // capturedRemoval checks, under the runtime's lock through the VM's
@@ -273,7 +330,7 @@ func (s *Scheduler) capturedRemoval(ctx context.Context, r *domain.Run, c captur
 	if wake != c.Wake || r.VMGeneration != c.Generation {
 		return errors.New("scheduler: the sandbox ran since its work was captured")
 	}
-	if err := s.checkCaptured(ctx, r, c); err != nil {
+	if _, _, err := s.checkCaptured(ctx, r, c); err != nil {
 		return err
 	}
 	_, err := s.capturedFor(ctx, r, wake, disk)

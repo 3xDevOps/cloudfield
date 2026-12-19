@@ -243,6 +243,7 @@ func (f *capturedFixture) scheduler(t *testing.T) (*Scheduler, *supervised) {
 		cfg: Config{
 			Runtime: f.vm, Git: f.git, Bus: bus, StateDir: f.data,
 			StateObjects: f.objects, StatePoints: f.db, Store: pointRunStore{Store: f.db, run: f.run},
+			Now: time.Now,
 		},
 		capture: f.git, captures: f.db, images: f.git, parks: f.db,
 		runs: map[domain.RunID]*supervised{f.run.ID: entry},
@@ -266,8 +267,11 @@ func TestACapturedReleaseRemovesTheStoppedSandboxWithoutABoot(t *testing.T) {
 	s, entry = f.scheduler(t)
 	intent := *entry.end
 	ok := s.releaseCaptured(ctx, entry, &intent, "vm")
-	if !ok || f.vm.boots != 0 || intent.Captured == nil || intent.Published == "" {
-		t.Fatalf("captured release: ok %t, boots %d, intent %+v", ok, f.vm.boots, intent)
+	if !ok || f.vm.boots != 0 || intent.Captured == nil || intent.Published != "" || len(f.git.published) != 0 {
+		t.Fatalf("captured release chosen: ok %t, boots %d, intent %+v, published %d", ok, f.vm.boots, intent, len(f.git.published))
+	}
+	if !s.publishCaptured(ctx, entry, &intent, "vm") || intent.Published == "" || entry.end.Published != intent.Published {
+		t.Fatalf("captured release published: %+v", intent)
 	}
 	if len(f.git.published) != 1 || len(f.git.published[0]) != 4 ||
 		slices.ContainsFunc(f.git.published[0], func(r artifact.Receipt) bool { return r.Kind == "state" }) {
@@ -408,16 +412,6 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 			t.Fatal("released a remote sandbox from local captured work")
 		}
 	})
-	t.Run("a failed publish of any checkout", func(t *testing.T) {
-		f := newCapturedFixture(t)
-		f.git.failPublic = true
-		s, entry := f.scheduler(t)
-		f.sleep(t, s, entry)
-		intent := *entry.end
-		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok || intent.Captured != nil || entry.end.Captured != nil {
-			t.Fatal("a release went on from work whose publish failed")
-		}
-	})
 }
 
 // TestStagingLeavesNoSessionFrozenAndNoStaleWork stages Git work only
@@ -512,6 +506,9 @@ func TestAReclaimAfterTheCaptureKeepsTheCapturedRelease(t *testing.T) {
 	if !s.releaseCaptured(ctx, entry, &intent, "vm") || intent.Captured == nil {
 		t.Fatal("captured work refused after a reclaim on its wake")
 	}
+	if !s.publishCaptured(ctx, entry, &intent, "vm") {
+		t.Fatal("captured work not published after a reclaim on its wake")
+	}
 	if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed {
 		t.Fatalf("removal after a reclaim: removed %t, %v", f.vm.removed, err)
 	}
@@ -584,6 +581,18 @@ func TestATimedCapturedReleasePublishesOnlyPastItsLastCheck(t *testing.T) {
 		if len(f.git.published) != 0 {
 			t.Fatal("published before the release passed its last check")
 		}
+		// A restart past that point publishes and removes, with no check
+		// left to take it back.
+		f.reopen(t)
+		s, entry = f.scheduler(t)
+		entry.end = sc.Ending
+		intent = *entry.end
+		if !s.publishCaptured(ctx, entry, &intent, "vm") || len(f.git.published) != 1 {
+			t.Fatalf("publish after the recorded removal: %d", len(f.git.published))
+		}
+		if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed || f.vm.boots != 0 {
+			t.Fatalf("removal: removed %t, booted %d, %v", f.vm.removed, f.vm.boots, err)
+		}
 	})
 }
 
@@ -602,5 +611,23 @@ func TestAFailedCapturedPublishKeepsTheSandboxAsleep(t *testing.T) {
 	}
 	if f.vm.boots != 0 || f.vm.removed {
 		t.Fatalf("booted %d times, removed %t", f.vm.boots, f.vm.removed)
+	}
+	if s.publishCaptured(ctx, entry, &intent, "vm") || intent.Published != "" || entry.end.Captured == nil || entry.end.RetryAt.IsZero() {
+		t.Fatalf("a failed publish went on: %+v", entry.end)
+	}
+	// The next try publishes the same receipts, from the same stopped VM.
+	f.reopen(t)
+	f.git.failPublic = false
+	s, retried := f.scheduler(t)
+	retried.end = entry.end
+	intent = *retried.end
+	if !s.publishCaptured(ctx, retried, &intent, "vm") || intent.Published == "" {
+		t.Fatal("the publish was not tried again")
+	}
+	if len(f.git.published) != 2 || !slices.Equal(f.git.published[0], f.git.published[1]) {
+		t.Fatalf("published %+v; want the same receipts twice", f.git.published)
+	}
+	if err := s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed || f.vm.boots != 0 {
+		t.Fatalf("removal: removed %t, booted %d, %v", f.vm.removed, f.vm.boots, err)
 	}
 }
