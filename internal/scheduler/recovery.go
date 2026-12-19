@@ -93,22 +93,16 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		}
 	}
 	active = slices.DeleteFunc(active, elsewhere)
-	beside := map[domain.RunID]bool{}
-	if s.cfg.HelperSlots != nil {
-		var live []*store.HelperSlot
-		live, err = s.cfg.HelperSlots.LiveHelperSlots(ctx)
-		if err != nil {
-			return fmt.Errorf("scheduler: recovery: %w", err)
-		}
-		for _, slot := range live {
-			beside[slot.Run] = true
-		}
-	}
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
-	if err = s.readLeftHelpers(ctx); err != nil {
+	left, err := s.readLeftHelpers(ctx)
+	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
+	}
+	beside := map[domain.RunID]bool{}
+	for _, slot := range left {
+		beside[slot.Run] = true
 	}
 	began := time.Now()
 	var (
@@ -178,6 +172,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		recoverRun(r)
 	}
 	wg.Wait()
+	s.endLeftStarts(ctx, left)
 	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))

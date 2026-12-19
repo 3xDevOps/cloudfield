@@ -301,6 +301,57 @@ func TestARestartEndsAnUnfinishedStartOnceItsSessionIsTakenUp(t *testing.T) {
 	}
 }
 
+// A place whose start did not finish is ended from its row, whatever
+// became of its run: here an earlier server ended the run as interrupted,
+// removed its record and stopped before it ended the place. The next one
+// ends the place with the guest asked, and the session is held for no
+// subsession afterwards.
+func TestARestartEndsAnUnfinishedStartAnEarlierRestartLeft(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.cfg.HelperSlots.MoveHelperSlot(t.Context(), child.ID, e.slot(t, child.ID).Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(vms.guest.made())
+
+	left, err := e.db.GetRun(t.Context(), child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left.Status, left.Reason = domain.RunInterrupted, "server restarted"
+	if err = e.db.UpdateRun(t.Context(), left); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(e.sched.sidecarPath(child.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	next := e.startNextACP(t)
+	waitFor(t, "the place of the unfinished start to be ended", func() bool {
+		return e.slot(t, child.ID).State == store.HelperRemoved
+	})
+	if got := vms.guest.made(); len(got) == calls || got[len(got)-1] != "remove" {
+		t.Fatalf("guest calls after the second restart = %v, want the helper removed in the guest", got[calls:])
+	}
+	next.mu.Lock()
+	entry := next.runs[parent.ID]
+	shares := entry.sharesVMLocked()
+	switched := next.switchableLocked(entry, domain.LaunchTUI)
+	next.mu.Unlock()
+	if shares || switched != nil && strings.Contains(switched.Error(), "shares its VM") {
+		t.Fatalf("shares its VM = %v, switch: %v; want the session free to sleep and to switch modes", shares, switched)
+	}
+}
+
 // A server that starts ends the place of a subsession whose start an
 // earlier server could not undo.
 func TestARestartEndsThePlaceOfAStartThatFailed(t *testing.T) {

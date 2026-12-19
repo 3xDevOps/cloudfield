@@ -2310,7 +2310,9 @@ The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a
 deadline and repeated when the deadline cut it short: `QuiesceHelper`,
 `Park`, `CopyHelperHome`, `RemoveHelper`. Finding the guest has 30 seconds
-and the commit one minute; the runtime sends a kill to a helper's command
+and the commit one minute. A helper's command the guest gave up starting
+comes back as an error and not as the command's exit, so the end repeats
+the commit without counting a refusal. The runtime sends a kill to a helper's command
 whose caller stopped waiting, which ends the process the guest started for
 it and that process's shell. A git under the shell can finish the step it
 is in: a commit that runs beside it fails on git's lock of the index and
@@ -2462,10 +2464,13 @@ helper had committed; files it had not committed are not kept, so that
 they do not hold the end, and a note on the subsession says so.
 
 A launch the last server did not finish left a row and no record of a
-sandbox. The starting server ends that helper at once
-(`endLeftHelper`) as a failed start is ended: no subsession worked in
-its tree, so nothing is committed and a tree the checkout cannot take is
-left behind.
+sandbox. The starting server ends that helper once its session is taken
+up, as a failed start is ended: no subsession worked in its tree, so
+nothing is committed and a tree the checkout cannot take is left behind.
+It also ends each place it read as live whose row is still `starting`,
+whatever became of its run (`endLeftStarts`), so a server that stopped
+before it ended such a place ends it at its next start. Until every
+session is taken up, an end beside a session that is not there yet waits.
 
 A server that starts over a VM that stopped gives its session, where it
 has a row that is not `removed`, the end that boots the VM, with the

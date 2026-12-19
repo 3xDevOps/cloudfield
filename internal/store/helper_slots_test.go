@@ -89,7 +89,7 @@ func TestHelperSlotsTakeDistinctPlacesInAVM(t *testing.T) {
 	if err != nil || again.Place != 0 {
 		t.Fatalf("slot after a removal: %+v, %v", again, err)
 	}
-	if got, err = db.GetHelperSlot(ctx, runs[2]); err != nil || got.Incarnation != "b" || got.Head != "" || got.KeptRef != "" {
+	if got, err = db.GetHelperSlot(ctx, runs[2]); err != nil || got.Incarnation != "b" || got.Head != "" || got.KeptRef != "" || got.LeftBehind {
 		t.Fatalf("second life: %+v, %v", got, err)
 	}
 	if _, err = db.GetHelperSlot(ctx, runs[5]); !errors.Is(err, ErrNotFound) {
