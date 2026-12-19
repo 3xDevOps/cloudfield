@@ -848,6 +848,9 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.finishRecoveredExit(ctx, r, sc)
 		return
 	case errors.Is(inspectErr, runtime.ErrNotFound):
+		if !sc.KillRequested && !r.Spare && sc.AsleepSince == nil {
+			s.sandboxExit(ctx, r.WorkspaceID, r.ID, cid, -1, r.ACP)
+		}
 		s.didNotSurvive(ctx, r, cid)
 		return
 	case inspectErr == nil:
@@ -884,6 +887,7 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 // an older server armed on an interactive run.
 func (s *Scheduler) finishRecoveredExit(ctx context.Context, r *domain.Run, sc sidecar) {
 	if sc.ExitCode > 128 && !sc.KillRequested && sc.UsageLimit == "" && s.entryFromSidecar(r, sc).reported == "" {
+		s.sandboxExit(ctx, r.WorkspaceID, r.ID, runtime.ID(sc.ContainerID), sc.ExitCode, r.ACP)
 		// Removed without a boot, the VM would take the work of the helpers
 		// beside its session with it: the end boots it and parks theirs.
 		if slots, err := s.helpersOf(ctx, r.ID); err != nil || len(slots) > 0 {

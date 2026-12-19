@@ -415,6 +415,15 @@ func (d *appServerDriver) serve(entry *supervised, r *appServerRun) {
 		return
 	}
 	stopBridge(exec)
+	if entry.lockLifecycle(r.ctx) == nil {
+		d.s.mu.Lock()
+		live := d.s.runs[entry.runID] == entry && !entry.finalizing && entry.conversationErr == ""
+		d.s.mu.Unlock()
+		if live && r.ctx.Err() == nil {
+			d.s.noteInterruption(r.ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: "The connection to the Codex app-server closed. The cause is unknown."})
+		}
+		entry.lifecycleMu.Unlock()
+	}
 	// A lost attachment ends the client while the terminal goes on; once the
 	// terminal exits, its app-server is gone and the new connect says so.
 	time.Sleep(appServerReconnectDelay)

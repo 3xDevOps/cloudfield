@@ -1227,7 +1227,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			if how == openWake {
 				after = "the session woke"
 			}
-			d.notice(entry.runID, "warning", "Agent restarted", "Cloudfield could not reattach to the agent after "+after+", so it is restarting the agent and restoring its conversation: "+err.Error())
+			failure := runtime.Failure{Reason: "Cloudfield could not reattach to the agent after " + after + "."}
+			var refused *acpkeeper.RefusedError
+			if errors.As(err, &refused) && refused.Exit != nil {
+				failure = d.s.agentExitFailure(oomTarget{cid, entry.workspaceID, entry.runID}, refused.Exit)
+			}
+			d.s.noteInterruption(ctx, entry.workspaceID, entry.runID, failure)
+			d.notice(entry.runID, "warning", "Agent restarted", failureText(failure)+"\nCloudfield is restarting the agent and restoring its conversation: "+err.Error())
 		}
 	}
 	// An adopted conversation whose keeper holds a prompt in flight took

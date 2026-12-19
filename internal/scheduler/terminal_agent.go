@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // agentNotRunningReason leads the reason of a Standard session parked
@@ -202,7 +203,8 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	}
 	// A reason recorded with no exit, as a boot's, is whole as it stands.
 	why := recorded
-	if code, exited := agentExit(state); exited {
+	code, exited := agentExit(state)
+	if exited {
 		why = fmt.Sprintf("the agent exited with code %d", code)
 	} else if why == "" {
 		why = "the terminal runs a shell"
@@ -211,6 +213,9 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	}
 	if whyNot != "" {
 		why += "; " + whyNot
+	}
+	if exited && recorded != why {
+		s.noteInterruption(ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: fmt.Sprintf("The agent exited with code %d.", code)})
 	}
 	s.setConversationError(entry, why, returns)
 	if err := s.ReportAgentState(ctx, entry.runID, agentstatus.Report{

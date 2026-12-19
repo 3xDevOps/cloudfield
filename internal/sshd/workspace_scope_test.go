@@ -519,6 +519,7 @@ func TestWorkspaceScopeUnreachableReadsAsMissing(t *testing.T) {
 	for _, who := range []string{"A", "U", "N"} {
 		w.sameAsMissing(t, who, protocol.MethodWorkspaceGet, protocol.WorkspaceGetParams{WorkspaceID: b}, protocol.WorkspaceGetParams{WorkspaceID: noWorkspace})
 		w.sameAsMissing(t, who, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(w.runB.ID)}, protocol.RunIDParams{RunID: noRun})
+		w.sameAsMissing(t, who, protocol.MethodRunConsole, protocol.RunIDParams{RunID: string(w.runB.ID)}, protocol.RunIDParams{RunID: noRun})
 		w.sameAsMissing(t, who, protocol.MethodRunPull, protocol.RunPullParams{RunID: string(w.runB.ID)}, protocol.RunPullParams{RunID: noRun})
 		w.sameAsMissing(t, who, protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: b}, protocol.AttentionListParams{WorkspaceID: noWorkspace})
 		w.sameAsMissing(t, who, protocol.MethodInsightsGet,

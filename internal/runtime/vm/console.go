@@ -1,10 +1,15 @@
 package vm
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
+	"strconv"
+	"time"
 )
 
 // consoleLogBytes bounds console.log. The output before it is kept in
@@ -19,6 +24,13 @@ type consoleLogFile struct {
 	path string
 	f    *os.File
 	size int64
+	// The guest prints no timestamps. Track recent OOM victims when the
+	// lines arrive, not by the log's mtime: unrelated output can refresh
+	// that long after a PID has been reused.
+	head    [80]byte
+	used    int
+	victims *os.File
+	next    int64
 }
 
 func openConsoleLog(path string) (*consoleLogFile, error) {
@@ -39,7 +51,59 @@ func (c *consoleLogFile) Write(p []byte) (int, error) {
 	}
 	n, err := c.f.Write(p)
 	c.size += int64(n)
+	c.observeKills(p[:n])
 	return n, err
+}
+
+var oomVictim = regexp.MustCompile(`^(?:Memory cgroup out|Out) of memory: Killed process ([1-9][0-9]{0,6}) \(`)
+
+// Keep just the pid and arrival time of the last few kills. The evidence
+// itself lives only in the console, whose rotations can split a line.
+const (
+	victimSize  = 16 // arrival time in Unix seconds and guest PID, each a uint64
+	victimBytes = 16 * victimSize
+)
+
+func (c *consoleLogFile) observeKills(p []byte) {
+	for len(p) > 0 {
+		part, rest, complete := bytes.Cut(p, []byte{'\n'})
+		c.used += copy(c.head[c.used:], part)
+		if !complete {
+			return
+		}
+		head := c.head[:c.used]
+		c.used, p = 0, rest
+		if !bytes.Contains(head, []byte("Killed process")) {
+			continue
+		}
+		match := oomVictim.FindSubmatch(head)
+		if match == nil {
+			continue
+		}
+		if c.victims == nil {
+			c.victims, _ = os.OpenFile(c.path+".oom", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if c.victims == nil {
+				return
+			}
+		}
+		pid, _ := strconv.ParseUint(string(match[1]), 10, 32)
+		var row [victimSize]byte
+		binary.LittleEndian.PutUint64(row[:8], uint64(time.Now().Unix()))
+		binary.LittleEndian.PutUint64(row[8:], pid)
+		_, _ = c.victims.WriteAt(row[:], c.next)
+		c.next = (c.next + victimSize) % victimBytes
+	}
+}
+
+func recentVictim(data []byte, pid int, now time.Time) bool {
+	for len(data) >= victimSize {
+		age := now.Unix() - int64(binary.LittleEndian.Uint64(data[:8]))
+		if age >= 0 && age <= 30 && binary.LittleEndian.Uint64(data[8:16]) == uint64(pid) {
+			return true
+		}
+		data = data[victimSize:]
+	}
+	return false
 }
 
 // rotate keeps the full file as path.1 and starts path again. Once the old

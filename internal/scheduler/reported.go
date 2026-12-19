@@ -381,7 +381,8 @@ func (s *Scheduler) overrideExitLocked(ctx context.Context, run domain.RunID, re
 	}
 	base, note := withoutCleanupNote(r.Reason)
 	exited := (r.Status == domain.RunCompleted && base == exitedCompletedReason) ||
-		(r.Status == domain.RunFailed && strings.HasPrefix(base, exitedFailedReasonPrefix))
+		(r.Status == domain.RunFailed && strings.HasPrefix(base, exitedFailedReasonPrefix)) ||
+		((r.Status == domain.RunCompleted || r.Status == domain.RunFailed) && strings.HasPrefix(base, sandboxStoppedPrefix))
 	if !exited {
 		return nil
 	}

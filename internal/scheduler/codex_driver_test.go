@@ -521,6 +521,9 @@ func TestStandardCodexReconnectsALostBridge(t *testing.T) {
 	rt.bridge(t, 2)
 	dialed(t, srv, 2)
 	waitFor(t, "the reconnected client", func() bool { return e.sched.Wakeable(run.ID) })
+	if last := e.sched.LastInterruption(run.ID, true); last == nil || !strings.Contains(last.Reason, "Codex app-server") {
+		t.Fatalf("the successful reconnect lost the disconnection: %+v", last)
+	}
 	if err := e.sched.Wake(t.Context(), run.ID, "mail"); err != nil {
 		t.Fatalf("Wake after the reconnect: %v", err)
 	}

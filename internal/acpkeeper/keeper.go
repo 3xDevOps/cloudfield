@@ -272,10 +272,11 @@ func (k *Keeper) Pump(r io.Reader) error {
 }
 
 // Exited records the adapter's exit and hands it to the attacher.
-func (k *Keeper) Exited(code int) {
+func (k *Keeper) Exited(exit Exit) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.exit = &Exit{Code: code, Stderr: string(k.stderr)}
+	exit.Stderr = string(k.stderr)
+	k.exit = &exit
 	if k.att == nil || k.overflow {
 		k.end()
 		return

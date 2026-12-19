@@ -334,6 +334,8 @@ type Scheduler struct {
 	captures  captureStore
 	parkIndex parkIndex
 
+	interruptionMu sync.Mutex // serializes replacement and expiry of dead VM consoles
+
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
 	// leftHelpers holds, while recovery installs the runs, the helpers the
 	// stored places name beside each session. Guarded by mu.
@@ -1508,6 +1510,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepConsoles(ctx)
 	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
@@ -1548,6 +1551,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepConsoles(ctx)
 			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)

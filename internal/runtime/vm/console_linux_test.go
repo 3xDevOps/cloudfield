@@ -5,7 +5,25 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestFailureConsoleSkipsLinksAndPipes(t *testing.T) {
+	h := newHarness(t)
+	const key = "run-a"
+	h.createStarted(key, sessionSpec(key))
+	path := h.engine.path(key, consoleLog)
+	if err := os.Symlink(h.engine.recordPath(key), path); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(path+".1", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tail, err := h.engine.failureConsole(&record{Key: key}); err != nil || len(tail) != 0 {
+		t.Errorf("read %d bytes through a link or FIFO: %v", len(tail), err)
+	}
+}
 
 // TestConsoleLogStaysBoundedWhateverTheGuestWrites feeds the drain as Cloud
 // Hypervisor does, through the FIFO it opens for writing with truncation,
