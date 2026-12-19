@@ -756,13 +756,12 @@ requests already waiting alone.
 
 On the **Needs you** page, a permission request with one allow once and one
 reject once option, each with an id no other option has, is answered on the
-card: one to run a command whose title the card shows with the agent's own
-two answers (such as **Allow** and **Reject**), **Review in session** and, on
-a running Enhanced session, the Always allow choices; any other with
-**Review** and **Deny**. Any other permission request, or one while another
-member holds control, is answered in the session. A `sudo` request offers
-**Approve** and **Deny**. The answers are numbered rows: on the request the
-keys act on, a digit picks one.
+card: one to run a command whose title the card shows with **Yes**, **No**,
+**Review in session** and, on a running Enhanced session, the Always allow
+choices; any other with **Review** and **Deny**. Any other permission
+request, or one while another member holds control, is answered in the
+session. A `sudo` request offers **Approve** and **Deny**. The answers are
+numbered rows: on the request the keys act on, a digit picks one.
 
 A connector needs its `control` scope for `always` and for
 `permission_prompts: allow`, reads a request too long for its list with
