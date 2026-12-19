@@ -2458,9 +2458,12 @@ A saving end leaves nothing of a helper behind while it has tries left
   finds the helper gone writes the same note from the row. So does one
   that parks again with the helper never thawed: until a thaw the guest
   answers a park with what the earlier park of that quiesce answered,
-  whichever way either was asked. A thaw that succeeds clears
-  `left_behind`: the tree still holds those files, and the commit that
-  follows takes them.
+  whichever way either was asked. Every thaw an end makes that
+  succeeds, also the one after a quiesce that failed, clears
+  `left_behind` on the row: the tree still holds those files, and the
+  commit that follows takes them. Where that write of the row fails
+  before a commit, the try ends there and the next one thaws and clears
+  again.
 - A row still `starting` is ended without a commit and with discard: no
   subsession worked in its tree.
 

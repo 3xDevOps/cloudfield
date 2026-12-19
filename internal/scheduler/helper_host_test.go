@@ -1176,3 +1176,140 @@ func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
 		})
 	}
 }
+
+// clearFails fails, once armed, the first write that clears what a park
+// left behind.
+type clearFails struct {
+	store.HelperSlotStore
+	armed atomic.Bool
+}
+
+func (c *clearFails) SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, leftBehind bool, now time.Time) error {
+	if !leftBehind && c.armed.Swap(false) {
+		return errors.New("store: the database is busy")
+	}
+	return c.HelperSlotStore.SetHelperSlotParked(ctx, run, incarnation, head, keptRef, leftBehind, now)
+}
+
+// leftBehindAtARemovalThatFails ends child's helper up to a park that left
+// files behind and a removal that failed: its row is ending and says so.
+// A thaw after that park leaves a tree the plain park takes. With a commit
+// message the end is the session's, which saves, with its tries spent.
+func leftBehindAtARemovalThatFails(t *testing.T, e *testEnv, vms *fakeHelperVMs, parent, child *domain.Run, saves bool) {
+	t.Helper()
+	tree := string(child.ID)
+	var flagged, takes, removeFailed atomic.Bool
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, made int) error {
+		switch {
+		case call == "park "+tree && !takes.Load():
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+		case call == "park-discard "+tree:
+			flagged.Store(true)
+		case call == "thaw" && flagged.Load():
+			takes.Store(true)
+		case call == "remove" && made < defaultHelperLimits.Tries:
+			removeFailed.Store(true)
+			return status.Error(codes.Unavailable, "the reply was lost")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	if saves {
+		_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+		for !removeFailed.Load() {
+			if end := e.endAgain(t, parent.ID); end == nil {
+				t.Fatalf("the session ended before the removal failed: %v", vms.guest.made())
+			}
+		}
+	} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false); err == nil || !removeFailed.Load() {
+		t.Fatalf("the end whose removal fails = %v", err)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
+		t.Fatalf("slot after the park = %+v, want it ending with what the park left behind", slot)
+	}
+}
+
+// A thaw that succeeds and whose write of the row then fails ends the try:
+// nothing is parked or removed in a helper that runs again uncommitted.
+// The next try thaws and clears again, commits, and parks the tree whole.
+func TestAThawWhoseRowWriteFailsEndsTheTry(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	slots := &clearFails{HelperSlotStore: e.sched.cfg.HelperSlots}
+	e.sched.cfg.HelperSlots = slots
+	leftBehindAtARemovalThatFails(t, e, vms, parent, child, true)
+	tree := string(child.ID)
+
+	slots.armed.Store(true)
+	before := len(vms.guest.made())
+	if end := e.endAgain(t, parent.ID); end == nil || slots.armed.Load() {
+		t.Fatalf("the try whose write failed = %+v, want the end to wait", end)
+	}
+	if got := vms.guest.made()[before:]; !slices.Equal(got, []string{"thaw"}) {
+		t.Fatalf("guest calls of the try whose write failed = %v, want the thaw alone", got)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
+		t.Fatalf("slot after that try = %+v, want it as it was", slot)
+	}
+	before = len(vms.guest.made())
+	sub := e.subscribe(t)
+	if end := e.endAgain(t, parent.ID); end != nil {
+		t.Fatalf("the session's end = %+v, want the session ended", end)
+	}
+	if got, want := vms.guest.made()[before:], []string{"thaw", "quiesce", "park " + tree, "copy", "remove"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the next try = %v, want %v", got, want)
+	}
+	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved || slot.LeftBehind || strings.Contains(note, "was not kept") {
+		t.Fatalf("after the next try the row = %+v and the note = %q, want it removed with nothing left behind", slot, note)
+	}
+}
+
+// The thaw an end makes after a quiesce that failed clears what an earlier
+// park left behind too: the next try, which asks for no thaw of its own,
+// parks a tree the guest answers for anew.
+func TestAThawAfterAQuiesceThatFailedClearsWhatAParkLeftBehind(t *testing.T) {
+	t.Parallel()
+	for name, commit := range map[string]string{
+		"an end that saves nothing":                              "",
+		"a saving end of a subsession this server does not hold": "wip: subsession",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _, vms, parent, child := withHelper(t)
+			leftBehindAtARemovalThatFails(t, e, vms, parent, child, false)
+			tree := string(child.ID)
+			e.sched.mu.Lock()
+			e.sched.runs[child.ID].helper = nil
+			e.sched.mu.Unlock()
+			vms.guest.mu.Lock()
+			rest := vms.guest.fail
+			var quiesces atomic.Int32
+			vms.guest.fail = func(call string, made int) error {
+				if call == "quiesce" && int(quiesces.Add(1)) <= defaultHelperLimits.Tries {
+					return status.Error(codes.Unavailable, "the guest does not answer")
+				}
+				return rest(call, made)
+			}
+			vms.guest.mu.Unlock()
+
+			before := len(vms.guest.made())
+			if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false); !errors.Is(err, errQuiesce) {
+				t.Fatalf("the try whose quiesce failed = %v, want %v", err, errQuiesce)
+			}
+			if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || slot.LeftBehind {
+				t.Fatalf("slot after the thaw = %+v, want it ending with nothing left behind", slot)
+			}
+			ended, up, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false)
+			if got, want := vms.guest.made()[before:], []string{"quiesce", "quiesce", "quiesce", "thaw", "quiesce", "park " + tree, "copy", "remove"}; err != nil || !slices.Equal(got, want) {
+				t.Fatalf("the next try = %v after guest calls %v, want %v", err, got, want)
+			}
+			note := helperEndNote(parent.ID, ended, up)
+			if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved || slot.LeftBehind || ended.Discarded || strings.Contains(note, "was not kept") {
+				t.Fatalf("after the next try the row = %+v, the end = %+v and its note = %q; want nothing left behind", slot, ended, note)
+			}
+		})
+	}
+}

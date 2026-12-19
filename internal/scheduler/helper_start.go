@@ -304,17 +304,6 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() },
 			unlink: func(ports []uint32) { hr.UnlinkHelperSockets(slot.Host, ports) },
 		}
-		// A thawed helper's tree still holds what a park left behind, and
-		// the guest answers the next park anew: the row stops saying so,
-		// also for a later try.
-		thaw := func() error {
-			thawErr := ender.call(ctx, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) })
-			if thawErr != nil || !slot.LeftBehind {
-				return thawErr
-			}
-			slot.LeftBehind = false
-			return slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, slot.Head, slot.KeptRef, false, ender.now())
-		}
 		// A start that did not finish has no work to save.
 		save := commit != "" && slot.State != store.HelperStarting
 		// Nothing is started in a helper whose environment the VM's record
@@ -328,7 +317,13 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// An earlier end held the helper still and did not finish: what
 			// its tree holds since is committed in it, thawed, as in one
 			// that runs.
-			if commits = thaw() == nil; commits {
+			// The row still says ending and what the park left behind, so
+			// the next try thaws and clears again.
+			thawErr, rowErr := ender.thaw(ctx, slot, ref)
+			if rowErr != nil {
+				return helperEnded{}, up, rowErr
+			}
+			if commits = thawErr == nil; commits {
 				if err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperPlaced, ender.now(), store.HelperEnding); err != nil {
 					return helperEnded{}, up, err
 				}
@@ -341,8 +336,11 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// FAILED_PRECONDITION is the guest's answer for a helper that
 			// takes no process: one frozen, as under a pause, which a thaw
 			// ends, or one whose tree was never cut.
-			if status.Code(err) == codes.FailedPrecondition && thaw() == nil {
-				err = commitIn()
+			if status.Code(err) == codes.FailedPrecondition {
+				// No park left anything behind on a row that is placed.
+				if thawErr, _ := ender.thaw(ctx, slot, ref); thawErr == nil {
+					err = commitIn()
+				}
 			}
 			switch status.Code(err) {
 			case codes.OK:
