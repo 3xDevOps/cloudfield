@@ -80,12 +80,25 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.retryDestroyPendingLocked(ctx, entry)
 	case entry.end != nil && !releasing:
 		done := entry.endDone
+		resuming := entry.starting != nil && entry.starting.Step == protocol.SandboxStepSaveEarlier
 		s.mu.Unlock()
 		if by == "" {
 			return s.dismissFinished(ctx, run, actor)
 		}
 		if done != nil {
 			s.waitEnd(ctx, done)
+		}
+		if resuming {
+			// The end waited on was a resume's save of its earlier work,
+			// which reopens the session rather than ending it.
+			s.mu.Lock()
+			saving := entry.endDone == done
+			s.mu.Unlock()
+			if saving {
+				return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+					"session %s is resuming and still saving its earlier work; cancel it again in a few seconds", run)}
+			}
+			return s.kill(ctx, run, actor, by, allowed)
 		}
 		return s.endAnswer(entry)
 	case !releasing && (entry.finalizing || entry.status == domain.RunProvisioning):
