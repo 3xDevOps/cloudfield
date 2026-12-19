@@ -3891,7 +3891,8 @@ to no parent from then on. So is one whose open parent's success report
 stands, which ended it: `session <id> is a subsession of <parent>, which
 reported success, so it would be stopped again at once. Resume it on its own
 (cloudfield resume <id> --on-its-own), after which it reports to no parent,
-or first send <parent> a prompt that sets it working again`.
+or first send <parent> a prompt that sets it working again`. The dashboard
+offers only **Resume on its own** there.
 
 Every resume builds a new sandbox on the session's branch
 ([A new sandbox](#a-new-sandbox)). A session ended under an earlier server
