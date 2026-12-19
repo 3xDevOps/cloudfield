@@ -148,7 +148,11 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	// Docker's no-new-privileges covers every process of a session without
 	// sudo, so the image's own setuid sudo cannot skip the approval shim.
 	spec.NoNewPrivileges = !rec.Sudo
-	spec.Env = overrideEnv(rec.Env, spec.Env)
+	env, err := e.env(rec)
+	if err != nil {
+		return nil, nil, err
+	}
+	spec.Env = overrideEnv(env, spec.Env)
 	if spec.Dir == "" {
 		spec.Dir = rec.WorkingDir
 	}
