@@ -4881,6 +4881,31 @@ CREATE TABLE parked_checkouts (
 );
 CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
 `,
+	// v206: membership revisions. An identity's revision is replaced in
+	// the statement that binds it, moves it to another member, or changes
+	// its member's role, approval or merge state, so it commits or rolls
+	// back with that write. ADD COLUMN takes no random default: the
+	// insert trigger fills new rows and the UPDATE fills existing ones.
+	`
+ALTER TABLE member_identities ADD COLUMN revision TEXT NOT NULL DEFAULT '';
+UPDATE member_identities SET revision = lower(hex(randomblob(16)));
+CREATE TRIGGER membership_revision_bind AFTER INSERT ON member_identities
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_rebind AFTER UPDATE OF provider, subject, member_id ON member_identities
+WHEN NEW.provider <> OLD.provider OR NEW.subject <> OLD.subject OR NEW.member_id <> OLD.member_id
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_member AFTER UPDATE OF role, pending, merged_into ON members
+WHEN NEW.role <> OLD.role OR NEW.pending <> OLD.pending OR NEW.merged_into <> OLD.merged_into
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16))) WHERE member_id = NEW.id;
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
