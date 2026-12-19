@@ -236,11 +236,14 @@ func TestCLIHelpIsSocketIndependent(t *testing.T) {
 // the help of the command they are about.
 func TestRulesThatLeftTheCardStayInCommandHelp(t *testing.T) {
 	for command, want := range map[string][]string{
-		"status": {"Status is a bounded summary, not the full task."},
-		"send":   {coordhooks.PeerRule, coordhooks.ReceiptRule, coordhooks.UntrustedRule, "retry identical inputs with the same idempotency"},
-		"inbox":  {"A batch holds about 16 KiB: read until a read returns no messages.", "refused while you have mail you have not read", "aether-internal ack <ack_token>", coordhooks.UntrustedRule},
-		"ack":    {"usage: aether-internal ack <ack_token>", "without reading the\nnext one"},
-		"report": {coordhooks.ReviewRule, coordhooks.WaitingUse, "A Background\nsession finishes at turn end"},
+		"status":     {"Status is a bounded summary, not the full task."},
+		"send":       {coordhooks.PeerRule, coordhooks.ReceiptRule, coordhooks.UntrustedRule, "retry identical inputs with the same idempotency"},
+		"ask":        {"retry identical inputs with the same idempotency"},
+		"reply":      {"retry identical inputs with the same idempotency"},
+		"subsession": {"retry identical inputs with the same idempotency"},
+		"inbox":      {"where it does not, read the inbox yourself between steps", "A batch holds about 16 KiB: read until a read returns no messages.", "refused while you have mail you have not read", "aether-internal ack <ack_token>", coordhooks.UntrustedRule},
+		"ack":        {"usage: aether-internal ack <ack_token>", "without reading the\nnext one"},
+		"report":     {coordhooks.ReviewRule, coordhooks.WaitingUse, "A Background\nsession finishes at turn end"},
 	} {
 		code, out := runCLI(t, filepath.Join(t.TempDir(), "missing.sock"), []string{command, "--help"}, "")
 		if code != ExitOK {

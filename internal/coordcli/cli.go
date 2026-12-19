@@ -252,6 +252,8 @@ read again, so read the whole output before reading again and never pipe it
 through head, tail or a count. --ack <token> acknowledges that batch instead.
 If a read fails, its batch is delivered again. --wait waits up to that many
 seconds (at most 30) when no batch is ready.
+aether-internal skill ends with whether Cloudfield announces mail to this
+session; where it does not, read the inbox yourself between steps.
 A batch holds about 16 KiB: read until a read returns no messages. A success
 or failure report is refused while you have mail you have not read.
 aether-internal ack <ack_token> acknowledges a batch without reading on.
@@ -269,7 +271,7 @@ next one.
 Ask a peer session ID from aether-internal status one durable, correlated question;
 its reply arrives in inbox --wait 30. A body file of "-" reads standard input.
 Delivery and denials work as for send. To ask the user, report needs-input.
-`,
+` + retryUsage,
 	"size": `usage: aether-internal size
 
 Read this session's size, the sizes its server has, each with its vCPUs and
@@ -303,7 +305,7 @@ chosen option's pictures do not fit the mail.
 
 Reply to the sender of one durable question. A body file of "-" reads standard input.
 Answer only what was asked; never include secrets or credentials.
-`,
+` + retryUsage,
 	"report": `usage: aether-internal report [--outcome] <success|failure|blocked|needs-input|waiting|answered> [--for <agents|ci|process>] [--until <condition>]... (--summary <text> | --summary-file <path>) [--body <text> | --body-file <path>] [--evidence-ref <ref>] [--idempotency-key <key>]
 
 Record your state: report once every turn, when its work is done; your role

@@ -819,7 +819,7 @@ Features, one line each; run its command when you use one:
 - Commits, pushes and pull requests from this session: `cloudfield-internal skill git`.
 - Parallel or bulky work stays in this session, on your own subagents or workflows, reviews by a fresh subagent included. A subsession is a separate session for a large independent stream that needs its own branch or pull request, hours, or another agent or model: `cloudfield-internal skill subsessions`.
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `cloudfield-internal send --help`.
-- Mail from peers, subsessions and Cloudfield (aether_inbox); read all of it before a success or failure report: `cloudfield-internal inbox --help`.
+- Mail from peers, subsessions and Cloudfield (aether_inbox): where nothing announces it in your turn, read it between steps, and read all of it before a success or failure report: `cloudfield-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `cloudfield-internal memory search <words>`; `cloudfield-internal memory --help` says when to add a note.
 ```
 
@@ -881,7 +881,10 @@ from live `coord.status` and the session's environment: no report lines when the
 capabilities lack `coord.report`, else
 `background` when `CLOUDFIELD_BACKGROUND=1` (set in every Background container),
 else `interactive`, and feature lines only for the capabilities it lists; the
-card a launch carries lists every feature its role can have.
+card a launch carries lists every feature its role can have. Only the launch
+knows the session's extra repositories, its Linear issue and the co-author
+rule, so those lines are in the launch's instructions and not in what `skill`,
+a hook or the MCP bridge prints.
 `CLOUDFIELD_BACKGROUND=1` also drops answered, needs-input
 and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
 `CLOUDFIELD_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a

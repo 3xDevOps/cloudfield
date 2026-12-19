@@ -130,7 +130,7 @@ const (
 	SubsessionLine   = "Parallel or bulky work stays in this session, on your own subagents or workflows, reviews by a fresh subagent included. A subsession is a separate session for a large independent stream that needs its own branch or pull request, hours, or another agent or model: `aether-internal skill subsessions`."
 	NoSubsessionLine = "Subsessions are not available to this session now; `aether-internal subsession options` gives the reason. If the user asks for one, tell them that reason."
 	PeerLine         = "Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `aether-internal send --help`."
-	InboxLine        = "Mail from peers, subsessions and Cloudfield (aether_inbox); read all of it before a success or failure report: `aether-internal inbox --help`."
+	InboxLine        = "Mail from peers, subsessions and Cloudfield (aether_inbox): where nothing announces it in your turn, read it between steps, and read all of it before a success or failure report: `aether-internal inbox --help`."
 	// AskOwnerLine is for a run mail wakes, the only runs coord.ask to
 	// owner serves.
 	AskOwnerLine = "Need your owner's decision? Ask with a default and keep working, never in prose (aether_ask to owner): `aether-internal ask --help`."
@@ -158,12 +158,6 @@ const (
 	waitingCard = "work you started continues; name it with --for (waiting_for in aether_report): agents, the default, ci or process. " +
 		"Mail or your next prompt resumes you; for a PR, its checks or another session add --until and the server wakes you (`aether-internal report --help`). " +
 		"Not while aether_status shows protected: wait in your turn."
-	// AskOwnerRule is what ask --help tells a run that may ask its owner.
-	AskOwnerRule = "Need your owner's decision? Ask with a default and keep working: aether_ask to owner, or `aether-internal ask --owner`. " +
-		"The default is the option cheapest to undo; skipping a gate, such as merging without a review or pictures, is never one. " +
-		"Set in_person for releases, tags, credentials, repository settings or security disclosure; an Assistant's reply is not consent for those. " +
-		"Never ask in prose and stop; use needs-input only when nothing can proceed. " +
-		"If they answer it another way, such as in chat, withdraw it: aether_withdraw, or `aether-internal ask --withdraw <question-id>`."
 	BlockedUse = "a human must act, such as missing access or a broken environment; not a way to wait."
 	ReviewRule = "Success shows the session as Finished: review until the user marks it complete or later."
 	neverRule  = "Never report while still working, and report only what you verified."

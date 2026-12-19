@@ -45,7 +45,7 @@ subsession with send --to <subsession>; it asks you with ask --to <your session>
 A subsession is closed 24 hours after its success report if nothing happens in
 it: list then shows its ended_at, and send returns -32004 with how to go on
 from its branch.
-`
+` + retryUsage
 
 func childCommand(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (any, error) {
 	if len(args) == 0 {
