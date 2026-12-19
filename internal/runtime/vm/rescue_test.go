@@ -465,7 +465,17 @@ func TestCheckoutRescueTriesNothingOnASourceItDoesNotProveStopped(t *testing.T) 
 		h.stopSource()
 		// The session's own image is no rescue image unless the caller
 		// names it and the store holds it.
-		refused(t, h, h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", "aether/standard:1", noVisit(t)), ErrRescueImage, "aether/standard:1")
+		err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", "aether/standard:1", noVisit(t))
+		refused(t, h, err, ErrRescueImage, "aether/standard:1")
+		// The scheduler reads which image is missing without this package,
+		// from the result itself.
+		missing, ok := err.(interface{ RescueImageMissing() string })
+		if !ok || missing.RescueImageMissing() != "aether/standard:1" || !errors.Is(err, runtime.ErrNotFound) {
+			t.Errorf("rescue = %#v, want the missing image named", err)
+		}
+		if _, statErr := os.Stat(h.engine.dir("rescue")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("the rescue VM's folder after the refusal: %v", statErr)
+		}
 	})
 }
 
@@ -529,10 +539,63 @@ func TestCheckoutRescueSaysWhatFailed(t *testing.T) {
 			h.sourceAsItWas(before)
 		})
 	}
+	// unread is a rescue whose guest mounted every disk and still read no
+	// checkout: an unreadable checkout at the source's wake that names no
+	// disk.
+	unread := func(t *testing.T, err error, before *record, want string) {
+		t.Helper()
+		got, ok := err.(*UnreadableCheckoutError)
+		if !ok || got.UnreadableCheckoutWake() != before.WakeCount || before.WakeCount == 0 || len(got.UnreadableCheckoutKeys()) != 0 ||
+			!strings.Contains(err.Error(), want) || errors.Is(err, ErrRescueFailed) {
+			t.Errorf("rescue = %#v (%v), want checkouts no disk of which failed, unread at wake %d: %s", err, err, before.WakeCount, want)
+		}
+	}
+	const refusal = "set up checkouts: checkout run-a: open .git/HEAD: no such file or directory"
 	t.Run("checkouts the git service refuses", func(t *testing.T) {
 		h, before := stopped(t)
-		h.guest.setupErr = status.Error(codes.FailedPrecondition, "set up checkouts: checkout run-a: open .git/HEAD: input/output error")
-		failed(t, h.rescue(t.Context(), noVisit(t)))
+		h.guest.setupErr = status.Error(codes.FailedPrecondition, refusal)
+		err := h.rescue(t.Context(), noVisit(t))
+		unread(t, err, before, refusal)
+		if errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("rescue = %v, which reads as a rescue out of time", err)
+		}
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
+	})
+	t.Run("checkouts the git service refuses in a rescue VM that cannot be removed", func(t *testing.T) {
+		h, before := stopped(t)
+		h.guest.setupErr = status.Error(codes.FailedPrecondition, refusal)
+		h.units.mu.Lock()
+		h.units.lingers = true
+		h.units.mu.Unlock()
+		err := h.rescue(t.Context(), noVisit(t))
+		failed(t, err)
+		if !strings.Contains(err.Error(), "still has processes") || !strings.Contains(err.Error(), refusal) {
+			t.Errorf("rescue = %v, which does not say what kept the rescue VM and what its guest refused", err)
+		}
+		h.sourceAsItWas(before)
+	})
+	t.Run("a rescue whose time ends under the visit", func(t *testing.T) {
+		h, before := stopped(t)
+		kind := rescueKind
+		rescueKind = func() vmkind.Entry {
+			k := kind()
+			k.Lifetime = rescueEndTimeout + 3*time.Second
+			return k
+		}
+		t.Cleanup(func() { rescueKind = kind })
+		err := h.rescue(t.Context(), func(ctx context.Context, _ uint64) error {
+			select {
+			case <-ctx.Done():
+			case <-time.After(30 * time.Second):
+				t.Error("the visit's context outlived the rescue's time")
+			}
+			return visitFailed
+		})
+		unread(t, err, before, visitFailed.Error())
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, visitFailed) {
+			t.Errorf("rescue = %v, want a rescue out of time that does not pass the visit's error on", err)
+		}
 		h.noRescueLeft()
 		h.sourceAsItWas(before)
 	})
@@ -658,6 +721,76 @@ func TestCheckoutRescueRemovesOnlyARescueVM(t *testing.T) {
 		}
 		h.engine.dropRescue(t.Context())
 		h.noRescueLeft()
+	})
+	t.Run("a rescue VM whose removal a server's stop cut short", func(t *testing.T) {
+		h := newRescueHarness(t)
+		h.stopSource()
+		before, err := h.engine.load("run-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The server stops while it deletes the rescue VM's files: the copy
+		// of the checkout disk is still there.
+		remove := removeAll
+		removeAll = func(dir string) error {
+			entries, readErr := os.ReadDir(dir)
+			if readErr != nil {
+				return readErr
+			}
+			for _, entry := range entries {
+				if entry.Name() == "repo0.img" {
+					continue
+				}
+				if rmErr := os.RemoveAll(filepath.Join(dir, entry.Name())); rmErr != nil {
+					return rmErr
+				}
+			}
+			return errors.New("the server stopped")
+		}
+		t.Cleanup(func() { removeAll = remove })
+		err = h.rescue(t.Context(), func(context.Context, uint64) error { return nil })
+		removeAll = remove
+		if !errors.Is(err, ErrRescueFailed) || !strings.Contains(err.Error(), "the server stopped") {
+			t.Fatalf("a rescue whose removal was cut short = %v, want ErrRescueFailed", err)
+		}
+		if _, statErr := os.Stat(left(h, "repo0.img")); statErr != nil {
+			t.Fatalf("the copy a cut-short removal left: %v", statErr)
+		}
+		h.sourceAsItWas(before)
+
+		// The next server removes it at its start, and the lane is free.
+		h.newEngine(h.engine.cfg.DataDir).dropRescue(t.Context())
+		h.noRescueLeft()
+		if _, loadErr := h.engine.load("rescue"); !errors.Is(loadErr, runtime.ErrNotFound) {
+			t.Errorf("the rescue VM's record after the next server's start: %v", loadErr)
+		}
+		if err = h.rescue(t.Context(), func(context.Context, uint64) error {
+			if data, readErr := os.ReadFile(left(h, "repo0.img")); readErr != nil || string(data) != "the session's work" {
+				t.Errorf("the copy in the next rescue = %q, %v", data, readErr)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
+
+		// With no server start between, the next rescue removes it itself.
+		removeAll = func(dir string) error {
+			return errors.Join(os.RemoveAll(filepath.Join(dir, rootDisk)), errors.New("the server stopped"))
+		}
+		err = h.rescue(t.Context(), func(context.Context, uint64) error { return nil })
+		removeAll = remove
+		if !errors.Is(err, ErrRescueFailed) {
+			t.Fatalf("a second rescue whose removal was cut short = %v, want ErrRescueFailed", err)
+		}
+		if err = h.rescue(t.Context(), func(context.Context, uint64) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		h.noRescueLeft()
+		if _, loadErr := h.engine.load("rescue"); !errors.Is(loadErr, runtime.ErrNotFound) {
+			t.Errorf("the rescue VM's record after the next rescue: %v", loadErr)
+		}
 	})
 	t.Run("an empty folder", func(t *testing.T) {
 		h := newRescueHarness(t)
