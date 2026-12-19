@@ -138,7 +138,8 @@ func (r *Runtime) CheckReleaseGuest(ctx context.Context, id runtime.ID) error {
 	if !rec.session() || rec.Key != key || !rec.Booted || rec.Saved || len(rec.CheckoutDisks) == 0 {
 		return nil
 	}
-	if up, err := e.running(ctx, key); err != nil || !up || e.halted(ctx, key) {
+	up, err := e.running(ctx, key)
+	if err != nil || !up || e.halted(ctx, key) {
 		return err
 	}
 	h, err := e.helper(key)
@@ -300,7 +301,7 @@ func (e *engine) rescuable(ctx context.Context, key string) (*record, error) {
 		return ineligible("runs")
 	case rec.Saved:
 		return ineligible("is saved, and its memory may hold writes its disks do not")
-	case rec.Key != key || rec.WakeCount == 0 || !rec.Exited && !(rec.Booted && rec.CaptureMain):
+	case rec.Key != key || rec.WakeCount == 0 || !rec.Exited && (!rec.Booted || !rec.CaptureMain):
 		return unproven("its record names no stop of it", nil)
 	}
 	// A unit still deactivating reads as inactive while its processes hold
