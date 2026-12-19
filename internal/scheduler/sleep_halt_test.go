@@ -246,9 +246,9 @@ func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 	}
 	// Delivery is asynchronous. A workspace event follows everything
 	// published during the take-up on this subscription.
-	marker, err := e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, Payload: events.TypingPayload{Stopped: true}})
-	if err != nil {
-		t.Fatal(err)
+	marker, publishErr := e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, Payload: events.TypingPayload{Stopped: true}})
+	if publishErr != nil {
+		t.Fatal(publishErr)
 	}
 	waitForEvent(t, sub, func(ev events.Event) bool {
 		if ev.RunID == run {
