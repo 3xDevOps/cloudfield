@@ -34,7 +34,7 @@ var defaultHelperLimits = helperLimits{
 // helperSlots is what the end of a helper writes of its slot.
 type helperSlots interface {
 	MoveHelperSlot(ctx context.Context, run domain.RunID, incarnation, to string, now time.Time, from ...string) error
-	SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, now time.Time) error
+	SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, leftBehind bool, now time.Time) error
 }
 
 // helperEnder ends the helpers of one VM.
@@ -66,11 +66,12 @@ type helperEnded struct {
 	// parked or removed.
 	NoRecord bool
 	// Uncommitted is a saving end that left behind what a tree held
-	// uncommitted.
+	// beyond its branch.
 	Uncommitted bool
 	// Discarded is an end that parked a tree with discard after the guest
-	// refused to park it without: the guest then leaves behind what the
-	// tree held uncommitted, and says so only when the branch is lost too.
+	// refused to park it without: the guest then leaves behind the files
+	// no commit holds and the commits the tree's branch does not, and
+	// says so only when the branch is lost too.
 	Discarded bool
 	// NoVM is an end on a server that reaches no VM: the place was closed
 	// and the guest was not asked.
@@ -128,7 +129,7 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 		}
 		if i == 0 {
 			ended.Head, ended.KeptRef = parked.Head, parked.Kept
-			if err = e.slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, e.now()); err != nil {
+			if err = e.slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, discarded, e.now()); err != nil {
 				return ended, err
 			}
 		}

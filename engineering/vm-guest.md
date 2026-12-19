@@ -2352,12 +2352,17 @@ A saving end leaves nothing of a helper behind while it has tries left
   more after a thaw. Refused again, the helper takes no process, and the
   end parks the tree as it is: the guest parks a tree that was never cut
   as empty, and refuses one that holds uncommitted files.
-- A commit that fails, and a park the guest refuses, end the try with
-  nothing left behind. The end tries again with the backoff of every end
-  and counts these tries on their own (`unsaved` in the end's record).
-  After six of them the end goes on: it parks with discard, and the note
-  on the subsession names the commit its branch is at and says the files
-  it had not committed were not kept.
+- A commit git ends with an error, and a park the guest refuses, end the
+  try with nothing left behind. The end tries again with the backoff of
+  every end and counts these tries on their own, for each helper
+  (`unsaved` and `unsaved_of` in the end's record). A call that did not
+  reach the guest, or that its limit cut short, repeats without being
+  counted and is never followed by a park with discard. After six
+  counted tries the end goes on: it parks with discard, the row records
+  that (`left_behind`), and the note on the subsession names the commit
+  its branch is at and says what was not kept: the files the tree held
+  uncommitted, and the commits its branch did not hold. A later try that
+  finds the helper gone writes the same note from the row.
 - A row still `starting` is ended without a commit and with discard: no
   subsession worked in its tree.
 

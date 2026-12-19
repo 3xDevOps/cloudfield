@@ -40,10 +40,13 @@ type HelperSlot struct {
 	Place int
 	// Head is the commit the last park left the helper's branch at, and
 	// KeptRef the ref that holds it where the branch could not be moved.
-	Head      string
-	KeptRef   string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Head    string
+	KeptRef string
+	// LeftBehind is a park that left behind what the helper's tree held
+	// beyond its branch.
+	LeftBehind bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // HelperSlotStore keeps the helpers placed in session VMs.
@@ -60,8 +63,9 @@ type HelperSlotStore interface {
 	// and is ErrConflict unless the slot is in one of from. A removed slot
 	// gives up its place.
 	MoveHelperSlot(ctx context.Context, run domain.RunID, incarnation, to string, now time.Time, from ...string) error
-	// SetHelperSlotParked records where a park left the helper's work.
-	SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, now time.Time) error
+	// SetHelperSlotParked records where a park left the helper's work,
+	// and whether it left behind what the tree held beyond its branch.
+	SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, leftBehind bool, now time.Time) error
 	// LiveHelperSlots lists every slot that is not removed, by VM and place.
 	LiveHelperSlots(ctx context.Context) ([]*HelperSlot, error)
 	// SharesVM reports whether run's VM holds a live slot or run has one.
@@ -70,13 +74,13 @@ type HelperSlotStore interface {
 
 var _ HelperSlotStore = (*DB)(nil)
 
-const helperSlotColumns = `run_id, host_run_id, generation, incarnation, state, place, head, kept_ref, created_at, updated_at`
+const helperSlotColumns = `run_id, host_run_id, generation, incarnation, state, place, head, kept_ref, left_behind, created_at, updated_at`
 
 func scanHelperSlot(row interface{ Scan(...any) error }) (*HelperSlot, error) {
 	var s HelperSlot
 	var place sql.NullInt64
 	var created, updated int64
-	if err := row.Scan(&s.Run, &s.Host, &s.Generation, &s.Incarnation, &s.State, &place, &s.Head, &s.KeptRef, &created, &updated); err != nil {
+	if err := row.Scan(&s.Run, &s.Host, &s.Generation, &s.Incarnation, &s.State, &place, &s.Head, &s.KeptRef, &s.LeftBehind, &created, &updated); err != nil {
 		return nil, err
 	}
 	s.Place = int(place.Int64)
@@ -135,7 +139,7 @@ func (d *DB) PlaceHelper(ctx context.Context, run, host domain.RunID, generation
 	_, err = tx.ExecContext(ctx, `INSERT INTO helper_slots (run_id, host_run_id, generation, incarnation, state, place, created_at, updated_at)
 		VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?6)
 		ON CONFLICT (run_id) DO UPDATE SET host_run_id = excluded.host_run_id, generation = excluded.generation, incarnation = excluded.incarnation,
-			state = 'starting', place = excluded.place, head = '', kept_ref = '',
+			state = 'starting', place = excluded.place, head = '', kept_ref = '', left_behind = 0,
 			created_at = excluded.created_at, updated_at = excluded.updated_at`,
 		run, host, generation, incarnation, place, at)
 	if err != nil {
@@ -183,13 +187,13 @@ func (d *DB) MoveHelperSlot(ctx context.Context, run domain.RunID, incarnation, 
 	return nil
 }
 
-func (d *DB) SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, now time.Time) error {
+func (d *DB) SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, leftBehind bool, now time.Time) error {
 	at, err := encodeTime(now)
 	if err != nil {
 		return fmt.Errorf("store: record the park of helper %s: %w", run, err)
 	}
-	err = notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE helper_slots SET head = ?, kept_ref = ?, updated_at = ? WHERE run_id = ? AND incarnation = ? AND state <> 'removed'`,
-		head, keptRef, at, run, incarnation))
+	err = notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE helper_slots SET head = ?, kept_ref = ?, left_behind = ?, updated_at = ? WHERE run_id = ? AND incarnation = ? AND state <> 'removed'`,
+		head, keptRef, leftBehind, at, run, incarnation))
 	if err != nil {
 		return fmt.Errorf("store: record the park of helper %s: %w", run, err)
 	}

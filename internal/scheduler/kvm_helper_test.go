@@ -440,7 +440,7 @@ func TestKVMHelperRestart(t *testing.T) {
 	}
 	for {
 		note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-		if strings.Contains(note, "had not committed were not kept") {
+		if strings.Contains(note, "files it had not committed") {
 			if !strings.Contains(note, slot.Head) {
 				t.Fatalf("note on the subsession = %q, want it to name commit %s", note, slot.Head)
 			}

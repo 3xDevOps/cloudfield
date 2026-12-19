@@ -371,14 +371,13 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		// No commit can be started in a helper an earlier server left, so
 		// no later try saves what its tree holds uncommitted.
 		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save || !ours || spent)
-		ended.Uncommitted = save && ended.Discarded
 		if errors.Is(err, errQuiesce) && status.Code(err) == codes.NotFound {
 			// NOT_FOUND is the guest's answer for a helper it holds no
 			// record of, as when its start wrote none or its removal ended
 			// before the row moved: nothing of it is left to park or remove.
 			hr.UnlinkHelperSockets(slot.Host, ports)
-			// A removal ended only after a park, whose commit the row holds.
-			ended.Head, ended.KeptRef = slot.Head, slot.KeptRef
+			// A removal ended only after a park, which the row holds.
+			ended.Head, ended.KeptRef, ended.Discarded = slot.Head, slot.KeptRef, slot.LeftBehind
 			ended.NoRecord = slot.Head == ""
 			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
 		}
@@ -390,10 +389,11 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// other helper it gives this code for, and the end waits.
 			if ender.call(ctx, ender.limits.Remove, func(ctx context.Context) error { return g.RemoveHelper(ctx, ref) }) == nil {
 				hr.UnlinkHelperSockets(slot.Host, ports)
-				ended.Head, ended.KeptRef = slot.Head, slot.KeptRef
+				ended.Head, ended.KeptRef, ended.Discarded = slot.Head, slot.KeptRef, slot.LeftBehind
 				err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
 			}
 		}
+		ended.Uncommitted = save && ended.Discarded
 	}
 	if err != nil {
 		return ended, up, err

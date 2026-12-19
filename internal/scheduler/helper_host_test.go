@@ -374,8 +374,8 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 	if got := e.slot(t, child.ID); got.State != store.HelperRemoved {
 		t.Fatalf("slot after the session's end = %+v, want removed", got)
 	}
-	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "had not committed were not kept") {
-		t.Fatalf("note on the subsession = %q, want it to name the commit and say its uncommitted files were not kept", note)
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "files it had not committed, and commits its branch did not hold") {
+		t.Fatalf("note on the subsession = %q, want it to name the commit and say what was not kept", note)
 	}
 	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want ended", got, err)
@@ -421,6 +421,48 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 	e.endAgain(t, parent.ID)
 	if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got, want) {
 		t.Fatalf("guest calls of the end whose tries are spent = %v, want %v", got, want)
+	}
+}
+
+// A park that left behind what the tree held beyond its branch is on the
+// helper's row: a try that finds the helper removed, after a removal whose
+// reply was lost, still says on the subsession what was not kept. The
+// guest refuses the park here for commits the tree's branch does not hold.
+func TestALaterTrySaysWhatAnEarlierParkLeftBehind(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	tree := string(child.ID)
+	var removed atomic.Bool
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, _ int) error {
+		switch {
+		case call == "park "+tree:
+			return status.Error(codes.FailedPrecondition, "park tree: the tree holds 2 commits its branch does not")
+		case call == "remove":
+			removed.Store(true)
+			return status.Error(codes.Unavailable, "the reply was lost")
+		case (call == "quiesce" || call == "thaw") && removed.Load():
+			return status.Error(codes.NotFound, "no such helper")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	for !removed.Load() {
+		if end := e.endAgain(t, parent.ID); end == nil {
+			t.Fatal("the session ended with its subsession's removal unanswered")
+		}
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind || slot.Head != "0a1b2c3" {
+		t.Fatalf("slot after the park = %+v, want it ending with the commit and what the park left behind", slot)
+	}
+	sub := e.subscribe(t)
+	if end := e.endAgain(t, parent.ID); end != nil {
+		t.Fatalf("the session's end = %+v, want the session ended", end)
+	}
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "commits its branch did not hold") {
+		t.Fatalf("note on the subsession = %q, want it to name the commit and say what was not kept", note)
 	}
 }
 

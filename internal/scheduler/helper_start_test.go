@@ -406,8 +406,8 @@ func TestASessionsEndLeavesBehindWhatAnEarlierServersSubsessionDidNotCommit(t *t
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the session's end = %s, want removed", slot.State)
 	}
-	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "had not committed were not kept") {
-		t.Fatalf("note on the subsession = %q, want it to name the commit and say its uncommitted files were not kept", note)
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "files it had not committed, and commits its branch did not hold") {
+		t.Fatalf("note on the subsession = %q, want it to name the commit and say what was not kept", note)
 	}
 	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || !got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want ended", got, getErr)

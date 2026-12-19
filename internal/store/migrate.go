@@ -4881,6 +4881,7 @@ CREATE TABLE helper_slots (
 	place        INTEGER CHECK (place >= 0),
 	head         TEXT NOT NULL DEFAULT '',
 	kept_ref     TEXT NOT NULL DEFAULT '',
+	left_behind  INTEGER NOT NULL DEFAULT 0,
 	created_at   INTEGER NOT NULL,
 	updated_at   INTEGER NOT NULL,
 	CHECK ((state = 'removed') = (place IS NULL)),

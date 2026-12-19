@@ -198,7 +198,7 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 		lines = append(lines, fmt.Sprintf("This subsession's work, commit %s, is on its branch in the checkout of session %s.", ended.Head, host))
 	}
 	if ended.Uncommitted {
-		lines = append(lines, "The files this subsession had not committed were not kept: no commit could be made in its tree, and the tree could not be parked with them.")
+		lines = append(lines, "What this subsession's tree held beyond its branch was not kept: files it had not committed, and commits its branch did not hold. The tree could not be parked with them.")
 	}
 	if len(ended.Kept) > 0 {
 		lines = append(lines, "The home already held these files of its conversations from another session and kept its own: "+strings.Join(ended.Kept, ", ")+".")
