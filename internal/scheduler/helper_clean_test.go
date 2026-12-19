@@ -308,12 +308,19 @@ func cleanedHelper(t *testing.T) (e *testEnv, rt *acpRuntime, vms *fakeHelperVMs
 // from the commit the cleanup published.
 func TestACleanedSubsessionsNextMessageStartsItBesideItsSessionAgain(t *testing.T) {
 	t.Parallel()
-	e, _, vms, parent, child := cleanedHelper(t)
+	e, rt, vms, parent, child := cleanedHelper(t)
 	first := e.slot(t, child.ID).Incarnation
-	before := len(vms.guest.made())
+	row, err := e.db.GetRun(t.Context(), child.ID)
+	if err != nil || row.HarnessSessionID == "" {
+		t.Fatalf("the cleaned subsession records the conversation %q, %v; want one", row.HarnessSessionID, err)
+	}
+	before, anew := len(vms.guest.made()), startedAnew(rt)
 
-	if err := e.sched.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
+	if err = e.sched.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
 		t.Fatalf("the start a message asks for after the cleanup: %v", err)
+	}
+	if sess := e.sched.acp.session(child.ID); sess == nil || sess.SessionID() != row.HarnessSessionID || startedAnew(rt) != anew {
+		t.Fatalf("the agent placed again was asked for %d new conversations, want none and %s taken up", startedAnew(rt)-anew, row.HarnessSessionID)
 	}
 	waitFor(t, "the subsession to be placed again", func() bool {
 		slot := e.slot(t, child.ID)
