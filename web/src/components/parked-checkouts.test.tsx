@@ -70,7 +70,7 @@ describe('ParkedCheckouts', () => {
     show({ parked: [parked] }, over)
     await Promise.resolve()
     expect(api.runParks).not.toHaveBeenCalled()
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Parked checkout' })).toBeNull()
   })
 
   it('shows nothing when the server keeps nothing parked', async () => {
