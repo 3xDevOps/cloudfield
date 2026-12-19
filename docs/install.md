@@ -2625,6 +2625,9 @@ before publishing the directory. It stops if a host still needs to report
 or a session has a remote placement. Keep the archive and the original
 data directory intact if a check fails.
 
+Saved branches and carried Git work use the restored workspace's Git
+objects. The original data directory can stay offline.
+
 Restore starts no services. Before starting the recovered server, restore
 its configuration and the latest `preference-tombstones` file if available.
 Point `data-dir` at the recovered directory. Reapply member removals and
