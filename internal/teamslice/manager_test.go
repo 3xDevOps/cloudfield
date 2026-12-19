@@ -459,6 +459,50 @@ func TestApplyKeepsOneTeamsChangesInOrder(t *testing.T) {
 	}
 }
 
+// A freeze needs no systemd on a slice that is there. When the start
+// fails at once the freeze is asked for all the same, and the caller gets
+// the start's error, with ErrNotFrozen when the slice did not stop in time.
+func TestFreezeIsAskedForWhenTheStartFails(t *testing.T) {
+	ctx := context.Background()
+	bus := errors.New("bus")
+	for frozen, unconfirmed := range map[string]bool{"1": false, "0": true} {
+		m, units := newTestManager(t, frozen)
+		if err := m.Apply(ctx, teamA, Shape{}); err != nil {
+			t.Fatal(err)
+		}
+		dir, _ := Path(units.root, teamA)
+		units.onStart = func(context.Context) error { return bus }
+		err := m.Freeze(ctx, teamA)
+		if !errors.Is(err, bus) || errors.Is(err, ErrNotFrozen) != unconfirmed {
+			t.Fatalf("frozen %s: Freeze = %v; want the start's error, and ErrNotFrozen: %v", frozen, err, unconfirmed)
+		}
+		state, serr := m.State(teamA)
+		if serr != nil || state != (State{Exists: true, Held: true, Frozen: !unconfirmed}) {
+			t.Fatalf("frozen %s: State = %+v, %v", frozen, state, serr)
+		}
+		if err = m.Thaw(teamA); err != nil || readFile(t, filepath.Join(dir, "cgroup.freeze")) != "0" {
+			t.Fatalf("frozen %s: the thaw after: %v", frozen, err)
+		}
+	}
+
+	// Control: with no slice there is nothing to freeze, and the error
+	// is the start's alone.
+	m, units := newTestManager(t, "1")
+	dir, _ := Path(units.root, teamA)
+	units.onStart = func(context.Context) error {
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+		return bus
+	}
+	if err := m.Freeze(ctx, teamA); !errors.Is(err, bus) || errors.Is(err, ErrNotFrozen) {
+		t.Fatalf("with no slice: Freeze = %v, want the start's error alone", err)
+	}
+	if state, err := m.State(teamA); err != nil || state != (State{}) {
+		t.Fatalf("with no slice: State = %+v, %v", state, err)
+	}
+}
+
 // The limit on a freeze counts from the call, the wait for systemd
 // included, whatever the caller's own context allows.
 func TestFreezeIsTimedFromTheCall(t *testing.T) {
