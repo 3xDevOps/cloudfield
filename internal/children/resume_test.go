@@ -180,3 +180,40 @@ func TestAPeriodicNoticeIsSentAsOneThatStartsNothing(t *testing.T) {
 		t.Fatalf("idle notices = %+v, %d of them stored; want one, stored", h.mail.sent, h.mail.stored)
 	}
 }
+
+// Nothing runs under a lead in Finished: review: no subsession starts, and
+// an ended one resumes only on its own, which detaches it. Once the lead
+// works again a subsession starts.
+func TestNothingRunsUnderALeadInFinishedReview(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
+	child := domain.RunID(h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
+	h.settle()
+	h.end(child, domain.RunCompleted, "stopped by parent session "+string(lead.ID))
+	if _, err := h.db.UpdateRunStatus(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.db.SetRunReview(h.ctx, lead.ID, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.start(lead.ID, protocol.ChildStartParams{Harness: "codex"}); code(err) != protocol.CodeInvalidState || !strings.Contains(err.Error(), "Finished: review") {
+		t.Fatalf("start under a lead in Finished: review = %v; want it refused", err)
+	}
+	if err := h.resume(child, false, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "Finished: review") || !strings.Contains(err.Error(), "--on-its-own") {
+		t.Fatalf("resume with a lead in Finished: review = %v; want it refused, naming --on-its-own", err)
+	}
+	if err := h.resume(child, true, nil); err != nil {
+		t.Fatalf("resume on its own: %v", err)
+	}
+	if err := h.reopen(child, true); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := h.db.GetChild(h.ctx, child); err != nil || !c.Detached {
+		t.Fatalf("subsession resumed on its own = %+v, %v; want it detached from its open lead", c, err)
+	}
+	if _, err := h.db.UpdateRunStatus(h.ctx, lead.ID, domain.RunRunning, "", domain.ActivityWorking, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex"})
+}

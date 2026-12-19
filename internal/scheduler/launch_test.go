@@ -558,6 +558,8 @@ func TestStopOutcomes(t *testing.T) {
 				switch {
 				case c.handoff == "before" && !errors.Is(answer, detachedMeanwhile):
 					t.Fatalf("parent's stop = %v, want the refusal %v", answer, detachedMeanwhile)
+				case c.stage == "admitted" && answer == nil:
+					t.Fatal("parent's stop at admission answered ok; want it told the session is still starting")
 				case c.handoff != "before" && !stopRecorded(answer):
 					t.Fatalf("parent's stop = %v, want it recorded", answer)
 				}

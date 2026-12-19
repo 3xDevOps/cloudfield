@@ -151,10 +151,6 @@ type Service struct {
 	retryAt time.Time
 	// inFlight are the reservations a launch goroutine holds.
 	inFlight map[domain.RunID]bool
-	// ending are the subsessions endUnderSuccess is ending; ends waits
-	// for those goroutines.
-	ending map[domain.RunID]bool
-	ends   sync.WaitGroup
 	// settingsMu serializes read-modify-write of member settings and
 	// workspace limits.
 	settingsMu sync.Mutex
@@ -175,7 +171,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 3 * time.Second
 	}
-	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}, ending: map[domain.RunID]bool{}}, nil
+	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}}, nil
 }
 
 // Start recovers reservations a restart interrupted, then reconciles until
@@ -235,7 +231,6 @@ func (s *Service) Close() error {
 		cancel()
 		<-done
 	}
-	s.ends.Wait()
 	return nil
 }
 

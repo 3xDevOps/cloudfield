@@ -205,14 +205,14 @@ describe('Resume', () => {
     expect(find(commands(child), 'resume')).toBeDefined()
   })
 
-  it('offers Resume and Resume on its own for a subsession whose open parent finished its turn, as only the server knows if its success stands', async () => {
+  it('offers Resume and Resume on its own for a subsession whose open parent finished its turn', async () => {
     server(['sandbox'], [run({ ...ended, id: 'run_0', title: 'Ship the parser', status: 'needs-attention', state: 'finished' })])
     const list = commands({ ...ended, parent_run_id: 'run_0' })
     expect((await perform(find(list, 'resume'))).runResume).toHaveBeenCalledWith('run_1')
     expect(find(list, 'resume-with-parent')).toBeUndefined()
     const alone = find(list, 'resume-detached')
     expect(alone?.confirm?.body).toContain('Ship the parser')
-    expect(alone?.confirm?.body).toContain('While its success report stands')
+    expect(alone?.confirm?.body).toContain('While it is in Finished: review')
     expect((await perform(alone)).runResume).toHaveBeenCalledWith('run_1', { detach: true })
     server(['sandbox'], [run({ ...ended, id: 'run_0', status: 'running', state: 'working' })])
     expect(find(commands({ ...ended, parent_run_id: 'run_0' }), 'resume-detached')).toBeUndefined()

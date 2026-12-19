@@ -165,7 +165,7 @@ func childSkill(status *protocol.CoordStatusResult) string {
 		return "Subsessions: `aether-internal subsession start` runs part of your task as a separate Cloudfield session with a fresh context and its own sandbox and branch, on any installed agent and model, on this session's account for this session's agent or your session owner's own account otherwise; its report reaches your inbox and wakes you. " +
 			coordhooks.OneSessionRule + " " + coordhooks.ReviewerRule + " " + coordhooks.SubsessionRule + " Honor the number of subsessions and agents the user asks for. " +
 			"When to start one, the steps, the task format and the account rules: `aether-internal skill subsessions`. " +
-			"Account for unfinished subsessions before reporting success. A subsession idle or waiting for over an hour, or stopped on an error for a minute, is reported to your inbox: check it, then wake it with `send --to <subsession>` or stop it with `subsession cancel`.\n"
+			"Fetch and cancel every open subsession before reporting success, which is refused while one is open. A subsession idle or waiting for over an hour, or stopped on an error for a minute, is reported to your inbox: check it, then wake it with `send --to <subsession>` or stop it with `subsession cancel`.\n"
 	case slices.Contains(status.Capabilities, protocol.MethodChildOptions):
 		return "Subsessions: not available to this session now; `aether-internal subsession options` gives the reason. If the user asks for one, tell them that reason.\n"
 	}
@@ -197,13 +197,12 @@ Steps:
 4. Keep working on your part. Its report arrives in your inbox. When only
    subsessions remain, wait for them the way aether-internal skill says for this
    session: report waiting --for agents where mail wakes you, otherwise
-   aether-internal inbox --wait 30 inside your turn. A success report is refused
-   while one is unfinished.
+   aether-internal inbox --wait 30 inside your turn.
 5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
-   refs/remotes/children/<id> and verify before you report success. Your
-   success ends every subsession still open, as subsession cancel does, and
-   refuses subsession start until you are woken or report waiting or
-   answered; subsession fetch still works on an ended one.
+   refs/remotes/children/<id> and verify, then end it with
+   aether-internal subsession cancel --run-id <id>. A success report is refused
+   while any subsession is open, even one that reported; other outcomes are not.
+   In Finished: review, subsession start is refused until you work again.
 Accounts: a subsession of this session's agent starts on this session's
 account; any other agent starts on your session owner's own sign-in.
 --account picks the owner's account or one a teammate shared with the owner,

@@ -30,7 +30,7 @@ func runResume(name string, args []string) error {
 	var p protocol.RunResumeParams
 	fs.StringVar(&p.AccountMemberID, "account", "", "member ID whose shared agent account an ended session reopens on (default: the account the session records)")
 	fs.StringVar(&p.Login, "login", "", "the login an ended session reopens on, by name or id; cloudfield agent logins lists yours (default: the login the session records)")
-	fs.BoolVar(&p.Detach, "on-its-own", false, "resume a subsession whose parent session has ended without that parent: it then reports to no parent")
+	fs.BoolVar(&p.Detach, "on-its-own", false, "resume a subsession without its parent session, as when that parent has ended or is in Finished: review: it then reports to no parent")
 	id, err := parseLeadingArg(fs, args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, named(resumeUsage))

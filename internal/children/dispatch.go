@@ -406,21 +406,14 @@ func (s *Service) setInFlight(run domain.RunID, on bool) {
 // message cuts at 4 KiB, so the child's branch after it survives.
 const maxNoticeSummary = 3000
 
-// successEndsChildrenSince is when a parent's success report began to end
-// its live subsessions. A parent that reported success before it keeps
-// them as it did then; the zero Unix time would end those too.
-var successEndsChildrenSince = time.Date(2026, time.December, 19, 0, 0, 0, 0, time.UTC)
-
-// settle ends the attached children of ended parents and of parents whose
-// success report stands, and tells a parent once when a child ended without
-// a final report. A parent a person closed takes its children with it:
-// finished ones are closed as it was, live ones are stopped and closed. A
-// parent whose success report stands has its live children ended in the
-// background (endUnderSuccess). A completed parent not yet accepted keeps
+// settle ends the attached children of ended parents and tells a parent
+// once when a child ended without a final report. A parent a person closed
+// takes its children with it: finished ones are closed as it was, live ones
+// are stopped and closed. A completed parent not yet accepted keeps
 // children that already reported, to close with it; any other ended
 // parent's children are stopped.
 func (s *Service) settle(ctx context.Context) error {
-	list, err := s.cfg.Store.ChildrenToSettle(ctx, successEndsChildrenSince)
+	list, err := s.cfg.Store.ChildrenToSettle(ctx)
 	if err != nil {
 		return err
 	}
@@ -432,27 +425,13 @@ func (s *Service) settle(ctx context.Context) error {
 		}
 		child, childErr := s.cfg.Store.GetRun(ctx, c.RunID)
 		childLive := childErr == nil && !child.Status.Terminal()
+		parentEnded := gone || parent.Status.Terminal()
 		// A person closed the parent when they chose its final disposition
 		// or accepted its completion; a kill also ends a run abandoned, and
 		// its children are stopped below.
 		closed := !gone && (parent.Status == domain.RunMerged ||
 			(parent.Status == domain.RunAbandoned && parent.Reason != "killed") ||
 			(parent.Status == domain.RunCompleted && parent.Review == domain.ReviewAccepted))
-		if !gone && !c.Detached && childLive && !closed && !parent.Status.Final() {
-			succeeded, err := s.successStands(ctx, c.ParentRunID)
-			if err != nil {
-				return err
-			}
-			if succeeded {
-				s.endUnderSuccess(ctx, c)
-				continue
-			}
-		}
-		parentEnded := gone || parent.Status.Terminal()
-		if childLive && !parentEnded {
-			// Listed under a success that no longer stands.
-			continue
-		}
 		if !c.Detached && parentEnded && closed && childErr == nil {
 			// A child still provisioning cannot be closed; stop it first.
 			if child.Status == domain.RunQueued || child.Status == domain.RunProvisioning {
@@ -499,15 +478,7 @@ func (s *Service) settle(ctx context.Context) error {
 		if childErr != nil {
 			return childErr
 		}
-		// A parent whose success stands is done with its subsessions, and a
-		// notice would wake it out of that success.
-		quiet := false
-		if !c.Detached && !gone && !c.EndNotified {
-			if quiet, err = s.successStands(ctx, c.ParentRunID); err != nil {
-				return err
-			}
-		}
-		if c.Detached || gone || c.EndNotified || quiet {
+		if c.Detached || gone || c.EndNotified {
 			if _, err := s.cfg.Store.MarkChildEndNotified(ctx, c.RunID); err != nil {
 				return err
 			}
@@ -543,105 +514,6 @@ func (s *Service) settle(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// successStands reports whether parent's success report stands, so its
-// live subsessions are ended and none starts again under it.
-func (s *Service) successStands(ctx context.Context, parent domain.RunID) (bool, error) {
-	return s.cfg.Store.SuccessStands(ctx, parent, successEndsChildrenSince)
-}
-
-var (
-	errSuccessReplaced = errors.New("its parent's success report no longer stands")
-	errReportNotHanded = errors.New("its parent has not been handed its latest report yet")
-)
-
-// endUnderSuccess ends c, a live subsession of a parent whose success
-// report stands, unless an earlier pass is still ending it. It does not
-// wait: a save and an end can take seconds, and this loop serves every
-// session.
-func (s *Service) endUnderSuccess(ctx context.Context, c *domain.ChildReservation) {
-	s.mu.Lock()
-	if s.ending[c.RunID] {
-		s.mu.Unlock()
-		return
-	}
-	s.ending[c.RunID] = true
-	s.mu.Unlock()
-	s.ends.Add(1)
-	go func() {
-		defer s.ends.Done()
-		defer func() {
-			s.mu.Lock()
-			delete(s.ending, c.RunID)
-			s.mu.Unlock()
-		}()
-		err := s.endForSuccess(ctx, c)
-		switch {
-		case err == nil, errors.Is(err, errSuccessReplaced), errors.Is(err, errReportNotHanded):
-		default:
-			slog.Warn("subsessions: end a subsession under its parent's success", "child", c.RunID, "parent", c.ParentRunID, "error", err)
-		}
-	}()
-}
-
-// endForSuccess saves c's work where subsession fetch reads it, then stops
-// c as a cancel does. A save that fails leaves c running, and its parent is
-// told why. The stop is refused, as late as the scheduler asks, once c is
-// detached, its parent's success no longer stands, or the parent has not
-// been handed c's latest report.
-func (s *Service) endForSuccess(ctx context.Context, c *domain.ChildReservation) error {
-	still := s.successStillEnds(ctx, c)
-	if err := still(); err != nil {
-		return err
-	}
-	r, err := s.cfg.Store.GetRun(ctx, c.RunID)
-	if err != nil {
-		return err
-	}
-	// As subsession fetch publishes: a released sandbox saved its work then.
-	beside, err := s.cfg.Runs.PublishHelper(ctx, c.RunID)
-	if !beside && err == nil && r.SandboxReleasedAt == nil {
-		_, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID)
-	}
-	if err != nil && ctx.Err() == nil {
-		msg := fmt.Sprintf("Subsession %s (%s) is still running: Cloudfield ends a subsession when its parent reports success, but could not save its work first: %v\nFetch or cancel it yourself, or ask a person to close it.", c.RunID, c.Purpose, err)
-		if notifyErr := s.notify(ctx, c.RunID, c.ParentRunID, msg, "child-unsaved:"+string(c.RunID)); notifyErr != nil && !errors.Is(notifyErr, store.ErrIdempotencyConflict) {
-			err = errors.Join(err, notifyErr)
-		}
-		return fmt.Errorf("save its work: %w", err)
-	}
-	if err != nil {
-		return err
-	}
-	return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, still)
-}
-
-// successStillEnds is the check that c may still be ended for its parent's
-// success.
-func (s *Service) successStillEnds(ctx context.Context, c *domain.ChildReservation) func() error {
-	attached := s.stillAttached(ctx, c.RunID)
-	ctx = context.WithoutCancel(ctx)
-	return func() error {
-		if err := attached(); err != nil {
-			return err
-		}
-		stands, err := s.successStands(ctx, c.ParentRunID)
-		if err != nil {
-			return err
-		}
-		if !stands {
-			return errSuccessReplaced
-		}
-		handed, err := s.cfg.Store.ChildReportHanded(ctx, c.RunID)
-		if err != nil {
-			return err
-		}
-		if !handed {
-			return errReportNotHanded
-		}
-		return nil
-	}
 }
 
 func finished(r *domain.Run) bool {

@@ -349,19 +349,6 @@ func TestAParentsStopOfAStartingSessionSaysItIsNotEndedYet(t *testing.T) {
 	}
 }
 
-// A parent's stop never spends the tries after which an end leaves a
-// subsession's unsaved work behind; a person's kill does.
-func TestAParentsStopLeavesNoUnsavedWorkBehind(t *testing.T) {
-	const helper = domain.RunID("run-helper")
-	spent := cleanupRetry{attempts: captureTries}
-	for reason, want := range map[string]bool{killedReason(""): true, killedReason("run-parent"): false} {
-		intent := endIntent{Reason: reason, UnsavedOf: helper, Unsaved: spent.attempts}
-		if got := intent.unsavedSpent(helper); got != want {
-			t.Errorf("tries spent for an end %q = %v, want %v", reason, got, want)
-		}
-	}
-}
-
 // An end whose sandbox removal found Docker unreachable says so in plain
 // words, without the daemon's socket path.
 func TestAnEndDockerDidNotAnswerSaysSoWithoutTheSocketPath(t *testing.T) {

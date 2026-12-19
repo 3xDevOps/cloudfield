@@ -157,13 +157,9 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	if p.refusal != "" {
 		return protocol.ChildReceipt{}, denied("%s: %s", method, p.refusal)
 	}
-	// The report lock child.start holds keeps a report from landing between
-	// this check and the reservation.
-	if succeeded, err := s.successStands(ctx, run); err != nil {
-		return protocol.ChildReceipt{}, rpcErr(method, err)
-	} else if succeeded {
+	if p.parent.AwaitsReview(false) {
 		return protocol.ChildReceipt{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: session %s reported success, which ends its subsessions, so none starts under it now; do the new work in this session, or first report waiting or answered, which replaces the success, and then start the subsession", method, run)}
+			"%s: session %s is in Finished: review, so no subsession starts under it until a prompt or message sets it working again; do the new work in this session", method, run)}
 	}
 	spec, perr := s.choose(ctx, p, req)
 	if perr != nil {

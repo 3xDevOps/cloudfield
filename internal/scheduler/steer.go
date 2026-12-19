@@ -49,6 +49,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		if pending := s.pending[run]; pending != nil {
 			err := requestPendingKillLocked(pending, actor, by, allowed)
 			s.mu.Unlock()
+			if err == nil && by != "" {
+				return stillStarting(run)
+			}
 			return err
 		}
 		s.mu.Unlock()
@@ -92,8 +95,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 			return s.kill(ctx, run, actor, by, allowed)
 		}
 		if err == nil && by != "" {
-			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"session %s is still starting or finishing: its stop is recorded and ends it once that step is done; list it again for its end time", run)}
+			return stillStarting(run)
 		}
 		return err
 	}
@@ -127,6 +129,13 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.endAnswer(entry)
 	}
 	return nil
+}
+
+// stillStarting answers a parent's stop recorded on a session that has no
+// end time yet.
+func stillStarting(run domain.RunID) error {
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+		"session %s is still starting or finishing: its stop is recorded and ends it once that step is done; list it again for its end time", run)}
 }
 
 // endAnswer is a parent's answer once it waited for the end of entry's

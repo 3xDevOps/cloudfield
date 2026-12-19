@@ -93,10 +93,9 @@ func (s *Scheduler) countUnsaved(entry *supervised, helper domain.RunID, err err
 }
 
 // unsavedSpent reports that the end has spent its tries to save the work
-// of helper. A parent's stop never spends them: what its subsession could
-// not save stays, and its end waits, until a person ends it.
+// of helper.
 func (i *endIntent) unsavedSpent(helper domain.RunID) bool {
-	return i.UnsavedOf == helper && cleanupRetry{attempts: i.Unsaved}.spent() && !strings.HasPrefix(i.Reason, stoppedByParentReason)
+	return i.UnsavedOf == helper && cleanupRetry{attempts: i.Unsaved}.spent()
 }
 
 // helperEndsDue makes the ends of the helpers beside host that wait to try

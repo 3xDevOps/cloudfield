@@ -315,6 +315,7 @@ func RoleCard(g Guide) string {
 	if g.Parent == "" && !g.Background {
 		write(OneSessionRule + " " + ReviewerRule + " " +
 			"A subsession (`aether-internal subsession start`) is a separate session with its own sandbox, branch and setup time; its report wakes you. " +
+			"Your success report is refused while any subsession is open, even one that reported: fetch each, then end it with `aether-internal subsession cancel --run-id <id>`. " +
 			SubsessionRule + " `aether-internal skill subsessions` says how.\n")
 	}
 	if g.BranchFixed {

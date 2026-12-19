@@ -222,8 +222,8 @@ func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
 		if err = updateRun(ctx, tx, r); err != nil {
 			return err
 		}
-		// A resume on its own leaves the parent whatever its state: one
-		// whose success report stands would stop it again.
+		// A resume on its own leaves the parent whatever its state, as
+		// children.Service.Resume allows under one in Finished: review.
 		if _, err = tx.ExecContext(ctx, `UPDATE run_children SET end_notified = 0,
 			detached = CASE WHEN ? THEN 1 ELSE detached END
 			WHERE run_id = ?`, r.Detached, r.ID); err != nil {
