@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -75,6 +75,8 @@ func (s *Scheduler) cleanHoldLocked(e *supervised, now time.Time) string {
 		return "its session's VM does not run"
 	case host.diskHeld || s.heldLocked(host.runID) != nil:
 		return "its session is held"
+	case e.awake > e.conns:
+		return "an operation on it is in flight"
 	}
 	return ""
 }
@@ -91,6 +93,7 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 	}
 	type candidate struct {
 		e, session     *supervised
+		id             runtime.ID
 		report         string
 		reported, used time.Time
 	}
@@ -108,7 +111,7 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 			slog.Debug(helperKeptLog, "run", e.runID, "reason", hold)
 			continue
 		}
-		open = append(open, candidate{e, s.runs[e.helper.host], e.idleReportID, e.idleReportAt, e.lastUsed})
+		open = append(open, candidate{e, s.runs[e.helper.host], e.containerID, e.idleReportID, e.idleReportAt, e.lastUsed})
 	}
 	s.mu.Unlock()
 	for _, c := range open {
@@ -117,11 +120,22 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 			slog.Warn("scheduler: read when a subsession's report was handed over", "run", c.e.runID, "error", err)
 			continue
 		}
-		reason, due := helperCleanDue(delivery, c.reported, c.used, now)
+		_, due := helperCleanDue(delivery, c.reported, c.used, now)
+		// No commit can be started in a helper whose environment the VM's
+		// record does not hold, so a cleanup of it could leave files
+		// behind: its tree stays until it or its session ends.
+		kept, keptErr := true, error(nil)
+		if due {
+			kept, keptErr = s.cfg.Helpers.HelperEnvKept(c.id)
+		}
 		var hold string
 		switch {
 		case !due:
 			hold = "its report is not old enough or a message followed it"
+		case keptErr != nil:
+			hold = "whether the VM's record holds its environment was not read: " + keptErr.Error()
+		case !kept:
+			hold = "the VM's record holds no environment for it, so nothing in its tree can be committed"
 		case s.agentAtWork(c.e):
 			hold = "its agent is at work"
 		// The session's lock before the subsession's, as a publish and
@@ -140,7 +154,7 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.cleanHelper(s.superCtx, c.e, c.session, c.report, reason, now)
+			s.cleanHelper(s.superCtx, c.e, c.session, c.report, c.used, now)
 		}()
 		return
 	}
@@ -152,15 +166,15 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 // was. The caller holds the lifecycle lock of host, the session, which
 // goes once the helper runs on, and then entry's, which the release's job
 // lets go of.
-func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, report, reason string, now time.Time) {
+func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, report string, used, now time.Time) {
 	thawed := sync.OnceFunc(host.lifecycleMu.Unlock)
 	defer thawed()
 	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, entry.runID)
 	if err == nil {
 		err = s.publishHelperLocked(ctx, entry, host, slot, report, commitPrefix(domain.RunRunning)+taskLine(entry.task), thawed)
 	}
-	s.mu.Lock()
 	if err != nil {
+		s.mu.Lock()
 		if entry.helper != nil {
 			entry.helper.cleanAfter = now.Add(helperCleanRetry)
 		}
@@ -169,13 +183,35 @@ func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, re
 		slog.Warn("scheduler: a subsession's tree is kept: its work was not published", "run", entry.runID, "error", err)
 		return
 	}
-	// The publish took its time: only a subsession that still waits on the
-	// same report is cleaned.
+	// The publish took its time, in which the report may have been read, a
+	// message sent or a turn started: the subsession is judged again, and
+	// only one that is still due on the same report, unused since the
+	// look, is cleaned.
+	delivery, err := s.cfg.Store.ReportDelivery(ctx, entry.runID, host.runID)
+	atWork := s.agentAtWork(entry)
+	s.mu.Lock()
 	hold := s.cleanHoldLocked(entry, now)
-	if s.runs[entry.runID] != entry || hold != "" || entry.idleReportID != report || s.superCtx.Err() != nil {
+	var reason string
+	switch {
+	case hold != "":
+	case err != nil:
+		hold = "when its report was handed over was not read: " + err.Error()
+	case s.runs[entry.runID] != entry || entry.idleReportID != report || s.superCtx.Err() != nil:
+		hold = "it reported again, is another's by now, or the server stops"
+	case atWork:
+		hold = "its agent is at work"
+	case entry.lastUsed.After(used):
+		hold = "it was used while its work was published"
+	default:
+		var due bool
+		if reason, due = helperCleanDue(delivery, entry.idleReportAt, entry.lastUsed, now); !due {
+			hold = "its report is not old enough or a message followed it"
+		}
+	}
+	if hold != "" {
 		s.mu.Unlock()
 		entry.lifecycleMu.Unlock()
-		slog.Debug(helperKeptLog, "run", entry.runID, "reason", cmp.Or(hold, "it reported again, is another's by now, or the server stops"))
+		slog.Debug(helperKeptLog, "run", entry.runID, "reason", hold)
 		return
 	}
 	done, err := s.recordReleaseLocked(entry, endIntent{Reason: reason, LastUsed: entry.lastUsed}, s.runJob)

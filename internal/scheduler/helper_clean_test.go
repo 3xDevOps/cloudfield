@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,12 @@ import (
 // the report was made.
 func (e *testEnv) helperReports(t *testing.T, parent, child *domain.Run, key string, handed bool) time.Time {
 	t.Helper()
+	return e.helperReported(t, parent, child, key, handed, 0)
+}
+
+// helperReported is helperReports for a report made ago before now.
+func (e *testEnv) helperReported(t *testing.T, parent, child *domain.Run, key string, handed bool, ago time.Duration) time.Time {
+	t.Helper()
 	ctx := t.Context()
 	// A turn that ended with no report is asked for one: the report is
 	// made once the scheduler has taken the turn of that reminder as ended.
@@ -35,7 +42,7 @@ func (e *testEnv) helperReports(t *testing.T, parent, child *domain.Run, key str
 	entry := e.sched.runs[child.ID]
 	e.sched.mu.Unlock()
 	waitFor(t, "the subsession's agent to be idle", func() bool { return !e.sched.agentAtWork(entry) })
-	at := time.Now().UTC()
+	at := time.Now().UTC().Add(-ago)
 	before := len(e.helperPublished())
 	r := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: key, CreatedAt: at}
 	if err := e.db.AppendCoordReport(ctx, r); err != nil {
@@ -115,6 +122,26 @@ var keptLog = sync.OnceValue(func() *keptTrees {
 // logs why a look left the tree.
 func (e *testEnv) cleaned(t *testing.T, child domain.RunID, now time.Time) bool {
 	t.Helper()
+	entry := e.looked(t, child, now)
+	// The look holds the lifecycle lock from before it returns until its
+	// cleanup stops.
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the cleanup
+	slot := e.slot(t, child)
+	if slot.State != store.HelperRemoved {
+		kept := keptLog()
+		kept.mu.Lock()
+		t.Logf("the look at %s left the tree of %s in state %s: %s", now.Format(time.RFC3339), child, slot.State, cmp.Or(kept.why[string(child)], "no debug line"))
+		kept.mu.Unlock()
+	}
+	return slot.State == store.HelperRemoved
+}
+
+// looked runs the cleanup's look at now, once nothing a look waits a poll
+// for holds child, and returns child's record: a cleanup that started
+// holds its lifecycle lock until it stops.
+func (e *testEnv) looked(t *testing.T, child domain.RunID, now time.Time) *supervised {
+	t.Helper()
 	kept := keptLog()
 	e.sched.mu.Lock()
 	entry := e.sched.runs[child]
@@ -137,17 +164,7 @@ func (e *testEnv) cleaned(t *testing.T, child domain.RunID, now time.Time) bool 
 	delete(kept.why, string(child))
 	kept.mu.Unlock()
 	e.sched.cleanHelpers(t.Context(), now)
-	// The look holds the lifecycle lock from before it returns until its
-	// cleanup stops.
-	entry.lifecycleMu.Lock()
-	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the cleanup
-	slot := e.slot(t, child)
-	if slot.State != store.HelperRemoved {
-		kept.mu.Lock()
-		t.Logf("the look at %s left the tree of %s in state %s: %s", now.Format(time.RFC3339), child, slot.State, cmp.Or(kept.why[string(child)], "no debug line"))
-		kept.mu.Unlock()
-	}
-	return slot.State == store.HelperRemoved
+	return entry
 }
 
 // A subsession beside its session keeps its tree for 15 minutes after its
@@ -160,11 +177,13 @@ func TestASubsessionsTreeIsRemovedOnceItsReportWasRead(t *testing.T) {
 	vms.guest.mu.Lock()
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.mu.Unlock()
-	at := e.helperReports(t, parent, child, "first", true)
+	// The report is 20 minutes old when the parent's inbox returns it: the
+	// 15 minutes count from then.
+	e.helperReported(t, parent, child, "first", true, 20*time.Minute)
 	before := len(vms.guest.made())
 
-	if e.cleaned(t, child.ID, at.Add(14*time.Minute)) || len(vms.guest.made()) != before {
-		t.Fatalf("a look before the time: guest calls %v, want none", vms.guest.made()[before:])
+	if e.cleaned(t, child.ID, time.Now().UTC().Add(14*time.Minute)) || len(vms.guest.made()) != before {
+		t.Fatalf("a look 14 minutes after the report was handed over: guest calls %v, want none", vms.guest.made()[before:])
 	}
 	if !e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
 		t.Fatalf("slot after the time = %+v, want removed", e.slot(t, child.ID))
@@ -243,6 +262,106 @@ func TestASubsessionWithANewInstructionKeepsItsTree(t *testing.T) {
 				t.Fatalf("guest calls after a new instruction = %v, want none", vms.guest.made()[before:])
 			}
 		})
+	}
+}
+
+// A cleanup publishes before it records the release, which takes time. A
+// subsession whose report its parent's inbox returned meanwhile, that was
+// sent a message or that was given a prompt is judged again and keeps its
+// tree: no release is recorded and its agent is not stopped.
+func TestACleanupLeavesASubsessionUsedWhileItsWorkWasPublished(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"read", "mail", "prompt"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			e, _, vms, parent, child := withHelper(t)
+			tree := string(child.ID)
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.mu.Unlock()
+			// Nobody read the report for an hour.
+			e.helperReported(t, parent, child, "first", false, 61*time.Minute)
+			entered, letGo := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			e.git.mu.Lock()
+			e.git.onHelperPublish = func(domain.RunID, domain.RunID) {
+				once.Do(func() { close(entered) })
+				<-letGo
+			}
+			e.git.mu.Unlock()
+			before := len(vms.guest.made())
+
+			entry := e.looked(t, child.ID, time.Now().UTC().Add(time.Minute))
+			select {
+			case <-entered:
+			case <-time.After(30 * time.Second):
+				close(letGo)
+				t.Fatal("the look started no cleanup of a report an hour old")
+			}
+			switch how {
+			case "read":
+				_, token, _, err := e.db.DeliverRunMessages(t.Context(), parent.ID, "", 16)
+				if err == nil {
+					_, _, _, err = e.db.DeliverRunMessages(t.Context(), parent.ID, token, 16)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "mail":
+				mail := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: parent.ID, ToRun: child.ID, Body: "one more", IdempotencyKey: "more"}
+				if err := e.db.AppendRunMessage(t.Context(), mail, 16); err != nil {
+					t.Fatal(err)
+				}
+			case "prompt":
+				if _, err := e.sched.Inject(t.Context(), child.ID, e.member.ID, domain.AgentPrompt{Text: "one more"}, false, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(letGo)
+			entry.lifecycleMu.Lock()
+			entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the cleanup
+
+			e.sched.mu.Lock()
+			left := entry.end == nil && !entry.finalizing && !entry.gone
+			e.sched.mu.Unlock()
+			if slot := e.slot(t, child.ID); !left || slot.State != store.HelperPlaced {
+				t.Fatalf("after the cleanup's publish: subsession as it was %v, slot %+v; want as it was and placed", left, slot)
+			}
+			if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "thaw"}; !slices.Equal(got, want) {
+				t.Fatalf("guest calls of the cleanup = %v, want %v and no removal", got, want)
+			}
+			if how == "prompt" {
+				waitItems(t, e.sched, child.ID, "the turn of the prompt", turnEnded("end_turn", 2))
+			}
+		})
+	}
+}
+
+// No commit can be started in a helper whose environment the VM's record
+// does not hold, so a cleanup could leave its files behind: none starts,
+// and the look says why.
+func TestNoCleanupStartsForAHelperWhoseEnvironmentIsNotKept(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "first", true)
+	e.sched.mu.Lock()
+	id := e.sched.runs[child.ID].containerID
+	e.sched.mu.Unlock()
+	vms.ForgetHelper(id)
+	before := len(vms.guest.made())
+
+	if e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) || len(vms.guest.made()) != before {
+		t.Fatalf("guest calls for a helper with no kept environment = %v, want none", vms.guest.made()[before:])
+	}
+	kept := keptLog()
+	kept.mu.Lock()
+	why := kept.why[string(child.ID)]
+	kept.mu.Unlock()
+	if !strings.Contains(why, "holds no environment") {
+		t.Fatalf("the look said %q, want that the VM's record holds no environment for the helper", why)
 	}
 }
 
@@ -336,11 +455,24 @@ func TestACleanupRemovesNothingBeforeItsParkedCommitIsPublished(t *testing.T) {
 	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || slot.LeftBehind {
 		t.Fatalf("slot after the failed publish = %+v, want ending with nothing left behind", slot)
 	}
+	// The next try publishes the parked commit before it removes anything.
+	var publishes atomic.Int32
+	var removedFirst atomic.Bool
 	e.git.mu.Lock()
 	e.git.helperPublishErr = nil
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) {
+		publishes.Add(1)
+		if slices.Contains(vms.guest.made()[before:], "remove") {
+			removedFirst.Store(true)
+		}
+	}
 	e.git.mu.Unlock()
 	if end := e.endAgain(t, child.ID); end != nil {
 		t.Fatalf("the cleanup's next try left %+v, want it done", end)
+	}
+	published := tree + " from " + string(parent.ID) + " at 0a1b2c3"
+	if got := e.helperPublished(); publishes.Load() != 1 || removedFirst.Load() || !slices.Equal(got, []string{published, published, published}) {
+		t.Fatalf("the next try published %d times, after the removal %v; published = %v, want once before the removal, after the report's and the check's", publishes.Load(), removedFirst.Load(), got)
 	}
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved || slot.LeftBehind {
 		t.Fatalf("slot after the next try = %+v, want removed with nothing left behind", slot)
@@ -541,10 +673,20 @@ func TestARestartGoesOnWithACleanupItsPublishHeld(t *testing.T) {
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	before := len(vms.guest.made())
+	// The next server's try publishes the parked commit before it removes
+	// anything.
+	var publishes atomic.Int32
+	var removedFirst atomic.Bool
 	e.git.mu.Lock()
 	e.git.helperPublishErr = nil
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) {
+		publishes.Add(1)
+		if slices.Contains(vms.guest.made()[before:], "remove") {
+			removedFirst.Store(true)
+		}
+	}
 	e.git.mu.Unlock()
-	before := len(vms.guest.made())
 
 	next := e.startNextACP(t)
 	// The cleanup waits for the time its last try set: it is made due.
@@ -562,6 +704,10 @@ func TestARestartGoesOnWithACleanupItsPublishHeld(t *testing.T) {
 	<-done
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the next server's try = %+v, want removed", slot)
+	}
+	published := tree + " from " + string(parent.ID) + " at 0a1b2c3"
+	if got := e.helperPublished(); publishes.Load() == 0 || removedFirst.Load() || got[len(got)-1] != published {
+		t.Fatalf("the next server's try published %d times, after the removal %v; published = %v, want the parked commit before the removal", publishes.Load(), removedFirst.Load(), got)
 	}
 	next.mu.Lock()
 	left := next.runs[child.ID] == entry && entry.gone && entry.end == nil && entry.helper != nil

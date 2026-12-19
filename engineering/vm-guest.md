@@ -2424,7 +2424,9 @@ latest report, or an hour after a report no inbox returned
 (`store.ReportDelivery`); both count again from a person's use of the
 subsession. A subsession that was sent a message since that report, or
 whose agent works, has a new instruction and is left alone, and so is
-one beside a session that is paused, asleep, ending or held. The poll
+one beside a session that is paused, asleep, ending or held, or a
+helper whose environment the VM's record does not hold: no commit can be
+started in it, so a cleanup could leave its files behind. The poll
 waits for nothing: where another operation holds the session's lifecycle
 lock or the subsession's, as the publish of a report does until the
 workspace's repository has its commit, the subsession is looked at again
@@ -2435,23 +2437,27 @@ two steps:
 
 1. It publishes as a report does, with the helper thawed after the park.
    A commit, park or publish that fails leaves the subsession running as
-   it was, and the next cleanup of it waits an hour.
+   it was, and the next cleanup of it waits an hour from that look. The
+   publish takes time, so the subsession is judged again after it, with
+   the report's delivery read again: one whose report was read meanwhile,
+   that was sent a message, was used or whose agent works keeps its
+   tree, and no release is recorded.
 2. It records a release of the subsession's sandbox (`endKindReleasing`),
    which a restart goes on with. The release stops the agent and ends
    the helper without discard, and asks for the publish of the parked
    commit before `CopyHelperHome` and `RemoveHelper`
    (`helperEnder.parked`): a publish that fails holds it with the helper
-   held still, to be tried again as an end is. It counts no tries. It
-   parks with discard only for a helper whose environment the VM's
-   record does not hold, in which no commit can be started: step 1
-   parked that tree strictly, which the guest refuses for one with
-   uncommitted files or commits its branch lacks, so the discard can
-   drop only files written between that park and the agent's stop.
+   held still, to be tried again as an end is. It counts no tries and
+   never parks with discard. Where the session ends while the release
+   waits for that next try, the session's end ends the helper as it ends
+   any other: the commit it parks stays on the subsession's branch in
+   the session's checkout, the note on the subsession says so where its
+   publish failed, and the release's next try finds the row `removed`.
 
 The row is then `removed`, the place free, and the run open with no
 sandbox (`sandbox_released_at`), still its parent's subsession: no
-outcome is written and the parent waits on. A message sent meanwhile is
-held and starts the next sandbox.
+outcome is written and the parent waits on. A message sent once the
+release is recorded is held and starts the next sandbox.
 
 The next start of such a subsession asks `HelperPlacement` again
 (`helperReturns`). Beside its session it takes a new life of its place,
