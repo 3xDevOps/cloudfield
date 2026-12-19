@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,7 +97,8 @@ func (e *Engine) saveBranches(ctx context.Context, key domain.RunID, meta runMet
 // openSavedRepo makes archive, run's private archive beside repo, when it is
 // not there, and has it borrow repo's objects. The caller holds repo's lock.
 func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta runMeta, repo, archive string) error {
-	if !isBareRepo(archive) {
+	made := !isBareRepo(archive)
+	if made {
 		if err := os.MkdirAll(archive, 0o700); err != nil {
 			return err
 		}
@@ -111,10 +113,24 @@ func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta 
 	if _, err := borrowObjects(archive, filepath.Join(repo, "objects"), key); err != nil {
 		return err
 	}
+	settled := filepath.Join(archive, "objects", "info")
+	if made {
+		settled = archive
+	}
+	if err := e.syncUnder(repo, settled); err != nil {
+		return err
+	}
 	// The fork is the only history left out of the private pack. Keep it
 	// through a rewrite of the workspace and through removal of diff history.
-	_, err := e.git(ctx, repo, "update-ref", savedBaseRef(run, meta.Base), meta.Base)
-	return err
+	base := savedBaseRef(run, meta.Base)
+	if _, err := e.git(ctx, repo, "update-ref", base, meta.Base); err != nil {
+		return err
+	}
+	// A pin the workspace packed has no file of its own.
+	if err := e.syncUnder(repo, pinsPath(repo, base)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // savedBaseRef pins, in a workspace repository, the fork point base of the
@@ -252,7 +268,15 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 		}
 		size += info.Size()
 	}
-	return size, migrateQuarantine(quarantine, filepath.Join(archive, "objects", "pack"))
+	store := filepath.Join(archive, "objects", "pack")
+	if err = migrateQuarantine(quarantine, store); err != nil {
+		return 0, err
+	}
+	moved := make([]string, len(packed))
+	for i, file := range packed {
+		moved[i] = filepath.Join(store, file.Name())
+	}
+	return size, e.syncUnder(archive, moved...)
 }
 
 // SavedBranches includes pins made before original branch names were kept.

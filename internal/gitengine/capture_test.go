@@ -3,6 +3,7 @@ package gitengine
 import (
 	"crypto/sha256"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -422,5 +423,93 @@ func TestAnExtraRepositoryIsCapturedAndReleasedWithItsSession(t *testing.T) {
 	}
 	if got := runCheckoutGit(t, repo2, "show", "refs/heads/"+branch2+":extra.txt"); got != "extra" {
 		t.Fatalf("extra.txt on the extra repository's branch = %q", got)
+	}
+}
+
+func TestACaptureAndItsReleaseAreOnDiskBeforeTheyAreReported(t *testing.T) {
+	s := newProofSession(t)
+	run := capturedRun(s)
+	leaveUncommitted(t, s.checkout)
+	synced := map[string]bool{}
+	s.e.synced = func(path string) error {
+		synced[path] = true
+		return nil
+	}
+	archive := savedRepo(s.repo, run.ID)
+	allSynced := func(when string, under ...string) {
+		t.Helper()
+		for _, part := range under {
+			err := filepath.WalkDir(filepath.Join(archive, filepath.FromSlash(part)), func(path string, _ fs.DirEntry, err error) error {
+				if err == nil && !synced[path] {
+					t.Errorf("%s, %s was not synced", when, path)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	receipts := mustCapture(t, s.e, run, 2)
+	allSynced("after a capture", "refs/aether", "objects/pack", "objects/info")
+	for _, dir := range []string{captureDir(archive, run.ID), carryDir(archive, run.ID), archive, filepath.Dir(archive), s.repo} {
+		if !synced[dir] {
+			t.Errorf("after a capture, the folder %s was not synced", dir)
+		}
+	}
+
+	commit := mustPublish(t, s.e, run, receipts)
+	allSynced("after a release", "refs/aether")
+	if loose := filepath.Join(archive, "objects", commit[:2], commit[2:]); !synced[loose] {
+		t.Errorf("after a release, the commit %s was not synced", loose)
+	}
+}
+
+func TestACaptureThatFailsKeepsTheOneBeforeItAndLeavesNoPins(t *testing.T) {
+	s := newProofSession(t)
+	ctx, run := t.Context(), capturedRun(s)
+	leaveUncommitted(t, s.checkout)
+	receipts := mustCapture(t, s.e, run, 2)
+	archive := savedRepo(s.repo, run.ID)
+	pins := func() string {
+		return runCheckoutGit(t, archive, "for-each-ref", "--format=%(refname)", carryPins, capturePins)
+	}
+	kept := pins()
+
+	failed := errors.New("the disk refused a sync")
+	for name, under := range map[string]string{"a carry": carryPins, "a capture": capturePins} {
+		s.e.synced = func(path string) error {
+			if strings.HasPrefix(path, pinsPath(archive, under)+string(filepath.Separator)) {
+				return failed
+			}
+			return nil
+		}
+		var left string
+		for wake := uint64(3); wake < 6; wake++ {
+			if got, err := s.e.CaptureWork(ctx, run, captureAt(run, wake)); !errors.Is(err, failed) || got != nil {
+				t.Fatalf("a capture whose sync of %s failed = %v, %v, want no proofs and the failure", name, got, err)
+			}
+			now := pins()
+			for pin := range strings.SplitSeq(kept, "\n") {
+				if !strings.Contains(now, pin) {
+					t.Fatalf("a failed capture dropped the pin %s of the capture before it", pin)
+				}
+			}
+			if wake > 3 && len(strings.Fields(now)) > len(strings.Fields(left)) {
+				t.Fatalf("failed captures left more pins each time:\n%s\nafter\n%s", now, left)
+			}
+			left = now
+		}
+	}
+
+	s.e.synced = nil
+	commit := mustPublish(t, s.e, run, receipts)
+	if got := runCheckoutGit(t, archive, "show", commit+":staged.txt"); got != "v2" {
+		t.Fatalf("the capture before the failures released staged.txt = %q, want v2", got)
+	}
+	mustCapture(t, s.e, run, 6)
+	if left := len(strings.Fields(pins())); left > len(strings.Fields(kept)) {
+		t.Fatalf("a capture after the failures left %d pins, want at most the %d of one capture", left, len(strings.Fields(kept)))
 	}
 }

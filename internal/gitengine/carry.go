@@ -518,13 +518,26 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	if after, marshalErr := json.Marshal(again); marshalErr != nil || string(after) != string(data) {
 		return carryManifest{}, nil, errors.New("gitengine: the checkout changed while its git work was carried")
 	}
+	settled := []string{dir}
+	if len(ids) > 0 {
+		settled = append(settled, pinsPath(archive, carryPrefix(key)+digest))
+	}
+	if err = e.syncUnder(archive, settled...); err != nil {
+		return carryManifest{}, nil, err
+	}
+	carried := &Carry{Digest: digest, Size: packed + int64(len(data))}
+	if capture != nil {
+		// The capture makes this carry current with itself, so one that
+		// fails leaves the carry before it in place.
+		return m, carried, nil
+	}
 	if err = writeDurable(filepath.Join(dir, carryLatest), []byte(digest)); err != nil {
 		return carryManifest{}, nil, err
 	}
 	if err = e.pruneArchive(ctx, archive, carryPrefix(key), dir, digest); err != nil {
 		return carryManifest{}, nil, err
 	}
-	return m, &Carry{Digest: digest, Size: packed + int64(len(data))}, nil
+	return m, carried, nil
 }
 
 func carryPrefix(key domain.RunID) string {
@@ -589,6 +602,66 @@ func (e *Engine) pruneArchive(ctx context.Context, archive, prefix, dir, keep st
 		return nil
 	}
 	return e.updateRefs(ctx, archive, "", deletes...)
+}
+
+// syncUnder returns once each of paths, with every file and folder below
+// it, and each folder from it up to root, is on disk. git itself syncs no
+// folder, so a pin or pack it reported written can be gone after a crash.
+func (e *Engine) syncUnder(root string, paths ...string) error {
+	done := map[string]bool{}
+	flush := func(path string) error {
+		if done[path] {
+			return nil
+		}
+		done[path] = true
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		err = f.Sync()
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err == nil && e.synced != nil {
+			err = e.synced(path)
+		}
+		return err
+	}
+	for _, path := range paths {
+		err := filepath.WalkDir(path, func(at string, _ fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			return flush(at)
+		})
+		if err != nil {
+			return err
+		}
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			if err = flush(dir); err != nil {
+				return err
+			}
+			if dir == root || dir == filepath.Dir(dir) {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// pinsPath is where archive keeps the loose refs under prefix.
+func pinsPath(archive, prefix string) string {
+	return filepath.Join(archive, filepath.FromSlash(prefix))
+}
+
+// pruneUnissued drops from archive the manifests in dir and pins under
+// prefix that no finished carry or capture made current.
+func (e *Engine) pruneUnissued(ctx context.Context, archive, prefix, dir string) error {
+	latest, err := os.ReadFile(filepath.Join(dir, carryLatest))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return e.pruneArchive(ctx, archive, prefix, dir, string(latest))
 }
 
 // writeDurable replaces path with data and returns once both the file and
