@@ -2576,6 +2576,11 @@ does.
   cleanup's clock starts again at the resume, which counts as a use.
 - Its end, its session's end and a delete thaw it for the commit and go
   on in the order above.
+- A VM that stops under a paused subsession ends the session, as under
+  any helper, and that end boots the VM only to end the helpers: no
+  process of a helper outlives the boot, so none runs while its record
+  reads paused. A fetch of a paused subsession is refused with the
+  reason, for its parent to ask for a resume.
 
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released

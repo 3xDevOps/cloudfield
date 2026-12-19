@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -8,7 +9,9 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // frozenBeside reports which of a session and the subsession beside it
@@ -138,13 +141,11 @@ func TestASessionsResumeLeavesASubsessionPausedOnItsOwnPaused(t *testing.T) {
 }
 
 // A paused subsession ends in the guest's order, by its own end and by its
-// session's, and a delete of it removes its run.
+// session's. The fake guest's removal ends no process, so only the run
+// that was ended is waited for.
 func TestAPausedSubsessionEnds(t *testing.T) {
 	t.Parallel()
-	for name, ended := range map[string]func(parent, child domain.RunID) domain.RunID{
-		"by its own end":       func(_, child domain.RunID) domain.RunID { return child },
-		"by its session's end": func(parent, _ domain.RunID) domain.RunID { return parent },
-	} {
+	for name, own := range map[string]bool{"by its own end": true, "by its session's end": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, _, vms, parent, child := withHelper(t)
@@ -152,22 +153,85 @@ func TestAPausedSubsessionEnds(t *testing.T) {
 				t.Fatal(err)
 			}
 			calls := len(vms.guest.made())
-			_ = e.sched.Kill(t.Context(), ended(parent.ID, child.ID), e.member.ID)
-			waitFor(t, "the paused subsession to end", func() bool {
-				e.sched.drainOne(t.Context())
-				got, err := e.db.GetRun(t.Context(), child.ID)
-				return err == nil && got.Status.Terminal()
-			})
+			ended := parent.ID
+			if own {
+				ended = child.ID
+			}
+			if err := e.sched.Kill(t.Context(), ended, e.member.ID); err != nil {
+				t.Fatalf("the end of %s: %v", ended, err)
+			}
 			if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
 				t.Fatalf("guest calls of the paused subsession's end = %v, want them to begin %v", got, want)
 			}
 			if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 				t.Fatalf("slot after the end = %+v, want removed", slot)
 			}
+			waitFor(t, "the ended run to read ended", func() bool {
+				e.sched.drainOne(t.Context())
+				got, err := e.db.GetRun(t.Context(), ended)
+				return err == nil && got.Status.Terminal()
+			})
+			if !own {
+				return
+			}
 			if err := e.sched.DeleteRun(t.Context(), child.ID, e.member.ID); err != nil {
 				t.Fatalf("delete of the ended subsession: %v", err)
 			}
 		})
+	}
+}
+
+// A message to a paused subsession beside its session is treated as one to
+// a paused session with a sandbox of its own, and what both need of a
+// member is held back alike.
+func TestAMessageToAPausedSubsessionIsTreatedAsOneToAPausedSession(t *testing.T) {
+	t.Parallel()
+	e, _, _, _, child := withHelper(t)
+	plain := e.launchACP(t, "work alone")
+	var errs [2]error
+	for i, run := range []domain.RunID{plain.ID, child.ID} {
+		if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, held := e.sched.InputState(run); !held {
+			t.Fatalf("what paused %s needs of a member is not held back", run)
+		}
+		_, errs[i] = e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "while paused"}, false, nil)
+	}
+	if (errs[0] == nil) != (errs[1] == nil) || errors.Is(errs[0], ErrInvalidTransition) != errors.Is(errs[1], ErrInvalidTransition) {
+		t.Fatalf("a prompt to a paused session = %v, to a paused subsession beside its session = %v; want them alike", errs[0], errs[1])
+	}
+}
+
+// An operator's hold of a session, and its release, leave a subsession
+// that was paused on its own frozen and reading paused.
+func TestAnOperatorsHoldOfASessionLeavesASubsessionPausedOnItsOwnPaused(t *testing.T) {
+	t.Parallel()
+	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
+	e, rt := newACPEnv(t, withHolds, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+	})
+	vms.rt = rt.fakeRuntime
+	recovered(e.sched)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	if err = e.sched.Pause(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.HoldForOperator(t.Context(), parent.ID, store.HoldProvider, "report 7"); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	if err = e.sched.ReleaseOperatorHold(t.Context(), parent.ID, HoldActor{}, "report withdrawn"); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if _, subsession := frozenBeside(t, e, rt, parent.ID, child.ID); !subsession || !e.sched.Paused(child.ID) {
+		t.Fatalf("after the hold's release the subsession is frozen = %v and reads paused = %v; want both", subsession, e.sched.Paused(child.ID))
 	}
 }
 
