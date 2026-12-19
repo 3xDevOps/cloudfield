@@ -142,6 +142,20 @@ func kvmHostGit(t *testing.T, dir string, args ...string) string {
 // The scheduler has the git engine and the egress proxy a server gives it:
 // the guest runs helpers only beside a session whose checkout is on a disk
 // of its own, and an Isolated session starts with egress control. The names of the tests are short because
+// kvmPublished checks that the workspace's repository has run's branch at
+// head, the commit a park left in its session's checkout.
+func kvmPublished(t *testing.T, e *testEnv, run *domain.Run, head string) {
+	t.Helper()
+	repo, err := e.cfg.Git.(*gitengine.Engine).InitWorkspaceRepo(t.Context(), e.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+run.Branch).Output()
+	if got := strings.TrimSpace(string(out)); err != nil || got != head {
+		t.Errorf("the workspace's repository has the subsession's branch at %q (%v), want the parked commit %s", got, err, head)
+	}
+}
+
 // each is part of the path of a socket in the test's directory.
 func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
 	t.Helper()
@@ -308,6 +322,7 @@ func TestKVMHelperEnds(t *testing.T) {
 	if slot.State != store.HelperRemoved || slot.Head == "" {
 		t.Fatalf("slot after the end = %+v, want removed with the commit its park left", slot)
 	}
+	kvmPublished(t, e, child, slot.Head)
 	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
 	t.Logf("note on the subsession: %s", note)
 	const git = "git -c safe.directory='*' "
@@ -391,6 +406,7 @@ func TestKVMHelperParentEnds(t *testing.T) {
 	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
 		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
+	kvmPublished(t, e, child, slot.Head)
 	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
 	t.Logf("note on the subsession: %s", note)
 	if !strings.Contains(note, slot.Head) {
@@ -447,6 +463,7 @@ func TestKVMHelperRestart(t *testing.T) {
 	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
 		t.Fatalf("slot after the subsession's end = %+v, want removed with the helper's commit parked", slot)
 	}
+	kvmPublished(t, e, child, slot.Head)
 	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || got.Status.Terminal() {
 		t.Fatalf("session after its subsession's end = %+v, %v; want it open", got, err)
 	}
@@ -597,6 +614,7 @@ func TestKVMHelperVMKilled(t *testing.T) {
 	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
 		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
+	kvmPublished(t, e, child, slot.Head)
 	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
 	t.Logf("note on the subsession: %s", note)
 	if !strings.Contains(note, slot.Head) {
@@ -643,6 +661,7 @@ func TestKVMHelperRestartVMKilled(t *testing.T) {
 	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
 		t.Fatalf("slot after the restart = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
+	kvmPublished(t, e, child, slot.Head)
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
 	}
