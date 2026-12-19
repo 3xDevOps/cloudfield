@@ -4,9 +4,11 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -196,5 +198,99 @@ func TestASubsessionWhoseHelperCannotBeEndedIsNotDeleted(t *testing.T) {
 	}
 	if slot := e.slot(t, child.ID); slot.State == store.HelperRemoved {
 		t.Fatal("the place was closed while the guest holds the helper")
+	}
+}
+
+// A subsession whose start fails while the guest does not answer keeps its
+// run supervised: its place is recorded as ending, and is ended on a later
+// try as a helper's, never as a sandbox to destroy.
+func TestAStartThatFailedOutOfTheGuestsReachEndsItsPlaceLater(t *testing.T) {
+	t.Parallel()
+	e, rt, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	var unreachable atomic.Bool
+	vms.down = func(domain.RunID) bool { return unreachable.Load() }
+	vms.guest.fail = func(call string, _ int) error {
+		if strings.HasPrefix(call, "cut ") {
+			unreachable.Store(true)
+			return errors.New("guest: the checkout has that branch at another commit")
+		}
+		return nil
+	}
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err == nil || !strings.Contains(err.Error(), "another commit") {
+		t.Fatalf("launch = %v, want the guest's refusal", err)
+	}
+	slots, err := e.cfg.HelperSlots.LiveHelperSlots(t.Context())
+	if err != nil || len(slots) != 1 || slots[0].State != store.HelperEnding {
+		t.Fatalf("live slots = %+v, %v; want the place of the failed start, ending", slots, err)
+	}
+	child := slots[0].Run
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child]
+	pending := entry != nil && entry.destroyPending
+	e.sched.mu.Unlock()
+	if !pending {
+		t.Fatal("the run of the failed start is not kept for its place to be ended")
+	}
+	var destroyed atomic.Int32
+	rt.mu.Lock()
+	rt.destroyHook = func(runtime.ID) { destroyed.Add(1) }
+	rt.mu.Unlock()
+
+	unreachable.Store(false)
+	e.sched.sweepRetained(t.Context())
+	if got := vms.guest.made(); got[len(got)-1] != "remove" {
+		t.Fatalf("guest calls = %v, want the helper removed on the later try", got)
+	}
+	if slot := e.slot(t, child); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the later try = %+v, want removed", slot)
+	}
+	e.sched.mu.Lock()
+	kept := e.sched.runs[child] != nil
+	e.sched.mu.Unlock()
+	if helpers, held := e.holds(parent.ID); destroyed.Load() != 0 || kept || helpers != 0 || held != 0 {
+		t.Fatalf("%d sandbox destroys, run kept = %v, %d helpers and %d held places; want the place ended and nothing left", destroyed.Load(), kept, helpers, held)
+	}
+}
+
+// A server that starts ends the place of a subsession whose start an
+// earlier server could not undo.
+func TestARestartEndsThePlaceOfAStartThatFailed(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	var unreachable atomic.Bool
+	vms.down = func(domain.RunID) bool { return unreachable.Load() }
+	vms.guest.fail = func(call string, _ int) error {
+		if strings.HasPrefix(call, "cut ") {
+			unreachable.Store(true)
+			return errors.New("guest: the checkout has that branch at another commit")
+		}
+		return nil
+	}
+	if _, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID}); err == nil {
+		t.Fatal("the launch succeeded")
+	}
+	slots, err := e.cfg.HelperSlots.LiveHelperSlots(t.Context())
+	if err != nil || len(slots) != 1 {
+		t.Fatalf("live slots = %+v, %v; want the place of the failed start", slots, err)
+	}
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	unreachable.Store(false)
+	next := e.startNextACP(t)
+	waitFor(t, "the place of the failed start to be ended", func() bool {
+		return e.slot(t, slots[0].Run).State == store.HelperRemoved
+	})
+	if got := vms.guest.made(); got[len(got)-1] != "remove" {
+		t.Fatalf("guest calls = %v, want the helper removed", got)
+	}
+	next.mu.Lock()
+	refusal := next.runs[parent.ID].sharedVMRefusalLocked("switch modes")
+	next.mu.Unlock()
+	if refusal != "" {
+		t.Fatalf("the session is still held for the subsession that never started: %s", refusal)
 	}
 }

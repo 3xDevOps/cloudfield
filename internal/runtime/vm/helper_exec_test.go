@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -51,7 +52,18 @@ func TestASocketOfAHelperIsReachedInTheHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.mu.Lock()
+	managed := len(g.helperConnects)
+	g.mu.Unlock()
+	conn, err := r.DialSocket(t.Context(), id, devexec.ControlSocket("acp-1"))
+	if err != nil {
+		t.Fatalf("dial a socket of the helper: %v", err)
+	}
+	_ = conn.Close()
+	g.mu.Lock()
 	defer g.mu.Unlock()
+	if len(g.helperConnects) != managed+1 {
+		t.Fatalf("%d connects in the helper after a dial, want one more than %d", len(g.helperConnects), managed)
+	}
 	if len(g.helperConnects) == 0 || g.connects != len(g.helperConnects) || slices.ContainsFunc(g.helperConnects, func(got guest.HelperRef) bool { return got != ref }) {
 		t.Fatalf("%d connects, of which in a helper: %+v; want every one in %+v", g.connects, g.helperConnects, ref)
 	}

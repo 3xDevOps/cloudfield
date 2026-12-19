@@ -334,7 +334,7 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 	}
 
 	sub := e.subscribe(t)
-	e.sched.updateEnd(entry, func(i *endIntent) { i.Failures, i.RetryAt = captureTries, time.Time{} })
+	e.sched.updateEnd(entry, func(i *endIntent) { i.Unsaved, i.RetryAt = captureTries, time.Time{} })
 	e.sched.mu.Lock()
 	done := e.sched.goEndLocked(entry)
 	e.sched.mu.Unlock()
@@ -503,6 +503,75 @@ func TestAPausedSessionsEndResumesItsSandboxToEndItsSubsession(t *testing.T) {
 	}
 	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+}
+
+// Only a person's pause is lifted for the ends of the subsessions beside
+// a session: one the disk guard or an operator holds stays as it is, and
+// its end waits without spending its tries.
+func TestAHeldSessionsEndWaitsForTheHoldToLift(t *testing.T) {
+	t.Parallel()
+	for name, hold := range map[string]func(*Scheduler, *supervised){
+		"the disk guard": func(_ *Scheduler, e *supervised) { e.personPaused, e.diskHeld = false, true },
+		"an operator":    func(s *Scheduler, e *supervised) { s.operatorHolds[e.runID] = store.RunHold{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, vms, parent, child := withHelper(t)
+			if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			e.sched.mu.Lock()
+			entry := e.sched.runs[parent.ID]
+			hold(e.sched, entry)
+			e.sched.mu.Unlock()
+			resumes := 0
+			rt.mu.Lock()
+			rt.resumeHook = func() { resumes++ }
+			rt.mu.Unlock()
+			calls := len(vms.guest.made())
+
+			_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+			if got := vms.guest.made()[calls:]; resumes != 0 || len(got) != 0 {
+				t.Fatalf("%d resumes and guest calls %v; want a held sandbox left as it is", resumes, got)
+			}
+			if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced {
+				t.Fatalf("slot under the hold = %+v, want placed", slot)
+			}
+			e.sched.mu.Lock()
+			end := entry.end
+			e.sched.mu.Unlock()
+			if end == nil || end.Failures != 0 || end.Unsaved != 0 || end.RetryAt.IsZero() || !strings.Contains(end.RemoveError, "waits for the hold to lift") {
+				t.Fatalf("the session's end = %+v, want one that waits for the hold and has spent no try", end)
+			}
+		})
+	}
+}
+
+// A sandbox that cannot be paused again after the ends of the subsessions
+// beside its session runs, and is not recorded as paused: the end tries
+// again.
+func TestASandboxThatIsNotPausedAgainIsNotRecordedAsPaused(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	pausedHostsAnswerNothing(rt, vms)
+	if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	rt.pauseErr = errors.New("runtime: the VM did not answer")
+	rt.mu.Unlock()
+
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the helper's end = %+v, want removed", slot)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[parent.ID]
+	paused, end := entry.paused, entry.end
+	e.sched.mu.Unlock()
+	if paused || end == nil || end.Failures != 1 || !strings.Contains(end.RemoveError, "pause the sandbox again") {
+		t.Fatalf("paused = %v and the end = %+v; want a sandbox recorded as running and an end that tries again", paused, end)
 	}
 }
 

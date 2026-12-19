@@ -396,6 +396,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	}
 	if sp != nil || reserved != "" || s.cfg.Helpers == nil || !s.cfg.PlaceHelpers {
 		// A spare, and a subsession reserved under one, has a VM of its own.
+		if opts.HelperHost != "" && (sp != nil || reserved != "") {
+			slog.Info("scheduler: subsession takes a VM of its own", "session", opts.HelperHost, "reason", "a spare VM was reserved for it when it was accepted")
+		}
 		opts.HelperHost = ""
 	}
 	// provisioning is set once the launch's entry holds the place.

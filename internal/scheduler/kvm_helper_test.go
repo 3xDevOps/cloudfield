@@ -160,7 +160,7 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 		// TestMain keeps the tests off the host's procfs, which the boot
 		// for an end reads for the host's memory.
 		cfg.hostMemory = func() (total, available uint64, err error) { return 32 << 30, 24 << 30, nil }
-		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).DB.WithSpares(), cfg.Bus)
+		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
 		t.Cleanup(func() { _ = proxy.Close() })
 		cfg.Egress = proxy
 	})
@@ -403,10 +403,11 @@ func TestKVMHelperParentEnds(t *testing.T) {
 // over a session with a live helper. The next server interrupts the
 // subsession, holds the helper still in the guest and keeps its place; the
 // session is taken up and answers. The session's end then parks what the
-// helper had committed and removes it.
+// helper had committed and removes it, and the note on the subsession names
+// that commit and says the file it had not committed was not kept.
 func TestKVMHelperRestart(t *testing.T) {
 	e, vms, parent, child, _, hid := kvmHelperPair(t)
-	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git add -A && git commit -q --no-verify -m 'made by the helper'")
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git add -A && git commit -q --no-verify -m 'made by the helper' && echo left > not-committed")
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -427,12 +428,22 @@ func TestKVMHelperRestart(t *testing.T) {
 		t.Fatalf("a prompt to the session after the restart: %v", err)
 	}
 	waitItems(t, next, parent.ID, "the session's turn after the restart", turnEnded("end_turn", 2))
+	sub := e.subscribe(t)
 	if err := next.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
 		t.Fatalf("end the session: %v", err)
 	}
 	slot := kvmSlot(t, e, child.ID)
 	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
 		t.Fatalf("slot after the session's end = %+v, want removed with the helper's commit parked", slot)
+	}
+	for {
+		note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+		if strings.Contains(note, "had not committed were not kept") {
+			if !strings.Contains(note, slot.Head) {
+				t.Fatalf("note on the subsession = %q, want it to name commit %s", note, slot.Head)
+			}
+			break
+		}
 	}
 }
 

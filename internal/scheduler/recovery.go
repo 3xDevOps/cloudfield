@@ -140,7 +140,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 			switch r.Status {
 			case domain.RunQueued, domain.RunProvisioning:
-				s.recoverUnstarted(ctx, r)
+				if !s.leaveHelper(ctx, r) {
+					s.recoverUnstarted(ctx, r)
+				}
 			case domain.RunRunning, domain.RunNeedsAttention:
 				s.recoverSupervised(ctx, r)
 			}
@@ -274,6 +276,13 @@ func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) 
 	}
 	if err != nil {
 		return err
+	}
+	if sc.DestroyPending {
+		// A subsession beside its session has no sandbox to destroy: what a
+		// start of it that failed left is a place to end.
+		if r, getErr := s.cfg.Store.GetRun(ctx, run); getErr == nil && s.leaveHelper(ctx, r) {
+			return nil
+		}
 	}
 	var lookupErr error
 	if sc.DestroyPending && sc.ContainerID == "" {

@@ -151,6 +151,12 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	fail := func(step string, cause error) (runtime.ID, error) {
 		if _, _, endErr := s.endHelper(context.WithoutCancel(ctx), run.ID, ""); endErr != nil {
 			cause = errors.Join(cause, fmt.Errorf("scheduler: end the helper that did not start: %w", endErr))
+			// The run stays supervised, as one whose sandbox could not be
+			// removed, for its place to be ended on a later try.
+			s.mu.Lock()
+			entry.destroyPending, entry.cleanupError = true, cleanupRuntimeError
+			_ = s.writeSidecar(entry.sidecar())
+			s.mu.Unlock()
 		}
 		return "", fmt.Errorf("%s: %w", step, cause)
 	}
@@ -241,8 +247,8 @@ func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit stri
 // helper whose session's VM stands but will not run again, as it does for
 // one whose VM is gone. An end that saves leaves nothing behind: a commit
 // that fails, or a tree the guest refuses to park as it is, ends the call
-// with an error for the caller to try again. spent says the caller's tries
-// have run out, and only then is what cannot be saved left behind.
+// with errUnsaved for the caller to try again. spent says the caller's
+// tries have run out, and only then is what cannot be saved left behind.
 func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost, spent bool) (ended helperEnded, up bool, err error) {
 	slots := s.cfg.HelperSlots
 	slot, err := slots.GetHelperSlot(ctx, run)
@@ -280,6 +286,13 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		hr.UnlinkHelperSockets(slot.Host, ports)
 		err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperStarting, store.HelperPlaced, store.HelperEnding)
 	} else {
+		if slot.State == store.HelperStarting {
+			// Recorded before the guest is asked, so that a start that
+			// failed is known as one when the guest does not answer.
+			if err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperEnding, time.Now().UTC(), store.HelperStarting); err != nil {
+				return helperEnded{}, up, err
+			}
+		}
 		var g HelperGuest
 		var git HelperGit
 		reach, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
@@ -343,7 +356,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 				// one that holds uncommitted files.
 			default:
 				if !spent {
-					return helperEnded{}, up, fmt.Errorf("commit the subsession's work in its tree: %w", err)
+					return helperEnded{}, up, fmt.Errorf("%w: commit it in its tree: %w", errUnsaved, err)
 				}
 			}
 		}
@@ -429,11 +442,12 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
 			}
 		}
-		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, cleanupRetry{attempts: intent.Failures}.spent())
+		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, cleanupRetry{attempts: intent.Unsaved}.spent())
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}
 		if err != nil {
+			s.countUnsaved(entry, err)
 			s.retryEnd(entry, fmt.Errorf("end subsession %s, which runs beside the session: %w", slot.Run, err))
 			return false
 		}
@@ -495,7 +509,13 @@ func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
 		slog.Warn("scheduler: read whether a session runs beside another", "run", r.ID, "error", err)
 		return false
 	}
-	if hr := s.cfg.Helpers; hr != nil {
+	// A start that did not finish left no work: its place is ended here
+	// when the guest answers, and by its session's end when not.
+	if sc, scErr := s.readSidecar(r.ID); slot.State == store.HelperStarting || scErr == nil && sc.DestroyPending {
+		if _, _, endErr := s.endHelper(ctx, r.ID, ""); endErr != nil {
+			slog.Warn("scheduler: end a subsession's place whose start did not finish", "run", r.ID, "session", slot.Host, "error", endErr)
+		}
+	} else if hr := s.cfg.Helpers; hr != nil {
 		bounded, cancel := context.WithTimeout(ctx, defaultHelperLimits.Quiesce)
 		g, guestErr := hr.HelperGuest(bounded, slot.Host)
 		if guestErr == nil {

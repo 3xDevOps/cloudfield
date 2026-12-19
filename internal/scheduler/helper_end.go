@@ -77,6 +77,10 @@ type helperEnded struct {
 	NoVM bool
 }
 
+// errUnsaved is an end that stopped because the helper's work could not be
+// saved: its commit failed, or the guest refused to park a tree as it is.
+var errUnsaved = errors.New("the subsession's work is not saved")
+
 // errQuiesce is an end that stopped before anything of the helper was
 // parked, copied or removed: its helper runs on, thawed.
 var errQuiesce = errors.New("the helper did not hold still")
@@ -111,7 +115,7 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	for i, key := range trees {
 		parked, discarded, err := e.park(ctx, ref, key, discard)
 		if err != nil {
-			return ended, err
+			return ended, fmt.Errorf("%w: %w", errUnsaved, err)
 		}
 		ended.Discarded = ended.Discarded || discarded
 		if parked.Dropped {
