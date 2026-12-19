@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
@@ -37,13 +38,31 @@ const hostUsage = `usage: cloudfield-server host join-code [--address <host:port
        cloudfield-server host remove <host-id> [--config <file>]
        cloudfield-server host freeze-group [--data-dir <dir>] [--reason stopped|sleep]`
 
+// workerPreviewEnv turns on the commands of hostPreviewUsage. Without it
+// set to 1 they, their flags and their usage lines do not exist.
+const workerPreviewEnv = "CLOUDFIELD_WORKER_PREVIEW"
+
+const hostPreviewUsage = `
+       cloudfield-server host join --fleet <file> [--token-file <file>] [--data-dir <dir>] [--no-service]
+       cloudfield-server host selftest [--data-dir <dir>] [--profile shared|control|own]
+       cloudfield-server host drain [--data-dir <dir>] [--cancel]`
+
+func workerPreview() bool { return os.Getenv(workerPreviewEnv) == "1" }
+
+func hostUsageText() string {
+	if workerPreview() {
+		return named(hostUsage + hostPreviewUsage)
+	}
+	return named(hostUsage)
+}
+
 // errHostNotLinked makes host status exit 3, as edge status does when not
 // connected.
 var errHostNotLinked = errors.New("the link to the primary is not connected")
 
 func hostCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(named(hostUsage))
+		return errors.New(hostUsageText())
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -62,17 +81,31 @@ func hostCmd(args []string) error {
 	}
 	fset := flag.NewFlagSet("host "+sub, flag.ExitOnError)
 	dataDir := fset.String("data-dir", server.DefaultDataDir, "this machine's host data directory: its key, its link and the link's status")
-	var yes, noService, bareVMs *bool
-	if sub == "join" {
+	preview := workerPreview()
+	if !preview && (sub == "selftest" || sub == "drain") {
+		return unknownHostCommand(sub)
+	}
+	var yes, noService, cancel, bareVMs *bool
+	fleet, tokenFile, profile := new(string), new(string), new(string)
+	switch sub {
+	case "join":
 		bareVMs = fset.Bool("bare-vms", false, "also run bare VMs for the server: VMs made from an image by its digest, with no home, login or network, each ended at a time this machine enforces")
 		yes = fset.Bool("yes", false, "join without asking; the code is still read from stdin")
 		noService = fset.Bool("no-service", false, "do not install and start "+serversetup.HostServiceName+".service; run `"+selfupdate.ServerCommand()+" host serve` yourself")
+		if preview {
+			fset.StringVar(fleet, "fleet", "", "join the fleet service this JSON file names (url, pin, identity) instead of one server")
+			fset.StringVar(tokenFile, "token-file", "", "with --fleet: the file that holds the join token; without it the token is read from stdin")
+		}
+	case "drain":
+		cancel = fset.Bool("cancel", false, "end a drain that this command started")
+	case "selftest":
+		fset.StringVar(profile, "profile", "", "the host profile to hold this machine to: shared, control or own (the default); a machine that joined a fleet uses the fleet's")
 	}
 	if err := fset.Parse(args); err != nil {
 		return err
 	}
 	if fset.NArg() != 0 {
-		return errors.New(named(hostUsage))
+		return errors.New(hostUsageText())
 	}
 	dir, err := filepath.Abs(*dataDir)
 	if err != nil {
@@ -80,16 +113,38 @@ func hostCmd(args []string) error {
 	}
 	switch sub {
 	case "join":
-		if primary == "" {
-			return errors.New(named(hostUsage))
+		if (primary == "") == (*fleet == "") || (*fleet == "" && *tokenFile != "") || (*fleet != "" && *bareVMs) {
+			return errors.New(hostUsageText())
+		}
+		if *fleet != "" {
+			return hostFleetJoin(context.Background(), os.Stdout, os.Stdin, dir, *fleet, *tokenFile, *noService)
 		}
 		return hostJoin(context.Background(), os.Stdout, os.Stdin, dir, primary, *yes, *noService, *bareVMs)
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if _, err := fleetlink.ReadJoined(dir); err == nil {
+			return hostFleetServe(ctx, dir)
+		} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+			return err
+		}
 		return hostServe(ctx, dir)
 	case "status":
 		return hostStatus(os.Stdout, dir, time.Now())
+	case "selftest":
+		return hostSelfTest(context.Background(), os.Stdout, fleetMachine(dir), *profile)
+	case "drain":
+		if *cancel {
+			return hostDrainCancel(os.Stdout, dir)
+		}
+		return hostDrain(os.Stdout, dir, time.Now())
+	}
+	return unknownHostCommand(sub)
+}
+
+func unknownHostCommand(sub string) error {
+	if workerPreview() {
+		return fmt.Errorf("unknown host command %q (want join-code, join, serve, status, selftest, drain or freeze-group)", sub)
 	}
 	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status or freeze-group)", sub)
 }
@@ -212,6 +267,11 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	if err := hostlink.RefuseServerDataDir(dataDir); err != nil {
 		return err
 	}
+	if joined, err := fleetlink.ReadJoined(dataDir); err == nil {
+		return fmt.Errorf("this machine is worker %s of the fleet at %s and cannot also be a host of one Cloudfield server: use another machine", joined.WorkerID, joined.URL)
+	} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+		return fmt.Errorf("cannot tell whether this machine is a worker of a fleet, so it does not join a server: %w", err)
+	}
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
 	}
@@ -294,9 +354,17 @@ func startHostService(w io.Writer, dataDir string) error {
 
 // hostStatus prints the link as `host serve` last wrote it.
 func hostStatus(w io.Writer, dataDir string, now time.Time) error {
+	if joined, err := fleetlink.ReadJoined(dataDir); err == nil {
+		return fleetStatus(w, dataDir, joined, now)
+	} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+		return err
+	}
 	link, err := hostlink.ReadLink(dataDir)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errHostNotLinked, err)
+	}
+	if err = drainStatus(w, dataDir); err != nil {
+		return err
 	}
 	st, err := hostlink.ReadStatus(dataDir)
 	if errors.Is(err, fs.ErrNotExist) {
