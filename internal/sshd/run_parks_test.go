@@ -189,3 +189,112 @@ func TestParkedCheckoutIsItsMembersAlone(t *testing.T) {
 		t.Fatal("park export opened on a server that parks nothing")
 	}
 }
+
+// The server always wraps the scheduler in the budget gate. The parked
+// checkout controls reach the scheduler through it, with a cost service
+// and without one: server.info announces them, the owner's status, retry,
+// discard and export go through, and a scheduler that parks nothing
+// answers each as not served.
+func TestParkedCheckoutControlsPassTheBudgetGate(t *testing.T) {
+	t.Parallel()
+	gates := map[string]func(*testing.T, *Config){
+		"a cost service":  guardWithCosts,
+		"no cost service": func(_ *testing.T, c *Config) { c.Runs = GuardRuns(c.Runs, nil, c.Store) },
+	}
+	for name, gate := range gates {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parks := &fakeParks{on: true}
+			e := newTestEnv(t, func(c *Config) {
+				parks.RunController = c.Runs
+				c.Runs = parks
+				gate(t, c)
+			})
+			ctx := context.Background()
+			owner := e.srv.Local(e.member.ID)
+			run := string(e.run.ID)
+			ref := protocol.ParkRef{Checkout: run, Manifest: fakeParkManifest}
+			params := map[string]any{
+				protocol.MethodRunParks:        protocol.RunIDParams{RunID: run},
+				protocol.MethodRunParksRetry:   protocol.RunIDParams{RunID: run},
+				protocol.MethodRunParksDiscard: protocol.RunParksDiscardParams{RunID: run, Parked: []protocol.ParkRef{ref}},
+			}
+			call := func(method string) (json.RawMessage, *protocol.Error) {
+				t.Helper()
+				raw, err := json.Marshal(params[method])
+				if err != nil {
+					t.Fatal(err)
+				}
+				return owner.Call(ctx, method, raw)
+			}
+			announced := func() bool {
+				t.Helper()
+				var info protocol.ServerInfoResult
+				raw, perr := owner.Call(ctx, protocol.MethodServerInfo, nil)
+				if perr != nil || json.Unmarshal(raw, &info) != nil {
+					t.Fatalf("server.info = %s, %v", raw, perr)
+				}
+				return slices.Contains(info.Features, protocol.FeatureParkedCheckouts)
+			}
+
+			if !announced() {
+				t.Fatalf("server.info lacks %q while the scheduler parks checkouts", protocol.FeatureParkedCheckouts)
+			}
+			raw, perr := call(protocol.MethodRunParks)
+			var status protocol.RunParksResult
+			if perr != nil || json.Unmarshal(raw, &status) != nil || len(status.Parked) != 1 || status.Parked[0].Manifest != fakeParkManifest {
+				t.Fatalf("run.parks = %s, %v", raw, perr)
+			}
+			for _, method := range []string{protocol.MethodRunParksRetry, protocol.MethodRunParksDiscard} {
+				if raw, perr = call(method); perr != nil || string(raw) != `{}` {
+					t.Fatalf("%s = %s, %v", method, raw, perr)
+				}
+			}
+			source, meta, err := owner.ParkExport(ctx, protocol.ParkExportRequest{RunID: run, ParkRef: ref})
+			if err != nil {
+				t.Fatalf("park export: %v", err)
+			}
+			image, err := io.ReadAll(source)
+			_ = source.Close()
+			if err != nil || string(image) != fakeParkImage || meta.Size != int64(len(fakeParkImage)) {
+				t.Fatalf("park export = %q, %+v, %v", image, meta, err)
+			}
+			want := []string{"status " + run, "retry " + run, "discard " + run + " by " + string(e.member.ID), "describe " + run, "open " + run}
+			if made := parks.made(); !slices.Equal(made, want) {
+				t.Fatalf("the scheduler saw %v, want %v", made, want)
+			}
+
+			parks.mu.Lock()
+			parks.on = false
+			parks.mu.Unlock()
+			if announced() {
+				t.Fatalf("server.info has %q on a server that parks nothing", protocol.FeatureParkedCheckouts)
+			}
+			for method := range params {
+				if _, perr = call(method); perr == nil || perr.Code != protocol.CodeMethodNotFound {
+					t.Fatalf("%s on a server that parks nothing = %v", method, perr)
+				}
+			}
+			if source, _, err = owner.ParkExport(ctx, protocol.ParkExportRequest{RunID: run, ParkRef: ref}); err == nil {
+				_ = source.Close()
+				t.Fatal("park export opened on a server that parks nothing")
+			}
+			if made := parks.made(); !slices.Equal(made, want) {
+				t.Fatalf("the refused calls reached the scheduler: %v", made)
+			}
+		})
+	}
+}
+
+// A scheduler with no parked checkout controls stays one behind the budget
+// gate.
+func TestBudgetGateAddsNoParkedCheckoutControls(t *testing.T) {
+	t.Parallel()
+	e := costEnv(t)
+	if e.srv.parkControls() != nil {
+		t.Fatal("the budget gate serves parked checkout controls its scheduler lacks")
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(context.Background(), protocol.MethodRunParks, json.RawMessage(`{"run_id":"`+string(e.run.ID)+`"}`)); perr == nil || perr.Code != protocol.CodeMethodNotFound {
+		t.Fatalf("run.parks with a scheduler that has no park controls = %v", perr)
+	}
+}

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -49,7 +51,7 @@ func TestParkedCheckoutControlsActOnlyOnWhatWasShown(t *testing.T) {
 	const reason = "the published commit does not hold the VM's final tree"
 	entry := &supervised{runID: r.ID, end: &endIntent{Kind: endKindReleasing, Park: &parkRequest{At: time.Now().UTC(), Reason: reason}}}
 	vm := &parkRuntime{restored: make(map[domain.RunID]string)}
-	s := &Scheduler{cfg: Config{Runtime: vm, StateDir: data, StateObjects: objects, Store: pointRunStore{run: r}}, parks: db, images: vm, runs: map[domain.RunID]*supervised{r.ID: entry}}
+	s := &Scheduler{cfg: Config{Git: &fakeGit{}, Runtime: vm, StateDir: data, StateObjects: objects, Store: pointRunStore{run: r}}, parks: db, images: vm, runs: map[domain.RunID]*supervised{r.ID: entry}}
 	if err = s.destroyWithState(ctx, r.ID, "vm"); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +137,105 @@ func TestParkedCheckoutControlsActOnlyOnWhatWasShown(t *testing.T) {
 	}
 	if err = s.DiscardParks(ctx, r.ID, shown, member.ID); !errors.Is(err, errParkChanged) {
 		t.Fatalf("a second discard: %v", err)
+	}
+}
+
+// A start restores the first of two parked checkouts and fails on the
+// second, which leaves the first disk on the server for the next start. A
+// discard then is refused and changes nothing: the disk may hold more than
+// the image, and a discard that left it would be reused by the next start.
+// Resume keeps that disk as it is and restores only the missing one, and
+// once no checkout is left on the server the same discard goes through.
+func TestParkedCheckoutDiscardWaitsWhileACheckoutIsOnTheServer(t *testing.T) {
+	ctx := t.Context()
+	data := t.TempDir()
+	db, err := store.OpenDurable(filepath.Join(data, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	objects, err := artifact.OpenLocal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &domain.Workspace{Name: "workspace", BaseBranch: "main"}
+	if err = db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	member := &domain.Member{DisplayName: "Member", PublicKey: testPublicKey(t), Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err = db.CreateMember(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "park", Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err = db.CreateRun(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	extra := domain.RepoKey(r.ID, 1)
+	r.Extras = []domain.RunRepo{{Key: extra, Name: "docs"}}
+	entry := &supervised{runID: r.ID, end: &endIntent{Kind: endKindReleasing, Park: &parkRequest{At: time.Now().UTC()}}}
+	vm := &parkRuntime{restored: make(map[domain.RunID]string)}
+	git := &fakeGit{keptCheckouts: make(map[domain.RunID]gitengine.KeptRunCheckout)}
+	s := &Scheduler{cfg: Config{Git: git, Runtime: vm, StateDir: data, StateObjects: objects, Store: pointRunStore{run: r}}, parks: db, images: vm, runs: map[domain.RunID]*supervised{r.ID: entry}}
+	if err = s.destroyWithState(ctx, r.ID, "vm"); err != nil {
+		t.Fatal(err)
+	}
+	entry.end, entry.gone = nil, true
+	status, err := s.ParkStatus(ctx, r.ID)
+	if err != nil || len(status.Parked) != 2 {
+		t.Fatalf("status with no sandbox = %+v, %v; want both checkouts", status, err)
+	}
+	shown := []protocol.ParkRef{
+		{Checkout: status.Parked[0].Checkout, Manifest: status.Parked[0].Manifest},
+		{Checkout: status.Parked[1].Checkout, Manifest: status.Parked[1].Manifest},
+	}
+
+	vm.slow = func(_ context.Context, key domain.RunID) error {
+		if key == extra {
+			return errors.New("no room for the disk")
+		}
+		return nil
+	}
+	fresh := gitengine.Reopened{{Key: r.ID, How: gitengine.ReopenAtTip}, {Key: extra, How: gitengine.ReopenAtTip}}
+	reopened, err := s.restoreCheckoutParks(ctx, &r, fresh, "")
+	if err == nil || !reopened[0].Restored || reopened[1].Restored {
+		t.Fatalf("a start that fails on the second disk = %+v, %v", reopened, err)
+	}
+	// The failed start keeps the disk it restored, and work lands on it.
+	git.keptCheckouts[r.ID] = gitengine.KeptRunCheckout{Kept: true, VM: true}
+	vm.restored[r.ID] = "newer work"
+
+	var perr *protocol.Error
+	if err = s.DiscardParks(ctx, r.ID, shown, member.ID); !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "Resume") {
+		t.Fatalf("discard while a checkout is on the server = %v; want it refused with what to do", err)
+	}
+	if selected, readErr := db.SelectedParks(ctx, r.ID); readErr != nil || len(selected) != 2 {
+		t.Fatalf("the refused discard left %+v, %v", selected, readErr)
+	}
+	if status, err = s.ParkStatus(ctx, r.ID); err != nil || len(status.Parked) != 2 {
+		t.Fatalf("status after the refused discard = %+v, %v", status, err)
+	}
+
+	vm.slow = nil
+	kept := gitengine.Reopened{{Key: r.ID, How: gitengine.ReopenReused}, {Key: extra, How: gitengine.ReopenAtTip}}
+	if reopened, err = s.restoreCheckoutParks(ctx, &r, kept, ""); err != nil || reopened[0].Restored || !reopened[1].Restored {
+		t.Fatalf("the next start = %+v, %v; want only the missing disk restored", reopened, err)
+	}
+	if vm.restored[r.ID] != "newer work" || vm.restored[extra] != "disk of "+string(extra) {
+		t.Fatalf("disks after the next start = %v", vm.restored)
+	}
+
+	// The extra checkout alone on the server refuses it too.
+	delete(git.keptCheckouts, r.ID)
+	git.keptCheckouts[extra] = gitengine.KeptRunCheckout{Kept: true, VM: true}
+	if err = s.DiscardParks(ctx, r.ID, shown, member.ID); !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidState {
+		t.Fatalf("discard while the extra checkout is on the server = %v", err)
+	}
+	delete(git.keptCheckouts, extra)
+	if err = s.DiscardParks(ctx, r.ID, shown, member.ID); err != nil {
+		t.Fatalf("discard with no checkout on the server: %v", err)
+	}
+	if selected, readErr := db.SelectedParks(ctx, r.ID); readErr != nil || len(selected) != 0 {
+		t.Fatalf("the discard left %+v, %v", selected, readErr)
 	}
 }
 
