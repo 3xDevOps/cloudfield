@@ -390,6 +390,7 @@ func sizeUndonePrompt(op *store.SizeOp, why string, wakeErr error, stops []strin
 // last server left open, as recoverSizeOp says, and counts the sizes
 // sessions hold. Starts it owes run once recovery is over.
 func (s *Scheduler) recoverSizes(ctx context.Context) {
+	defer s.recoverSizeUsage(ctx)
 	open, err := s.cfg.Store.OpenSizeOps(ctx)
 	if err != nil {
 		slog.Warn("scheduler: list the size changes a restart left open", "error", err)
@@ -398,7 +399,6 @@ func (s *Scheduler) recoverSizes(ctx context.Context) {
 	for _, op := range open {
 		s.recoverSize(ctx, op)
 	}
-	defer s.recoverSizeUsage(ctx)
 	held, err := s.cfg.Store.HeldSizeOps(ctx)
 	if err != nil {
 		slog.Warn("scheduler: list the sizes sessions hold", "error", err)

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,32 @@ type sizeRuntime struct {
 	failStartAt int64
 	// failSet fails every change of a limit.
 	failSet error
+	// total is the host's memory, 32 GiB when zero.
+	total uint64
+}
+
+func (r *sizeRuntime) hostTotal() uint64 {
+	r.sizeMu.Lock()
+	defer r.sizeMu.Unlock()
+	return cmp.Or(r.total, 32<<30)
+}
+
+func (r *sizeRuntime) Capacity(ctx context.Context) (runtime.HostCapacity, error) {
+	host, err := r.memoryRuntime.Capacity(ctx)
+	host.MemoryTotalBytes = r.hostTotal()
+	return host, err
+}
+
+func (r *sizeRuntime) hostMemory() (total, available uint64, err error) {
+	_, available, err = r.memoryRuntime.hostMemory()
+	return r.hostTotal(), available, err
+}
+
+// roomy gives the host 128 GiB of which 96 GiB are available, room for
+// mem-32.
+func (r *sizeRuntime) roomy() {
+	r.set(func() { r.total = 128 << 30 })
+	r.setAvailable(96 << 30)
 }
 
 func (r *sizeRuntime) MemoryLimit(_ context.Context, id runtime.ID) (int64, error) {
@@ -114,6 +141,7 @@ func sizeEnv(t *testing.T, line string, opts ...func(*Config)) (*testEnv, *sizeR
 	}, append([]func(*Config){func(cfg *Config) {
 		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
 		cfg.RunMemoryBytes = sizeBase
+		cfg.hostMemory = sr.hostMemory
 		cfg.Sizes, cfg.AgentSizeLine = sizes, line
 		cfg.LimitNotices = true
 	}}, opts...)...)
@@ -390,7 +418,7 @@ func TestAStopAboveTheSavedLimitEndsAnAgentsSize(t *testing.T) {
 	t.Parallel()
 	e, sr, c := sizeEnv(t, "mem-32", sleepsAtOnce)
 	ctx := t.Context()
-	sr.setAvailable(64 << 30)
+	sr.roomy()
 	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
 	if got, err := e.sched.SetRunSize(ctx, run, "", "mem-32", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
@@ -442,7 +470,7 @@ func TestAWakeGivesBackTheLaunchMemoryAStopOwes(t *testing.T) {
 	t.Parallel()
 	e, sr, _ := sizeEnv(t, "mem-32", sleepsAtOnce)
 	ctx := t.Context()
-	sr.setAvailable(64 << 30)
+	sr.roomy()
 	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
 	if got, err := e.sched.SetRunSize(ctx, run, "", "mem-32", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
@@ -525,13 +553,12 @@ func TestTheLedgerCountsAVMAtTheSizeItHolds(t *testing.T) {
 	t.Parallel()
 	e, sr, c := sizeEnv(t, "mem-32", sleepsAtOnce, func(cfg *Config) { cfg.AwakeChanged = func(AwakeChange) {} })
 	ctx := t.Context()
-	sr.setAvailable(64 << 30)
+	sr.roomy()
 	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
-	e.sched.observeSizes(ctx)
-	if got := e.sizeClock(t, run, launchSize, "mem-32"); got != launchSize {
-		t.Fatalf("the clock of a launched VM counts %q, want the launch size", got)
-	}
+	waitFor(t, "the launch starting the clock at the launch size", func() bool {
+		return e.sizeClock(t, run, launchSize, "mem-32") == launchSize
+	})
 	if got, err := e.sched.SetRunSize(ctx, run, "", "mem-32", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
 		t.Fatalf("the ask = %+v, %v", got, err)
 	}
@@ -571,5 +598,49 @@ func TestTheLedgerCountsAVMAtTheSizeItHolds(t *testing.T) {
 	s2.observeSizes(ctx)
 	if got := e.sizeClock(t, run, launchSize, "mem-32"); got != "" {
 		t.Fatalf("the clock of a stopped VM counts %q, want none", got)
+	}
+}
+
+// The removal of a sandbox ends its clock at once, and a look at the
+// sessions before the session's entry lets go of the sandbox starts none.
+func TestARemovedSandboxEndsItsSizeClock(t *testing.T) {
+	t.Parallel()
+	e, sr, _ := sizeEnv(t, "mem-4", func(cfg *Config) { cfg.AwakeChanged = func(AwakeChange) {} })
+	ctx := t.Context()
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	waitFor(t, "the launch starting the clock", func() bool { return e.sizeClock(t, run, launchSize) == launchSize })
+	e.sched.sizeLost(ctx, run, cid)
+	e.sched.observeSizes(ctx)
+	if got := e.sizeClock(t, run, launchSize); got != "" {
+		t.Fatalf("the clock of a removed sandbox counts %q, want none", got)
+	}
+}
+
+// A server that records no sizes ends the clocks an earlier one left, also
+// when its first try at the server's start failed.
+func TestAServerThatRecordsNoSizesEndsEveryClock(t *testing.T) {
+	t.Parallel()
+	e, sr, _ := sizeEnv(t, "mem-4")
+	ctx := t.Context()
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sched.observeSizes(ctx)
+	if got := e.sizeClock(t, run, launchSize); got != "" {
+		t.Fatalf("a server that records no sizes counts %q", got)
+	}
+	if err := e.db.RecordSizeHeld(ctx, run, "mem-4", e.sched.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.observeSizes(ctx)
+	if got := e.sizeClock(t, run, "mem-4"); got != "mem-4" {
+		t.Fatalf("a clock written after the reconciliation = %q; the look is not expected to read the ledger again", got)
+	}
+	e.sched.sizeUse.mu.Lock()
+	e.sched.sizeUse.recovered = false
+	e.sched.sizeUse.mu.Unlock()
+	e.sched.observeSizes(ctx)
+	if got := e.sizeClock(t, run, "mem-4"); got != "" {
+		t.Fatalf("the clock after the reconciliation was tried again counts %q, want none", got)
 	}
 }

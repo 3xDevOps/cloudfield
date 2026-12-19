@@ -1533,7 +1533,6 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.checkOOMKills(ctx)
 			s.retellLimits(ctx)
 			s.retellSizes(ctx)
-			s.observeSizes(ctx)
 			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)
