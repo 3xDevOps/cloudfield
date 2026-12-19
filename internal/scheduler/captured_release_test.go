@@ -830,6 +830,16 @@ func checkCapturedPark(t *testing.T, refusal error) {
 	if !s.publishCaptured(ctx, entry, &intent, "vm") || len(f.git.published) != published {
 		t.Fatal("a recorded park was published again")
 	}
+	capture := newSchedulerEvidenceCapture(f.run.WorkspaceID)
+	capture.refusal = errors.New("cannot stage evidence from a stopped VM")
+	s.UseEvidence(capture)
+	// A close can join the release before it removes the stopped VM.
+	if err = s.captureFinishEvidence(ctx, f.run.ID, domain.RunMerged, "park"); err != nil || len(capture.reqs) != 0 {
+		t.Errorf("close during parking: evidence requests %d, %v", len(capture.reqs), err)
+	}
+	if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park"); !errors.Is(err, errIncompletePark) || len(f.git.removed) != 0 {
+		t.Fatalf("checkout cleanup before this park was selected: removed %v, %v", f.git.removed, err)
+	}
 	if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed {
 		t.Fatalf("removal: removed %t, %v", f.vm.removed, err)
 	}
@@ -851,6 +861,9 @@ func checkCapturedPark(t *testing.T, refusal error) {
 	}
 	if err = f.objects.CheckState(ctx, points[0]); err != nil {
 		t.Fatal(err)
+	}
+	if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park"); err != nil || !slices.Equal(f.git.removed, checkoutKeys(&f.run)) || len(capture.reqs) != 0 {
+		t.Fatalf("parked checkout cleanup: removed %v, evidence requests %d, %v", f.git.removed, len(capture.reqs), err)
 	}
 	if f.vm.boots != 0 {
 		t.Fatalf("booted %d times", f.vm.boots)

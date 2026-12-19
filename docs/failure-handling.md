@@ -2664,7 +2664,9 @@ that reported its result.
    the VM without its agent for the commit. Before it deletes a checkout it
    captures an evidence packet of it, which stays the session's evidence if
    the session is closed before it has a sandbox again: that close has no
-   checkout left to capture.
+   checkout left to capture. If the workspace refuses the saved tree,
+   the server keeps a [parked checkout](#a-parked-checkout) for each
+   repository and skips the evidence packet for that release.
 4. Notes on the timeline why, where the work is, and how to go on:
    `Released this session's sandbox: nobody had used the session since
    <time>. The session stays open, and its work is on branch <branch>;
