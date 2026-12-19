@@ -25,7 +25,7 @@ function Sessions() {
   if (!mobile) return null
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <ViewHeader title="Sessions" actions={<OwnerFilter />} />
+      <ViewHeader title="Sessions" titleAdornment={<SessionsViewSwitch />} actions={<OwnerFilter />} />
       {lanes ? <SessionLanes /> : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-2">
           <WaitingLaunches />
@@ -38,8 +38,7 @@ function Sessions() {
   )
 }
 
-/** The phone top bar's List and Lanes choice for this route. */
-export function SessionsViewSwitch() {
+function SessionsViewSwitch() {
   const lanes = useStore((s) => s.sessionsLanes)
   const setLanes = useStore((s) => s.setSessionsLanes)
   return (

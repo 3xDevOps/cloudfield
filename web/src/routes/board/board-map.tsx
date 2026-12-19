@@ -69,7 +69,7 @@ export function BoardMap({ agentNames, merges, notices }: { agentNames: Record<s
             </Button>
           )}
           <Select value={scope ? 'workspace' : 'all'} onValueChange={(value) => setAllWorkspaces(value === 'all')}>
-            <SelectTrigger aria-label="Map workspace scope" className="w-40"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label="Map workspace scope" className="h-7 w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
               {workspace && <SelectItem value="workspace">{workspaceName}</SelectItem>}
               <SelectItem value="all">All workspaces</SelectItem>

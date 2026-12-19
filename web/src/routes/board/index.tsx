@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChartGantt, Columns3, Ellipsis, List, Network } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { OwnerFilter } from '@/components/owner-filter'
+import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Callout } from '@/components/ui/callout'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
@@ -189,15 +190,14 @@ export function Board() {
   return (
     <Tabs value={tab} onValueChange={choose} asChild>
       <div ref={areaRef} className="flex h-full min-w-0 flex-col">
-        {/* A phone's header has room for the owner's avatar beside the view tabs, not their name. */}
-        <ViewHeader title="Home" titleAdornment={!firstRun && (
+        <ViewHeader title="Home" parents={[{ node: <WorkspaceSwitcher crumb /> }]} titleAdornment={!firstRun && (
           <TabsList look="segmented" aria-label="Board view">
             <TabsTrigger value="board"><Columns3 />Board</TabsTrigger>
             {fits && <TabsTrigger value="list"><List />List</TabsTrigger>}
             <TabsTrigger value="map"><Network />Map</TabsTrigger>
             <TabsTrigger value="lanes"><ChartGantt />Lanes</TabsTrigger>
           </TabsList>
-        )} actions={!firstRun && <OwnerFilter className="md:w-40 max-md:[&_[data-slot=owner-name]]:sr-only" />} />
+        )} actions={!firstRun && <OwnerFilter />} />
         <TabsContent
           key={tab}
           value={tab}

@@ -5,7 +5,10 @@ import { Button } from '@/components/ui/button'
 import { shortcutLabel } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 
-export type Crumb = { label: string; onClick: () => void }
+/** A parent crumb is a link, or a control of its own such as the workspace switcher. */
+export type Crumb = { label: string; onClick: () => void } | { node: React.ReactNode }
+
+export const crumbLook = 'max-w-40 rounded-control-sm px-1.5 leading-7 font-normal text-icon-faint hover:not-aria-disabled:bg-hover-chrome'
 
 /**
  * A panel's toolbar: Show sidebar while the sidebar is hidden, the crumbs ending in the title, a quiet state line,
@@ -58,7 +61,7 @@ export function PaneHeader({
           <PanelLeft />
         </Button>
       )}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
         {/* Reversed and wrapping, so the parents nearest the root fall onto the clipped second line first. */}
         <div ref={crumbs} className="flex h-7 min-w-0 flex-row-reverse flex-wrap content-start items-center justify-end gap-x-px gap-y-3 overflow-clip [overflow-clip-margin:4px]">
           <Heading ref={titleRef} tabIndex={-1} style={{ order: -parents.length - 1 }} className="max-w-full min-w-0 truncate px-1.5 text-ui leading-7 font-medium text-text outline-none">
@@ -66,24 +69,20 @@ export function PaneHeader({
           </Heading>
           {parents.map((parent, index) => (
             <span key={index} data-crumb style={{ order: -index }} className="flex shrink-0 items-center gap-px">
-              <Button
-                variant="ghost"
-                size="sm"
-                hint={parent.label}
-                onClick={parent.onClick}
-                className="block max-w-40 truncate rounded-control-sm px-1.5 leading-7 font-normal text-icon-faint hover:not-aria-disabled:bg-hover-chrome"
-              >
-                {parent.label}
-              </Button>
+              {'node' in parent ? parent.node : (
+                <Button variant="ghost" size="sm" hint={parent.label} onClick={parent.onClick} className={cn(crumbLook, 'block truncate')}>
+                  {parent.label}
+                </Button>
+              )}
               <span aria-hidden className="text-icon-faint">/</span>
             </span>
           ))}
         </div>
         {stateLine && <div className="flex min-w-0 shrink-[4] items-center text-ui-sm text-icon-faint">{stateLine}</div>}
       </div>
-      {viewSwitch}
+      {viewSwitch && <div className="ml-2.5 flex shrink-0">{viewSwitch}</div>}
       {actions && (
-        <div role="toolbar" aria-label={actionsLabel} className="flex shrink-0 items-center gap-1.5">
+        <div role="toolbar" aria-label={actionsLabel} className="ml-auto flex shrink-0 items-center gap-1.5">
           {actions}
         </div>
       )}

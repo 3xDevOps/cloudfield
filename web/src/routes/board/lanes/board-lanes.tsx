@@ -275,7 +275,7 @@ export function BoardLanes({ agentNames, merges, notices }: { agentNames: Record
   const filtersOn = Number(allWorkspaces && workspace !== '') + Number(showArchived) + prefs.hidden.length + Number(prefs.group === 'owner') + Number(hideFinished)
   const scopeControl = (
     <Select value={scope ? 'workspace' : 'all'} onValueChange={(value) => setAllWorkspaces(value === 'all')}>
-      <SelectTrigger id="lanes-scope" aria-label={compact ? undefined : 'Lanes workspace scope'} className={compact ? 'w-full' : 'w-40'}><SelectValue /></SelectTrigger>
+      <SelectTrigger id="lanes-scope" aria-label={compact ? undefined : 'Lanes workspace scope'} className={compact ? 'w-full' : 'h-7 w-40'}><SelectValue /></SelectTrigger>
       <SelectContent>
         {workspace && <SelectItem value="workspace">{workspaceName}</SelectItem>}
         <SelectItem value="all">All workspaces</SelectItem>
@@ -314,7 +314,7 @@ export function BoardLanes({ agentNames, merges, notices }: { agentNames: Record
   )
   const groupControl = (
     <Select value={prefs.group} onValueChange={(value) => setLaneGroup(value === 'owner' ? 'owner' : 'status')}>
-      <SelectTrigger id="lanes-group" aria-label={compact ? undefined : 'Group lanes by'} className={compact ? 'w-full' : 'w-28'}><SelectValue /></SelectTrigger>
+      <SelectTrigger id="lanes-group" aria-label={compact ? undefined : 'Group lanes by'} className={compact ? 'w-full' : 'h-7 w-28'}><SelectValue /></SelectTrigger>
       <SelectContent>
         <SelectItem value="status">By status</SelectItem>
         <SelectItem value="owner">By owner</SelectItem>

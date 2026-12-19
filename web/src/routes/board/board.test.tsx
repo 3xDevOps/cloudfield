@@ -31,6 +31,7 @@ import {
   workspace,
 } from '@/test/fixtures'
 import { pickOption } from '@/test/select'
+import { atViewport } from '@/test/viewport'
 import { sizedViewport } from '@/test/virtual'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -856,6 +857,27 @@ describe('layouts', () => {
     act(() => resize())
     fireEvent.scroll(list)
     expect(await column('Working').findByRole('button', { name: 'busy 10' })).toBeDefined()
+  })
+
+  it('starts the toolbar with the workspace, whose menu switches workspaces', async () => {
+    seed([working])
+    renderBoard()
+    const toolbar = screen.getByRole('heading', { name: 'Home' }).closest('header')!
+    await userEvent.click(within(toolbar).getByRole('button', { name: workspace.name }))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: otherWorkspace.name }))
+    expect(useStore.getState().activeWorkspace).toBe(otherWorkspace.id)
+  })
+
+  it('heads the page on a phone with the workspace, Search and the owner filter over the title and views', () => {
+    atViewport(390, { pointer: 'coarse' })
+    seed([working])
+    useStore.setState({ route: { name: 'board', params: {} } })
+    renderBoard()
+    const head = screen.getByRole('heading', { name: 'Home' }).closest('header')!
+    expect(within(head).getByRole('button', { name: `Workspace: ${workspace.name}` })).toBeDefined()
+    expect(within(head).getByRole('button', { name: 'Search' })).toBeDefined()
+    expect(within(head).getByRole('combobox', { name: 'Session owner' })).toBeDefined()
+    expect(within(head).getByRole('tablist', { name: 'Board view' })).toBeDefined()
   })
 
   it('announces how many items need the viewer', () => {
