@@ -161,7 +161,8 @@ confirmed by a button, where it is a draft like every field ([forms.md](forms.md
 - Track: 28px (`h-7`), `bg-soft`, `shadow-sunk`, `rounded-control`, 3px padding, as wide as its segments and never
   wider than its container; segments that do not fit wrap inside it. Segment: 22px (`h-5.5`), 8px side padding,
   `text-ui-sm` 500 `text-muted`, a 13px icon 6px from the word; hover `text-text`. On a coarse pointer the track is
-  44px and its segments fill it.
+  44px; each segment is 38px tall and at least 44px wide, and its hit area spans the track's full height.
+- A track inside a strip that scrolls sideways (`FadeStrip`) stays one row (`max-w-none flex-nowrap`) and scrolls.
 - The chosen segment is `text-text` on a raised highlight (`bg-raised`, `shadow-thumb`, `rounded-chip`) that glides to a
   new choice over `--duration-glide` (300ms) on `--ease-glide`, through `SlidingIndicator`.
 - A segment may carry a [count](#counts-and-tags). The chosen option's help sits under the control in `text-ui-sm`.

@@ -27,7 +27,7 @@ A form is a stack of rows, each a label, its control and at most one hint line.
   `text-ui-sm` `--icon-faint`, 6px away, on the same baseline. A required field gets no mark.
 - Field: 32px (`h-8`), 10px side padding, `rounded-control`, `bg-canvas`, `text-ui` `text-text`; placeholder
   `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px.
-- Hint: one line 6px below, `text-ui-sm` `--icon-faint` (`--text-muted` on `--raised`). An error replaces the hint in
+- Hint: one line 6px below, `text-ui-sm` `--text-muted` on every surface. An error replaces the hint in
   `text-state-failed`, in the server's own words ([wording.md](wording.md#errors)). A length limit shows as `7/32` at
   the right end of that line, in `tabular-nums`.
 
@@ -47,9 +47,11 @@ A form is a stack of rows, each a label, its control and at most one hint line.
 - Do not: stack the error under the hint, put help in the placeholder, or let inline actions crowd out the text.
 
 - **Text areas** take the same ring and states, with 7px top and bottom padding. They grow with their text from 40px to
-  140px (`field-sizing: content`), then scroll; a field that holds a long script or rule passes a taller cap (the
-  setup script grows to 320px). No resize handle: a long script gets a 24px expand button at the top right. The hint
-  may name the key that sends it: ⌘Enter launches the session.
+  140px (`field-sizing: content`), then scroll. A field for long text passes a taller cap: 320px (`max-h-80`) for a
+  script, a task, a message, a commit message, a pull request description or a list of host keys; 256px for a rule.
+  No resize handle, except in a browser without `field-sizing`, where the box keeps its rows, drops the cap and takes
+  the handle. The 24px expand button at the top right that opens long text in a tall editor has no component yet. The
+  hint may name the key that sends it: ⌘Enter launches the session.
 - **Search fields** are `SearchField` (`input.tsx`): the 14px search icon in `--icon-faint` leads, 10px in, and the text
   starts 32px in. They end with the keycap of the key that focuses them, and name what they search in the placeholder:
   "Search schedules". The browser's own clear button stays unless the field puts its own action at the trailing end (a
@@ -78,6 +80,8 @@ keys differ by browser.
 - The hint names the time zone by its IANA name ("Times in Europe/Berlin"), and a schedule shows the next launch in
   the person's own zone when the zones differ.
 - A date field has the same anatomy with a calendar icon. It has no shared component yet; build it with the time field.
+- The time field has no shared component yet. Until it has, a time of day is an `Input` with `type="time"`, 120px wide
+  (`w-30`) so a 12-hour time keeps its AM or PM beside the browser's clock icon.
 
 ## Selects and comboboxes
 
@@ -100,6 +104,9 @@ choice and names the keys with keycaps: 1 selected, ↑ ↓ to move, Enter to to
 Keys: Enter, Space or ↓ opens; ↑ ↓ move; typing jumps to a match (select) or filters (combobox); Enter chooses, closing
 a select and leaving a combobox open; Escape closes and returns focus to the trigger. For a few short options, use a
 [segmented control](controls.md#segmented-controls) instead.
+
+A list that needs an empty choice (None) is a native `<select>` wearing `field` and `focusRing`, since `Select` has no
+empty value.
 
 ## Checkboxes
 
@@ -126,7 +133,8 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
 - A group whose options each need a sentence is a stack of choice cards, 8px apart. A card is `rounded-card`,
   `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 and one `text-ui-sm`
   `text-muted` line. Hover takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its
-  trailing end. It is the one selected item that takes a ring.
+  trailing end. It is the one selected item that takes a ring. A card whose whole surface is the radio item draws its
+  mark with `RadioMark`, the same circle and dot.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."
 - The group is one tab stop (`role="radiogroup"`); arrow keys move the choice and the focus together. Options with no
   sentence of their own are a [segmented control](controls.md#segmented-controls).
@@ -135,7 +143,8 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
 
 `Switch` (`switch.tsx`). Track 34 x 20px, `rounded-control`, 2px inset; thumb 16px, `rounded-thumb` (6px), 14px
 travel. The compact switch (`size="compact"`) has a 28 x 16px track (6px radius), a 12px thumb (4px radius) and 12px
-travel.
+travel. The track has a transparent 1px edge, which forced-colors mode paints; there the thumb turns `CanvasText`, so
+the switch and its state still show.
 
 - Off: the track is `--text` at 14% and the thumb is `--text`. On: the track is `bg-action` and the thumb turns
   `--canvas`. The thumb glides in 200ms on `--ease-pop`; while pressed it stretches 4px toward where it will go.

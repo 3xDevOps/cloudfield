@@ -20,7 +20,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | | [forms.md](forms.md#selects-and-comboboxes) |
 | Popover and its field trigger | `Popover`, `PopoverContent`, `PopoverFieldTrigger` (`popover.tsx`) | | [surfaces.md](surfaces.md#popovers) |
 | Checkbox | `Checkbox` (`checkbox.tsx`) | | [forms.md](forms.md#checkboxes) |
-| Radio, choice card | `RadioGroup`, `Radio` (`radio.tsx`) | | [forms.md](forms.md#radios-and-choice-cards) |
+| Radio, choice card | `RadioGroup`, `Radio`, `RadioMark` (`radio.tsx`) | `RadioMark` alone inside a card that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |
 | Switch | `Switch` (`switch.tsx`) | `size`: `compact` in list rows and dense panels | [forms.md](forms.md#switches) |
 | Segmented control | `RadioPills`, `RadioPillsItem` (`radio-pills.tsx`); the glide is `SlidingIndicator` (`sliding-indicator.tsx`) | | [controls.md](controls.md#segmented-controls) |
 | In-panel tabs | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` (`tabs.tsx`) | `look`: `underline`, `segmented` | [controls.md](controls.md#tabs) |
