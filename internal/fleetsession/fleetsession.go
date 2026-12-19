@@ -67,6 +67,8 @@ type Sessions struct {
 	limits *applied
 	// keys is set by StartLinked: the keys the fleet link's Serve trusts.
 	keys *fleetlink.LiveKeys
+	// statements is Parts.StatementCreates.
+	statements bool
 
 	// mu is held while a link is opened, so no deny list becomes owed or
 	// pending between the check for it and the link.
@@ -153,7 +155,7 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	}
 	s := &Sessions{
 		limits:      &applied{Enforcer: parts.Enforcer, teams: map[teamkey.Key]bool{}},
-		denyPending: true, links: map[*workercheck.Link]*conn{},
+		denyPending: true, links: map[*workercheck.Link]*conn{}, statements: parts.StatementCreates,
 	}
 	var err error
 	s.worker, err = workercheck.New(workercheck.Config{

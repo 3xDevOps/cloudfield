@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/codes"
@@ -38,7 +40,9 @@ import (
 // A controller pauses, resumes and stops its own VM of the
 // generation the checks and the machine both record, and is answered a
 // repeat of its own call alone. A call with no ID, a save, and a call that
-// makes, starts or removes a VM are not taken: Create makes one.
+// makes or removes a VM are not taken: Create makes one. Where Parts lets
+// statements create, a boot starts the VM a create made, once; no other
+// call starts a VM.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
@@ -84,7 +88,9 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	}
 	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
 	// A call with no operation asks for the answer to an earlier one.
-	if op := req.GetOp(); req.GetOpId() == "" || !taken[op] && op != "" {
+	op := req.GetOp()
+	first := op == "boot" && r.sessions.statements
+	if req.GetOpId() == "" || !taken[op] && op != "" && !first {
 		reply.Error = "this machine does not take that call on a VM from a team's controller yet"
 		return reply, nil
 	}
@@ -100,12 +106,78 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		reply.Error = fmt.Sprintf("the session has no VM of generation %d on this machine", req.GetGeneration())
 		return reply, nil
 	}
+	if first {
+		return r.boot(ctx, l, record, req, reply)
+	}
 	id := callID("call", record.Controller, req.GetRunId(), req.GetGeneration(), req.GetOpId())
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: req.GetOp(),
 	})
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "this machine cannot take the call")
+	}
+	return relayed(reply, answer, id), nil
+}
+
+// boot starts record's VM for the controller that made it under a create
+// statement, as that VM's first start. A boot asked again is answered
+// from the machine's record and nothing is checked or started for it.
+//
+// The machine starts the VM only if it finished the create the checks
+// record, and only while, at the boot's turn on the machine, the checks
+// still record that create for the link's controller, the end they gave
+// the VM has not come, the serve order they hold for the team is the one
+// the VM was made under, and the machine may start a VM for the team. The
+// machine itself starts no VM that has started before, is held or has no
+// room.
+func (r *Residents) boot(ctx context.Context, l *workercheck.Link, record workercheck.VMRecord, req *hostpb.CallRequest, reply *hostpb.CallReply) (*hostpb.CallReply, error) {
+	run, generation := req.GetRunId(), req.GetGeneration()
+	if record.Kind != kindSession || record.Admission.Under != workercheck.UnderOrder {
+		reply.Error = "this machine does not start that VM for a team's controller"
+		return reply, nil
+	}
+	unavailable := status.Error(codes.Unavailable, "this machine cannot take the call")
+	defer r.creating.lock(l.Team.String() + "/" + run)()
+	id := callID("call", record.Controller, run, generation, req.GetOpId())
+	// Asked with no operation, the machine reads its answer to a call and
+	// begins nothing.
+	asked, err := r.teams.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: run, Generation: generation})
+	if err != nil {
+		return nil, unavailable
+	}
+	if asked.GetRepeat() {
+		return relayed(reply, asked, id), nil
+	}
+	created, err := r.teams.Call(ctx, &hostpb.CallRequest{
+		OpId: callID("create", record.Controller, run, generation, record.Grant), RunId: run, Generation: generation,
+	})
+	if err != nil {
+		return nil, unavailable
+	}
+	if !created.GetRepeat() || created.GetStatus() != hostcall.StatusDone {
+		reply.Error = "this machine has no VM it finished making for the session"
+		return reply, nil
+	}
+	may := func() error {
+		current, vmErr := r.sessions.worker.VM(l, run)
+		made := current.Admission
+		switch {
+		case vmErr != nil || current.Generation != generation || current.Grant != record.Grant:
+			return errors.New("the checks no longer record the VM's create")
+		case current.EndsAt.IsZero() || !time.Now().Before(current.EndsAt):
+			return errors.New("the VM's end has come")
+		case !slices.ContainsFunc(r.sessions.worker.DialTargets(), func(t workercheck.DialTarget) bool {
+			return t.Team == l.Team && !t.Withdrawn && t.Epoch == l.Epoch && t.Epoch == made.Epoch && t.Seq == made.Seq && t.Ref == made.GrantID
+		}):
+			return errors.New("the team's serve order is not the one the VM was made under")
+		}
+		return r.sessions.MayStart(l.Team)
+	}
+	answer, err := r.teams.Call(hostvm.FirstBoot(ctx, generation, may), &hostpb.CallRequest{
+		OpId: id, RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "boot",
+	})
+	if err != nil {
+		return nil, unavailable
 	}
 	return relayed(reply, answer, id), nil
 }
