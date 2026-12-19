@@ -73,7 +73,7 @@ const none = '@none'
 function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: Option[] }) {
   const id = useId()
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Select value={value || none} onValueChange={(next) => onChange(next === none ? '' : next)}>
         <SelectTrigger id={id} className="w-full">

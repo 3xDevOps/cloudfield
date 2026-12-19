@@ -23,11 +23,11 @@ export function ModeControl({
   const reasons = modes.flatMap(({ value: mode }) => (refused[mode] ? [{ mode, ...refused[mode] }] : []))
   const chosen = modes.find((mode) => mode.value === value)
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label asChild>
         <p id={`${id}-label`}>{label}</p>
       </Label>
-      <RadioPills aria-labelledby={`${id}-label`} value={value ?? ''} onValueChange={(next) => onChange(next as LaunchMode)} className="w-full flex-wrap">
+      <RadioPills aria-labelledby={`${id}-label`} value={value ?? ''} onValueChange={(next) => onChange(next as LaunchMode)}>
         {modes.map((mode) => {
           const refusal = refused[mode.value]
           const item = (
@@ -36,7 +36,6 @@ export function ModeControl({
               value={mode.value}
               disabled={Boolean(refusal)}
               aria-describedby={refusal ? `${id}-${mode.value}-description ${id}-${mode.value}-reason` : `${id}-${mode.value}-description`}
-              className="disabled:cursor-not-allowed disabled:opacity-50"
             >
               {mode.label}
               <span id={`${id}-${mode.value}-description`} hidden>{mode.description}</span>

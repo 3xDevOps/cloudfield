@@ -20,7 +20,7 @@ describe('ShareControl', () => {
     const availableLine = screen.getByText('You and your Assistant.')
     expect(unavailableLine.className).toBe(availableLine.className)
     for (let node: HTMLElement | null = unavailableLine; node; node = node.parentElement) expect(node.className).not.toMatch(/opacity/)
-    expect(screen.getByRole('radio', { name: 'Private' }).className).toContain('disabled:opacity-50')
+    expect(screen.getByRole('radio', { name: 'Private' }).className).toContain('disabled:opacity-muted')
   })
 
   it('names why an entry cannot be shared', () => {

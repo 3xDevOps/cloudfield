@@ -14,13 +14,16 @@ export function Radio({ className, ...props }: React.ComponentProps<typeof Radio
       className={cn(
         focusRing,
         coarseHitArea,
-        'grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas transition-colors duration-100 motion-reduce:transition-none',
-        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-action',
+        'grid size-4 shrink-0 place-items-center rounded-full border-[1.5px] border-control transition-colors motion-reduce:transition-none',
+        'disabled:cursor-not-allowed disabled:opacity-muted data-[state=checked]:border-action data-[state=checked]:bg-action',
         className,
       )}
       {...props}
     >
-      <RadioGroupPrimitive.Indicator className="size-2 rounded-full bg-action" />
+      <RadioGroupPrimitive.Indicator
+        forceMount
+        className="size-1.5 rounded-full bg-on-accent transition-[opacity,scale] duration-200 ease-enter data-[state=unchecked]:scale-50 data-[state=unchecked]:opacity-0 data-[state=unchecked]:duration-instant motion-reduce:transition-none"
+      />
     </RadioGroupPrimitive.Item>
   )
 }

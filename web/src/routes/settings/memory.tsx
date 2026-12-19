@@ -6,7 +6,7 @@ import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { EmptyState } from '@/components/ui/empty-state'
 import { FailureCallout } from '@/components/ui/failure-callout'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { InsetList } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
@@ -243,7 +243,7 @@ function MemoryBody({ client }: { client: Api }) {
         {list.length > 0 && (
           <div className="flex flex-col gap-1">
             <label htmlFor={searchID} className="sr-only">Search preferences</label>
-            <Input id={searchID} type="search" placeholder="Search preferences" value={query} onChange={(event) => setQuery(event.target.value)} />
+            <SearchField id={searchID} placeholder="Search preferences" value={query} onChange={(event) => setQuery(event.target.value)} />
           </div>
         )}
         {skeleton && load.kind === 'loading' && (

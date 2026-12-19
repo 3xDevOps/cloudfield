@@ -13,7 +13,6 @@ import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Radio, RadioGroup } from '@/components/ui/radio'
-import { SectionLabel } from '@/components/ui/section-label'
 import { IconSwap } from '@/components/ui/text-swap'
 import { ApiError, codeNotFound, type Api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
@@ -204,7 +203,7 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
 
   return (
     <section aria-label="Invitations" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h2" id={invitationsID} tabIndex={-1} className="flex items-center gap-1.5 outline-none">Invitations <CountBadge>{shown.length}</CountBadge></SectionLabel>
+      <h2 id={invitationsID} tabIndex={-1} className="flex items-center gap-1.5 text-title outline-none">Invitations <CountBadge>{shown.length}</CountBadge></h2>
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
       {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
       {shown.length > 0 && (
@@ -397,7 +396,7 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
         <DialogTitle>Invite a member</DialogTitle>
         <DialogDescription>They join by signing in with GitHub. You also get a link to send them.</DialogDescription>
       </DialogHeader>
-      <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-4">
         <FormField
           label={by === 'login' ? 'GitHub username' : 'Email of their GitHub account'}
           error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
@@ -468,7 +467,7 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
 export function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: string; onChange: (value: string) => void }) {
   return (
     <span className="relative flex min-w-0">
-      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-ui text-muted">@</span>
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-ui text-muted">@</span>
       <Input
         ref={ref}
         {...props}
@@ -476,7 +475,7 @@ export function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<Compone
         autoCapitalize="none"
         spellCheck={false}
         placeholder="octocat"
-        className="pl-5"
+        className="pl-6"
         value={value}
         onBlur={onBlur}
         onChange={(e) => onChange(/^@|github\.com\//i.test(e.target.value.trim()) ? githubLoginOf(e.target.value) ?? e.target.value : e.target.value)}

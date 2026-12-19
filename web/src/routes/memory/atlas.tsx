@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Network, Search, X } from '@/components/icons'
+import { ArrowLeft, Network, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import type { MemoryItem, MemoryKind } from '@/lib/types'
 import { clusters, connections } from '@/routes/memory/connections'
@@ -59,12 +59,9 @@ export function Atlas({ items, initialKind, onOpen }: {
   return (
     <div className="space-y-3 py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex min-w-0 flex-1 basis-56 items-center">
-          <Search aria-hidden className="absolute left-2 size-4 text-muted" />
-          <Input type="search" aria-label="Search map" placeholder="Search map" className="pr-9 pl-8 coarse:pr-12 [&::-webkit-search-cancel-button]:appearance-none"
-            value={query} onChange={(e) => search(e.target.value)} />
+        <SearchField aria-label="Search map" placeholder="Search map" className="flex-1 basis-56" value={query} onChange={(e) => search(e.target.value)}>
           {query && <Button variant="ghost" size="icon-sm" label="Clear map search" className="absolute right-0.5" onClick={() => search('')}><X /></Button>}
-        </div>
+        </SearchField>
         {!needle && (
           <RadioPills aria-label="Group by" value={files ? 'file' : 'kind'} onValueChange={(value) => {
             setFiles(value === 'file')

@@ -137,7 +137,7 @@ export function PushStep({ p }: { p: Publish }) {
           <CollapsibleContent>
             <div className="mt-1 grid min-w-0 gap-3 rounded-panel border border-seam bg-chrome p-3">
               <fieldset disabled={p.busy} className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,3fr)_minmax(0,5fr)_minmax(0,4fr)]">
-                <div className="grid min-w-0 gap-1">
+                <div className="grid min-w-0 gap-1.5">
                   <Label htmlFor={`${ids}-remote`}>Push remote</Label>
                   <Select
                     value={push.remote}
@@ -158,7 +158,7 @@ export function PushStep({ p }: { p: Publish }) {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="grid min-w-0 gap-1">
+                <div className="grid min-w-0 gap-1.5">
                   <Label htmlFor={`${ids}-url`}>Writable push URL</Label>
                   <Select value={push.repository} onValueChange={(repository) => p.changePushTarget({ repository })}>
                     <SelectTrigger id={`${ids}-url`} className="min-w-0" disabled={!urls.length}>
@@ -200,7 +200,7 @@ export function PushStep({ p }: { p: Publish }) {
           <Attest checked={opens} disabled={p.busy} onChange={p.togglePR}>Open a pull request</Attest>
         )}
         {(advanced || opens) && (
-          <fieldset aria-label="GitHub pull request" disabled={p.busy || p.uncertain} className={advanced ? 'grid min-w-0 gap-3 sm:grid-cols-2' : 'grid min-w-0 gap-3'}>
+          <fieldset aria-label="GitHub pull request" disabled={p.busy || p.uncertain} className={advanced ? 'grid min-w-0 gap-4 sm:grid-cols-2' : 'grid min-w-0 gap-4'}>
             {advanced && (
               <FormField label="PR repository (owner/name)">
                 <Input value={target.repository} onChange={(event) => p.changeTarget('repository', event.target.value)} />
@@ -241,7 +241,7 @@ export function PushStep({ p }: { p: Publish }) {
         {advanced && found && !pr && !found.result.error && <p className="text-ui-sm text-muted">No existing PR for this exact repository, base and head.</p>}
       </section>
       {opens && p.targetComplete && (
-        <div className="grid min-w-0 gap-3">
+        <div className="grid min-w-0 gap-4">
           <FormField label="PR title" help={p.title.trim() ? undefined : 'A pull request needs a title.'}>
             <Input value={p.title} disabled={p.busy} onChange={(event) => p.setTitle(event.target.value)} />
           </FormField>

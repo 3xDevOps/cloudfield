@@ -69,14 +69,12 @@ export const surface = 'rounded-panel border border-transparent bg-raised text-t
 /** A text field shows focus by its ring and the caret, never the sky outline; forced colours paint the hidden one. */
 export const fieldFocus = 'focus-visible:outline-hidden focus-visible:shadow-field-focus focus-visible:transition-none'
 
-/** Composed by `Input`, `Textarea`, `SelectTrigger` and `PopoverFieldTrigger`; only the sidebar's Search bar wears it by hand.
- * A text field adds `fieldFocus`; anything else adds `focusRing`. */
+/** A text field adds `fieldFocus`; anything else drawn as a field adds `focusRing`. */
 export const field = cn(
-  'h-7 w-full rounded-control border border-transparent bg-canvas px-2 py-0 text-ui text-text shadow-field hover:shadow-field-hover coarse:h-11',
+  'h-8 w-full rounded-control border border-transparent bg-canvas px-2.5 py-0 text-ui text-text shadow-field transition-shadow hover:shadow-field-hover motion-reduce:transition-none coarse:h-11',
   'focus-visible:shadow-field-focus focus-visible:transition-none',
-  'placeholder:text-muted aria-[invalid=true]:shadow-field-invalid',
-  'disabled:cursor-not-allowed disabled:opacity-50',
-  'read-only:cursor-default read-only:bg-chrome read-only:text-muted',
+  'placeholder:text-icon-faint aria-[invalid=true]:shadow-field-invalid',
+  'disabled:cursor-not-allowed disabled:opacity-muted disabled:shadow-field read-only:cursor-default',
 )
 
 /** A random id. crypto.randomUUID exists only in a secure context; a phone on plain HTTP lacks it. */

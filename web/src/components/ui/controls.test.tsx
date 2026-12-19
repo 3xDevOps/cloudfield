@@ -191,19 +191,23 @@ test('segmented tabs carry their look for the trigger styles', () => {
   expect(screen.getByRole('tablist').getAttribute('data-look')).toBe('segmented')
 })
 
-test('a form field labels its control and describes it with help and error', () => {
-  render(
-    <FormField label="Branch" help="Created from main." error="Already taken.">
+test('a form field describes its control with its help, and an error takes the help line', () => {
+  const { rerender } = render(
+    <FormField label="Branch" help="Created from main.">
       <Input />
     </FormField>,
   )
   const input = screen.getByRole('textbox', { name: 'Branch' })
+  const described = () => (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent)
+  expect(described()).toEqual(['Created from main.'])
+  rerender(
+    <FormField label="Branch" help="Created from main." error="Already taken.">
+      <Input />
+    </FormField>,
+  )
   expect(input.getAttribute('aria-invalid')).toBe('true')
-  const described = (input.getAttribute('aria-describedby') ?? '').split(' ')
-  expect(described.map((id) => document.getElementById(id)?.textContent)).toEqual([
-    'Created from main.',
-    'Already taken.',
-  ])
+  expect(described()).toEqual(['Already taken.'])
+  expect(screen.queryByText('Created from main.')).toBeNull()
 })
 
 test('a form field without help or error describes nothing', () => {
@@ -217,10 +221,10 @@ test('a form field without help or error describes nothing', () => {
   expect(textarea.getAttribute('aria-invalid')).toBeNull()
 })
 
-test('fields are 28px on canvas, and 44px on a coarse pointer', () => {
+test('fields are 32px on canvas, and 44px on a coarse pointer', () => {
   render(<Input aria-label="Name" />)
   const input = screen.getByRole('textbox', { name: 'Name' }).className
-  for (const token of ['h-7', 'coarse:h-11', 'bg-canvas', 'shadow-field', 'rounded-control']) {
+  for (const token of ['h-8', 'coarse:h-11', 'bg-canvas', 'shadow-field', 'rounded-control']) {
     expect(input).toContain(token)
   }
 })

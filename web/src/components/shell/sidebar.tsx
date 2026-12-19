@@ -19,7 +19,7 @@ import { useDrag } from '@/lib/hooks'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
 import { surfaces } from '@/lib/surfaces'
-import { cn, field, focusRing } from '@/lib/utils'
+import { cn, focusRing } from '@/lib/utils'
 import { askingByWorkspace, useAttention } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore } from '@/store'
@@ -241,7 +241,7 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
           variant="ghost"
           hint={`Search / ${shortcutLabel('palette')}`}
           onClick={() => togglePalette(true)}
-          className={cn(field, 'min-w-20 flex-1 justify-start font-normal')}
+          className="h-(--row-height) min-w-20 flex-1 justify-start border border-transparent bg-canvas px-2.5 font-normal text-icon-faint shadow-thumb coarse:h-11"
         >
           <Search />
           {/* The shortcut wraps onto the clipped second line when it and the label do not both fit. */}

@@ -151,7 +151,7 @@ function EffortRow({ option, sending, onChoose }: { option: ConfigOption; sendin
             value={choice.value}
             aria-busy={choice.value === sending || undefined}
             aria-describedby={choice.description ? `${label}-${index}` : undefined}
-            className="h-6 px-2 text-ui-sm coarse:justify-center coarse:px-1"
+            className="coarse:justify-center coarse:px-1"
             onPointerEnter={() => setPointed(choice.value)}
             onFocus={() => {
               setPointed(choice.value)

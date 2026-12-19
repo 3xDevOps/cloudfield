@@ -2,7 +2,6 @@ import { useId } from 'react'
 import { Label } from '@/components/ui/label'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import type { Permission } from '@/lib/types'
-import { cn } from '@/lib/utils'
 
 export const permissionFeature = 'permission'
 
@@ -32,7 +31,7 @@ export function PermissionControl({ value, onChange, disabled = false }: { value
   const id = useId()
   const detail = permissions.find((p) => p.value === value)?.detail
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label asChild>
         <p id={`${id}-label`}>Permission</p>
       </Label>
@@ -42,13 +41,11 @@ export function PermissionControl({ value, onChange, disabled = false }: { value
         value={value}
         onValueChange={(next) => onChange(next as Permission)}
         disabled={disabled}
-        className="w-full flex-wrap"
       >
         {permissions.map((permission) => (
           <RadioPillsItem
             key={permission.value}
             value={permission.value}
-            className={cn('disabled:cursor-not-allowed disabled:opacity-50', permission.value === 'root' && 'data-[state=checked]:border-state-needs-you')}
           >
             {permission.label}
           </RadioPillsItem>

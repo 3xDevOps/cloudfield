@@ -120,7 +120,6 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         aria-label="Automatic updates"
         value={status.auto_update_note ? '' : current}
         aria-busy={busy}
-        className="max-w-full flex-wrap"
         onKeyDownCapture={(e) => {
           if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') arrowing.current = true
         }}
@@ -128,7 +127,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
       >
         {modes.map((m) => (
           // aria-disabled rather than disabled, so a save keeps focus on the pill it came from.
-          <RadioPillsItem key={m} value={m} aria-disabled={busy} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
+          <RadioPillsItem key={m} value={m} aria-disabled={busy} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted">
             {autoUpdateLabel[m]}
           </RadioPillsItem>
         ))}

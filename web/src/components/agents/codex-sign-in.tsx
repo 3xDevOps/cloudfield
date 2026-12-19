@@ -103,7 +103,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
         }} />}
         {key && here && (
           <>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-key`}>OpenAI API key</Label>
               <Input
                 ref={bindInput}

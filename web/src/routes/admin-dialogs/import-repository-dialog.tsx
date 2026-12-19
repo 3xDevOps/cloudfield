@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { Workspace, WorkspaceImportResult, WorkspaceMirrorAuth } from '@/lib/types'
+import { field } from '@/lib/utils'
 import { useStore } from '@/store'
 
 export function ImportRepositoryDialog({ client, onClose, onImported }: { client: Api; onClose: () => void; onImported: (workspace?: Workspace) => void }) {
@@ -89,15 +90,15 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
       <DialogHeader><DialogTitle>Import repository</DialogTitle><DialogDescription>Create a workspace from a Git URL, then review the commit for new sessions. No local clone needed.</DialogDescription></DialogHeader>
       <form id="import-repository" className="min-h-0 space-y-3 overflow-y-auto px-1" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <fieldset disabled={busy || !!result?.created || uncertain} className="space-y-3">
-          <Label className="block space-y-1">Workspace name<Input value={name} onChange={(event) => setName(event.target.value)} required /></Label>
-          <Label className="block space-y-1">Source URL<Input value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://github.com/upstream/repository.git" required /></Label>
-          <Label className="block space-y-1">Source / base branch<Input value={base} onChange={(event) => setBase(event.target.value)} required /></Label>
-          <Label className="block space-y-1">Checkout Origin (optional)<Input value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="Leave blank for no push destination" /></Label>
+          <Label className="space-y-1.5">Workspace name<Input value={name} onChange={(event) => setName(event.target.value)} required /></Label>
+          <Label className="space-y-1.5">Source URL<Input value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://github.com/upstream/repository.git" required /></Label>
+          <Label className="space-y-1.5">Source / base branch<Input value={base} onChange={(event) => setBase(event.target.value)} required /></Label>
+          <Label className="space-y-1.5">Checkout Origin (optional)<Input value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="Leave blank for no push destination" /></Label>
           <p className="text-ui-sm text-muted">Use credential-free URLs. Origin is a separate checkout push destination, never inferred from the read-only source. Publishing requires your own native Git/gh credentials and upstream permission; a deploy key here grants read access only. Use a writable fork or leave Origin blank.</p>
-          <Label className="block space-y-1">Source authentication<select className="h-9 w-full rounded border bg-canvas px-2" value={auth} onChange={(event) => setAuth(event.target.value as WorkspaceMirrorAuth)}><option value="public">Public HTTPS</option><option value="deploy-key">Read-only deploy key</option></select></Label>
+          <Label className="space-y-1.5">Source authentication<select className={field} value={auth} onChange={(event) => setAuth(event.target.value as WorkspaceMirrorAuth)}><option value="public">Public HTTPS</option><option value="deploy-key">Read-only deploy key</option></select></Label>
           {auth === 'deploy-key' && <>
             <p className="text-ui-sm text-muted">Use GitHub HTTPS or a generic ssh:// source. Import generates a public deploy key without fetching. A repository administrator must install it read-only at the source, then choose Fetch branch and review the commit. Generic SSH requires known_hosts verified with the host administrator, not a blindly trusted scan. Do not reconfigure after installing the key: reconfiguration rotates it.</p>
-            <Label className="block space-y-1">Pinned known_hosts (required for generic SSH)<Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} className="font-code text-ui-sm" /></Label>
+            <Label className="space-y-1.5">Pinned known_hosts (required for generic SSH)<Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} className="font-code text-ui-sm" /></Label>
           </>}
         </fieldset>
         {error && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{error}</p>}

@@ -7,7 +7,6 @@ import { Callout } from '@/components/ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CountBadge } from '@/components/ui/count-badge'
 import { EmptyState } from '@/components/ui/empty-state'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
@@ -31,7 +30,7 @@ function RulesGroup({ title, count, lead, children }: { title: string; count?: n
   return (
     <section aria-label={count === undefined ? title : `${title}, ${count} rules`} className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center gap-2">
-        <SectionLabel as="h3" id={id} tabIndex={-1} className="outline-none">{title}</SectionLabel>
+        <h3 id={id} tabIndex={-1} className="text-title outline-none">{title}</h3>
         {count !== undefined && <CountBadge>{count}</CountBadge>}
       </div>
       {lead}
@@ -249,7 +248,7 @@ function RulesBody({ client }: { client: Api }) {
       {groups.off.length > 0 && (
         <section aria-label={`Off, ${groups.off.length} rules`}>
           <Collapsible open={offOpen} onOpenChange={setOffOpen}>
-            <CollapsibleTrigger className="w-auto"><SectionLabel as="h3">Off</SectionLabel><CountBadge>{groups.off.length}</CountBadge></CollapsibleTrigger>
+            <CollapsibleTrigger className="w-auto"><h3 className="text-title">Off</h3><CountBadge>{groups.off.length}</CountBadge></CollapsibleTrigger>
             <CollapsibleContent className="pt-2"><ul className={box}>{groups.off.map(row)}</ul></CollapsibleContent>
           </Collapsible>
         </section>

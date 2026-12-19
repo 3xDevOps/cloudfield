@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Linear, Search } from '@/components/icons'
+import { Linear } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { PageBody } from '@/components/ui/page-body'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
@@ -140,11 +140,7 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
         <PageBody width="xl" className="gap-4">
           {mobile && subtitle && <p className="-mt-1 text-ui-sm text-muted">{subtitle}</p>}
           {filters && <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <label className="relative min-w-0 flex-[1_1_16rem]">
-              <span className="sr-only">Search issues</span>
-              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted" />
-              <Input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Search by title" className="w-full pl-7" />
-            </label>
+            <SearchField aria-label="Search issues" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Search by title" className="flex-[1_1_16rem]" />
             <Select value={team} onValueChange={setTeam}>
               <SelectTrigger aria-label="Team" className="w-40 max-sm:flex-1">
                 <SelectValue />

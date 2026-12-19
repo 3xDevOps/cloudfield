@@ -267,7 +267,7 @@ function OptionTile({ runID, choice, picked, recommended }: { runID: string; cho
         target?.focus()
         target?.click()
       }}
-      className="h-auto min-h-11 w-full justify-start gap-3 rounded-panel bg-raised px-2 py-2 text-left whitespace-normal data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft coarse:h-auto"
+      className="h-auto min-h-11 w-full justify-start gap-3 rounded-panel bg-raised px-2 py-2 text-left text-ui whitespace-normal ring-1 ring-seam hover:bg-hover data-[state=checked]:ring-[1.5px] data-[state=checked]:ring-text/55 coarse:h-auto"
     >
       {choice.pictures.desktop.length + choice.pictures.phone.length > 0 && (
         <span className="hidden h-16 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @3xl:block">

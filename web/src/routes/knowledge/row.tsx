@@ -145,7 +145,7 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-[1_1_18rem] flex-col gap-1.5">
             {mode === 'edit'
-              ? <Textarea aria-label="Rule text" className="font-code" value={text} rows={Math.min(12, text.split('\n').length + 1)} disabled={busy} onChange={(e) => setText(e.target.value)} />
+              ? <Textarea aria-label="Rule text" className="max-h-64 font-code" value={text} rows={Math.min(12, text.split('\n').length + 1)} disabled={busy} onChange={(e) => setText(e.target.value)} />
               : <pre id={`rule-${item.id}`} className="rounded-control bg-chrome px-2.5 py-2 font-code text-ui-sm break-words whitespace-pre-wrap text-text [tab-size:4]">{item.body}</pre>}
             <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm text-muted">
               <Badge>{scopeLabel(item, names)}</Badge>

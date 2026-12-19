@@ -137,7 +137,7 @@ export function WorkflowView({ runID, agentID, workflow, live, loading, script, 
         const own = rows.filter((row) => (row.phase ?? 0) === phase.index)
         return (
           <section key={phase.index} className="flex flex-col gap-1">
-            <SectionLabel as="h3" className="mt-2"><span className="text-text">{at + 1}. {phase.title}</span>{own.length > 0 ? ` · ${doneOf(own)} done` : live && ' · Not started'}</SectionLabel>
+            <h3 className="mt-2 text-ui-sm font-medium text-muted"><span className="text-text">{at + 1}. {phase.title}</span>{own.length > 0 ? ` · ${doneOf(own)} done` : live && ' · Not started'}</h3>
             {list(own)}
           </section>
         )

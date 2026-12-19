@@ -130,12 +130,12 @@ export function WorkspaceSettingsDialog({
             </p>
           </div>
           {branchPrefix !== undefined && (
-            <div className="min-w-0 space-y-1 text-ui">
+            <div className="min-w-0 space-y-1.5 text-ui">
               <Label htmlFor="workspace-branch-prefix">Session branch prefix</Label>
               <Input
                 ref={prefixField}
                 id="workspace-branch-prefix"
-                className="font-code placeholder:font-sans aria-[invalid=true]:focus-visible:outline-state-failed"
+                className="font-code placeholder:font-sans"
                 value={branchPrefix}
                 placeholder="No prefix"
                 autoCapitalize="none"
@@ -160,7 +160,7 @@ export function WorkspaceSettingsDialog({
               </p>
             </div>
           )}
-          <div className="min-w-0 space-y-1 text-ui">
+          <div className="min-w-0 space-y-1.5 text-ui">
             <Label htmlFor="workspace-steer">Who may message others&apos; runs</Label>
             <Select
               value={steerOthers || everyone}

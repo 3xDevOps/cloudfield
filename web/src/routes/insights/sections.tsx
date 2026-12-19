@@ -6,7 +6,6 @@ import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatTile } from '@/components/ui/stat-tile'
 import { money } from '@/lib/format'
@@ -19,7 +18,7 @@ import { agentLabel, duration, outcome, percent, plural, sinceLabel, tokens, typ
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h2">{title}</SectionLabel>
+      <h2 className="text-title">{title}</h2>
       {children}
     </section>
   )

@@ -107,7 +107,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
       ? ''
       : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor="launch-login">Login</Label>
       <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
         <SelectTrigger id="launch-login" className="w-full min-w-0">

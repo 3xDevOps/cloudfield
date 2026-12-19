@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
 import { PageBody } from '@/components/ui/page-body'
-import { SectionLabel } from '@/components/ui/section-label'
 import { ViewHeader } from '@/components/view-header'
 import { WorkspaceEnvironmentSection } from '@/components/workspace-environment'
 import { WorkspaceRepository } from '@/components/workspace-repository'
@@ -85,7 +84,7 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <PageBody>
           <section aria-label="Repository" className="flex min-w-0 flex-col gap-2">
-            <SectionLabel as="h2">Repository</SectionLabel>
+            <h2 className="text-title">Repository</h2>
             <div className="rounded-panel border border-seam p-4">
               <WorkspaceRepository
                 key={workspace.id}

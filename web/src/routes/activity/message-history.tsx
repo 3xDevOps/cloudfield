@@ -1,11 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { MessageSquare, Search } from '@/components/icons'
+import { MessageSquare } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import type { Api } from '@/lib/api'
 import { useDelayed } from '@/lib/hooks'
 import type { RunMessage } from '@/lib/types'
@@ -81,17 +81,13 @@ export function MessageHistory({
   return (
     <>
       <div className="flex shrink-0 items-center gap-2 border-b border-seam px-4 py-2">
-        <label className="relative flex min-w-0 flex-1 items-center">
-          <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted" />
-          <Input
-            type="search"
-            aria-label="Search agent messages"
-            placeholder="Search messages"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="pl-7"
-          />
-        </label>
+        <SearchField
+          aria-label="Search agent messages"
+          placeholder="Search messages"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className="flex-1"
+        />
         <span className="shrink-0 text-ui-sm text-muted tabular-nums">
           {shown.length} of {messages.length}{more ? '+' : ''}
         </span>

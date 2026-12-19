@@ -95,7 +95,7 @@ export function TemplateForm({
         </DialogHeader>
         <form
           id="template-save"
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault()
             onSave(draft)
@@ -138,8 +138,8 @@ export function TemplateForm({
               Agents did not load: {agentsError}
             </Callout>
           )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor="template-harness">Agent</Label>
               <Select value={harness} onValueChange={(value) => {
                 setHarness(value)
@@ -158,7 +158,7 @@ export function TemplateForm({
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor="template-mode">Mode</Label>
               <Select value={mode} onValueChange={(value) => {
                 setMode(value)

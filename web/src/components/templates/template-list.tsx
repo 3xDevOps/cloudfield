@@ -1,10 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { modeLabel } from '@/components/launch/modes'
-import { Clock, Search } from '@/components/icons'
+import { Clock } from '@/components/icons'
 import { matchesSearch } from '@/components/templates/placeholders'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import type { Schedule, Template } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
@@ -70,10 +70,8 @@ export function TemplateList({
   }
   return (
     <div className={cn('flex min-h-0 flex-col gap-2', className)}>
-      <div className="relative shrink-0">
-        <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted" />
-        <Input
-          type="search"
+      <SearchField
+          className="shrink-0 [&>input]:pr-14"
           data-template-search=""
           autoFocus={autoFocus}
           aria-label="Search templates"
@@ -92,12 +90,11 @@ export function TemplateList({
               moveTo(focusable)
             }
           }}
-          className="pr-14 pl-7 [&::-webkit-search-cancel-button]:hidden"
-        />
-        <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-ui-sm text-muted tabular-nums">
+      >
+        <span className="pointer-events-none absolute right-2.5 text-ui-sm text-icon-faint tabular-nums">
           {query.trim() ? `${visible.length} of ${templates.length}` : templates.length}
         </span>
-      </div>
+      </SearchField>
       <span id={scheduledID} hidden>Scheduled</span>
       <div id={listID} role="listbox" aria-label="Templates" className="relative -mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto px-1 pb-1">
         <SlidingIndicator activeKey={visible.some((t) => t.name === selected) ? selected : undefined} className="rounded-control bg-selection" />

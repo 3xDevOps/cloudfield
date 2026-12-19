@@ -78,7 +78,7 @@ export function EntryEditor({ initial, phone, onSave, onCancel, onShowNew, nameF
     <form className="flex min-w-0 flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void save() }}>
       {nameField}
       <label htmlFor={id} className="sr-only">Body</label>
-      <Textarea id={id} value={body} onChange={(event) => setBody(event.target.value)} className="max-h-[calc(24lh+1rem)] min-h-40 font-code field-sizing-content" />
+      <Textarea id={id} value={body} onChange={(event) => setBody(event.target.value)} className="max-h-[calc(24lh+1rem)] min-h-40 font-code" />
       {bytes >= maxBytes * 0.75 && <p className={cn('text-ui-sm tabular-nums', over ? 'text-state-failed' : 'text-muted')}>{`${kib(bytes)} of 8 KiB`}</p>}
       {over && <p className="text-ui-sm text-state-failed">Entries are at most 8 KiB.</p>}
       {error && (

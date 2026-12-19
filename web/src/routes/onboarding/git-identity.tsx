@@ -72,7 +72,7 @@ export function GitIdentityForm({ client, caps, draft }: { client: Api; caps: Ca
       }}
     >
       <p className="text-ui text-muted">Commits your agents make are authored as this name and email.</p>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
         <FormField label="Name">
           <Input
             value={name}

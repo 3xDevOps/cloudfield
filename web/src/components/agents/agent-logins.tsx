@@ -260,6 +260,7 @@ export function SwitchRow({ label, loginName, detail, disabled, checked, pending
       <span className={loginName ? 'contents' : 'flex shrink-0 items-center gap-2'}>
         {pending && <span className={loginName ? 'col-span-2 row-start-2' : undefined}><Pending label="Saving…" /></span>}
         <Switch
+          size="compact"
           id={id}
           checked={checked}
           disabled={disabled !== undefined}

@@ -203,7 +203,7 @@ function Edit({ watch, client }: { watch: Watch; client: Api }) {
           </div>
         ))}
       </fieldset>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
         <FormField label="Label" help="Shown instead of the target's title.">
           <Input value={form.label} maxLength={120} disabled={busy} placeholder={watch.target_title} onChange={(event) => setForm({ ...form, label: event.target.value })} />
         </FormField>

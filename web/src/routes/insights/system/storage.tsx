@@ -3,7 +3,6 @@ import { TriangleAlert } from '@/components/icons'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { formatBytes, nearDiskLimit } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { DiskSession, DiskUsage } from '@/lib/types'
@@ -18,7 +17,7 @@ function known(bytes: number | undefined): string {
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <SectionLabel as="h3">{title}</SectionLabel>
+      <h3 className="text-title">{title}</h3>
       {children}
     </div>
   )

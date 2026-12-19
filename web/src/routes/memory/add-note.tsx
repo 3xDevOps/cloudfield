@@ -142,8 +142,8 @@ export function Composer({
       <p id={`${id}-note`} className="sr-only">The first line is the title, at most 120 bytes; the note holds at most 1024 bytes.</p>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span id={`${id}-kind`} className="shrink-0 text-ui-sm text-muted">Kind</span>
-        <RadioPills className="max-w-full flex-wrap" aria-labelledby={`${id}-kind`} value={kind} onValueChange={(value) => setKind(value as MemoryAddParams['kind'])}>
-          {writableKinds.map((k) => <RadioPillsItem key={k} value={k} className="h-6 px-2 text-ui-sm coarse:px-2">{kindLabel[k]}</RadioPillsItem>)}
+        <RadioPills aria-labelledby={`${id}-kind`} value={kind} onValueChange={(value) => setKind(value as MemoryAddParams['kind'])}>
+          {writableKinds.map((k) => <RadioPillsItem key={k} value={k}>{kindLabel[k]}</RadioPillsItem>)}
         </RadioPills>
       </div>
       <Collapsible defaultOpen={Boolean(replaces?.files?.length)}>

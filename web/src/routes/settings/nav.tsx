@@ -1,6 +1,6 @@
 import { type RefObject, useId, useRef, useState } from 'react'
 import { ChevronRight } from '@/components/icons'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { ListRow } from '@/components/ui/list-row'
 import { SectionLabel } from '@/components/ui/section-label'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
@@ -37,9 +37,8 @@ export function SettingsNav({ input, shown, visible, current, phone, onSearch }:
     <nav aria-label="Settings" className="relative flex min-w-0 flex-col gap-3 p-3">
       <SlidingIndicator activeKey={current} className="rounded-control bg-selection" />
       <div role="search" className="flex flex-col gap-1">
-        <Input
+        <SearchField
           ref={input}
-          type="search"
           aria-label="Search settings"
           placeholder="Search settings"
           value={query}

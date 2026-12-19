@@ -207,7 +207,7 @@ function DaemonRow({ client }: { client: Api }) {
           }}
         >
           {editable ? (
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-4 sm:grid-cols-2">
               <FormField label="Server"><Input value={server} onChange={(e) => setServer(e.target.value)} /></FormField>
               <FormField label="Repository"><Input value={repo} onChange={(e) => setRepo(e.target.value)} /></FormField>
             </div>

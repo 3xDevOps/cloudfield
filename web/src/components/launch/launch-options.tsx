@@ -218,7 +218,7 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
   disabled?: boolean
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label htmlFor="launch-branch">New branch name</Label>
       <Input
         id="launch-branch"

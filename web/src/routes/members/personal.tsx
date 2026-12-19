@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { Input } from '@/components/ui/input'
-import { SectionLabel } from '@/components/ui/section-label'
 import { api, type Api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { reopen, useFailure, useReopenHost } from '@/components/failure'
@@ -68,7 +67,7 @@ export function ProfileDialog({ open, onOpenChange, client = api }: { open: bool
           {caps.hasMethod('member.color') && <ColorPicker client={client} self={self.id} current={color ?? ''} />}
           {caps.hasMethod('member.git') && (
             <section aria-label="Git identity" className="flex min-w-0 flex-col gap-2">
-              <SectionLabel as="h3">Git identity</SectionLabel>
+              <h3 className="text-title">Git identity</h3>
               <GitIdentityForm client={client} caps={caps} />
             </section>
           )}
@@ -119,7 +118,7 @@ function DisplayNameForm({ client, self, current, reopened }: { client: Api; sel
         save()
       }}
     >
-      <SectionLabel as="h3">Display name</SectionLabel>
+      <h3 className="text-title">Display name</h3>
       <p className="text-ui-sm text-muted">Shown to teammates on your avatar, sessions and messages.</p>
       <div className="flex min-w-0 items-center gap-2">
         <Input
@@ -158,7 +157,7 @@ function ColorPicker({ client, self, current }: { client: Api; self: string; cur
   }
   return (
     <section aria-label="Your colour" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h3">Colour</SectionLabel>
+      <h3 className="text-title">Colour</h3>
       <p className="text-ui-sm text-muted">Rings your avatar wherever your presence and sessions appear.</p>
       <div className="flex flex-wrap items-center gap-1">
         {presetColors.map((color) => (

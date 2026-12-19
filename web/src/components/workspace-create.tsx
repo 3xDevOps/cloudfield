@@ -99,8 +99,8 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
           : <p className="text-ui-sm text-muted">This gateway cannot create workspaces.</p>}
       </div>}
     </div>
-    {choice === 'local' && (caps.hasLocal('link.repo') ? <form aria-label="Create workspace" className="flex flex-col gap-3 border-t border-seam pt-3" onSubmit={(event) => { event.preventDefault(); void create() }}>
-      <fieldset disabled={busy || uncertain} className="grid gap-3 sm:grid-cols-2">
+    {choice === 'local' && (caps.hasLocal('link.repo') ? <form aria-label="Create workspace" className="flex flex-col gap-4 border-t border-seam pt-3" onSubmit={(event) => { event.preventDefault(); void create() }}>
+      <fieldset disabled={busy || uncertain} className="grid gap-4 sm:grid-cols-2">
         <FormField label="Workspace name"><Input value={name} onChange={(event) => setName(event.target.value)} required /></FormField>
         <FormField label="Base branch" help="The branch that already exists in your clone. Nothing is uploaded until you push it."><Input value={base} onChange={(event) => setBase(event.target.value)} required /></FormField>
       </fieldset>

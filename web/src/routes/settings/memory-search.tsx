@@ -1,9 +1,8 @@
 import { type ReactNode, useEffect, useId, useState } from 'react'
-import { Search } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { SectionLabel } from '@/components/ui/section-label'
 import type { Api } from '@/lib/api'
@@ -23,14 +22,11 @@ export function MemorySearchBox({ onQuery }: { onQuery: (query: string) => void 
     return () => clearTimeout(timer)
   }, [text, onQuery])
   return (
-    <div id="memory-search" role="search" className="relative min-w-0">
-      <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted" />
-      <Input
-        type="search"
+    <div id="memory-search" role="search" className="min-w-0">
+      <SearchField
         aria-label={label}
         placeholder={label}
         value={text}
-        className="pl-7"
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || text === '') return

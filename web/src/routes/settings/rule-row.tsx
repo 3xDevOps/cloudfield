@@ -315,7 +315,7 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
         {showSwitch && (
           <label className="-my-2 -mr-2 flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-end gap-2 rounded-control px-2 text-ui-sm text-muted hover:bg-hover">
             {on ? 'On' : 'Off'}
-            <Switch data-rule-switch={rule.id} checked={on} disabled={busy} aria-labelledby={wordsID} aria-describedby={captionID} onCheckedChange={(next) => void setState(next)} />
+            <Switch size="compact" data-rule-switch={rule.id} checked={on} disabled={busy} aria-labelledby={wordsID} aria-describedby={captionID} onCheckedChange={(next) => void setState(next)} />
           </label>
         )}
       </div>}

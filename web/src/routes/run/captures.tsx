@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Annotate } from '@/components/focus/annotate'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
 import { runLabel } from '@/lib/status'
 import type { DevArtifact, EvidencePacket, EvidencePatchResult, EvidenceTranscriptResult } from '@/lib/types'
@@ -245,11 +249,13 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                       {packet.expires_at && <p className="mt-1 text-ui-xs text-muted">Capture expires {when(packet.expires_at)}.</p>}
                       {packet.availability === 'expired' && <p role="status" className="mt-1 text-ui-sm text-state-failed">This packet has expired. Retained bytes are no longer available.</p>}
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1" role="tablist" aria-label="Capture views">
-                      <Button type="button" size="sm" variant={view === 'summary' ? 'secondary' : 'ghost'} role="tab" aria-selected={view === 'summary'} onClick={() => setView('summary')}>Summary</Button>
-                      <Button type="button" size="sm" variant={view === 'patch' ? 'secondary' : 'ghost'} role="tab" aria-selected={view === 'patch'} onClick={() => void loadPatch()}>Patch</Button>
-                      <Button type="button" size="sm" variant={view === 'transcript' ? 'secondary' : 'ghost'} role="tab" aria-selected={view === 'transcript'} onClick={() => void loadTranscript()}>Transcript</Button>
-                    </div>
+                    <Tabs value={view} onValueChange={(next) => (next === 'patch' ? void loadPatch() : next === 'transcript' ? void loadTranscript() : setView('summary'))} className="mt-2">
+                      <TabsList look="segmented" aria-label="Capture views">
+                        <TabsTrigger value="summary">Summary</TabsTrigger>
+                        <TabsTrigger value="patch">Patch</TabsTrigger>
+                        <TabsTrigger value="transcript">Transcript</TabsTrigger>
+                      </TabsList>
+                    </Tabs>
                     {view === 'summary' && (
                       <>
                         <EvidenceSummary packet={packet} onAnswer={onAnswer ? answerFact : undefined} />
@@ -429,12 +435,11 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
       <div className="max-h-80 space-y-2 overflow-y-auto">
         {captures.map((capture) => (
           <div key={capture.id} className="rounded border border-seam p-2">
-            <label className="flex items-center gap-2 text-ui-sm">
-              <input
-                type="checkbox"
+            <label className="flex items-center gap-2.5 text-ui-sm">
+              <Checkbox
                 checked={selected.includes(capture.id)}
                 disabled={retaining || (!selected.includes(capture.id) && selected.length >= 64)}
-                onChange={(event) => setSelected((current) => event.target.checked ? [...current, capture.id] : current.filter((id) => id !== capture.id))}
+                onCheckedChange={(checked) => setSelected((current) => checked === true ? [...current, capture.id] : current.filter((id) => id !== capture.id))}
               />
               Select {capture.source} capture <span className="break-all font-code text-ui-xs">{capture.id}</span>
             </label>
@@ -445,17 +450,17 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
       </div>
       {truncated && <p className="mt-2 text-ui-xs text-muted">The capture list is truncated; only the listed captures can be selected here.</p>}
       {next && <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures(next)}>Load more captures</Button>}
-      <label className="mt-3 block text-ui-sm">
+      <Label className="mt-3">
         Verification notes
-        <textarea
-          className="mt-1 min-h-20 w-full rounded border border-transparent bg-canvas px-2 py-1 text-ui-sm shadow-field"
+        <Textarea
+          className="min-h-20"
           value={notes}
           disabled={retaining}
           maxLength={4096}
           onChange={(event) => setNotes(event.target.value)}
           placeholder="What you actually checked, the result, and any limits or missing observations."
         />
-      </label>
+      </Label>
       <p className={`text-ui-xs ${noteBytes > 4096 ? 'text-state-failed' : 'text-muted'}`}>{noteBytes}/4096 UTF-8 bytes. Notes are observations, not an automatic verification claim.</p>
       <Button type="button" size="sm" className="mt-2" disabled={retaining || !selected.length || noteBytes > 4096} onClick={() => void retain()}>{retaining ? 'Retaining…' : 'Retain selected captures'}</Button>
       {idempotencyKey && <p className="mt-2 break-all text-ui-xs text-muted">Idempotency key: {idempotencyKey}</p>}

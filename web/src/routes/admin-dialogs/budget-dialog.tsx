@@ -75,7 +75,7 @@ export function BudgetDialog({
           }}
         >
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="budget-limit">Limit (USD)</Label>
               <Input
                 id="budget-limit"
@@ -91,7 +91,7 @@ export function BudgetDialog({
                 Maximum spend reported for this workspace.
               </p>
             </div>
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="budget-warn">Warn at (USD)</Label>
               <Input
                 id="budget-warn"

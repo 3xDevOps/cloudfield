@@ -95,7 +95,7 @@ function Trailing({ count, lock, opens }: { count: number; lock?: boolean; opens
   return (
     <span className="flex items-center gap-1">
       {count}
-      {lock && <Lock aria-hidden className="size-3" />}
+      {lock && <Lock aria-hidden />}
       {opens && <ChevronRight aria-hidden className="size-3" />}
     </span>
   )
@@ -144,11 +144,11 @@ export function FolderStrip({ folders, quarantined, review, selected, onSelect, 
   return (
     <FadeStrip className="flex items-center gap-2 border-b border-seam p-2">
       <RadioPills aria-label="Memory folders" value={selected} onValueChange={(key) => (key === 'rules/' ? onRules() : onSelect(key))}>
-        {quarantined > 0 && <RadioPillsItem value={quarantinedKey}><ShieldOff className="size-3.5 text-state-needs-you" />Quarantined<span className="text-muted tabular-nums">{quarantined}</span></RadioPillsItem>}
-        {review > 0 && <RadioPillsItem value={reviewKey}><Archive className="size-3.5" />Keep or remove<span className="text-muted tabular-nums">{review}</span></RadioPillsItem>}
+        {quarantined > 0 && <RadioPillsItem value={quarantinedKey}><ShieldOff className="text-state-needs-you" />Quarantined<span className="text-muted tabular-nums">{quarantined}</span></RadioPillsItem>}
+        {review > 0 && <RadioPillsItem value={reviewKey}><Archive />Keep or remove<span className="text-muted tabular-nums">{review}</span></RadioPillsItem>}
         {folders.map((f) => (
           <RadioPillsItem key={f.folder} value={f.folder} aria-label={folderName(f)}>
-            <f.Icon className="size-3.5" />{f.label}<span className="text-muted tabular-nums">{f.count}</span>{readOnly(f) && <Lock aria-hidden className="size-3" />}
+            <f.Icon />{f.label}<span className="text-muted tabular-nums">{f.count}</span>{readOnly(f) && <Lock aria-hidden />}
           </RadioPillsItem>
         ))}
       </RadioPills>

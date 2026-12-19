@@ -9,15 +9,15 @@ import { CountBadge } from '@/components/ui/count-badge'
 import { Label } from '@/components/ui/label'
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from '@/components/ui/menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { Switch } from '@/components/ui/switch'
 import { errorSentence } from '@/lib/format'
 import { coarsePointer, useDelayed, useElementSize, useMediaQuery } from '@/lib/hooks'
 import { runLabel, stateLabel, type PresentationState } from '@/lib/status'
 import { useAnnouncement } from '@/lib/use-announcement'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { maxSpan, minSpan, presetOf, tickInterval, widerWindow, windowSpan } from '@/routes/board/lanes/axis'
 import { laneEdges, mailOf } from '@/routes/board/lanes/edges'
 import { trackGutter } from '@/routes/board/lanes/lane-row'
@@ -60,39 +60,10 @@ function useNow(interval: number): number {
 
 function WindowControl({ value, custom, onChange }: { value: LaneWindow; custom: boolean; onChange: (window: LaneWindow) => void }) {
   return (
-    <div
-      role="radiogroup"
-      aria-label="Time window"
-      className="relative flex h-7 items-center gap-0.5 rounded-control bg-chrome p-0.75 coarse:h-11"
-      onKeyDown={(event) => {
-        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-        event.preventDefault()
-        const next = laneWindows[(laneWindows.indexOf(value) + (event.key === 'ArrowRight' ? 1 : -1) + laneWindows.length) % laneWindows.length]
-        onChange(next)
-        event.currentTarget.querySelector<HTMLElement>(`[data-indicator-key="${next}"]`)?.focus()
-      }}
-    >
-      <SlidingIndicator activeKey={custom ? undefined : value} className="rounded-chip bg-raised ring-1 ring-seam" />
-      {laneWindows.map((key) => {
-        const checked = !custom && key === value
-        return (
-          <Button
-            key={key}
-            variant="ghost"
-            size="sm"
-            role="radio"
-            aria-checked={checked}
-            tabIndex={checked || (custom && key === value) ? 0 : -1}
-            data-indicator-key={key}
-            className={cn(focusRingInset, 'relative h-full rounded-chip px-2 shadow-none hover:bg-transparent coarse:min-w-11', checked ? 'text-text' : 'text-muted')}
-            onClick={() => onChange(key)}
-          >
-            {key}
-          </Button>
-        )
-      })}
-      {custom && <span className="relative px-2 text-ui text-muted">Custom</span>}
-    </div>
+    <RadioPills aria-label="Time window" value={custom ? '' : value} onValueChange={(next) => onChange(next as LaneWindow)}>
+      {laneWindows.map((key) => <RadioPillsItem key={key} value={key}>{key}</RadioPillsItem>)}
+      {custom && <span className="px-2 text-ui-sm font-medium text-muted">Custom</span>}
+    </RadioPills>
   )
 }
 
@@ -330,7 +301,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   )
   const finishedControl = (
     <div className="flex items-center gap-2">
-      <Switch id="lanes-finished" checked={!hideFinished} disabled={showArchived} onCheckedChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
+      <Switch size="compact" id="lanes-finished" checked={!hideFinished} disabled={showArchived} onCheckedChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
       <Label htmlFor="lanes-finished" className="text-ui-sm">Show finished</Label>
     </div>
   )

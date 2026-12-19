@@ -10,7 +10,6 @@ import { CountBadge } from '@/components/ui/count-badge'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { StatusMark } from '@/components/ui/status-dot'
@@ -236,7 +235,7 @@ export function Roster({ client }: { client: Api }) {
       ))}
       {pending.length > 0 && (
         <section aria-label="Pending members" className="flex min-w-0 flex-col gap-2">
-          <SectionLabel as="h2" className="flex items-center gap-1.5">Waiting for a GitHub account <CountBadge>{pending.length}</CountBadge></SectionLabel>
+          <h2 className="flex items-center gap-1.5 text-title">Waiting for a GitHub account <CountBadge>{pending.length}</CountBadge></h2>
           <InsetList>
             {pending.map((member) => {
               const login = signIns[member.id]?.tailnet_login
@@ -271,7 +270,7 @@ export function Roster({ client }: { client: Api }) {
       )}
       {superAdmin && <NoGitHubNotice client={client} members={people.filter((m) => signIns[m.id])} signIns={signIns} />}
       <section aria-label="People" className="flex min-w-0 flex-col gap-2">
-        <SectionLabel as="h2" className="flex items-center gap-1.5">Members <CountBadge>{people.length}</CountBadge></SectionLabel>
+        <h2 className="flex items-center gap-1.5 text-title">Members <CountBadge>{people.length}</CountBadge></h2>
         {!superAdmin && <p className="text-ui-sm text-muted">You see super admins and the members of workspaces you can use.</p>}
         {canShare && people.length > 1 && <AccountSharingNote />}
         {sharing.notices}
@@ -332,6 +331,7 @@ export function Roster({ client }: { client: Api }) {
                       {canShare && !you && (
                         <span className="flex items-center gap-2 max-sm:w-full sm:mr-2">
                           <Switch
+                            size="compact"
                             id={`share-${member.id}`}
                             aria-label={`${member.display_name} can use my agent logins`}
                             checked={sharing.shares(member.id)}

@@ -72,14 +72,14 @@ export function ScheduleEditor({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <form
-        className="flex min-w-0 flex-col gap-3"
+        className="flex min-w-0 flex-col gap-4"
         aria-label={`Schedule for ${template}`}
         onSubmit={(e) => {
           e.preventDefault()
           onSave(rule)
         }}
       >
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <span id={`${id}-repeats`} className="text-ui font-medium text-text">Repeats</span>
           <RadioPills
             aria-labelledby={`${id}-repeats`}
@@ -99,7 +99,7 @@ export function ScheduleEditor({
           </RadioPills>
         </div>
         {plan.repeat === 'weekly' && (
-          <div role="group" aria-labelledby={`${id}-on`} className="flex flex-col gap-1">
+          <div role="group" aria-labelledby={`${id}-on`} className="flex flex-col gap-1.5">
             <span id={`${id}-on`} className="text-ui font-medium text-text">On</span>
             <div className="flex flex-wrap gap-x-4 gap-y-2 coarse:gap-y-6">
               {mondayFirst.map((day) => (
@@ -118,7 +118,7 @@ export function ScheduleEditor({
           </div>
         )}
         {plan.repeat === 'monthly' && (
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${id}-day`}>Day of the month</Label>
             <Select value={String(plan.day)} onValueChange={(value) => set({ day: Number(value) })}>
               <SelectTrigger id={`${id}-day`} aria-describedby={`${id}-day-help`} className="w-28">
@@ -149,7 +149,7 @@ export function ScheduleEditor({
           </FormField>
         ) : (
           <>
-            <div className="flex min-w-0 flex-wrap gap-3">
+            <div className="flex min-w-0 flex-wrap gap-4">
               <FormField label="At">
                 <Input type="time" required value={plan.at} className="w-28" onChange={(e) => set({ at: e.target.value })} />
               </FormField>

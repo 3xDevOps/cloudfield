@@ -89,7 +89,7 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
       ))}
       {p.untracked.map((preview) => (
         <section key={preview.path} aria-label={`Untracked contents: ${preview.path}`} className="grid min-w-0 gap-1">
-          <SectionLabel as="h3" className="break-all">Untracked: {preview.path}</SectionLabel>
+          <h3 className="text-ui-sm font-medium break-all text-muted">Untracked: {preview.path}</h3>
           <InlineError>{preview.error}</InlineError>
           {preview.file?.binary ? (
             <p className="text-ui-sm text-muted">Binary file; no textual preview.</p>

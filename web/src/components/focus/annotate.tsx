@@ -294,7 +294,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                   </li>
                 ))}
               </ol>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label htmlFor="capture-note" className="text-ui-sm font-medium">Note for the session</label>
                 <Textarea id="capture-note" rows={3} disabled={sending} readOnly={done} value={note} onChange={(event) => edit(pins, event.target.value)} />
               </div>

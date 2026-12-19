@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Textarea } from '@/components/ui/textarea'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
@@ -111,7 +110,7 @@ export function RuleAdd({ client, phone, onAdded }: { client: Api; phone: boolea
   if (!phone) {
     return (
       <section id="rule-add" aria-label="Add a rule" className="flex scroll-mt-4 flex-col gap-3 rounded-panel border border-seam p-3">
-        <SectionLabel as="h3">Add a rule</SectionLabel>
+        <h3 className="text-title">Add a rule</h3>
         {fields}
       </section>
     )

@@ -837,7 +837,7 @@ function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {
         <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : count === 1 ? 'A workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
       </label>
       <Select value={value ?? ''} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} className="h-auto min-h-7 w-full py-1 coarse:h-auto coarse:min-h-11 md:w-64 [&>span]:whitespace-normal">
+        <SelectTrigger id={id} className="h-auto min-h-8 w-full py-1.5 coarse:h-auto coarse:min-h-11 md:w-64 [&>span]:whitespace-normal">
           <SelectValue placeholder="Choose a workspace" />
         </SelectTrigger>
         <SelectContent>

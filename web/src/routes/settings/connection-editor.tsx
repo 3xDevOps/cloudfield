@@ -89,7 +89,7 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
   }
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-control bg-raised p-3 text-ui">
-      <fieldset disabled={busy || changed} onChangeCapture={invalidate} className="grid min-w-0 gap-3 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1">
+      <fieldset disabled={busy || changed} onChangeCapture={invalidate} className="grid min-w-0 gap-4 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1.5">
         <label>Name<Input value={label} onChange={(e) => setLabel(e.target.value)} /></label>
         <label>Sign-in method
           <select className={cn(field, focusRing)} value={method} onChange={(e) => setMethod(e.target.value)}>

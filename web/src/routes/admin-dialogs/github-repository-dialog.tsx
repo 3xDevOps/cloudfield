@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { ApiError, api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { Workspace, WorkspaceMirrorResult } from '@/lib/types'
+import { field } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useIsAdmin } from '@/store/hooks'
 
@@ -141,9 +142,9 @@ export function GitHubRepositoryDialog({ client = api, onCreated, onClose }: {
             {!selected.default_branch && <p role="status">This repository has no default branch. Add an initial commit on GitHub, then reload repositories, or specify an existing branch under Advanced.</p>}
             <details><summary className="cursor-pointer text-accent">Advanced</summary>
               <div className="mt-3 space-y-3">
-                <Label className="block space-y-1">Workspace name<Input value={name} onChange={(event) => setName(event.target.value)} /></Label>
-                <Label className="block space-y-1">Base branch<Input value={branch} onChange={(event) => setBranch(event.target.value)} /></Label>
-                <Label className="block space-y-1">Publish destination (Origin)<select className="h-9 w-full rounded border bg-canvas px-2" value={origin} onChange={(event) => setOrigin(event.target.value)}>
+                <Label className="space-y-1.5">Workspace name<Input value={name} onChange={(event) => setName(event.target.value)} /></Label>
+                <Label className="space-y-1.5">Base branch<Input value={branch} onChange={(event) => setBranch(event.target.value)} /></Label>
+                <Label className="space-y-1.5">Publish destination (Origin)<select className={field} value={origin} onChange={(event) => setOrigin(event.target.value)}>
                   <option value="">None — do not publish</option>
                   {repositories.filter((repo) => repo.can_push).map((repo) => <option key={repo.id} value={repo.clone_url}>{repo.full_name}</option>)}
                 </select></Label>

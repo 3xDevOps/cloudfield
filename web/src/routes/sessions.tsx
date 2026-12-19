@@ -42,8 +42,8 @@ export function SessionsViewSwitch() {
   const setLanes = useStore((s) => s.setSessionsLanes)
   return (
     <RadioPills aria-label="Sessions view" value={lanes ? 'lanes' : 'list'} onValueChange={(value) => setLanes(value === 'lanes')}>
-      <RadioPillsItem value="list"><List aria-hidden className="size-4" />List</RadioPillsItem>
-      <RadioPillsItem value="lanes"><ChartGantt aria-hidden className="size-4" />Lanes</RadioPillsItem>
+      <RadioPillsItem value="list"><List aria-hidden />List</RadioPillsItem>
+      <RadioPillsItem value="lanes"><ChartGantt aria-hidden />Lanes</RadioPillsItem>
     </RadioPills>
   )
 }

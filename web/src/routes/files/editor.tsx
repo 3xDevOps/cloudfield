@@ -30,7 +30,7 @@ import { useHeaderPrimary } from '@/store/hooks'
 export type ViewerMode = 'file' | 'diff'
 
 // Small enough for the path, Save, Preview | Source | Changes and Find to share one row in a 320px panel.
-const viewTab = 'text-ui-sm group-data-[look=segmented]/tabs:px-1.5'
+const viewTab = 'px-1.5'
 
 export function FileEditor({
   selection,
@@ -287,7 +287,7 @@ export function FileEditor({
                 onMode(next === 'diff' ? 'diff' : 'file')
               }}
             >
-              <TabsList look="segmented" aria-label="File view" className="h-6">
+              <TabsList look="segmented" aria-label="File view">
                 {previews ? (
                   <>
                     <TabsTrigger value="preview" className={viewTab}>Preview</TabsTrigger>

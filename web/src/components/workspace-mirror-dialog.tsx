@@ -208,8 +208,8 @@ export function WorkspaceMirrorDialog({
           {error && <Callout tone="failed" role="alert" className="whitespace-pre-wrap break-words">{error}</Callout>}
           {!result && <p role="status" className="text-ui-sm text-muted">{busy ? 'Checking repository…' : 'Check the source status before making changes.'}</p>}
           {form && <form id="workspace-mirror" onSubmit={(event) => { event.preventDefault(); void run('configure') }}>
-            <fieldset disabled={busy} className="min-w-0 space-y-3">
-              {!choice && (canGitHub || canInstallKey) && <RadioPills className="max-w-full flex-wrap" aria-label="Authentication" value={auth} onValueChange={(value) => {
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
+              {!choice && (canGitHub || canInstallKey) && <RadioPills aria-label="Authentication" value={auth} onValueChange={(value) => {
                 setAuth(value as WorkspaceMirrorAuth); setError(null); setChoice(null); setBranch(result.branch ?? workspace?.base_branch ?? 'main')
               }}>
                 {canGitHub && <RadioPillsItem value="github">GitHub</RadioPillsItem>}

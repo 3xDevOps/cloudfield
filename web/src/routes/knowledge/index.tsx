@@ -4,7 +4,6 @@ import { Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ViewHeader } from '@/components/view-header'
@@ -144,7 +143,7 @@ function RulesTab({ workspaceID, workspaceName, client }: { workspaceID: string;
   const section = (label: string, about: string, list: KnowledgeItem[], capped: boolean) => (
     <section aria-label={label} className="flex flex-col border-b border-seam last:border-b-0">
       <div className="px-4 pt-3 pb-1">
-        <SectionLabel as="h2">{label}</SectionLabel>
+        <h2 className="text-title">{label}</h2>
         <p className="text-ui-sm text-muted">{about}</p>
       </div>
       {capped && <Capped what="proposals" />}

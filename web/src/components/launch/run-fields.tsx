@@ -207,10 +207,10 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
           {characters} {characters === 1 ? 'character' : 'characters'}, {lines} {lines === 1 ? 'line' : 'lines'}. Nothing runs until you choose Launch.
         </Callout>
       )}
-      <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-4">
         {linked}
         <FormField label="Task" help={headless && 'Required in Background mode.'}>
-          <TaskBox className={cn('[field-sizing:content] coarse:resize-none', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
+          <TaskBox className={shared ? 'max-h-none' : 'max-h-48'} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
         </FormField>
       </div>
     </>
@@ -280,7 +280,6 @@ function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'
       } : undefined}
     >
       <Textarea
-        className="max-h-48 [field-sizing:content]"
         rows={3}
         placeholder="What should the agent do?"
         onChange={(event) => onTask(event.target.value)}

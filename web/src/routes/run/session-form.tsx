@@ -36,7 +36,7 @@ function EnumField({ label, help, options, value, onChange }: {
 }) {
   const id = useId()
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger id={id} aria-describedby={help ? `${id}-help` : undefined}>

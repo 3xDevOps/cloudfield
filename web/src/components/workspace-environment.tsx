@@ -322,7 +322,7 @@ function Editor({ environment, client, onSaved }: { environment: WorkspaceEnviro
         <Textarea
           id="workspace-setup-script"
           rows={Math.min(16, Math.max(4, script.split('\n').length))}
-          className="font-code text-ui-sm"
+          className="max-h-80 font-code text-ui-sm"
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"

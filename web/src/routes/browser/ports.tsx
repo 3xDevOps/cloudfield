@@ -137,9 +137,9 @@ function PortList({ runID, ports, available, onOpen }: {
                 <>
                   <Tooltip content="Forward to this computer">
                     <span className="inline-flex items-center px-1 coarse:px-2">
-                      <Switch checked={!!forward} aria-label={`Forward to this computer: port ${port.port}`}
+                      <Switch size="compact" checked={!!forward} aria-label={`Forward to this computer: port ${port.port}`}
                         aria-busy={forwarding === port.port || undefined}
-                        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 coarse:after:-inset-x-2"
+                        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted coarse:after:-inset-x-2"
                         disabled={!ports.forwards || (!!forward && !cap.hasLocal('forward.stop'))}
                         aria-disabled={forwarding !== null || undefined}
                         onCheckedChange={(on) => void toggle(port, !on)} />

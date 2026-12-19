@@ -79,13 +79,13 @@ export function WriteRule({ workspaceID, workspaceName, actor, runOwner, client,
   }
 
   return (
-    <section aria-label="Write a rule" className="flex shrink-0 flex-col gap-3 border-b border-seam px-4 py-3">
+    <section aria-label="Write a rule" className="flex shrink-0 flex-col gap-4 border-b border-seam px-4 py-3">
       <p className="text-ui-sm text-muted">In workspace <span className="font-medium text-text">{workspaceName}</span></p>
       <FormField label="Rule">
         <Textarea className="font-code" aria-invalid={error ? true : undefined} value={text} rows={4} disabled={busy} placeholder="What every session in this scope must or must not do." onChange={(e) => setText(e.target.value)} />
       </FormField>
       <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <Label>Applies to</Label>
           <Select value={scope} onValueChange={(next) => { setScope(next as KnowledgeScope); setRef('') }} disabled={busy}>
             <SelectTrigger aria-label="Applies to" className="w-44">

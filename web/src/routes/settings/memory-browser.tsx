@@ -542,7 +542,7 @@ function NewEntry({ folder, phone, onSave, onCancel }: { folder: Folder; phone: 
       onCancel={onCancel}
       onSave={(body) => onSave(name, body)}
       nameField={(
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <label htmlFor={id} className="text-ui font-medium text-text">Name</label>
           <div className="flex min-w-0 items-center gap-1 font-code text-ui">
             <span className="text-muted">{folder.folder}</span>

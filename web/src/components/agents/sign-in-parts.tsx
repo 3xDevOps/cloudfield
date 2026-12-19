@@ -270,7 +270,7 @@ export function SignInChoices<T extends string>({ options, value, onChange, disa
 export function LoginName({ name, problem, onChange }: { name: string; problem: string | null; onChange: (name: string) => void }) {
   const field = useId()
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label htmlFor={field}>Name</Label>
       <Input
         id={field}
@@ -280,7 +280,6 @@ export function LoginName({ name, problem, onChange }: { name: string; problem: 
         spellCheck={false}
         aria-invalid={problem ? true : undefined}
         aria-describedby={`${field}-rule`}
-        className="aria-[invalid=true]:focus-visible:outline-state-failed"
         onChange={(event) => onChange(event.target.value)}
       />
       <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <Code>-</Code>, starting with a letter or digit</>}</p>

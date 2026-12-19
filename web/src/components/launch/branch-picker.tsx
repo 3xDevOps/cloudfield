@@ -64,8 +64,8 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
             if (pr) onChange(undefined)
             else if (name) choose(source ?? { name }, mode === 'continue')
           }}>
-          <RadioPillsItem className="data-[state=checked]:border-accent/60" value="new">New branch</RadioPillsItem>
-          <RadioPillsItem className="data-[state=checked]:border-accent/60" disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
+          <RadioPillsItem value="new">New branch</RadioPillsItem>
+          <RadioPillsItem disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
         </RadioPills>
         {phone ? (
           <Dialog open={open && !disabled} onOpenChange={setOpen}>

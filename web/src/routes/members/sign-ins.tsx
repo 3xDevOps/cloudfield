@@ -162,7 +162,7 @@ export function SignInsSection({ client, self, focus }: { client: Api; self: Mem
 
   return (
     <section ref={ref} aria-label="Sign-ins" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h3">Sign-ins</SectionLabel>
+      <h3 className="text-title">Sign-ins</h3>
       <p className="text-ui-sm text-muted">Every way you reach this server as this member.</p>
       <ProposalsReadError />
       <OpenProposals client={client} onMerged={onMerged} onFailed={setError} />
@@ -783,7 +783,7 @@ function MergeHistory({ client }: { client: Api }) {
 
   return (
     <section aria-label="Merge history" className="flex min-w-0 flex-col gap-2 pt-2">
-      <SectionLabel as="h3">Merge history</SectionLabel>
+      <h3 className="text-title">Merge history</h3>
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
       {merges?.length === 0 && <p className="text-ui-sm text-muted">No merges.</p>}
       {merges && merges.length > 0 && (

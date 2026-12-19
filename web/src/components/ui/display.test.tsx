@@ -241,7 +241,7 @@ test('the small text primitives render their elements', () => {
     </>,
   )
   expect(screen.getByRole('heading', { name: 'No sessions yet' })).toBeDefined()
-  expect(screen.getByRole('heading', { level: 2, name: 'Recent' }).className).toContain('text-ui-sm')
+  expect(screen.getByRole('heading', { level: 2, name: 'Recent' }).className).toContain('text-eyebrow')
   expect(screen.getByText('K').tagName).toBe('KBD')
   expect(screen.getByText('main').tagName).toBe('CODE')
   expect(screen.getByText('go test ./...').tagName).toBe('PRE')

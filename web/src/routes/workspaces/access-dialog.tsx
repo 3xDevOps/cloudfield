@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Search } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -172,17 +171,12 @@ export function WorkspaceAccessDialog({ workspaceID, client, onClose, canChangeO
                   {canChangeOwner && <Button size="sm" variant="secondary" onClick={() => setChangingOwner(true)}>Change owner…</Button>}
                 </InsetListItem>
               </InsetList>
-              <div className="relative flex items-center">
-                <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted" />
-                <Input
-                  type="search"
-                  aria-label="Search members"
-                  placeholder="Search members"
-                  className="pl-7"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </div>
+              <SearchField
+                aria-label="Search members"
+                placeholder="Search members"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
               <p className="text-ui-sm text-muted">
                 {grantable.length === 0
                   ? 'No other members to grant yet. The owner and super admins always have access.'
@@ -278,7 +272,7 @@ export function WorkspaceOwnerDialog({ workspaceID, client, onClose }: { workspa
           <DialogDescription>The owner administers the workspace. Only an admin or super admin can own one.</DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-col gap-3">
-          <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="workspace-owner">Owner</Label>
             <Select value={owner} onValueChange={setOwner}>
               <SelectTrigger id="workspace-owner"><SelectValue placeholder="Choose an admin" /></SelectTrigger>

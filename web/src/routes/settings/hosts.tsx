@@ -174,9 +174,9 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
   }
   return (
     <SettingRow label="Mode" help={h.mode === 'joined' ? 'Pick one once the fingerprint matches.' : undefined} stackControl>
-      <RadioPills aria-label={`Mode of ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} className="max-w-full flex-wrap" onValueChange={(v) => choose(v as Chosen)}>
+      <RadioPills aria-label={`Mode of ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} onValueChange={(v) => choose(v as Chosen)}>
         {modes.map((m) => (
-          <RadioPillsItem key={m} value={m} aria-disabled={change.busy} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
+          <RadioPillsItem key={m} value={m} aria-disabled={change.busy} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted">
             {modeLabel[m]}
           </RadioPillsItem>
         ))}

@@ -1,8 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
-import { Search } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { isAdminRole } from '@/lib/permissions'
 import type { Member, Workspace } from '@/lib/types'
 
@@ -53,11 +52,8 @@ export function WorkspacePicker({ workspaces, picked, why, locked, tag, onChange
       </div>
       {why && <p id={`${id}-why`} className="text-ui-sm text-muted">{why}</p>}
       {workspaces.length > searchAbove && (
-        <div className="relative mt-1 flex items-center">
-          <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted" />
-          <Input type="search" aria-label="Search workspaces" placeholder="Search workspaces" className="pl-7" value={query} onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} />
-        </div>
+        <SearchField className="mt-1" aria-label="Search workspaces" placeholder="Search workspaces" value={query} onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} />
       )}
       {workspaces.length > 0 && (
         <div className="mt-1 flex max-h-44 min-w-0 flex-col overflow-y-auto rounded-control border border-seam py-1">
