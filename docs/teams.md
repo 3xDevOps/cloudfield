@@ -787,8 +787,31 @@ Cloudfield does not force the push.
 ### Source mirror
 
 A local-only workspace lets collaborators push the base branch directly. A
-mirror makes an upstream repository own it instead. The workspace's admin
-configures one:
+mirror makes Cloudfield fetch that branch from a remote repository instead.
+
+To connect an existing workspace, open **Workspace settings → Repository**
+as a workspace admin:
+
+1. Click **Choose from GitHub**. Connect your account if asked, select a
+   repository and check **Source branch**. This branch starts new sessions;
+   the workspace file browser still shows the original base branch if it
+   differs. Or click **Use Git URL** for
+   public HTTPS or a read-only deploy key. Only a super admin can install a key.
+2. Click **Connect and fetch**. For a deploy key, click **Generate deploy key**,
+   install it without write access at the Git host, then click **Fetch branch**.
+3. If prompted, check the commit against the upstream branch and click
+   **Use this commit**. **Ready for sessions** means the branch is available.
+   If you closed the dialog, **Review commit** returns to this step.
+
+**Manage source** lets you fetch updates, change the source or disconnect it.
+Changing the source resets approval and replaces any deploy key. Revoke the old
+key at the Git host. **Publish destination** is separate: connecting a source
+never changes where new sessions push. Click **Set destination**, enter the
+HTTPS clone URL of a repository you can push to and click **Save destination**.
+To publish to the same HTTPS repository, click **Use source URL** instead of
+typing it. Use **Change destination** to edit or remove it later.
+
+From the CLI:
 
 ```sh
 cfd workspace mirror configure --workspace myproject \
@@ -1184,6 +1207,9 @@ lists exactly what is shared.
   logged in to claude with a login Cloudfield shares: ~/.claude.json
   holds an Anthropic Console sign-in, which stays in Grace's own sessions;
   sharing needs a subscription login at ~/.claude/.credentials.json`.
+  The file can still hold sign-ins for MCP servers after the subscription
+  is gone. Those do not sign Claude Code in. If another login is on for
+  shares and automatic, Cloudfield can use it instead.
 - Every member's containers mount their own Claude Code and Gemini login files
   in place, so a token refresh rewrites the file instead of replacing it. A
   server on Docker Engine older than 26.0 mounts none, and cannot share either.

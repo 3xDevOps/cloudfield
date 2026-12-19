@@ -66,6 +66,9 @@ type runMeta struct {
 	// of the checkout's files found it, when the commit's own tree is
 	// another: the checkout's carry takes it.
 	Staged string `json:"staged,omitempty"`
+	// StagedHead is the VM commit that replaced this index. Only a retry
+	// on that commit may reuse it after the guest reset its index.
+	StagedHead string `json:"staged_head,omitempty"`
 	// Spare marks the checkout of a spare session no launch has claimed:
 	// it is published to spareRef, and Branch is only its name in the
 	// checkout. Claim is the branch NameRunBranch makes for it, recorded
@@ -99,6 +102,9 @@ type runMeta struct {
 	ResetTokenFor string `json:"reset_token_for,omitempty"`
 	// ResetAgent is the harness of the session's agent at that reset.
 	ResetAgent string `json:"reset_agent,omitempty"`
+	// DiskBase is the ID of the base the VM checkout's disk was created
+	// over, recorded by the server when it created the disk.
+	DiskBase string `json:"disk_base,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
@@ -599,7 +605,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 				}
 				defer release()
 			}
-			if err = e.recordStaged(run, before); err != nil {
+			if err = e.recordStaged(run, before, ""); err != nil {
 				return "", err
 			}
 		}
@@ -667,7 +673,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	defer release()
 	if e.cfg.CarryGitWork && repo != "" {
-		if err = e.recordStaged(run, before); err != nil {
+		if err = e.recordStaged(run, before, ""); err != nil {
 			return "", err
 		}
 	}

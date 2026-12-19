@@ -42,7 +42,7 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 }
 
 // DestroyWithState holds the VM lock from power-off through capture and
-// removal. Only sessions with a local state disk have a capture here.
+// removal. A nil file means the VM has no state disk to capture.
 func (r *Runtime) DestroyWithState(ctx context.Context, id runtime.ID, visit func(*os.File, uint64, bool) error) error {
 	key, local := vmKey(id)
 	_, remote := r.onHost(id)

@@ -246,7 +246,13 @@ type Config struct {
 	ScopedSessions   bool
 	RepositoryTokens scheduler.RepositoryTokens
 	RunReleaseAfter  time.Duration
-	MinFreeDiskBytes int64
+	// FinishedReleaseAfter and HelperReleaseAfter release the sandbox of a
+	// session that long after its agent reported finished, and of a
+	// subsession that long after its parent's agent read its report (zero
+	// never does).
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	MinFreeDiskBytes     int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -255,6 +261,7 @@ type Config struct {
 	// RunDiskBytes bounds what one session's sandbox takes of the disk;
 	// zero selects 32 GiB and negative sets no bound.
 	RunDiskBytes int64
+	UsageMetrics bool
 
 	// ContainerRuntime is the OCI runtime of run and member environment
 	// containers: DefaultContainerRuntime picks sysbox-runc when Docker has
@@ -302,6 +309,7 @@ type Server struct {
 	carry     *carry.Service
 	carryGit  *endpoint.Handler
 	disk      *storageGauge
+	usage     *usageMeter
 	signing   *signing.Service
 	assistant *assistant.Service
 	// wake starts the turns the Assistant takes on its own; nil with
@@ -645,7 +653,26 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
+	openUsage, err := s.db.UsageAwake(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
+	}
+	var changed func(scheduler.AwakeChange)
+	if cfg.UsageMetrics {
+		s.usage = &usageMeter{dir: cfg.DataDir, db: s.db}
+		changed = s.usage.changed
+	} else {
+		now := time.Now().UTC()
+		for run, member := range openUsage {
+			if err = s.db.RecordAwake(ctx, store.AwakeChange{Run: run, Member: member, From: "awake", To: "none", Cause: "recording disabled", At: now}); err != nil {
+				return nil, fmt.Errorf("server: stop recording usage: %w", err)
+			}
+		}
+		openUsage = nil
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		AwakeChanged:   changed,
+		AwakeAtStart:   openUsage,
 		Operator:       cfg.Operator,
 		DurableHistory: cfg.DurableCommits,
 		StatePoints:    statePoints,
@@ -691,6 +718,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RepositoryTokens:     cfg.RepositoryTokens,
 		SleepWaiting:         cfg.SleepWaiting,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
+		FinishedReleaseAfter: cfg.FinishedReleaseAfter,
+		HelperReleaseAfter:   cfg.HelperReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
@@ -1254,8 +1283,16 @@ func (s *Server) Run(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	var wg sync.WaitGroup
+	if s.usage != nil {
+		wg.Go(func() {
+			if err := s.usage.serve(runCtx, s.sched, s.rt); err != nil && runCtx.Err() == nil {
+				errc <- fmt.Errorf("server: usage metrics: %w", err)
+				cancel()
+			}
+		})
+	}
 	wg.Add(2)
 	if s.edge != nil {
 		// The agent never ends the server: it retries an unreachable

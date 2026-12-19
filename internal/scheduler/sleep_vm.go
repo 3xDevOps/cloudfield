@@ -486,7 +486,8 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if inspectErr != nil {
 		return woke{}, errors.Join(restoreErr, fmt.Errorf("inspect the session's VM: %w", inspectErr))
 	}
-	if !info.Exited {
+	// A VM that runs a capture's stand-in holds nothing to take up.
+	if !info.Exited && !s.runsCapture(cid) {
 		_ = s.cfg.Runtime.Resume(ctx, cid)
 		s.superviseWoken(entry)
 		return woke{restored: true, running: errors.Is(restoreErr, runtime.ErrNotSaved)}, nil

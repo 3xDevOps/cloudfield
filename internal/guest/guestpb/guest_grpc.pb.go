@@ -42,6 +42,7 @@ const (
 	Guest_TrimCache_FullMethodName      = "/aether.guest.v1.Guest/TrimCache"
 	Guest_Browser_FullMethodName        = "/aether.guest.v1.Guest/Browser"
 	Guest_Connect_FullMethodName        = "/aether.guest.v1.Guest/Connect"
+	Guest_ConnectHelper_FullMethodName  = "/aether.guest.v1.Guest/ConnectHelper"
 	Guest_StartHelper_FullMethodName    = "/aether.guest.v1.Guest/StartHelper"
 	Guest_FreezeHelper_FullMethodName   = "/aether.guest.v1.Guest/FreezeHelper"
 	Guest_QuiesceHelper_FullMethodName  = "/aether.guest.v1.Guest/QuiesceHelper"
@@ -100,8 +101,16 @@ type GuestClient interface {
 	// socket sends as stdout, Write sends to it, closing the input closes the
 	// connection's write side, and Status reports exit code 0 once the
 	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
-	// listens on.
+	// listens on. A request that names a helper is refused with
+	// INVALID_ARGUMENT: ConnectHelper takes it.
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
+	// ConnectHelper is Connect to the socket at path as the helper the
+	// request names sees it, only inside one of its root_private directories
+	// or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+	// ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+	// directories or one that holds a link. RemoveHelper hangs up the
+	// connections it made to that helper.
+	ConnectHelper(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
 	// StartHelper makes a session of its own inside this VM for a helper of
 	// the VM's session: trees cut from the session's checkouts, a cgroup,
 	// namespaces, a temporary directory and its own forwarded sockets. A
@@ -329,6 +338,16 @@ func (c *guestClient) Connect(ctx context.Context, in *ConnectRequest, opts ...g
 	return out, nil
 }
 
+func (c *guestClient) ConnectHelper(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectReply)
+	err := c.cc.Invoke(ctx, Guest_ConnectHelper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestClient) StartHelper(ctx context.Context, in *StartHelperRequest, opts ...grpc.CallOption) (*StartHelperReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(StartHelperReply)
@@ -439,8 +458,16 @@ type GuestServer interface {
 	// socket sends as stdout, Write sends to it, closing the input closes the
 	// connection's write side, and Status reports exit code 0 once the
 	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
-	// listens on.
+	// listens on. A request that names a helper is refused with
+	// INVALID_ARGUMENT: ConnectHelper takes it.
 	Connect(context.Context, *ConnectRequest) (*ConnectReply, error)
+	// ConnectHelper is Connect to the socket at path as the helper the
+	// request names sees it, only inside one of its root_private directories
+	// or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+	// ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+	// directories or one that holds a link. RemoveHelper hangs up the
+	// connections it made to that helper.
+	ConnectHelper(context.Context, *ConnectRequest) (*ConnectReply, error)
 	// StartHelper makes a session of its own inside this VM for a helper of
 	// the VM's session: trees cut from the session's checkouts, a cgroup,
 	// namespaces, a temporary directory and its own forwarded sockets. A
@@ -534,6 +561,9 @@ func (UnimplementedGuestServer) Browser(context.Context, *BrowserRequest) (*Brow
 }
 func (UnimplementedGuestServer) Connect(context.Context, *ConnectRequest) (*ConnectReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Connect not implemented")
+}
+func (UnimplementedGuestServer) ConnectHelper(context.Context, *ConnectRequest) (*ConnectReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConnectHelper not implemented")
 }
 func (UnimplementedGuestServer) StartHelper(context.Context, *StartHelperRequest) (*StartHelperReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartHelper not implemented")
@@ -916,6 +946,24 @@ func _Guest_Connect_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_ConnectHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConnectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).ConnectHelper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_ConnectHelper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).ConnectHelper(ctx, req.(*ConnectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Guest_StartHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(StartHelperRequest)
 	if err := dec(in); err != nil {
@@ -1106,6 +1154,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Connect",
 			Handler:    _Guest_Connect_Handler,
+		},
+		{
+			MethodName: "ConnectHelper",
+			Handler:    _Guest_ConnectHelper_Handler,
 		},
 		{
 			MethodName: "StartHelper",

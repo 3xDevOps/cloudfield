@@ -404,11 +404,14 @@ type serveOptions struct {
 	tokenTeamCert        *string
 	tokenKeyCert         *string
 	runReleaseAfter      *time.Duration
+	finishedReleaseAfter *time.Duration
+	helperReleaseAfter   *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
 	runPids              *runCountValue
 	runDisk              *int64
+	usageMetrics         *bool
 	containerRuntime     *string
 	sessionRuntime       *string
 	vmKernel             *string
@@ -497,6 +500,11 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
+	o.finishedReleaseAfter = fs.Duration("finished-release-after", 0,
+		"how long after its agent reported finished, and after its last use and its last work, a sleeping session's sandbox is released as -run-release-after releases one (0 = never); "+
+			"none is released until the server can prove the work in it is saved and that a new sandbox can start")
+	o.helperReleaseAfter = fs.Duration("helper-release-after", 0,
+		"the same for a subsession, counted from when its parent's agent read its report (0 = never); one whose report was not read waits -finished-release-after")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -505,6 +513,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.runMemory, "run-memory", "memory ceiling in bytes per session/member environment (0 = automatic 8GiB)")
 	o.runPids = new(runCountValue)
 	fs.Var(o.runPids, "run-pids", "process ceiling per session/member environment (0 = automatic 4096)")
+	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
 		"disk ceiling in bytes per session sandbox, saved memory included: at it the work is committed to the session's branch and the sandbox removed, "+
 			"and the session stays open for a person to resume, or a Background session ends (0 = automatic 32GiB, negative = no limit)")
@@ -656,22 +665,25 @@ func serve(args []string) error {
 		// no test binary can reach the host's service manager.
 		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
-		StallThreshold:   *o.stallThreshold,
-		FirstEventGrace:  *o.firstEventGrace,
-		StreamQuietGrace: *o.streamQuietGrace,
-		PollInterval:     *o.pollInterval,
-		RunSleepAfter:    *o.runSleepAfter,
-		VMSleepAfter:     vmSleepAfter,
-		VMUnloadAfter:    *o.vmUnloadAfter,
-		ScopedSessions:   *o.scopedSessions,
-		RepositoryTokens: tokens,
-		SleepWaiting:     *o.sleepWaiting,
-		RunReleaseAfter:  *o.runReleaseAfter,
-		MinFreeDiskBytes: *o.minFreeDisk,
-		RunCPULimit:      float64(*o.runCPUs),
-		RunMemoryBytes:   int64(*o.runMemory),
-		RunPidsLimit:     int64(*o.runPids),
-		RunDiskBytes:     *o.runDisk,
+		StallThreshold:       *o.stallThreshold,
+		FirstEventGrace:      *o.firstEventGrace,
+		StreamQuietGrace:     *o.streamQuietGrace,
+		PollInterval:         *o.pollInterval,
+		RunSleepAfter:        *o.runSleepAfter,
+		VMSleepAfter:         vmSleepAfter,
+		VMUnloadAfter:        *o.vmUnloadAfter,
+		ScopedSessions:       *o.scopedSessions,
+		RepositoryTokens:     tokens,
+		SleepWaiting:         *o.sleepWaiting,
+		RunReleaseAfter:      *o.runReleaseAfter,
+		FinishedReleaseAfter: *o.finishedReleaseAfter,
+		HelperReleaseAfter:   *o.helperReleaseAfter,
+		MinFreeDiskBytes:     *o.minFreeDisk,
+		RunCPULimit:          float64(*o.runCPUs),
+		RunMemoryBytes:       int64(*o.runMemory),
+		RunPidsLimit:         int64(*o.runPids),
+		RunDiskBytes:         *o.runDisk,
+		UsageMetrics:         *o.usageMetrics,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

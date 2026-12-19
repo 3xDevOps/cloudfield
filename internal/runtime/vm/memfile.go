@@ -14,8 +14,6 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -92,7 +90,7 @@ func (e *engine) hypervisor(ctx context.Context, key string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	procs, err := os.ReadFile(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key), "cgroup.procs"))
+	procs, err := os.ReadFile(filepath.Join(e.cgroup(key), "cgroup.procs"))
 	if err != nil {
 		return 0, err
 	}

@@ -4357,6 +4357,19 @@ may close the session and the server offers `discard`
 ([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). A timeline
 note that a branch's outcome changed re-reads the session.
 
+A session's own member gets one more row there on a server with
+`parked-checkouts` (`components/parked-checkouts.tsx`), read with
+`run.parks` while the session has no sandbox, while its sandbox is being
+released or while the session is closing. Only the owner's page makes
+the call. **Checkout parked** has **Resume**,
+**Export** and **Discard…**. **Checkout not parked yet** has only
+**Retry**. Export is a form POST into a hidden frame, so the token stays
+out of the URL and a refusal, which loads in the frame as JSON, opens the
+row with `Export failed: <error>`. Discard sends the manifests shown when
+the confirmation opened. If the selection changes, the owner must close
+the dialog and start again
+([A parked checkout](../docs/failure-handling.md#a-parked-checkout)).
+
 The actions, in order:
 
 1. The state's one primary action, filled in the focused tile and secondary
@@ -10108,11 +10121,10 @@ the same ones onboarding's Repository step shows:
   repository. Generic SSH sources also require independently verified
   `known_hosts` entries. Import retains the new workspace even if fetching
   fails and then opens its repository page; repair the source there rather
-  than importing again. Verify the key, review the observed commit, and
-  explicitly adopt its generation and exact displayed SHA. A stale adoption keeps
-  the existing accepted base and candidate review visible; **Refresh** loads the
-  new candidate for another explicit **Adopt candidate** confirmation.
-  Reconfiguring rotates the key; verifying does not.
+  than importing again. **Fetch branch** checks the installed key. Review
+  the commit, then choose **Use this commit**. If it changed, **Check status**
+  loads the latest candidate for a new review. Reconfiguring rotates the key;
+  fetching does not.
 - **From a local clone** opens **Create from local clone** on a local
   gateway. Name the workspace and the base branch that exists in the clone;
   the repository page then opens with the clone link started. A hosted
@@ -10149,12 +10161,10 @@ their selection and any open deleted workspace or run.
 
 The workspace switcher's **Workspace settings** item and a row's **Settings**
 button in Manage workspaces open `routes/workspace.tsx`. It is one
-workspace in sections: **Base branch**, read-only because sessions have already
-forked from it; **Session branch prefix**, shown when the workspace carries
-`branch_prefix`, with **Change…** for its admin; **Source and clone**, the shared
-`components/workspace-repository.tsx` (link a local clone, the
-server-fetched source with its mirror status and deploy key, the checkout
-Origin) with its Advanced part open; **Environment**, below; and **Team**:
+workspace in sections: **Repository** (remote source and starting branch,
+publish destination, local clone); **Session branch prefix**, shown when the
+workspace carries `branch_prefix`, with **Change…** for its admin;
+**Environment**, below; and **Team**:
 **Access**, naming the owner, with **Access…** for the workspace's admin; the
 budget with **Set budget…** (`budget.set`) and who may message others'
 sessions with **Change…** (`workspace.settings`), whose dialog also has a
@@ -10221,7 +10231,7 @@ When the refusal is a pending source mirror with a revision to adopt (error
 data `adopt_command`), the New session dialog shows the server's reason with
 its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
-**Review source mirror → Adopt candidate**; other members read where an admin
+**Review commit → Use this commit**; other members read where an admin
 adopts it.
 When the refusal is the [live-session limit](../docs/environments.md#live-sessions-per-member)
 (error data `holding`), the New session dialog lists the member's sessions
@@ -10235,21 +10245,16 @@ screen's height, so the heading, the error and **Launch** stay in view. Once
 a row reads **Freed** the heading reads "A sandbox is free. Press Launch to
 try again."
 
-The source mirror dialog reports local-only, pending, ready or failure,
-including the configured source, branch, accepted SHA and last check time.
-**Configure source** starts from `Workspace.Origin` and offers `public`,
-`deploy-key` and `github` authentication, with source URL and branch fields.
-Deploy-key mode alone shows `known_hosts`, the public key and GitHub deploy-key
-installation link; **Save source** rotates that key, not **Verify**.
-GitHub mode uses the shared connection control and shows the source's numeric
-account ID and authorizing member (`github_user_id`, `github_member_id`).
-An explicit **Save source** binds it to the current admin's verified account;
-reconnecting alone does not silently change an existing binding. These are
-non-secret source fields, never a token or member-home path.
-**Verify** (**Refresh** once the source is ready) reports the server's
-result; fetching is not approval, so **Adopt candidate** and **Disable
-source** require explicit confirmations. A local-only workspace uses its
-pushed base.
+**Choose from GitHub** shares a repository picker with workspace creation.
+It sends the selected account ID and repository URL. **Use Git URL** opens
+public HTTPS or, for a super admin, deploy-key setup. **Connect and fetch**
+configures once. Deploy keys pause for installation before **Fetch branch**.
+**Use this commit** accepts the displayed SHA and configuration generation;
+rewritten or diverged history asks for confirmation. **Fetch latest** only
+refreshes. **Disconnect** confirms returning to the local base. The separate
+**Publish destination** row sets or clears the origin of new checkouts.
+The empty board and first session check the mirror when enabled, not
+an unrelated branch from the original local workspace.
 
 ## Settings
 
@@ -11125,10 +11130,9 @@ because Agent setup does not depend on a workspace. A collaborator on a
 server with workspace access gets **Ask for workspace access** instead, with
 **Check again** beside **Continue to Agent**, which reads the list again and
 is disabled while it does; a failed read shows its error and retry only. Once a workspace is chosen
-the step shows it as one row with **Change**, then the **Local clone** section
-and one **Advanced** disclosure holding the server-fetched source status, the
-checkout origin and the mode-specific source authorization details. The source status stays mounted while
-collapsed, so a source that is not ready says so above the disclosure.
+the step shows it as one row with **Change**, followed by the same repository
+controls as workspace settings: remote source, publish destination and
+optional local clone.
 
 **Link local repository** opens the local path form; its path must be
 absolute, accepting a leading `/`, a drive letter or a UNC prefix. The field

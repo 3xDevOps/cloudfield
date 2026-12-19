@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -145,7 +146,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 		case end.Step == protocol.SandboxStepSave:
 			state.Step = protocol.SandboxStepWaitToSave
 		}
-		if failed := cmp.Or(end.RemoveError, end.BootError); failed != "" && !end.RetryAt.IsZero() {
+		if failed := end.waitReason(); failed != "" && !end.RetryAt.IsZero() {
 			state.Error, state.RetryAt = failed, end.RetryAt.UTC().Format(time.RFC3339)
 		}
 	case entry.gone:
@@ -203,6 +204,7 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 	}
 	s.sandboxGoneLocked(entry, why)
 	s.mu.Unlock()
+	s.noteUsage("removed")
 	s.publishSleep(entry)
 }
 
@@ -497,14 +499,25 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried, resetAfter); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
-	s.mu.Lock()
-	intent := *entry.starting
-	intent.Reopened = reopened
-	entry.starting = &intent
-	err = s.writeSidecar(entry.sidecar())
-	s.mu.Unlock()
+	if err = s.recordReopened(entry, reopened); err != nil {
+		return err
+	}
+	var restoreErr error
+	reopened, restoreErr = s.restoreCheckoutParks(ctx, run, reopened, resetAfter)
+	if slices.ContainsFunc(reopened, func(c gitengine.ReopenedCheckout) bool { return c.Restored }) {
+		// A server that restarts now keeps the restored disks as this
+		// start's own cleanup does.
+		err = s.recordReopened(entry, reopened)
+	}
+	if errors.Is(restoreErr, errRecoveryOff) {
+		return restoreErr
+	}
+	if restoreErr != nil {
+		slog.Warn("scheduler: restore parked checkouts", "run", run.ID, "error", restoreErr)
+		return errors.New("the server could not restore the session's checkout")
+	}
 	if err != nil {
-		return fmt.Errorf("record the checkout: %w", err)
+		return err
 	}
 	// The checkout sweep forgets the path of a checkout it removed.
 	if run.Worktree == "" {
@@ -655,6 +668,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 	}
 	s.mu.Unlock()
+	s.noteUsage("rebuilt")
 	if line != "" {
 		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)
 	}
@@ -882,6 +896,20 @@ func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool
 		return false, fmt.Errorf("scheduler: read whether the session was carried: %w", err)
 	}
 	return ever, nil
+}
+
+// recordReopened writes what the build under way did for each checkout to
+// entry's record.
+func (s *Scheduler) recordReopened(entry *supervised, reopened gitengine.Reopened) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	intent := *entry.starting
+	intent.Reopened = reopened
+	entry.starting = &intent
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		return fmt.Errorf("record the checkout: %w", err)
+	}
+	return nil
 }
 
 // checkoutResetAfter names the confined sandbox whose writes to run's kept

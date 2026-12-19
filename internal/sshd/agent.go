@@ -157,7 +157,22 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 			if err != nil {
 				return protocol.AgentInfo{}, fmt.Errorf("check agent %q login: %w", profile.Name, err)
 			}
+			// CheckSharedLaunch checks the default login. The picker selects
+			// an account, not a login: an automatic added login can serve it.
+			if profile.Name == "claude" && (shared == scheduler.SharedLoginMissing || shared == scheduler.SharedLoginUnavailable || info.LoginBlocksLaunch) {
+				login, loginErr := s.cfg.Runs.StartLogin(ctx, "", member, account, profile.Name, domain.LaunchMode(info.DefaultMode), domain.PermissionDefault)
+				if loginErr != nil && !errors.Is(loginErr, permissions.ErrDenied) {
+					return protocol.AgentInfo{}, fmt.Errorf("check shared %q logins: %w", profile.Name, loginErr)
+				}
+				if login.Added() {
+					info.LoginFound, info.LoginProblem, info.LoginBlocksLaunch = new(true), "", false
+					return info, nil
+				}
+			}
 			info.LoginMissing = shared == scheduler.SharedLoginMissing
+			if info.LoginMissing && info.LoginFound != nil {
+				*info.LoginFound = false
+			}
 			info.OwnAccountOnly = shared == scheduler.SharedOwnDefinitionOnly
 			if shared == scheduler.SharedLoginUnavailable {
 				info.Unavailable = refusal

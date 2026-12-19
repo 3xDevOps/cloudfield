@@ -3715,5 +3715,29 @@ export const resumeBackgroundFeature = 'resume-background'
 /** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
 export const discardFeature = 'discard'
 
+/** The `server.info` feature of a server that parks a checkout it could not verify and serves run.parks to the session's own member. */
+export const parkedCheckoutsFeature = 'parked-checkouts'
+
+/** One checkout the server keeps whole as a raw disk image. `manifest` names the exact image; an action sends it back. */
+export interface ParkedCheckout {
+  checkout: string
+  /** The extra repository's name; absent for the session's own. */
+  repo?: string
+  manifest: string
+  size: number
+  sha256: string
+  at: string
+  reason: string
+  /** False for an image no reader could open: Resume then starts from the session's branch. */
+  readable: boolean
+}
+
+/** What run.parks answers: the parked checkouts of a session with no sandbox, and a release that waits on a park that did not finish. */
+export interface RunParks {
+  parked: ParkedCheckout[]
+  /** `reason` is the server's own error for the park that did not finish, safe to show the session's member. */
+  incomplete?: { retry_at?: string; retrying?: boolean; reason?: string }
+}
+
 /** The `server.info` feature of a server whose run.release frees an open session's sandbox; an older one refuses an open session. */
 export const releaseFeature = 'release'

@@ -171,7 +171,8 @@ type InfoReply struct {
 	// boot_error is the first PID 1 duty that failed, empty when all succeeded.
 	BootError string `protobuf:"bytes,4,opt,name=boot_error,json=bootError,proto3" json:"boot_error,omitempty"`
 	// capabilities names what this helper does beyond its protocol number.
-	// "helpers": it answers the Helper calls.
+	// "helpers": it answers the Helper calls. "helper-keepers": a helper
+	// gets root_private directories and the guest answers ConnectHelper.
 	Capabilities []string `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// helper_lacks names what a helper beside the session does not get from
 	// this guest, each a reason to give a helper that needs it a VM of its
@@ -2194,9 +2195,12 @@ func (*BrowserReply) Descriptor() ([]byte, []int) {
 }
 
 type ConnectRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// helper names the helper ConnectHelper dials in. The guest resolves the
+	// path in the directory it keeps for the helper and follows no link.
+	Helper        *HelperRef `protobuf:"bytes,3,opt,name=helper,proto3" json:"helper,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2243,6 +2247,13 @@ func (x *ConnectRequest) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *ConnectRequest) GetHelper() *HelperRef {
+	if x != nil {
+		return x.Helper
+	}
+	return nil
 }
 
 type ConnectReply struct {
@@ -2532,7 +2543,9 @@ type StartHelperRequest struct {
 	Gid uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
 	// private are directories of the VM the helper gets an empty one of its
 	// own over, which it may write. Everything else it sees of the VM,
-	// beyond its trees, /tmp and /dev/shm, is read-only to it.
+	// beyond its trees, /tmp and /dev/shm, is read-only to it. None is,
+	// holds or lies in /tmp, /dev/shm or a root_private directory once the
+	// VM's links are followed, nor does a layered directory.
 	Private []string `protobuf:"bytes,7,rep,name=private,proto3" json:"private,omitempty"`
 	// overlay are directories of the VM, such as the home, that the helper
 	// sees through a layer of its own: it reads what the VM has there and
@@ -2555,6 +2568,11 @@ type StartHelperRequest struct {
 	// helper's agent keeps its conversations in. The helper writes them in
 	// its layer; CopyHelperHome copies their files into the VM's own.
 	Conversations []string `protobuf:"bytes,12,rep,name=conversations,proto3" json:"conversations,omitempty"`
+	// root_private are directories directly beneath /run the helper gets an
+	// empty one of its own over, which root owns with mode 0700: an agent
+	// keeper listens there. PID 1 makes one the VM lacks with that owner and
+	// mode.
+	RootPrivate   []string `protobuf:"bytes,13,rep,name=root_private,json=rootPrivate,proto3" json:"root_private,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2669,6 +2687,13 @@ func (x *StartHelperRequest) GetThrough() []string {
 func (x *StartHelperRequest) GetConversations() []string {
 	if x != nil {
 		return x.Conversations
+	}
+	return nil
+}
+
+func (x *StartHelperRequest) GetRootPrivate() []string {
+	if x != nil {
+		return x.RootPrivate
 	}
 	return nil
 }
@@ -3514,10 +3539,11 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"\x06RESUME\x10\x02\x12\b\n" +
 	"\x04STOP\x10\x03\"\x0e\n" +
-	"\fBrowserReply\"4\n" +
+	"\fBrowserReply\"h\n" +
 	"\x0eConnectRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"\x0e\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x122\n" +
+	"\x06helper\x18\x03 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"\x0e\n" +
 	"\fConnectReply\"d\n" +
 	"\tHelperRef\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1e\n" +
@@ -3538,7 +3564,7 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"HelperFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xd2\x03\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xf5\x03\n" +
 	"\x12StartHelperRequest\x122\n" +
 	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x121\n" +
 	"\x05trees\x18\x02 \x03(\v2\x1b.aether.guest.v1.HelperTreeR\x05trees\x127\n" +
@@ -3552,7 +3578,8 @@ const file_guest_proto_rawDesc = "" +
 	"\tloopbacks\x18\n" +
 	" \x03(\v2\x1f.aether.guest.v1.HelperLoopbackR\tloopbacks\x12\x18\n" +
 	"\athrough\x18\v \x03(\tR\athrough\x12$\n" +
-	"\rconversations\x18\f \x03(\tR\rconversations\"8\n" +
+	"\rconversations\x18\f \x03(\tR\rconversations\x12!\n" +
+	"\froot_private\x18\r \x03(\tR\vrootPrivate\"8\n" +
 	"\x0eHelperLoopback\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x12\n" +
@@ -3594,7 +3621,7 @@ const file_guest_proto_rawDesc = "" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x022\x8d\x0f\n" +
+	"\rSTREAM_STDERR\x10\x022\xde\x0f\n" +
 	"\x05Guest\x12@\n" +
 	"\x04Info\x12\x1c.aether.guest.v1.InfoRequest\x1a\x1a.aether.guest.v1.InfoReply\x12@\n" +
 	"\x04Boot\x12\x1c.aether.guest.v1.BootRequest\x1a\x1a.aether.guest.v1.BootReply\x12C\n" +
@@ -3614,7 +3641,8 @@ const file_guest_proto_rawDesc = "" +
 	"\bCacheUse\x12 .aether.guest.v1.CacheUseRequest\x1a\x1e.aether.guest.v1.CacheUseReply\x12O\n" +
 	"\tTrimCache\x12!.aether.guest.v1.TrimCacheRequest\x1a\x1f.aether.guest.v1.TrimCacheReply\x12I\n" +
 	"\aBrowser\x12\x1f.aether.guest.v1.BrowserRequest\x1a\x1d.aether.guest.v1.BrowserReply\x12I\n" +
-	"\aConnect\x12\x1f.aether.guest.v1.ConnectRequest\x1a\x1d.aether.guest.v1.ConnectReply\x12U\n" +
+	"\aConnect\x12\x1f.aether.guest.v1.ConnectRequest\x1a\x1d.aether.guest.v1.ConnectReply\x12O\n" +
+	"\rConnectHelper\x12\x1f.aether.guest.v1.ConnectRequest\x1a\x1d.aether.guest.v1.ConnectReply\x12U\n" +
 	"\vStartHelper\x12#.aether.guest.v1.StartHelperRequest\x1a!.aether.guest.v1.StartHelperReply\x12X\n" +
 	"\fFreezeHelper\x12$.aether.guest.v1.FreezeHelperRequest\x1a\".aether.guest.v1.FreezeHelperReply\x12[\n" +
 	"\rQuiesceHelper\x12%.aether.guest.v1.QuiesceHelperRequest\x1a#.aether.guest.v1.QuiesceHelperReply\x12^\n" +
@@ -3711,72 +3739,75 @@ var file_guest_proto_depIdxs = []int32{
 	4,  // 6: aether.guest.v1.ResizeRequest.size:type_name -> aether.guest.v1.Size
 	1,  // 7: aether.guest.v1.BrowserRequest.action:type_name -> aether.guest.v1.BrowserRequest.Action
 	5,  // 8: aether.guest.v1.BrowserRequest.process:type_name -> aether.guest.v1.Process
-	44, // 9: aether.guest.v1.StartHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	45, // 10: aether.guest.v1.StartHelperRequest.trees:type_name -> aether.guest.v1.HelperTree
-	46, // 11: aether.guest.v1.StartHelperRequest.sockets:type_name -> aether.guest.v1.HelperSocket
-	47, // 12: aether.guest.v1.StartHelperRequest.files:type_name -> aether.guest.v1.HelperFile
-	49, // 13: aether.guest.v1.StartHelperRequest.loopbacks:type_name -> aether.guest.v1.HelperLoopback
-	44, // 14: aether.guest.v1.FreezeHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	44, // 15: aether.guest.v1.QuiesceHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	44, // 16: aether.guest.v1.CopyHelperHomeRequest.helper:type_name -> aether.guest.v1.HelperRef
-	57, // 17: aether.guest.v1.CopyHelperHomeReply.refused:type_name -> aether.guest.v1.HelperRefusedFile
-	44, // 18: aether.guest.v1.RemoveHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	62, // 19: aether.guest.v1.HelperStatsReply.helpers:type_name -> aether.guest.v1.HelperSample
-	2,  // 20: aether.guest.v1.Guest.Info:input_type -> aether.guest.v1.InfoRequest
-	6,  // 21: aether.guest.v1.Guest.Boot:input_type -> aether.guest.v1.BootRequest
-	9,  // 22: aether.guest.v1.Guest.Spawn:input_type -> aether.guest.v1.SpawnRequest
-	12, // 23: aether.guest.v1.Guest.Read:input_type -> aether.guest.v1.ReadRequest
-	14, // 24: aether.guest.v1.Guest.Write:input_type -> aether.guest.v1.WriteRequest
-	16, // 25: aether.guest.v1.Guest.Resize:input_type -> aether.guest.v1.ResizeRequest
-	18, // 26: aether.guest.v1.Guest.Signal:input_type -> aether.guest.v1.SignalRequest
-	20, // 27: aether.guest.v1.Guest.Status:input_type -> aether.guest.v1.StatusRequest
-	22, // 28: aether.guest.v1.Guest.Stats:input_type -> aether.guest.v1.StatsRequest
-	24, // 29: aether.guest.v1.Guest.SetClock:input_type -> aether.guest.v1.SetClockRequest
-	26, // 30: aether.guest.v1.Guest.PowerOff:input_type -> aether.guest.v1.PowerOffRequest
-	28, // 31: aether.guest.v1.Guest.Freeze:input_type -> aether.guest.v1.FreezeRequest
-	30, // 32: aether.guest.v1.Guest.Thaw:input_type -> aether.guest.v1.ThawRequest
-	32, // 33: aether.guest.v1.Guest.FreezeSession:input_type -> aether.guest.v1.FreezeSessionRequest
-	34, // 34: aether.guest.v1.Guest.Sync:input_type -> aether.guest.v1.SyncRequest
-	36, // 35: aether.guest.v1.Guest.CacheUse:input_type -> aether.guest.v1.CacheUseRequest
-	38, // 36: aether.guest.v1.Guest.TrimCache:input_type -> aether.guest.v1.TrimCacheRequest
-	40, // 37: aether.guest.v1.Guest.Browser:input_type -> aether.guest.v1.BrowserRequest
-	42, // 38: aether.guest.v1.Guest.Connect:input_type -> aether.guest.v1.ConnectRequest
-	48, // 39: aether.guest.v1.Guest.StartHelper:input_type -> aether.guest.v1.StartHelperRequest
-	51, // 40: aether.guest.v1.Guest.FreezeHelper:input_type -> aether.guest.v1.FreezeHelperRequest
-	53, // 41: aether.guest.v1.Guest.QuiesceHelper:input_type -> aether.guest.v1.QuiesceHelperRequest
-	55, // 42: aether.guest.v1.Guest.CopyHelperHome:input_type -> aether.guest.v1.CopyHelperHomeRequest
-	58, // 43: aether.guest.v1.Guest.RemoveHelper:input_type -> aether.guest.v1.RemoveHelperRequest
-	60, // 44: aether.guest.v1.Guest.HelperStats:input_type -> aether.guest.v1.HelperStatsRequest
-	3,  // 45: aether.guest.v1.Guest.Info:output_type -> aether.guest.v1.InfoReply
-	7,  // 46: aether.guest.v1.Guest.Boot:output_type -> aether.guest.v1.BootReply
-	10, // 47: aether.guest.v1.Guest.Spawn:output_type -> aether.guest.v1.SpawnReply
-	13, // 48: aether.guest.v1.Guest.Read:output_type -> aether.guest.v1.ReadReply
-	15, // 49: aether.guest.v1.Guest.Write:output_type -> aether.guest.v1.WriteReply
-	17, // 50: aether.guest.v1.Guest.Resize:output_type -> aether.guest.v1.ResizeReply
-	19, // 51: aether.guest.v1.Guest.Signal:output_type -> aether.guest.v1.SignalReply
-	21, // 52: aether.guest.v1.Guest.Status:output_type -> aether.guest.v1.StatusReply
-	23, // 53: aether.guest.v1.Guest.Stats:output_type -> aether.guest.v1.StatsReply
-	25, // 54: aether.guest.v1.Guest.SetClock:output_type -> aether.guest.v1.SetClockReply
-	27, // 55: aether.guest.v1.Guest.PowerOff:output_type -> aether.guest.v1.PowerOffReply
-	29, // 56: aether.guest.v1.Guest.Freeze:output_type -> aether.guest.v1.FreezeReply
-	31, // 57: aether.guest.v1.Guest.Thaw:output_type -> aether.guest.v1.ThawReply
-	33, // 58: aether.guest.v1.Guest.FreezeSession:output_type -> aether.guest.v1.FreezeSessionReply
-	35, // 59: aether.guest.v1.Guest.Sync:output_type -> aether.guest.v1.SyncReply
-	37, // 60: aether.guest.v1.Guest.CacheUse:output_type -> aether.guest.v1.CacheUseReply
-	39, // 61: aether.guest.v1.Guest.TrimCache:output_type -> aether.guest.v1.TrimCacheReply
-	41, // 62: aether.guest.v1.Guest.Browser:output_type -> aether.guest.v1.BrowserReply
-	43, // 63: aether.guest.v1.Guest.Connect:output_type -> aether.guest.v1.ConnectReply
-	50, // 64: aether.guest.v1.Guest.StartHelper:output_type -> aether.guest.v1.StartHelperReply
-	52, // 65: aether.guest.v1.Guest.FreezeHelper:output_type -> aether.guest.v1.FreezeHelperReply
-	54, // 66: aether.guest.v1.Guest.QuiesceHelper:output_type -> aether.guest.v1.QuiesceHelperReply
-	56, // 67: aether.guest.v1.Guest.CopyHelperHome:output_type -> aether.guest.v1.CopyHelperHomeReply
-	59, // 68: aether.guest.v1.Guest.RemoveHelper:output_type -> aether.guest.v1.RemoveHelperReply
-	61, // 69: aether.guest.v1.Guest.HelperStats:output_type -> aether.guest.v1.HelperStatsReply
-	45, // [45:70] is the sub-list for method output_type
-	20, // [20:45] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	44, // 9: aether.guest.v1.ConnectRequest.helper:type_name -> aether.guest.v1.HelperRef
+	44, // 10: aether.guest.v1.StartHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	45, // 11: aether.guest.v1.StartHelperRequest.trees:type_name -> aether.guest.v1.HelperTree
+	46, // 12: aether.guest.v1.StartHelperRequest.sockets:type_name -> aether.guest.v1.HelperSocket
+	47, // 13: aether.guest.v1.StartHelperRequest.files:type_name -> aether.guest.v1.HelperFile
+	49, // 14: aether.guest.v1.StartHelperRequest.loopbacks:type_name -> aether.guest.v1.HelperLoopback
+	44, // 15: aether.guest.v1.FreezeHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	44, // 16: aether.guest.v1.QuiesceHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	44, // 17: aether.guest.v1.CopyHelperHomeRequest.helper:type_name -> aether.guest.v1.HelperRef
+	57, // 18: aether.guest.v1.CopyHelperHomeReply.refused:type_name -> aether.guest.v1.HelperRefusedFile
+	44, // 19: aether.guest.v1.RemoveHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	62, // 20: aether.guest.v1.HelperStatsReply.helpers:type_name -> aether.guest.v1.HelperSample
+	2,  // 21: aether.guest.v1.Guest.Info:input_type -> aether.guest.v1.InfoRequest
+	6,  // 22: aether.guest.v1.Guest.Boot:input_type -> aether.guest.v1.BootRequest
+	9,  // 23: aether.guest.v1.Guest.Spawn:input_type -> aether.guest.v1.SpawnRequest
+	12, // 24: aether.guest.v1.Guest.Read:input_type -> aether.guest.v1.ReadRequest
+	14, // 25: aether.guest.v1.Guest.Write:input_type -> aether.guest.v1.WriteRequest
+	16, // 26: aether.guest.v1.Guest.Resize:input_type -> aether.guest.v1.ResizeRequest
+	18, // 27: aether.guest.v1.Guest.Signal:input_type -> aether.guest.v1.SignalRequest
+	20, // 28: aether.guest.v1.Guest.Status:input_type -> aether.guest.v1.StatusRequest
+	22, // 29: aether.guest.v1.Guest.Stats:input_type -> aether.guest.v1.StatsRequest
+	24, // 30: aether.guest.v1.Guest.SetClock:input_type -> aether.guest.v1.SetClockRequest
+	26, // 31: aether.guest.v1.Guest.PowerOff:input_type -> aether.guest.v1.PowerOffRequest
+	28, // 32: aether.guest.v1.Guest.Freeze:input_type -> aether.guest.v1.FreezeRequest
+	30, // 33: aether.guest.v1.Guest.Thaw:input_type -> aether.guest.v1.ThawRequest
+	32, // 34: aether.guest.v1.Guest.FreezeSession:input_type -> aether.guest.v1.FreezeSessionRequest
+	34, // 35: aether.guest.v1.Guest.Sync:input_type -> aether.guest.v1.SyncRequest
+	36, // 36: aether.guest.v1.Guest.CacheUse:input_type -> aether.guest.v1.CacheUseRequest
+	38, // 37: aether.guest.v1.Guest.TrimCache:input_type -> aether.guest.v1.TrimCacheRequest
+	40, // 38: aether.guest.v1.Guest.Browser:input_type -> aether.guest.v1.BrowserRequest
+	42, // 39: aether.guest.v1.Guest.Connect:input_type -> aether.guest.v1.ConnectRequest
+	42, // 40: aether.guest.v1.Guest.ConnectHelper:input_type -> aether.guest.v1.ConnectRequest
+	48, // 41: aether.guest.v1.Guest.StartHelper:input_type -> aether.guest.v1.StartHelperRequest
+	51, // 42: aether.guest.v1.Guest.FreezeHelper:input_type -> aether.guest.v1.FreezeHelperRequest
+	53, // 43: aether.guest.v1.Guest.QuiesceHelper:input_type -> aether.guest.v1.QuiesceHelperRequest
+	55, // 44: aether.guest.v1.Guest.CopyHelperHome:input_type -> aether.guest.v1.CopyHelperHomeRequest
+	58, // 45: aether.guest.v1.Guest.RemoveHelper:input_type -> aether.guest.v1.RemoveHelperRequest
+	60, // 46: aether.guest.v1.Guest.HelperStats:input_type -> aether.guest.v1.HelperStatsRequest
+	3,  // 47: aether.guest.v1.Guest.Info:output_type -> aether.guest.v1.InfoReply
+	7,  // 48: aether.guest.v1.Guest.Boot:output_type -> aether.guest.v1.BootReply
+	10, // 49: aether.guest.v1.Guest.Spawn:output_type -> aether.guest.v1.SpawnReply
+	13, // 50: aether.guest.v1.Guest.Read:output_type -> aether.guest.v1.ReadReply
+	15, // 51: aether.guest.v1.Guest.Write:output_type -> aether.guest.v1.WriteReply
+	17, // 52: aether.guest.v1.Guest.Resize:output_type -> aether.guest.v1.ResizeReply
+	19, // 53: aether.guest.v1.Guest.Signal:output_type -> aether.guest.v1.SignalReply
+	21, // 54: aether.guest.v1.Guest.Status:output_type -> aether.guest.v1.StatusReply
+	23, // 55: aether.guest.v1.Guest.Stats:output_type -> aether.guest.v1.StatsReply
+	25, // 56: aether.guest.v1.Guest.SetClock:output_type -> aether.guest.v1.SetClockReply
+	27, // 57: aether.guest.v1.Guest.PowerOff:output_type -> aether.guest.v1.PowerOffReply
+	29, // 58: aether.guest.v1.Guest.Freeze:output_type -> aether.guest.v1.FreezeReply
+	31, // 59: aether.guest.v1.Guest.Thaw:output_type -> aether.guest.v1.ThawReply
+	33, // 60: aether.guest.v1.Guest.FreezeSession:output_type -> aether.guest.v1.FreezeSessionReply
+	35, // 61: aether.guest.v1.Guest.Sync:output_type -> aether.guest.v1.SyncReply
+	37, // 62: aether.guest.v1.Guest.CacheUse:output_type -> aether.guest.v1.CacheUseReply
+	39, // 63: aether.guest.v1.Guest.TrimCache:output_type -> aether.guest.v1.TrimCacheReply
+	41, // 64: aether.guest.v1.Guest.Browser:output_type -> aether.guest.v1.BrowserReply
+	43, // 65: aether.guest.v1.Guest.Connect:output_type -> aether.guest.v1.ConnectReply
+	43, // 66: aether.guest.v1.Guest.ConnectHelper:output_type -> aether.guest.v1.ConnectReply
+	50, // 67: aether.guest.v1.Guest.StartHelper:output_type -> aether.guest.v1.StartHelperReply
+	52, // 68: aether.guest.v1.Guest.FreezeHelper:output_type -> aether.guest.v1.FreezeHelperReply
+	54, // 69: aether.guest.v1.Guest.QuiesceHelper:output_type -> aether.guest.v1.QuiesceHelperReply
+	56, // 70: aether.guest.v1.Guest.CopyHelperHome:output_type -> aether.guest.v1.CopyHelperHomeReply
+	59, // 71: aether.guest.v1.Guest.RemoveHelper:output_type -> aether.guest.v1.RemoveHelperReply
+	61, // 72: aether.guest.v1.Guest.HelperStats:output_type -> aether.guest.v1.HelperStatsReply
+	47, // [47:73] is the sub-list for method output_type
+	21, // [21:47] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_guest_proto_init() }

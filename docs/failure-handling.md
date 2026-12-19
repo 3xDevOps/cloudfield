@@ -47,7 +47,7 @@ relevant lines.
   Include only the relevant, redacted lines. Leave out tokens, login
   files, credentials and invitation links.
 - **[Security reports](security.md#report-a-vulnerability)** - Do not open a public issue.
-  Email <hugo@cloudfield.ai> and <team@cloudfield.ai> instead.
+  Email <team@cloudfield.ai> instead.
 - **Other bugs** - Open a [GitHub issue](https://github.com/3xDevOps/cloudfield/issues).
   Describe how to reproduce the bug, what you expected and what happened.
   Keep private diagnostics out of the issue.
@@ -1460,8 +1460,10 @@ check that it is the upstream commit you expect on <branch>, then run:
 
 Compare `<sha>` with the upstream branch, for example with
 `git ls-remote <source> <branch>`, before you adopt it. In the dashboard the
-same step is **Repository → Advanced → Review source mirror → Adopt
-candidate**.
+same step is **Workspace settings → Repository → Review commit → Use this
+commit**. If the commit changed, click **Check status** and review the latest
+commit before accepting it. If the fetch failed, choose **Finish setup → Retry
+fetch** instead of reconnecting the repository.
 
 An upstream that was rewritten or diverged stays held (`rewritten` or
 `diverged`) until an admin reviews it and adopts the new revision with
@@ -2605,7 +2607,10 @@ survives a restart:
   Browser view, and a browser or captures card of theirs the Assistant
   runs once they approve it, a close, keep or delete included;
 - bytes either way on a port forward, a sync or a `cfd ssh` connection,
-  `scp` and editors included, counted at most once a minute per connection;
+  `scp` and editors included, counted at most once a minute per connection.
+  When [release after an agent finishes](#release-after-an-agent-finishes)
+  is enabled, a port forward's bytes count only as work. The 48-hour
+  timer can expire while the forward is active.
 - the agent's work as the session knows it: a turn, from its start to its
   end, whoever started it, so mail counts through the turn it starts;
   queued prompts, background work the agent waits for, a working subagent,
@@ -2750,6 +2755,84 @@ one`, or for a paused session `it is paused and has no sandbox; cloudfield
 resume <session-id> un-pauses it and starts a new one`. On an ended session
 it starts or joins the session's end, as `run.release` does
 ([local-gateway.md](local-gateway.md#post-apiv1method)).
+
+## Release after an agent finishes
+
+Off unless `--finished-release-after` or `--helper-release-after` is set.
+With `--finished-release-after 1h`, the server releases a sleeping sandbox
+one hour after the latest of the agent's finished report, the session's
+last use and the last work in its sandbox. The session stays open as it
+does after [Idle release](#idle-release).
+
+With `--helper-release-after 15m`, an attached [subsession](teams.md#subsessions)
+in its own sandbox gets 15 minutes from when its parent's agent received
+the report, or from later use or work. A failure report counts too. Until
+delivery, the server uses `--finished-release-after` from the report.
+A new message to the subsession cancels this timer until it reports again.
+
+Bytes on a forwarded port and a busy session VM count as work. The server
+counts a VM as busy when it asks for more than half a CPU over the last
+minute or the reading is unavailable. With either timer set, bytes on a
+forwarded port no longer count as use for `--run-release-after`.
+
+A sandbox is released only when all of these hold at one check:
+
+| # | Condition |
+| -- | -- |
+| F1 | The session is open, not a Background or spare session, not paused by a person, and its activity is `finished`. For an attached subsession, a failure report also qualifies. |
+| F2 | The time has passed. The server stores it in the session's record, so a restart does not move it. |
+| F3 | The sandbox sleeps, and no turn, queued prompt, background work, request waiting on a person or operation is in flight. |
+| F4 | The agent can reopen its recorded conversation. A Standard session needs a resume command. Isolated sessions keep their sandboxes. |
+| F5 | The server proved, after the commit and publish, that the work in the sandbox is saved. |
+| F6 | A new sandbox can start: the last wake did not fail, the sandbox is not at its disk limit, and a start refused for room waits and is retried. |
+
+If a check fails or cannot run, the server keeps the sandbox. For F5,
+enable both `carry-git-work` and `durable-commits` on a local VM server.
+The server keeps a sandbox on another machine because it cannot verify the work there.
+For F6, set a limit on awake sessions or a CPU floor so a request that
+has to wait for capacity stays in the queue across a restart.
+
+If the server cannot verify a checkout after publication, it tries to
+save a full image of each checkout disk before release. If any save
+fails, it keeps the source disks and retries. If an older server made a
+checkout disk without recording its base, the server keeps the sandbox
+and checks again an hour later.
+
+On resume, the server restores missing disks and leaves existing disks
+in place. If a start fails, the next attempt reuses disks already restored.
+If a missing disk needs a saved image, enable both `carry-git-work` and
+`durable-commits` before resuming. For a failed restore, check the server
+log for `scheduler: restore parked checkouts`.
+
+A later release that verifies and removes the checkout prevents its old
+image from being restored. Once the server verifies the new Git work,
+it drops the readable images that work replaces.
+Keep the [recovery files](install.md#what-lives-in-the-data-directory)
+with the server database.
+
+When a release is cancelled, a VM loaded from saved memory stays paused until
+`--vm-unload-after` saves it again. An operator hold keeps it in memory.
+If the server started the VM from disk for the check, it stops the VM.
+The next message starts it from disk.
+
+The server log is the record. `scheduler: timed release due` names the
+session, the rule and the time. `scheduler: timed release held` adds the
+condition that failed, once each time it changes.
+`scheduler: timed release done` marks a release, and
+`scheduler: timed release off` a time that no longer applies: the session
+is no longer finished, or something else ended or released it.
+
+`scripts/release-proof.sh` checks that record:
+
+```sh
+journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
+```
+
+For an archived log, pass `--now` with its capture time in Unix seconds.
+The script otherwise uses the current time.
+It exits 1 and names each sandbox that was released more than 5 minutes
+after its time (`--grace` seconds), released before it, or due with no
+release and no hold logged.
 
 ## Disk limit per session
 
@@ -3606,9 +3689,13 @@ What only you can settle stays until you do:
   the next end checks again. A VM's uncommitted changes come back this way:
   publishing again does not commit them.
 - **Discard…** on the session, or `cfd discard <session-id>`, deletes every
-  checkout the server keeps for the session, whatever it holds. Both list
-  each branch with why its checkout is kept, then ask; `--yes` skips the
-  question and is needed without a terminal. The branches, the transcript
+  checkout the server keeps for the session, whatever it holds. Resume
+  then uses the session branches even if the server saved checkout images
+  earlier. If an image is still selected, enable both `carry-git-work` and
+  `durable-commits` before discarding so the server can clear the selection.
+  Both the dashboard and the CLI list each branch and why its checkout is
+  kept, then ask for confirmation. `--yes` skips the question and is needed
+  without a terminal. The branches, the transcript
   and the history stay, and the timeline notes `Discarded the checkout
   Cloudfield kept for this session. What it held that the branches lack is
   gone:` with each branch and its reason. It needs the same permission as
@@ -3646,6 +3733,52 @@ git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
 The second `debugfs` command reports an error when the checkout has no
 `packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
 clone then brings the commits in.
+
+### A parked checkout
+
+When a local VM server cannot verify the checkout's Git work before
+[releasing a sandbox](#release-after-an-agent-finishes), it can save the
+entire checkout disk as a raw image. This is a **parked checkout**.
+With `carry-git-work` and `durable-commits` enabled, the server lists
+`parked-checkouts` in `server.info`.
+
+Sign in directly as the session owner and open the session. Under the
+header, **Checkout parked** shows why the server saved the image, its
+size, the time it was saved and its SHA-256 digest.
+
+| Action | What it does |
+| --- | --- |
+| **Resume** | Starts a new sandbox from the parked checkout. For an image the server could not read, it starts from the tip of the session's branch. |
+| **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
+| **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the tip of the session's branch. |
+
+The server keeps a parked checkout until its member discards it, a later
+sandbox of the session saves its work, or the session is deleted.
+
+**Checkout not parked yet** means the save did not finish. The server
+keeps the sandbox's disks until it verifies the saved images. Wait for
+the automatic retry or select **Retry** to try again now.
+
+If the session's branch is gone, the server makes it again at the last
+commit the session published, or else at the commit the session started
+from.
+
+Discard answers `-32002` and changes nothing while a checkout of the
+session is still on the server. A start that restored one disk and then
+failed leaves that disk in place. The server reports this error.
+
+```text
+session <run-id> still has a checkout on this server. It may contain newer work. Nothing was discarded. Resume the session to continue from that checkout
+```
+
+Select **Resume**. The new sandbox keeps that disk as it is and restores
+only the missing ones. If Resume fails again, the session shows why its
+sandbox did not start. Fix that cause and resume again.
+
+Export and Discard act only on the image shown. If the server holds a
+different one by then, they answer `-32003`
+(`the parked checkout changed since it was shown; nothing was done. Open the session again to see what the server keeps now`)
+and change nothing.
 
 ### Resuming an ended session
 

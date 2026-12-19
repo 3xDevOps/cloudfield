@@ -293,6 +293,9 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err = checkKey(key); err != nil {
 		return "", err
 	}
+	if err = e.fits(key); err != nil {
+		return "", err
+	}
 	if _, ok := vmkind.Of(opts.Kind); !ok {
 		return "", fmt.Errorf("vm runtime: create %s: %q is not a kind of VM", key, opts.Kind)
 	}
@@ -376,6 +379,9 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		if err = e.attachBrowser(ctx, rec); err != nil {
 			return "", err
 		}
+	}
+	if err = e.keepValues(rec); err != nil {
+		return "", err
 	}
 	if err = e.store(rec); err != nil {
 		return "", err
@@ -524,6 +530,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	}
 	runtime.Step(ctx, "network")
 	rec.Booted, rec.Exited, rec.Frozen = true, false, false
+	rec.CaptureMain = e.flag(e.capture, key)
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
 	if err = e.reserveWake(rec); err != nil {
@@ -725,7 +732,7 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err = writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
+	if err = writeFileAtomic(e.place(rec.Key).root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -804,6 +811,9 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	case lifetime > 0:
 		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(lifetime.Seconds())))
 	}
+	if team := e.place(rec.Key).team; team != "" {
+		properties = append(properties, "Slice="+e.cfg.Teams.Slice(team))
+	}
 	return e.units.Start(ctx, unitName(rec.Key), argv, properties)
 }
 
@@ -815,7 +825,7 @@ func (e *engine) stopUnit(ctx context.Context, key string) error {
 	if err := e.units.Stop(stopCtx, unitName(key)); err != nil {
 		return fmt.Errorf("vm runtime: stop the last unit of VM %s: %w", key, err)
 	}
-	_, err := os.Stat(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	_, err := os.Stat(e.cgroup(key))
 	switch {
 	case err == nil:
 		return fmt.Errorf("vm runtime: the last unit of VM %s still has processes after it stopped", key)
@@ -826,6 +836,10 @@ func (e *engine) stopUnit(ctx context.Context, key string) error {
 }
 
 func (e *engine) boot(ctx context.Context, rec *record) error {
+	env, err := e.env(rec)
+	if err != nil {
+		return err
+	}
 	h, err := e.helper(rec.Key)
 	if err != nil {
 		return err
@@ -849,7 +863,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		if rec.Sudo {
 			allow = "sudo"
 		}
-		home := cmp.Or(runtime.EnvValue(rec.Env, "HOME"), "/")
+		home := cmp.Or(runtime.EnvValue(env, "HOME"), "/")
 		code, out, prepErr := e.runAsRoot(upCtx, h, rec, []string{"/bin/sh", "-c", runtime.UserScript, "aether-user", rec.User, home, allow})
 		if _, noShell := errors.AsType[*guest.StartError](prepErr); noShell {
 			return fmt.Errorf("vm runtime: prepare user %s: %w: %w", rec.User, prepErr, runtime.ErrUnstartableImage)
@@ -940,7 +954,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	e.setFlag(e.booting, rec.Key, true)
 	bootSteps, err := h.Boot(upCtx, guest.BootSpec{
 		Main: guest.ProcessSpec{
-			ID: guest.MainID, Argv: argv, Env: rec.Env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
+			ID: guest.MainID, Argv: argv, Env: env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
 			NoNewPrivileges: !rec.Sudo,
 		},
 		SetupScript: script, NestedDocker: rec.NestedDocker, PidsLimit: rec.PidsLimit,
@@ -948,7 +962,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	e.setFlag(e.booting, rec.Key, false)
 	var setup *guest.SetupError
 	if errors.As(err, &setup) {
-		return &runtime.SetupError{ExitCode: setup.ExitCode, Output: runtime.SetupOutput(setup.Output, setup.Cut, runtime.SecretValues(rec.SecretEnv, rec.Env))}
+		return &runtime.SetupError{ExitCode: setup.ExitCode, Output: runtime.SetupOutput(setup.Output, setup.Cut, runtime.SecretValues(rec.SecretEnv, env))}
 	}
 	if _, noMain := errors.AsType[*guest.StartError](err); noMain {
 		return stopped(fmt.Errorf("vm runtime: boot VM %s: %w: %w", rec.Key, err, runtime.ErrUnstartableImage))
