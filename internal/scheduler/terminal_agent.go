@@ -11,7 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 )
 
@@ -22,7 +21,8 @@ const agentNotRunningReason = domain.AgentNotRunningReasonPrefix
 const terminalReadTimeout = 10 * time.Second
 
 // shellWake marks the context of a wake whose caller starts the agent
-// itself: a Standard session it starts from its disk boots a login shell.
+// itself: a Standard session it starts from its disk boots a login shell,
+// and an Enhanced one opens no conversation.
 type shellWake struct{}
 
 // conversationReturns reports whether Cloudfield can bring the conversation
@@ -59,7 +59,7 @@ func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *doma
 	if err := s.cfg.Store.SetRunAgentSession(ctx, run.ID, ""); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}
-	s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+	s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "",
 		"conversation "+old+" is gone: it was kept in this Isolated session's own copy of the home, which went with its sandbox")
 	if err := s.acp.persist(entry, func() { entry.agentSessionID, entry.conversationLeft = "", true }); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
@@ -469,7 +469,7 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 			if session != "" {
 				note += "; the earlier one was " + session
 			}
-			s.publishTimeline(ctx, run.WorkspaceID, run.ID, actor, events.TimelineNote, note)
+			s.publishAgentNote(ctx, run.WorkspaceID, run.ID, actor, note)
 		}
 		// As writeTerminal, before the swap, whose answer can be lost: an
 		// agent the server steers runs on its app-server.

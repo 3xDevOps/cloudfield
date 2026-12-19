@@ -216,6 +216,14 @@ const AgentNotRunningReasonPrefix = "agent not running: "
 // did not start: nothing starts one again until a person resumes it.
 const SandboxNotStartedReasonPrefix = "sandbox did not start: "
 
+// ResetFailed is in the error of a failed reset of a checkout's git
+// settings after a confined sandbox, which names paths its agent chose.
+const ResetFailed = "reset the git settings"
+
+// BaseFromRun is the base source of a session whose base is another
+// session's commit and branch: a subsession's, its parent's.
+const BaseFromRun = "run"
+
 // GuestStoppedReasonPrefix starts the reason of a session whose VM was
 // stopped, its disks kept, because it could no longer start a program.
 const GuestStoppedReasonPrefix = "VM stopped: "
@@ -332,6 +340,27 @@ func (r *Run) NeedKey() string {
 		changed += "|" + strconv.FormatInt(r.ReviewChangedAt.UnixNano(), 10)
 	}
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
+}
+
+// StatusSince is when the run entered its status as a person reads its
+// age: for a session held for its owner and not started since, when a
+// start of it was first held, while each held start moves StatusChangedAt
+// and so NeedKey.
+func (r *Run) StatusSince() *time.Time {
+	if held := r.HeldSince(); held != nil {
+		return held
+	}
+	return r.StatusChangedAt
+}
+
+// HeldSince is when a start of the run was first held for its owner, for a
+// run still held, needing attention as a held start leaves it, and not
+// started since; nil otherwise.
+func (r *Run) HeldSince() *time.Time {
+	if r.Status == RunNeedsAttention && r.HeldForOwnerAt != nil && (r.StartedAt == nil || r.StartedAt.Before(*r.HeldForOwnerAt)) {
+		return r.HeldForOwnerAt
+	}
+	return nil
 }
 
 // BranchSource is who named a session's branch. Until one did, the name
@@ -485,6 +514,11 @@ type LaunchOptions struct {
 	// Queue refuses the launch without an admission of its own while
 	// launches wait for room, so it waits behind them.
 	Queue bool
+	// Unattended says no person waits for the launch, as a helper's start,
+	// and AskedAt is when a launch that waited was first asked for: a free
+	// awake session goes to a person's start first, then the oldest.
+	Unattended bool
+	AskedAt    time.Time
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
 	// Branch is the name a person gave the session's branch; empty lets
@@ -1116,6 +1150,14 @@ type Run struct {
 	// it has one or is starting one. An ended run from before the column
 	// reads nil too.
 	SandboxReleasedAt *time.Time
+	// HeldForOwnerAt is when the current hold of the run for its owner
+	// began: the first start held since the run last ran; nil while none
+	// was.
+	HeldForOwnerAt *time.Time
+	// HeldReason is the carry reason code of the last start of the run held
+	// for its owner; empty while none was, or for a row held before it was
+	// recorded.
+	HeldReason string
 	// LastUsedAt is when a person last used the run, as the server last
 	// stored it; nil until its first write. An open run unused for long
 	// enough gives up its sandbox.
@@ -1159,6 +1201,9 @@ type Run struct {
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through; empty for every other launch.
 	Via string
+	// InPerson is set on a run being launched by its member in person
+	// (WithInPerson); it is not stored.
+	InPerson bool `json:"-"`
 	// HarnessSessionID is the agent's own session id, which a driver records
 	// so a reopened run can resume the same conversation. Empty until a
 	// driver records one.
@@ -1195,6 +1240,27 @@ func WithVia(ctx context.Context, client string) context.Context {
 func ViaFrom(ctx context.Context) string {
 	via, _ := ctx.Value(viaKey{}).(string)
 	return via
+}
+
+type inPersonKey struct{}
+
+// WithInPerson marks ctx as a launch its member makes in person, at a
+// device of theirs: not a connector, the Assistant, a schedule or a
+// waiting launch's later try.
+func WithInPerson(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inPersonKey{}, true)
+}
+
+// WithInPersonAs marks ctx as WithInPerson does when in is set, and as a
+// launch not made in person otherwise, whatever ctx said before.
+func WithInPersonAs(ctx context.Context, in bool) context.Context {
+	return context.WithValue(ctx, inPersonKey{}, in)
+}
+
+// InPersonFrom reports whether WithInPerson marked ctx.
+func InPersonFrom(ctx context.Context) bool {
+	in, _ := ctx.Value(inPersonKey{}).(bool)
+	return in
 }
 
 // ViaAgentMail is the Via of the room message the server writes to show a

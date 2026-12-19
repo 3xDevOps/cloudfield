@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 func terminalSpec() runtime.Spec {
@@ -231,7 +232,7 @@ func TestCommitRefusesAPausedVMAndSavesAStoppedOne(t *testing.T) {
 func TestOfflineVMHasNoNetworkAndALifetime(t *testing.T) {
 	h := newHarness(t)
 	spec := sessionSpec("check-a")
-	if _, err := h.engine.create(t.Context(), "check-a", spec, options{Offline: true, Lifetime: 10 * time.Minute}); err != nil {
+	if _, err := h.engine.create(t.Context(), "check-a", spec, options{Kind: vmkind.ImageCheck, Offline: true, Lifetime: 10 * time.Minute}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.engine.start(t.Context(), "check-a"); err != nil {

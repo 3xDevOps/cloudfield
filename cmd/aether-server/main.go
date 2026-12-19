@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -95,6 +96,10 @@ func main() {
 	}
 	if cmd == "help" || isHelpFlag(cmd) {
 		usage(os.Stdout)
+		return
+	}
+	if os.Getenv("CLOUDFIELD_BACKUP") == "1" && (cmd == "backup" || cmd == "restore") {
+		exitOn(recoveryCommand(cmd, args, os.Stdout))
 		return
 	}
 	if h, ok := subcommandHelp[cmd]; ok && slices.ContainsFunc(args, isHelpFlag) {
@@ -231,7 +236,7 @@ example:
   sudo cloudfield-server member link <member-id> --github <login>
 `,
 	"host": `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
-       cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
+       cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service] [--bare-vms]
        cloudfield-server host serve [--data-dir <dir>]
        cloudfield-server host status [--data-dir <dir>]
        cloudfield-server host list [--config <file>]
@@ -247,7 +252,10 @@ port. It refuses to run while the database is older than this binary
 
 join, on the new machine, reads the code (input hidden, or stdin), checks
 the server's key against it, joins, and installs and starts
-aether-host.service; --no-service leaves running host serve to you
+aether-host.service; --no-service leaves running host serve to you.
+--bare-vms lets the server run bare VMs on this host and is off by default.
+The host must receive the server's placement key at the join, and keeps
+that key for every later call
 
 serve keeps the link; status prints it and exits 0 when connected, 3 when not
 
@@ -322,6 +330,10 @@ func named(text string) string {
 func usage(w io.Writer) {
 	name := selfupdate.ServerCommand()
 	_, _ = fmt.Fprintf(w, "usage: %s <command>\n", name)
+	var recovery string
+	if os.Getenv("CLOUDFIELD_BACKUP") == "1" {
+		recovery = "  backup   archive a read-only snapshot\n  restore  recover a backup into a new data directory\n"
+	}
 	if name == "cfd-server" {
 		_, _ = fmt.Fprintln(w, "cloudfield-server and aether-server still work in place of cfd-server")
 	}
@@ -341,19 +353,21 @@ commands:
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)
   status   memory, disk and session VMs against their limits, and what was refused for want of them
-  version  print the version (also --version)
+%s  version  print the version (also --version)
 
 serve and install options, which are also the config file keys:
   %s
 
 run "cloudfield-server serve -h" for what each one does, or keep them in %s
-`, joinOptions(), serversetup.DefaultConfigPath)))
+`, recovery, joinOptions(), serversetup.DefaultConfigPath)))
 }
 
 type serveOptions struct {
 	// config is the config file as loadOptions read it, before flags.
 	config               map[string]string
 	dataDir              *string
+	operatorFile         *string
+	durableCommits       *bool
 	addr                 *string
 	webPort              *int
 	standardImage        *string
@@ -365,12 +379,17 @@ type serveOptions struct {
 	assistantSandbox     *bool
 	assistantWake        *bool
 	assistantAccess      *bool
+	assistantCarry       *bool
 	assistantActions     *bool
+	awakeSettings        *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
+	carryGitWork         *bool
 	agentUpdate          *bool
 	gitView              *bool
+	limitNotices         *bool
+	sleepWaiting         *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -378,11 +397,14 @@ type serveOptions struct {
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
 	runReleaseAfter      *time.Duration
+	finishedReleaseAfter *time.Duration
+	helperReleaseAfter   *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
 	runPids              *runCountValue
 	runDisk              *int64
+	usageMetrics         *bool
 	containerRuntime     *string
 	sessionRuntime       *string
 	vmKernel             *string
@@ -395,7 +417,9 @@ type serveOptions struct {
 // --config itself, which selects the file rather than living in it.
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
+	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
+	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
 	o.webPort = fs.Int("web-port", 0,
 		"serve the dashboard over HTTPS on this host's tailnet addresses at this port (0 = off; 443 makes it https://<magicdns-name>/)")
@@ -423,15 +447,23 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
+	o.assistantCarry = fs.Bool("assistant-carry-answers", false,
+		"after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once")
 	o.assistantActions = fs.Bool("assistant-actions", false,
 		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
+	o.awakeSettings = fs.Bool("awake-settings", false,
+		"let a super admin bound the sessions awake at once, in Settings → Server → Awake sessions (docs/environments.md#awake-sessions)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.carryGitWork = fs.Bool("carry-git-work", false,
+		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
+	o.limitNotices = fs.Bool("limit-notices", false,
+		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -445,9 +477,17 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
 		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
 			"the server saves it sooner when the host runs short of memory")
+	o.sleepWaiting = fs.Bool("sleep-waiting-sessions", false,
+		"let a session VM that only waits fall asleep after -run-sleep-after: one whose Enhanced agent is disconnected, and an Enhanced one whose agent waits for an answer to a request, "+
+			"which stays paused in memory with the request until the answer wakes it (default off)")
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
+	o.finishedReleaseAfter = fs.Duration("finished-release-after", 0,
+		"how long after its agent reported finished, and after its last use and its last work, a sleeping session's sandbox is released as -run-release-after releases one (0 = never); "+
+			"none is released until the server can prove the work in it is saved and that a new sandbox can start")
+	o.helperReleaseAfter = fs.Duration("helper-release-after", 0,
+		"the same for a subsession, counted from when its parent's agent read its report (0 = never); one whose report was not read waits -finished-release-after")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -456,6 +496,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.runMemory, "run-memory", "memory ceiling in bytes per session/member environment (0 = automatic 8GiB)")
 	o.runPids = new(runCountValue)
 	fs.Var(o.runPids, "run-pids", "process ceiling per session/member environment (0 = automatic 4096)")
+	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
 		"disk ceiling in bytes per session sandbox, saved memory included: at it the work is committed to the session's branch and the sandbox removed, "+
 			"and the session stays open for a person to resume, or a Background session ends (0 = automatic 32GiB, negative = no limit)")
@@ -560,8 +601,14 @@ func serve(args []string) error {
 		drainMu.Unlock()
 		stopServe(errors.New("restarting for a server update"))
 	}
+	policy, err := operator.Open(*o.operatorFile, *o.dataDir)
+	if err != nil {
+		return err
+	}
 	srv, err := server.New(ctx, server.Config{
+		Operator:        policy,
 		DataDir:         *o.dataDir,
+		DurableCommits:  *o.durableCommits,
 		Addr:            *o.addr,
 		WebPort:         *o.webPort,
 		StandardImage:   *o.standardImage,
@@ -573,38 +620,47 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
-		AssistantSandbox: *o.assistantSandbox,
-		AssistantWake:    *o.assistantWake,
-		AssistantAccess:  *o.assistantAccess,
-		AssistantActions: *o.assistantActions,
+		AssistantSandbox:      *o.assistantSandbox,
+		AssistantWake:         *o.assistantWake,
+		AssistantAccess:       *o.assistantAccess,
+		AssistantCarryAnswers: *o.assistantCarry,
+		AssistantActions:      *o.assistantActions,
+		AwakeSettings:         *o.awakeSettings,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 
 		AssistantMemory:  *o.assistantMemory,
 		AssistantScreens: *o.assistantScreens,
+		CarryGitWork:     *o.carryGitWork,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
 		GitView: *o.gitView,
+
+		LimitNotices: *o.limitNotices,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
 		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
-		StallThreshold:   *o.stallThreshold,
-		FirstEventGrace:  *o.firstEventGrace,
-		StreamQuietGrace: *o.streamQuietGrace,
-		PollInterval:     *o.pollInterval,
-		RunSleepAfter:    *o.runSleepAfter,
-		VMSleepAfter:     vmSleepAfter,
-		VMUnloadAfter:    *o.vmUnloadAfter,
-		RunReleaseAfter:  *o.runReleaseAfter,
-		MinFreeDiskBytes: *o.minFreeDisk,
-		RunCPULimit:      float64(*o.runCPUs),
-		RunMemoryBytes:   int64(*o.runMemory),
-		RunPidsLimit:     int64(*o.runPids),
-		RunDiskBytes:     *o.runDisk,
+		StallThreshold:       *o.stallThreshold,
+		FirstEventGrace:      *o.firstEventGrace,
+		StreamQuietGrace:     *o.streamQuietGrace,
+		PollInterval:         *o.pollInterval,
+		RunSleepAfter:        *o.runSleepAfter,
+		VMSleepAfter:         vmSleepAfter,
+		VMUnloadAfter:        *o.vmUnloadAfter,
+		SleepWaiting:         *o.sleepWaiting,
+		RunReleaseAfter:      *o.runReleaseAfter,
+		FinishedReleaseAfter: *o.finishedReleaseAfter,
+		HelperReleaseAfter:   *o.helperReleaseAfter,
+		MinFreeDiskBytes:     *o.minFreeDisk,
+		RunCPULimit:          float64(*o.runCPUs),
+		RunMemoryBytes:       int64(*o.runMemory),
+		RunPidsLimit:         int64(*o.runPids),
+		RunDiskBytes:         *o.runDisk,
+		UsageMetrics:         *o.usageMetrics,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

@@ -70,7 +70,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodRunChildrenAllow: keepPaths("children"),
 	protocol.MethodRunInputRespond:  keepPaths("status"),
 	protocol.MethodEnvSave:          keepPaths("image"),
-	protocol.MethodRunReportGet:     keepPaths(under("report.", "id run_id outcome summary next_action body created_at")),
+	protocol.MethodRunReportGet:     keepPaths(under("report.", "id run_id outcome summary next_action body created_at summary_redacted")),
 	protocol.MethodRunRepublish:     keepPaths(under("publish_refusals[].", "size whole bound retry kept outcome retry_reason")),
 	protocol.MethodRunOverlaps:      keepPaths(under("overlaps[].", "run_id file_count with[].run_id with[].member_id with[].file_count")),
 	protocol.MethodRunHeld: keepPaths(`lines[] window_seconds periods throttled_periods limit_cpus cpu_waited_percent
@@ -79,7 +79,8 @@ var kept = map[string]fieldSet{
 	protocol.MethodRunList: keepPaths(under("runs[].", runKept), under("history[].", `workspace_id finished finished_mine archived
 		archived_mine failed failed_mine archived_failed archived_failed_mine owners[].member_id owners[].finished
 		owners[].archived owners[].failed owners[].archived_failed`)),
-	protocol.MethodChangesList: keepPaths("more", under("changes[].", "seq workspace_id run_id input.pending pr.number pr.merged")),
+	protocol.MethodChangesList: keepPaths("more", under("changes[].", `seq workspace_id run_id input.pending pr.number pr.merged
+		untrusted.summary_redacted untrusted.reason_redacted`)),
 	protocol.MethodInsightsGet: keepPaths("needs_you pull_requests.opened pull_requests.merged",
 		under("totals.", runTotals), under("previous.", runTotals),
 		under("series[].", "launched completed merged failed interrupted abandoned"), "heatmap[].runs",
@@ -89,7 +90,7 @@ var kept = map[string]fieldSet{
 		under("cost.", costKept), under("cost.by_agent[].", costKept), "success.runs.succeeded success.runs.finished",
 		under("outcomes.", under("runs.", outcomeKept)+" "+under("series[].runs.", outcomeKept)),
 		under("outcomes.members[].", "member_id "+under("runs.", outcomeKept)+" "+under("series[].runs.", outcomeKept)),
-		"recent[].run_id recent[].workspace_id recent[].duration_seconds"),
+		"recent[].run_id recent[].workspace_id recent[].duration_seconds recent[].title_redacted recent[].reason_redacted"),
 	protocol.MethodWatchList:        keepPaths(under("watches[].", watchKept)),
 	protocol.MethodWatchGet:         keepPaths(under("watch.", watchKept), under("notifications[].", notificationKept)),
 	protocol.MethodWatchCreate:      keepPaths(under("watch.", watchKept)),
@@ -124,7 +125,8 @@ var kept = map[string]fieldSet{
 		login_missing own_account_only`)),
 	protocol.MethodGrantGet:    keepPaths(under("grant.", grantKept), under("ceiling.", ceilingKept), "pause.paused_at pause.via"),
 	protocol.MethodGrantRevoke: keepPaths(under("grant.", grantKept)),
-	protocol.MethodCeilingGet:  keepPaths(under("ceiling.", ceilingKept)),
+	protocol.MethodCeilingGet: keepPaths(under("ceiling.", ceilingKept), under("pause.", scopePauseKept),
+		under("server_pause.", scopePauseKept)),
 	protocol.MethodCostReport: keepPaths("workspace_id members[].member_id runs[].run_id runs[].member_id runs[].recorded_at",
 		under("total.", costRollup), under("members[].rollup.", costRollup),
 		"runs[].input_tokens runs[].output_tokens runs[].cost_usd runs[].metered"),
@@ -169,7 +171,7 @@ var kept = map[string]fieldSet{
 		report.disk_total_bytes report.disk_free_bytes report.disk_floor_bytes report.cpu_count report.load1
 		report.vms_awake report.vms_paused report.vms_frozen report.vms_saved report.kvm`)),
 	protocol.MethodServerInfo: keepPaths(`server_version protocol_version time min_client_version features[]
-		tailnet_identity_auth build hotfix min_client_build min_client_hotfix staging_git_unconfined`, under("member.", memberKept)),
+		tailnet_identity_auth build hotfix min_client_build min_client_hotfix staging_git_unconfined carry_answers_note`, under("member.", memberKept)),
 	protocol.MethodServerSysboxStatus: keepPaths("state"),
 	protocol.MethodTerminalStatus:     keepPaths("running started_at saved_image"),
 	protocol.MethodServerEdge: keepPaths(`server_id access_policy connected claimed notice.state notice.first_use
@@ -188,7 +190,7 @@ var kept = map[string]fieldSet{
 		under("samples[].", `t_ms cpu_user cpu_system cpu_iowait cpu_steal memory_used_bytes memory_available_bytes
 			memory_free_bytes swap_used_bytes load1 load5 load15 net_rx_bps net_tx_bps disk_read_bps disk_write_bps
 			pressure_cpu pressure_memory pressure_io`),
-		under("containers[].", `owner_kind owner_id member_id workspace_id status cpu_cores cpu_limit_cores
+		under("containers[].", `title_redacted owner_kind owner_id member_id workspace_id status cpu_cores cpu_limit_cores
 			cpu_throttled_percent memory_bytes host_memory_bytes memory_limit_bytes pids pids_limit net_rx_bps net_tx_bps
 			disk_read_bps disk_write_bps`)),
 	protocol.MethodServerCapacity: keepPaths(`memory_total_bytes memory_available_bytes memory_floor_bytes start_memory_bytes
@@ -263,6 +265,16 @@ func at(v any, path string) any {
 // labels are, by method, the reply fields that hold a name a member set:
 // a teammate's words, whoever's name it is.
 var labels = map[string]fieldSet{
+	protocol.MethodRunGet:            runLabels,
+	protocol.MethodRunArchive:        runLabels,
+	protocol.MethodRunClose:          runLabels,
+	protocol.MethodRunProtect:        runLabels,
+	protocol.MethodRunRelaunch:       runLabels,
+	protocol.MethodRunResume:         runLabels,
+	protocol.MethodRunModeSwitch:     runLabels,
+	protocol.MethodRunLaunch:         runLabels,
+	protocol.MethodTemplateLaunch:    runLabels,
+	protocol.MethodRunList:           keepPaths("runs[].carry.locked runs[].carry.paused_workspace"),
 	protocol.MethodRunRoomList:       keepPaths("messages[].actor_display_name"),
 	protocol.MethodRunRoomPost:       keepPaths("message.actor_display_name"),
 	protocol.MethodRunInject:         keepPaths("message.actor_display_name"),
@@ -295,6 +307,11 @@ var labels = map[string]fieldSet{
 
 const noteLabels = "author_name pinned_by_name"
 
+// runLabels are the labels of a reply that holds one session: who controls
+// it, by name, when that keeps its owner from changing its carry mark, and
+// the name of the workspace whose Pause holds its Assistant.
+var runLabels = keepPaths("run.carry.locked run.carry.paused_workspace")
+
 // memoryKept are a team note's kept fields. Its title and body are not: a
 // connector or a teammate's answer may have written them.
 const memoryKept = `id workspace_id kind scope source author_id run_id pr_number superseded_by invalid_at
@@ -312,7 +329,7 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	profile_snapshot_id status prompt_policy branch_source
 	created_at started_at finished_at status_changed_at archived_at review_changed_at last_commit_at
 	oldest_unacked_at base_checked_at asleep_since waking_since wake_error_since needs_you_since wait.verified_at
-	account_login_per_use task_bytes subsessions.finished subsessions.failed acp status_seq no_fallback paused
+	account_login_per_use task_bytes subsessions.finished subsessions.failed acp status_seq no_fallback paused resume_waiting
 	asleep_saved asleep_in_memory waking conversation_resumable protected outcome_unseen finish_unopened
 	unanswered_questions unacked_messages detached repos[].primary
 	sandbox.disk.bytes sandbox.disk.limit_bytes sandbox.disk.allowance_bytes sandbox.disk.parts.root
@@ -323,7 +340,10 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	wait_conditions[].observed.checks.passed wait_conditions[].observed.checks.failed
 	wait_conditions[].observed.checks.pending wait_conditions[].observed.checks.cancelled
 	wait_conditions[].observed.checks.required_only wait_conditions[].observed.in_merge_queue
-	wait_conditions[].consecutive_failures wait_conditions[].delivery_attempts`
+	wait_conditions[].consecutive_failures wait_conditions[].delivery_attempts
+	title_redacted reason_redacted task_redacted branch_redacted carry.mode carry.reason carry.mark
+	carry.version carry.liftable carry.lifted_at carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.paused_by[] carry.paused_elsewhere
+	carry.unconfined carry.no_device carry.still_carried`
 
 const (
 	runTotals   = "launched completed merged failed interrupted abandoned killed active finished"
@@ -344,7 +364,8 @@ const notificationKept = "id watch_id created_at"
 const attentionKept = `kind run_id workspace_id since request.carry message.id message.body message.from message.via
 	question.text question.source question.options[].label question.reason question.version question.current_dirty
 	question.options[].pictures[].verified question.options[].pictures[].width question.options[].pictures[].height
-	question.options[].pictures[].expired question.in_person question.ended question.to_parent question.answers`
+	question.options[].pictures[].expired question.in_person question.ended question.to_parent question.answers
+	request.carry_kind hold.state hold.until hold.waited hold.why`
 
 // roomMessageKept are a room message's kept fields: its body and key by
 // its sender, including the notes a person sends on a capture.
@@ -366,8 +387,9 @@ const (
 		permission_prompts.sessions`
 	templateKept   = "id workspace_id mode created_at version budget_usd"
 	memberKept     = "id role pending"
-	grantKept      = "id workspace_id version capabilities[] expires_at revoked written_via updated_at"
-	ceilingKept    = "workspace_id version capabilities[] written_by updated_at"
+	grantKept      = "id workspace_id version capabilities[] expires_at revoked written_via updated_at level level_version rule_id"
+	ceilingKept    = "workspace_id version capabilities[] written_by updated_at level"
+	scopePauseKept = "server workspace_id paused_at paused_by via"
 	costRollup     = "runs metered_runs unmetered_runs input_tokens output_tokens cost_usd"
 	notifyKept     = "push level digest.at digest.tz quiet_hours.start quiet_hours.end quiet_hours.tz destinations.push_devices"
 	preferenceKept = "id workspace_id text source source_ref enabled created_at updated_at last_used_at"

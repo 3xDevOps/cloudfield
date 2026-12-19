@@ -454,7 +454,7 @@ func TestAnAgentThatRestoresNoConversationStartsANewOneWithABrief(t *testing.T) 
 		sess := e.sched.acp.session(run)
 		return sess != nil && sess.SessionID() == "second"
 	})
-	if note := timelineNote(t, sub, run, "started a new conversation"); !strings.Contains(note, "declared neither session/resume nor session/load") || !strings.Contains(note, conversation) {
+	if note := agentNote(t, sub, run, "started a new conversation"); !strings.Contains(note, "declared neither session/resume nor session/load") || !strings.Contains(note, conversation) {
 		t.Fatalf("the timeline says %q, want why %s was not continued", note, conversation)
 	}
 	if state := e.sched.Sleep(run); state.ConversationError != "" {
@@ -771,7 +771,7 @@ func TestTheEarlierConversationReachesTheTimelineWhenTheSidecarCannotBeSaved(t *
 	if err != nil || row.HarnessSessionID != "" {
 		t.Fatalf("the session records conversation %q, %v, want it cleared at the click", row.HarnessSessionID, err)
 	}
-	if note := timelineNote(t, sub, run, "started a new conversation"); !strings.Contains(note, conversation) {
+	if note := agentNote(t, sub, run, "started a new conversation"); !strings.Contains(note, conversation) {
 		t.Fatalf("the timeline says %q, want the earlier conversation %s", note, conversation)
 	}
 }

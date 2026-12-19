@@ -564,6 +564,12 @@ var noReplay = map[string]bool{
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+	// A replay after a write that landed is refused as a conflict, or
+	// undoes a Pause or resume made since.
+	protocol.MethodAssistantLevelSet:   true,
+	protocol.MethodCeilingSet:          true,
+	protocol.MethodDelegateScopePause:  true,
+	protocol.MethodDelegateScopeResume: true,
 
 	protocol.MethodAssistantMemoryEdit:           true,
 	protocol.MethodAssistantMemoryForget:         true,
@@ -650,6 +656,11 @@ var noReplay = map[string]bool{
 	protocol.MethodAssistantQueueRemove: true,
 	protocol.MethodAssistantReset:       true,
 	protocol.MethodAssistantRuleRevoke:  true,
+	protocol.MethodAssistantCarrySet:    true,
+	protocol.MethodAssistantCarryAdopt:  true,
+	protocol.MethodCarryLift:            true,
+	protocol.MethodCarryLiftUndo:        true,
+	protocol.MethodAssistantSetupSave:   true,
 
 	protocol.MethodPushUnsubscribe:   true,
 	protocol.MethodPushTest:          true,
@@ -830,7 +841,20 @@ func (b *sshBackend) Artifact(ctx context.Context, req protocol.DevArtifactDownl
 	return out.stream, out.artifact, err
 }
 
+func (b *sshBackend) ParkExport(ctx context.Context, req protocol.ParkExportRequest) (io.ReadCloser, protocol.ParkExport, error) {
+	type export struct {
+		stream io.ReadCloser
+		meta   protocol.ParkExport
+	}
+	out, err := stream(ctx, b, func(c *cli.Conn) (export, error) {
+		source, meta, err := c.ParkExport(ctx, req)
+		return export{stream: source, meta: meta}, err
+	})
+	return out.stream, out.meta, err
+}
+
 var (
+	_ webgate.ParkBackend        = (*sshBackend)(nil)
 	_ webgate.DevelopmentBackend = (*sshBackend)(nil)
 	_ webgate.ACPBackend         = (*sshBackend)(nil)
 	_ webgate.AssistantBackend   = (*sshBackend)(nil)

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -122,6 +121,9 @@ func (s *Scheduler) releasing(entry *supervised) bool {
 func (s *Scheduler) releaseHold(e *supervised) string {
 	s.mu.Lock()
 	hold := e.releaseHoldLocked()
+	if hold == "" && s.heldLocked(e.runID) != nil {
+		hold = "a hold by the operator"
+	}
 	s.mu.Unlock()
 	if hold == "" && s.agentAtWork(e) {
 		hold = "the agent's work"
@@ -184,19 +186,28 @@ func (s *Scheduler) markReleaseDue(entry *supervised, cause string) {
 // releaseIdle starts, off the supervisor loop, at most one release: of a
 // sandbox the host sweep marked due and that still sleeps, the largest
 // first, or else, while no end waits for drainOne, of the sandbox of the
-// open session nobody used for longest, once RunReleaseAfter has passed. None starts while an end or a
+// finished session whose timed release is due, or of the open session
+// nobody used for longest, once RunReleaseAfter has passed: a session whose
+// timed release is judged and does not start is still released as unused.
+// None starts while an end or a
 // release runs, nor at a poll where a server update applies: a release's
 // boot is a start that would put it back, and the next server goes on with
 // them. Each is judged again under its lifecycle lock before its release is
-// recorded.
+// recorded. A timed release that removed its sandbox runs releaseIdle again
+// (sweepAfter), beside the supervisor loop's own calls: one runs at a time,
+// so two never start a release each.
 func (s *Scheduler) releaseIdle(ctx context.Context) {
 	type candidate struct {
 		e    *supervised
 		cid  runtime.ID
 		used time.Time
 	}
+	s.releaseSweepMu.Lock()
+	defer s.releaseSweepMu.Unlock()
 	now := time.Now().UTC()
+	s.sampleTimedWork(now)
 	var marked, idle []candidate
+	var timed []*supervised
 	s.mu.Lock()
 	for _, e := range s.runs {
 		if e.asleepSince.IsZero() {
@@ -209,13 +220,18 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 		case e.gone || e.end != nil:
 		case e.releaseDue != "":
 			marked = append(marked, candidate{e, e.containerID, e.lastUsed})
-		case s.idleLocked(e, now):
-			idle = append(idle, candidate{e, e.containerID, e.lastUsed})
+		default:
+			if s.timedDueLocked(e, now) {
+				timed = append(timed, e)
+			}
+			if s.idleLocked(e, now) {
+				idle = append(idle, candidate{e, e.containerID, e.lastUsed})
+			}
 		}
 	}
 	waits, updates := s.nextEndLocked(nil) != nil, s.updates
 	s.mu.Unlock()
-	if len(marked)+len(idle) == 0 || updates != nil && updates.Waiting(ctx) {
+	if len(marked)+len(timed)+len(idle) == 0 || updates != nil && updates.Waiting(ctx) {
 		return
 	}
 	if len(marked) > 1 {
@@ -228,11 +244,21 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 		}
 		slices.SortFunc(marked, func(a, b candidate) int { return cmp.Compare(size[b.cid].Total(), size[a.cid].Total()) })
 	}
-	if !waits {
-		slices.SortFunc(idle, func(a, b candidate) int { return a.used.Compare(b.used) })
-		marked = append(marked, idle...)
-	}
 	for _, c := range marked {
+		if s.tryRelease(c.e, now) {
+			return
+		}
+	}
+	if waits {
+		return
+	}
+	for _, e := range timed {
+		if s.tryTimedRelease(ctx, e, now) {
+			return
+		}
+	}
+	slices.SortFunc(idle, func(a, b candidate) int { return a.used.Compare(b.used) })
+	for _, c := range idle {
 		if s.tryRelease(c.e, now) {
 			return
 		}
@@ -245,7 +271,7 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 	if !e.lifecycleMu.TryLock() {
 		return false
 	}
-	done, err := s.startRelease(e, "", func() error {
+	done, err := s.startRelease(e, "", func(*endIntent) error {
 		if e.releaseDue != "" && !e.asleepSince.IsZero() || e.releaseDue == "" && s.idleLocked(e, now) {
 			return nil
 		}
@@ -266,7 +292,7 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 // records nothing, and the lock stays the caller's, for a session with no
 // sandbox, one releaseHold holds, and one still, asked under Scheduler.mu,
 // refuses: the first answers no done and no error.
-func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still func() error) (<-chan struct{}, error) {
+func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still func(*endIntent) error) (<-chan struct{}, error) {
 	if hold := s.releaseHold(entry); hold != "" {
 		return nil, fmt.Errorf("%w: a sandbox is not released during %s", ErrInvalidTransition, hold)
 	}
@@ -283,14 +309,15 @@ func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still
 	case s.superCtx.Err() != nil:
 		refused = fmt.Errorf("release the sandbox of session %s: the server is stopping: %w", entry.runID, s.superCtx.Err())
 	}
+	intent := endIntent{Reason: entry.releaseDue, Actor: actor, LastUsed: entry.lastUsed}
 	if refused == nil && still != nil {
-		refused = still()
+		refused = still(&intent)
 	}
 	if refused != nil {
 		s.mu.Unlock()
 		return nil, refused
 	}
-	return s.recordReleaseLocked(entry, endIntent{Reason: entry.releaseDue, Actor: actor, LastUsed: entry.lastUsed}, s.runJob)
+	return s.recordReleaseLocked(entry, intent, s.runJob)
 }
 
 // releaseForDisk records the release of entry's sandbox, which reached its
@@ -351,10 +378,8 @@ func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent, job
 // a person, and its next sandbox's line tells the agent.
 func (s *Scheduler) withdrawRequests(ctx context.Context, entry *supervised) string {
 	var cards []string
-	if sess := s.acp.session(entry.runID); sess != nil {
-		for _, r := range sess.State().Pending {
-			cards = append(cards, r.Title)
-		}
+	for _, r := range s.ACPPending(entry.runID) {
+		cards = append(cards, r.Title)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -419,6 +444,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	}
 	s.sandboxGoneLocked(entry, why)
 	s.mu.Unlock()
+	s.noteUsage("released")
 	entry.branchMu.Lock()
 	entry.branchFinal = false
 	entry.branchMu.Unlock()
@@ -435,7 +461,9 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	case intent.Reason != "":
 		note = fmt.Sprintf(releasedDueNote, intent.Reason)
 	}
-	if r != nil {
+	if intent.Park != nil {
+		note += "The session stays open."
+	} else if r != nil {
 		said := releasedSavedNote
 		if kept {
 			said = releasedKeptNote
@@ -452,7 +480,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	if intent.Disk {
 		resume = releasedLimitNote
 	}
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, intent.Actor, events.TimelineNote, note+resume)
+	s.publishAgentNote(ctx, entry.workspaceID, entry.runID, intent.Actor, note+resume)
 	return true, intent.StartAfter
 }
 

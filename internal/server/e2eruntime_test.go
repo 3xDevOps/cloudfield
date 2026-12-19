@@ -354,6 +354,18 @@ func (r *e2eRuntime) Exec(_ context.Context, id runtime.ID, _ []string, _ string
 	return 127, "", "exec: not supported by the e2e runtime", nil
 }
 
+// SettingUp is false: a scripted agent has no setup script, so a sudo
+// command waits for a person.
+func (r *e2eRuntime) SettingUp(runtime.ID) bool { return false }
+
+// ExecAttached answers as Exec does.
+func (r *e2eRuntime) ExecAttached(_ context.Context, id runtime.ID, _ runtime.AttachedExec) (int, error) {
+	if _, err := r.get(id); err != nil {
+		return 0, err
+	}
+	return 127, nil
+}
+
 func (r *e2eRuntime) Signal(_ context.Context, id runtime.ID, _ syscall.Signal) error {
 	if _, err := r.get(id); err != nil {
 		return err

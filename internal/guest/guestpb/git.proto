@@ -87,6 +87,28 @@ service Git {
   // does not hold, a linked worktree with uncommitted files, and a merge,
   // rebase, cherry-pick or revert in progress.
   rpc Uncarried(UncarriedRequest) returns (UncarriedReply);
+  // Cut makes the tree of a helper StartHelper recorded: a linked worktree
+  // at the recorded commit on the recorded branch, whose repository holds
+  // its own refs and objects and reads the objects of the checkout it was
+  // cut from in a copy only the guest writes. The checkout gets the branch
+  // at that commit. A repeat changes nothing. FAILED_PRECONDITION reports
+  // a checkout that already has the branch elsewhere.
+  rpc Cut(CutRequest) returns (CutReply);
+  // Park publishes the branch of a quiesced helper's tree into the checkout
+  // it was cut from, so RemoveHelper may remove the tree. It refuses a
+  // tree with uncommitted files unless discard is set. A checkout whose
+  // copy of the branch moved since the tree was cut or last parked keeps
+  // that copy, and takes the tree's branch under a ref of this helper's
+  // life, which the reply names. A checkout that cannot move its copy fails
+  // the park; with discard it takes the branch under that ref instead, and
+  // when it can take neither objects nor a ref the reply says the branch
+  // was dropped.
+  rpc Park(ParkRequest) returns (ParkReply);
+  // Carry lists the checkout's git work that a commit of its files does
+  // not hold: its HEAD, its refs, its stashes, the heads of its linked
+  // worktrees and of an operation in progress. The listing comes in parts,
+  // each within one message's size; the first holds the HEAD.
+  rpc Carry(CarryRequest) returns (stream CarryReply);
 }
 
 // GitFailure is the status detail of a call that failed for a reason the
@@ -121,9 +143,33 @@ message Checkout {
   // place of the commit the disk was cut at, as for a session reopened on a
   // new disk. Install brings its objects first; base stays the fork point.
   string head = 10;
+  // settings, when set, is the git configuration a session gets after a
+  // confined sandbox wrote to the checkout: the boot puts it in place of
+  // the checkout's own and removes what git would run or follow, as
+  // gitengine.ResetCarriedGit does.
+  bytes settings = 11;
+  // exclude is the .git/info/exclude that goes with settings.
+  bytes exclude = 12;
+  // reset_token is the token of that reset, which a record the reset left
+  // in the checkout must carry to count.
+  string reset_token = 13;
+  // reset_agent is the harness of the session's agent, which decides what
+  // that reset sets aside.
+  string reset_agent = 14;
 }
 
-message SetupReply {}
+message SetupReply {
+  repeated CheckoutReset resets = 1;
+}
+
+// CheckoutReset names what the boot removed from the git settings of the
+// checkout key, for a checkout given settings: keys and paths, no value.
+message CheckoutReset {
+  string key = 1;
+  repeated string removed = 2;
+  // notes are sentences the reset adds, such as where it moved something.
+  repeated string notes = 3;
+}
 
 message WatchAck {
   // key names the checkout on the first acknowledgement only.
@@ -252,6 +298,11 @@ message StageRequest {
 message StageReply {
   string tree = 1;
   string head = 2;
+  // staged, for a commit, is the tree of the checkout's index as it stood
+  // before the stage. When git cannot write one, as for an index with
+  // conflicts, staged is empty and staged_error is git's reason.
+  string staged = 3;
+  string staged_error = 4;
 }
 
 message RefUpdate {
@@ -273,6 +324,15 @@ message InstallChunk {
   // them to disk before it applies updates. A helper from before the field
   // syncs every pack.
   bool unsynced = 6;
+  // stashes are stored, in this order, as git stash store does, after the
+  // updates: the last is the checkout's newest stash.
+  repeated Stash stashes = 7;
+}
+
+// Stash is one stash for Install to store: its commit and its message.
+message Stash {
+  string commit = 1;
+  string message = 2;
 }
 
 message InstallReply {}
@@ -405,4 +465,62 @@ message UncarriedWork {
 
 message UncarriedReply {
   repeated UncarriedWork work = 1;
+}
+
+message CutRequest {
+  string key = 1;
+  // helper is the life of the helper the tree belongs to: a call that
+  // names another is refused.
+  HelperRef helper = 2;
+}
+
+message CutReply {}
+
+message ParkRequest {
+  string key = 1;
+  bool discard = 2;
+  HelperRef helper = 3;
+}
+
+message ParkReply {
+  // head is the commit of the tree's branch that the checkout now holds:
+  // on its own copy of the branch, or under kept.
+  string head = 1;
+  // kept is the ref of the checkout that holds head when the checkout's
+  // copy of the branch was not where the tree was cut or last parked, or
+  // could not be moved in a park with discard: a ref of this helper's
+  // life. That copy is left as it was.
+  string kept = 2;
+  // dropped reports a park with discard whose checkout could not take the
+  // branch: the checkout holds nothing of the tree, and head is empty.
+  bool dropped = 3;
+}
+
+message CarryRequest {
+  string key = 1;
+}
+
+// CarriedRef is one name Carry found and the object it names.
+message CarriedRef {
+  string name = 1;
+  string id = 2;
+}
+
+message CarryReply {
+  // head_ref is the ref HEAD names, or "HEAD" when it is detached.
+  string head_ref = 1;
+  string head = 2;
+  // refs are named below refs/, without the stash, the remote-tracking
+  // refs of origin and refs/aether/.
+  repeated CarriedRef refs = 3;
+  // stashes are the stash commits, newest first.
+  repeated string stashes = 4;
+  // worktrees are the linked worktrees by their records, with their heads.
+  repeated CarriedRef worktrees = 5;
+  // operations are the commits an unfinished merge, rebase, cherry-pick or
+  // revert names, each by the file that holds it.
+  repeated CarriedRef operations = 6;
+  // staged are, by linked worktree, the tree of its own index when the
+  // worktree's entry, a commit made of its files, holds another.
+  repeated CarriedRef staged = 7;
 }

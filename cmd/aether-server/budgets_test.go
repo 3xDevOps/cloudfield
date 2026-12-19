@@ -97,3 +97,17 @@ func TestContainerRuntimeFlagDefaultsToAutoAndTakesConfig(t *testing.T) {
 		t.Fatalf("container-runtime from config = %q, want runc", *o.containerRuntime)
 	}
 }
+
+func TestOperatorFlag(t *testing.T) {
+	fs := serveFlagSet()
+	f := fs.Lookup("operator-file")
+	if f == nil || f.DefValue != "" {
+		t.Fatal("operator-file must default off")
+	}
+	if err := fs.Parse([]string{"--operator-file=/etc/aether/operator.json"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.Value.String() != "/etc/aether/operator.json" {
+		t.Fatal(f.Value)
+	}
+}

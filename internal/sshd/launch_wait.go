@@ -2,11 +2,13 @@ package sshd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,16 +25,14 @@ func init() {
 }
 
 const (
-	// maxWaitingLaunches is how many launches one member may have waiting
-	// for room. One more is refused as it was before launches waited.
-	maxWaitingLaunches = 8
-	// launchWaitLimit is how long a launch waits for room.
-	launchWaitLimit = 24 * time.Hour
 	// launchRetryEvery is how often the oldest waiting launch is tried
 	// with no sign of room, and launchRoomGap the least time between two
 	// tries that a sign of room asks for.
 	launchRetryEvery = 30 * time.Second
 	launchRoomGap    = 5 * time.Second
+	// launchEndedShown is how long launch.waiting.list shows a launch
+	// that ended without a session.
+	launchEndedShown = 24 * time.Hour
 	// launchReclaimEvery is how often a try may free disk as a launch
 	// somebody asks for does. Reclaim removes what closed and sleeping
 	// sessions keep, so the other tries leave it alone.
@@ -40,6 +40,8 @@ const (
 	// launchIntentsKept is how long an ended waiting launch is kept, to
 	// answer its idempotency key.
 	launchIntentsKept = 7 * 24 * time.Hour
+	// launchQueue names the waiting launches to the scheduler's start order.
+	launchQueue = "launches"
 	// maxWaitingParams bounds the request a waiting launch stores, so that
 	// every launch the dashboard's gateway or a connector's edge accepts,
 	// a body of 1 MiB (webgate.MaxRequestBody), can wait: stored as
@@ -81,11 +83,23 @@ func attemptOf(ctx context.Context) *launchAttempt {
 	return a
 }
 
-func wireWaiting(in *domain.LaunchIntent) *protocol.LaunchWaiting {
+// awakeSettings reads the settings in force that say how many launches a
+// member may have waiting and for how long; stored ones that cannot be
+// read leave the defaults.
+func (s *Server) awakeSettings(ctx context.Context) domain.AwakeSettings {
+	settings, err := s.cfg.Store.AwakeSettings(ctx)
+	if err != nil {
+		slog.Warn("launch: read the awake settings; waiting launches keep the defaults", "error", err)
+	}
+	return scheduler.EffectiveAwake(settings, s.cfg.Operator.Status())
+}
+
+// wireWaiting is in on the wire, expiring wait after it was made.
+func wireWaiting(in *domain.LaunchIntent, wait time.Duration) *protocol.LaunchWaiting {
 	w := &protocol.LaunchWaiting{
 		ID: string(in.ID), WorkspaceID: string(in.WorkspaceID), Harness: in.Harness, Task: in.Task, State: string(in.State), Refusal: in.Refusal,
 		Attempts: in.Attempts, Passed: in.Passed, IdempotencyKey: in.IdempotencyKey,
-		CreatedAt: in.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: in.CreatedAt.Add(launchWaitLimit).UTC().Format(time.RFC3339),
+		CreatedAt: in.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: in.CreatedAt.Add(wait).UTC().Format(time.RFC3339),
 	}
 	if in.EndedAt != nil {
 		w.EndedAt = in.EndedAt.UTC().Format(time.RFC3339)
@@ -123,14 +137,17 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 		selected = &base
 	}
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	// One more than a member may have waiting is refused as it was before
+	// launches waited.
+	maxWaiting := s.awakeSettings(ctx).WaitingStarts()
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
 		MemberID: member, WorkspaceID: domain.WorkspaceID(p.WorkspaceID), IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: params,
 		Harness: p.Harness, Task: strings.ToValidUTF8(p.Task[:min(len(p.Task), waitingTaskBytes)], ""),
-		Base: *selected, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, Refusal: refusal.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+		Base: *selected, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, InPerson: domain.InPersonFrom(ctx), Refusal: refusal.Error(),
+	}, maxWaiting, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):
-		return notKept(fmt.Sprintf("this launch was not kept to wait: you already have %d launches waiting for room, the most one member may have", maxWaitingLaunches))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: you already have %d launches waiting for room, the most one member may have", maxWaiting))
 	case errors.Is(err, store.ErrTooManyWaitingToday):
 		return notKept(fmt.Sprintf("this launch was not kept to wait: %d of your launches have waited for room in the last 24 hours, the most one member may have", maxDailyWaiting))
 	}
@@ -139,6 +156,11 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	}
 	if !existing {
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitingLaunchOp, Run: in.ID, Text: in.Refusal})
+		// Its place in the order is taken now, not at the next pass: a
+		// start asked for after it must not go first meanwhile.
+		if err = s.cfg.Runs.StartWaits(ctx, launchQueue, domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt}); err != nil {
+			slog.Warn("launch: give a launch that waits its place in the order", "launch", in.ID, "error", err)
+		}
 	}
 	// One sent behind the others was refused no room: it is tried soon.
 	if errors.Is(refusal, scheduler.ErrLaunchesWaiting) {
@@ -182,7 +204,7 @@ func (s *Server) launchWaitingList(ctx context.Context, member domain.MemberID, 
 		if perr != nil {
 			return nil, perr
 		}
-		w := wireWaiting(in)
+		w := wireWaiting(in, s.awakeSettings(ctx).Wait())
 		if p.WholeTask {
 			if w.Task, perr = s.wholeTask(ctx, in, member); perr != nil {
 				return nil, perr
@@ -191,14 +213,15 @@ func (s *Server) launchWaitingList(ctx context.Context, member domain.MemberID, 
 		result.Waiting = append(result.Waiting, *w)
 		return result, nil
 	}
-	list, err := s.cfg.Store.LaunchIntents(ctx, member, time.Now().Add(-launchWaitLimit))
+	wait := s.awakeSettings(ctx).Wait()
+	list, err := s.cfg.Store.LaunchIntents(ctx, member, time.Now().Add(-launchEndedShown))
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	for _, in := range list {
 		// What its own member cancelled needs no telling.
 		if in.State.Open() || in.Refusal != cancelledBy(in.MemberID) {
-			result.Waiting = append(result.Waiting, *wireWaiting(in))
+			result.Waiting = append(result.Waiting, *wireWaiting(in, wait))
 		}
 	}
 	return result, nil
@@ -262,12 +285,13 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 		if in.State == domain.IntentStarted {
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: launch %s has started; stop session %s instead", protocol.MethodLaunchWaitingCancel, in.ID, in.ID)}
 		}
-		return *wireWaiting(in), nil
+		return *wireWaiting(in, s.awakeSettings(ctx).Wait()), nil
 	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
+	s.cfg.Runs.StartLeft(launchQueue, in.ID)
 	if member == in.MemberID {
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWaitEnd, Op: waitingLaunchOp, Cause: "cancelled", Run: in.ID, Waited: now.Sub(in.CreatedAt)})
 	} else {
@@ -276,7 +300,7 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 	if in, perr = s.ownLaunchIntent(ctx, member, p.ID, protocol.MethodLaunchWaitingCancel); perr != nil {
 		return nil, perr
 	}
-	return *wireWaiting(in), nil
+	return *wireWaiting(in, s.awakeSettings(ctx).Wait()), nil
 }
 
 func cancelledBy(member domain.MemberID) string { return "cancelled by " + string(member) }
@@ -341,15 +365,25 @@ func (s *Server) DispatchWaitingLaunches(ctx context.Context) {
 				continue
 			}
 			signalled, tried = false, now
-			s.startWaitingLaunches(ctx, now)
+			s.dispatchWaiting(ctx, now)
 		}
 	}
 }
 
-// startWaitingLaunches tries the waiting launches, the oldest first, until
-// one is refused for want of room: the ones behind it need as much. One
-// that waited launchWaitLimit ends expired; one a check refuses ends
-// refused and does not hold up the next.
+// dispatchWaiting is one pass at now: the resumes that wait, then the
+// waiting launches. The resumes can take a while, so the launches are
+// judged at their own time.
+func (s *Server) dispatchWaiting(ctx context.Context, now time.Time) {
+	began := time.Now()
+	s.resumeWaiting(ctx, now)
+	s.startWaitingLaunches(ctx, now.Add(time.Since(began)))
+}
+
+// startWaitingLaunches tries the waiting launches, the oldest first or in
+// the order awake sessions go to them, until one is refused for want of
+// room: the ones behind it need as much. One that waited the setting's wait
+// ends expired; one a check refuses ends refused and does not hold up the
+// next.
 func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	s.launchPass.Lock()
 	defer s.launchPass.Unlock()
@@ -370,23 +404,44 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 		slog.Warn("launch: list waiting launches", "error", err)
 		return
 	}
+	wait := s.awakeSettings(ctx).Wait()
+	expire := func(in *domain.LaunchIntent, at time.Time) {
+		reason := fmt.Sprintf("no room within %s; the last refusal: %s", domain.WaitText(wait), in.Refusal)
+		if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
+			s.cfg.Runs.StartLeft(launchQueue, in.ID)
+			s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
+		} else if !errors.Is(err, store.ErrConflict) {
+			slog.Warn("launch: expire a waiting launch", "launch", in.ID, "error", err)
+		}
+	}
+	// One whose wait is over takes no place in the order.
+	waiting = slices.DeleteFunc(waiting, func(in *domain.LaunchIntent) bool {
+		if in.State == domain.IntentWaiting && now.Sub(in.CreatedAt) >= wait {
+			expire(in, now)
+			return true
+		}
+		return in.State != domain.IntentWaiting
+	})
+	asks := make([]domain.StartAsk, len(waiting))
+	for i, in := range waiting {
+		asks[i] = domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt}
+	}
+	if order, orderErr := s.cfg.Runs.StartOrder(ctx, launchQueue, asks); orderErr != nil {
+		slog.Warn("launch: order the waiting launches; the oldest goes first", "error", orderErr)
+	} else {
+		slices.SortStableFunc(waiting, func(a, b *domain.LaunchIntent) int {
+			return cmp.Compare(slices.Index(order, a.ID), slices.Index(order, b.ID))
+		})
+	}
 	began := time.Now()
 	for _, in := range waiting {
 		if ctx.Err() != nil {
 			return
 		}
-		if in.State != domain.IntentWaiting {
-			continue
-		}
 		// A try can take a while: the ones after it are judged at their own time.
 		at := now.Add(time.Since(began))
-		if at.Sub(in.CreatedAt) >= launchWaitLimit {
-			reason := "no room within 24 hours; the last refusal: " + in.Refusal
-			if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
-				s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
-			} else if !errors.Is(err, store.ErrConflict) {
-				slog.Warn("launch: expire a waiting launch", "launch", in.ID, "error", err)
-			}
+		if at.Sub(in.CreatedAt) >= wait {
+			expire(in, at)
 			continue
 		}
 		if !s.startWaitingLaunch(ctx, in, at) {
@@ -423,7 +478,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 		s.endRefused(ctx, in, "the stored request cannot be written: "+err.Error(), now)
 		return true
 	}
-	local, err := s.launchIdentity(ctx, in, now)
+	local, err := s.launchIdentity(ctx, in, false, now)
 	if err != nil {
 		s.unverified(ctx, in, err, now)
 		return true
@@ -432,7 +487,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	// Again once the launch holds the admission lock: a revocation that
 	// finished while it waited for the lock must stop it.
 	attempt.recheck = func(ctx context.Context) error {
-		_, err := s.launchIdentity(ctx, in, time.Now())
+		_, err := s.launchIdentity(ctx, in, false, time.Now())
 		return err
 	}
 	if now.Sub(time.Unix(0, s.launchReclaimed.Load())) >= launchReclaimEvery {
@@ -444,7 +499,8 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	done := make(chan *protocol.Error, 1)
 	go func() {
 		defer s.wg.Done()
-		_, perr := local.Call(domain.WithVia(context.WithValue(ctx, launchAttemptKey{}, attempt), in.Via), in.Method, params)
+		try := domain.WithInPersonAs(domain.WithVia(context.WithValue(ctx, launchAttemptKey{}, attempt), in.Via), in.InPerson)
+		_, perr := local.Call(try, in.Method, params)
 		done <- perr
 	}()
 	started := func() bool {
@@ -532,9 +588,9 @@ var errUnverified = errors.New("could not be checked")
 
 // launchIdentity is who starts in: its member, or the connector that asked
 // for it with the grant and scopes it has now, and only while the edge
-// device it was asked from is admitted. What admitted the request must
-// still admit it. An error is a refusal unless it is errUnverified.
-func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, now time.Time) (*Local, error) {
+// device it was asked from is admitted, within its lease when direct is
+// set. What admitted the request must still admit it. An error is a refusal unless it is errUnverified.
+func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, direct bool, now time.Time) (*Local, error) {
 	// A read that failed says nothing about access; a missing row, or a
 	// grant refused for good, does.
 	read := func(what string, err error) error {
@@ -563,7 +619,7 @@ func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, no
 		}
 		return s.ConnectorLocal(grant, c.ID, c.ClientName, c.Scopes), nil
 	case in.Device != "":
-		if err := s.checkConnIdentity(ctx, connIdentity{member: in.MemberID, device: in.Device}); err != nil {
+		if err := s.checkConnIdentity(ctx, connIdentity{member: in.MemberID, device: in.Device, direct: direct}); err != nil {
 			return nil, read("the device that asked for it", err)
 		}
 	}
@@ -601,6 +657,7 @@ func (s *Server) endRefused(ctx context.Context, in *domain.LaunchIntent, reason
 	}
 	switch {
 	case err == nil:
+		s.cfg.Runs.StartLeft(launchQueue, in.ID)
 		s.launchEnded(ctx, in, domain.IntentRefused, reason, now)
 	case errors.Is(err, store.ErrConflict):
 		// A cancel settled it first.

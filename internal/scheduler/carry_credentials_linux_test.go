@@ -1,28 +1,22 @@
 package scheduler
 
 import (
-	"crypto/sha256"
-	"fmt"
+	"errors"
 	"io/fs"
-	"maps"
 	"net"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/secretstore"
 )
 
 // forgeStores holds one made-up canary in each forge credential store a
@@ -31,64 +25,83 @@ var forgeStores = []struct{ name, rel, content, canary string }{
 	{"gh login", ".config/gh/hosts.yml", "github.com:\n    oauth_token: canary-gh\n", "canary-gh"},
 	{"git credential store", ".git-credentials", "https://made-up:canary-store@github.com\n", "canary-store"},
 	{"git XDG credential store", ".config/git/credentials", "https://made-up:canary-xdg@github.com\n", "canary-xdg"},
-	{"credential helper in .gitconfig", ".gitconfig", "[user]\n\tname = Made Up\n[credential]\n\thelper = \"!f() { echo password=canary-helper; }; f\"\n[include]\n\tpath = .config/git/extra\n", "canary-helper"},
-	{"URL with a password in an included config", ".config/git/extra", "[url \"https://made-up:canary-include@github.com/\"]\n\tinsteadOf = https://github.com/\n", "canary-include"},
+	{"credential helper in .gitconfig", ".gitconfig", "[user]\n\tname = Made Up\n[credential]\n\thelper = \"!f() { echo password=canary-helper; }; f\"\n", "canary-helper"},
 	{"netrc", ".netrc", "machine github.com login made-up password canary-netrc\n", "canary-netrc"},
-	{"netrc of the other name", "_netrc", "machine github.com login made-up password canary-netrc-other\n", "canary-netrc-other"},
-	{"credential helper in git's XDG config", ".config/git/config", "[credential]\n\thelper = \"!f() { echo password=canary-xdg-helper; }; f\"\n", "canary-xdg-helper"},
-	{"SSH key in a directory under .ssh", ".ssh/keys/deploy", "made-up key canary-ssh-nested\n", "canary-ssh-nested"},
 	{"SSH key", ".ssh/id_ed25519", "-----BEGIN OPENSSH PRIVATE KEY-----\ncanary-ssh-id\n-----END OPENSSH PRIVATE KEY-----\n", "canary-ssh-id"},
-	{"SSH key of another name", ".ssh/deploy", "-----BEGIN RSA PRIVATE KEY-----\ncanary-ssh-deploy\n-----END RSA PRIVATE KEY-----\n", "canary-ssh-deploy"},
 	{"Copilot CLI login", ".copilot/config.json", "{\"token\": \"canary-copilot\"}\n", "canary-copilot"},
 	{"GnuPG key", ".gnupg/private-keys-v1.d/made-up.key", "made-up key canary-gnupg\n", "canary-gnupg"},
 	{"Cloudfield client login", ".config/cloudfield/device-key", "made-up key canary-cloudfield\n", "canary-cloudfield"},
-	{"Cloudfield client login of the older name", ".config/aether/device-key", "made-up key canary-aether\n", "canary-aether"},
+	{"token in a shell startup file", ".bashrc", "export GH_TOKEN=canary-bashrc\n", "canary-bashrc"},
+	{"MCP server token in agent settings", ".claude/settings.json", "{\"env\": {\"GH_TOKEN\": \"canary-settings\"}}\n", "canary-settings"},
+	{"MCP server token in the account settings", ".claude.json", "{\"mcpServers\": {\"gh\": {\"env\": {\"GH_TOKEN\": \"canary-claude-json\"}}}}\n", "canary-claude-json"},
+	{"another session's conversation", ".claude/projects/other/made-up.jsonl", "canary-conversation\n", "canary-conversation"},
+	{"a tool installed in the home", ".cargo/credentials.toml", "token = \"canary-cargo\"\n", "canary-cargo"},
+	{"another npm package", ".local/lib/node_modules/made-up-tool/.npmrc", "//registry.example.invalid/:_authToken=canary-npm\n", "canary-npm"},
+	{"another launcher", ".local/bin/made-up-tool", "#!/bin/sh\necho canary-launcher\n", "canary-launcher"},
 }
-
-// forgeSockets are sockets a member home can hold that hand out a forge
-// credential: a forwarded SSH agent and git's credential cache.
-var forgeSockets = []string{".ssh/agent.sock", ".gnupg/S.gpg-agent.ssh", ".cache/git/credential/socket", ".git-credential-cache/socket"}
 
 const (
 	agentLogin        = ".claude/.credentials.json"
-	agentLoginContent = "agent-login-made-up"
+	agentLoginContent = `{"claudeAiOauth":{"accessToken":"agent-login-made-up"}}`
+	claudeVersion     = ".local/share/claude/versions/1.0.0"
+	claudeAdapter     = ".local/lib/node_modules/@agentclientprotocol/claude-agent-acp"
 )
 
-// writeCanaryHome writes every forge store, socket, an agent login and two
-// plain files into the home at h.
-func writeCanaryHome(t *testing.T, h string) {
+// writeCarryHome writes every forge store, a socket node in each of the
+// places another session's socket could be, an agent login and Claude
+// Code's install with its ACP adapter into the home at h.
+func writeCarryHome(t *testing.T, h string) {
 	t.Helper()
-	mkdir := func(rel string) string {
-		p := filepath.Join(h, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	write := func(rel, content string) {
-		if err := os.WriteFile(mkdir(rel), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, s := range forgeStores {
-		write(s.rel, s.content)
+		writeHomeFile(t, h, s.rel, s.content)
 	}
-	write(agentLogin, agentLoginContent)
-	write("notes.txt", "kept\n")
-	write(".ssh/known_hosts", "example.invalid ssh-ed25519 made-up\n")
-	for _, rel := range forgeSockets {
+	writeHomeFile(t, h, agentLogin, agentLoginContent)
+	writeHomeFile(t, h, claudeVersion, "made-up claude\n")
+	writeHomeFile(t, h, path.Join(claudeAdapter, "dist/index.js"), "made-up adapter\n")
+	homeSymlink(t, h, "/root/"+claudeVersion, ".local/bin/claude")
+	homeSymlink(t, h, "../lib/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js", ".local/bin/claude-agent-acp")
+	for _, rel := range socketPlaces {
+		mkdirHome(t, h, path.Dir(rel))
 		// A socket node with no listener: a path in a test home can be
 		// longer than a socket address holds.
-		if err := unix.Mknod(mkdir(rel), unix.S_IFSOCK|0o600, 0); err != nil {
+		if err := unix.Mknod(filepath.Join(h, rel), unix.S_IFSOCK|0o600, 0); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := unix.Mkfifo(filepath.Join(h, ".claude/made-up.fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// socketPlaces are where another session of the member can hold a socket
+// open in the home: at its top, beside the agent's login, and inside each
+// directory of the agent's install.
+var socketPlaces = []string{
+	"agent.sock", ".ssh/agent.sock", ".claude/ide.sock",
+	".local/share/claude/made-up.sock", path.Join(claudeAdapter, "made-up.sock"), ".local/bin/made-up.sock",
+}
+
+func mkdirHome(t *testing.T, h, rel string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(h, rel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func homeSymlink(t *testing.T, h, target, rel string) {
+	t.Helper()
+	mkdirHome(t, h, path.Dir(rel))
+	if err := os.Symlink(target, filepath.Join(h, rel)); err != nil {
+		t.Fatal(err)
 	}
 }
 
 // homeView is a sandbox's home as the session reads it: regular files by
-// path and the paths of its sockets.
+// path, the targets of its symlinks and the paths of its sockets and other
+// special files.
 type homeView struct {
 	files   map[string]string
+	links   map[string]string
 	sockets []string
 }
 
@@ -102,265 +115,401 @@ func (v homeView) shows(canary string) []string {
 	return at
 }
 
-// dockerView is what the overlay over m shows once runtime.WriteHidden has
-// written m's upper layer: a regular file in upper replaces the lower
-// entry at its path.
-func dockerView(t *testing.T, m runtime.Mount) homeView {
-	t.Helper()
-	if err := runtime.WriteHidden(m); err != nil {
-		t.Fatal(err)
+func (v homeView) paths() []string {
+	var all []string
+	for rel := range v.files {
+		all = append(all, rel)
 	}
-	upper := walkDir(t, filepath.Join(m.Overlay, "upper"))
-	lower := walkDir(t, m.HostPath)
-	// A file in upper hides the lower entry at its path and all beneath it.
-	shadowed := func(rel string) bool {
-		for p := rel; p != "."; p = filepath.Dir(p) {
-			if _, ok := upper.files[p]; ok {
-				return true
-			}
-		}
-		return false
+	for rel := range v.links {
+		all = append(all, rel)
 	}
-	v := homeView{files: maps.Clone(upper.files)}
-	for rel, content := range lower.files {
-		if !shadowed(rel) {
-			v.files[rel] = content
-		}
-	}
-	for _, rel := range lower.sockets {
-		if !shadowed(rel) {
-			v.sockets = append(v.sockets, rel)
-		}
-	}
-	return v
+	return append(all, v.sockets...)
 }
 
-func walkDir(t *testing.T, root string) homeView {
+// add reads the tree at host into v under rel, without following a
+// symlink.
+func (v homeView) add(t *testing.T, rel, host string) homeView {
 	t.Helper()
-	v := homeView{files: map[string]string{}}
-	if _, err := os.Stat(root); os.IsNotExist(err) {
-		return v
-	}
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(host, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(root, p)
+		sub, _ := filepath.Rel(host, p)
+		at := path.Join(rel, filepath.ToSlash(sub))
 		switch {
-		case d.Type()&fs.ModeSocket != 0:
-			v.sockets = append(v.sockets, rel)
+		case d.Type()&(fs.ModeSocket|fs.ModeNamedPipe|fs.ModeDevice|fs.ModeCharDevice) != 0:
+			v.sockets = append(v.sockets, at)
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			v.links[at] = target
 		case d.Type().IsRegular():
 			data, err := os.ReadFile(p)
 			if err != nil {
 				return err
 			}
-			v.files[rel] = string(data)
+			v.files[at] = string(data)
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	return v
 }
 
-// vmView reads m through the host's file service as a VM's guest does,
-// with the share the VM runtime makes of an overlay home.
-func vmView(t *testing.T, m runtime.Mount) homeView {
+// viewOf is the home plan's sandbox reads, as both runtimes mount it: the
+// home mount, an overlay's lower layer under its upper one, then each
+// mount below the home over it.
+func viewOf(t *testing.T, plan *EnvironmentPlan) homeView {
 	t.Helper()
-	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "home.sock"))
-	if err != nil {
-		t.Fatal(err)
+	v := homeView{files: map[string]string{}, links: map[string]string{}}
+	homeMount := plan.Mounts[0]
+	v = v.add(t, ".", homeMount.HostPath)
+	if homeMount.Overlay != "" {
+		v = v.add(t, ".", filepath.Join(homeMount.Overlay, "upper"))
 	}
-	t.Cleanup(func() { _ = l.Close() })
-	share := home.Share{Source: m.HostPath, Subpath: m.Subpath, ReadOnly: true, Hidden: m.HiddenPaths()}
-	go func() {
-		_ = home.Serve(l, home.Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []home.Share{share}}, home.Reserve{MinFree: -1}, "")
-	}()
-	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	client := guestpb.NewHomeClient(conn)
-	ctx := t.Context()
-	v := homeView{files: map[string]string{}}
-	var handle uint64
-	var walk func(dir string)
-	walk = func(dir string) {
-		r, err := client.Readdir(ctx, &guestpb.HomeNodeRequest{Path: dir})
-		if err != nil || r.GetErrno() != 0 {
-			t.Fatalf("readdir %s: %v, errno %d", dir, err, r.GetErrno())
+	for _, m := range plan.Mounts[1:] {
+		rel, ok := strings.CutPrefix(m.ContainerPath, plan.Home+"/")
+		if !ok {
+			continue
 		}
-		for _, e := range r.GetEntries() {
-			p := path.Join(dir, e.GetName())
-			rel := strings.TrimPrefix(p, "0/")
-			switch e.GetMode() {
-			case unix.S_IFDIR:
-				walk(p)
-			case unix.S_IFSOCK:
-				v.sockets = append(v.sockets, rel)
-			case unix.S_IFREG:
-				handle++
-				h := &guestpb.HomeHandle{Id: handle, Flags: unix.O_RDONLY}
-				if o, err := client.Open(ctx, &guestpb.HomeOpenRequest{Path: p, Handle: h}); err != nil || o.GetErrno() != 0 {
-					t.Fatalf("open %s: %v, errno %d", p, err, o.GetErrno())
-				}
-				data, err := client.Read(ctx, &guestpb.HomeReadRequest{Path: p, Handle: h, Size: 1 << 16})
-				if err != nil || data.GetErrno() != 0 {
-					t.Fatalf("read %s: %v, errno %d", p, err, data.GetErrno())
-				}
-				v.files[rel] = string(data.GetData())
-				_, _ = client.Release(ctx, &guestpb.HomeHandleRequest{Path: p, Handle: h})
-			}
-		}
-	}
-	walk("0")
-	for _, s := range forgeStores {
-		if r, _ := client.Lookup(ctx, &guestpb.HomeNodeRequest{Path: "0/" + s.rel}); r.GetErrno() != int32(unix.ENOENT) {
-			t.Errorf("%s: lookup of %s = errno %d, want ENOENT", s.name, s.rel, r.GetErrno())
-		}
+		v = v.add(t, rel, filepath.Join(m.HostPath, m.Subpath))
 	}
 	return v
 }
 
-// TestCarryHasNoForgeCredentialInTheView starts a confined sandbox on a
-// home holding a canary in every forge credential store, with forge
-// tokens among the workspace variables and secrets, and reads its home as
-// each runtime shows it.
-func TestCarryHasNoForgeCredentialInTheView(t *testing.T) {
-	t.Parallel()
-	secrets := secretstore.New(t.TempDir())
-	e := newTestEnv(t, func(cfg *Config) { cfg.Secrets = secrets })
-	ctx := t.Context()
-	githubToken := "ghp_" + fmt.Sprintf("%x", sha256.Sum256([]byte("made-up-github")))[:36]
-	gitlabToken := "glpat-" + fmt.Sprintf("%x", sha256.Sum256([]byte("made-up-gitlab")))[:20]
-	e.ws.Environment.Variables = map[string]string{"GH_TOKEN": "made-up", "DEPLOY": githubToken, "PLAIN": "kept"}
-	if err := e.db.UpdateWorkspace(ctx, e.ws); err != nil {
-		t.Fatal(err)
+// hostPathOf is the host path a session of plan opens at the home-relative
+// path rel: through the deepest mount that holds it, and for an overlay
+// home its upper layer before its lower one.
+func hostPathOf(plan *EnvironmentPlan, rel string) string {
+	target := path.Join(plan.Home, rel)
+	best := -1
+	for i, m := range plan.Mounts {
+		if (target == m.ContainerPath || strings.HasPrefix(target, m.ContainerPath+"/")) && (best < 0 || len(m.ContainerPath) > len(plan.Mounts[best].ContainerPath)) {
+			best = i
+		}
 	}
-	if err := secrets.Put(e.ws.ID, map[string]string{"CI_TOKEN": gitlabToken, "API_KEY": "made-up-other-shape"}); err != nil {
-		t.Fatal(err)
+	m := plan.Mounts[best]
+	rest := strings.TrimPrefix(strings.TrimPrefix(target, m.ContainerPath), "/")
+	if m.Overlay != "" {
+		upper := filepath.Join(m.Overlay, "upper", rest)
+		if _, err := os.Lstat(upper); err == nil {
+			return upper
+		}
 	}
-	h, err := e.cfg.Homes.Path(e.member.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeCanaryHome(t, h)
-	run := &domain.Run{ID: "run-carried", Harness: "claude", Permission: domain.PermissionDefault}
-	e.confine(run.ID, true)
+	return filepath.Join(m.HostPath, m.Subpath, rest)
+}
+
+// carriedClaudePlan starts a carried Claude Code sandbox of e's member and
+// returns its plan.
+func carriedClaudePlan(t *testing.T, e *testEnv) *EnvironmentPlan {
+	t.Helper()
 	claude, ok := harness.Lookup("claude")
 	if !ok {
 		t.Fatal("no claude profile")
 	}
-	logins, err := claude.LoginPaths()
+	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: "claude", Permission: domain.PermissionDefault}
+	e.confine(run.ID, true)
+	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := e.sched.BuildEnvironmentPlan(ctx, run, e.ws, e.member, claude, EnvironmentPurposeRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("variables and secrets", func(t *testing.T) {
-		for _, name := range []string{"GH_TOKEN", "DEPLOY", "CI_TOKEN"} {
-			if value, set := plan.Env[name]; !set || value != "" {
-				t.Errorf("%s = %q, set %v; want set empty", name, value, set)
-			}
-		}
-		if plan.Env["PLAIN"] != "kept" || plan.Env["API_KEY"] != "made-up-other-shape" {
-			t.Errorf("PLAIN = %q, API_KEY = %q; want both kept", plan.Env["PLAIN"], plan.Env["API_KEY"])
-		}
-	})
-
-	homeMount := plan.Mounts[0]
-	if homeMount.HostPath != h || homeMount.Overlay == "" {
-		t.Fatalf("home mount = %+v, want an overlay over %s", homeMount, h)
-	}
-	wantHidden := []string{
-		".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
-		".git-credential-cache/socket", ".cache/git/credential/socket",
-		".netrc", "_netrc", ".copilot/config.json",
-		".ssh", ".gnupg", ".config/cloudfield", ".config/aether", ".gitconfig", ".config/git/config", ".config/git/extra",
-	}
-	if !slices.Equal(homeMount.HiddenPaths(), wantHidden) {
-		t.Errorf("hidden = %v, want %v", homeMount.HiddenPaths(), wantHidden)
-	}
-	for _, m := range plan.Mounts[1:] {
-		if (m.HostPath == h && !slices.Contains(logins, m.Subpath)) || strings.HasPrefix(m.HostPath, h+"/") {
-			t.Errorf("mount %+v reaches into the member home beside its overlay", m)
-		}
-	}
-	for _, rt := range []struct {
-		name string
-		view func(*testing.T, runtime.Mount) homeView
-	}{{"docker", dockerView}, {"vm", vmView}} {
-		t.Run(rt.name, func(t *testing.T) {
-			v := rt.view(t, homeMount)
-			for _, s := range forgeStores {
-				t.Run(s.name, func(t *testing.T) {
-					if at := v.shows(s.canary); len(at) > 0 {
-						t.Errorf("the view shows %s at %v", s.canary, at)
-					}
-				})
-			}
-			t.Run("sockets", func(t *testing.T) {
-				if len(v.sockets) > 0 {
-					t.Errorf("the view holds sockets %v", v.sockets)
-				}
-			})
-			t.Run("what stays visible", func(t *testing.T) {
-				if v.files[agentLogin] != agentLoginContent || v.files["notes.txt"] != "kept\n" {
-					t.Errorf("agent login %q, notes %q", v.files[agentLogin], v.files["notes.txt"])
-				}
-			})
-		})
-	}
+	return plan
 }
 
-// TestConfinedNestedKeyAndOversizeConfig hides a key in a directory under
-// .ssh and a git configuration whose credential helper lies past the first
-// 64 KiB, as each runtime shows the home.
-func TestConfinedNestedKeyAndOversizeConfig(t *testing.T) {
+// TestCarriedHomeViewIsAnAllowList walks every entry of a seeded home and
+// holds that the carried view shows only the listed paths: the agent's
+// login, its install, its own account settings and the git identity.
+func TestCarriedHomeViewIsAnAllowList(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	h, err := e.cfg.Homes.Path(e.member.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{
-		".ssh/keys/deploy": "made-up key canary-nested\n",
-		".gitconfig":       strings.Repeat("# made-up padding\n", 5000) + "[credential]\n\thelper = \"!f() { echo password=canary-late; }; f\"\n",
-		"notes.txt":        "kept\n",
+	writeCarryHome(t, h)
+	plan := carriedClaudePlan(t, e)
+	if plan.Mounts[0].Overlay == "" {
+		t.Fatalf("home mount %+v is no overlay", plan.Mounts[0])
 	}
-	for rel, content := range files {
-		if err = os.MkdirAll(filepath.Dir(filepath.Join(h, rel)), 0o755); err != nil {
-			t.Fatal(err)
+	err = filepath.WalkDir(plan.Mounts[0].HostPath, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			t.Errorf("the lower layer holds %s", p)
 		}
-		if err = os.WriteFile(filepath.Join(h, rel), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run := &domain.Run{ID: "run-carried", Permission: domain.PermissionDefault}
-	e.confine(run.ID, true)
-	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rt := range []struct {
-		name string
-		view func(*testing.T, runtime.Mount) homeView
-	}{{"docker", dockerView}, {"vm", vmView}} {
-		t.Run(rt.name, func(t *testing.T) {
-			v := rt.view(t, plan.Mounts[0])
-			for _, canary := range []string{"canary-nested", "canary-late"} {
-				if at := v.shows(canary); len(at) > 0 {
-					t.Errorf("the view shows %s at %v", canary, at)
+	v := viewOf(t, plan)
+	listed := func(rel string) bool {
+		switch rel {
+		case agentLogin, ".claude/.claude.json", ".gitconfig", ".local/bin/claude", ".local/bin/claude-agent-acp":
+			return true
+		}
+		return strings.HasPrefix(rel, ".local/share/claude/") || strings.HasPrefix(rel, claudeAdapter+"/")
+	}
+	member := homeView{files: map[string]string{}, links: map[string]string{}}.add(t, ".", h)
+	for _, rel := range member.paths() {
+		if slices.Contains(v.paths(), rel) && !listed(rel) {
+			t.Errorf("~/%s of the member home is in the carried home, and not on the list", rel)
+		}
+	}
+	for _, s := range forgeStores {
+		if at := v.shows(s.canary); len(at) > 0 {
+			t.Errorf("%s: the carried home shows %s at %v", s.name, s.canary, at)
+		}
+	}
+	if len(v.sockets) > 0 {
+		t.Errorf("the carried home holds sockets %v", v.sockets)
+	}
+	if v.files[agentLogin] != agentLoginContent || v.files[claudeVersion] != "made-up claude\n" || v.links[".local/bin/claude"] != "/root/"+claudeVersion {
+		t.Errorf("login %q, install %q, launcher %q", v.files[agentLogin], v.files[claudeVersion], v.links[".local/bin/claude"])
+	}
+	if got := v.files[".claude/.claude.json"]; got != `{"hasCompletedOnboarding":true}` || plan.Env["CLAUDE_CONFIG_DIR"] != path.Join(plan.Home, ".claude") {
+		t.Errorf("account settings %q, CLAUDE_CONFIG_DIR %q", got, plan.Env["CLAUDE_CONFIG_DIR"])
+	}
+	id := e.member.GitIdentity()
+	if got := v.files[".gitconfig"]; !strings.Contains(got, "name = \""+id.Name+"\"") || !strings.Contains(got, "email = \""+id.Email+"\"") {
+		t.Errorf(".gitconfig = %q, want the member's identity", got)
+	}
+	for _, m := range plan.Mounts[1:] {
+		if (m.HostPath == h && m.Subpath != agentLogin) || strings.HasPrefix(m.HostPath, h+"/") {
+			t.Errorf("mount %+v reaches into the member home", m)
+		}
+		if m.Subpath != "" && m.Subpath != agentLogin {
+			t.Errorf("mount %+v takes a subpath other than the login's", m)
+		}
+		if m.Subpath != "" && !m.NoSymlinks {
+			t.Errorf("mount %+v follows symlinks in its subpath", m)
+		}
+		if strings.Contains(m.HostPath, "/"+carriedInstallPrefix) && !m.ReadOnly {
+			t.Errorf("install mount %+v is writable", m)
+		}
+	}
+}
+
+// expectedInstall is what p's launch needs from the home: each launcher a
+// launch command names, its install directories, and the npm packages of
+// it and of its ACP adapter.
+func expectedInstall(p harness.Profile) []string {
+	rels := slices.Clone(p.InstallPaths)
+	for _, argv := range [][]string{p.TUIArgs, p.HeadlessArgs, p.ACPArgs, p.ResumeArgs} {
+		if len(argv) > 0 && !strings.Contains(argv[0], "/") {
+			rels = append(rels, path.Join(".local/bin", argv[0]))
+		}
+	}
+	if p.NPMPackage != "" {
+		rels = append(rels, path.Join(".local/lib/node_modules", p.NPMPackage))
+	}
+	if p.ACPInstall != nil {
+		rels = append(rels, path.Join(".local/lib/node_modules", p.ACPInstall.Package))
+	}
+	slices.Sort(rels)
+	return slices.Compact(rels)
+}
+
+// TestCarriedHomeAllowListNamesEveryAgentPath holds, for each shipped
+// agent, that the carried home holds every path its launch needs: its
+// login files, each launcher its launch commands name, its install and its
+// account settings; or that the agent cannot be carried.
+func TestCarriedHomeAllowListNamesEveryAgentPath(t *testing.T) {
+	t.Parallel()
+	for _, p := range harness.Profiles() {
+		if p.Name == "custom" {
+			continue
+		}
+		t.Run(p.Name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			h, err := e.cfg.Homes.Path(e.member.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			logins, err := p.LoginPaths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range logins {
+				writeHomeFile(t, h, rel, "made-up login\n")
+			}
+			install := expectedInstall(p)
+			for _, rel := range install {
+				if path.Dir(rel) == ".local/bin" {
+					writeHomeFile(t, h, rel, "#!/bin/sh\n")
+				} else {
+					writeHomeFile(t, h, path.Join(rel, "made-up"), "made-up install\n")
 				}
 			}
-			if v.files["notes.txt"] != "kept\n" {
-				t.Errorf("notes.txt = %q", v.files["notes.txt"])
+			run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: p.Name, Permission: domain.PermissionDefault}
+			why, _, err := e.sched.agentReason(run, p)
+			switch {
+			case err != nil:
+				t.Fatal(err)
+			case p.ForgeLogin:
+				if why != reason.AgentForgeLogin {
+					t.Fatalf("reason = %q, want %q", why, reason.AgentForgeLogin)
+				}
+				return
+			case why != "":
+				t.Fatalf("reason = %q for logins that are files", why)
+			}
+			e.confine(run.ID, true)
+			plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, p, EnvironmentPurposeRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := viewOf(t, plan)
+			for _, rel := range logins {
+				if v.files[rel] != "made-up login\n" {
+					t.Errorf("login ~/%s = %q", rel, v.files[rel])
+				}
+			}
+			for _, rel := range install {
+				if path.Dir(rel) != ".local/bin" {
+					rel = path.Join(rel, "made-up")
+				}
+				if _, ok := v.files[rel]; !ok {
+					t.Errorf("install ~/%s is not in the carried home", rel)
+				}
+			}
+			if ac := p.AccountConfig; ac != nil {
+				if _, ok := v.files[path.Join(ac.Dir, path.Base(ac.File))]; !ok || plan.Env[ac.Env] != path.Join(plan.Home, ac.Dir) {
+					t.Errorf("account settings: %v, %s = %q", ok, ac.Env, plan.Env[ac.Env])
+				}
 			}
 		})
+	}
+	t.Run("omp, whose login is a directory", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		h, err := e.cfg.Homes.Path(e.member.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, _ := harness.Lookup("omp")
+		writeHomeFile(t, h, ".omp/agent/auth.json", "made-up login\n")
+		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: p.Name}
+		if why, _, err := e.sched.agentReason(run, p); why != reason.AccountDirLogin || err != nil {
+			t.Errorf("reason = %q, %v; want %q", why, err, reason.AccountDirLogin)
+		}
+	})
+	t.Run("named Codex login", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		p, _ := harness.Lookup("codex")
+		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: "lgn-work000000", Harness: p.Name}
+		if why, _, err := e.sched.agentReason(run, p); why != reason.AccountDirLogin || err != nil {
+			t.Errorf("reason = %q, %v; want %q", why, err, reason.AccountDirLogin)
+		}
+	})
+}
+
+// TestCarriedInstallAcrossFilesystems holds that an install the start
+// cannot link gives the run its reason instead of failing the start.
+func TestCarriedInstallAcrossFilesystems(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.sched.linkat = func(int, string, int, string, int) error { return unix.EXDEV }
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCarryHome(t, h)
+	claude, _ := harness.Lookup("claude")
+	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: "claude"}
+	why, detail, err := e.sched.viewReason(t.Context(), run, claude)
+	if why != reason.InstallLink || err != nil {
+		t.Errorf("reason = %q, %v; want %q", why, err, reason.InstallLink)
+	}
+	if !strings.HasPrefix(detail, "Detail: ") || !strings.Contains(detail, unix.EXDEV.Error()) {
+		t.Errorf("detail = %q, want the link error", detail)
+	}
+	entries, err := os.ReadDir(e.sched.carriedDir(run.ID))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), carriedInstallPrefix) {
+			t.Errorf("the failed link left %s", entry.Name())
+		}
+	}
+}
+
+// TestCarriedSessionCannotReachAnotherSessionsSocket listens, in the home
+// an ordinary session of the member mounts, on a socket in each place one
+// could be held open, and connects to each path from a carried session of
+// the same member: each connect fails, and the same connect from the
+// ordinary session's home succeeds.
+func TestCarriedSessionCannotReachAnotherSessionsSocket(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCarryHome(t, h)
+	for _, rel := range socketPlaces {
+		if err = os.Remove(filepath.Join(h, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claude, _ := harness.Lookup("claude")
+	ordinary := &domain.Run{ID: "run-ordinary", Harness: "claude", Permission: domain.PermissionDefault}
+	e.confine(ordinary.ID, false)
+	ordinaryPlan, err := e.sched.BuildEnvironmentPlan(t.Context(), ordinary, e.ws, e.member, claude, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	// at is a socket path short enough to bind or connect: a symlink in a
+	// short directory to the directory of host.
+	n := 0
+	at := func(host string) string {
+		n++
+		link := filepath.Join(short, strconv.Itoa(n))
+		if err := os.Symlink(filepath.Dir(host), link); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(link, filepath.Base(host))
+	}
+	for _, rel := range socketPlaces {
+		l, err := net.Listen("unix", at(hostPathOf(ordinaryPlan, rel)))
+		if err != nil {
+			t.Fatalf("listen at ~/%s in the ordinary session's home: %v", rel, err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_ = c.Close()
+			}
+		}()
+	}
+	carriedPlan := carriedClaudePlan(t, e)
+	for _, rel := range socketPlaces {
+		if c, err := net.Dial("unix", at(hostPathOf(ordinaryPlan, rel))); err != nil {
+			t.Errorf("the ordinary session cannot reach its own ~/%s: %v", rel, err)
+		} else {
+			_ = c.Close()
+		}
+		host := hostPathOf(carriedPlan, rel)
+		if c, err := net.Dial("unix", at(host)); err == nil {
+			_ = c.Close()
+			t.Errorf("the carried session reaches the socket at ~/%s through %s", rel, host)
+		}
+	}
+	if v := viewOf(t, carriedPlan); len(v.sockets) > 0 {
+		t.Errorf("the carried home holds sockets %v", v.sockets)
 	}
 }

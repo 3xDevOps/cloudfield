@@ -13,6 +13,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"golang.org/x/sys/unix"
 )
 
 // A session takes no more of the host through /tmp and nested Docker than
@@ -32,7 +34,7 @@ func TestANewVMsDataDiskHoldsTheSessionsRoomAndItsSwap(t *testing.T) {
 		key  string
 		spec runtime.Spec
 		opts options
-	}{{"run-a", small, options{}}, {"run-b", large, options{}}, {"run-c", sessionSpec("run-c"), options{NoSwap: true}}, {"terminal-m1", env, options{}}} {
+	}{{"run-a", small, options{Kind: vmkind.Session}}, {"run-b", large, options{Kind: vmkind.Session}}, {"run-c", sessionSpec("run-c"), options{Kind: vmkind.Session, NoSwap: true}}, {"terminal-m1", env, options{Kind: vmkind.Terminal}}} {
 		if _, err := h.engine.create(t.Context(), vm.key, vm.spec, vm.opts); err != nil {
 			t.Fatal(err)
 		}
@@ -332,6 +334,31 @@ func TestBootForCaptureRestoresASavedVM(t *testing.T) {
 	}
 }
 
+// A capture of a VM still running its session reattaches to it: the VM
+// holds that session, not a capture's stand-in.
+func TestBootForCaptureOfARunningVMLeavesItTheSession(t *testing.T) {
+	h := newHarness(t)
+	id := h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	main := g.procs[guest.MainID]
+	rt := &Runtime{vms: h.engine}
+	if err := rt.BootForCapture(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if g.procs[guest.MainID] != main {
+		t.Fatal("the capture replaced the main process of the running VM")
+	}
+	if rt.CaptureCold(id) {
+		t.Fatal("during the capture the running session VM reads as a capture's stand-in")
+	}
+	rt.EndCapture(id)
+	restarted := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
+	if rt.CaptureCold(id) || restarted.CaptureCold(id) {
+		t.Errorf("CaptureCold = %v, after a restart %v; want the running session VM never marked a capture's stand-in",
+			rt.CaptureCold(id), restarted.CaptureCold(id))
+	}
+}
+
 // A VM booted for capture serves git only to the capture's own calls until
 // EndCapture: a write that reached it after the capture staged the tree
 // would be in no commit. Nor is it frozen meanwhile.
@@ -438,5 +465,114 @@ func TestAStopPowersOffWithinItsContext(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the stop still powers the VM off after its context ended")
+	}
+}
+
+func TestStateCaptureRequiresStoppedGuest(t *testing.T) {
+	h := newHarness(t)
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
+	h.createStarted("run-a", spec)
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	visited := false
+	visit := func(disk *os.File, wake uint64, clean bool) error {
+		visited = true
+		if disk.Name() != filepath.Join(spec.Mounts[0].HostPath, stateDiskFile) || wake != 1 {
+			t.Fatalf("unexpected captured disk %s at wake %d", disk.Name(), wake)
+		}
+		return nil
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err == nil || visited {
+		t.Fatal("read a running guest's disk")
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || !visited {
+		t.Fatalf("saved state: visited %v, err %v", visited, err)
+	}
+}
+
+func TestLiveStateCloneLeavesNoFile(t *testing.T) {
+	h := newHarness(t)
+	dir := t.TempDir()
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{{HostPath: dir, Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
+	h.createStarted("run-a", spec)
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	if _, _, err := rt.CloneRunningState(t.Context(), id, "another session"); err == nil {
+		t.Fatal("cloned the wrong state disk")
+	}
+	path := filepath.Join(dir, stateDiskFile)
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clone, wake, err := rt.CloneRunningState(t.Context(), id, path)
+	if err == nil {
+		defer func() { _ = clone.Close() }()
+		if err = os.WriteFile(path, []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var data [3]byte
+		if _, err = clone.ReadAt(data[:], 0); err != nil || string(data[:]) != "old" || wake != 1 {
+			t.Fatalf("captured %q at wake %d: %v", data, wake, err)
+		}
+	} else if !errors.Is(err, unix.EOPNOTSUPP) && !errors.Is(err, unix.ENOTTY) {
+		t.Fatal(err)
+	}
+	left, err := filepath.Glob(filepath.Join(dir, ".point-*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("temporary disks %v: %v", left, err)
+	}
+}
+
+func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
+	h := newHarness(t)
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
+	h.createStarted("run-a", spec)
+	// Simulate a VM started before wake counts were recorded.
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.WakeCount = 0
+	rec.CacheSynced = true
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	failure := errors.New("store unavailable")
+	visits := 0
+	visit := func(disk *os.File, wake uint64, clean bool) error {
+		visits++
+		up, err := h.engine.running(t.Context(), "run-a")
+		if err != nil || up || wake != 1 || disk.Name() != filepath.Join(spec.Mounts[0].HostPath, stateDiskFile) {
+			t.Fatalf("capture before removal: up %v, wake %d, disk %s, err %v", up, wake, disk.Name(), err)
+		}
+		if clean {
+			t.Fatal("a retry reported a forced stop as clean")
+		}
+		if visits == 1 {
+			return failure
+		}
+		return nil
+	}
+	if err := rt.DestroyWithState(t.Context(), id, visit); !errors.Is(err, failure) {
+		t.Fatalf("first removal: %v", err)
+	}
+	if _, err := h.engine.load("run-a"); err != nil {
+		t.Fatalf("lost record after failed capture: %v", err)
+	}
+	for range 2 {
+		if err := rt.DestroyWithState(t.Context(), id, visit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) || visits != 2 {
+		t.Fatalf("record after removal: %v, visits %d", err, visits)
 	}
 }

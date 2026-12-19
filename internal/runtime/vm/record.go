@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Files in a VM's directory, <data dir>/vm/<creation key>/.
@@ -61,6 +62,9 @@ var keyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // the spec's, which is what a container reports.
 type record struct {
 	Key string `json:"key"`
+	// Kind is the vmkind the VM was made as; empty in a record written
+	// before VMs kept it.
+	Kind vmkind.Kind `json:"kind,omitempty"`
 	// CreationKey is the spec's, which a VM of one of the kinds names
 	// differently.
 	CreationKey  string          `json:"creation_key,omitempty"`
@@ -78,6 +82,7 @@ type record struct {
 	TTY          bool            `json:"tty"`
 	SetupScript  string          `json:"setup_script,omitempty"`
 	SecretEnv    []string        `json:"secret_env,omitempty"`
+	Named        *namedValues    `json:"named,omitempty"`
 	NestedDocker bool            `json:"nested_docker,omitempty"`
 	Sudo         bool            `json:"sudo,omitempty"`
 	CPUs         int             `json:"cpus"`
@@ -102,6 +107,7 @@ type record struct {
 	UnitID    int            `json:"unit_id,omitempty"`
 	NoSwap    bool           `json:"no_swap,omitempty"`
 	Lifetime  time.Duration  `json:"lifetime,omitempty"`
+	EndsAt    time.Time      `json:"ends_at,omitzero"`
 	OwnedDirs []string       `json:"owned_dirs,omitempty"`
 	Serves    []guest.Socket `json:"serves,omitempty"`
 	// Browser is the development browser's disk, attached read-only; empty
@@ -114,8 +120,9 @@ type record struct {
 	Companion *companion `json:"companion,omitempty"`
 	// Booted is set once a boot was launched. Boots counts them, so a wait
 	// on one boot can tell it from the next.
-	Booted bool `json:"booted,omitempty"`
-	Boots  int  `json:"boots,omitempty"`
+	Booted    bool   `json:"booted,omitempty"`
+	Boots     int    `json:"boots,omitempty"`
+	WakeCount uint64 `json:"wake_count,omitempty"`
 	// SetupDone means a boot ran the setup script and Main started.
 	SetupDone bool `json:"setup_done,omitempty"`
 	// Saved means the snapshot directory holds the VM's state; the VM reads
@@ -128,6 +135,9 @@ type record struct {
 	// Frozen means Pause froze the session's processes, which stay frozen
 	// through a save and restore until Resume or the next boot.
 	Frozen bool `json:"frozen,omitempty"`
+	// CaptureMain means the last boot ran captureMain in place of the
+	// VM's command, for a capture: its guest holds nothing of the session.
+	CaptureMain bool `json:"capture_main,omitempty"`
 	// CacheRan means the VM ran on its cache disk since the disk last
 	// became its pool's newest cache. CacheSynced means the disk holds every
 	// write the guest made: the VM powered off cleanly, or was saved after
@@ -149,15 +159,22 @@ type record struct {
 	ExitedAt time.Time `json:"exited_at,omitzero"`
 }
 
-// session reports whether the VM runs a session, which carries its run ID,
-// the VM's key, in AETHER_RUN_ID, as isSession matches its spec.
+// session reports whether the VM runs a session: its kind says so. A
+// record from before VMs kept their kind is a session's when it carries
+// its run ID, the VM's key, in AETHER_RUN_ID, as isSession matches a spec.
 func (r *record) session() bool {
+	if r.Kind != "" {
+		return r.Kind == vmkind.Session
+	}
 	return runtime.EnvValue(r.Env, coordtransport.RunIDEnv) == r.Key
 }
 
-func (e *engine) dir(key string) string { return filepath.Join(e.root, key) }
+func (e *engine) dir(key string) string {
+	h := e.place(key)
+	return filepath.Join(h.root, h.name)
+}
 
-func (e *engine) path(key, name string) string { return filepath.Join(e.root, key, name) }
+func (e *engine) path(key, name string) string { return filepath.Join(e.dir(key), name) }
 
 // imagesDir is the image store's directory beside the VMs.
 const imagesDir = "images"
@@ -169,12 +186,13 @@ func checkKey(key string) error {
 	return nil
 }
 
-// recordsDir, in e.root beside the VMs' directories, holds the record the
-// server reads for each VM, <key>.json: no VM's unit sees it.
+// recordsDir, beside the VMs' directories, holds the record the server
+// reads for each VM, named by the VM's directory: no VM's unit sees it.
 const recordsDir = ".records"
 
 func (e *engine) recordPath(key string) string {
-	return filepath.Join(e.root, recordsDir, key+".json")
+	h := e.place(key)
+	return filepath.Join(h.root, recordsDir, h.name+".json")
 }
 
 // load returns runtime.ErrNotFound for a key with no VM.
@@ -197,7 +215,28 @@ func decodeRecord(key string, data []byte) (*record, error) {
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return nil, fmt.Errorf("vm runtime: decode VM %q: %w", key, err)
 	}
+	// A VM already booted before wake counts were recorded is on
+	// its first known wake. Reserve the next number before it runs again.
+	if rec.Booted && rec.WakeCount == 0 {
+		rec.WakeCount = 1
+	}
 	return &rec, nil
+}
+
+// Reserve before the guest can run. A failed attempt may invalidate a
+// capture, but a server restart must never revive a pre-wake receipt.
+func (e *engine) reserveWake(rec *record) error {
+	if rec.WakeCount == ^uint64(0) {
+		return errors.New("vm runtime: wake counter exhausted")
+	}
+	rec.WakeCount++
+	if err := e.store(rec); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(e.recordPath(rec.Key))); err != nil {
+		return fmt.Errorf("vm runtime: sync wake count: %w", err)
+	}
+	return nil
 }
 
 // store writes the record and its copy in the VM's directory, which a
@@ -208,19 +247,20 @@ func (e *engine) store(rec *record) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode VM %q: %w", rec.Key, err)
 	}
-	if err = writeFileAtomic(e.root, e.path(rec.Key, recordFile), data); err != nil {
+	root := e.place(rec.Key).root
+	if err = writeFileAtomic(root, e.path(rec.Key, recordFile), data); err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Join(e.root, recordsDir), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Join(root, recordsDir), 0o700); err != nil {
 		return fmt.Errorf("vm runtime: write VM %q: %w", rec.Key, err)
 	}
-	return writeFileAtomic(e.root, e.recordPath(rec.Key), data)
+	return writeFileAtomic(root, e.recordPath(rec.Key), data)
 }
 
 // writeFileAtomic writes data to path through a temporary file made in
 // tmpDir, which must be on path's filesystem. A file the server trusts in a
-// VM's directory, which the VM's unit writes, gets e.root: no unit sees
-// the temporary file there.
+// VM's directory, which the VM's unit writes, gets the directory that holds
+// it: no unit sees the temporary file there.
 func writeFileAtomic(tmpDir, path string, data []byte) error {
 	tmp, err := os.CreateTemp(tmpDir, "."+filepath.Base(path)+".*")
 	if err != nil {
@@ -241,24 +281,18 @@ func writeFileAtomic(tmpDir, path string, data []byte) error {
 }
 
 func (e *engine) keys() ([]string, error) {
-	entries, err := os.ReadDir(e.root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	folders, err := e.folders()
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+		return nil, err
 	}
 	var keys []string
-	for _, entry := range entries {
-		if !entry.IsDir() || checkKey(entry.Name()) != nil {
-			continue
-		}
-		_, err := os.Stat(e.recordPath(entry.Name()))
+	for _, key := range folders {
+		_, err := os.Stat(e.recordPath(key))
 		if errors.Is(err, fs.ErrNotExist) {
-			_, err = os.Stat(e.path(entry.Name(), recordFile))
+			_, err = os.Stat(e.path(key, recordFile))
 		}
 		if err == nil {
-			keys = append(keys, entry.Name())
+			keys = append(keys, key)
 		}
 	}
 	return keys, nil

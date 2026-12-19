@@ -78,7 +78,10 @@ func releasedNote(t *testing.T, sub events.Subscription, run domain.RunID) event
 	t.Helper()
 	for {
 		ev := waitTimelineEvent(t, sub, run, events.TimelineNote)
-		if strings.HasPrefix(ev.Payload.(events.TimelinePayload).Message, "Released this session's sandbox") {
+		if p := ev.Payload.(events.TimelinePayload); strings.HasPrefix(p.Message, "Released this session's sandbox") {
+			if !p.AgentNamed {
+				t.Errorf("the note %q names the session's branch and is not tagged AgentNamed", p.Message)
+			}
 			return ev
 		}
 	}
@@ -769,5 +772,37 @@ func TestIdleReleaseWhileAnEndRetries(t *testing.T) {
 				t.Fatal("retry did not finish the requested close")
 			}
 		})
+	}
+}
+
+func TestParkedReleaseReportsItsProgress(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	sub := e.subscribe(t)
+	retry := time.Now().UTC().Add(time.Hour)
+	const detail = "checkout image conversion failed"
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove, Actor: e.member.ID,
+		Park: &parkRequest{At: time.Now().UTC()}, RemoveError: detail, RetryAt: retry,
+	}
+	wait := s.endWaitsLocked(entry)
+	s.mu.Unlock()
+	if wait == nil || strings.Contains(wait.Error(), detail) {
+		t.Errorf("waiting for removal: %v", wait)
+	}
+	state := s.Sandbox(run.ID)
+	if state.State != protocol.SandboxReleasing || state.RetryAt != retry.Format(time.RFC3339) || state.Error == "" || strings.Contains(state.Error, detail) {
+		t.Errorf("release progress: %+v", state)
+	}
+	if done, _ := s.releaseDone(t.Context(), entry, run, false, 0); !done {
+		t.Fatal("release did not complete")
+	}
+	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message
+	if want := releasedAskedNote + "The session stays open." + releasedResumeNote; msg != want {
+		t.Errorf("release note %q, want %q", msg, want)
 	}
 }

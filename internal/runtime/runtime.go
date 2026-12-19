@@ -156,6 +156,14 @@ type StartPriorityRuntime interface {
 	EndStartPriority(ID)
 }
 
+// SliceWeightRuntime optionally sets the CPU weight of the slice every
+// session runs in, the share the sessions together get of a busy host.
+type SliceWeightRuntime interface {
+	SetSessionSliceWeight(ctx context.Context, weight int) error
+	// SessionSliceWeight is the slice's CPU weight now.
+	SessionSliceWeight(ctx context.Context) (int, error)
+}
+
 // HaltRuntime optionally stops a running container's CPUs and lets them run
 // on later. A halted container keeps its memory, its processes and every
 // connection the server holds into it, and answers nothing until Unhalt,
@@ -203,6 +211,17 @@ type CaptureRuntime interface {
 	EndCapture(ID)
 }
 
+// ColdCaptureRuntime optionally reports whether a container runs the main
+// process a BootForCapture started it with, which it records with the
+// container, so a server restart reads it too: its processes are none of
+// the session's, unlike those of a saved container it restored or a halted
+// one it ran again, and such a container is never saved. StopCold stops
+// one and ends it at once, keeping nothing up for its checkout.
+type ColdCaptureRuntime interface {
+	CaptureCold(ID) bool
+	StopCold(context.Context, ID, time.Duration) error
+}
+
 type captureKey struct{}
 
 // ForCapture marks ctx as the capture's own, which a container booted for
@@ -243,24 +262,11 @@ type Mount struct {
 	// Port, for a directory holding one socket, is where programs in a
 	// session VM also reach that socket: 127.0.0.1:Port. Docker ignores it.
 	Port uint16 `json:",omitempty"`
-	// Hidden holds paths relative to HostPath the sandbox never sees, one
-	// per line, on an Overlay mount only; a string keeps Mount comparable.
-	// Docker writes HiddenPlaceholder over each in the overlay's upper
-	// layer; a session VM's file service answers each as absent.
-	Hidden string `json:",omitempty"`
+	// NoSymlinks refuses Subpath when any part of it is a symlink, at every
+	// lookup a session VM makes. Docker resolves Subpath once, at container
+	// start, and ignores it.
+	NoSymlinks bool `json:",omitempty"`
 }
-
-// HiddenPaths is m.Hidden as a list.
-func (m Mount) HiddenPaths() []string {
-	if m.Hidden == "" {
-		return nil
-	}
-	return strings.Split(m.Hidden, "\n")
-}
-
-// HiddenPlaceholder is what a sandbox reads at a Hidden path of a Docker
-// overlay.
-const HiddenPlaceholder = "# This carried session has no GitHub login. Push with\n# git push origin HEAD:<branch>; see cloudfield-internal skill git.\n"
 
 // MountKind names what a mount holds.
 type MountKind string

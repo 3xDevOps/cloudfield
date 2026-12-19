@@ -62,6 +62,8 @@ func (e *RestoreError) Unwrap() error { return e.Err }
 // prompt stays queued.
 var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
 
+var ErrReplyImageWrite = errors.New("store reply image")
+
 const subscriberBuffer = 1024
 
 // titleLookupPages bounds how far one title lookup follows session/list: every
@@ -70,7 +72,8 @@ const titleLookupPages = 10
 
 // Config describes the session to host.
 type Config struct {
-	LogPath string
+	DurableHistory bool
+	LogPath        string
 	// SaveImage stores a base64 image from an agent reply outside the log.
 	SaveImage func(string) (Content, error)
 	// Cwd is the agent's working directory inside its container.
@@ -392,6 +395,9 @@ type Session struct {
 	warnings, shown int
 	// unrecorded is TurnState.Unrecorded for the turn running.
 	unrecorded error
+	// Keeper acknowledgements are cumulative across turns. Once an append
+	// fails, no later marker may discard the missing frame.
+	historyErr error
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.
@@ -405,7 +411,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	log, err := OpenLog(cfg.LogPath)
+	log, err := OpenLogWithDurability(cfg.LogPath, cfg.DurableHistory)
 	if err != nil {
 		_ = w.Close()
 		return nil, err
@@ -441,6 +447,14 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 				s.logger.Warn("could not save agent image", "error", err)
 				// Report the reason without a server-side storage path.
 				var pathErr *fs.PathError
+				if cfg.DurableHistory && (errors.As(err, &pathErr) || errors.Is(err, ErrReplyImageWrite)) {
+					if s.historyErr == nil {
+						s.historyErr = ErrReplyImageWrite
+					}
+					if s.unrecorded == nil {
+						s.unrecorded = ErrReplyImageWrite
+					}
+				}
 				if errors.As(err, &pathErr) {
 					err = pathErr.Err
 				}
@@ -656,6 +670,7 @@ func (s *Session) openConversation(ctx context.Context) error {
 			Description: fmt.Sprintf("Conversation %s could not be restored: %v", s.cfg.SessionID, restoreErr),
 		}})
 	}
+	s.proj.omp = info.Name == "omp"
 	s.sessionOptionsLocked(res)
 	return nil
 }
@@ -736,6 +751,18 @@ func (s *Session) Cancel(ctx context.Context) error {
 // session that was not adopted.
 func (s *Session) Replayed() <-chan struct{} { return s.conn.replayDone() }
 
+// WaitsOnRequests reports a turn whose every pending or running tool call
+// waits on a person's answer to its own request.
+func (s *Session) WaitsOnRequests() bool {
+	asked := map[string]bool{}
+	for _, r := range s.conn.pendingRequests() {
+		asked[r.ToolCallID] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(asked) > 0 && !s.proj.toolsOpen(asked)
+}
+
 func (s *Session) Answer(requestID, optionID string, content map[string]any) error {
 	return s.conn.answer(requestID, optionID, content)
 }
@@ -794,7 +821,7 @@ func (s *Session) RecordScreen(sc protocol.Screen) (int64, error) {
 		return 0, ErrClosed
 	}
 	it := Item{Kind: KindScreen, Screen: &sc, Turn: s.turn}
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		return 0, fmt.Errorf("acphost: record screen: %w", err)
 	}
 	s.fanoutLocked(it)
@@ -806,7 +833,7 @@ func (s *Session) recordLocked(n Notice) error {
 		return ErrClosed
 	}
 	it := Item{Kind: KindNotice, Notice: &n, Turn: s.turn}
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		return fmt.Errorf("acphost: record notice: %w", err)
 	}
 	s.fanoutLocked(it)
@@ -836,7 +863,7 @@ func (s *Session) State() State {
 	st.Pending = s.conn.pendingRequests()
 	st.LastActivity = s.conn.LastActivity()
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
-	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
+	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(nil), s.compacting
 	st.Closed = s.closingLocked()
 	st.Turn = s.turn
 	quiet := time.Since(s.subagentAt)
@@ -936,8 +963,25 @@ func (s *Session) emitLocked(it Item) {
 	s.appendLocked(it)
 }
 
+func (s *Session) appendHistoryLocked(it *Item) error {
+	err := s.log.Append(it)
+	// Replaying an unencodable frame cannot make it fit. Record the gap
+	// itself so the keeper can advance past it after a successful sync.
+	if s.cfg.DurableHistory && errors.Is(err, errItemPayload) {
+		s.logger.Warn("acphost: truncated conversation item", "kind", it.Kind, "error", err)
+		*it = Item{Turn: it.Turn, Kind: KindNotice, Truncated: true, Notice: &Notice{
+			Severity: "warning", Title: "A conversation item could not be recorded in full",
+		}}
+		err = s.log.Append(it)
+	}
+	if err != nil && s.cfg.DurableHistory && s.historyErr == nil {
+		s.historyErr = err
+	}
+	return err
+}
+
 func (s *Session) appendLocked(it Item) {
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		s.logger.Error("acphost: item not recorded", "kind", it.Kind, "err", err)
 		if s.unrecorded == nil {
 			s.unrecorded = err
@@ -965,12 +1009,13 @@ func (s *Session) fanoutLocked(it Item) {
 	}
 }
 
-func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, s.flushText) }
+func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, func() { s.flushText() }) }
 
-func (s *Session) flushText() {
+func (s *Session) flushText() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.proj.flushText()
+	return s.historyErr == nil
 }
 
 func (s *Session) activityLocked(kind, target string) {

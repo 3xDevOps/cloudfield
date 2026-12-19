@@ -372,10 +372,23 @@ func (p *fakePTY) setErr(err error) {
 
 type fakeRuns struct {
 	handoffOps map[string]bool
-	mu         sync.Mutex
+	// awake answers AwakeSessions, startOrder reorders StartOrder's
+	// answer and applyAwakeErr answers ApplyAwakeSettings.
+	awake         []domain.AwakeSession
+	startOrder    func([]domain.RunID) []domain.RunID
+	startWaits    []string
+	startLeft     []string
+	applyAwakeErr error
+	mu            sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
 	onHold func(domain.RunID) (func(), bool)
+	// acpReplayed, when set, is what ACPPendingReplayed answers: the
+	// requests of a session whose agent has not sent them again yet, which
+	// ACPPending does not list.
+	acpReplayed map[domain.RunID][]acphost.Request
+	// onSettle, when set, runs in SettleSleep.
+	onSettle func()
 	// onRevoke, when set, answers RevokeHandedOffPack.
 	onRevoke func(domain.RunID) error
 	// cleared lists the workspaces ClearWithdrawnPacks swept.
@@ -385,6 +398,8 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
+	// asleep are the runs Sleep reports asleep, and since when.
+	asleep map[domain.RunID]time.Time
 	// woken are the runs WakeRun was asked to wake.
 	woken  []domain.RunID
 	opened map[domain.RunID]map[domain.RunInputRequest]time.Time
@@ -393,6 +408,7 @@ type fakeRuns struct {
 	// NoteUse was told a person used.
 	connected    []domain.RunID
 	used         []domain.RunID
+	worked       []domain.RunID
 	typed        []domain.RunID
 	loginProblem string
 	err          error
@@ -679,7 +695,7 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 	run := &domain.Run{
 		ID: "run_new", WorkspaceID: workspace, MemberID: member, AccountMemberID: account,
 		Task: task, Harness: harness, Mode: mode, Status: domain.RunQueued,
-		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback, Limits: opts.Limits,
+		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback, Limits: opts.Limits, InPerson: domain.InPersonFrom(ctx),
 	}
 	if opts.RequestedAccount != account {
 		run.RequestedAccountMemberID = opts.RequestedAccount
@@ -895,6 +911,34 @@ func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return sch
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
+func (f *fakeRuns) AwakeSessions() []domain.AwakeSession { return f.awake }
+
+func (f *fakeRuns) StartWaits(_ context.Context, queue string, ask domain.StartAsk) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startWaits = append(f.startWaits, queue+" "+string(ask.Run))
+	return nil
+}
+
+func (f *fakeRuns) StartLeft(queue string, run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startLeft = append(f.startLeft, queue+" "+string(run))
+}
+
+func (f *fakeRuns) StartOrder(_ context.Context, _ string, asks []domain.StartAsk) ([]domain.RunID, error) {
+	ids := make([]domain.RunID, len(asks))
+	for i, ask := range asks {
+		ids[i] = ask.Run
+	}
+	if f.startOrder != nil {
+		return f.startOrder(ids), nil
+	}
+	return ids, nil
+}
+
+func (f *fakeRuns) ApplyAwakeSettings(context.Context) error { return f.applyAwakeErr }
+
 func (f *fakeRuns) FinalizeBranch(_ context.Context, run domain.RunID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -929,7 +973,11 @@ func (f *fakeRuns) Paused(run domain.RunID) bool {
 func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	state := scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	if since, ok := f.asleep[run]; ok {
+		state.AsleepSince = &since
+	}
+	return state
 }
 
 func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
@@ -943,7 +991,12 @@ func (f *fakeRuns) WakeRun(_ context.Context, run domain.RunID, _ domain.MemberI
 	f.build()
 	return f.releasing(run)
 }
-func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error { return nil }
+func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error {
+	if f.onSettle != nil {
+		f.onSettle()
+	}
+	return nil
+}
 
 func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), error) {
 	f.mu.Lock()
@@ -963,6 +1016,12 @@ func (f *fakeRuns) NoteUse(run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.used = append(f.used, run)
+}
+
+func (f *fakeRuns) NoteWork(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.worked = append(f.worked, run)
 }
 
 func (f *fakeRuns) uses() []domain.RunID {

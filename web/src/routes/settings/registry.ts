@@ -30,8 +30,11 @@ export type Gates = {
   workspace: boolean
   autoUpdate: boolean
   branchPrefix: boolean
+  carryAnswers?: boolean
   memory: boolean
   rules: boolean
+  /** The server's awake-settings option; absent is off. */
+  awakeSettings?: boolean
 }
 
 export type Category = {
@@ -101,6 +104,7 @@ export const entries: SettingEntry[] = [
   { id: 'assistant-use', category: 'assistant', label: 'Use the Assistant', help: 'Off hides the assistant everywhere but here and starts nothing for it.', keywords: 'assistant turn on turn off enable disable show assistant hide panel button shortcut', visible: (g) => g.assistant },
   { id: 'saved-connection-signins', category: 'assistant', label: 'Saved sign-ins', help: 'Sign out of a tool server.', keywords: 'mcp connections', visible: (g) => g.connections === 'removal' },
   { id: 'assistant-model', category: 'assistant', label: 'Model', help: 'The model the assistant answers with, or its agent’s default.', keywords: 'model claude codex opus sonnet llm', visible: (g) => g.assistant },
+  { id: 'how-i-work', category: 'assistant', label: 'How I work', help: 'How much your Assistant does without asking, and what it always asks you first.', keywords: 'level carry setup ask first rules', visible: (g) => g.assistant && g.carryAnswers === true },
   { id: 'auto-approve', category: 'assistant', label: 'Let the assistant act without asking', help: 'Launch, message and stop your runs without an approval card.', keywords: 'auto approve approval card', visible: (g) => g.assistant },
   { id: 'approval-rules', category: 'assistant', label: 'Approval rules', help: 'The kinds of action the assistant does without asking, and Revoke for each.', keywords: 'always approve rule revoke approval card', visible: (g) => g.assistant && g.cap.hasMethod('assistant.rules') },
   { id: 'child-runs', category: 'children', label: 'Let my sessions start subsessions', help: 'Agents in your sessions start other agents, such as a reviewer on another model.', keywords: 'subsessions delegate subagent review agent', visible: (g) => g.member && g.cap.hasMethod('child.settings') },
@@ -116,6 +120,7 @@ export const entries: SettingEntry[] = [
   { id: 'disk', category: 'server', label: 'Disk and performance', help: 'CPU, memory, disk and Docker storage.', keywords: 'disk storage cpu memory insights system' },
   { id: 'run-limits', category: 'server', label: 'Session limits', help: 'Memory, CPU and process ceiling for every session.', keywords: 'memory cpu pids processes limit ceiling resources oom', visible: (g) => g.superAdmin && g.cap.hasMethod('server.run_limits') },
   { id: 'live-session-limit', category: 'server', label: 'Live sessions per member', help: 'How many live sessions and subsessions a member may have when they start or reopen one.', keywords: 'limit cap sessions subsessions member saturate', visible: (g) => g.superAdmin && g.cap.hasMethod('server.live_session_limit') },
+  { id: 'awake-sessions', category: 'server', label: 'Awake sessions', help: 'How many sessions run at once, the CPU kept for each, and how starts past that wait.', keywords: 'awake limit cap cpu floor reserve weight waiting wait spares starts queue sleep', visible: (g) => g.superAdmin && !!g.awakeSettings && g.cap.hasMethod('server.awake_settings') },
   { id: 'docker', category: 'server', label: 'Docker inside sessions', help: 'Lets agents build and run containers inside their sessions.', keywords: 'sysbox docker compose buildx container', visible: (g) => g.superAdmin && g.cap.hasMethod('server.sysbox.status') },
   { id: 'workspace-settings', category: 'server', label: 'Workspace settings and budget', help: "The active workspace's settings, on its page.", keywords: 'budget limit workspace repository', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.workspace && g.cap.hasMethod('workspace.settings') },
   { id: 'branch-prefix', category: 'server', label: 'Session branch prefix', help: "The start of new sessions' branch names, in the active workspace's settings.", keywords: 'branch name prefix git cloudfield', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.branchPrefix && g.cap.hasMethod('workspace.settings') },

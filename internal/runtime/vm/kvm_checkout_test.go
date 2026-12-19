@@ -26,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // The checkout tests boot real session VMs as kvm_integration_test.go does,
@@ -102,6 +103,14 @@ func (c hostCheckouts) InstallVMCheckoutHead(ctx context.Context, key domain.Run
 	return c.h.git.InstallVMCheckoutHead(ctx, key, g)
 }
 
+func (c hostCheckouts) CheckoutReset(key domain.RunID, reset guest.Reset) error {
+	return c.h.git.CheckoutReset(key, reset)
+}
+
+func (c hostCheckouts) RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g *guest.Git) error {
+	return c.h.git.RestoreVMCheckoutCarry(ctx, key, g)
+}
+
 func hostGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@localhost"}, args...)...).CombinedOutput()
@@ -162,7 +171,7 @@ func (h *checkoutHost) boot(t *testing.T, key, checkout, user string, mounts ...
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace", Mounts: mounts,
 	}
 	start := time.Now()
-	if _, err := h.e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err := h.e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	created := time.Since(start)

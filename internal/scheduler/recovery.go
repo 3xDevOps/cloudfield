@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -74,6 +75,24 @@ func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 // supervision. Runs recover concurrently, so one slow reconnect does not
 // hold up the others.
 func (s *Scheduler) recoverRuns(ctx context.Context) error {
+	// Before any transfer starts, both raw images and flatten directories
+	// left by the previous server are disposable.
+	scratch, listErr := os.ReadDir(s.cfg.StateDir)
+	if listErr != nil {
+		return fmt.Errorf("scheduler: list checkout scratch: %w", listErr)
+	}
+	for _, f := range scratch {
+		suffix, ok := strings.CutPrefix(f.Name(), ".park-")
+		if !ok {
+			continue
+		}
+		if _, err := strconv.ParseUint(suffix, 10, 32); err != nil {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(s.cfg.StateDir, f.Name())); err != nil {
+			return fmt.Errorf("scheduler: remove checkout scratch: %w", err)
+		}
+	}
 	if err := s.copyAgentCosts(ctx); err != nil {
 		return err
 	}
@@ -146,6 +165,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
 	}
@@ -158,6 +178,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
+	s.confirmPauses(ctx)
 	s.refreshActivities(ctx)
 	s.cleanupTerminalSidecars(ctx)
 	s.logDrain(s.cleanupTerminalCreationKeyContainers(ctx))
@@ -1338,6 +1359,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && !behindShown && r.Reason != turnEndedReason && !parkedOnStop(r))) {
 		sc.IdleShown = false
 	}
+	timed := seedTimed(s.timedOn(), r, sc, time.Now().UTC(), s.cfg.PollInterval)
 	var asleepSince, lastUsedSaved time.Time
 	if sc.AsleepSince != nil {
 		asleepSince = *sc.AsleepSince
@@ -1436,6 +1458,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		betweenTurns:       sc.BetweenTurns,
 		paused:             sc.Paused,
 		diskHeld:           sc.DiskHeld,
+		pauseNote:          sc.PauseNote,
+		pausing:            sc.PauseUnconfirmed,
 		memorySaved:        sc.MemorySaved,
 		killRequested:      sc.KillRequested,
 		destroyPending:     sc.DestroyPending,
@@ -1474,13 +1498,15 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		done:               make(chan struct{}),
 		starting:           sc.Starting,
 		startErr:           sc.StartError,
+		returnWaits:        sc.ReturnWaits,
 		// A record an older server wrote has no person's pause of its own,
 		// nor an end, whose freeze is no pause.
 		personPaused:  sc.PersonPaused || sc.Paused && sc.AsleepSince == nil && !sc.DiskHeld && sc.Ending == nil,
 		endedBefore:   sc.EndedBefore,
 		end:           sc.Ending,
 		finalizing:    sc.Ending != nil,
-		lastUsed:      seedLastUsed(r, sc),
+		lastUsed:      latest(seedLastUsed(r, sc), timed.Used),
+		timed:         timed,
 		lastUsedSaved: lastUsedSaved,
 		withdrawn:     sc.Withdrawn,
 		diskAdopted:   true,

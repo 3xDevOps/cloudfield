@@ -90,3 +90,92 @@ func TestLastCoordReportAt(t *testing.T) {
 		t.Fatalf("LastCoordReportAt after a released receipt = %v, %v; want %v", last, err, waiting.CreatedAt)
 	}
 }
+
+// A report is handed on when its parent's inbox returns the message that
+// carries it, and a later report starts unread.
+func TestReportHandedAt(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	parent := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	child := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	handed := func() time.Time {
+		t.Helper()
+		delivery, err := db.ReportDelivery(ctx, child.ID, parent.ID)
+		if err != nil {
+			t.Fatalf("ReportDelivery: %v", err)
+		}
+		return delivery.HandedAt
+	}
+	report := func(key string, at time.Time) {
+		t.Helper()
+		r := &CoordReport{WorkspaceID: w.ID, RunID: child.ID, Outcome: CoordOutcomeSuccess, Summary: "done", IdempotencyKey: key, CreatedAt: at}
+		if err := db.AppendCoordReport(ctx, r); err != nil {
+			t.Fatalf("AppendCoordReport: %v", err)
+		}
+		mail := &RunMessage{WorkspaceID: w.ID, FromRun: child.ID, ToRun: parent.ID, Body: "done", CorrelationID: r.ID, IdempotencyKey: "mail-" + key}
+		if err := db.AppendRunMessage(ctx, mail, 16); err != nil {
+			t.Fatalf("AppendRunMessage: %v", err)
+		}
+	}
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	if at := handed(); !at.IsZero() {
+		t.Fatalf("before any report it was handed on at %v, want never", at)
+	}
+	report("first", base)
+	if at := handed(); !at.IsZero() {
+		t.Fatalf("an unread report was handed on at %v, want never", at)
+	}
+	if _, _, _, err := db.DeliverRunMessages(ctx, parent.ID, "", 10); err != nil {
+		t.Fatalf("DeliverRunMessages: %v", err)
+	}
+	if at := handed(); at.Before(base) {
+		t.Fatalf("a read report was handed on at %v, want a time since %v", at, base)
+	}
+	report("second", base.Add(time.Minute))
+	if at := handed(); !at.IsZero() {
+		t.Fatalf("a later, unread report was handed on at %v, want never", at)
+	}
+}
+
+func TestReportFollowUp(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	parent := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	child := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	followUp := func() (time.Time, bool) {
+		t.Helper()
+		delivery, err := db.ReportDelivery(ctx, child.ID, parent.ID)
+		if err != nil {
+			t.Fatalf("ReportDelivery: %v", err)
+		}
+		return delivery.ReportedAt, delivery.FollowUp
+	}
+	send := func(from, to domain.RunID, key string, at time.Time) {
+		t.Helper()
+		mail := &RunMessage{WorkspaceID: w.ID, FromRun: from, ToRun: to, Body: "text", IdempotencyKey: key, CreatedAt: at}
+		if err := db.AppendRunMessage(ctx, mail, 16); err != nil {
+			t.Fatalf("AppendRunMessage: %v", err)
+		}
+	}
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	send(parent.ID, child.ID, "before", base.Add(-time.Minute))
+	if at, mail := followUp(); !at.IsZero() || mail {
+		t.Fatalf("before any report: reported at %v, mail since %v; want neither", at, mail)
+	}
+	report := &CoordReport{WorkspaceID: w.ID, RunID: child.ID, Outcome: CoordOutcomeFailure, Summary: "failed", IdempotencyKey: "first", CreatedAt: base}
+	if err := db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatalf("AppendCoordReport: %v", err)
+	}
+	send(child.ID, parent.ID, "to-parent", base.Add(time.Second))
+	if at, mail := followUp(); !at.Equal(base) || mail {
+		t.Fatalf("after its report: reported at %v, mail since %v; want %v and none", at, mail, base)
+	}
+	send(parent.ID, child.ID, "after", base.Add(time.Minute))
+	if at, mail := followUp(); !at.Equal(base) || !mail {
+		t.Fatalf("after a message for it: reported at %v, mail since %v; want %v and mail", at, mail, base)
+	}
+}

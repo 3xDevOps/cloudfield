@@ -4,6 +4,8 @@ import { ArrowUpRight, Camera, Copy, Eye, GitBranch, GitCommitHorizontal, Messag
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
+import { Slot } from '@/components/slots'
+import { ParkedCheckouts } from '@/components/parked-checkouts'
 import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { narrowBelow } from '@/components/tiles/area'
 import { ConnectionLine } from '@/components/shell/connection'
@@ -52,6 +54,7 @@ import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import type { RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
 import { agentState } from '@/store/subagents'
@@ -186,7 +189,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   )
   const since = useRunSince(run, state)
   const words = stateWords(presentation, since, useClock())
-  const name = headerStateName(run, presentation)
+  const name = headerStateName(run, presentation, useParks(run))
   const detail = [
     subagents > 0 && !chip && `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running`,
     words.label !== stateName(presentation) && words.label,
@@ -493,7 +496,10 @@ export function RunHeader({
   const { primary, beside } = useHeaderActions(run, shown, agent, nav)
   const focused = useContext(FrameFocusContext)
   const unpublished = (
-    <UnpublishedBranches run={run} controls={controls} className="border-b border-seam px-4 py-1" />
+    <>
+      <UnpublishedBranches run={run} controls={controls} className="border-b border-seam px-4 py-1" />
+      <ParkedCheckouts run={run} controls={controls} className="border-b border-seam px-4 py-1" />
+    </>
   )
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
@@ -595,6 +601,7 @@ export function RunHeader({
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
+        {!keyboard && <Slot name="run:strip" run={run} />}
         {unpublished}
         {dialogs}
       </>
@@ -692,6 +699,7 @@ export function RunHeader({
         {run.mode === 'acp' && <PresenceErrors run={run} agent={agent} />}
       </div>
       <RunLineage run={run} />
+      <Slot name="run:strip" run={run} />
       {unpublished}
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />

@@ -333,6 +333,10 @@ type fakeUnits struct {
 	// the stop would.
 	lingers bool
 	pids    int
+	// versionTakes is how long ManagerVersion takes.
+	versionTakes time.Duration
+	// sliceOf is the slice of each unit started with a Slice property.
+	sliceOf sync.Map
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -340,7 +344,23 @@ type fakeUnits struct {
 const fakeRAM = 16 * frameSize
 
 func (u *fakeUnits) cgroup(name string) string {
-	return filepath.Join(u.cgroups, runtime.SessionSlice, name)
+	slice := runtime.SessionSlice
+	if s, ok := u.sliceOf.Load(name); ok {
+		slice = s.(string)
+	}
+	return filepath.Join(u.cgroups, slicePath(slice), name)
+}
+
+// slicePath is where systemd puts a slice's control group: a-b.slice is
+// inside a.slice.
+func slicePath(slice string) string {
+	path := ""
+	for i, c := range slice {
+		if c == '-' {
+			path = filepath.Join(path, slice[:i]+".slice")
+		}
+	}
+	return filepath.Join(path, slice)
 }
 
 type startCall struct {
@@ -348,9 +368,18 @@ type startCall struct {
 	argv       []string
 	properties []string
 	launch     launch
+	// at is when the call came in.
+	at time.Time
 }
 
 func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []string) error {
+	at := time.Now()
+	u.sliceOf.Delete(name)
+	for _, p := range properties {
+		if slice, ok := strings.CutPrefix(p, "Slice="); ok {
+			u.sliceOf.Store(name, slice)
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(argv[len(argv)-1], launchFile))
 	if err != nil {
 		return err
@@ -385,7 +414,7 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.started = append(u.started, startCall{name, argv, properties, l})
+	u.started = append(u.started, startCall{name, argv, properties, l, at})
 	if u.failNext {
 		u.failNext = false
 		for _, p := range properties {
@@ -471,7 +500,22 @@ func (u *fakeUnits) Stop(ctx context.Context, name string) error {
 	return os.RemoveAll(u.cgroup(name))
 }
 
-func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) {
+	time.Sleep(u.versionTakes)
+	return 255, nil
+}
+
+// Property reads the CPUWeight SetProperty wrote, "[not set]" where none.
+func (u *fakeUnits) Property(_ context.Context, name, property string) (string, error) {
+	if property != "CPUWeight" {
+		return "", fmt.Errorf("fake units: show %s", property)
+	}
+	data, err := os.ReadFile(filepath.Join(u.cgroup(name), "cpu.weight"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "[not set]", nil
+	}
+	return strings.TrimSpace(string(data)), err
+}
 
 // SetProperty writes a MemoryMax to the unit's memory.max and a CPUWeight
 // to its cpu.weight, as systemd does.

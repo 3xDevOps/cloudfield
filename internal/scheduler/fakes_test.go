@@ -38,6 +38,10 @@ type fakeRuntime struct {
 	createHook  func()
 	// pauseErr, when set, is what every Pause fails with.
 	pauseErr error
+	// pauseHook, when set, runs as each Pause starts.
+	pauseHook func()
+	// pauseBlock, when set, answers each Pause in the runtime's place.
+	pauseBlock func(context.Context, runtime.ID) error
 	// resumeHook, when set, runs as each Resume starts.
 	resumeHook func()
 	idByName   bool // one id per container name, as the VM runtime gives a session
@@ -287,10 +291,18 @@ func (r *fakeRuntime) Start(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
-func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
+func (r *fakeRuntime) Pause(ctx context.Context, id runtime.ID) error {
 	r.mu.Lock()
-	pauseErr := r.pauseErr
+	pauseErr, hook, block := r.pauseErr, r.pauseHook, r.pauseBlock
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if block != nil {
+		if err := block(ctx, id); err != nil {
+			return err
+		}
+	}
 	if pauseErr != nil {
 		return pauseErr
 	}
@@ -833,6 +845,10 @@ type fakeGit struct {
 	reopenOrigins map[domain.WorkspaceID]string
 	// reopenCarried is the carried flag the last reopen or re-origin was given.
 	reopenCarried bool
+	// resetAfter is the resetAfter the last reopen or re-origin was given,
+	// and resetRemoved what TakeCheckoutReset returns, by checkout.
+	resetAfter   string
+	resetRemoved map[domain.RunID]guest.Reset
 	// reorigins counts ReoriginRunCheckout calls.
 	reorigins int
 	// keptCheckouts is what KeptCheckoutOf reports per checkout; absent is not kept.
@@ -1044,12 +1060,20 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	return path, branch, nil
 }
 
-func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool) error {
+func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool, resetAfter string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.reopenOrigins, g.reopenCarried = maps.Clone(origins), carried
+	g.reopenOrigins, g.reopenCarried, g.resetAfter = maps.Clone(origins), carried, resetAfter
 	g.reorigins++
 	return nil
+}
+
+func (g *fakeGit) TakeCheckoutReset(key domain.RunID) (guest.Reset, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reset := g.resetRemoved[key]
+	delete(g.resetRemoved, key)
+	return reset, nil
 }
 
 func (g *fakeGit) KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error) {
@@ -1060,9 +1084,9 @@ func (g *fakeGit) KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, e
 
 // ReopenRunCheckout reuses a checkout CreateRunCheckoutAt left, and makes
 // any other new at the branch tip.
-func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _, carried bool) (gitengine.Reopened, error) {
+func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _, carried bool, resetAfter string) (gitengine.Reopened, error) {
 	g.mu.Lock()
-	g.reopenOrigins, g.reopenCarried = maps.Clone(origins), carried
+	g.reopenOrigins, g.reopenCarried, g.resetAfter = maps.Clone(origins), carried, resetAfter
 	hook := g.reopenHook
 	g.mu.Unlock()
 	if hook != nil {

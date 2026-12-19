@@ -28,6 +28,7 @@ import type {
   RunPRPayload,
   RunModelPayload,
   RunProtectedPayload,
+  RunResumeWaitingPayload,
   RunRetentionPayload,
   RunReviewPayload,
   RunStatusPayload,
@@ -62,6 +63,7 @@ import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/me
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
 import { historyBudget } from '@/store/lanes'
+import { readCarryTree } from '@/store/carry-tree'
 
 /**
  * The local gateway reports a dead transport as 503 with the failing hop in the
@@ -666,6 +668,9 @@ export async function applyEvent(
       if (refusalsMove && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
+    case 'run.resume.waiting':
+      store.getState().patchRun(ev.run_id, { resume_waiting: (ev.payload as RunResumeWaitingPayload).waiting })
+      break
     case 'run.protected': {
       const p = ev.payload as RunProtectedPayload
       if (!(await readRun(store, client, ev.run_id, signal))) return false
@@ -810,6 +815,9 @@ export async function applyEvent(
         'Cloudfield removed the checkout it kept ', 'Discarded the checkout Cloudfield kept ',
       ].some((start) => message?.startsWith(start))
       if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      // A lift or its undo, from any device, changes whether every session of the tree may merge: internal/carry tellTree.
+      const liftNote = kind === 'note' && (message?.endsWith(' let this session tree merge with their GitHub login.') || message?.endsWith(' stopped letting this session tree merge.'))
+      if (liftNote && ev.run_id && store.getState().runs[ev.run_id]) await readCarryTree(store, client, ev.run_id).catch(() => {})
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
       // chose it came back, which no event says.

@@ -9,11 +9,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -36,12 +38,15 @@ const (
 
 // ReopenedCheckout is what ReopenRunCheckout did for the checkout of Key at
 // Path. At is the commit a new checkout starts at, and Published the last
-// commit the session published, when its history records one.
+// commit the session published, when its history records one. Restored is
+// set once the disk of a new checkout was made from the checkout's saved
+// image instead: it then holds what the session left, not At.
 type ReopenedCheckout struct {
 	Key           domain.RunID
 	How           ReopenHow
 	Path          string
 	At, Published string
+	Restored      bool
 }
 
 // reopenStaging is the suffix of the folder beside a checkout that a reopen
@@ -61,8 +66,11 @@ type Reopened []ReopenedCheckout
 // branch there. origins names each workspace's origin remote, and
 // copyObjects is CreateRunCheckoutAt's. carried is true when the session's
 // sandbox is or ever was confined; only then does a kept checkout take its
-// origin from origins. A failure leaves nothing it made.
-func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool) (Reopened, error) {
+// origin from origins. A resetAfter other than "" is the confined sandbox
+// whose writes to the git settings of each kept checkout this start, which
+// is not confined, replaces (ResetCarriedGit). A failure leaves nothing it
+// made.
+func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool, resetAfter string) (Reopened, error) {
 	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Branch: run.Branch, WorkingBranch: run.WorkingBranch, BaseBranch: run.BaseBranch, BaseCommit: run.BaseCommit, Key: run.ID}}, run.Extras...)
 	out := make(Reopened, len(repos))
 	errs := make([]error, len(repos))
@@ -74,7 +82,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 			last = run.LastCommit
 		}
 		wg.Go(func() {
-			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects, carried)
+			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects, carried, resetAfter, run.Harness)
 			if errs[i] != nil && i > 0 {
 				errs[i] = fmt.Errorf("repo %q (workspace %s): %w", r.Name, r.WorkspaceID, errs[i])
 			}
@@ -87,7 +95,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 	return out, nil
 }
 
-func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects, carried bool) (ReopenedCheckout, error) {
+func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects, carried bool, resetAfter, agent string) (ReopenedCheckout, error) {
 	checkout, err := e.checkoutPath(r.Key)
 	if err != nil {
 		return ReopenedCheckout{}, err
@@ -97,7 +105,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	if kept {
-		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried); err != nil {
+		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried, resetAfter, agent); err != nil {
 			return ReopenedCheckout{}, err
 		}
 		return ReopenedCheckout{Key: r.Key, How: ReopenReused, Path: checkout}, nil
@@ -135,6 +143,9 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		staging := checkout + reopenStaging
 		if err = e.cloneCheckout(ctx, r.WorkspaceID, repo, staging, copyObjects); err == nil {
 			err = e.checkOutAt(ctx, r.Key, staging, at, origin, meta)
+		}
+		if err == nil {
+			err = e.restoreCarry(ctx, r.Key, repo, staging)
 		}
 		if err == nil {
 			err = os.Rename(staging, checkout)
@@ -238,8 +249,8 @@ func (e *Engine) KeptCheckoutOf(key domain.RunID) (KeptRunCheckout, error) {
 
 // ReoriginRunCheckout gives each of run's checkouts still on disk the
 // origin origins names for its workspace, as a reopen gives a checkout it
-// keeps; carried is ReopenRunCheckout's.
-func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool) error {
+// keeps; carried and resetAfter are ReopenRunCheckout's.
+func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool, resetAfter string) error {
 	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Key: run.ID}}, run.Extras...)
 	for _, r := range repos {
 		checkout, err := e.checkoutPath(r.Key)
@@ -251,7 +262,7 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 			return err
 		}
 		if kept {
-			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID], carried); err != nil {
+			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID], carried, resetAfter, run.Harness); err != nil {
 				return err
 			}
 		}
@@ -265,25 +276,45 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 // checkout keeps its origin. Of a
 // session not carried, only a checkout whose origin is the endpoint is
 // changed, and one whose git configuration names no endpoint runs no git.
+// A host checkout given the endpoint also loses its redirects
+// (DropRedirects), and one given resetAfter its git settings (resetKept).
 // A VM checkout's origin is its metadata's, which its VM applies at the
-// next boot, beside whether that boot is confined.
-func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool) error {
+// next boot, beside whether that boot is confined and the settings a
+// reset puts in place, which take origin as a new checkout does.
+func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool, resetAfter, agent string) error {
+	given := origin
 	if origin == NoCheckoutOrigin {
 		origin = ""
 	}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
-		if !carried && !domain.CarriedOrigin(meta.Origin) {
+		reset := resetAfter != "" && meta.ResetAfter != resetAfter
+		if !carried && !domain.CarriedOrigin(meta.Origin) && !reset {
 			return nil
 		}
 		confined := domain.CarriedOrigin(origin)
 		if !confined && !domain.CarriedOrigin(meta.Origin) {
 			origin = meta.Origin
 		}
-		if meta.Origin == origin && meta.Confined == confined {
+		if meta.Origin == origin && meta.Confined == confined && !reset {
 			return nil
 		}
 		meta.Origin, meta.Confined = origin, confined
+		if reset {
+			if err = e.planVMReset(ctx, key, &meta, given, resetAfter, agent); err != nil {
+				return err
+			}
+		}
 		return e.writeRunMeta(key, meta)
+	}
+	if resetAfter != "" {
+		if err := e.resetKept(ctx, key, checkout, given, resetAfter, agent); err != nil {
+			return err
+		}
+	}
+	if domain.CarriedOrigin(origin) {
+		if err := DropRedirects(checkout, func(args ...string) (string, error) { return e.git(ctx, checkout, args...) }); err != nil {
+			return fmt.Errorf("gitengine: reset the redirects of session %s: %w", key, err)
+		}
 	}
 	if !carried {
 		config, err := os.ReadFile(filepath.Join(checkout, ".git", "config"))
@@ -317,6 +348,52 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 	}
 	if _, err = e.git(ctx, checkout, "remote", verb, "origin", origin); err != nil {
 		return fmt.Errorf("gitengine: point session %s at its origin: %s", key, strings.ReplaceAll(err.Error(), origin, "<origin>"))
+	}
+	return nil
+}
+
+// planVMReset records in meta, and in the metadata of key's VM checkout,
+// the git settings its next boot puts in place of those the confined
+// sandbox resetAfter could write, with origin as a new checkout takes it.
+func (e *Engine) planVMReset(ctx context.Context, key domain.RunID, meta *runMeta, origin, resetAfter, agent string) error {
+	fresh, err := e.freshSettings(ctx, key, *meta, origin)
+	if err != nil {
+		return err
+	}
+	meta.ResetAfter, meta.ResetSettings, meta.ResetExclude, meta.ResetAgent = resetAfter, string(fresh.Config), string(fresh.Exclude), agent
+	_, err = e.resetToken(key, meta, resetAfter)
+	return err
+}
+
+// DropRedirects unsets each credscan.RedirectKeys key in every git
+// configuration file of the checkout at dir that credscan.CheckoutConfig
+// finds one in, running git in the checkout through git. A carried start
+// runs it, so a redirect a carried sandbox wrote is gone at the next one.
+func DropRedirects(dir string, git func(args ...string) (string, error)) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	_, redirected, err := credscan.CheckoutConfig(root)
+	_ = root.Close()
+	if err != nil {
+		return fmt.Errorf("read the checkout's git configuration: %w", err)
+	}
+	for _, file := range redirected {
+		out, listErr := git("config", "--file", file, "--name-only", "--get-regexp", credscan.RedirectKeys)
+		if exitErr, ok := errors.AsType[*exec.ExitError](listErr); ok && exitErr.ExitCode() == 1 {
+			continue
+		}
+		if listErr != nil {
+			return fmt.Errorf("list the redirects in %s: %w", file, listErr)
+		}
+		keys := strings.Split(strings.TrimSpace(out), "\n")
+		slices.Sort(keys)
+		for _, key := range slices.Compact(keys) {
+			if _, err = git("config", "--file", file, "--unset-all", key); err != nil {
+				return fmt.Errorf("unset %s in %s: %w", key, file, err)
+			}
+		}
 	}
 	return nil
 }
@@ -375,11 +452,14 @@ func (e *Engine) reopenBranch(ctx context.Context, repo string, r domain.RunRepo
 // checkouts given as ReopenRecreated at their base, made, for a start
 // that failed before its session's agent ran there: each checkout it made
 // new, with its disk and identity, and each branch it made again while
-// that is still where it was made. A checkout it reused stays as it is.
+// that is still where it was made. A checkout it reused stays as it is,
+// and so does one whose disk was restored from its saved image, with a
+// branch made again for it: the next start reuses that disk, restoring
+// nothing and making no branch.
 func (e *Engine) DropReopenedCheckout(ctx context.Context, reopened Reopened) error {
 	var errs []error
 	for _, c := range reopened {
-		if c.How == "" || c.How == ReopenReused {
+		if c.How == "" || c.How == ReopenReused || c.Restored {
 			continue
 		}
 		meta, err := e.readRunMeta(c.Key)

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -335,6 +337,16 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		s.auditCall(ctx, member, method, params, nil, perr, false)
 		return nil, perr
 	}
+	if s.cfg.Operator.Current().Managed {
+		switch method {
+		case protocol.MethodServerUpdate, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
+			protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodServerSysboxInstall:
+			perr := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": set by your operator"}
+			s.auditCall(ctx, member, method, params, nil, perr, false)
+			return nil, perr
+		}
+	}
+
 	note := new(auditNote)
 	ctx = context.WithValue(ctx, auditNoteKey{}, note)
 	if strings.HasPrefix(method, "connection.") {
@@ -361,6 +373,9 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 type methodHandler func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error)
 
 var methodHandlers = map[string]methodHandler{}
+
+// Methods returns the name of every method the control channel serves.
+func Methods() []string { return slices.Sorted(maps.Keys(methodHandlers)) }
 
 // registerMethod adds a control-channel handler. Call from init() so later
 // waves can add methods without editing a central map.

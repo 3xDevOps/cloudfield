@@ -45,6 +45,9 @@ const (
 	Git_Search_FullMethodName      = "/aether.guest.v1.Git/Search"
 	Git_Sync_FullMethodName        = "/aether.guest.v1.Git/Sync"
 	Git_Uncarried_FullMethodName   = "/aether.guest.v1.Git/Uncarried"
+	Git_Cut_FullMethodName         = "/aether.guest.v1.Git/Cut"
+	Git_Park_FullMethodName        = "/aether.guest.v1.Git/Park"
+	Git_Carry_FullMethodName       = "/aether.guest.v1.Git/Carry"
 )
 
 // GitClient is the client API for Git service.
@@ -128,6 +131,28 @@ type GitClient interface {
 	// does not hold, a linked worktree with uncommitted files, and a merge,
 	// rebase, cherry-pick or revert in progress.
 	Uncarried(ctx context.Context, in *UncarriedRequest, opts ...grpc.CallOption) (*UncarriedReply, error)
+	// Cut makes the tree of a helper StartHelper recorded: a linked worktree
+	// at the recorded commit on the recorded branch, whose repository holds
+	// its own refs and objects and reads the objects of the checkout it was
+	// cut from in a copy only the guest writes. The checkout gets the branch
+	// at that commit. A repeat changes nothing. FAILED_PRECONDITION reports
+	// a checkout that already has the branch elsewhere.
+	Cut(ctx context.Context, in *CutRequest, opts ...grpc.CallOption) (*CutReply, error)
+	// Park publishes the branch of a quiesced helper's tree into the checkout
+	// it was cut from, so RemoveHelper may remove the tree. It refuses a
+	// tree with uncommitted files unless discard is set. A checkout whose
+	// copy of the branch moved since the tree was cut or last parked keeps
+	// that copy, and takes the tree's branch under a ref of this helper's
+	// life, which the reply names. A checkout that cannot move its copy fails
+	// the park; with discard it takes the branch under that ref instead, and
+	// when it can take neither objects nor a ref the reply says the branch
+	// was dropped.
+	Park(ctx context.Context, in *ParkRequest, opts ...grpc.CallOption) (*ParkReply, error)
+	// Carry lists the checkout's git work that a commit of its files does
+	// not hold: its HEAD, its refs, its stashes, the heads of its linked
+	// worktrees and of an operation in progress. The listing comes in parts,
+	// each within one message's size; the first holds the HEAD.
+	Carry(ctx context.Context, in *CarryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CarryReply], error)
 }
 
 type gitClient struct {
@@ -391,6 +416,45 @@ func (c *gitClient) Uncarried(ctx context.Context, in *UncarriedRequest, opts ..
 	return out, nil
 }
 
+func (c *gitClient) Cut(ctx context.Context, in *CutRequest, opts ...grpc.CallOption) (*CutReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CutReply)
+	err := c.cc.Invoke(ctx, Git_Cut_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) Park(ctx context.Context, in *ParkRequest, opts ...grpc.CallOption) (*ParkReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ParkReply)
+	err := c.cc.Invoke(ctx, Git_Park_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) Carry(ctx context.Context, in *CarryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CarryReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[7], Git_Carry_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[CarryRequest, CarryReply]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Git_CarryClient = grpc.ServerStreamingClient[CarryReply]
+
 // GitServer is the server API for Git service.
 // All implementations must embed UnimplementedGitServer
 // for forward compatibility.
@@ -472,6 +536,28 @@ type GitServer interface {
 	// does not hold, a linked worktree with uncommitted files, and a merge,
 	// rebase, cherry-pick or revert in progress.
 	Uncarried(context.Context, *UncarriedRequest) (*UncarriedReply, error)
+	// Cut makes the tree of a helper StartHelper recorded: a linked worktree
+	// at the recorded commit on the recorded branch, whose repository holds
+	// its own refs and objects and reads the objects of the checkout it was
+	// cut from in a copy only the guest writes. The checkout gets the branch
+	// at that commit. A repeat changes nothing. FAILED_PRECONDITION reports
+	// a checkout that already has the branch elsewhere.
+	Cut(context.Context, *CutRequest) (*CutReply, error)
+	// Park publishes the branch of a quiesced helper's tree into the checkout
+	// it was cut from, so RemoveHelper may remove the tree. It refuses a
+	// tree with uncommitted files unless discard is set. A checkout whose
+	// copy of the branch moved since the tree was cut or last parked keeps
+	// that copy, and takes the tree's branch under a ref of this helper's
+	// life, which the reply names. A checkout that cannot move its copy fails
+	// the park; with discard it takes the branch under that ref instead, and
+	// when it can take neither objects nor a ref the reply says the branch
+	// was dropped.
+	Park(context.Context, *ParkRequest) (*ParkReply, error)
+	// Carry lists the checkout's git work that a commit of its files does
+	// not hold: its HEAD, its refs, its stashes, the heads of its linked
+	// worktrees and of an operation in progress. The listing comes in parts,
+	// each within one message's size; the first holds the HEAD.
+	Carry(*CarryRequest, grpc.ServerStreamingServer[CarryReply]) error
 	mustEmbedUnimplementedGitServer()
 }
 
@@ -547,6 +633,15 @@ func (UnimplementedGitServer) Sync(grpc.BidiStreamingServer[SyncChunk, SyncChunk
 }
 func (UnimplementedGitServer) Uncarried(context.Context, *UncarriedRequest) (*UncarriedReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Uncarried not implemented")
+}
+func (UnimplementedGitServer) Cut(context.Context, *CutRequest) (*CutReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Cut not implemented")
+}
+func (UnimplementedGitServer) Park(context.Context, *ParkRequest) (*ParkReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Park not implemented")
+}
+func (UnimplementedGitServer) Carry(*CarryRequest, grpc.ServerStreamingServer[CarryReply]) error {
+	return status.Error(codes.Unimplemented, "method Carry not implemented")
 }
 func (UnimplementedGitServer) mustEmbedUnimplementedGitServer() {}
 func (UnimplementedGitServer) testEmbeddedByValue()             {}
@@ -896,6 +991,53 @@ func _Git_Uncarried_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Git_Cut_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CutRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Cut(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Cut_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Cut(ctx, req.(*CutRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_Park_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ParkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Park(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Park_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Park(ctx, req.(*ParkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_Carry_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(CarryRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(GitServer).Carry(m, &grpc.GenericServerStream[CarryRequest, CarryReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Git_CarryServer = grpc.ServerStreamingServer[CarryReply]
+
 // Git_ServiceDesc is the grpc.ServiceDesc for Git service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -963,6 +1105,14 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "Uncarried",
 			Handler:    _Git_Uncarried_Handler,
 		},
+		{
+			MethodName: "Cut",
+			Handler:    _Git_Cut_Handler,
+		},
+		{
+			MethodName: "Park",
+			Handler:    _Git_Park_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -1002,6 +1152,11 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _Git_Sync_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "Carry",
+			Handler:       _Git_Carry_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "git.proto",

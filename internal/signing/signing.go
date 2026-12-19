@@ -161,15 +161,21 @@ func (s *Service) Unarchive(member domain.MemberID, src string) error {
 // who has a key. Without one there are no signing settings to keep in step,
 // so the home is left alone.
 func (s *Service) ConfigureGit(ctx context.Context, member domain.MemberID, identity domain.GitIdentity) error {
-	key, err := s.Key(member)
-	if err != nil || key == nil {
-		return err
-	}
-	line, err := publicLine(key, member)
-	if err != nil {
+	line, err := s.PublicLine(member)
+	if err != nil || line == "" {
 		return err
 	}
 	return s.homes.ConfigureGit(ctx, member, identity, line)
+}
+
+// PublicLine is the public key line git hands ssh-keygen for member's
+// signing key, or "" when the member has no key.
+func (s *Service) PublicLine(member domain.MemberID) (string, error) {
+	key, err := s.Key(member)
+	if err != nil || key == nil {
+		return "", err
+	}
+	return publicLine(key, member)
 }
 
 // Migrate moves each member's key from ~/.ssh/aether_signing, where earlier

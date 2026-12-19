@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMLaunchAndWakeLogTheirSteps launches, saves and restores a VM under
@@ -47,7 +48,7 @@ func TestKVMLaunchAndWakeLogTheirSteps(t *testing.T) {
 		CPULimit: 1, MemoryLimitBytes: 512 << 20,
 	}
 	ctx := runtime.WithSteps(t.Context())
-	if _, err := e.create(ctx, key, spec, options{}); err != nil {
+	if _, err := e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.start(ctx, key); err != nil {

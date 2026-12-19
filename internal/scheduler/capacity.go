@@ -30,13 +30,14 @@ var (
 	ErrLaunchesWaiting = errors.New("scheduler: launches asked for earlier are waiting for room, and this one waits behind them")
 )
 
-// CapacityRefused reports whether err is a refusal for want of disk or
-// memory, or a failed measurement of them: a later attempt can succeed.
+// CapacityRefused reports whether err is a refusal for want of disk,
+// memory or an awake session, or a failed measurement of them: a later
+// attempt can succeed.
 func (s *Scheduler) CapacityRefused(err error) bool { return IsCapacityRefusal(err) }
 
 // IsCapacityRefusal is CapacityRefused for a caller without the scheduler.
 func IsCapacityRefusal(err error) bool {
-	return errors.Is(err, ErrDiskFull) || errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown) || errors.Is(err, ErrLaunchesWaiting)
+	return errors.Is(err, ErrDiskFull) || errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown) || errors.Is(err, ErrLaunchesWaiting) || errors.Is(err, ErrAwakeLimit)
 }
 
 const (
@@ -98,11 +99,11 @@ func (s *Scheduler) runLimits(ctx context.Context, override domain.RunLimits) (d
 	if err != nil {
 		return domain.RunLimits{}, fmt.Errorf("scheduler: read server session limits: %w", err)
 	}
-	return domain.RunLimits{
+	return s.cfg.Operator.ClampRun(domain.RunLimits{
 		CPUs:        cmp.Or(override.CPUs, server.CPUs, s.cfg.RunCPULimit),
 		MemoryBytes: cmp.Or(override.MemoryBytes, server.MemoryBytes, s.cfg.RunMemoryBytes),
 		Pids:        cmp.Or(override.Pids, server.Pids, s.cfg.RunPidsLimit),
-	}, nil
+	}), nil
 }
 
 // memoryFloor is the host memory admission keeps available.
@@ -221,6 +222,9 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if err = s.checkCompute(); err != nil {
+		return nil, fmt.Errorf("%w: %w", errBootHeld, err)
+	}
 	if s.startsClosed {
 		return nil, ErrServerUpdating
 	}
@@ -449,6 +453,9 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if err := s.checkCompute(); err != nil {
+		return nil, err
+	}
 	if s.startsClosed && !claim.admitted {
 		return nil, ErrServerUpdating
 	}

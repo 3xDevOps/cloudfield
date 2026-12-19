@@ -39,6 +39,13 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = s.transcriptRefusal(ctx, member, run); perr != nil {
+		return nil, perr
+	}
+	// A wake ends the caller's stream of a session with no agent attached,
+	// and its lease is not connected again until the caller resubscribes.
+	asleep := s.cfg.Control != nil && s.cfg.Runs.Sleep(run).AsleepSince != nil &&
+		s.cfg.Control.ValidateMember(string(run), member, p.ControlSessionID, p.ControlGeneration) == nil
 	// Outside control admission, which a sleep's surface revocation waits for.
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
@@ -47,19 +54,57 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
-	return struct{}{}, s.admitACP(ctx, member, run, p.ACPLease, func() error {
-		if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputAnswer, always); err != nil {
-			return err
-		}
-		if err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values); err != nil {
-			if errors.Is(err, acphost.ErrAlreadyAnswered) {
-				s.revealAnswered(ctx, run, p.RequestID)
+	acted := false
+	admit := func() error {
+		return s.admitLease(ctx, member, run, p.ACPLease, func() error {
+			acted = true
+			if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputAnswer, always); err != nil {
+				return err
 			}
-			return err
+			if err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values); err != nil {
+				if errors.Is(err, acphost.ErrAlreadyAnswered) {
+					s.revealAnswered(ctx, run, p.RequestID)
+				}
+				return err
+			}
+			s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
+			return s.applyAlways(ctx, member, run, always)
+		})
+	}
+	err := admit()
+	if asleep && !acted && errors.Is(err, control.ErrStale) && s.leaseBack(ctx, run, p.ACPLease) {
+		err = admit()
+	}
+	return struct{}{}, acpError(err)
+}
+
+// leaseBack waits for the holder of lease, whose stream ended, to connect
+// again before the lease's reconnect deadline, and reports false once the
+// lease is released, replaced or expired.
+func (s *Server) leaseBack(ctx context.Context, run domain.RunID, lease protocol.ACPLease) bool {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	var deadline time.Time
+	for {
+		current, ok := s.cfg.Control.Status(string(run))
+		if !ok || current.SessionID != lease.ControlSessionID || current.Generation != lease.ControlGeneration {
+			return false
 		}
-		s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
-		return s.applyAlways(ctx, member, run, always)
-	})
+		if current.Connected {
+			return true
+		}
+		if deadline.IsZero() {
+			deadline = current.ExpiresAt
+		}
+		if !current.ExpiresAt.Equal(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
 }
 
 func (s *Server) runACPCancel(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -111,7 +156,7 @@ func (s *Server) runACPSetOption(ctx context.Context, member domain.MemberID, ra
 	})
 }
 
-func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runACPHistory(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunACPHistoryParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -122,6 +167,9 @@ func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if perr = s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		return nil, perr
 	}
 	page, err := s.cfg.Runs.ACPHistory(run.ID, p.BeforeSeq, p.Limit)
 	if err != nil {
@@ -143,7 +191,7 @@ func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.
 	return protocol.RunACPHistoryResult{Frames: frames, OldestSeq: page.OldestSeq, TruncatedBefore: page.TruncatedBefore}, nil
 }
 
-func (s *Server) runACPItem(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runACPItem(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunACPItemParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -151,6 +199,9 @@ func (s *Server) runACPItem(ctx context.Context, _ domain.MemberID, raw json.Raw
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if perr = s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		return nil, perr
 	}
 	it, err := s.cfg.Runs.ACPItem(run.ID, p.Seq)
 	if err != nil {
@@ -181,6 +232,10 @@ func notOverACP(id string) *protocol.Error {
 // admitACP runs act for the holder of the run's control lease, with Steer
 // rechecked under the same admission lock a takeover takes.
 func (s *Server) admitACP(ctx context.Context, member domain.MemberID, run domain.RunID, lease protocol.ACPLease, act func() error) *protocol.Error {
+	return acpError(s.admitLease(ctx, member, run, lease, act))
+}
+
+func (s *Server) admitLease(ctx context.Context, member domain.MemberID, run domain.RunID, lease protocol.ACPLease, act func() error) error {
 	admitted := func() error {
 		if err := checkSteer(ctx, s.cfg.Store, member, run); err != nil {
 			return err
@@ -188,12 +243,12 @@ func (s *Server) admitACP(ctx context.Context, member domain.MemberID, run domai
 		return act()
 	}
 	if s.cfg.Control == nil {
-		return acpError(admitted())
+		return admitted()
 	}
 	if lease.ControlSessionID == "" || lease.ControlGeneration == 0 {
 		return invalidParams("control_session_id and control_generation are required: take the session's control first")
 	}
-	return acpError(s.cfg.Control.AdmitMember(string(run), member, lease.ControlSessionID, lease.ControlGeneration, admitted))
+	return s.cfg.Control.AdmitMember(string(run), member, lease.ControlSessionID, lease.ControlGeneration, admitted)
 }
 
 func acpError(err error) *protocol.Error {

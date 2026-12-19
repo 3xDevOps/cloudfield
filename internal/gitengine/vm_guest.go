@@ -136,9 +136,25 @@ func (e *Engine) ForgetCheckoutHistory(ctx context.Context, key domain.RunID) er
 // commit it stages over a copy of the checkout's own index, as commitAll
 // stages into that index, and keeps the copy for CommitIndex.
 func (e *Engine) StageCheckout(ctx context.Context, key domain.RunID, evidence bool) (tree, head string, err error) {
+	tree, head, _, err = e.stageGuestCheckout(ctx, key, evidence)
+	return tree, head, err
+}
+
+// StagedBefore is a checkout's index as a commit of its files found it:
+// Tree when git could write it as one, else Problem, git's reason, as for an
+// index with conflicts.
+type StagedBefore struct{ Tree, Problem string }
+
+// StageCommit is StageCheckout for a commit, with the index as it stood
+// before the stage.
+func (e *Engine) StageCommit(ctx context.Context, key domain.RunID) (tree, head string, before StagedBefore, err error) {
+	return e.stageGuestCheckout(ctx, key, false)
+}
+
+func (e *Engine) stageGuestCheckout(ctx context.Context, key domain.RunID, evidence bool) (tree, head string, before StagedBefore, err error) {
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
-		return "", "", err
+		return "", "", before, err
 	}
 	lock := e.snapshotLock(key)
 	lock.Lock()
@@ -146,13 +162,13 @@ func (e *Engine) StageCheckout(ctx context.Context, key domain.RunID, evidence b
 	if evidence {
 		tree, _, _, err = e.stageSnapshotTreeLocked(ctx, key, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 	} else {
-		tree, err = e.stageCommitLocked(ctx, key, checkout)
+		tree, before, err = e.stageCommitLocked(ctx, key, checkout)
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", before, err
 	}
 	head, err = e.checkoutHead(ctx, key, checkout)
-	return tree, head, err
+	return tree, head, before, err
 }
 
 const commitIndexName = "commit-index"
@@ -161,35 +177,40 @@ const commitIndexName = "commit-index"
 const maxCommitIndexBytes = 1 << 30
 
 // stageCommitLocked has no size bound, as commitAll has none.
-func (e *Engine) stageCommitLocked(ctx context.Context, key domain.RunID, checkout string) (string, error) {
+func (e *Engine) stageCommitLocked(ctx context.Context, key domain.RunID, checkout string) (tree string, before StagedBefore, err error) {
 	store, err := e.snapshotStorePath(key)
 	if err != nil {
-		return "", err
+		return "", before, err
 	}
 	if err = e.initSnapshotStore(ctx, key, checkout, store); err != nil {
-		return "", err
+		return "", before, err
 	}
 	index := filepath.Join(store, commitIndexName)
 	// Every writer holds snapshotLock, so an index lock here is stale: left
 	// by a git killed with its service.
 	if err = os.Remove(index + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("gitengine: clear the stale commit index lock of %s: %w", key, err)
+		return "", before, fmt.Errorf("gitengine: clear the stale commit index lock of %s: %w", key, err)
 	}
 	if err = e.copyCheckoutIndex(checkout, index); err != nil {
-		return "", fmt.Errorf("gitengine: copy the index of %s: %w", key, err)
+		return "", before, fmt.Errorf("gitengine: copy the index of %s: %w", key, err)
+	}
+	if out, _, treeErr := e.gitStaged(ctx, checkout, index, 256, "write-tree"); treeErr != nil {
+		before.Problem = treeErr.Error()
+	} else if before.Tree = strings.TrimSpace(out); !validObjectID(before.Tree) {
+		before = StagedBefore{Problem: fmt.Sprintf("git write-tree returned %q, not an object id", before.Tree)}
 	}
 	if _, _, err = e.gitStaged(ctx, checkout, index, 0, "add", "-A"); err != nil {
-		return "", err
+		return "", before, err
 	}
 	out, _, err := e.gitStaged(ctx, checkout, index, 256, "write-tree")
 	if err != nil {
-		return "", err
+		return "", before, err
 	}
-	tree := strings.TrimSpace(out)
+	tree = strings.TrimSpace(out)
 	if !validObjectID(tree) {
-		return "", fmt.Errorf("gitengine: git write-tree for session %s returned %q, not an object id", key, tree)
+		return "", before, fmt.Errorf("gitengine: git write-tree for session %s returned %q, not an object id", key, tree)
 	}
-	return tree, nil
+	return tree, before, nil
 }
 
 // CommitIndex copies the index StageCheckout last staged a commit in to w,

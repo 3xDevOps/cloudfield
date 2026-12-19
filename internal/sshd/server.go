@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -50,6 +51,10 @@ const (
 )
 
 type Config struct {
+	Operator *operator.Policy
+	// Holds answers for the operator's holds on single sessions; nil
+	// serves a server that has none.
+	Holds            OperatorHolds
 	ConnectionSignIn *connection.SignIns
 	ConnectionAccess func(context.Context, domain.MemberID) bool
 	Addr             string // default ":2222"
@@ -131,9 +136,22 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// CarryAnswers is whether the assistant-carry-answers option takes
+	// effect: off, the setup methods are refused and server.info does not
+	// list the feature.
+	CarryAnswers bool
+	// CarryAnswersNote is what server.info says of the option when it is
+	// set but does not take effect.
+	CarryAnswersNote string
+	// Setup is what the setup methods read and write beside their own
+	// record; nil refuses them.
+	Setup SetupWiring
 	// AssistantActions is the server's assistant-actions option; a handler
 	// serves what it adds for the Assistant only with it on.
 	AssistantActions bool
+	// AwakeSettings is the server's awake-settings option: without it the
+	// settings for sessions awake at once are neither read nor changed.
+	AwakeSettings bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -153,6 +171,13 @@ type Config struct {
 	// Carry holds carried sessions' lifts and requests; nil, its methods
 	// answer CodeUnavailable.
 	Carry *carry.Service
+	// CarryAnswersOn reports whether assistant-carry-answers is on; nil is
+	// off, and the assistant.carry methods answer CodeUnavailable.
+	CarryAnswersOn func(context.Context) bool
+	// ReleaseHeldTree releases member's held pushes in the session tree
+	// rooted at root, once carry.set left it no longer carried, and has the
+	// push path read their sessions again; nil releases none.
+	ReleaseHeldTree func(ctx context.Context, member domain.MemberID, root domain.RunID) error
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
@@ -193,9 +218,7 @@ type Server struct {
 	cfg            Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
-	// carryAsks holds a *ctxlock.Mutex per carried run and pull request for
-	// its merge requests.
-	carryAsks sync.Map
+	carryAsks       carryAskLocks
 	// revisions holds the checkout reads Needs you shares.
 	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last
@@ -278,7 +301,13 @@ type Server struct {
 	// launchPass keeps passes over the waiting launches from overlapping.
 	launchPass sync.Mutex
 	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
-	launchRoom   chan struct{}
+	launchRoom chan struct{}
+	// resumeWaits are the resumes that wait for an awake session, and
+	// resumeTrying holds, per session, what closes when the try under way
+	// of its wait is over. resumeMu guards both and is held over no call.
+	resumeMu     sync.Mutex
+	resumeWaits  map[domain.RunID]*resumeWait
+	resumeTrying map[domain.RunID]chan struct{}
 	launchKeysMu sync.Mutex
 	launchKeys   map[launchKey]*launchKeyLock
 
@@ -395,6 +424,8 @@ func New(cfg Config) (*Server, error) {
 		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
+		resumeWaits:      make(map[domain.RunID]*resumeWait),
+		resumeTrying:     make(map[domain.RunID]chan struct{}),
 		hosts:            newHostRegistry(),
 		tailscaledSocket: DefaultTailscaledSocket,
 	}

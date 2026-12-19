@@ -167,5 +167,15 @@ func (s *Server) prDetails(ctx context.Context, member domain.MemberID, raw json
 			out.Files = append(out.Files, protocol.PRFile{Path: f.Path, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions})
 		}
 	}
+	line, perr := s.prLine(ctx, member, target.repository, target.number)
+	if perr != nil {
+		return nil, perr
+	}
+	if line != "" {
+		out.Title = line
+		for i := range out.Files {
+			out.Files[i].Path = line
+		}
+	}
 	return out, nil
 }

@@ -608,6 +608,14 @@ describe('a waiting card in Needs you', () => {
     expect(useStore.getState().assistantCard).toBe('card_1')
   })
 
+  it("Needs you row says why the member's level did not pass the card alone", async () => {
+    const why = "On this session your Assistant can only pick the session's own default answer."
+    await showNeedsYou(390, [{ ...item, card: { ...item.card!, not_alone: why } }])
+    const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
+    const row = cards.getByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })
+    expect(within(row).getByText(why).className).toContain('text-text')
+  })
+
   it('Now bar counts waiting cards only', () => {
     const waiting = card()
     const running = { ...card(), id: 'card_2', state: 'running' as const }

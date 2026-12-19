@@ -4,5 +4,5 @@ package credscan
 
 import "io/fs"
 
-// OtherNames reports whether the file behind info has a second name.
-func OtherNames(fs.FileInfo) bool { return false }
+// otherNames reports whether the file behind info has a second name.
+func otherNames(fs.FileInfo) bool { return false }

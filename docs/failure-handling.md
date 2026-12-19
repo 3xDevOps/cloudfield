@@ -31,6 +31,8 @@ versions before following instructions for a different release.
 - **The server is short of resources** - Ask the operator to check
   [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
   before retrying.
+- **`Paused by the operator`** - The person who runs the server paused
+  this one session: see [A session paused by the operator](#a-session-paused-by-the-operator).
 
 ## Getting help
 
@@ -102,7 +104,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
-| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
+| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. With `limit-notices` on, the session's agent gets one notice per limit in its inbox ([Limit notices and the session's size](coordination.md#limit-notices-and-the-sessions-size)). |
 | A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic, unless the sandbox reaches its [disk limit](#disk-limit-per-session). The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size. | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
@@ -550,6 +552,8 @@ a line free, above what is booked by writes under way:
 
 | Write | Leaves free |
 | --- | --- |
+| A recovery block or manifest for a running session VM | The growth line plus 4 GiB |
+| A recovery block or manifest for a stopped session VM | The reserve |
 | A wake (1 GiB); the helper disk a VM starts with | Nothing |
 | A save of a session VM's memory; a VM's own copy of its cache disk | The reserve |
 | A launch, an environment terminal, a browser or another new container or VM (1 GiB); the checkout disk a launch builds | The growth line |
@@ -560,6 +564,12 @@ a line free, above what is booked by writes under way:
 | 629 GB filesystem, 29 GiB RAM, `session-runtime vm` | 20 GiB | 29 GiB | 49 GiB | 53 GiB |
 | 64 GB filesystem, 8 GiB RAM, `session-runtime vm` | 5 GiB | 6 GiB | 11 GiB | 15 GiB |
 | 64 GB filesystem, containers | 5 GiB | none | 5 GiB | 9 GiB |
+
+With `carry-git-work` and `durable-commits` enabled together, a live
+recovery copy that lacks room waits for a later attempt. A stopped VM
+keeps its disks until the required copy succeeds. This can also delay a
+kill or a delete that must first stop the VM. Free space on the data
+filesystem and retry. Keep `artifacts/` and `artifact.key` intact.
 
 Cloudfield frees space on its own, on every poll and before refusing a
 launch. When a filesystem is 85% full it removes, at most every 5 minutes
@@ -1220,6 +1230,22 @@ The session's own agent reads the same lines as `vm_held_back` in `aether-intern
 status` and `aether_status` ([coordination.md](coordination.md)), as
 evidence, not proof, that a timeout was the machine's and not its work's.
 
+## A session paused by the operator
+
+On an [operator-managed server](install.md#operator-managed-servers) the
+operator can pause one session. It shows as paused with
+`Paused by the operator: <reason>`, and no message, watch or schedule
+wakes it. Mail sent to it is kept. Your other sessions keep running.
+
+A session that shows `Paused by the operator: <reason>. Resume the
+session to continue.` is yours to resume with `cfd resume <session>`.
+Otherwise `cfd resume <session>` answers one of two lines:
+
+- `Paused by the operator: <reason>. An admin can resume it.` - A member
+  with the admin or super admin role runs `cfd resume <session>`.
+- `Paused by the operator: <reason>. Only the operator can resume it.` -
+  Ask the operator. Nobody on the server can resume it.
+
 ## Capture an unresponsive host
 
 If the server stops answering while CPU and memory look free, capture evidence
@@ -1434,8 +1460,10 @@ check that it is the upstream commit you expect on <branch>, then run:
 
 Compare `<sha>` with the upstream branch, for example with
 `git ls-remote <source> <branch>`, before you adopt it. In the dashboard the
-same step is **Repository → Advanced → Review source mirror → Adopt
-candidate**.
+same step is **Workspace settings → Repository → Review commit → Use this
+commit**. If the commit changed, click **Check status** and review the latest
+commit before accepting it. If the fetch failed, choose **Finish setup → Retry
+fetch** instead of reconnecting the repository.
 
 An upstream that was rewritten or diverged stays held (`rewritten` or
 `diverged`) until an admin reviews it and adopts the new revision with
@@ -1604,7 +1632,9 @@ A launch the server has no memory or disk for is refused with the reason,
 such as `scheduler: insufficient host memory headroom: ...`. A client that
 sends `wait` with `run.launch` has it kept instead: the launch waits and the
 server starts it when there is room. A wake of a sleeping session never
-waits: it stays asleep with the refusal shown. Nor does a launch the
+waits: it stays asleep with the refusal shown, unless the server bounds
+its [awake sessions](environments.md#awake-sessions), where a wake from
+disk keeps its place. Nor does a launch the
 built-in assistant makes: what asked for it, a connector or a device behind
 the assistant's turn, could not be checked again when it started.
 
@@ -1636,7 +1666,10 @@ the assistant's turn, could not be checked again when it started.
   try that fails on something that may pass, such as a database read or a
   repository that cannot be reached, leaves it waiting; the fifth such try
   in a row ends it `refused` with that error.
-- **Order.** Oldest first. Every launch needs the same room, so the oldest
+- **Order.** Oldest first, unless the server bounds its
+  [awake sessions](environments.md#awake-sessions): then a free awake
+  session goes to the member with the fewest awake, in one order with
+  subsessions and wakes. Every launch needs the same room, so the oldest
   never holds up one that would fit. A launch that asks to wait while others
   wait goes behind them without a try of its own, and is tried within 5
   seconds, unless it claims its member's
@@ -1647,7 +1680,8 @@ the assistant's turn, could not be checked again when it started.
   wake, is counted against every waiting one (`passed`).
 - **How it ends.** It becomes its session, in one database transaction with
   the session's row; or its member cancels it; or it finds no room for 24
-  hours and ends `expired` with the last refusal; or a check refuses it; or
+  hours (`start_wait_seconds` in
+  [Awake sessions](environments.md#awake-sessions) changes that) and ends `expired` with the last refusal; or a check refuses it; or
   a super admin cancels it. An ending its member did not choose is pushed
   to their devices and stays in `launch.waiting.list` for a day. A launch
   that ended keeps its agent and the first 200 bytes of its task, not its
@@ -1659,7 +1693,8 @@ the assistant's turn, could not be checked again when it started.
   without a key, and one still waiting starts as any other. A started
   launch merged in by an earlier server, which left the key's record of
   its request behind, answers every request under the key with `-32003`.
-- **Limits.** One member may have 8 launches waiting, and 200 that waited
+- **Limits.** One member may have 8 launches waiting
+  (`max_waiting_starts` changes that), and 200 that waited
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
   stores a waiting request in at most 3 MiB, which covers any such body,
@@ -2339,6 +2374,34 @@ What applies to both steps:
   arrives while a VM is being saved ends that sleep if the guest has not
   stopped yet, and the session stays awake. A save the server makes
   because the host is short of memory is not ended.
+- With the server option `sleep-waiting-sessions` on
+  (`sudo cfd-server config set sleep-waiting-sessions true`, then restart
+  the server), two kinds of session that only wait fall asleep after
+  `--run-sleep-after` too.
+  - An Enhanced session that is **Disconnected**, its agent having
+    exited or its conversation not restored, sleeps once the check of its
+    CPU use answers; a check that fails keeps it awake. It is saved to
+    disk after `--vm-unload-after` like any sleeping VM, at once when that
+    is `0`. Waking it starts its agent again, which is what **Resume** and
+    **Retry Enhanced** do. **Retry** and **Start a new conversation** wake
+    it and open only the conversation you chose; neither needs **Resume**
+    first, also after a server restart.
+  - An Enhanced session whose agent waits for your answer to a permission
+    request or a question is paused in memory with the request, unless
+    another tool call of the turn still runs. It is not saved to disk
+    after `--vm-unload-after`, and mail does not wake it. Your answer
+    wakes it first and reaches the agent once; an answer whose wake fails
+    gets the wake's error and leaves the request open. A session asleep
+    this way stays so through a server restart, and when the option is
+    turned off or `--vm-unload-after` changes, until its answer. When the
+    host is short of memory, such a VM is the last one saved, and an
+    operator who [pauses compute](install.md#operator-managed-servers)
+    saves it too: the request stays on the session's page with its
+    choices, and your answer wakes the session from disk.
+  - A `sudo` request, a request in a Standard session's terminal and a
+    session in a container keep the session awake as before. So does a
+    request on a server with `--vm-unload-after 0`, which saves each VM as
+    it falls asleep.
 - Closing or killing a sleeping session does not wake its agent: the end
   boots the VM without it to commit its work, then removes the VM
   ([How a session ends](#how-a-session-ends)).
@@ -2542,7 +2605,10 @@ survives a restart:
   Browser view, and a browser or captures card of theirs the Assistant
   runs once they approve it, a close, keep or delete included;
 - bytes either way on a port forward, a sync or a `cfd ssh` connection,
-  `scp` and editors included, counted at most once a minute per connection;
+  `scp` and editors included, counted at most once a minute per connection.
+  When [release after an agent finishes](#release-after-an-agent-finishes)
+  is enabled, a port forward's bytes count only as work. The 48-hour
+  timer can expire while the forward is active.
 - the agent's work as the session knows it: a turn, from its start to its
   end, whoever started it, so mail counts through the turn it starts;
   queued prompts, background work the agent waits for, a working subagent,
@@ -2687,6 +2753,84 @@ one`, or for a paused session `it is paused and has no sandbox; cloudfield
 resume <session-id> un-pauses it and starts a new one`. On an ended session
 it starts or joins the session's end, as `run.release` does
 ([local-gateway.md](local-gateway.md#post-apiv1method)).
+
+## Release after an agent finishes
+
+Off unless `--finished-release-after` or `--helper-release-after` is set.
+With `--finished-release-after 1h`, the server releases a sleeping sandbox
+one hour after the latest of the agent's finished report, the session's
+last use and the last work in its sandbox. The session stays open as it
+does after [Idle release](#idle-release).
+
+With `--helper-release-after 15m`, an attached [subsession](teams.md#subsessions)
+in its own sandbox gets 15 minutes from when its parent's agent received
+the report, or from later use or work. A failure report counts too. Until
+delivery, the server uses `--finished-release-after` from the report.
+A new message to the subsession cancels this timer until it reports again.
+
+Bytes on a forwarded port and a busy session VM count as work. The server
+counts a VM as busy when it asks for more than half a CPU over the last
+minute or the reading is unavailable. With either timer set, bytes on a
+forwarded port no longer count as use for `--run-release-after`.
+
+A sandbox is released only when all of these hold at one check:
+
+| # | Condition |
+| -- | -- |
+| F1 | The session is open, not a Background or spare session, not paused by a person, and its activity is `finished`. For an attached subsession, a failure report also qualifies. |
+| F2 | The time has passed. The server stores it in the session's record, so a restart does not move it. |
+| F3 | The sandbox sleeps, and no turn, queued prompt, background work, request waiting on a person or operation is in flight. |
+| F4 | The agent can reopen its recorded conversation. A Standard session needs a resume command. Isolated sessions keep their sandboxes. |
+| F5 | The server proved, after the commit and publish, that the work in the sandbox is saved. |
+| F6 | A new sandbox can start: the last wake did not fail, the sandbox is not at its disk limit, and a start refused for room waits and is retried. |
+
+If a check fails or cannot run, the server keeps the sandbox. For F5,
+enable both `carry-git-work` and `durable-commits` on a local VM server.
+The server keeps a sandbox on another machine because it cannot verify the work there.
+For F6, set a limit on awake sessions or a CPU floor so a request that
+has to wait for capacity stays in the queue across a restart.
+
+If the server cannot verify a checkout after publication, it tries to
+save a full image of each checkout disk before release. If any save
+fails, it keeps the source disks and retries. If an older server made a
+checkout disk without recording its base, the server keeps the sandbox
+and checks again an hour later.
+
+On resume, the server restores missing disks and leaves existing disks
+in place. If a start fails, the next attempt reuses disks already restored.
+If a missing disk needs a saved image, enable both `carry-git-work` and
+`durable-commits` before resuming. For a failed restore, check the server
+log for `scheduler: restore parked checkouts`.
+
+A later release that verifies and removes the checkout prevents its old
+image from being restored. Once the server verifies the new Git work,
+it drops the readable images that work replaces.
+Keep the [recovery files](install.md#what-lives-in-the-data-directory)
+with the server database.
+
+When a release is cancelled, a VM loaded from saved memory stays paused until
+`--vm-unload-after` saves it again. An operator hold keeps it in memory.
+If the server started the VM from disk for the check, it stops the VM.
+The next message starts it from disk.
+
+The server log is the record. `scheduler: timed release due` names the
+session, the rule and the time. `scheduler: timed release held` adds the
+condition that failed, once each time it changes.
+`scheduler: timed release done` marks a release, and
+`scheduler: timed release off` a time that no longer applies: the session
+is no longer finished, or something else ended or released it.
+
+`scripts/release-proof.sh` checks that record:
+
+```sh
+journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
+```
+
+For an archived log, pass `--now` with its capture time in Unix seconds.
+The script otherwise uses the current time.
+It exits 1 and names each sandbox that was released more than 5 minutes
+after its time (`--grace` seconds), released before it, or due with no
+release and no hold logged.
 
 ## Disk limit per session
 
@@ -3432,6 +3576,79 @@ Saving is subject to the workspace's [push limit](teams.md#push-and-publish-boun
 If it fails, Cloudfield keeps the checkout. Resume to save the work yourself.
 A stash, dirty worktree or unfinished operation can still need the checkout.
 
+**Carried git work.** With the server option `carry-git-work` on
+([install.md](install.md#server-options)), a session no longer keeps its
+checkout for a stash, a linked worktree at another commit or an unfinished
+merge, rebase, cherry-pick or revert. The check copies this to the
+session's private archive,
+`repos/<workspace-id>.git/saved/<run-id>.git`, the same one that holds
+saved branches:
+
+- every ref of the checkout that the workspace repository does not hold
+  under the same name at the same object: local branches, tags, notes and
+  any other ref, except the remote-tracking refs of `origin` and
+  Cloudfield's own `refs/aether/`;
+- every stash, in order;
+- the head of each linked worktree. A linked worktree inside the checkout
+  with uncommitted files gets one unsigned commit of them on its head,
+  written by `Cloudfield` and never added to a branch, and that commit is
+  carried instead; what the worktree had staged is carried beside it when
+  the commit holds something else;
+- the commits named by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and
+  the `rebase-merge/` and `rebase-apply/` files, in the checkout and in
+  each linked worktree;
+- the checkout's HEAD;
+- what was staged when Cloudfield committed the session's files, when the
+  commit holds something else. The next checkout has that tree at
+  `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
+
+The server keeps the checkout if the stash log has more than 256 entries,
+or if a linked worktree is inside the checkout and `git-view` is off.
+Each verified carry replaces the previous one. Deleting the session removes
+its carry manifests and Git refs. Git can reclaim unreferenced objects on
+its next garbage collection.
+
+A session with a commit of its own always has a carry, even with nothing
+else to take: if its branch is later deleted from the workspace, the next
+checkout still has the session's last commit, at
+`refs/carried/<carry>/HEAD`.
+
+With the option on, Cloudfield does not commit over staging git cannot
+write as a tree, such as a merge with unresolved conflicts. The commit is
+refused with `the checkout's index cannot be written as a tree`, and the
+checkout is kept as it is until the conflicts are resolved.
+
+The list is written to `saved/<run-id>.git/carry/<run-id>/<sha256>.json`.
+Before the checkout may go, a new reader that borrows only the archive must
+find every listed object, whole down to the session's fork point. No ref of
+the workspace repository ever names a carried object. A carry that fails,
+such as over the workspace's
+[push limit](teams.md#push-and-publish-bounds) or over a ref name git would
+not take back, keeps the checkout with `the check for work a commit cannot
+carry did not run: <error>`. A linked worktree whose staging git cannot
+write as a tree and a nested repository with work of its own still keep the
+checkout.
+
+When the session's next sandbox starts, the new checkout gets the carry
+back before any process runs in it:
+
+- Each ref returns under its own name. A name the new checkout already uses
+  for another object, and a local branch name whose object is not a commit,
+  return under `refs/carried/<first 12 characters of the sha256>/`.
+- The stashes return in the same order: `git stash list` shows them.
+- Under `refs/carried/<12 characters>/`: `HEAD` when the checkout's old HEAD
+  is not the new one, `worktrees/<name>` for each linked worktree's head,
+  and `operations/<n>/<file>` for each commit of an unfinished operation.
+  The worktree folders and the position inside the operation do not return.
+
+A carry that no longer passes its check stops that start with `verify the
+carry <sha256> of session <run-id>: <error>`, and nothing is built over it.
+A checkout in a session VM is listed by the VM's guest and gets its carry
+back at the next VM's boot, after the checkout is set up and before the
+session's processes start. A VM whose guest is older than the server cannot
+list it: its disk is kept with `this session's VM runs a guest older than
+the Cloudfield server`.
+
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes
 `Cloudfield keeps this session's checkout of branch <branch>:` with the
@@ -3470,9 +3687,13 @@ What only you can settle stays until you do:
   the next end checks again. A VM's uncommitted changes come back this way:
   publishing again does not commit them.
 - **Discard…** on the session, or `cfd discard <session-id>`, deletes every
-  checkout the server keeps for the session, whatever it holds. Both list
-  each branch with why its checkout is kept, then ask; `--yes` skips the
-  question and is needed without a terminal. The branches, the transcript
+  checkout the server keeps for the session, whatever it holds. Resume
+  then uses the session branches even if the server saved checkout images
+  earlier. If an image is still selected, enable both `carry-git-work` and
+  `durable-commits` before discarding so the server can clear the selection.
+  Both the dashboard and the CLI list each branch and why its checkout is
+  kept, then ask for confirmation. `--yes` skips the question and is needed
+  without a terminal. The branches, the transcript
   and the history stay, and the timeline notes `Discarded the checkout
   Cloudfield kept for this session. What it held that the branches lack is
   gone:` with each branch and its reason. It needs the same permission as
@@ -3510,6 +3731,52 @@ git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
 The second `debugfs` command reports an error when the checkout has no
 `packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
 clone then brings the commits in.
+
+### A parked checkout
+
+When a local VM server cannot verify the checkout's Git work before
+[releasing a sandbox](#release-after-an-agent-finishes), it can save the
+entire checkout disk as a raw image. This is a **parked checkout**.
+With `carry-git-work` and `durable-commits` enabled, the server lists
+`parked-checkouts` in `server.info`.
+
+Sign in directly as the session owner and open the session. Under the
+header, **Checkout parked** shows why the server saved the image, its
+size, the time it was saved and its SHA-256 digest.
+
+| Action | What it does |
+| --- | --- |
+| **Resume** | Starts a new sandbox from the parked checkout. For an image the server could not read, it starts from the tip of the session's branch. |
+| **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
+| **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the tip of the session's branch. |
+
+The server keeps a parked checkout until its member discards it, a later
+sandbox of the session saves its work, or the session is deleted.
+
+**Checkout not parked yet** means the save did not finish. The server
+keeps the sandbox's disks until it verifies the saved images. Wait for
+the automatic retry or select **Retry** to try again now.
+
+If the session's branch is gone, the server makes it again at the last
+commit the session published, or else at the commit the session started
+from.
+
+Discard answers `-32002` and changes nothing while a checkout of the
+session is still on the server. A start that restored one disk and then
+failed leaves that disk in place. The server reports this error.
+
+```text
+session <run-id> still has a checkout on this server. It may contain newer work. Nothing was discarded. Resume the session to continue from that checkout
+```
+
+Select **Resume**. The new sandbox keeps that disk as it is and restores
+only the missing ones. If Resume fails again, the session shows why its
+sandbox did not start. Fix that cause and resume again.
+
+Export and Discard act only on the image shown. If the server holds a
+different one by then, they answer `-32003`
+(`the parked checkout changed since it was shown; nothing was done. Open the session again to see what the server keeps now`)
+and change nothing.
 
 ### Resuming an ended session
 

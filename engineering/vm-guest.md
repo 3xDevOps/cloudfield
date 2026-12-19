@@ -181,6 +181,7 @@ the server runs a root process in the guest that writes it.
 | `aether.serve=<port>,<path>` | Listen on vsock port `<port>` for the host and relay each connection to `<path>` (below). |
 | `aether.loopback=<port>,<path>` | Listen on `127.0.0.1:<port>` and relay each connection to the socket at `<path>` in the VM, for a program that reaches a server only by an HTTP address, such as omp's auth broker. |
 | `aether.memory=<limit>,<swap>` | The session cgroup's memory limit and the swap file's size, in bytes. |
+| `aether.helpers=1` | Run the session's helpers beside it ([Helpers](#helpers)). |
 | `aether.seed=<target>,<file>` | Follows the state mount at `<target>`: at every boot, before binding it, copy `<target>/<file>` as the home shows it into the mount's directory, or remove the copy when the home has none. |
 
 Paths are escaped per segment as in a URL, so a space or a comma in a path
@@ -1200,6 +1201,59 @@ one from before `Connect` answers `UNIMPLEMENTED`, and the server runs
 those processes as before. A supervisor that ended left its exit record
 in a file, which a control process still reads.
 
+`ConnectHelper` is `Connect` in a [helper](#helpers), and `Connect`
+refuses a request that names one with `INVALID_ARGUMENT`. The request
+names the helper by the same `HelperRef` as `Spawn` and is refused with
+`FAILED_PRECONDITION` for a run the guest does not hold, for another
+generation or incarnation, and for a helper that is removed or being
+removed. A process ID that starts with `helper-holder-` is refused as it
+is for `Spawn`. The call dials the path as that helper sees it. The path
+must lie inside one of the helper's root directories, where its agent
+keeper listens as root, or inside its `/tmp`, where a managed command's
+supervisor listens as the helper's user, as it does as the session's
+user in the VM. Anything else, such as a private directory, a tree or
+`/dev/shm`, is refused with `INVALID_ARGUMENT`. PID 1 enters none of the
+helper's namespaces: each process of a helper mounts its view in a mount
+namespace of its own. It opens the helper's own directory on the data
+disk and resolves the rest of the path beneath it with `openat2`,
+following no link, and refuses a path with one. It dials the file it
+resolved through its descriptor, so the socket's name is not limited to
+the 108 bytes `Connect` takes; a rest of the path longer than the
+kernel's 4,096 bytes fails with `INTERNAL`. A frozen or quiesced helper
+is not refused, since the call starts no process. The connection is a
+process of the table like any other: `Read`, `Write`, `Signal` and
+`Status` find it by the caller's ID and take no ref. `RemoveHelper` kills
+the helper's processes, which listen in those directories, and also
+hangs up every connection `ConnectHelper` made to that life of the
+helper, so a connection whose reader went away ends too; what its output
+held stays readable until the record goes, and the removal does not wait
+for a reader.
+
+What a caller of `guest.Client.ConnectHelper` gets:
+
+- `guest.ErrNoSocket` (`NOT_FOUND`) while nothing listens at the path yet,
+  or the helper's directory is not placed again after a boot: the caller
+  tries again.
+- `FAILED_PRECONDITION` for a guest booted without helpers, which also
+  reports no `helper-keepers`, and for a helper the guest does not hold:
+  unknown, of another generation or incarnation, removed, or being
+  removed. That life of the helper is over.
+- `INVALID_ARGUMENT` for a path outside the two kinds of directory, one
+  with a link, and a reserved process ID.
+- `errors.ErrUnsupported` from a guest whose helper has no `ConnectHelper`
+  call, which answers `UNIMPLEMENTED`.
+- The call waits while `StartHelper`, `FreezeHelper`, `QuiesceHelper` or
+  `RemoveHelper` of the same helper runs, which can outlast the caller's
+  deadline by the length of a removal. The call checks its context for
+  the last time right before it records the connection with the helper.
+  A call whose context ended by then returns the context's error, also
+  where the path or the dial failed, and leaves no connection.
+- A call past that check succeeds even if its caller no longer waits.
+  A call that made the connection but whose answer the caller never
+  received leaves a connection under that ID until the connection ends
+  or the caller removes the helper; a caller that tries again uses a new
+  ID.
+
 PID 1 passes `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`, `SIGUSR2`,
 `SIGALRM` and `SIGWINCH` on to the main process, as `docker-init` does. When
 the main process exits the helper keeps running, kills every process left in
@@ -1240,7 +1294,11 @@ answer, which a frozen guest never gives.
 
 The session's process limit from `Boot` is the `pids.max` of
 `/sys/fs/cgroup/session/procs`; the session cgroup's own is 256 above it,
-which only the agent's cgroup can use (see below).
+which only the agent's cgroup can use (see below). A guest that runs
+[helpers](#helpers) gives `session/helpers` the same limit again, for all
+helpers together with their agents, and the session cgroup the sum of both
+plus the 256: with `procs` and the helpers both full, the session's agent
+still starts. Unlimited stays unlimited for all three.
 Its `memory.max` is the session's memory limit from `aether.memory`, as a
 container's: the server boots the guest with that limit plus a 32nd of it
 plus 432 MiB, so what the kernel and the helper hold, the free memory the
@@ -1832,6 +1890,345 @@ snapshots added beyond the fork point, which it keeps borrowing from the
 workspace repository under the ref `refs/aether/sessions/<run-id>`, so
 `git gc` there never prunes it
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
+
+## Helpers
+
+A helper is a session that works for the VM's session and runs beside it in
+the same VM. The VM stays the wall around both: what follows keeps two
+helpers of one session, and the session itself, from tripping over each
+other. It does not keep a hostile process of one out of another's, so only
+helpers of the VM's own session run this way.
+
+The switch is `vm.Config.Helpers`, which is off unless a caller sets it. A
+session's VM booted with it gets `aether.helpers=1`; a VM of another
+kind, such as a bare VM, has no session for a helper to run beside and
+never gets it. A VM that got it reports the capability
+`helpers` in `Info` (`guest.Info.Helpers`), and with it `helper-keepers`
+(`guest.Info.HelperKeepers`) when it gives a helper root directories and
+answers [`ConnectHelper`](#sessions-and-processes): a caller places an
+agent keeper in a helper only on such a guest. Any other guest refuses every
+call below with `FAILED_PRECONDITION` and its git service refuses `Cut`
+and `Park`; `vm.Runtime.HelperClient` returns `vm.ErrNoHelpers` for it, and
+for a VM on another machine. A VM booted before the switch was set keeps
+refusing until its next cold boot.
+
+`Info` also lists, in `helper_lacks` (`guest.Info.HelperLacks`), what a
+helper does not get from this guest. A helper that needs one of them gets
+a VM of its own:
+
+| `helper_lacks` | What is missing |
+| --- | --- |
+| `docker` | The nested Docker socket is hidden from a helper. With nested Docker in the VM, Docker's own forwarding rules may also drop a helper's traffic. |
+| `live-diff` | The git engine does not watch a helper's tree. The server gets a helper's work as its parked branch; before that it reads the tree by running git as a process of the helper. |
+
+### One helper
+
+`StartHelper` names the helper by run, the VM's generation and an
+incarnation, and lists its trees, sockets and files. PID 1 writes a record
+of it to `helpers/<run>.json` on the data disk, which the session cannot
+read, then makes:
+
+| Part | What the helper gets |
+| --- | --- |
+| Tree | Per tree, a directory on the disk of the checkout it is cut from, beside that checkout: `tree`, the worktree; `git`, the repository the worktree is linked to; `objects`, a copy of the checkout's objects. PID 1 binds it at `/run/cloudfield-helpers/<key>`. |
+| Cgroup | `/sys/fs/cgroup/session/helpers/<n>` with the `procs` and `agent` leaves a session has, inside the session's cgroup: the session's memory limit and pause cover it, and all helpers together hold as many processes as the session's own limit allows its work ([limits](#limits-stats-and-the-clock)). A helper's agent has no reserve of its own within that. |
+| Namespaces | A holder process, the helper binary as `helper-holder`, in new PID, network and IPC namespaces. Killing it ends every process of the helper, also one that left its session or its cgroup. |
+| Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, masquerades what leaves and drops what one helper sends another. |
+| `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
+| Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM and may not be, hold or lie in `/tmp`, `/dev/shm` or a root directory of the helper, an empty one on the data disk, the helper's user's. PID 1 compares where each directory leads once the VM's links are followed, so `/var/run/aether-acp` is `/run/aether-acp`, and checks a layered directory the same way. It checks at the first start, before it records the helper, and again at every placement, also a repeated start and one after a boot, before it changes anything. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
+| Root directories | Per directory `StartHelper` lists in `root_private`, at most 4, each directly beneath `/run` and apart from every private, layered and socket directory of the helper and from `/run/cloudfield`, an empty one on the data disk, `helpers/<run>.root/<n>`, root's with mode `0700`, which every placement, also after a boot, gives it again. An agent keeper listens there: a process of user 0 in the helper writes it, and the helper's user can neither list nor enter it, nor rename or replace it, since it is a mount point in the read-only view. The start refuses a directory the VM has as anything but a directory, a link too, and every placement, also after a boot, checks again: PID 1 opens `/run` without following a link, makes the directory there with `mkdirat` and refuses what it finds there that is no directory. PID 1 makes one the VM lacks, such as `/run/aether-acp` before the session's first keeper, root's with mode `0700`, as the session's keeper needs its socket root; one the VM has keeps its owner and mode. That directory of the VM stays after the helper is removed. A boot keeps the helper's own directory, as it keeps a private one, and `RemoveHelper` removes it. |
+| Seeds | Per file `StartHelper` lists in `seed`, which must lie in a private directory, a copy of the VM's file at that path in the helper's own directory, with the file's owner and mode. PID 1 copies a file the helper's directory lacks and never replaces one, so a repeat and a boot keep the helper's. It writes the whole file beside the helper's directory first, syncs it and links it to its name, so a guest that stops leaves no part of a file under the name. A source that is missing or no regular file is passed over. |
+| Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory, the guest's own, `/tmp` or `/dev/shm`, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
+| Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
+| Conversation directories | Per directory `StartHelper` lists in `conversations`, at most 16, each beneath a layered directory, none inside another, in or over a private one, or holding a file written through. Nothing is mounted for one: the helper writes it in its layer, and [`CopyHelperHome`](#a-helpers-conversations) copies its files into the VM's own directory. |
+| Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |
+| Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). |
+
+`Spawn` with `Process.helper` set starts a process of the helper. PID 1
+forks the helper binary as `helper-enter` into the helper's cgroup and a
+new mount namespace. It joins the holder's network, IPC and PID
+namespaces and forks `helper-exec`, which only a child can be in the PID
+namespace, passes signals on and exits as that child does. `helper-exec`
+mounts the helper's view, denies vsock, becomes the process's user and
+executes the program, which it looks up in the view. On a terminal the
+program gets a foreground process group of its own.
+
+The view is the VM's filesystem, all of it read-only to the helper, with
+these over it, writable unless noted, each mounted after the one it lies
+in:
+
+- each layered directory, and over it every mount the VM has beneath it
+  that nothing below covers: an overlay shows its directory's own files,
+  not what is mounted in it. A directory mounted there is bound read-only.
+  A file mounted there, which the session's agent rewrites in place, is
+  the helper's own copy, to write: PID 1 copies the VM's file once, with
+  its owner and mode, to `helpers/<run>.files/` on the data disk, as it
+  copies a seed. A boot keeps the copy and `RemoveHelper` removes it. The
+  session's file and another helper's copy do not change with it. A file
+  mounted inside a conversation directory is bound read-only instead: the
+  copy at a quiesce reads the helper's layer and would pass over a copy of
+  the helper's own;
+- each file it writes through, from where PID 1 bound it, in place of such
+  a copy;
+- each tree over the target of the checkout it is cut from, and every
+  checkout the helper has no tree of read-only;
+- its own `/tmp` and `/dev/shm`, its private directories and its root
+  directories;
+- its own directory, read-only, over `/run/aether`, `/run/cloudfield` and
+  every directory of a forwarded socket, so it reaches its own sockets
+  under the session's paths and none of the session's;
+- its cgroup over `/sys/fs/cgroup/session`, so an agent keeper, which names
+  the session's cgroup by path, moves within the helper's;
+- its own `/proc`;
+- empty directories over the guest's own `/run/aether-guest` and over
+  `/run/cloudfield-helpers`, where only its trees' `git` and `objects`
+  show, the second read-only; the Docker socket hidden.
+
+A process is refused until the git service cut every tree of the helper,
+and while the helper is frozen or quiesced.
+
+### Trees
+
+A tree is a linked worktree. Its repository is the helper's own, so the
+helper writes no git state of the checkout. `Cut`, in the git service:
+
+1. gives the checkout the tree's branch at the tree's commit, and refuses
+   when the checkout has that branch at another commit. The branch keeps
+   the commit from a prune and the name from another use;
+2. hard-links every object file of the checkout into the tree's `objects`,
+   loose objects first and packs last, again while a pack vanished
+   meanwhile. The directory is root's, and read-only in the helper. Object
+   files never change once named, so a repack or prune in the checkout
+   leaves the copy whole;
+3. makes the bare repository `git`, whose `objects/info/alternates` names
+   that copy, copies the checkout's `origin` URL, and adds the worktree on
+   the branch at the commit.
+
+`Cut` leaves the marker `helpers/<run>.cut.<key>`; a repeat finds it and
+does nothing, and one without it starts the tree from nothing.
+
+Until a tree is parked the server reaches it by `Spawn` with
+`Process.helper`: git run there reads and writes the tree as the helper
+does. A caller that needs the branch in the checkout while the helper goes
+on quiesces it, parks, and thaws it; the branch stays where the park put
+it.
+
+`Park` works on a quiesced helper. It refuses a tree with uncommitted
+files or with commits its branch does not hold, unless `discard` is set.
+Then, as the checkout's owner, it reads where the checkout has the branch
+and fetches the branch's objects from the tree's repository. It reads a
+checkout's ref by its exact full name (`git for-each-ref`), so a branch
+whose name ends with that name is not taken for it:
+
+- Where the git service left it at the cut or the last park, `Park` moves
+  it with `git update-ref <ref> <new> <old>`, which git refuses once the
+  checkout put the branch elsewhere meanwhile. `ParkReply.head` is the
+  commit.
+- Anywhere else, or gone, the copy is the session's: `Park` leaves it as
+  it is and puts the tree's commit under
+  `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, a ref of this
+  helper's life: nothing else writes it, a later life of the run gets
+  another, and a carry of the checkout takes it with the other refs.
+  `ParkReply.kept` names that ref. The write is
+  `git update-ref --no-deref`: a symbolic ref of that name is replaced
+  and what it pointed at stays. After the fetch, a kept ref that already
+  is a plain ref at the commit is left as it is, with no write.
+
+Either way it leaves the marker `helpers/<run>.parked.<key>` with the
+helper's incarnation, the quiesce it parked in, the commit and the kept
+ref. A park whose checkout does not take the objects or the ref, as on a
+full disk or with the branch locked, fails and changes nothing of the
+tree. With `discard` no later park follows, so the commit goes under the
+kept ref too when the branch could not be moved, and when git cannot read
+where the checkout has the branch; only when the checkout takes neither
+the objects nor that ref does the park end with no commit in the marker
+and `ParkReply.dropped` set, so `RemoveHelper` can free the tree.
+
+A park leaves no marker and stays repeatable when its call ended before it
+did, whatever git said by then and also for a tree that was never cut, when the tree's own repository or a record
+of the guest cannot be read, and, without `discard`, when the checkout
+took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
+lock files it holds, and is killed five seconds later. A guest that stops
+inside a ref write, or git killed there, can leave git's lock
+(`<ref>.lock`) in the checkout, and nothing of the guest removes it. Until
+the session does, a write of that ref is refused: with the lock on the
+checkout's branch a park fails, or with `discard` keeps the commit under
+the kept ref; with it on the kept ref a park fails, or with `discard` ends
+as dropped, unless that ref already is at the commit.
+
+Before it moves the checkout's branch the git service writes the commit it
+moves the branch to in `helpers/<run>.landing.<key>`. A park after one
+that stopped between the move and its records finds the branch at that
+commit and goes on from there, also when the helper worked on in between.
+
+### Fencing and removal
+
+The guest holds one incarnation of a run. A repeated `StartHelper` for it
+goes on from what stands. One for another incarnation of a run it holds,
+or for an incarnation it removed, is refused, and so is every call whose
+generation or incarnation is not the recorded one: a late call for a
+helper that was replaced cannot touch its replacement. `Spawn`, `Cut` and
+`Park` name the helper by the same `HelperRef` and are refused the same
+way; a call that waited for a removal to end is refused once it ended.
+
+`FreezeHelper` freezes or thaws the helper's cgroup alone; a freeze of a
+frozen helper does nothing. `QuiesceHelper` freezes the helper first,
+while no new process of it can start, and only then records that it takes
+no more processes and counts the quiesce: `Park`, which reads the record,
+is refused until the trees hold still. A repeat for a helper that is
+quiesced and frozen does nothing.
+
+A helper is recorded quiesced only while it is frozen by a freeze that
+was confirmed, or has no process: not placed, or placed by a boot. PID 1
+holds it frozen only after a confirmed freeze, and no longer from the
+moment a thaw is tried, whatever the thaw returns. Memory and record
+change together, the record first:
+
+- A freeze that fails leaves the record and the count as they were.
+- A quiesce whose record cannot be written returns the error and leaves
+  the helper frozen and active: it takes no process, nothing parks or
+  removes it, and a repeat writes the record without a second freeze.
+- A thaw of a quiesced helper removes its park markers and records it
+  active before the cgroup thaws. If either fails the thaw returns the
+  error and the helper stays frozen and quiesced. A thaw that fails
+  after the record leaves the helper active, and its next quiesce
+  freezes it again as a new one.
+- After a boot a quiesced helper has no process: PID 1 places it and
+  freezes it. If that freeze fails the helper stays quiesced and takes
+  no process, and the next `QuiesceHelper` freezes it.
+
+The record counts the helper's quiesces, and a park marker names the one
+its park read from the record. PID 1 and the git service are two
+processes, so a park may end after its caller gave up and the helper ran
+on: its marker then names an earlier quiesce, `RemoveHelper` does not
+take it, and the next `Park` parks again. A marker is one life's: `Park`
+and `RemoveHelper` take none of another incarnation, and `StartHelper` for
+a new life removes the files the git service left of the run's trees
+(`.parked.`, `.cut.`, `.branch.`, `.landing.`) and those of an earlier
+life's copies (`.copied`, `.copying`).
+
+`RemoveHelper` needs a quiesced helper and, for every tree, a park marker
+of its incarnation and the quiesce it is in. For a helper with conversation
+directories it also needs a copy made in that quiesce
+([a helper's conversations](#a-helpers-conversations)).
+It records `removing`, kills the helper's cgroup and holder, waits for the
+cgroup to empty, closes the sockets and loopback listeners, removes the
+link, mounts, trees, layers and directories, and lists the incarnation in
+`helpers/retired.json`. A failure keeps the record; a repeat, or the next boot, ends the same
+removal. Nothing removes a helper without that call, and no call removes
+more than one.
+
+On the host the VM's monitor finds a vsock port's socket in the VM's own
+directory, and its unit sees little else. `vm.Runtime.LinkHelperSockets`
+has the server listen there for each of a helper's ports and pass every
+connection on to the host socket the caller names, until
+`UnlinkHelperSockets`, the VM's next boot or its removal.
+
+After a boot PID 1 places every recorded helper again, with new
+namespaces and no processes. The caller links the sockets again and
+repeats `StartHelper`.
+
+The session's end still ends its helpers: its main process's exit kills
+the session cgroup, which holds theirs.
+
+`HelperStats` returns, per placed helper, its cgroup's CPU time, memory
+without inactive file pages and process count, and the disk its trees
+take, measured once a minute.
+
+The order of calls for one helper:
+
+```
+LinkHelperSockets, StartHelper, Cut per tree, Spawn ...
+QuiesceHelper, Park per tree, CopyHelperHome, RemoveHelper, UnlinkHelperSockets
+```
+
+### A helper's conversations
+
+A helper's processes write no directory of the home. Its agent's
+conversations are files in the helper's layer until `CopyHelperHome`, which
+PID 1 runs for a quiesced helper, copies them into the VM's own directories:
+
+- It reads only the directories the helper's record lists as
+  `conversations`, in the upper directory of the helper's layer,
+  `helpers/<run>.overlay/<n>/upper` on the data disk, and writes only the
+  same paths beneath the layered directory in the VM.
+- It opens every directory and file on both sides one name at a time,
+  beneath the one before, and follows no link. A link, or anything else
+  that is no regular file or directory, is refused and listed with its
+  reason; a file the layer removed is passed over.
+- It takes a file or a directory of the layer only when the owner of the
+  layered directory owns it, and refuses any other as not the helper's:
+  a link a helper made in its layer to a file of another owner is not
+  copied into the home.
+- It makes a directory the VM lacks, opens it without following a link
+  and gives it, through that descriptor, the owner of the layered
+  directory and the mode it had in the layer. Each copied file gets that
+  owner and the mode it had in the layer.
+- A file goes where the VM has none: PID 1 writes it beside its place
+  under `.<name>.helper-<run>-<random>`, made with `O_EXCL`, and links it
+  there, which fails if the VM got an entry there meanwhile: PID 1 then
+  looks at the place again without following a link, keeps a regular
+  file, refuses anything else, and fails, for a repeat, when the place is
+  free again. Where the
+  helper's marker, `helpers/<run>.copied`, lists the path from an earlier
+  copy of this helper and the place still holds that copy, the new file
+  replaces it by rename. A regular file the VM holds from anyone else,
+  such as an index the session also writes, stays as the VM has it and is
+  listed as kept. A place that holds a directory, a link or anything else
+  that is no regular file is refused.
+- The marker keeps, per file the helper put in the VM, the size, the
+  modification and change times of the layer's file it was copied from,
+  and the size and SHA-256 of what it held. A repeat with the layer's file
+  unchanged writes nothing, and a copy after the helper ran on brings its
+  own files up to date. The place still holds the helper's copy when it is
+  a regular file with that content: the home's file service numbers its
+  files anew after a boot and a file can be given another's times, so
+  neither tells the two apart. A place that holds something else is kept,
+  and the marker forgets it. PID 1 compares again once its own file is
+  written beside the place, right before the rename; between that
+  comparison and the rename the session can still put a file there, which
+  the rename then replaces.
+- Before anything of a file reaches the VM's directory, PID 1 appends the
+  file's path, the name beside it and the size and SHA-256 of what it is
+  about to be to `helpers/<run>.copying`, on a line of its own, and syncs
+  that. It appends and syncs a second line for the file, published, once
+  the link to the place succeeded and before the name beside it is
+  removed, or right before a rename over the helper's earlier copy. The
+  place is the helper's from the link on, in the marker too, whatever the
+  removal of the name beside it returns.
+- Every copy first settles each file an earlier one left in that record.
+  It removes the name beside the place, and takes the place as the
+  helper's in two cases only: the name beside it was still there and was
+  the same file as the place, by device and inode read together; or the
+  file has its published line and the place holds exactly the recorded
+  content. A file with neither never reached its place as far as the
+  record says, and what the place holds is kept: content alone does not
+  tell, since the session can write the same bytes, such as an empty
+  file. Equal content at a place after a published line may be a file the
+  session put there since, and a later copy that replaces it loses no
+  bytes of it. A line the guest stopped in is passed over: nothing of its
+  step was done yet.
+- A copy that ended writes the marker and removes the record; a copy
+  that failed keeps the record for the next one. So after a guest that
+  stopped, a repeat leaves every file either the helper's and listed, or
+  untouched, and nothing beside a place. The copy removes and replaces
+  no file but these: the name beside a place has a part no process of
+  the VM knows before the file exists.
+- It reads at most 4,096 entries of the layer, a batch at a time, and
+  paths of at most 900 KiB together, so that its reply fits the client's
+  limit of 1 MiB; past either the copy fails before it stands for the
+  quiesce. A name that is not UTF-8 is refused and listed quoted. A copy of
+  a file stops when the call ends, and leaves nothing of that file.
+
+A copy is refused for a helper that is not quiesced, and for one a boot
+placed again and could not freeze, until `QuiesceHelper` froze it.
+
+The reply lists what the VM holds from the helper, what was kept and what
+was refused. A copy that refused something, or failed, does not stand for
+the helper's quiesce, and `RemoveHelper` refuses, unless the call set
+`discard`: then what was refused or failed is left behind, the reply says
+`dropped`, and the helper can be removed. A thaw of a quiesced helper makes
+its next quiesce need a copy again.
 
 ## Versions
 

@@ -143,6 +143,12 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
 	}
+	if flat, ok := e.cfg.VM.Disks.(vmFlatDisks); ok {
+		meta.DiskBase = flat.PreparedDiskID(prepared)
+		if err = e.writeRunMeta(key, meta); err != nil {
+			return "", guest.Checkout{}, false, err
+		}
+	}
 	// Only the base branch's own commit is kept: a session from an older
 	// commit or from its parent session's branch must not take the place of
 	// the disk the next launch needs.
@@ -173,6 +179,7 @@ func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
 		Key: string(key), Workspace: string(meta.Workspace), Branch: cmp.Or(meta.WorkingBranch, meta.Branch),
 		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare, Head: meta.Head,
+		Settings: meta.ResetSettings, Exclude: meta.ResetExclude, ResetToken: meta.ResetToken, ResetAgent: meta.ResetAgent,
 	}
 }
 

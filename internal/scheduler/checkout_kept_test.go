@@ -87,7 +87,7 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 	if rows, err = e.db.ListPublishRefusals(t.Context(), row.ID); err != nil || len(rows) != 0 {
 		t.Fatalf("rows after the checkout was published and removed = %+v, %v; want none", rows, err)
 	}
-	if note := timelineNote(t, sub, row.ID, "Cloudfield removed the checkout it kept"); !strings.Contains(note, row.Branch) {
+	if note := agentNote(t, sub, row.ID, "Cloudfield removed the checkout it kept"); !strings.Contains(note, row.Branch) {
 		t.Fatalf("the removal noted %q, want it to name branch %s", note, row.Branch)
 	}
 	if after, err := e.db.GetRun(t.Context(), row.ID); err != nil || after.Worktree != "" {
@@ -184,7 +184,7 @@ func TestAPersonsPublishDropsTheKeptCheckoutsRow(t *testing.T) {
 	if kept, ok := keptRow(t, e, row.ID); ok {
 		t.Fatalf("after a person's publish the kept checkout's row = %+v; want it dropped", kept)
 	}
-	if note := timelineNote(t, sub, row.ID, "Cloudfield published branch"); !strings.Contains(note, row.Branch) {
+	if note := agentNote(t, sub, row.ID, "Cloudfield published branch"); !strings.Contains(note, row.Branch) {
 		t.Fatalf("the publish noted %q, want it to name branch %s", note, row.Branch)
 	}
 }
@@ -204,7 +204,7 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsSaidOnceOnTheSession(t *testing.
 	e, row, sub := endedKeeping(t, keptError)
 	e.sched.sweepKept(t, t.Context())
 	want := e.git.PublishRefusalNote(domain.PublishRefusal{Branch: row.Branch, Outcome: domain.PublishCheckoutKept})
-	if note := timelineNote(t, sub, row.ID, "checkout-kept"); note != want {
+	if note := agentNote(t, sub, row.ID, "checkout-kept"); note != want {
 		t.Fatalf("timeline note %q, want %q", note, want)
 	}
 	if _, statErr := os.Stat(row.Worktree); statErr != nil {
@@ -230,7 +230,7 @@ func TestACheckoutKeptAfterAnotherCleanupFailureIsSaidOnTheSession(t *testing.T)
 
 	e.failRemoval(keptError(row.ID))
 	e.sched.sweepKept(t, t.Context())
-	timelineNote(t, sub, row.ID, "checkout-kept")
+	agentNote(t, sub, row.ID, "checkout-kept")
 
 	e.sched.sweepKept(t, t.Context())
 	noNoteSince(t, e, sub, row.ID)

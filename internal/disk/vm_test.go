@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // A VM's sparse disks, its data disk and its session's database disk, count
@@ -75,6 +77,10 @@ func TestVMDisks(t *testing.T) {
 	if u.VMStateBytes != 500 || u.VMBytes != 2400+got[[2]string{"vm", "run-1"}]+db || u.OtherBytes != 7 || len(u.Warnings) != 0 {
 		t.Errorf("VM bytes %d, saved state %d, other %d, warnings %v", u.VMBytes, u.VMStateBytes, u.OtherBytes, u.Warnings)
 	}
+	controller, sessions, partial, err := UsageBytes(dir, map[domain.RunID]bool{"run-1": true})
+	if err != nil || partial || controller != 1907 || sessions != 500+got[[2]string{"vm", "run-1"}]+db {
+		t.Fatalf("usage: controller %d, sessions %d, error %v", controller, sessions, err)
+	}
 }
 
 // A sparse file in a session's /tmp or checkout counts what it holds, so a
@@ -96,6 +102,25 @@ func TestASessionsSparseFilesCountWhatTheyHold(t *testing.T) {
 	for _, e := range components(dir).Entries {
 		if e.Bytes == 0 || e.Bytes > 1<<20 {
 			t.Errorf("%s %s counts %d bytes, want the few KiB its 16 GiB sparse file holds", e.Kind, e.Key, e.Bytes)
+		}
+	}
+}
+
+// A session's carried state disk counts as that session's agent databases.
+func TestACarriedStateDiskCountsForItsSession(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"scheduler/vm-databases/run-1/disk.img", "scheduler/vm-databases/run-1.carried/disk.img"} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, 4096), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range components(dir).Entries {
+		if e.Kind == "vm-db" && e.Key != "run-1" {
+			t.Errorf("state disk counted for %q, want run-1", e.Key)
 		}
 	}
 }

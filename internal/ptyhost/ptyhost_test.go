@@ -2524,6 +2524,11 @@ func (c *orderedGeometryConn) recorded() []string {
 // A runtime repaint emitted during Resize must be delivered only after the
 // accepted geometry event, while output that preceded the resize stays first.
 func TestResizeQueuesGeometryBeforeRepaint(t *testing.T) {
+	t.Run("buffered", func(t *testing.T) { testResizeRepaint(t, false) })
+	t.Run("durable", func(t *testing.T) { testResizeRepaint(t, true) })
+}
+
+func testResizeRepaint(t *testing.T, durable bool) {
 	tr, err := newCastWriter(filepath.Join(t.TempDir(), "cast"), 120, 30)
 	if err != nil {
 		t.Fatalf("newCastWriter: %v", err)
@@ -2534,6 +2539,7 @@ func TestResizeQueuesGeometryBeforeRepaint(t *testing.T) {
 	t.Cleanup(func() { _ = base.Close() })
 	att := &resizeOutputAtt{fakeAtt: base}
 	outputDone := make(chan struct{})
+	tr.durable = durable
 	var s *session
 	att.hook = func(_, rows uint) {
 		if rows != 30 {

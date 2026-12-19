@@ -525,9 +525,10 @@ func (s *Server) deleteCard(ctx context.Context, a *adminCard, _ protocol.Worksp
 	}
 	landed := context.WithValue(context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget)), fetchlessKey{}, true)
 	rows := [][]string{{"Session", "Title", "Unmerged work"}}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, a.actor.ID))
 	unmerged := 0
 	for _, r := range runs {
-		warnings, _, err := s.workWarnings(landed, r, "")
+		warnings, _, err := s.workWarnings(landed, reads, r, "")
 		if err != nil {
 			return protocol.DailyCard{}, rpcError(err)
 		}

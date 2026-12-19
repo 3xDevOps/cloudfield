@@ -270,7 +270,9 @@ server learns of it in two ways, for the account a session runs on:
   message is kept. It is forgotten when the login file or a Claude Code
   Console sign-in changes, which a token refresh also does, or a turn on the
   account ends normally, unless a workspace variable signed that turn
-  in. A server restart forgets it too.
+  in. A server restart forgets it too. If a teammate's session loses the
+  Claude subscription it borrowed, its refusal stays with that session:
+  it cannot use or check your own Anthropic Console sign-in.
 
 The other agents' files are only checked for presence, and a Standard session
 reports no refusal, so there a signed-out agent only shows in its own terminal
@@ -978,6 +980,10 @@ reorders the agent's list, a directory new to the list takes the next unused
 number, and one the list drops is no longer mounted but stays on the disk.
 The disk lasts as long as the session: a resume and a
 move to another account find it again, and deleting the session removes it.
+A carried session's starts have a state disk of their own,
+`<data dir>/scheduler/vm-databases/<session id>.carried/disk.img`, which goes
+when the carried session's sandbox does; an ordinary start never mounts it,
+and a carried start never mounts the ordinary one.
 Before its VM is replaced, the guest writes out what it holds; a guest that
 does not answer within 5 seconds loses its last database writes. When the disk
 fills, the agent fails with SQLite's `database or disk is full`.
@@ -1201,7 +1207,7 @@ text reaches the agent depends on the agent:
 | Agent | Delivery |
 | --- | --- |
 | `claude`, `pi`, `omp` | `--append-system-prompt` |
-| `codex` | `-c developer_instructions=...`, passed to `codex app-server`, which replaces any `developer_instructions` in your `config.toml`. Cloudfield copies the top-level value of `~/.codex/config.toml` in first. A value in a Codex profile, a project `.codex/config.toml` or a workspace `CODEX_HOME` is replaced for that launch: put such instructions in `AGENTS.md` |
+| `codex` | `-c developer_instructions=...`, passed to `codex app-server`, which replaces any `developer_instructions` in your `config.toml`. Cloudfield copies the top-level value of `~/.codex/config.toml` in first. In a carried session ([security.md](security.md#carried-sessions)) this setting alone carries them, after the same screen as an instruction file; the session's own `~/.codex/config.toml` holds none. A value in a Codex profile, a project `.codex/config.toml` or a workspace `CODEX_HOME` is replaced for that launch: put such instructions in `AGENTS.md` |
 | `opencode`, `copilot` | An instructions file the agent loads through its config or `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` |
 | `gemini`, `cursor`, `antigravity` | After the task prompt. A launch with no task gets none |
 | Enhanced sessions | Over ACP ([Enhanced sessions](enhanced-sessions.md#instructions-and-the-session-log)) |

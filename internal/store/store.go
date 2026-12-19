@@ -155,6 +155,9 @@ type Store interface {
 	// ClaimSpareRun turns spare run r.ID into the queued run a launch of r
 	// would have created, and unhides it; ErrNotFound when r.ID is no spare.
 	ClaimSpareRun(ctx context.Context, r *domain.Run) error
+	// CarriedAtLaunch reports whether root run r, not inserted yet, would
+	// be marked carried by the launch rule.
+	CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error)
 	ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error)
@@ -192,6 +195,17 @@ type Store interface {
 	// FinishRunByMember is UpdateRunStatus that also clears finish_unopened
 	// in the same write, for the close or kill a member asked for.
 	FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
+	// HoldRunForOwner is UpdateRunStatus that also records, in the same
+	// write, that a start of the run was held for its owner because of
+	// heldReason: the run's HeldForOwnerAt keeps the start of a hold still
+	// in force (Run.HeldSince) and is the write's time otherwise, its
+	// HeldReason the last write's reason, and its StatusChangedAt moves to
+	// each write's time.
+	HoldRunForOwner(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, heldReason string) (RunStatusStamp, error)
+	// StartedRunStatus is UpdateRunStatus for a run a new sandbox started
+	// for: it also ends a hold of its start for its owner, and keeps its
+	// start time.
+	StartedRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
 	// FinishRunForParent is FinishRunByMember for a child still attached to
 	// its parent; for a detached one, or a missing run, it is ErrConflict.
 	FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
@@ -210,6 +224,9 @@ type Store interface {
 	// LastCoordReportAt is when run last reported an outcome of any kind,
 	// zero when it never did.
 	LastCoordReportAt(ctx context.Context, run domain.RunID) (time.Time, error)
+	// ReportDelivery returns when the parent received the latest report
+	// and whether the subsession received mail since it reported.
+	ReportDelivery(ctx context.Context, run, parent domain.RunID) (ReportDelivery, error)
 	// SetRunTitle sets only the run's title, leaving every other field
 	// untouched.
 	SetRunTitle(ctx context.Context, id domain.RunID, title string) error
@@ -324,7 +341,9 @@ type Store interface {
 	LaunchDefaultsStore
 	AutoAllowStore
 	RunLimitStore
+	LimitEpisodeStore
 	SessionCapStore
+	AwakeSettingsStore
 	DelegateGrantStore
 	CloseCheckStore
 	CapacityStore

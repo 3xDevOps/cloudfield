@@ -5,6 +5,7 @@
 package helper
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -69,6 +70,16 @@ func Main(args []string) int {
 	}
 	if len(args) > 6 && args[0] == enterRootArg {
 		return execInRoot(args[1], args[2], args[3], args[4], args[5], args[6:])
+	}
+	// A holder is PID 1 of its own PID namespace.
+	if len(args) == 3 && args[0] == slotHolderArg {
+		return holdSlot(args[1], args[2])
+	}
+	if len(args) > 7 && args[0] == slotEnterArg {
+		return enterSlot(args[1:])
+	}
+	if len(args) > 7 && args[0] == slotExecArg {
+		return execInSlot(args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8:])
 	}
 	if os.Getpid() != 1 {
 		fmt.Fprintln(os.Stderr, "aether-internal guest: runs only as PID 1 of a session VM")
@@ -231,13 +242,14 @@ func serve() error {
 	at = boot.end("checkouts", at)
 	record("configure the network", configureNetwork(cfg))
 	at = boot.end("network", at)
-	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0, cfg.MemoryLimit)
+	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0, cfg.MemoryLimit, cfg.Helpers)
 	record("create the session cgroup", err)
 	var procsDir *os.File
 	if cgroup != nil {
 		procsDir = cgroup.procs
 	}
 	procs := newProcesses(procsDir)
+	procs.bare = cfg.Bare
 	procs.mainExited = func() {
 		endSession(cgroup)
 		dropCaches()
@@ -280,6 +292,15 @@ func serve() error {
 	}
 	svc.freezer = &freezer{set: freezeRoot}
 	svc.companion = &browser{}
+	if cfg.Helpers && cgroup != nil && len(cfg.Checkouts) > 0 {
+		helpers, helpersErr := newSlots(slotRecordsDir, procs, cfg, vmSlots)
+		if helpersErr != nil {
+			slog.Error("guest: read the helpers; the guest serves none", "error", helpersErr)
+		} else {
+			helpers.recover(context.Background())
+			svc.helpers = helpers
+		}
+	}
 	listener, err := vsock.Listen(guest.APIPort, nil)
 	if err != nil {
 		return fmt.Errorf("listen on vsock port %d: %w", guest.APIPort, err)
