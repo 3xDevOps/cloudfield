@@ -301,7 +301,7 @@ function MoreContent() {
   const needsYou = useMemo(() => askingByWorkspace(items), [items])
   const current = useStore((s) => s.route.name)
   const navigate = useStore((s) => s.navigate)
-  const list = surfaces(cap).filter((surface) => surface.place !== 'link')
+  const list = surfaces(cap).filter((surface) => surface.place === 'nav' || surface.place === 'admin')
   return (
     <nav aria-label="More" className="flex min-h-0 min-w-0 flex-col gap-3">
       <div className="flex min-w-0 shrink-0 items-center pr-10">

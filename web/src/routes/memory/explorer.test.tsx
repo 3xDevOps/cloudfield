@@ -1,24 +1,33 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Toaster } from '@/components/ui/toast'
 import type { MemorySearchParams } from '@/lib/types'
 import { MemoryRoute } from '@/routes/memory'
-import { connections } from '@/routes/memory/connections'
+import { connections, topic } from '@/routes/memory/connections'
 import { useStore } from '@/store'
 import { fakeApi, memoryItem } from '@/test/fixtures'
-import { agentNote, outcome, replaced, seedMemory, workspacePin } from '@/test/memory'
+import { agentNote, notePanel, outcome, replaced, seedMemory, typeNote, workspacePin, composer } from '@/test/memory'
 
-it('finds a note beyond the first 100 and follows its session outside the search', async () => {
+it('finds a note beyond the first 100 on the map and opens it with what it shares a session with', async () => {
   seedMemory()
   useStore.setState({ route: { name: 'memory', params: { tab: 'map' } } })
   const recent = [outcome, ...Array.from({ length: 99 }, (_, i) => memoryItem({ id: `note-${i}`, body: 'Unrelated', title: 'Unrelated' }))]
-  const client = fakeApi({ memorySearch: vi.fn(async (params: MemorySearchParams) => {
-    if (params.cursor === 'older') return { items: [agentNote], next_cursor: '' }
-    return { items: recent, next_cursor: 'older' }
-  }) })
+  const client = fakeApi({
+    memorySearch: vi.fn(async (params: MemorySearchParams) => {
+      if (params.cursor === 'older') return { items: [agentNote], next_cursor: '' }
+      if (params.all) return { items: recent, next_cursor: 'older' }
+      return { items: [] }
+    }),
+    memoryShow: vi.fn(async () => ({ item: agentNote })),
+  })
   render(<MemoryRoute params={{}} client={client} />)
   fireEvent.change(await screen.findByRole('searchbox', { name: 'Search map' }), { target: { value: 'lease.go' } })
-  fireEvent.click(screen.getByRole('button', { name: /Reattach races the lease sweeper/ }))
-  expect(within(screen.getByRole('region', { name: 'Selected note' })).getByText(agentNote.title)).toBeDefined()
-  expect(screen.getByRole('button', { name: /Fixed the reattach race, Same session/ })).toBeDefined()
+  expect(await screen.findByText(/ \/ 1 match$/)).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: /^Reattach races the lease sweeper/ }))
+  const panel = within(await notePanel())
+  await panel.findByRole('heading', { name: agentNote.title })
+  const related = within(panel.getByRole('list', { name: 'Related notes' }))
+  expect(related.getByRole('button', { name: outcome.title })).toBeDefined()
+  expect(related.getByText('Same session')).toBeDefined()
 })
 
 it('connects visible replacements, PRs and exact paths, never just a matching filename or PR number', () => {
@@ -32,13 +41,18 @@ it('connects visible replacements, PRs and exact paths, never just a matching fi
   expect(connections(replaced, [other])).toEqual([])
 })
 
-it('keeps the oldest note on a busy date reachable on the timeline', async () => {
+it('clusters the map by the first two folders a note cites, or the file at the root', () => {
+  expect(topic('src/api/middleware/rate-limit.ts')).toBe('src/api/')
+  expect(topic('migrations/001_init.sql')).toBe('migrations/')
+  expect(topic('CHANGELOG.md')).toBe('CHANGELOG.md')
+})
+
+it('opens an address that named the timeline on Notes, newest first', async () => {
   seedMemory()
   useStore.setState({ route: { name: 'memory', params: { tab: 'timeline' } } })
-  const items = Array.from({ length: 49 }, (_, i) => memoryItem({ id: `note-${i}`, title: `Event ${i}`, created_at: agentNote.created_at }))
-  render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items })) })} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Older' }))
-  expect(screen.getByRole('button', { name: 'Event 48' })).toBeDefined()
+  render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })) })} />)
+  expect(await screen.findByRole('button', { name: 'Group by Newest first' })).toBeDefined()
+  expect(screen.getByRole('radio', { name: 'Notes' }).getAttribute('aria-checked')).toBe('true')
 })
 
 it('drops an open map when access to a second repository is revoked', async () => {
@@ -47,39 +61,43 @@ it('drops an open map when access to a second repository is revoked', async () =
   let items = [agentNote]
   const client = fakeApi({ memorySearch: vi.fn(async () => ({ items })) })
   render(<MemoryRoute params={{}} client={client} />)
-  fireEvent.change(await screen.findByRole('searchbox', { name: 'Search map' }), { target: { value: 'lease.go' } })
-  expect(screen.getByText(agentNote.title)).toBeDefined()
+  expect(await screen.findByRole('button', { name: /^Reattach races the lease sweeper/ })).toBeDefined()
   items = []
   await act(async () => useStore.getState().noteReachChange())
-  expect(screen.queryByText(agentNote.title)).toBeNull()
   expect(await screen.findByText('No notes to map yet')).toBeDefined()
+  expect(screen.queryByRole('button', { name: /^Reattach races the lease sweeper/ })).toBeNull()
 })
 
-it('hides a pin in the session panel during Undo and restores it without sending a removal', async () => {
+it('hides a pin in the side panel during Undo and restores it without sending a removal', async () => {
   seedMemory()
   useStore.setState({ route: { name: 'memory', params: {} } })
   const client = fakeApi({
     memorySearch: vi.fn(async () => ({ items: [workspacePin] })),
+    memoryShow: vi.fn(async () => ({ item: workspacePin })),
     memoryBrief: vi.fn(async () => ({ text: workspacePin.title, context: { pins: [workspacePin] } })),
     memoryRm: vi.fn(async () => ({ ids: [workspacePin.id] })),
   })
-  render(<MemoryRoute params={{}} client={client} />)
+  render(<><MemoryRoute params={{}} client={client} /><Toaster /></>)
   const pin = { name: /^Open pin from team brief/ }
-  await screen.findByRole('button', pin)
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  fireEvent.click(await screen.findByRole('button', pin))
+  const panel = within(await notePanel())
+  fireEvent.click(await panel.findByRole('button', { name: 'Remove' }))
+  expect(await screen.findByRole('complementary', { name: 'Next session' })).toBeDefined()
   expect(screen.queryByRole('button', pin)).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
   expect(await screen.findByRole('button', pin)).toBeDefined()
   expect(client.memoryRm).not.toHaveBeenCalled()
 })
 
 it('preserves a replacement draft when another session is deleted', async () => {
   seedMemory()
-  const client = fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })) })
+  const client = fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })), memoryShow: vi.fn(async () => ({ item: agentNote })) })
   render(<MemoryRoute params={{}} client={client} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }))
-  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Still writing this note' } })
+  fireEvent.click(await screen.findByRole('button', { name: agentNote.title }))
+  fireEvent.click(await within(await notePanel()).findByRole('button', { name: 'Replace…' }))
+  typeNote(composer('Replace note'), 'Still writing this note')
+  const reads = vi.mocked(client.memorySearch).mock.calls.length
   await act(async () => useStore.getState().noteReachChange())
-  await screen.findByRole('list', { name: 'Notes' })
+  await waitFor(() => expect(vi.mocked(client.memorySearch).mock.calls.length).toBeGreaterThan(reads))
   expect(screen.getByDisplayValue('Still writing this note')).toBeDefined()
 })

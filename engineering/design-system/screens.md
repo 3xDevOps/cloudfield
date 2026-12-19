@@ -247,14 +247,29 @@ How sessions ended, what they cost, where the time went, and whether the server 
 
 Team memory: the notes agents and people write, and what the next session gets.
 
-- **Template:** List and detail. Views **Notes**, **Map**, **Next session**, **Knowledge**; search; **Add note**.
-- **Notes:** Show All / Pinned / Superseded, Filter, Group by kind, file or newest. A row: kind icon, title, PR state,
-  where it came from ("Claude Code note", "Your answer", "Typed by Bob"), author, age, a visible pin button.
-- **Side panel:** Pin (a split button: for every new session, or for me only), Replace…, Remove with a 5-second Undo;
-  the facts; Where it came from; History; Related.
-- **Map:** sources in a middle column, notes clustered by topic and file around them, a line to each source. **Next
-  session:** the brief under a budget bar ("1,147 of 3,072 bytes"), and notes worth pinning with their cost.
-- **Empty:** "Team memory is empty", Add the first note, How memory works, three example notes, the CLI command.
+- **Template:** List and detail. Crumbs start with the workspace (a select when the member reaches several). Views
+  **Notes** (with its count), **Map**, **Next session** (a ring of how full the brief is; **Team brief** while Knowledge
+  is on) and **Knowledge** (only while the workspace has it on). Actions: **Assistant memory** (opens Settings > Memory),
+  **Add note**, or **Write rule** / **Propose rule** on Knowledge, then the side panel toggle.
+- **Notes:** search, Show **All / Pinned / Superseded** with counts, **Filter** (Kind; Where it came from: Agent notes,
+  Typed by people, Answers, Session reports) whose choices stay as removable chips, and **Group** by Kind, File or
+  Newest first. Notes sit in [folds](surfaces.md#folds), pinned first; while searching, one fold of best matches. A
+  row: the kind icon (left out inside a kind's fold), title, PR and Superseded tags, where it came from ("Claude Code
+  note", "Your answer", "Typed by Bob") with the agent's logo, the author's avatar, age, and a visible pin button. A
+  read that stops at 100 says so in one line at the list's end.
+- **Side panel:** with no note open, what the next session gets: the brief size, its pins (each opens its note) and
+  recent sessions. An open note shows its kind, title and text; Pin (a split button: for every new session, or for me
+  only) or Unpin, Replace…, Remove with a 5-second Undo toast; its facts (In briefs with what a pin would cost, author,
+  commit, pull request, files, written, ID with Copy); Where it came from; History; Related.
+- **Add note** and **Replace…** open a 640px dialog: Kind, Title, Details, Files, Only for my sessions' briefs, Pin.
+- **Map:** the sessions and people notes came from in a middle column, notes clustered by the place in the repository
+  they cite (or by kind) on both sides, five to a cluster before "n more", and a line from each note to its source.
+  Pointing at a source lights its notes; search dims what does not match. **Next session:** the brief under a budget
+  bar ("642 of 3,072 bytes") split into its parts with each pin budget, then Readable or Exact text; the side panel
+  lists notes not pinned yet with what each pin costs.
+- **Knowledge:** a summary line ("2 rules / 1 directive / 0 proposals"), then folds Proposals, Directives and Rules,
+  each with its one line; a rule's actions stay on its row. Write rule opens a dialog.
+- **Empty:** "No notes yet", Add the first note, and a How it works fold with the CLI command.
 - What the Assistant keeps about you is Assistant memory, in Settings > Memory ([wording.md](wording.md#glossary)).
 
 ## Templates

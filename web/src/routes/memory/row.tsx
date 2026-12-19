@@ -1,18 +1,18 @@
 import { memo, useState } from 'react'
-import { BookMarked, ClipboardCheck, Pencil, Pin, PinOff, ScrollText, SlidersHorizontal, Trash2, TriangleAlert } from '@/components/icons'
+import { BookMarked, ClipboardCheck, Pin, ScrollText, SlidersHorizontal, TriangleAlert } from '@/components/icons'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CardControls, CardTitle } from '@/components/ui/card'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { IconSwap } from '@/components/ui/text-swap'
-import type { MemoryItem } from '@/lib/types'
+import type { MemoryItem, MemoryKind } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { kindLabel, mayChange, mayPinForSelf, sourceLabel, superseded } from '@/routes/memory/model'
-import { Byline, PinBadge, PRLink, RunLink } from '@/routes/memory/note'
+import { mayChange, mayPinForSelf, sourceWords, superseded } from '@/routes/memory/model'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 
-const kindIcons = {
+export const kindIcons: Record<MemoryKind, typeof BookMarked> = {
   convention: BookMarked,
   decision: ClipboardCheck,
   gotcha: TriangleAlert,
@@ -20,35 +20,52 @@ const kindIcons = {
   outcome: ScrollText,
 }
 
+/** "you" for the signed-in member, else the name the note carries. */
+export function useName(id: string | undefined, name: string | undefined, fallback: string): string {
+  const self = useStore((s) => s.info?.member.id)
+  return id && id === self ? 'you' : name || fallback
+}
+
+/** The pull request a note cites, as a tag: "PR #208 open". */
+export function PRTag({ item }: { item: MemoryItem }) {
+  if (!item.pr_url) return null
+  return <Badge className="max-w-40">{item.pr_number ? `PR #${item.pr_number}` : 'Pull request'}{item.pr_state && ` ${item.pr_state}`}</Badge>
+}
+
+export const pinLabel = (item: MemoryItem) => (item.pinned_at ? 'Unpin' : item.scope === 'member' ? 'Pin for your new sessions' : 'Pin for every new session')
+
+/**
+ * One note on one line: its kind (left out inside a kind's fold), title, PR
+ * and Superseded tags, where it came from, its author and age, and a visible
+ * pin. The whole row opens the note.
+ */
 export const NoteRow = memo(function NoteRow({
   item,
   agents,
   canWrite,
+  selected,
+  showKind,
   onOpen,
-  onLook,
   onPin,
-  onReplace,
-  onRemove,
 }: {
   item: MemoryItem
   agents: Record<string, string>
   canWrite: boolean
+  selected: boolean
+  showKind: boolean
   onOpen: (item: MemoryItem) => void
-  onLook: (item: MemoryItem | null) => void
   onPin: (item: MemoryItem) => Promise<void>
-  onReplace: (item: MemoryItem) => void
-  onRemove: (item: MemoryItem) => void
 }) {
   const [pinning, setPinning] = useState(false)
   const self = useSelf(item.workspace_id)
   const mergedInto = useStore((s) => s.mergedInto)
-  const writable = canWrite && mayChange(item, self, mergedInto)
+  const color = useStore((s) => (item.author_id ? s.members[mergedInto[item.author_id] ?? item.author_id]?.color : undefined))
+  const who = useName(item.author_id, item.author_name, 'an unknown member')
+  const selfName = useStore((s) => s.info?.member.display_name)
   const replaced = superseded(item)
   const pinned = Boolean(item.pinned_at)
   const KindIcon = kindIcons[item.kind]
-  const newline = item.body.indexOf('\n')
-  const preview = newline < 0 ? '' : item.body.slice(newline + 1).trim()
-  const pinLabel = pinned ? 'Unpin' : item.scope === 'member' ? 'Pin for your new sessions' : 'Pin for every new session'
+  const pinnable = canWrite && mayChange(item, self, mergedInto) && !replaced && (pinned || item.scope !== 'member' || mayPinForSelf(item, self, mergedInto))
 
   const togglePin = async () => {
     setPinning(true)
@@ -61,57 +78,42 @@ export const NoteRow = memo(function NoteRow({
 
   return (
     <article
-      onPointerEnter={(e) => e.pointerType !== 'touch' && onLook(item)}
-      onPointerLeave={() => onLook(null)}
-      onFocus={() => onLook(item)}
-      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && onLook(null)}
+      data-selected={selected || undefined}
       className={cn(
-        'group/row relative flex min-w-0 items-start gap-2.5 rounded-control px-2.5 py-3',
-        'transition-colors duration-hover motion-reduce:transition-none hover:bg-hover focus-within:bg-hover',
+        'group/row relative flex h-(--row-height) min-w-0 items-center gap-2 rounded-control pr-0.5 pl-2.5 coarse:h-11',
+        'transition-colors duration-hover motion-reduce:transition-none',
+        selected ? 'bg-selection' : 'hover:bg-hover',
       )}
     >
-      <KindIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted max-sm:hidden" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <CardTitle onOpen={() => onOpen(item)} className={cn('text-prose after:rounded-control', replaced && 'text-muted')}>
+      {showKind && <KindIcon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <CardTitle
+          onOpen={() => onOpen(item)}
+          className={cn(
+            'line-clamp-1 font-normal break-all after:rounded-control',
+            replaced ? 'text-muted' : 'text-text',
+            selected && 'font-medium',
+          )}
+        >
           {item.title}
         </CardTitle>
-        {preview && <p className="truncate text-ui text-muted">{preview}</p>}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-muted">
-          <span className="min-w-0 truncate">
-            {kindLabel[item.kind]} · {sourceLabel[item.source]} · <Byline item={item} agents={agents} />
-          </span>
-          {item.pr_url ? (
-            <CardControls className="max-sm:hidden"><PRLink item={item} className="truncate" /></CardControls>
-          ) : item.run_id && (
-            <CardControls className="max-w-60 max-sm:hidden"><RunLink id={item.run_id} className="block min-w-0 shrink truncate" /></CardControls>
-          )}
-          <span className="inline-flex shrink-0 items-center gap-1.5 tabular-nums">
-            <span aria-hidden>·</span>
-            <RelativeTime at={item.created_at} compact />
-          </span>
-          {pinned && <PinBadge item={item} />}
-          {replaced && <Badge tone="closed">Superseded</Badge>}
-        </div>
-      </div>
-      {writable && (
-        <CardControls className="shrink-0 gap-1">
-          {!replaced && (pinned || item.scope !== 'member' || mayPinForSelf(item, self, mergedInto)) && (
-            <Button variant="ghost" size="icon" label={pinLabel} disabled={pinning} onClick={() => void togglePin()}>
-              <IconSwap swapped={pinned} from={<Pin />} to={<PinOff />} />
-            </Button>
-          )}
-          <span className="flex gap-1 opacity-0 transition-opacity duration-100 motion-reduce:transition-none group-hover/row:opacity-100 group-focus-within/row:opacity-100 coarse:hidden">
-            {!replaced && (
-              <Button variant="ghost" size="icon" label="Replace" onClick={() => onReplace(item)}>
-                <Pencil />
-              </Button>
-            )}
-            <Button variant="ghost" size="icon" label="Remove" className="hover:not-aria-disabled:text-state-failed" onClick={() => onRemove(item)}>
-              <Trash2 />
-            </Button>
-          </span>
-        </CardControls>
-      )}
+        <PRTag item={item} />
+        {replaced && <Badge>Superseded</Badge>}
+      </span>
+      <span className="flex w-40 shrink-0 items-center gap-1.5 text-ui-sm text-muted @max-2xl/notes:hidden">
+        {item.source === 'agent' && item.harness && <AgentGlyph agent={item.harness} className="size-3.25 shrink-0 text-muted" />}
+        <span className="truncate">{sourceWords(item, who, agents)}</span>
+      </span>
+      <Avatar name={who === 'you' ? selfName ?? 'You' : who} color={color} className="@max-md/notes:hidden" />
+      <RelativeTime at={item.created_at} compact className="w-8 shrink-0 text-right text-ui-sm text-icon-faint tabular-nums" />
+      <CardControls className="size-6 shrink-0 justify-center coarse:size-11">
+        {pinnable ? (
+          <Button variant="ghost" size="icon-sm" label={pinLabel(item)} disabled={pinning} onClick={() => void togglePin()}
+            className={cn(pinned ? 'text-text' : 'text-icon-faint group-hover/row:text-muted group-data-selected/row:text-muted')}>
+            <Pin className={cn('transition-[fill] duration-hover motion-reduce:transition-none', pinned && 'fill-current')} />
+          </Button>
+        ) : pinned && <Pin role="img" aria-label="Pinned" className="size-3.5 fill-current text-muted" />}
+      </CardControls>
     </article>
   )
 })

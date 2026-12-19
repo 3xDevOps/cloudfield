@@ -159,7 +159,7 @@ reference is in [coordination.md](coordination.md#team-memory).
 Every command takes `--workspace <name-or-id>` and defaults to the only
 workspace. Reading needs only membership. Adding, pinning and removing need the
 collaborator or admin role ([teams.md](teams.md#roles)). Export, import
-and the Overview, Map and Timeline views below are for developer nightly.
+and the Map and Next session views below are for developer nightly.
 
 | Command | What it does |
 | --- | --- |
@@ -174,16 +174,19 @@ and the Overview, Map and Timeline views below are for developer nightly.
 | `cfd import FILE [--only notes] [--workspace OLD=NEW]... [--leave-out NAME]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace, or removed, replaced or withdrawn there, is skipped, and `--leave-out` keeps out every note the file has in that workspace. Agent files and memory are written to your home only with their flag; the environment recipe is written there unless `--only` leaves it out, and never run ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations, except export and
-import, which are on **Settings → Memory**. **Overview** groups pins and
-recent notes by kind and previews your brief. **Map** follows shared file
-paths, sessions, pull requests and replacements. **Timeline** orders notes
-by date. Use **List** for full-text search and filters. The **Add note**
-composer takes cited files one per line, and **Replace** on a live note opens
-that composer filled from the note and saves it as `--supersedes` does.
-**Remove** waits five seconds, with **Undo**, before it sends `memory.rm`. A
-change that is stored with `warnings` shows each one: under the note detail's
-buttons for a pin or unpin made there while it stays open, as a warning toast
-otherwise. Each change appears in **Activity** and in
+import, which are on **Settings > Memory**. **Notes** folds notes by kind,
+cited file or day, with search, **Show** (All, Pinned, Superseded) and
+**Filter** (kind, and where a note came from). A note opens in the side
+panel, with its facts, its history of replacements and related notes; on a
+phone it opens as a sheet. **Map** draws each note beside the session or
+person that wrote it. **Next session** shows your brief by part, as readable
+lines or its exact text, with what each pin would cost. **Add note** takes a
+title, details and cited files one per line, and **Replace…** on a live note
+opens the same dialog filled from the note and saves it as `--supersedes`
+does. **Remove** waits five seconds, with **Undo** in a toast, before it
+sends `memory.rm`. A change that is stored with `warnings` shows each one:
+under the note's buttons for a pin or unpin made there while it stays open,
+as a warning toast otherwise. Each change appears in **Activity** and in
 `cfd timeline --type memory.change`, naming who made it, unless a warning says
 it could not be recorded there.
 

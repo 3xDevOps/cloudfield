@@ -1,26 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Callout } from '@/components/ui/callout'
 import { FailureCallout } from '@/components/ui/failure-callout'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { MemoryItem, MemoryKind } from '@/lib/types'
-import { Atlas } from '@/routes/memory/atlas'
+import type { MemoryItem } from '@/lib/types'
 import { listLimit, type Listing } from '@/routes/memory/model'
-import { MemoryTimeline } from '@/routes/memory/timeline'
+import { MemoryMap } from '@/routes/memory/map'
 
 type Snapshot = { items: MemoryItem[]; partial: boolean }
 
-// Mounted only for Map and Timeline, keyed by workspace. Finish a pass before
+// Every note, replaced ones too, keyed by workspace. Finish a pass before
 // starting another so frequent memory.change events cannot starve the view.
-export function MemoryHistory({ client, workspaceID, revision, hidden, view, agents, initialKind, onOpen }: {
+export function MemoryHistory({ client, workspaceID, revision, hidden, selected, agents, onOpen, onItems }: {
   client: Api
   workspaceID: string
   revision: Listing | null
   hidden: ReadonlySet<string>
-  view: 'map' | 'timeline'
+  selected: string | null
   agents: Record<string, string>
-  initialKind?: MemoryKind
   onOpen: (item: MemoryItem) => void
+  /** Every note the map holds, for the open note's Related. */
+  onItems: (items: MemoryItem[]) => void
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [error, setError] = useState('')
@@ -74,16 +75,19 @@ export function MemoryHistory({ client, workspaceID, revision, hidden, view, age
     if (revision) refresh.current?.()
   }, [client, workspaceID, revision, retry])
   const items = useMemo(() => checking ? undefined : snapshot?.items.filter((note) => !hidden.has(note.id)), [checking, snapshot, hidden])
+  useEffect(() => onItems(items ?? []), [items, onItems])
   if (error) return <FailureCallout error={error} onRetry={() => setRetry((n) => n + 1)} />
+  if (!items) {
+    return (
+      <div role="status" aria-label="Reading workspace notes" className="grid grid-cols-3 gap-6 pt-4">
+        {[0, 1, 2].map((n) => <Skeleton key={n} className="h-64 rounded-card" />)}
+      </div>
+    )
+  }
   return (
     <>
-      {!items && <p role="status" className="py-6 text-center text-ui text-muted">Reading workspace notes…</p>}
-      <div hidden={!items}>
-        {snapshot?.partial && <Callout tone="neutral" className="my-3">This server only returned the newest {listLimit} notes. Update the server to explore the full history.</Callout>}
-        {view === 'map'
-          ? <Atlas items={items ?? []} initialKind={initialKind} onOpen={onOpen} />
-          : <MemoryTimeline items={items ?? []} agents={agents} onOpen={onOpen} />}
-      </div>
+      {snapshot?.partial && <Callout tone="neutral" className="mb-3">This server only returned the newest {listLimit} notes. Update the server to explore the full history.</Callout>}
+      <MemoryMap items={items} selected={selected} agents={agents} onOpen={onOpen} />
     </>
   )
 }

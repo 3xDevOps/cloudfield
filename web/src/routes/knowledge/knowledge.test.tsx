@@ -1,10 +1,11 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { ApiError, type Api } from '@/lib/api'
 import type { KnowledgeItem, KnowledgeState } from '@/lib/knowledge-types'
 import { surfaces, withheld } from '@/lib/surfaces'
 import type { Member } from '@/lib/types'
 import { CenterView } from '@/components/shell/center-view'
-import { KnowledgeRoute } from '@/routes/knowledge'
+import { MemoryRoute } from '@/routes/memory'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import { alice, bob, fakeApi, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
@@ -23,8 +24,12 @@ function seed(member: Member, role: Member['role'], active = on.id) {
     hydrated: true,
     staleSince: null,
     runs: {},
+    route: { name: 'memory', params: { tab: 'knowledge' } },
   })
 }
+
+/** Knowledge is a view of Memory. */
+const KnowledgeRoute = ({ client }: { params: object; client: Api }) => <MemoryRoute params={{}} client={client} />
 
 const item = (over: Partial<KnowledgeItem>): KnowledgeItem => ({
   id: 'kn-x', type: 'rule', workspace_id: on.id, scope: 'workspace', state: 'active', version: 1, title: '', body: '',
@@ -42,15 +47,17 @@ function client(over: Partial<Api> = {}, lists: Record<string, KnowledgeItem[]> 
 }
 
 const row = (text: string) => screen.getAllByRole('article').find((a) => a.textContent?.includes(text))!
+const form = () => within(screen.getByRole('dialog', { name: /a rule$/ }))
 const buttons = (text: string) => within(row(text)).queryAllByRole('button').map((b) => b.textContent)
 
 describe('knowledge page, Rules tab', () => {
-  it('is in the navigation and reachable only while a workspace has the switch on, beside Memory', () => {
+  it('is a view of Memory, reachable only while a workspace has the switch on', () => {
     seed(alice, 'admin')
     const cap = renderHook(() => useCapability()).result.current
     const nav = surfaces(cap).filter((s) => s.place === 'nav').map((s) => s.name)
     expect(nav).toContain('memory')
-    expect(nav.indexOf('knowledge')).toBe(nav.indexOf('memory') + 1)
+    expect(nav).not.toContain('knowledge')
+    expect(surfaces(cap).find((s) => s.name === 'knowledge')?.place).toBe('view')
     expect(withheld('knowledge', cap)).toBe(false)
 
     useStore.setState({ workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace } })
@@ -60,11 +67,11 @@ describe('knowledge page, Rules tab', () => {
     expect(withheld('knowledge', off)).toBe(true)
   })
 
-  it('has only the Rules tab and reads only the workspace it names', async () => {
+  it('opens as a view of Memory and reads only the workspace it names', async () => {
     seed(alice, 'admin')
     const api = client()
     render(<KnowledgeRoute params={{}} client={api} />)
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Rules'])
+    expect(screen.getByRole('radio', { name: 'Knowledge' }).getAttribute('aria-checked')).toBe('true')
     await screen.findByRole('list', { name: 'Rules' })
     expect(screen.getByRole('combobox', { name: 'Workspace' }).textContent).toBe(on.name)
     expect(api.knowledgeRules).toHaveBeenCalledWith(on.id, 'active')
@@ -77,7 +84,8 @@ describe('knowledge page, Rules tab', () => {
     useStore.setState({ staleSince: Date.now() })
     const api = client()
     render(<KnowledgeRoute params={{}} client={api} />)
-    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'Knowledge' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Rules' })).toBeNull()
     expect(api.knowledgeRules).not.toHaveBeenCalled()
   })
 
@@ -85,21 +93,20 @@ describe('knowledge page, Rules tab', () => {
     seed(alice, 'admin', otherWorkspace.id)
     const api = client()
     render(<KnowledgeRoute params={{}} client={api} />)
-    expect(screen.getByRole('status').textContent).toBe(`Knowledge is not switched on in ${otherWorkspace.name}. Choose a workspace where it is on.`)
+    expect((await screen.findByText(`Knowledge is not switched on in ${otherWorkspace.name}. Choose a workspace where it is on.`)).closest('[role=status]')).not.toBeNull()
     expect(api.knowledgeRules).not.toHaveBeenCalled()
     act(() => useStore.getState().setActiveWorkspace(on.id))
     await screen.findByRole('list', { name: 'Rules' })
     expect(api.knowledgeRules).toHaveBeenCalledWith(on.id, 'active')
   })
 
-  it('shows each rule and directive exactly as stored, in monospace, with its scope, version and approver', async () => {
+  it('shows each rule and directive exactly as stored, with its scope, version and approver', async () => {
     seed(alice, 'admin')
     const edited = { ...proposal, author_id: alice.id, run_id: 'run_x' }
     render(<KnowledgeRoute params={{}} client={client({}, { active: [longRule, hold], proposed: [edited] })} />)
     await screen.findByRole('list', { name: 'Rules' })
     const body = document.getElementById('rule-kn-rule000001')!
     expect(body.tagName).toBe('PRE')
-    expect(body.className).toContain('font-code')
     expect(body.textContent).toBe(longRule.body)
     expect(row('make fmt-check').textContent).toContain('Whole workspace')
     expect(row('make fmt-check').textContent).toContain('v3')
@@ -118,7 +125,7 @@ describe('knowledge page, Rules tab', () => {
     render(<KnowledgeRoute params={{}} client={client()} />)
     await screen.findByRole('list', { name: 'Rules' })
     expect(screen.getByRole('button', { name: 'Write rule' })).toBeDefined()
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Proposals', 'Directives', 'Rules'])
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent?.replace(/\d+$/, ''))).toEqual(['Proposals', 'Directives', 'Rules'])
     expect(buttons('make fmt-check')).toEqual(['Edit', 'Withdraw'])
     expect(buttons('Hold merges')).toEqual(['Send a go', 'Edit', 'Withdraw'])
     expect(buttons('Name the lock')).toEqual(['Approve', 'Edit', 'Reject'])
@@ -129,7 +136,7 @@ describe('knowledge page, Rules tab', () => {
     const { unmount } = render(<KnowledgeRoute params={{}} client={client()} />)
     await screen.findByRole('list', { name: 'Rules' })
     expect(screen.getByRole('button', { name: 'Propose rule' })).toBeDefined()
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Directives', 'Rules', 'Proposals'])
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent?.replace(/\d+$/, ''))).toEqual(['Directives', 'Rules', 'Proposals'])
     expect(buttons('make fmt-check')).toEqual([])
     expect(buttons('Hold merges')).toEqual([])
     expect(buttons('Name the lock')).toEqual(['Edit', 'Withdraw'])
@@ -155,6 +162,7 @@ describe('knowledge page, Rules tab', () => {
 
   it('approves the reviewed version, and rejects only a proposal still as shown', async () => {
     seed(alice, 'admin')
+    const success = vi.spyOn(toast, 'success')
     const knowledgeActivate = vi.fn<Api['knowledgeActivate']>(async () => ({ item: { ...proposal, state: 'active' } }))
     const knowledgeInvalidate = vi.fn<Api['knowledgeInvalidate']>(async () => ({ item: { ...proposal, state: 'invalidated' } }))
     const knowledgeShow = vi.fn<Api['knowledgeShow']>(async () => ({ item: proposal }))
@@ -163,7 +171,7 @@ describe('knowledge page, Rules tab', () => {
     await screen.findByRole('list', { name: 'Proposals' })
     fireEvent.click(within(row('Name the lock')).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(knowledgeActivate).toHaveBeenCalledWith(on.id, proposal.id, 2))
-    expect(await screen.findByText(`Approved ${proposal.id} at v2`)).toBeDefined()
+    await waitFor(() => expect(success).toHaveBeenCalledWith(`Approved ${proposal.id} at v2`))
 
     fireEvent.click(within(row('Name the lock')).getByRole('button', { name: 'Reject' }))
     fireEvent.change(within(row('Name the lock')).getByRole('textbox', { name: 'Reason (optional)' }), { target: { value: 'too broad' } })
@@ -182,6 +190,7 @@ describe('knowledge page, Rules tab', () => {
 
   it('replaces a directive with a go that keeps its expiry to the digit, once it is still as shown', async () => {
     seed(alice, 'admin')
+    const success = vi.spyOn(toast, 'success')
     const go = item({ id: 'kn-go00000001', directive: true, body: 'Go: merges are open.' })
     const knowledgeSupersede = vi.fn<Api['knowledgeSupersede']>(async () => ({ item: go, superseded: { ...hold, state: 'superseded' } }))
     const knowledgeShow = vi.fn<Api['knowledgeShow']>(async () => ({ item: hold }))
@@ -194,7 +203,7 @@ describe('knowledge page, Rules tab', () => {
       workspace_id: on.id, id: hold.id, text: 'Go: merges are open.', directive: true, expires_at: '2099-12-05T20:00:00.75Z',
     }))
     expect(knowledgeShow).toHaveBeenCalledWith(on.id, hold.id)
-    expect(await screen.findByText(`Replaced ${hold.id} with ${go.id}`)).toBeDefined()
+    await waitFor(() => expect(success).toHaveBeenCalledWith(`Replaced ${hold.id} with ${go.id}`))
   })
 
   it("edits an active rule with write and a proposal with propose, at the version shown, and shows the server's refusal word for word", async () => {
@@ -224,21 +233,21 @@ describe('knowledge page, Rules tab', () => {
 
   it('sends a collaborator\'s workspace directive as a proposal, never a write', async () => {
     seed(bob, 'collaborator')
+    const success = vi.spyOn(toast, 'success')
     const knowledgeWrite = vi.fn<Api['knowledgeWrite']>()
     const knowledgePropose = vi.fn<Api['knowledgePropose']>(async () => ({ item: item({ id: 'kn-new0000001', state: 'proposed' }) }))
     render(<KnowledgeRoute params={{}} client={client({ knowledgeWrite, knowledgePropose })} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Propose rule' }))
-    const form = within(screen.getByRole('region', { name: 'Write a rule' }))
-    expect(form.getByText(on.name)).toBeDefined()
-    fireEvent.change(form.getByRole('textbox', { name: 'Rule' }), { target: { value: 'Hold releases.' } })
-    fireEvent.click(form.getByRole('checkbox', { name: 'Make it a directive that expires' }))
-    fireEvent.click(form.getByRole('button', { name: 'Propose rule' }))
+    expect(form().getByText(on.name)).toBeDefined()
+    fireEvent.change(form().getByRole('textbox', { name: 'Rule' }), { target: { value: 'Hold releases.' } })
+    fireEvent.click(form().getByRole('checkbox', { name: 'Make it a directive that expires' }))
+    fireEvent.click(form().getByRole('button', { name: 'Propose rule' }))
     await waitFor(() => expect(knowledgePropose).toHaveBeenCalled())
     expect(knowledgeWrite).not.toHaveBeenCalled()
     const params = knowledgePropose.mock.calls[0]![0]
     expect(params).toMatchObject({ workspace_id: on.id, type: 'rule', text: 'Hold releases.', scope: 'workspace', directive: true })
     expect(Date.parse(params.expires_at!) - Date.now()).toBeGreaterThan(3.9 * 3_600_000)
-    expect(await screen.findByText('Proposed kn-new0000001; a person who may make it active approves it')).toBeDefined()
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Proposed kn-new0000001; a person who may make it active approves it'))
   })
 
   it('says when a list stops at the 100 knowledge.list returns', async () => {
@@ -296,18 +305,18 @@ describe('knowledge page, Rules tab', () => {
     })
     render(<KnowledgeRoute params={{}} client={client({ knowledgeWrite, knowledgePropose, runGet })} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Propose rule' }))
-    const form = within(screen.getByRole('region', { name: 'Write a rule' }))
-    fireEvent.change(form.getByRole('textbox', { name: 'Rule' }), { target: { value: 'Keep the old branch.' } })
-    fireEvent.click(form.getByRole('combobox', { name: 'Applies to' }))
+    const first = form()
+    fireEvent.change(first.getByRole('textbox', { name: 'Rule' }), { target: { value: 'Keep the old branch.' } })
+    fireEvent.click(first.getByRole('combobox', { name: 'Applies to' }))
     fireEvent.click(await screen.findByRole('option', { name: 'One session' }))
-    fireEvent.change(form.getByRole('textbox', { name: 'Session id' }), { target: { value: 'run_unknown' } })
+    fireEvent.change(first.getByRole('textbox', { name: 'Session id' }), { target: { value: 'run_unknown' } })
     await waitFor(() => expect(runGet).toHaveBeenCalledWith('run_unknown'))
-    fireEvent.click(form.getByRole('button', { name: 'Propose rule' }))
+    fireEvent.click(first.getByRole('button', { name: 'Propose rule' }))
     await waitFor(() => expect(knowledgePropose).toHaveBeenCalledWith(expect.objectContaining({ scope: 'run', scope_ref: 'run_unknown' })))
     expect(knowledgeWrite).not.toHaveBeenCalled()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Propose rule' }))
-    const again = within(screen.getByRole('region', { name: 'Write a rule' }))
+    const again = form()
     fireEvent.change(again.getByRole('textbox', { name: 'Rule' }), { target: { value: 'Keep my branch.' } })
     fireEvent.click(again.getByRole('combobox', { name: 'Applies to' }))
     fireEvent.click(await screen.findByRole('option', { name: 'One session' }))
@@ -341,8 +350,8 @@ describe('knowledge page, Rules tab', () => {
 
     useStore.setState({ workspaces: { [workspace.id]: workspace }, route: { name: 'knowledge', params: {} } })
     render(<CenterView />)
-    expect(useStore.getState().route.name).toBe('knowledge')
-    expect(screen.queryByRole('heading', { name: 'Knowledge' })).toBeNull()
+    expect(useStore.getState().route).toEqual({ name: 'memory', params: { tab: 'knowledge' } })
+    expect(screen.queryByRole('list', { name: 'Rules' })).toBeNull()
   })
 
   it('asks run.get again at the next read when a session owner lookup failed', async () => {
@@ -394,13 +403,13 @@ describe('knowledge page, Rules tab', () => {
     expect(runGet.mock.calls.filter(([id]) => id === 'run_gone')).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Propose rule' }))
-    const form = within(screen.getByRole('region', { name: 'Write a rule' }))
-    fireEvent.click(form.getByRole('combobox', { name: 'Applies to' }))
+    const dialog = form()
+    fireEvent.click(dialog.getByRole('combobox', { name: 'Applies to' }))
     fireEvent.click(await screen.findByRole('option', { name: 'One session' }))
-    fireEvent.change(form.getByRole('textbox', { name: 'Session id' }), { target: { value: 'run_typo' } })
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Session id' }), { target: { value: 'run_typo' } })
     await waitFor(() => expect(runGet).toHaveBeenCalledWith('run_typo'))
     await storm()
     expect(runGet.mock.calls.filter(([id]) => id === 'run_typo')).toHaveLength(1)
-    expect(form.getByRole('button', { name: 'Propose rule' })).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Propose rule' })).toBeDefined()
   }, 10_000)
 })

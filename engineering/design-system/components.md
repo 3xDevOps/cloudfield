@@ -42,6 +42,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Table | None yet: rows on a card | | [surfaces.md](surfaces.md#tables) |
 | Fold | `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` (`collapsible.tsx`) | | [surfaces.md](surfaces.md#folds) |
 | Panel header | `PaneHeader` (`pane-header.tsx`) | | [surfaces.md](surfaces.md#panels) |
+| Side panel | `SidePanel`, `SidePanelToggle` (`web/src/components/shell/side-panel.tsx`) | `SidePanel`: `label`, `tab` (an icon and the view's name), `actions` | [layout.md](layout.md#main-panel-and-side-panel) |
 | Page body | `PageBody` (`page-body.tsx`) | | [layout.md](layout.md#page-head) |
 | Group heading | `SectionLabel` (`section-label.tsx`) | | [tokens.md](tokens.md#scale) |
 | Dialog | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter` (`dialog.tsx`) | `DialogContent`: `variant` (`center`, `bottom`, `side`), `size` (`sm` 400px, `md` 480px, `lg` 640px) | [surfaces.md](surfaces.md#dialogs) |

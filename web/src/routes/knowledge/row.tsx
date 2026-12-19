@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from 'react'
+import { Clock } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -131,8 +132,8 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
   const canEdit = proposal ? rights.retract : rights.decide
   const canTakeBack = proposal ? rights.retract : rights.decide
   const buttons = mode === 'view' && (
-    <div className="flex shrink-0 flex-wrap gap-2">
-      {proposal && rights.decide && <Button size="sm" variant="primary" disabled={busy} onClick={approve}>Approve</Button>}
+    <div className="flex shrink-0 flex-wrap gap-1.5">
+      {proposal && rights.decide && <Button size="sm" variant="secondary" busy={busy} onClick={approve}>Approve</Button>}
       {!proposal && item.directive && rights.decide && <Button size="sm" variant="ghost" hint="Write a go: a directive that replaces this one by id and lifts it" disabled={busy} onClick={() => open('replace')}>Send a go</Button>}
       {canEdit && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('edit')}>Edit</Button>}
       {canTakeBack && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('withdraw')}>{takeBack}</Button>}
@@ -141,18 +142,20 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
 
   return (
     <li>
-      <article aria-labelledby={`rule-${item.id}`} className="flex min-w-0 flex-col gap-2 px-4 py-3">
+      <article aria-labelledby={`rule-${item.id}`} className="flex min-w-0 flex-col gap-2 rounded-card bg-canvas px-3.5 py-3 shadow-card">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-[1_1_18rem] flex-col gap-1.5">
             {mode === 'edit'
-              ? <Textarea aria-label="Rule text" className="max-h-64 font-code" value={text} rows={Math.min(12, text.split('\n').length + 1)} disabled={busy} onChange={(e) => setText(e.target.value)} />
-              : <pre id={`rule-${item.id}`} className="rounded-control bg-chrome px-2.5 py-2 font-code text-ui-sm break-words whitespace-pre-wrap text-text [tab-size:4]">{item.body}</pre>}
-            <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm text-muted">
+              ? <Textarea aria-label="Rule text" className="max-h-64" value={text} rows={Math.min(12, text.split('\n').length + 1)} disabled={busy} onChange={(e) => setText(e.target.value)} />
+              : <pre id={`rule-${item.id}`} className="font-sans text-ui break-words whitespace-pre-wrap text-text [tab-size:4]">{item.body}</pre>}
+            <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
               <Badge>{scopeLabel(item, names)}</Badge>
-              <span>v{item.version}</span>
+              {item.expires_at && <Badge><Clock aria-hidden />Expires <RelativeTime at={item.expires_at} /></Badge>}
               <span>{provenance(item, names)}</span>
-              {item.expires_at && <span>Expires <RelativeTime at={item.expires_at} /></span>}
-              <span className="font-code text-muted">{item.id}</span>
+              <span className="text-icon-faint">/</span>
+              <span className="tabular-nums">v{item.version}</span>
+              <span className="text-icon-faint">/</span>
+              <span className="font-code">{item.id}</span>
             </p>
             {proposal && !rights.decide && <p className="text-ui-sm text-muted">{waiting(item, names)}</p>}
           </div>
