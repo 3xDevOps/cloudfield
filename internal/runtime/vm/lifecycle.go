@@ -424,7 +424,7 @@ func (e *engine) end(ctx context.Context, key string) error {
 // cut kills every process of key's unit and waits until systemd has seen
 // the unit go.
 func (e *engine) cut(ctx context.Context, key string) error {
-	cgroup := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
+	cgroup := e.cgroup(key)
 	if err := writeCgroup(filepath.Join(cgroup, "cgroup.kill"), "1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: end VM %s: %w", key, err)
 	}

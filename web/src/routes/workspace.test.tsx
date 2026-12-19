@@ -24,10 +24,78 @@ describe('repository page', () => {
     })
     render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
 
-    expect(within(screen.getByRole('region', { name: 'Base branch' })).getByText('main')).toBeDefined()
-    expect(await screen.findByText(/Local-only workspace/)).toBeDefined()
+    const repository = within(screen.getByRole('region', { name: 'Repository' }))
+    expect(await repository.findByText('main')).toBeDefined()
+    expect(repository.getByRole('button', { name: 'Choose from GitHub' })).toBeDefined()
     expect(screen.getByText('$0.50 spent of $5.00, warns at $4.00: within budget. It never stops a session.')).toBeDefined()
     expect(screen.getByText('Only admins may message sessions started by other members.')).toBeDefined()
+  })
+
+  it('uses the selected GitHub account and branch without importing a second workspace', async () => {
+    seed()
+    const repo = { id: 8, full_name: 'team/app', name: 'app', private: true, default_branch: 'trunk', clone_url: 'https://github.com/team/app.git', can_push: true }
+    const source = { enabled: true, generation: 5, source_url: repo.clone_url, auth: 'github' as const, branch: 'release', status: 'pending' as const }
+    const sha = 'a'.repeat(40)
+    const client = fakeApi({
+      githubOAuthStatus: vi.fn(async () => ({ state: 'connected' as const, login: 'alice-gh' })),
+      githubRepositories: vi.fn(async () => ({ account: { id: 7, login: 'alice-gh' }, repositories: [repo] })),
+      workspaceMirrorConfigure: vi.fn(async () => source),
+      workspaceMirrorRefresh: vi.fn(async () => ({ ...source, observed_commit: sha })),
+      workspaceMirrorAdopt: vi.fn(async () => ({ ...source, status: 'ready' as const, observed_commit: sha, accepted_commit: sha })),
+    })
+    render(<WorkspaceView params={{ workspaceId: workspace.id }} client={client} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose from GitHub' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'team/app · Private' }))
+    const branch = screen.getByLabelText('Source branch')
+    expect(branch).toHaveProperty('value', 'trunk')
+    fireEvent.change(branch, { target: { value: 'release' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect and fetch' }))
+    const review = within(await screen.findByRole('dialog', { name: 'Review commit' }))
+    expect(review.getByText(sha)).toBeDefined()
+    expect(client.workspaceMirrorConfigure).toHaveBeenCalledExactlyOnceWith({ workspace_id: workspace.id, branch: 'release', auth: 'github', source_url: repo.clone_url, github_account_id: 7 })
+    expect(client.workspaceMirrorAdopt).not.toHaveBeenCalled()
+    fireEvent.click(review.getByRole('button', { name: 'Use this commit' }))
+    await screen.findByText('Ready for sessions')
+    expect(screen.getByText('release')).toBeDefined()
+    expect(client.workspaceMirrorAdopt).toHaveBeenCalledExactlyOnceWith(workspace.id, 5, sha)
+    expect(client.workspaceImport).not.toHaveBeenCalled()
+  })
+
+  it('does not offer source changes to an admin granted collaborator access', async () => {
+    seed({ workspaces: { [workspace.id]: { ...workspace, role: 'collaborator' } } })
+    render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
+    await screen.findByText(/No remote repository connected/)
+    expect(screen.queryByRole('button', { name: /Choose from GitHub|Use Git URL/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Link local repository' })).toBeDefined()
+  })
+
+  it('sets a separate push destination only on request, without losing a collaborator role', async () => {
+    const source = 'https://github.com/team/app.git'
+    seed({ workspaces: { [workspace.id]: { ...workspace, role: 'collaborator' } } })
+    const client = fakeApi({
+      workspaceMirrorStatus: vi.fn(async () => ({ enabled: true, status: 'ready' as const, source_url: source, branch: 'main', accepted_commit: 'a'.repeat(40) })),
+      workspaceOrigin: vi.fn(async (_id, origin) => ({ ...workspace, origin })),
+    })
+    render(<WorkspaceView params={{ workspaceId: workspace.id }} client={client} />)
+    await screen.findByText('Ready for sessions')
+    fireEvent.click(screen.getByRole('button', { name: 'Set destination' }))
+    const field = screen.getByLabelText('HTTPS clone URL')
+    fireEvent.change(field, { target: { value: 'https://user@example.com/repo.git' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save destination' }))
+    await screen.findByText(/without credentials/)
+    fireEvent.click(screen.getByRole('button', { name: 'Use source URL' }))
+    expect(field).toHaveProperty('value', source)
+    expect(client.workspaceOrigin).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save destination' }))
+    await screen.findByText(source)
+    expect(useStore.getState().workspaces[workspace.id].role).toBe('collaborator')
+    expect(client.workspaceOrigin).toHaveBeenCalledExactlyOnceWith(workspace.id, source)
+    expect(client.workspaceMirrorConfigure).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Change destination' }))
+    fireEvent.change(screen.getByLabelText('HTTPS clone URL'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove destination' }))
+    await screen.findByRole('button', { name: 'Set destination' })
+    expect(client.workspaceOrigin).toHaveBeenLastCalledWith(workspace.id, '')
   })
 
   it('opens the budget dialog for an admin', async () => {

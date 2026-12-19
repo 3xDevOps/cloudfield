@@ -66,6 +66,10 @@ func TestDailyStopRejectsANewTerminalTab(t *testing.T) {
 			if err := e.pty.StopSession(t.Context(), tab); err != nil {
 				t.Fatal(err)
 			}
+			// The fake PTY marks the tab ended when its reader sees EOF.
+			waitFor(t, "the old logs tab to close", func() bool {
+				return !slices.Contains(e.pty.ActiveSessions(terminalPrefix(e.member.ID)), tab)
+			})
 		}
 		card, err := e.sched.TerminalStatus(t.Context(), e.member.ID)
 		if err != nil {

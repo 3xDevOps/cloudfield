@@ -283,6 +283,54 @@ var consoleSignIns = map[string]map[string]string{
 	},
 }
 
+const mcpOnly = `{"mcpOAuth":{"tools":{"accessToken":"fixture-mcp"}}}`
+
+func TestClaudeShareNeedsASubscriptionBesideMCP(t *testing.T) {
+	t.Parallel()
+	for name, files := range consoleSignIns {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newShareEnv(t, nil)
+			for rel, body := range files {
+				writeHomeFile(t, e.ownerHome, rel, body)
+			}
+			writeHomeFile(t, e.ownerHome, claudeLogin, mcpOnly)
+			state, _, err := e.sched.CheckSharedLaunch(t.Context(), e.member.ID, e.owner.ID, "claude")
+			if err != nil || state != SharedLoginMissing {
+				t.Fatalf("share with only MCP credentials = %v, %v; want missing", state, err)
+			}
+			if _, err := e.launch(t, "claude"); err == nil || !strings.Contains(err.Error(), "sharing needs a subscription login") || e.containerCount() != 0 {
+				t.Fatalf("launch = %v; want a refusal before starting a sandbox", err)
+			}
+			writeHomeFile(t, e.ownerHome, claudeLogin, `{"mcpOAuth":{},"claudeAiOauth":{"accessToken":"fixture-access"}}`)
+			if _, err := e.launch(t, "claude"); err != nil {
+				t.Fatalf("share with a subscription beside MCP: %v", err)
+			}
+		})
+	}
+}
+
+func TestRefusalOnALostShareDoesNotSignOutTheConsoleOwner(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newFallbackEnv(t, enhancedClaude)
+	e.share(t)
+	rt.fixture.RefuseNext = new(atomic.Int32)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, run.ID)
+	writeHomeFile(t, e.ownerHome, claudeLogin, mcpOnly)
+	writeHomeFile(t, e.ownerHome, ".claude.json", `{"primaryApiKey":"fixture-key"}`)
+	rt.fixture.RefuseNext.Store(1)
+	refuse(t, e.testEnv, run.ID)
+	waitItems(t, e.sched, run.ID, "why the shared login cannot sign in", noticed("Sign-in refused", "sharing needs a subscription login"))
+	profile, _ := harness.Lookup("claude")
+	if problem, _, err := e.sched.LoginProblem(e.owner.ID, e.owner.ID, "claude", profile); err != nil || problem != "" {
+		t.Fatalf("owner's Console login after the borrower's refusal = %q, %v", problem, err)
+	}
+}
+
 // A member whose agent was refused for want of a sign-in, and who then
 // signs in through the Anthropic Console, is no longer told the agent
 // refused.

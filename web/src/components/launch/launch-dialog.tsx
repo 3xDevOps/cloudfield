@@ -45,7 +45,7 @@ import { cn, focusRing, randomID, surface } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useCommandName, useIsAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
+import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { maxLaunchWidth, minLaunchWidth } from '@/store/ui'
@@ -200,7 +200,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
   const [holdingFreed, setHoldingFreed] = useState(false)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
-  const isAdmin = useIsAdmin()
+  const isAdmin = useIsWorkspaceAdmin(unadopted?.workspace)
   const cli = useCommandName()
   const [launching, setLaunching] = useState(false)
   const late = usePastDeadline(launching)
@@ -656,7 +656,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
       )) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
-        : <span className="text-ui-sm text-text">Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.</span>)}
+        : <span className="text-ui-sm text-text">Ask a workspace admin to open Workspace settings → Repository → Review commit.</span>)}
     >
       {unadopted && error.endsWith(' ' + unadopted.command) ? error.slice(0, -unadopted.command.length - 1) : error}
       {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}

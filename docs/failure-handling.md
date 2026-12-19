@@ -1460,8 +1460,10 @@ check that it is the upstream commit you expect on <branch>, then run:
 
 Compare `<sha>` with the upstream branch, for example with
 `git ls-remote <source> <branch>`, before you adopt it. In the dashboard the
-same step is **Repository → Advanced → Review source mirror → Adopt
-candidate**.
+same step is **Workspace settings → Repository → Review commit → Use this
+commit**. If the commit changed, click **Check status** and review the latest
+commit before accepting it. If the fetch failed, choose **Finish setup → Retry
+fetch** instead of reconnecting the repository.
 
 An upstream that was rewritten or diverged stays held (`rewritten` or
 `diverged`) until an admin reviews it and adopts the new revision with
