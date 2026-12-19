@@ -1,0 +1,552 @@
+package gitengine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+)
+
+// captureManifest is one checkout's files as a stopped sandbox held them:
+// Tree is git add -A over a copy of its index, on Head. Checkouts is every
+// checkout of the session, so one manifest shows whether a set is whole,
+// and Carry the manifest of the git work listed beside it.
+type captureManifest struct {
+	artifact.Capture
+	Checkout  domain.RunID       `json:"checkout"`
+	Checkouts []domain.RunID     `json:"checkouts"`
+	Workspace domain.WorkspaceID `json:"workspace"`
+	Base      string             `json:"base"`
+	Head      carriedRef         `json:"head"`
+	Tree      string             `json:"tree"`
+	Carry     string             `json:"carry"`
+}
+
+const (
+	// capturePins, in a session's private archive, holds under each capture
+	// manifest's digest its tree and, once a release built it, its commit.
+	capturePins   = "refs/aether/capture/"
+	captureTree   = "/tree"
+	captureCommit = "/commit"
+	// carryFinal, among a carry's pins, is the commit a release made of the
+	// capture the carry was listed in: the next checkout's carried HEAD.
+	carryFinal = "/final"
+)
+
+var (
+	errCaptureChanged = errors.New("the checkout changed while it was captured")
+	// ErrCaptureStale refuses a proof that a later capture or carry of the
+	// same checkout replaced.
+	ErrCaptureStale = errors.New("gitengine: a later capture replaced this proof")
+	// ErrNoCapturedCommit refuses a fetch from a released session that left
+	// no commit for the receipt shown.
+	ErrNoCapturedCommit = errors.New("gitengine: the released session left no commit for this receipt")
+)
+
+func capturePrefix(key domain.RunID) string {
+	return capturePins + string(key) + "/"
+}
+
+func captureDir(archive string, key domain.RunID) string {
+	return filepath.Join(archive, "capture", string(key))
+}
+
+// captureCheckouts is run's recorded inventory: its own checkout, then each
+// extra repository's, with the workspace of each.
+func captureCheckouts(run *domain.Run) ([]domain.RunID, map[domain.RunID]domain.WorkspaceID, error) {
+	keys := []domain.RunID{run.ID}
+	workspaces := map[domain.RunID]domain.WorkspaceID{run.ID: run.WorkspaceID}
+	for _, extra := range run.Extras {
+		if _, dup := workspaces[extra.Key]; dup || extra.Key == "" {
+			return nil, nil, fmt.Errorf("gitengine: session %s has an invalid checkout inventory", run.ID)
+		}
+		keys = append(keys, extra.Key)
+		workspaces[extra.Key] = extra.WorkspaceID
+	}
+	return keys, workspaces, nil
+}
+
+func sameCapture(a, b artifact.Capture) bool {
+	return a.Run == b.Run && a.Generation == b.Generation && a.Wake == b.Wake && a.At.Equal(b.At) && a.Live == b.Live && a.Clean == b.Clean
+}
+
+func receiptDigest(digest string) (d artifact.Digest, err error) {
+	return d, d.UnmarshalText([]byte(digest))
+}
+
+// CaptureWork copies, for each checkout of run, the tree of its files and
+// its git work into the session's private archive, and returns a tree and a
+// carry proof for each: candidates, which only a durable record with the
+// same sandbox state makes receipts. The caller holds the session's
+// processes still. Nothing is committed and no ref or index of a checkout
+// is written. Any checkout that cannot be proven returns no proofs.
+func (e *Engine) CaptureWork(ctx context.Context, run *domain.Run, c artifact.Capture) ([]artifact.Receipt, error) {
+	if !e.cfg.CarryGitWork {
+		return nil, fmt.Errorf("gitengine: capture session %s: this server does not carry git work", run.ID)
+	}
+	if c.Run != run.ID || c.Generation != run.VMGeneration || c.Generation < 0 || c.Wake == 0 || c.At.IsZero() || c.Live {
+		return nil, fmt.Errorf("gitengine: capture session %s: the capture does not name its stopped sandbox", run.ID)
+	}
+	c.At = c.At.UTC()
+	keys, workspaces, err := captureCheckouts(run)
+	if err != nil {
+		return nil, err
+	}
+	var receipts []artifact.Receipt
+	for _, key := range keys {
+		proofs, captureErr := e.captureCheckout(ctx, key, workspaces[key], keys, c)
+		if captureErr != nil {
+			return nil, fmt.Errorf("gitengine: capture checkout %s: %w", key, captureErr)
+		}
+		receipts = append(receipts, proofs...)
+	}
+	return receipts, ctx.Err()
+}
+
+// stageCapture stages key's checkout as a commit of its files would, over a
+// copy of its index, and installs nothing.
+func (e *Engine) stageCapture(ctx context.Context, key domain.RunID, meta runMeta) (guest.CommitStage, error) {
+	var stage guest.CommitStage
+	if meta.VM {
+		g, err := e.vmGit(ctx, key)
+		if err != nil {
+			return stage, err
+		}
+		if stage, err = g.StageCommit(ctx, string(key)); err != nil {
+			return stage, vmErr(err)
+		}
+	} else {
+		tree, head, before, err := e.StageCommit(ctx, key)
+		if err != nil {
+			return stage, err
+		}
+		stage = guest.CommitStage{Tree: tree, Head: head, Index: before.Tree, IndexError: before.Problem}
+	}
+	if stage.IndexError != "" {
+		return stage, fmt.Errorf("%w: %s", ErrStagingUnkept, stage.IndexError)
+	}
+	for _, id := range []string{stage.Tree, stage.Head, stage.Index} {
+		if !validObjectID(id) {
+			return stage, fmt.Errorf("%w: session %s staged %q", ErrInvalidObjectID, key, id)
+		}
+	}
+	return stage, nil
+}
+
+func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domain.WorkspaceID, keys []domain.RunID, c artifact.Capture) ([]artifact.Receipt, error) {
+	meta, err := e.readRunMeta(key)
+	if err != nil {
+		return nil, err
+	}
+	if meta.Workspace != ws || meta.Spare {
+		return nil, errors.New("workspace or checkout changed")
+	}
+	repo, err := e.existingRepoPath(ws)
+	if err != nil {
+		return nil, err
+	}
+	found, checked, err := e.uncarried(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if !checked {
+		return nil, errors.New("its checkout could not be listed")
+	}
+	for _, w := range found {
+		if !slices.Contains(carriedKinds, w.Kind) {
+			return nil, fmt.Errorf("it holds work no carry takes: %s", describeUncarried(w))
+		}
+	}
+	stage, err := e.stageCapture(ctx, key, meta)
+	if err != nil {
+		return nil, err
+	}
+	// As a commit of the files records it: the index when the files' tree
+	// is another, else what an earlier commit on this HEAD found.
+	listed := meta
+	switch {
+	case stage.Index != stage.Tree:
+		listed.Staged = stage.Index
+	case stage.Head != meta.StagedHead:
+		listed.Staged = ""
+	}
+	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c)
+	if err != nil {
+		return nil, err
+	}
+	if work.Head.ID != stage.Head {
+		return nil, errCaptureChanged
+	}
+	archive := savedRepo(repo, vmOf(key))
+	lock := e.repoLock(ws)
+	lock.RLock()
+	defer lock.RUnlock()
+	headTree, err := e.git(ctx, archive, "rev-parse", "--verify", stage.Head+"^{tree}")
+	if err != nil {
+		return nil, err
+	}
+	var packed int64
+	if stage.Tree != headTree {
+		bound, boundErr := e.carryBound(ctx, repo, meta)
+		if boundErr != nil {
+			return nil, boundErr
+		}
+		// A have that is a commit leaves none of its tree out of a pack
+		// of a tree, so the have is HEAD's tree itself.
+		if packed, err = e.saveBranchPack(ctx, key, meta, archive, []string{stage.Tree}, []string{headTree}, bound, false); err != nil {
+			return nil, err
+		}
+	}
+	m := captureManifest{Capture: c, Checkout: key, Checkouts: keys, Workspace: ws, Base: meta.Base, Head: work.Head, Tree: stage.Tree, Carry: carry.Digest}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	if _, err = e.git(ctx, archive, "update-ref", capturePrefix(key)+digest+captureTree, stage.Tree); err != nil {
+		return nil, err
+	}
+	dir := captureDir(archive, key)
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err = writeDurable(filepath.Join(dir, digest+".json"), data); err != nil {
+		return nil, err
+	}
+	if _, err = e.verifiedCapture(ctx, key, archive, digest); err != nil {
+		return nil, err
+	}
+	// The pack can take long. Processes that ran meanwhile leave no proof.
+	again, err := e.stageCapture(ctx, key, meta)
+	if err != nil {
+		return nil, err
+	}
+	if again != stage {
+		return nil, errCaptureChanged
+	}
+	if err = writeDurable(filepath.Join(dir, carryLatest), []byte(digest)); err != nil {
+		return nil, err
+	}
+	if err = e.pruneArchive(ctx, archive, capturePrefix(key), dir, digest); err != nil {
+		return nil, err
+	}
+	carried, err := receiptDigest(carry.Digest)
+	if err != nil {
+		return nil, err
+	}
+	proof := artifact.Receipt{Run: c.Run, Generation: c.Generation, Wake: c.Wake, Checkout: key, At: c.At, Clean: c.Clean}
+	tree, held := proof, proof
+	tree.Kind, tree.Manifest, tree.Size = "tree", artifact.Digest(sum), packed+int64(len(data))
+	held.Kind, held.Manifest, held.Size = "carry", carried, carry.Size
+	return []artifact.Receipt{tree, held}, nil
+}
+
+// readCapture reads key's capture digest from archive when its bytes hash
+// to the digest.
+func readCapture(archive string, key domain.RunID, digest string) (m captureManifest, err error) {
+	data, err := os.ReadFile(filepath.Join(captureDir(archive, key), digest+".json"))
+	if err != nil {
+		return m, err
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != digest {
+		return m, errors.New("its manifest does not hash to its digest")
+	}
+	if err = json.Unmarshal(data, &m); err != nil {
+		return m, err
+	}
+	if m.Checkout != key || !validObjectID(m.Tree) || !validObjectID(m.Head.ID) {
+		return m, fmt.Errorf("its manifest is not of checkout %s", key)
+	}
+	return m, nil
+}
+
+// verifiedCapture reads key's capture digest from archive and returns it
+// once a new reader, which borrows the archive alone, finds that the
+// manifest is the one the digest names, that the archive pins its tree and
+// holds every object of it, and that its carry is of the same capture and
+// HEAD and verifies too.
+func (e *Engine) verifiedCapture(ctx context.Context, key domain.RunID, archive, digest string) (captureManifest, error) {
+	fail := func(err error) (captureManifest, error) {
+		return captureManifest{}, fmt.Errorf("gitengine: verify the capture %s of session %s: %w", digest, key, err)
+	}
+	m, err := readCapture(archive, key, digest)
+	if err != nil {
+		return fail(err)
+	}
+	pinned, err := e.refTip(ctx, archive, capturePrefix(key)+digest+captureTree)
+	if err != nil {
+		return fail(err)
+	}
+	if pinned != m.Tree {
+		return fail(fmt.Errorf("the archive does not hold tree %s under the capture", m.Tree))
+	}
+	work, err := e.verifiedCarry(ctx, key, archive, m.Carry)
+	if err != nil {
+		return fail(err)
+	}
+	if work.Capture == nil || !sameCapture(*work.Capture, m.Capture) || work.Head != m.Head || work.Base != m.Base {
+		return fail(errors.New("its carry is of another capture"))
+	}
+	reader, err := e.archiveReader(ctx, key, archive)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = os.RemoveAll(reader) }()
+	if kind := e.objectType(ctx, reader, m.Tree); kind != "tree" {
+		return fail(fmt.Errorf("%s is a %q, not a tree", m.Tree, kind))
+	}
+	if _, err = e.gitInput(ctx, reader, append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1"), []byte(m.Tree+"\n"), "rev-list", "--objects", "--quiet", "--stdin"); err != nil {
+		return fail(err)
+	}
+	return m, nil
+}
+
+// captured is one checkout's proof as PublishCaptured validated it.
+type captured struct {
+	key           domain.RunID
+	meta          runMeta
+	repo, archive string
+	digest        string
+	m             captureManifest
+}
+
+// PublishCaptured releases what CaptureWork proved, with no sandbox: for
+// each checkout of run it builds, from the stored tree, the commit a
+// commit of the files would have made on the captured HEAD, signed with
+// signingKey when one is given, and moves the session's branch to it only
+// forward from the tip it reads. A branch that moved elsewhere or is gone
+// is not written: the commit stays in the private archive, and the
+// session's next checkout gets it as its carried HEAD. It returns the
+// commit of run's own checkout, the same one however often it runs.
+// receipts must be one tree and one carry proof of every checkout, all of
+// one capture that is still each checkout's latest; otherwise nothing is
+// built or published.
+func (e *Engine) PublishCaptured(ctx context.Context, run *domain.Run, receipts []artifact.Receipt, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+	fail := func(err error) (string, error) {
+		return "", fmt.Errorf("gitengine: publish the capture of session %s: %w", run.ID, err)
+	}
+	keys, workspaces, err := captureCheckouts(run)
+	if err != nil {
+		return "", err
+	}
+	if len(receipts) != 2*len(keys) {
+		return fail(errors.New("the proof does not hold one tree and one carry of each checkout"))
+	}
+	proofs := make(map[domain.RunID]map[string]artifact.Receipt, len(keys))
+	first := receipts[0]
+	for _, r := range receipts {
+		if r.Run != run.ID || r.Generation != run.VMGeneration || r.Wake == 0 || r.Generation != first.Generation || r.Wake != first.Wake || !r.At.Equal(first.At) || r.Clean != first.Clean {
+			return fail(errors.New("a proof is not of the session's captured sandbox"))
+		}
+		if _, known := workspaces[r.Checkout]; !known || r.Kind != "tree" && r.Kind != "carry" {
+			return fail(fmt.Errorf("unexpected %q proof of checkout %q", r.Kind, r.Checkout))
+		}
+		if proofs[r.Checkout] == nil {
+			proofs[r.Checkout] = make(map[string]artifact.Receipt, 2)
+		}
+		if _, dup := proofs[r.Checkout][r.Kind]; dup {
+			return fail(fmt.Errorf("repeated %s proof of checkout %s", r.Kind, r.Checkout))
+		}
+		proofs[r.Checkout][r.Kind] = r
+	}
+	var checkouts []captured
+	for _, key := range keys {
+		if len(proofs[key]) != 2 {
+			return fail(fmt.Errorf("incomplete proof of checkout %s", key))
+		}
+		c, loadErr := e.loadCaptured(ctx, key, workspaces[key], keys, proofs[key]["tree"], proofs[key]["carry"])
+		if loadErr != nil {
+			return fail(fmt.Errorf("checkout %s: %w", key, loadErr))
+		}
+		checkouts = append(checkouts, c)
+	}
+	var commits []string
+	for _, c := range checkouts {
+		commit, commitErr := e.capturedCommit(ctx, c, message, author, signingKey)
+		if commitErr != nil {
+			return fail(fmt.Errorf("checkout %s: %w", c.key, commitErr))
+		}
+		commits = append(commits, commit)
+	}
+	for i, c := range checkouts {
+		if err = e.publishCapturedCommit(ctx, c, commits[i]); errors.Is(err, errBranchMoved) {
+			if c.meta, err = e.readRunMeta(c.key); err == nil {
+				err = e.publishCapturedCommit(ctx, c, commits[i])
+			}
+		}
+		if err != nil {
+			return fail(fmt.Errorf("checkout %s: %w", c.key, err))
+		}
+	}
+	return commits[0], ctx.Err()
+}
+
+// loadCaptured checks the stored manifests the two proofs of key name
+// against the proofs, the session's inventory and what the archive now
+// names as the checkout's latest.
+func (e *Engine) loadCaptured(ctx context.Context, key domain.RunID, ws domain.WorkspaceID, keys []domain.RunID, tree, carry artifact.Receipt) (captured, error) {
+	c := captured{key: key, digest: hex.EncodeToString(tree.Manifest[:])}
+	var err error
+	if c.meta, err = e.readRunMeta(key); err != nil {
+		return c, err
+	}
+	if c.meta.Workspace != ws || c.meta.Spare {
+		return c, errors.New("workspace or checkout changed")
+	}
+	if c.repo, err = e.existingRepoPath(ws); err != nil {
+		return c, err
+	}
+	c.archive = savedRepo(c.repo, vmOf(key))
+	for dir, digest := range map[string]string{captureDir(c.archive, key): c.digest, carryDir(c.archive, key): hex.EncodeToString(carry.Manifest[:])} {
+		latest, readErr := os.ReadFile(filepath.Join(dir, carryLatest))
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return c, readErr
+		}
+		if strings.TrimSpace(string(latest)) != digest {
+			return c, ErrCaptureStale
+		}
+	}
+	if c.m, err = e.verifiedCapture(ctx, key, c.archive, c.digest); err != nil {
+		return c, err
+	}
+	proved := artifact.Capture{Run: tree.Run, Generation: tree.Generation, Wake: tree.Wake, At: tree.At, Clean: tree.Clean}
+	switch {
+	case !sameCapture(c.m.Capture, proved):
+		return c, errors.New("its manifest is of another capture")
+	case !slices.Equal(c.m.Checkouts, keys) || c.m.Workspace != ws || c.m.Base != c.meta.Base:
+		return c, errors.New("its manifest is of another inventory")
+	case c.m.Carry != hex.EncodeToString(carry.Manifest[:]):
+		return c, errors.New("its tree and carry proofs are of different captures")
+	}
+	return c, nil
+}
+
+// capturedCommit is the commit of c's tree on its captured HEAD, or that
+// HEAD when the files were its own. The archive records it under the
+// capture before anything is published, so a repeat builds no second one.
+func (e *Engine) capturedCommit(ctx context.Context, c captured, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+	ref := capturePrefix(c.key) + c.digest + captureCommit
+	commit, err := e.refTip(ctx, c.archive, ref)
+	if err != nil {
+		return "", err
+	}
+	if commit == "" {
+		headTree, treeErr := e.git(ctx, c.archive, "rev-parse", "--verify", c.m.Head.ID+"^{tree}")
+		if treeErr != nil {
+			return "", treeErr
+		}
+		if commit = c.m.Head.ID; headTree != c.m.Tree {
+			if commit, _, err = e.commitTree(ctx, c.archive, c.m.Tree, []string{c.m.Head.ID}, message, author, "", signingKey); err != nil {
+				return "", err
+			}
+		}
+		if _, err = e.git(ctx, c.archive, "update-ref", ref, commit, zeroObjectID); err != nil {
+			// A release that ran beside this one recorded its commit first.
+			if commit, _ = e.refTip(ctx, c.archive, ref); commit == "" {
+				return "", err
+			}
+		}
+	}
+	_, err = e.git(ctx, c.archive, "update-ref", carryPrefix(c.key)+c.m.Carry+carryFinal, commit)
+	return commit, err
+}
+
+// publishCapturedCommit moves c's branch from the tip it reads to commit
+// when that is a fast-forward, with the objects the workspace repository
+// lacks. It leaves a branch that is gone or holds other work as it is.
+func (e *Engine) publishCapturedCommit(ctx context.Context, c captured, commit string) error {
+	_, ref, err := publishRefs(c.key, c.meta)
+	if err != nil {
+		return err
+	}
+	tip, err := e.refTip(ctx, c.repo, ref)
+	if err != nil {
+		return err
+	}
+	// The archive borrows the workspace repository, so it holds both.
+	if tip == "" || tip == commit || !e.isAncestor(ctx, c.archive, tip, commit) {
+		return nil
+	}
+	bound, err := e.workspaceBound(ctx, c.repo, defaultPublishBound)
+	if err != nil {
+		return err
+	}
+	after, err := e.publishPack(ctx, c.key, c.meta.Workspace, c.repo, c.archive, ref, commit, tip, bound, true, true)
+	if err != nil {
+		// A branch that moved under the publish keeps its new tip.
+		if now, tipErr := e.refTip(ctx, c.repo, ref); tipErr == nil && now != tip {
+			return nil
+		}
+		return err
+	}
+	e.forgetRefusal(c.key)
+	if after != tip {
+		e.publishBranch(ctx, c.key, tip, after)
+	}
+	return nil
+}
+
+// FetchCaptured copies into run into's checkout, as ref, the commit a
+// release recorded for receipt, the tree proof of a released session's
+// checkout in workspace ws: from the session's branch while it holds the
+// commit, else from the session's private archive. With no such commit it
+// fails with ErrNoCapturedCommit and the reason.
+func (e *Engine) FetchCaptured(ctx context.Context, ws domain.WorkspaceID, receipt artifact.Receipt, into domain.RunID, ref string) (string, error) {
+	dst, err := e.readRunMeta(into)
+	if err != nil {
+		return "", err
+	}
+	if dst.Workspace != ws {
+		return "", fmt.Errorf("gitengine: session %s is not in workspace %s", into, ws)
+	}
+	repo, err := e.existingRepoPath(ws)
+	if err != nil {
+		return "", err
+	}
+	key, digest := receipt.Checkout, hex.EncodeToString(receipt.Manifest[:])
+	refuse := func(why string) (string, error) {
+		return "", fmt.Errorf("%w: fetch checkout %q of session %s into session %s: %s", ErrNoCapturedCommit, key, receipt.Run, into, why)
+	}
+	if receipt.Kind != "tree" || key == "" || vmOf(key) != receipt.Run {
+		return refuse("the receipt is not a tree proof of that session")
+	}
+	archive := savedRepo(repo, receipt.Run)
+	if !isBareRepo(archive) {
+		return refuse("the session has no private archive in this workspace")
+	}
+	commit, err := e.refTip(ctx, archive, capturePrefix(key)+digest+captureCommit)
+	if err != nil {
+		return "", err
+	}
+	if commit == "" {
+		return refuse("no release recorded a commit for the receipt")
+	}
+	source := archive
+	if held, _ := e.git(ctx, repo, "--no-replace-objects", "for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit, "refs/heads/"); held != "" {
+		source = repo
+	} else {
+		m, readErr := readCapture(archive, key, digest)
+		if readErr != nil {
+			return refuse(readErr.Error())
+		}
+		walk := commit + "\n"
+		if validObjectID(m.Base) {
+			walk += "^" + m.Base + "\n"
+		}
+		if _, err = e.gitInput(ctx, archive, append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1"), []byte(walk), "rev-list", "--objects", "--quiet", "--stdin"); err != nil {
+			return refuse("no branch of the workspace holds " + commit + ", and the archive no longer holds all of it: " + err.Error())
+		}
+	}
+	return e.fetchCommit(ctx, repo, source, commit, commit, into, dst, ref)
+}

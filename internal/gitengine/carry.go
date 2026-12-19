@@ -17,6 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -46,6 +47,9 @@ type carryManifest struct {
 	// WorktreeStaged is, by linked worktree, the tree of its own index
 	// when the commit made of its files holds another.
 	WorktreeStaged []carriedRef `json:"worktree_staged,omitempty"`
+	// Capture is the stopped sandbox a capture listed this work in. Such a
+	// manifest is written even for a checkout at its fork point.
+	Capture *artifact.Capture `json:"capture,omitempty"`
 }
 
 const (
@@ -84,7 +88,7 @@ var operationHeads = []string{
 // session moved is carried even alone, since its branch in the workspace
 // repository can be deleted.
 func (m carryManifest) empty() bool {
-	return len(m.Refs)+len(m.Stashes)+len(m.Worktrees)+len(m.Operations) == 0 && m.Staged == "" && m.Head.ID == m.Base
+	return len(m.Refs)+len(m.Stashes)+len(m.Worktrees)+len(m.Operations) == 0 && m.Staged == "" && m.Head.ID == m.Base && m.Capture == nil
 }
 
 // ids are the objects m names, each once, in the manifest's order.
@@ -397,9 +401,9 @@ func manifestOf(key domain.RunID, base string, held map[string]string, l guest.C
 // the checkout's carry once a reader that borrows only the archive resolves
 // every object it names. A checkout in a VM is listed by its guest. A
 // checkout with no such work, still at its fork point, forgets its carry,
-// and nil is returned.
+// and nil is returned. A capture is bound into the manifest it returns.
 // Nothing a carry holds enters repo under any ref.
-func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMeta, repo string) (*Carry, error) {
+func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMeta, repo string, capture *artifact.Capture) (carryManifest, *Carry, error) {
 	run, _ := domain.ParentRun(key)
 	archive := savedRepo(repo, run)
 	dir := carryDir(archive, key)
@@ -424,6 +428,7 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 			return carryManifest{}, err
 		}
 		m, err := manifestOf(key, meta.Base, held, listing)
+		m.Capture = capture
 		if m.Staged = meta.Staged; err == nil && m.Staged != "" && !validObjectID(m.Staged) {
 			err = fmt.Errorf("gitengine: session %s staged %q, not a tree", key, m.Staged)
 		}
@@ -431,7 +436,7 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	}
 	m, err := list()
 	if err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	if m.empty() {
 		// With nothing of its own, the session's next checkout still needs
@@ -442,43 +447,40 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 			_, err = e.git(ctx, repo, "update-ref", savedBaseRef(run, meta.Base), meta.Base)
 			lock.RUnlock()
 			if err != nil {
-				return nil, fmt.Errorf("gitengine: keep the fork point of session %s: %w", key, err)
+				return carryManifest{}, nil, fmt.Errorf("gitengine: keep the fork point of session %s: %w", key, err)
 			}
 		}
-		return nil, e.pruneCarries(ctx, archive, key, "")
+		return carryManifest{}, nil, e.pruneCarries(ctx, archive, key)
 	}
 	data, err := json.Marshal(m)
 	if err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	limit := maxCarryManifest
 	if meta.VM {
 		limit = maxVMCarryManifest
 	}
 	if len(data) > limit {
-		return nil, fmt.Errorf("gitengine: the git work of session %s lists more than %d bytes of names", key, limit)
+		return carryManifest{}, nil, fmt.Errorf("gitengine: the git work of session %s lists more than %d bytes of names", key, limit)
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
-	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
+	bound, err := e.carryBound(ctx, repo, meta)
 	if err != nil {
-		return nil, err
-	}
-	if meta.VM {
-		bound = min(bound, maxVMHistoryBytes)
+		return carryManifest{}, nil, err
 	}
 	lock := e.repoLock(meta.Workspace)
 	lock.RLock()
 	defer lock.RUnlock()
 	if err = e.openSavedRepo(ctx, key, run, meta, repo, archive); err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	// What the archive already holds of this session is left out of the
 	// pack, as the fork point is.
 	haves := []string{meta.Base}
 	saved, err := e.git(ctx, archive, "for-each-ref", "--format=%(objectname) %(objecttype)", savedRoot)
 	if err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	for line := range strings.SplitSeq(saved, "\n") {
 		if id, kind, _ := strings.Cut(line, " "); kind == "commit" && !slices.Contains(haves, id) {
@@ -488,56 +490,74 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	ids := m.ids()
 	packed, err := e.saveBranchPack(ctx, key, meta, archive, ids, haves, bound, false)
 	if err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	var pins strings.Builder
 	for i, id := range ids {
 		pins.WriteString("update " + carryPrefix(key) + digest + "/" + strconv.Itoa(i) + "\x00" + id + "\x00\x00")
 	}
 	if _, err = e.gitInput(ctx, archive, e.gitEnv(), []byte(pins.String()), "update-ref", "--stdin", "-z"); err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	if err = writeDurable(filepath.Join(dir, digest+".json"), data); err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	if _, err = e.verifiedCarry(ctx, key, archive, digest); err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	// The pack can take long enough for the session's processes to move a
 	// ref or leave more work. Never retire the checkout on the earlier
 	// listing.
 	again, err := list()
 	if err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
 	if after, marshalErr := json.Marshal(again); marshalErr != nil || string(after) != string(data) {
-		return nil, errors.New("gitengine: the checkout changed while its git work was carried")
+		return carryManifest{}, nil, errors.New("gitengine: the checkout changed while its git work was carried")
 	}
 	if err = writeDurable(filepath.Join(dir, carryLatest), []byte(digest)); err != nil {
-		return nil, err
+		return carryManifest{}, nil, err
 	}
-	if err = e.pruneCarries(ctx, archive, key, digest); err != nil {
-		return nil, err
+	if err = e.pruneArchive(ctx, archive, carryPrefix(key), dir, digest); err != nil {
+		return carryManifest{}, nil, err
 	}
-	return &Carry{Digest: digest, Size: packed + int64(len(data))}, nil
+	return m, &Carry{Digest: digest, Size: packed + int64(len(data))}, nil
 }
 
 func carryPrefix(key domain.RunID) string {
 	return carryPins + string(key) + "/"
 }
 
-// pruneCarries drops superseded manifests and pins, including pins left by
+// carryBound is the most one pack into a session's archive beside repo may
+// hold.
+func (e *Engine) carryBound(ctx context.Context, repo string, meta runMeta) (int64, error) {
+	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
+	if meta.VM {
+		bound = min(bound, maxVMHistoryBytes)
+	}
+	return bound, err
+}
+
+// pruneCarries drops every carry and capture of key from archive.
+func (e *Engine) pruneCarries(ctx context.Context, archive string, key domain.RunID) error {
+	return errors.Join(
+		e.pruneArchive(ctx, archive, carryPrefix(key), carryDir(archive, key), ""),
+		e.pruneArchive(ctx, archive, capturePrefix(key), captureDir(archive, key), ""),
+	)
+}
+
+// pruneArchive drops, from the manifests in dir and the pins under prefix
+// in archive, all but those of the digest keep, including pins left by
 // interrupted writes. A session's saved branches have their own namespace.
-func (e *Engine) pruneCarries(ctx context.Context, archive string, key domain.RunID, keep string) error {
+func (e *Engine) pruneArchive(ctx context.Context, archive, prefix, dir, keep string) error {
 	if _, err := os.Stat(archive); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	prefix := carryPrefix(key)
 	refs, err := e.git(ctx, archive, "for-each-ref", "--format=%(refname)", prefix)
 	if err != nil {
 		return err
@@ -548,7 +568,6 @@ func (e *Engine) pruneCarries(ctx context.Context, archive string, key domain.Ru
 			deletes = append(deletes, "delete "+ref)
 		}
 	}
-	dir := carryDir(archive, key)
 	if keep == "" {
 		if err = os.RemoveAll(dir); err != nil {
 			return err
@@ -654,21 +673,11 @@ func (e *Engine) verifiedCarry(ctx context.Context, key domain.RunID, archive, d
 			return fail(fmt.Errorf("the archive does not hold object %q under the carry", id))
 		}
 	}
-	reader, err := os.MkdirTemp(filepath.Dir(archive), "carry-reader-")
+	reader, err := e.archiveReader(ctx, key, archive)
 	if err != nil {
 		return fail(err)
 	}
 	defer func() { _ = os.RemoveAll(reader) }()
-	format, err := e.git(ctx, archive, "rev-parse", "--show-object-format")
-	if err != nil {
-		return fail(err)
-	}
-	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, reader); err != nil {
-		return fail(err)
-	}
-	if _, err = borrowObjects(reader, filepath.Join(archive, "objects"), key); err != nil {
-		return fail(err)
-	}
 	walk := strings.Join(ids, "\n") + "\n"
 	if validObjectID(m.Base) {
 		walk += "^" + m.Base + "\n"
@@ -679,8 +688,29 @@ func (e *Engine) verifiedCarry(ctx context.Context, key domain.RunID, archive, d
 	return m, nil
 }
 
+// archiveReader makes a new repository beside archive that borrows the
+// archive's objects alone, for the caller to read with and remove.
+func (e *Engine) archiveReader(ctx context.Context, key domain.RunID, archive string) (string, error) {
+	reader, err := os.MkdirTemp(filepath.Dir(archive), "carry-reader-")
+	if err != nil {
+		return "", err
+	}
+	format, err := e.git(ctx, archive, "rev-parse", "--show-object-format")
+	if err == nil {
+		_, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, reader)
+	}
+	if err == nil {
+		_, err = borrowObjects(reader, filepath.Join(archive, "objects"), key)
+	}
+	if err != nil {
+		return "", errors.Join(err, os.RemoveAll(reader))
+	}
+	return reader, nil
+}
+
 // latestCarry is key's newest verified carry in the archive beside repo and
-// its digest, which is empty when the session has none.
+// its digest, which is empty when the session has none. The HEAD of a carry
+// a release made a commit on is that commit.
 func (e *Engine) latestCarry(ctx context.Context, key domain.RunID, repo string) (m carryManifest, archive, digest string, err error) {
 	run, _ := domain.ParentRun(key)
 	archive = savedRepo(repo, run)
@@ -695,7 +725,13 @@ func (e *Engine) latestCarry(ctx context.Context, key domain.RunID, repo string)
 	if sum, hexErr := hex.DecodeString(digest); hexErr != nil || len(sum) != sha256.Size {
 		return m, archive, "", fmt.Errorf("gitengine: session %s names no carry: %q", key, digest)
 	}
-	m, err = e.verifiedCarry(ctx, key, archive, digest)
+	if m, err = e.verifiedCarry(ctx, key, archive, digest); err != nil {
+		return m, archive, digest, err
+	}
+	final, err := e.refTip(ctx, archive, carryPrefix(key)+digest+carryFinal)
+	if final != "" {
+		m.Head.ID = final
+	}
 	return m, archive, digest, err
 }
 
