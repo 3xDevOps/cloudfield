@@ -49,13 +49,13 @@ func TestProvisionedLimits(t *testing.T) {
 	global.CellID = ""
 	f.KeyCertificates[1] = global.Certificate(t, signer, "limits", 1, now)
 	provisiontest.Write(t, path, f)
-	if err := os.Chmod(path, 0660); err != nil {
+	if err = os.Chmod(path, 0660); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := local.WithProvisioning(path, dir, now); err == nil {
+	if _, err = local.WithProvisioning(path, dir, now); err == nil {
 		t.Fatal("expected a provisioning file mode error")
 	}
-	if err := os.Chmod(path, 0600); err != nil {
+	if err = os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
 	p, err := local.WithProvisioning(path, dir, now)
