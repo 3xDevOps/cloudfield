@@ -239,7 +239,7 @@ func TestKVMIdleMemoryAtBootCeilings(t *testing.T) {
 				t.Fatal(err)
 			}
 		}()
-		if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+		if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.start(t.Context(), key); err != nil {
