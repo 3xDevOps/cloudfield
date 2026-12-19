@@ -13,10 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -100,20 +102,28 @@ func (e *engine) reach(ctx context.Context, key string) (helper, *record, error)
 
 // dialSocket connects to a Unix socket in the VM through its helper, in
 // place of an exec that would dial it.
-func (e *engine) dialSocket(ctx context.Context, key, path string) (io.ReadWriteCloser, error) {
-	h, _, err := e.reach(ctx, key)
+func (e *engine) dialSocket(ctx context.Context, place execPlace, path string) (io.ReadWriteCloser, error) {
+	h, _, err := e.reach(ctx, place.key)
 	if err != nil {
 		return nil, err
 	}
-	return connect(ctx, e, key, h, path)
+	return connect(ctx, e, place, h, path)
 }
 
-func connect(ctx context.Context, e *engine, key string, h helper, path string) (io.ReadWriteCloser, error) {
-	p, err := h.Connect(ctx, processID("socket"), path)
+// connect connects to the socket at path as place sees it: the VM, or a
+// helper of its session.
+func connect(ctx context.Context, e *engine, place execPlace, h helper, path string) (io.ReadWriteCloser, error) {
+	var p process
+	var err error
+	if place.helper.Run != "" {
+		p, err = h.ConnectHelper(ctx, place.helper, processID("socket"), path)
+	} else {
+		p, err = h.Connect(ctx, processID("socket"), path)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return socketConn{newPipeAttachment(e, key, p, p.Attach(true), true)}, nil
+	return socketConn{newPipeAttachment(e, place.key, p, p.Attach(true), true)}, nil
 }
 
 // socketConn is a connection the helper holds, as one stream. Closing it
@@ -148,11 +158,18 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	// Docker's no-new-privileges covers every process of a session without
 	// sudo, so the image's own setuid sudo cannot skip the approval shim.
 	spec.NoNewPrivileges = !rec.Sudo
-	env, err := e.env(rec)
+	base, err := e.env(rec)
 	if err != nil {
 		return nil, nil, err
 	}
-	spec.Env = overrideEnv(env, spec.Env)
+	if spec.Helper.Run != "" {
+		// The VM's environment names its session; the helper's own names
+		// the helper.
+		e.mu.Lock()
+		base = overrideEnv(base, e.helperEnv[HelperID(domain.RunID(key), spec.Helper)])
+		e.mu.Unlock()
+	}
+	spec.Env = overrideEnv(base, spec.Env)
 	if spec.Dir == "" {
 		spec.Dir = rec.WorkingDir
 	}
@@ -193,15 +210,43 @@ func (e *engine) guestFor(ctx context.Context, key string) (helper, *record, err
 }
 
 func (e *engine) exec(ctx context.Context, key string, argv []string, workDir string) (int, string, string, error) {
-	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true})
+	return e.execIn(ctx, execPlace{key: key}, argv, workDir)
+}
+
+// helperExecStop bounds stopping a helper's command whose caller stopped
+// waiting for it.
+const helperExecStop = 10 * time.Second
+
+// execIn is exec in place: in the VM, or in a helper of its session.
+func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, workDir string) (int, string, string, error) {
+	p, att, err := e.spawn(ctx, place.key, guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper})
 	var start *guest.StartError
-	if errors.As(err, &start) {
+	// A helper's command the guest gave up starting did not run: its
+	// caller must not read that as the command's own exit.
+	if errors.As(err, &start) && (!start.TimedOut || place.helper == (guest.HelperRef{})) {
 		return start.Code, "", err.Error(), nil
 	}
 	if err != nil {
 		return 0, "", "", fmt.Errorf("vm runtime: exec: %w", err)
 	}
 	defer func() { _ = att.Close() }()
+	if place.helper != (guest.HelperRef{}) {
+		// A helper is held still and thawed with its processes, so one
+		// left behind by a caller that stopped waiting would run on beside
+		// the caller's next. The signal goes to the process the guest
+		// started for the command, whose shell ends with it; a process
+		// under that shell can finish the step it is in.
+		defer func() {
+			if ctx.Err() == nil {
+				return
+			}
+			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), helperExecStop)
+			defer cancel()
+			if stopErr := p.Signal(stop, syscall.SIGKILL); stopErr != nil {
+				slog.Warn("vm runtime: stop a helper's command whose caller stopped waiting", "vm", place.key, "helper", place.helper.Run, "error", stopErr)
+			}
+		}()
+	}
 	if err = p.CloseStdin(ctx); err != nil {
 		return 0, "", "", fmt.Errorf("vm runtime: exec input: %w", err)
 	}

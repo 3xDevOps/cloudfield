@@ -32,7 +32,10 @@ const endKindEnding = "ending"
 // made. Prefix starts its commit message. Accept is Mark complete's
 // acceptance, written with the status. BootTries counts the boots for its
 // commit that host memory refused, BootError is the last refusal's or
-// failed boot's error. Failures counts other failed attempts, RemoveError
+// failed boot's error. Unsaved counts the tries in which the guest refused
+// to save the work of UnsavedOf, a subsession beside the session or the
+// session itself where it is one. Failures counts other failed attempts,
+// RemoveError
 // holds the latest error and RetryAt sets the next try. Left marks the end
 // of a sandbox an earlier server kept for a session that had ended. Disk
 // marks a release at the session's disk limit, which freezes the sandbox
@@ -50,6 +53,8 @@ type endIntent struct {
 	Published   string           `json:"published,omitempty"`
 	BootTries   int              `json:"boot_tries,omitempty"`
 	BootError   string           `json:"boot_error,omitempty"`
+	Unsaved     int              `json:"unsaved,omitempty"`
+	UnsavedOf   domain.RunID     `json:"unsaved_of,omitempty"`
 	Failures    int              `json:"failures,omitempty"`
 	RemoveError string           `json:"remove_error,omitempty"`
 	RetryAt     time.Time        `json:"retry_at,omitzero"`
@@ -314,8 +319,36 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
+	// A helper has no sandbox to freeze or look for: its session's VM is
+	// not its own.
+	helper := entry.helper != nil
+	gone = gone || helper
+	// The guest of a VM that does not run answers nothing: the helpers
+	// beside its session are ended once the save has booted it.
+	down := asleep || entry.exitObserved
+	paused := entry.paused
+	shares := entry.sharesVMLocked()
+	// A hold that is live now: the disk guard's or an operator's.
+	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
-	if intent.Disk && cid != "" && !asleep && !frozen {
+	if shares && !down && (!paused || !held) && cid != "" && intent.Failures+intent.Unsaved > 0 {
+		// A VM that stopped while this end waited for its next try left
+		// no exit on record: the run was the end's by then. A stop the
+		// runtime confirms sends the end through the boot, as the end of
+		// any session whose VM stopped. A paused VM is asked too, as the
+		// resume of one that stopped fails for ever.
+		probe, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
+		st, err := s.cfg.Runtime.Wait(probe, cid)
+		cancel()
+		if err == nil {
+			s.recordExitObserved(entry, st.Code)
+			down, frozen = true, true
+		}
+	}
+	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
+		return
+	}
+	if intent.Disk && cid != "" && !asleep && !frozen && !helper {
 		// Nothing writes to a sandbox at its disk limit while its agent stops.
 		if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
 			slog.Warn("scheduler: freeze a sandbox at its disk limit", "run", entry.runID, "error", err)
@@ -353,11 +386,24 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
+	if helper {
+		if !s.endHelperSandbox(ctx, entry, &intent) {
+			return
+		}
+		if !s.writeEnd(ctx, entry) {
+			return
+		}
+		if err := s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
+			slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", entry.runID, "error", err)
+		}
+		s.dropRecord(ctx, entry)
+		return
+	}
 	if intent.Step == protocol.SandboxStepSave {
 		var stopped bool
 		captured := (intent.Captured != nil || asleep && !spare) && s.releaseCaptured(ctx, entry, &intent, cid)
 		if !captured {
-			if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
+			if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare, down); stopped {
 				return
 			}
 		}
@@ -431,6 +477,10 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			releasing, intent.Captured = false, nil
 			s.updateEnd(entry, func(i *endIntent) { i.Step, i.Captured = protocol.SandboxStepRemove, nil })
 		}
+	}
+	// What no boot saved goes with the VM.
+	if down && !spare && !s.endHelpersOf(ctx, entry, &intent, true) {
+		return
 	}
 	if intent.Captured != nil && !s.publishCaptured(ctx, entry, &intent, cid) {
 		return
@@ -536,7 +586,7 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 	if err := s.prepareDevelopmentClose(stopCtx, run); err != nil {
 		slog.Warn("scheduler: stop the terminals of an ending session", "run", run, "error", err)
 	}
-	if cid == "" || still {
+	if cid == "" || still || entry.helper != nil {
 		return
 	}
 	if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
@@ -550,11 +600,12 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 }
 
 // saveForEnd commits and publishes entry's work and records what a commit
-// cannot carry, booting a VM that does not run for it. freeVM lets go of
+// cannot carry, booting a VM that does not run for it. down is a VM that
+// did not run when the end began, whose helpers are ended here. freeVM lets go of
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
 // boot waits for host memory or the server stopped.
-func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare bool) (freeVM func(), saved, stopped bool) {
+func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare, down bool) (freeVM func(), saved, stopped bool) {
 	freeVM, saved = func() {}, true
 	if spare {
 		return freeVM, saved, false
@@ -591,6 +642,18 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 	}
 	if canBoot && asleep {
 		boot()
+	}
+	if down && canBoot {
+		// The boot places the helpers again, from the guest's records, and
+		// each is ended as beside a session that runs.
+		slots, err := s.helpersOf(ctx, run)
+		if err != nil {
+			s.retryEnd(entry, err)
+			return freeVM, saved, true
+		}
+		if len(slots) > 0 && boot() && !s.endHelpersOf(ctx, entry, intent, false) {
+			return freeVM, saved, true
+		}
 	}
 	// A VM checkout with no VM left is kept as it is: nothing can commit it.
 	if intent.Published == "" && saved && !stopped && (cid != "" || !vmCheckout) {

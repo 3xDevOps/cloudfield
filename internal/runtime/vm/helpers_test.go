@@ -155,6 +155,29 @@ func TestAHelperRelayMadeDuringAStopKeepsItsSocket(t *testing.T) {
 	e.stopHelperRelays(rec.Key)
 }
 
+// A VM that ran helpers may hold some on its disks, so it runs them on
+// every later boot, with the server's switch off too. A VM first booted
+// with the switch off runs none.
+func TestAVMThatRanHelpersRunsThemOnceTheSwitchIsOff(t *testing.T) {
+	h := newHarness(t)
+	h.engine.cfg.Helpers = true
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.engine.cfg.Helpers = false
+	h.createStarted("run-b", sessionSpec("run-b"))
+	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, "aether.helpers") {
+		t.Errorf("a VM first booted with the switch off is told to run helpers: %s", args)
+	}
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.start(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "aether.helpers=1") {
+		t.Errorf("a VM that ran helpers boots without them once the switch is off: %s", args)
+	}
+}
+
 func TestOnlyASessionsVMIsToldToRunHelpers(t *testing.T) {
 	h := newHarness(t)
 	h.engine.cfg.Helpers = true

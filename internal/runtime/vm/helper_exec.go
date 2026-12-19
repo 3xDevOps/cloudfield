@@ -1,0 +1,187 @@
+package vm
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// helperIDPrefix starts the runtime ID of a helper beside a VM's session.
+// It is no VM's ID: a call that does not route it below goes to Docker,
+// which holds no such container, so nothing meant for a helper ever acts on
+// the VM it runs in.
+const helperIDPrefix = "vmhelper-"
+
+// execPlace is where a managed command runs: in key's VM, and in the
+// helper of that VM's session when helper names one. id is the runtime ID
+// its identity carries.
+type execPlace struct {
+	key    string
+	id     runtime.ID
+	helper guest.HelperRef
+}
+
+// HelperID is the runtime ID of the helper ref beside host's session. Of
+// the calls that take a runtime ID, a helper answers StartExecPipe,
+// RecoverExec, Exec, Attach, Wait, Stop, Inspect and DialSocket, the last
+// for a socket in a directory of root's the helper was started with or in
+// its /tmp.
+func HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
+	return runtime.ID(helperIDPrefix + strings.Join([]string{string(host), ref.Run, strconv.FormatUint(ref.Generation, 10), ref.Incarnation}, "/"))
+}
+
+func helperPlace(id runtime.ID) (execPlace, bool) {
+	rest, ok := strings.CutPrefix(string(id), helperIDPrefix)
+	if !ok {
+		return execPlace{}, false
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) != 4 || slices.Contains(parts, "") {
+		return execPlace{}, false
+	}
+	generation, err := strconv.ParseUint(parts[2], 10, 64)
+	if err != nil {
+		return execPlace{}, false
+	}
+	return execPlace{key: parts[0], id: id, helper: guest.HelperRef{Run: parts[1], Generation: generation, Incarnation: parts[3]}}, true
+}
+
+// helperMainID is the guest's ID of a helper's main process, one per life
+// of the helper.
+func helperMainID(ref guest.HelperRef) string {
+	return "helper-main-" + ref.Run + "-" + ref.Incarnation
+}
+
+// StartHelperMain starts the main process of the helper id names, on a
+// terminal, as a session VM's Start starts its session's: Attach reaches
+// its terminal and Wait ends when it does, which is when the helper is
+// removed or its VM stops. A repeat for a process that runs changes
+// nothing.
+func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
+	place, ok := helperPlace(id)
+	if !ok {
+		return fmt.Errorf("vm runtime: %s is not a helper", id)
+	}
+	r.vms.mu.Lock()
+	r.vms.helperEnv[id] = spec.Env
+	r.vms.mu.Unlock()
+	_, _, err := r.vms.spawn(ctx, place.key, guest.ProcessSpec{
+		ID: helperMainID(place.helper), Argv: spec.Argv, User: spec.User, Dir: spec.WorkingDir,
+		TTY: &guest.Size{Cols: uint16(spec.Cols), Rows: uint16(spec.Rows)}, Helper: place.helper,
+	})
+	if err != nil {
+		return fmt.Errorf("vm runtime: start helper %s in VM %s: %w", place.helper.Run, place.key, err)
+	}
+	return nil
+}
+
+// ForgetHelper drops what the runtime keeps of the helper id names, once
+// its guest removed it.
+func (r *Runtime) ForgetHelper(id runtime.ID) {
+	r.vms.mu.Lock()
+	delete(r.vms.helperEnv, id)
+	r.vms.mu.Unlock()
+}
+
+// HostFrozen reports whether the record of host's VM reads its session as
+// paused: freezeSession records a freeze before it asks the guest, and a
+// failed one that no thaw undid stays recorded.
+func (r *Runtime) HostFrozen(host domain.RunID) (bool, error) {
+	rec, err := r.vms.load(string(host))
+	if err != nil {
+		return false, err
+	}
+	return rec.Frozen, nil
+}
+
+// HelperUser is the user host's session runs as, which owns the home and
+// the checkout a helper of it shares, as the numbers the guest takes.
+func (r *Runtime) HelperUser(ctx context.Context, host domain.RunID) (uid, gid int, err error) {
+	h, rec, err := r.vms.guestFor(ctx, string(host))
+	if err != nil {
+		return 0, 0, err
+	}
+	user, err := r.vms.numericUser(ctx, h, rec, rec.User)
+	if err != nil {
+		return 0, 0, err
+	}
+	u, g, _ := strings.Cut(user, ":")
+	if uid, err = strconv.Atoi(u); err == nil {
+		gid, err = strconv.Atoi(cmp.Or(g, u))
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("vm runtime: the user %q of VM %s: %w", user, host, err)
+	}
+	return uid, gid, nil
+}
+
+// HelperSockets lists the sockets a helper gets of mounts, each on one of
+// ports: those a session VM made with these mounts has forwarded to it.
+// links names the host socket each port reaches, for LinkHelperSockets.
+func (r *Runtime) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]guest.Socket, map[uint32]string, error) {
+	p, err := planMounts(nil, mounts, false, "", rootOnly)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(p.sockets) > len(ports) {
+		return nil, nil, fmt.Errorf("vm runtime: a helper has %d ports for its sockets, and these mounts hold %d", len(ports), len(p.sockets))
+	}
+	links := make(map[uint32]string, len(p.sockets))
+	for i, s := range p.sockets {
+		links[ports[i]] = p.links[vsockSocket+"_"+strconv.FormatUint(uint64(s.Port), 10)]
+		p.sockets[i].Port = ports[i]
+	}
+	return p.sockets, links, nil
+}
+
+// stopSessionHelper ends the helper's main process, which ends its Wait.
+// The helper's other processes end when its guest removes it.
+func (e *engine) stopSessionHelper(ctx context.Context, place execPlace) error {
+	h, err := e.helper(place.key)
+	if err != nil {
+		return err
+	}
+	if err = h.Process(helperMainID(place.helper)).Signal(ctx, syscall.SIGKILL); err != nil && !errors.Is(err, guest.ErrNotFound) {
+		return fmt.Errorf("vm runtime: stop helper %s of VM %s: %w", place.helper.Run, place.key, err)
+	}
+	return nil
+}
+
+func (e *engine) attachSessionHelper(ctx context.Context, place execPlace) (runtime.Attachment, error) {
+	if _, err := e.requireRunning(ctx, place.key, "attach to a helper in"); err != nil {
+		return nil, err
+	}
+	h, err := e.helper(place.key)
+	if err != nil {
+		return nil, err
+	}
+	return h.Process(helperMainID(place.helper)).Attach(true), nil
+}
+
+// waitSessionHelper waits for the helper's main process. A helper whose VM no
+// longer runs is gone with it.
+func (e *engine) waitSessionHelper(ctx context.Context, place execPlace) (runtime.ExitStatus, error) {
+	h, err := e.helper(place.key)
+	if err == nil {
+		var code int
+		if code, err = h.Process(helperMainID(place.helper)).Wait(ctx); err == nil {
+			return runtime.ExitStatus{Code: code}, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return runtime.ExitStatus{}, err
+	}
+	if up, upErr := e.running(ctx, place.key); errors.Is(err, guest.ErrNotFound) || upErr == nil && !up {
+		return runtime.ExitStatus{}, fmt.Errorf("%w: helper %s of VM %s: %w", runtime.ErrNotFound, place.helper.Run, place.key, err)
+	}
+	return runtime.ExitStatus{}, err
+}

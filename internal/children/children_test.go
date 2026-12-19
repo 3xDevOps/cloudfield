@@ -64,6 +64,12 @@ type fakeRuns struct {
 	// attempts counts the launches asked for.
 	full     error
 	attempts int
+	// beside is how many times HelperPlacement answers that the
+	// subsession runs beside its parent, before it answers with a reason.
+	beside int
+	// ownVM is that reason; empty is a server that runs no subsession
+	// beside its session.
+	ownVM string
 	// childRefusal is what ChildLogin refuses with, when set.
 	childRefusal error
 	// payerReads counts LoginPayer's calls.
@@ -217,6 +223,19 @@ func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _ domai
 	defer f.mu.Unlock()
 	f.reserved = append(f.reserved, reservedLaunch{account, opts})
 	return f.spare
+}
+
+func (f *fakeRuns) HelperPlacement(_ context.Context, _ *domain.Run, _ domain.MemberID, account domain.Account, _ string, _ domain.LaunchMode, _ domain.Permission, _ int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beside > 0 {
+		f.beside--
+		return ""
+	}
+	if f.ownVM != "" {
+		return f.ownVM
+	}
+	return domain.HelpersOff
 }
 
 func (f *fakeRuns) DropReservedSpare(_ domain.MemberID, run domain.RunID) {
@@ -616,6 +635,42 @@ func TestStartReservesASpareWithTheLaunchItsDispatchMakes(t *testing.T) {
 	launched.Unattended, launched.AskedAt = false, time.Time{}
 	if got := h.runs.reserved[0]; got.account != h.runs.accounts[0] || got.opts.AccountLogin != h.runs.startLogin || !reflect.DeepEqual(got.opts, launched) {
 		t.Fatalf("asked for a spare for a launch on %s with %+v, and launched on %s with %+v", got.account, got.opts, h.runs.accounts[0], launched)
+	}
+}
+
+// A subsession that runs beside its parent needs no VM, so it takes no
+// spare, and its launch names the session whose VM it runs in.
+func TestASubsessionBesideItsParentTakesNoSpare(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.spare = "run-spare"
+	h.runs.beside = 2
+	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"}); got.RunID == "run-spare" {
+		t.Fatal("a subsession that runs beside its parent was reserved under the spare")
+	}
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.reserved) != 0 || len(h.runs.launched) != 1 || h.runs.launched[0].HelperHost != a.ID {
+		t.Fatalf("asked for a spare %d times and launched %+v, want no spare and a launch beside %s", len(h.runs.reserved), h.runs.launched, a.ID)
+	}
+}
+
+// What the launch decides is what holds: a subsession that could run beside
+// its parent when it was accepted, and no longer can when it launches, takes
+// a VM of its own.
+func TestASubsessionsLaunchDecidesWhereItRuns(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.beside = 1
+	h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"})
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.launched) != 1 || h.runs.launched[0].HelperHost != "" {
+		t.Fatalf("launched %+v, want one launch in a VM of its own", h.runs.launched)
 	}
 }
 
