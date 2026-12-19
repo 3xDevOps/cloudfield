@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,17 +46,37 @@ func helperCleanDue(delivery store.ReportDelivery, reported, used, now time.Time
 	return helperCleanReportReason, !now.Before(latest(reported, used).Add(helperCleanAfterReport))
 }
 
-// cleanableLocked reports a subsession beside its session that has
+// helperKeptLog is the debug line of a look that leaves the tree of a
+// subsession that has reported, with why.
+const helperKeptLog = "scheduler: a subsession's tree is kept at this look"
+
+// cleanHoldLocked names what keeps the tree of e, a subsession, from a
+// cleanup at now, and is empty for one beside its session that has
 // reported and done nothing since, beside a session whose VM answers and
 // that nothing holds. The caller holds s.mu.
-func (s *Scheduler) cleanableLocked(e *supervised, now time.Time) bool {
-	if e.helper == nil || e.gone || e.end != nil || !e.status.Live() || !e.launchMode.Interactive() ||
-		e.idleReportID == "" || !reportedIdleReason(e.idleReason) ||
-		e.changeHoldLocked() != "" || now.Before(e.helper.cleanAfter) || s.heldLocked(e.runID) != nil {
-		return false
+func (s *Scheduler) cleanHoldLocked(e *supervised, now time.Time) string {
+	switch {
+	case e.helper == nil || e.gone:
+		return "it has no tree beside a session"
+	case e.idleReportID == "" || !reportedIdleReason(e.idleReason):
+		return "it has not reported since its last turn"
+	case e.end != nil || !e.status.Live() || !e.launchMode.Interactive():
+		return "it is ending or is no interactive session"
+	case e.changeHoldLocked() != "":
+		return e.changeHoldLocked()
+	case now.Before(e.helper.cleanAfter):
+		return "its last cleanup did not publish its work and the next one waits"
+	case s.heldLocked(e.runID) != nil:
+		return "an operator holds it"
 	}
 	host := s.runs[e.helper.host]
-	return host != nil && host.runsHelpersLocked() && !host.diskHeld && s.heldLocked(host.runID) == nil
+	switch {
+	case host == nil || !host.runsHelpersLocked():
+		return "its session's VM does not run"
+	case host.diskHeld || s.heldLocked(host.runID) != nil:
+		return "its session is held"
+	}
+	return ""
 }
 
 // cleanHelpers starts, off the supervisor loop, at most one cleanup: of a
@@ -63,7 +84,7 @@ func (s *Scheduler) cleanableLocked(e *supervised, now time.Time) bool {
 // publishes the subsession's work first and removes its tree only once
 // that is done, so the subsession stays open with no sandbox and its
 // place in the session's VM is free. None starts while an end or a release
-// runs.
+// runs. A subsession it leaves is looked at again at the next call.
 func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 	if s.cfg.Helpers == nil || s.cfg.HelperSlots == nil {
 		return
@@ -80,9 +101,14 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 			s.mu.Unlock()
 			return
 		}
-		if s.cleanableLocked(e, now) {
-			open = append(open, candidate{e, s.runs[e.helper.host], e.idleReportID, e.idleReportAt, e.lastUsed})
+		if e.helper == nil || e.gone || e.idleReportID == "" || !reportedIdleReason(e.idleReason) {
+			continue
 		}
+		if hold := s.cleanHoldLocked(e, now); hold != "" {
+			slog.Debug(helperKeptLog, "run", e.runID, "reason", hold)
+			continue
+		}
+		open = append(open, candidate{e, s.runs[e.helper.host], e.idleReportID, e.idleReportAt, e.lastUsed})
 	}
 	s.mu.Unlock()
 	for _, c := range open {
@@ -92,13 +118,23 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 			continue
 		}
 		reason, due := helperCleanDue(delivery, c.reported, c.used, now)
+		var hold string
+		switch {
+		case !due:
+			hold = "its report is not old enough or a message followed it"
+		case s.agentAtWork(c.e):
+			hold = "its agent is at work"
 		// The session's lock before the subsession's, as a publish and
 		// the session's end take them.
-		if !due || s.agentAtWork(c.e) || !c.session.lifecycleMu.TryLock() {
-			continue
-		}
-		if !c.e.lifecycleMu.TryLock() {
+		case !c.session.lifecycleMu.TryLock():
+			hold = "another operation on its session is under way"
+		case !c.e.lifecycleMu.TryLock():
 			c.session.lifecycleMu.Unlock()
+			hold = "another operation on it, as the publish of its report, is under way"
+		}
+		if hold != "" {
+			slog.Debug(helperKeptLog, "run", c.e.runID, "reason", hold,
+				"reported", delivery.ReportedAt, "handed", delivery.HandedAt, "follow_up", delivery.FollowUp, "used", c.used)
 			continue
 		}
 		s.wg.Add(1)
@@ -135,9 +171,11 @@ func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, re
 	}
 	// The publish took its time: only a subsession that still waits on the
 	// same report is cleaned.
-	if s.runs[entry.runID] != entry || !s.cleanableLocked(entry, now) || entry.idleReportID != report || s.superCtx.Err() != nil {
+	hold := s.cleanHoldLocked(entry, now)
+	if s.runs[entry.runID] != entry || hold != "" || entry.idleReportID != report || s.superCtx.Err() != nil {
 		s.mu.Unlock()
 		entry.lifecycleMu.Unlock()
+		slog.Debug(helperKeptLog, "run", entry.runID, "reason", cmp.Or(hold, "it reported again, is another's by now, or the server stops"))
 		return
 	}
 	done, err := s.recordReleaseLocked(entry, endIntent{Reason: reason, LastUsed: entry.lastUsed}, s.runJob)
