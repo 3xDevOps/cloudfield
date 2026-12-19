@@ -182,6 +182,9 @@ func TestASubsessionsTreeIsRemovedOnceItsReportWasRead(t *testing.T) {
 	// 15 minutes count from then.
 	e.helperReported(t, parent, child, "first", true, 20*time.Minute)
 	before := len(vms.guest.made())
+	if row, err := e.db.GetRun(t.Context(), child.ID); err != nil || row.HarnessSessionID == "" {
+		t.Fatalf("the subsession records the conversation %q before the cleanup, %v; want one", row.HarnessSessionID, err)
+	}
 
 	if e.cleaned(t, child.ID, time.Now().UTC().Add(14*time.Minute)) || len(vms.guest.made()) != before {
 		t.Fatalf("a look 14 minutes after the report was handed over: guest calls %v, want none", vms.guest.made()[before:])
@@ -201,6 +204,11 @@ func TestASubsessionsTreeIsRemovedOnceItsReportWasRead(t *testing.T) {
 	got, err := e.db.GetRun(t.Context(), child.ID)
 	if err != nil || got.Status.Terminal() || got.SandboxReleasedAt == nil {
 		t.Fatalf("subsession after the cleanup = %+v, %v; want open with no sandbox", got, err)
+	}
+	// The agent kept its conversation in the helper's home, which went
+	// with the helper.
+	if got.HarnessSessionID != "" {
+		t.Fatalf("the subsession records the conversation %q after the cleanup, want none", got.HarnessSessionID)
 	}
 	if state := e.sched.Sandbox(child.ID); state.State != protocol.SandboxNone {
 		t.Fatalf("sandbox of the subsession = %+v, want none", state)
