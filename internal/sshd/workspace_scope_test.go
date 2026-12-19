@@ -56,7 +56,7 @@ type scopeWorld struct {
 	runOverlapsOf fixedOverlaps
 }
 
-func newScopeWorld(t *testing.T) *scopeWorld {
+func newScopeWorld(t *testing.T, mods ...func(*Config)) *scopeWorld {
 	t.Helper()
 	ctx := context.Background()
 	w := &scopeWorld{}
@@ -97,6 +97,9 @@ func newScopeWorld(t *testing.T) *scopeWorld {
 		c.Services.Files = &fakeFiles{}
 		c.Services.Overlaps = &w.runOverlapsOf
 		c.Services.Held = heldLine("held")
+		for _, mod := range mods {
+			mod(c)
+		}
 	})
 	e := w.e
 	signers := map[string]ssh.Signer{}
@@ -601,18 +604,15 @@ type workspaceLookupGate struct {
 	*store.DB
 	started chan struct{}
 	release chan struct{}
-	mu      sync.Mutex
-	blocked bool
+	once    sync.Once
 }
 
 func (g *workspaceLookupGate) GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
-	g.mu.Lock()
-	first := !g.blocked
-	g.blocked = true
-	g.mu.Unlock()
-	if first {
-		close(g.started)
-		<-g.release
+	if ctx.Value(g) == true {
+		g.once.Do(func() {
+			close(g.started)
+			<-g.release
+		})
 	}
 	return g.DB.GetWorkspace(ctx, id)
 }
@@ -623,7 +623,11 @@ func (g *workspaceLookupGate) GetWorkspace(ctx context.Context, id domain.Worksp
 // no schedule to refuse on leaves one behind.
 func TestScheduleSaveRacingRevokeLeavesNoSchedule(t *testing.T) {
 	t.Parallel()
-	w := newScopeWorld(t)
+	gate := &workspaceLookupGate{started: make(chan struct{}), release: make(chan struct{})}
+	w := newScopeWorld(t, func(c *Config) {
+		gate.DB = testDB(c.Store)
+		c.Store = gate
+	})
 	ctx := t.Context()
 	a := string(w.wsA.ID)
 	if err := w.call(t, "A", protocol.MethodTemplateSave, protocol.TemplateSaveParams{
@@ -631,15 +635,14 @@ func TestScheduleSaveRacingRevokeLeavesNoSchedule(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatalf("A template.save: %v", err)
 	}
-	gate := &workspaceLookupGate{DB: w.e.db, started: make(chan struct{}), release: make(chan struct{})}
-	w.e.srv.cfg.Store = gate
 	save, err := json.Marshal(protocol.ScheduleSaveParams{WorkspaceID: a, Template: "nightly", Cron: "0 3 * * *"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	saved := make(chan *protocol.Error, 1)
 	go func() {
-		_, perr := w.e.srv.dispatch(ctx, w.u.ID, protocol.MethodScheduleSave, save)
+		saveCtx := context.WithValue(ctx, gate, true)
+		_, perr := w.e.srv.dispatch(saveCtx, w.u.ID, protocol.MethodScheduleSave, save)
 		saved <- perr
 	}()
 	select {
