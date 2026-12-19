@@ -11,7 +11,7 @@ import { codexDevice, savedCodexKind, useNamedCodex } from '@/components/agents/
 import { useClock } from '@/lib/clock'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { agentLabels } from './labels'
-import { Directory } from './directory'
+import { AgentsColumn, Directory } from './directory'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
@@ -69,19 +69,21 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
 
 function AgentsSkeleton() {
   return (
-    <div role="status" aria-label="Loading agents" className="mx-auto flex w-full max-w-235 flex-col gap-2.5 px-4 py-6 sm:px-6 sm:pt-8">
-      <Skeleton className="my-2 h-2.5 w-40" />
-      <ul className="flex flex-col divide-y divide-seam rounded-card bg-canvas shadow-card">
-        {['w-32', 'w-24', 'w-28'].map((width) => (
-          <li key={width} className="flex min-h-13 items-center gap-2.5 py-2.5 pr-2.5 pl-3.5">
-            <Skeleton className="size-7 rounded-control" />
-            <Skeleton className={cn('h-2.5', width)} />
-            <Skeleton className="ml-auto h-4.5 w-16 rounded-full" />
-            <Skeleton className="h-7 w-16 rounded-control" />
-          </li>
-        ))}
-      </ul>
-    </div>
+    <AgentsColumn>
+      <div role="status" aria-label="Loading agents" className="flex flex-col gap-2.5">
+        <Skeleton className="my-2 h-2.5 w-40" />
+        <ul className="flex flex-col divide-y divide-seam rounded-card bg-canvas shadow-card">
+          {['w-32', 'w-24', 'w-28'].map((width) => (
+            <li key={width} className="flex min-h-13 items-center gap-2.5 py-2.5 pr-2.5 pl-3.5">
+              <Skeleton className="size-7 rounded-control" />
+              <Skeleton className={cn('h-2.5', width)} />
+              <Skeleton className="ml-auto h-4.5 w-16 rounded-full" />
+              <Skeleton className="h-7 w-16 rounded-control" />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </AgentsColumn>
   )
 }
 
@@ -374,6 +376,11 @@ function AgentsPage({ client }: { client: Api }) {
       </>
     )
   }
+  const loadError = error && (
+    <Callout tone="failed" role="alert" title="Agents could not be loaded" actions={<Button size="sm" variant="secondary" onClick={reload}>Retry</Button>}>
+      {error}
+    </Callout>
+  )
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <ViewHeader
@@ -417,13 +424,9 @@ function AgentsPage({ client }: { client: Api }) {
         ) : (
           <div className={cn('min-h-full animate-fade-in motion-reduce:animate-none', inspecting && '@min-[900px]/agents:h-full')}>
             {loading && <AgentsSkeleton />}
-            {(agents?.length === 0 || error) && (
-              <div className="mx-auto flex w-full max-w-235 flex-col gap-8 px-4 py-6 sm:px-6 sm:pt-8">
-                {error && (
-                  <Callout tone="failed" role="alert" title="Agents could not be loaded" actions={<Button size="sm" variant="secondary" onClick={reload}>Retry</Button>}>
-                    {error}
-                  </Callout>
-                )}
+            {(agents?.length === 0 || error && !agents) && (
+              <AgentsColumn>
+                {loadError}
                 {agents?.length === 0 && (
                   <EmptyState
                     icon={<Bot />}
@@ -434,10 +437,11 @@ function AgentsPage({ client }: { client: Api }) {
                   </EmptyState>
                 )}
                 {(agents?.length === 0 || !agents) && settingsPanel}
-              </div>
+              </AgentsColumn>
             )}
             {agents && agents.length > 0 && (
               <Directory
+                notice={loadError}
                 mark={signIn || pending ? 'working' : !issues.length ? 'done' : issues.some(needsSignIn) ? 'needs-you' : 'warning'}
                 headline={headline}
                 settingsPanel={settingsPanel}

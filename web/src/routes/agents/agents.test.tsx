@@ -64,6 +64,17 @@ describe('agents page', () => {
     expect((await screen.findByRole('status', { name: 'Loading agents' })).querySelectorAll('li')).toHaveLength(3)
   })
 
+  it('keeps the listed agents under one load error when a re-read fails', async () => {
+    useStore.getState().setAgentList(useStore.getState().identityKey, [agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_found: true })])
+    vi.mocked(api.agentList).mockRejectedValue(new Error('agent.list: connection refused'))
+    mount()
+
+    expect((await screen.findByRole('alert')).textContent).toContain('agent.list: connection refused')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('list', { name: 'Agents' })).toBeDefined()
+    expect(screen.getAllByText('Agents').filter((element) => element.closest('[aria-hidden]'))).toHaveLength(1)
+  })
+
   it('reads agent.list once, under the identity hydration sets', async () => {
     vi.mocked(api.agentList).mockClear()
     useStore.setState({ hydrated: false })

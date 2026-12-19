@@ -8,7 +8,18 @@ import { cn, focusRing } from '@/lib/utils'
 const heading = 'flex min-w-0 items-baseline gap-2 text-ui font-medium text-text'
 const count = 'text-ui-sm font-normal text-icon-faint tabular-nums'
 
-export function Directory({ agents, headline, mark, detail, settingsPanel, ...actions }: ComponentProps<typeof AgentList> & {
+/** The page's centred column; its title repeats the toolbar's heading, and the phone's top bar shows it instead. */
+export function AgentsColumn({ children }: { children: ReactNode }) {
+  return (
+    <div className="mx-auto flex w-full max-w-235 min-w-0 flex-col gap-8 px-4 py-6 sm:px-6 md:pt-12">
+      <p aria-hidden className="text-page-title text-text max-md:hidden">Agents</p>
+      {children}
+    </div>
+  )
+}
+
+export function Directory({ agents, notice, headline, mark, detail, settingsPanel, ...actions }: ComponentProps<typeof AgentList> & {
+  notice: ReactNode
   headline: string
   mark: 'working' | 'done' | 'needs-you' | 'warning'
   detail: ReactNode
@@ -31,9 +42,10 @@ export function Directory({ agents, headline, mark, detail, settingsPanel, ...ac
     </section>
   )
   return (
-    <div className={cn('min-h-full w-full', detail && '@min-[900px]/agents:grid @min-[900px]/agents:h-full @min-[900px]/agents:grid-cols-2')}>
+    <div className={cn('min-h-full w-full', detail && '@min-[900px]/agents:grid @min-[900px]/agents:h-full @min-[900px]/agents:grid-cols-[minmax(0,1fr)_min(50%,40rem)]')}>
       <div className={cn('min-w-0', detail && 'hidden @min-[900px]/agents:block @min-[900px]/agents:overflow-y-auto')}>
-        <div className="mx-auto flex w-full max-w-235 min-w-0 flex-col gap-8 px-4 py-6 sm:px-6 sm:pt-8">
+        <AgentsColumn>
+          {notice}
           {first && catalog}
           {!first && (
             <section className="flex min-w-0 flex-col gap-2.5">
@@ -52,7 +64,7 @@ export function Directory({ agents, headline, mark, detail, settingsPanel, ...ac
           )}
           {!first && catalog}
           {settingsPanel}
-        </div>
+        </AgentsColumn>
       </div>
       {detail && <div className="min-w-0 px-4 pb-6 sm:px-6 @min-[900px]/agents:overflow-y-auto @min-[900px]/agents:border-l @min-[900px]/agents:border-seam">{detail}</div>}
     </div>

@@ -199,7 +199,8 @@ Write the task, pick agent, model, mode and workspace, launch.
 Which agent CLIs are installed and ready, which need a sign-in, and the defaults New session uses.
 
 - **Template:** [List and detail](layout.md#page-templates), the list in a centred column up to 940px. Toolbar:
-  **Compare modes** and **Add agent…**. Sections stand 32px apart.
+  **Compare modes** and **Add agent…**; the counts are the installed heading in the page, not a toolbar line. Sections
+  stand 32px apart.
 - **Installed:** a heading that counts the agents ("2 ready to run / 1 needs sign-in", "Sign-in in progress",
   "Installed"), at one size in every state, after its status mark; then one [card](surfaces.md#cards) of rows divided
   by `--seam` lines. A row, left to right: the [logo](status-identity.md#agent-logos) in colour on a 28px
@@ -222,10 +223,11 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
 - **Agent settings:** the heading, "Shared by all your agents.", and a card of three [folds](surfaces.md#folds): Git
   identity, GitHub, Agent config files.
 - **Logins:** **N logins** opens Claude Code's logins (**N private logins**, Codex's) beside the list from 900px of
-  page, as a full page with **All agents** below that; the row whose logins are open takes `bg-selection`. A login row:
-  its rank, the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one
-  line; meters; Automatic and Use for shares as compact [switches](forms.md#switches); its sign-in action. Above the
-  list one line of help with How logins work, the sharing line, and a How it works fold.
+  page, in half the page up to 640px after a `--seam` line, its 44px head sticking while it scrolls; below 900px they
+  open as a full page with **All agents**. The row whose logins are open takes `bg-selection`. A login row: its rank,
+  the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
+  meters; Automatic and Use for shares as compact [switches](forms.md#switches); its sign-in action. Above the list one
+  line of help with How logins work, the sharing line, and a How it works fold.
 - **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%.
 - **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
   the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
