@@ -43,8 +43,7 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 	image := cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage)
 
 	visit := func(context.Context, uint64) error {
-		t.Error("the visit ran")
-		return nil
+		return errors.New("unexpected visit to the checkout")
 	}
 	if err := rt.WithCheckoutRescue(ctx, id, image, visit); !errors.Is(err, ErrRescueIneligible) {
 		t.Fatalf("rescue of a running VM = %v, want ErrRescueIneligible", err)
@@ -147,13 +146,13 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 		if loadErr != nil {
 			return loadErr
 		}
-		helper, helperErr := h.e.helper("rescue")
+		guestHelper, helperErr := h.e.helper("rescue")
 		if helperErr != nil {
 			return helperErr
 		}
 		inGuest := func(script string) string {
 			t.Helper()
-			code, out, runErr := h.e.runAsRoot(ctx, helper, rec, []string{"/bin/sh", "-c", script})
+			code, out, runErr := h.e.runAsRoot(ctx, guestHelper, rec, []string{"/bin/sh", "-c", script})
 			if runErr != nil || code != 0 {
 				t.Fatalf("%s in the rescue VM: %d, %v: %s", script, code, runErr, out)
 			}
@@ -245,8 +244,8 @@ func TestKVMCheckoutRescueNamesOnlyTheDiskThatDidNotMount(t *testing.T) {
 	}
 	// Clear the ext4 superblock in the test session's extra overlay.
 	path := rec.CheckoutDisks[1].Disk.Path
-	if out, err := exec.CommandContext(ctx, "qemu-io", "-f", "qcow2", "-c", "write -z 0 4096", path).CombinedOutput(); err != nil {
-		t.Fatalf("prepare unmountable checkout: %v: %s", err, out)
+	if out, writeErr := exec.CommandContext(ctx, "qemu-io", "-f", "qcow2", "-c", "write -z 0 4096", path).CombinedOutput(); writeErr != nil {
+		t.Fatalf("prepare unmountable checkout: %v: %s", writeErr, out)
 	}
 	rt := &Runtime{vms: h.e}
 	err = rt.WithCheckoutRescue(ctx, runtime.ID(idPrefix+key), spec.Image, func(context.Context, uint64) error {
