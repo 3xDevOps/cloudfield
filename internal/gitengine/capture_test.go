@@ -183,6 +183,48 @@ func TestAMovedBranchKeepsItsTipAndTheReleasedCommitIsHeld(t *testing.T) {
 	}
 }
 
+func TestABranchRewoundOrRenamedAfterACaptureIsLeftAsItIs(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, s carriedSession, tip string){
+		"rewound to an ancestor": func(t *testing.T, s carriedSession, _ string) {
+			runCheckoutGit(t, s.repo, "update-ref", "refs/heads/"+s.branch, s.base)
+		},
+		"renamed": func(t *testing.T, s carriedSession, tip string) {
+			runCheckoutGit(t, s.repo, "update-ref", "refs/heads/renamed", tip)
+			runCheckoutGit(t, s.repo, "update-ref", "-d", "refs/heads/"+s.branch)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newProofSession(t)
+			ctx, run := t.Context(), capturedRun(s)
+			if _, err := s.e.PublishRunBranch(ctx, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			tip := runCheckoutGit(t, s.repo, "rev-parse", "refs/heads/"+s.branch)
+			if tip == s.base {
+				t.Fatal("the session's commit was not published before the capture")
+			}
+			leaveUncommitted(t, s.checkout)
+			receipts := mustCapture(t, s.e, run, 2)
+			change(t, s, tip)
+			heads := runCheckoutGit(t, s.repo, "for-each-ref", "refs/heads/")
+
+			commit := mustPublish(t, s.e, run, receipts)
+			if after := runCheckoutGit(t, s.repo, "for-each-ref", "refs/heads/"); after != heads {
+				t.Fatalf("the release changed the workspace's branches:\n%s\nwere\n%s", after, heads)
+			}
+			if s.e.hasObject(ctx, s.repo, commit) {
+				t.Fatalf("the workspace repository holds the commit %s no branch took", commit)
+			}
+			if _, _, err := s.e.CreateRunCheckout(ctx, "ws1", "run2", "main", "a parent", ""); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.e.FetchCaptured(ctx, "ws1", receipts[0], "run2", "refs/remotes/children/run1"); err != nil || got != commit {
+				t.Fatalf("a fetch of the held commit = %q, %v, want %s", got, err, commit)
+			}
+		})
+	}
+}
+
 // A parent takes a released helper's commit from the helper's archive once
 // the workspace lost the branch, and is refused, with the reason, when no
 // release recorded one.
