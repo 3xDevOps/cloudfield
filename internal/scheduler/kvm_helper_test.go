@@ -633,6 +633,18 @@ func TestKVMHelperCleanup(t *testing.T) {
 	if first.Head == "" || first.Head == child.BaseCommit || first.LeftBehind {
 		t.Fatalf("slot after the cleanup = %+v, want the published commit and nothing left behind", first)
 	}
+	row, err := e.db.GetRun(ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kvmPublished(t, e, row, first.Head)
+	repo, err := e.cfg.Git.(*gitengine.Engine).InitWorkspaceRepo(ctx, e.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := kvmHostGit(t, repo, "show", "refs/heads/"+row.Branch+":before-cleanup"); got != "made" {
+		t.Fatalf("the published branch holds %q in the file the subsession left uncommitted, want it committed", got)
+	}
 	if code, _, _, execErr := vms.Exec(ctx, hid, []string{"/bin/true"}, "/"); execErr == nil {
 		t.Fatalf("a command in the removed helper ran and exited %d, want it refused", code)
 	}
