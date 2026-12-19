@@ -420,7 +420,7 @@ digest=$(sha256sum /usr/local/bin/aether-internal |
 echo "cli-digest:$digest"
 
 case "$skill" in
-	*"Run:"*) echo "cli-skill-live:$AETHER_RUN_ID" ;;
+	*"You are Cloudfield session $AETHER_RUN_ID"*) echo "cli-skill-live:$AETHER_RUN_ID" ;;
 	*) fail "skill did not report live run identity" ;;
 esac
 
