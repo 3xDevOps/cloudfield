@@ -135,13 +135,6 @@ func kvmHostGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// kvmHelperPair launches an Isolated Enhanced session in a real VM and,
-// through the scheduler's own placement and start, a subsession beside it.
-// It returns once the subsession's first turn ended, which its agent's
-// keeper, reached through the guest's call for a helper's socket, carried.
-// The scheduler has the git engine and the egress proxy a server gives it:
-// the guest runs helpers only beside a session whose checkout is on a disk
-// of its own, and an Isolated session starts with egress control. The names of the tests are short because
 // kvmPublished checks that the workspace's repository has run's branch at
 // head, the commit a park left in its session's checkout.
 func kvmPublished(t *testing.T, e *testEnv, run *domain.Run, head string) {
@@ -156,7 +149,14 @@ func kvmPublished(t *testing.T, e *testEnv, run *domain.Run, head string) {
 	}
 }
 
-// each is part of the path of a socket in the test's directory.
+// kvmHelperPair launches an Isolated Enhanced session in a real VM and,
+// through the scheduler's own placement and start, a subsession beside it.
+// It returns once the subsession's first turn ended, which its agent's
+// keeper, reached through the guest's call for a helper's socket, carried.
+// The scheduler has the git engine and the egress proxy a server gives it:
+// the guest runs helpers only beside a session whose checkout is on a disk
+// of its own, and an Isolated session starts with egress control. The
+// names of the tests are short because each is part of the path of a socket in the test's directory.
 func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
 	t.Helper()
 	repos, disks := t.TempDir(), &kvmCheckouts{}
