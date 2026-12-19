@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -490,26 +491,38 @@ func TestCheckoutRescueSaysWhatFailed(t *testing.T) {
 			t.Errorf("rescue = %v, want ErrRescueFailed alone", err)
 		}
 	}
-	unreadable := func(t *testing.T, err error, wake uint64, said string) {
-		t.Helper()
-		got, ok := errors.AsType[*UnreadableCheckoutError](err)
-		if !ok || got.Wake != wake || wake == 0 || !strings.Contains(err.Error(), said) || errors.Is(err, ErrRescueFailed) {
-			t.Errorf("rescue = %v, want an UnreadableCheckoutError at wake %d that says %q", err, wake, said)
-		}
-	}
 	t.Run("a checkout disk the guest cannot mount", func(t *testing.T) {
 		h, before := stopped(t)
-		h.harness.guest("rescue").bootError = "mount checkouts: mount checkout run-a at /workspace: structure needs cleaning"
-		unreadable(t, h.rescue(t.Context(), noVisit(t)), before.WakeCount, "structure needs cleaning")
+		c := before.CheckoutDisks[0]
+		h.harness.guest("rescue").bootError = fmt.Sprintf("mount checkouts: mount checkout %s at %s: mount ext4 at /disks/%[1]s: structure needs cleaning", c.Checkout.Key, c.Target)
+		err := h.rescue(t.Context(), noVisit(t))
+		var got interface {
+			UnreadableCheckoutWake() uint64
+			UnreadableCheckoutKeys() []string
+		}
+		if !errors.As(err, &got) || got.UnreadableCheckoutWake() != before.WakeCount || before.WakeCount == 0 ||
+			!slices.Equal(got.UnreadableCheckoutKeys(), []string{c.Checkout.Key}) ||
+			!strings.Contains(err.Error(), "structure needs cleaning") || errors.Is(err, ErrRescueFailed) {
+			t.Errorf("rescue = %v, want an unreadable checkout %s at wake %d", err, c.Checkout.Key, before.WakeCount)
+		}
 		h.noRescueLeft()
 		h.sourceAsItWas(before)
 	})
+	const mounting = "mount checkouts: mount checkout %s at %s: "
 	for name, bootError := range map[string]string{
-		"a guest without its root disk": guest.RootStep + ": no disk with serial root",
-		"a guest without its data disk": "mount checkouts: mount the data volume: no such device",
+		"a guest without its root disk":       guest.RootStep + ": no disk with serial root",
+		"a guest without its data disk":       "mount checkouts: mount the data volume: no such device",
+		"a guest without a checkout disk":     mounting + `no disk has serial "repo0"`,
+		"a checkout the guest cannot bind":    mounting + "no such file or directory",
+		"a mount failure and something else":  mounting + "mount ext4 at /disks/a: structure needs cleaning\nmkdir /git: read-only file system",
+		"the same checkout twice":             mounting + "mount ext4 at /disks/a: structure needs cleaning\n" + mounting + "mount ext4 at /disks/a: structure needs cleaning",
+		"a checkout the record does not have": "mount checkouts: mount checkout run-z at /elsewhere: mount ext4 at /disks/run-z: structure needs cleaning",
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, before := stopped(t)
+			if c := before.CheckoutDisks[0]; strings.Contains(bootError, "%s") {
+				bootError = fmt.Sprintf(strings.ReplaceAll(bootError, "%s at %s", "%[1]s at %[2]s"), c.Checkout.Key, c.Target)
+			}
 			h.harness.guest("rescue").bootError = bootError
 			failed(t, h.rescue(t.Context(), noVisit(t)))
 			h.noRescueLeft()
@@ -519,7 +532,7 @@ func TestCheckoutRescueSaysWhatFailed(t *testing.T) {
 	t.Run("checkouts the git service refuses", func(t *testing.T) {
 		h, before := stopped(t)
 		h.guest.setupErr = status.Error(codes.FailedPrecondition, "set up checkouts: checkout run-a: open .git/HEAD: input/output error")
-		unreadable(t, h.rescue(t.Context(), noVisit(t)), before.WakeCount, "input/output error")
+		failed(t, h.rescue(t.Context(), noVisit(t)))
 		h.noRescueLeft()
 		h.sourceAsItWas(before)
 	})
