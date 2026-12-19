@@ -530,6 +530,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	}
 	runtime.Step(ctx, "network")
 	rec.Booted, rec.Exited, rec.Frozen = true, false, false
+	rec.CaptureMain = e.flag(e.capture, key)
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
 	if err = e.reserveWake(rec); err != nil {

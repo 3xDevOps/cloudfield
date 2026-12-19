@@ -66,6 +66,9 @@ type runMeta struct {
 	// of the checkout's files found it, when the commit's own tree is
 	// another: the checkout's carry takes it.
 	Staged string `json:"staged,omitempty"`
+	// StagedHead is the VM commit that replaced this index. Only a retry
+	// on that commit may reuse it after the guest reset its index.
+	StagedHead string `json:"staged_head,omitempty"`
 	// Spare marks the checkout of a spare session no launch has claimed:
 	// it is published to spareRef, and Branch is only its name in the
 	// checkout. Claim is the branch NameRunBranch makes for it, recorded
@@ -599,7 +602,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 				}
 				defer release()
 			}
-			if err = e.recordStaged(run, before); err != nil {
+			if err = e.recordStaged(run, before, ""); err != nil {
 				return "", err
 			}
 		}
@@ -667,7 +670,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	defer release()
 	if e.cfg.CarryGitWork && repo != "" {
-		if err = e.recordStaged(run, before); err != nil {
+		if err = e.recordStaged(run, before, ""); err != nil {
 			return "", err
 		}
 	}
