@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // fakeTerminalWaits is the scheduler's RunWaits with a session's wait on a
@@ -150,4 +151,44 @@ func TestTheRetryWritesAHeldBackLineOnceTheWaitIsOver(t *testing.T) {
 	if got := c.noticesOf(run.ID); len(got) != 1 {
 		t.Fatalf("after the wait the agent was told %q, want one line", got)
 	}
+}
+
+func TestATerminalWaitKeepsTheSessionAwake(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	waits := &fakeTerminalWaits{live: map[domain.RunID]bool{run.ID: true}}
+	e.sched.UseRunWaits(waits)
+	e.stayAwake(t, run.ID, "it waited on a terminal's exit")
+	waits.set(run.ID, false, errors.New("database is locked"))
+	e.stayAwake(t, run.ID, "its wait on a terminal could not be read")
+	waits.set(run.ID, false, nil)
+	e.sleepRun(t, run.ID)
+}
+
+func TestATerminalWaitHoldsTheSandboxFromRelease(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	waits := &fakeTerminalWaits{live: map[domain.RunID]bool{run.ID: true}}
+	e.sched.UseRunWaits(waits)
+	kept := func(why string) {
+		t.Helper()
+		e.unused(run.ID)
+		e.sched.releaseIdle(t.Context())
+		if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxAwake {
+			t.Fatalf("%s: sandbox %+v; want it kept", why, got)
+		}
+	}
+	kept("the session waits on a terminal's exit")
+	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("a person's release during the wait: %v, want it refused", err)
+	}
+	waits.set(run.ID, false, errors.New("database is locked"))
+	kept("the wait cannot be read")
+	waits.set(run.ID, false, nil)
+	e.unused(run.ID)
+	e.releasePasses(t, run.ID)
+	e.waitReleased(t, run.ID)
 }

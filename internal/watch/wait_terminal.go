@@ -39,6 +39,9 @@ func (s *Service) UseTerminals(t Terminals) { s.terminals = t }
 // HoldsAwake reports whether run waits on the exit of a terminal whose
 // command still runs: the session stays awake, with its slot, until then.
 func (s *Service) HoldsAwake(ctx context.Context, run domain.RunID) (bool, error) {
+	if s.terminals == nil {
+		return false, nil
+	}
 	return s.store.RunAwaitsTerminal(ctx, run)
 }
 

@@ -532,6 +532,11 @@ terminal is read as it last stood. The wake names how the command ended:
 A read that fails resolves nothing and is retried with a growing delay. One
 wait wakes its session once.
 
+While the wait is pending the session stays awake and its sandbox is not
+released, by a clock or by a person: stop the terminal or cancel the wait
+first. A session whose wait cannot be read counts as waiting. A pause for
+memory the host lacks still pauses it, and the command goes on when it wakes.
+
 The report is recorded first, then its conditions are read as they stand,
 for at most 10 seconds, without taking that state as already seen. A
 condition already resolved, such as a pull request that already merged or a

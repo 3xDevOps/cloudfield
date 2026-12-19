@@ -115,7 +115,7 @@ func (s *Scheduler) releasing(entry *supervised) bool {
 
 // releaseHold names what keeps e's sandbox from being released whatever its
 // clock says, empty when nothing does: work the agent does or waits for, a
-// change of the sandbox under way, a spare, a session that is not open and a
+// terminal whose exit it waits on, a change of the sandbox under way, a spare, a session that is not open and a
 // Background session. A request waiting on a person, a pause, a usage limit
 // and an open connection hold nothing. The caller does not hold s.mu.
 func (s *Scheduler) releaseHold(e *supervised) string {
@@ -127,6 +127,9 @@ func (s *Scheduler) releaseHold(e *supervised) string {
 	s.mu.Unlock()
 	if hold == "" && s.agentAtWork(e) {
 		hold = "the agent's work"
+	}
+	if hold == "" && s.terminalWaitLive(s.superCtx, e.runID) {
+		hold = terminalWaitHolds
 	}
 	return hold
 }

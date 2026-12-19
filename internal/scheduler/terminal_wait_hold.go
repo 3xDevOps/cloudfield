@@ -15,6 +15,10 @@ type TerminalWaits interface {
 	HoldsAwake(ctx context.Context, run domain.RunID) (bool, error)
 }
 
+// terminalWaitHolds is what keeps a session awake, and its sandbox from
+// release, while it waits on a terminal's exit.
+const terminalWaitHolds = "a wait on a terminal's exit"
+
 // terminalWaitLive reports whether run waits on a terminal's exit. A read
 // that fails counts as waiting. It reads the store: never call it with s.mu
 // held.
