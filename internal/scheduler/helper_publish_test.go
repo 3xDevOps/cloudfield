@@ -433,6 +433,10 @@ func TestAPauseOfASessionWaitsForAPublishBesideIt(t *testing.T) {
 		return nil
 	}
 	vms.guest.mu.Unlock()
+	inRepo := make(chan struct{})
+	e.git.mu.Lock()
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) { <-inRepo }
+	e.git.mu.Unlock()
 	published, paused := make(chan error, 1), make(chan error, 1)
 	go func() {
 		_, err := e.sched.PublishHelper(context.WithoutCancel(t.Context()), child.ID)
@@ -449,17 +453,22 @@ func TestAPauseOfASessionWaitsForAPublishBesideIt(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	close(release)
-	if err := <-published; err != nil {
-		t.Fatalf("the publish beside a session being paused: %v", err)
+	if done {
+		t.Fatal("the pause did not wait for the subsession to run again")
 	}
-	if !done {
-		pauseErr = <-paused
+	// The pause waits for the thaw alone, not for the publish to the
+	// workspace's repository.
+	select {
+	case pauseErr = <-paused:
+	case <-time.After(waitTimeout):
+		t.Fatal("the pause waits for the publish to the workspace's repository")
 	}
 	if pauseErr != nil {
 		t.Fatalf("the pause: %v", pauseErr)
 	}
-	if done {
-		t.Fatal("the pause did not wait for the publish")
+	close(inRepo)
+	if err := <-published; err != nil {
+		t.Fatalf("the publish beside a session being paused: %v", err)
 	}
 	if !e.runsOn(child.ID) {
 		t.Fatal("the subsession ends after its session was paused during a publish")

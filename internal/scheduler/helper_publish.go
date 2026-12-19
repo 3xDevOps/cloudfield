@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -90,12 +91,13 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 		return fmt.Errorf("session %s, which it runs beside, is not running", was.Host)
 	}
 	// A pause of the session holds its helpers still with it, so it waits
-	// for the publish: the session's lock is taken before the helper's, as
-	// in the session's end.
+	// until the helper is thawed: the session's lock is taken before the
+	// helper's, as in the session's end.
 	if err = host.lockLifecycle(ctx); err != nil {
 		return err
 	}
-	defer host.lifecycleMu.Unlock()
+	thawed := sync.OnceFunc(host.lifecycleMu.Unlock)
+	defer thawed()
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return err
 	}
@@ -166,6 +168,7 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 		_, endErr := s.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "the subsession was held still to publish its work and did not start again", Prefix: commitPrefix(domain.RunInterrupted), KeepPlace: true}, nil)
 		return errors.Join(err, fmt.Errorf("let the subsession run on: %w", errors.Join(thawErr, endErr)))
 	}
+	thawed()
 	if err != nil {
 		return err
 	}
