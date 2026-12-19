@@ -12,6 +12,7 @@ import { clockTime, formatBytes, message, timeAgo } from '@/lib/format'
 import { useMoreBelow } from '@/lib/hooks'
 import type { ParkedCheckout, RunParks } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { fromReadable, parkedStart } from '@/routes/run/composer-state'
 import { useResumeAction } from '@/routes/run/resume-action'
 import { useParks, useParksReader } from '@/store/parks'
 import type { RunRecord } from '@/store/runs'
@@ -106,12 +107,13 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
   // The images Discard… asked about: the confirmation names and sends these, whatever the server is read to keep later.
   const [asked, setAsked] = useState<ParkedCheckout[]>()
   const changed = !!asked && (asked.length !== parked.length || asked.some((a) => !parked.some((p) => p.checkout === a.checkout && p.manifest === a.manifest)))
+  const askedCheckouts = new Set(asked?.map((a) => a.checkout)).size
   const one = parked.length === 1
   const unread = parked.filter((p) => !p.readable).length
   const others = parked.length - unread
-  // A checkout comes back from an image the server could read, whatever older image of it the server could not.
-  const restored = parked.every((p) => parked.some((q) => q.checkout === p.checkout && q.readable))
-  const from = restored ? 'from the parked checkout' : others ? 'from the images the server could read' : 'from the session\'s branch'
+  const from = parkedStart({ parked })
+  // Two images of one checkout are one parked checkout.
+  const checkouts = new Set(parked.map((p) => p.checkout)).size
   const size = totalSize(parked)
   const save = (park: ParkedCheckout) => {
     setFailure('')
@@ -142,12 +144,13 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
   )
   return (
     <>
-      <Row title={one ? 'Checkout parked' : `${parked.length} checkouts parked`} summary={`${size} kept on the server`}
+      <Row title={checkouts === 1 ? 'Checkout parked' : `${checkouts} checkouts parked`}
+        summary={`${checkouts === parked.length ? '' : `${parked.length} images, `}${size} kept on the server`}
         actions={actions} controls={controls} failure={failure}
         list={parked.map((park) => <Image key={`${park.checkout}:${park.manifest}`} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}>
         <p>
           Resume starts a new sandbox {from}
-          {!unread ? '.' : restored || !others ? ', without an image the server could not read.' : ', and from the session\'s branch for a checkout it could not read.'}{' '}
+          {!unread ? '.' : from === fromReadable ? ', and from the session\'s branch for a checkout it could not read.' : ', without an image the server could not read.'}{' '}
           Export downloads the raw disk image as it is. Discard deletes {one ? 'it' : 'them all'} and any work saved only there.
         </p>
         <p className="text-muted">
@@ -159,7 +162,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
       </Row>
       {asked && (
         <Confirm
-          title={asked.length === 1 ? 'Discard the parked checkout?' : `Discard ${asked.length} parked checkouts?`}
+          title={askedCheckouts === 1 ? 'Discard the parked checkout?' : `Discard ${askedCheckouts} parked checkouts?`}
           description={changed
             ? 'What the server keeps parked for this session changed while this was open. Close this, then press Discard… to see what it would delete now.'
             : `This deletes ${asked.length === 1 ? `the ${totalSize(asked)} disk image` : `the ${asked.length} disk images, ${totalSize(asked)} in all,`} the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The next sandbox starts from the tip of the session's branch. If a checkout is still on the server, nothing is discarded. This cannot be undone.`}
