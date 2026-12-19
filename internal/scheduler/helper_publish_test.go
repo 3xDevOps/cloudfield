@@ -286,46 +286,63 @@ func TestASubsessionIsNotOpenedAgainWhileItsSessionsEndPublishesIt(t *testing.T)
 // The record a subsession's branch is published by goes with the end that
 // runs last: the subsession's own, which kept its place, or its session's,
 // which began while the server still held the subsession. Both wait for the
-// subsession's lifecycle lock here, and either may get it first.
+// subsession's lifecycle lock here, in each order.
 func TestTheRecordOfASubsessionThatKeptItsPlaceGoesWithTheEndThatRunsLast(t *testing.T) {
 	t.Parallel()
-	e, _, vms, parent, child := withHelper(t)
-	vms.guest.mu.Lock()
-	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
-	vms.guest.mu.Unlock()
-	entry, host := e.entry(child.ID), e.entry(parent.ID)
-	if err := entry.lockLifecycle(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	killed := make(chan error, 1)
-	go func() { killed <- e.sched.Kill(context.WithoutCancel(t.Context()), parent.ID, e.member.ID) }()
-	waitFor(t, "the session's end to begin", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		return host.endingLocked()
-	})
-	time.Sleep(100 * time.Millisecond)
-	if _, err := e.sched.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "held still and did not start again", KeepPlace: true}, nil); err != nil {
-		t.Fatal(err)
-	}
-	entry.lifecycleMu.Unlock()
-	if err := <-killed; err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "both ends", func() bool {
-		e.sched.mu.Lock()
-		dropped := e.sched.runs[child.ID] == nil
-		e.sched.mu.Unlock()
-		return dropped && e.slot(t, child.ID).State == store.HelperRemoved
-	})
-	if got, want := e.helperPublished(), []string{string(child.ID) + " from " + string(parent.ID) + " at 0a1b2c3"}; !slices.Equal(got, want) {
-		t.Fatalf("the session's end published %v, want %v", got, want)
-	}
-	e.git.mu.Lock()
-	discarded := e.git.discarded[child.ID]
-	e.git.mu.Unlock()
-	if !discarded {
-		t.Fatal("the record the subsession's branch was published by stays after both ends")
+	for _, first := range []string{"its own end", "its session's end"} {
+		t.Run(first+" waits first", func(t *testing.T) {
+			t.Parallel()
+			e, _, vms, parent, child := withHelper(t)
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.mu.Unlock()
+			entry, host := e.entry(child.ID), e.entry(parent.ID)
+			if err := entry.lockLifecycle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			killed := make(chan error, 1)
+			ends := map[string]func(){
+				"its own end": func() {
+					if _, err := e.sched.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "held still and did not start again", KeepPlace: true}, nil); err != nil {
+						t.Error(err)
+					}
+				},
+				"its session's end": func() {
+					go func() { killed <- e.sched.Kill(context.WithoutCancel(t.Context()), parent.ID, e.member.ID) }()
+					waitFor(t, "the session's end to begin", func() bool {
+						e.sched.mu.Lock()
+						defer e.sched.mu.Unlock()
+						return host.endingLocked()
+					})
+				},
+			}
+			ends[first]()
+			time.Sleep(100 * time.Millisecond)
+			delete(ends, first)
+			for _, second := range ends {
+				second()
+			}
+			time.Sleep(100 * time.Millisecond)
+			entry.lifecycleMu.Unlock()
+			if err := <-killed; err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "both ends", func() bool {
+				e.sched.mu.Lock()
+				dropped := e.sched.runs[child.ID] == nil
+				e.sched.mu.Unlock()
+				return dropped && e.slot(t, child.ID).State == store.HelperRemoved
+			})
+			if got, want := e.helperPublished(), []string{string(child.ID) + " from " + string(parent.ID) + " at 0a1b2c3"}; !slices.Equal(got, want) {
+				t.Fatalf("the session's end published %v, want %v", got, want)
+			}
+			e.git.mu.Lock()
+			discarded := e.git.discarded[child.ID]
+			e.git.mu.Unlock()
+			if !discarded {
+				t.Fatal("the record the subsession's branch was published by stays after both ends")
+			}
+		})
 	}
 }
 
