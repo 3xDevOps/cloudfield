@@ -1,6 +1,9 @@
 package wakepool
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestAnAttemptEndedBeforeTheLastIsRefused(t *testing.T) {
 	p := newPool(t, 2, 1000, sleeper(teamA, "s"))
@@ -173,5 +176,56 @@ func TestAFailedWakeEndsTheSameAcrossARestart(t *testing.T) {
 		if _, err := p.Acquire(later); err == nil {
 			t.Errorf("%s: the failed attempt was taken again", name)
 		}
+	}
+}
+
+// restartedWithAWait is a worker that restarted while team B's wake,
+// first asked at t0, waited for the one floor a team A session holds.
+func restartedWithAWait(t *testing.T) (*Pool, Ask) {
+	t.Helper()
+	waits := wake(teamB, "s", 1)
+	before := newPool(t, 1, 1000, up(teamA, "busy"), sleeper(teamB, "s"))
+	wantWaits(t, acquire(t, before, waits), ReasonNoFloor)
+
+	p, err := New(Settings{CapacityMillicores: 500, FloorMillicores: 500, AllowanceThousandths: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Restore([]Resident{up(teamA, "busy"), sleeper(teamB, "s")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return p, waits
+}
+
+func TestAWaitCancelledAfterARestartHasEnded(t *testing.T) {
+	p, waits := restartedWithAWait(t)
+	if err := p.Release(waits.Hold); err != nil {
+		t.Fatal(err)
+	}
+	p.Sleep(hold(teamA, "busy", 1), false)
+	wantErr(t, p, waits, ErrStale)
+	wantUse(t, p, Use{Sleepers: 1, Headroom: Headroom{Free: 1, Protected: 1}})
+}
+
+func TestAWaitKeepsItsFirstAskAcrossARestart(t *testing.T) {
+	p, waits := restartedWithAWait(t)
+	p.Sleep(hold(teamA, "busy", 1), false)
+	waits.Now = t0.Add(2 * time.Second)
+	d := acquire(t, p, waits)
+	if d != (Decision{Admitted: true, Measured: true, Wait: 2 * time.Second}) {
+		t.Fatalf("the wake that waited across the restart gave %+v, want a measured wait of 2s", d)
+	}
+
+	week := Week{Wakes: 98}
+	week, err := week.Add(d.Wait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := Allowance{Thousandths: 500}.Step(1, week, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Thousandths != 600 {
+		t.Fatalf("a week of %+v left the allowance at %d, want 600", week, next.Thousandths)
 	}
 }
