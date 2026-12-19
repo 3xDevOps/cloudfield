@@ -95,7 +95,8 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
-	if err = s.readLeftHelpers(ctx); err != nil {
+	left, err := s.readLeftHelpers(ctx)
+	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
 	began := time.Now()
@@ -152,12 +153,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	}
 	wg.Wait()
 	s.mu.Lock()
-	starts := s.leftStarts
-	s.leftHelpers, s.leftStarts = nil, nil
+	s.leftHelpers = nil
 	s.mu.Unlock()
-	for _, run := range starts {
-		s.endLeftStart(ctx, run)
-	}
+	s.endLeftStarts(ctx, left)
 	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))

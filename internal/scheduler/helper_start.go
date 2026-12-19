@@ -506,7 +506,7 @@ func (e *supervised) sharedVMRefusalLocked(change string) string {
 // session gives it, and ends the run as interrupted. installed is false
 // while recovery installs the sessions: whether r's session is there is
 // not known yet, so the place of a start that did not finish is ended
-// once every session is (endLeftStarts).
+// once every session is, from its row (endLeftStarts).
 func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run, installed bool) bool {
 	if s.cfg.HelperSlots == nil {
 		return false
@@ -521,15 +521,23 @@ func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run, installed bo
 	}
 	// A start that did not finish left no work: its place is ended when
 	// the guest answers, and by its session's end when not.
-	if sc, scErr := s.readSidecar(r.ID); slot.State == store.HelperStarting || scErr == nil && sc.DestroyPending {
-		if installed {
-			s.endLeftStart(ctx, r.ID)
-		} else {
-			s.mu.Lock()
-			s.leftStarts = append(s.leftStarts, r.ID)
-			s.mu.Unlock()
+	sc, scErr := s.readSidecar(r.ID)
+	failed := scErr == nil && sc.DestroyPending
+	hr := s.cfg.Helpers
+	switch {
+	case failed && installed:
+		if endErr := s.endHelperOfEnded(ctx, r.ID); endErr != nil {
+			slog.Warn("scheduler: end a subsession's place whose start did not finish", "run", r.ID, "error", endErr)
 		}
-	} else if hr := s.cfg.Helpers; hr != nil {
+	case failed && slot.State != store.HelperStarting:
+		// The failed start moved its row on, and the record that says it
+		// failed goes with the run's end here. The row says it again.
+		if moveErr := s.cfg.HelperSlots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced, store.HelperEnding); moveErr != nil {
+			slog.Warn("scheduler: record that a subsession's start did not finish", "run", r.ID, "session", slot.Host, "error", moveErr)
+		}
+	case slot.State == store.HelperStarting:
+		// Ended from its row once every session is installed.
+	case hr != nil:
 		bounded, cancel := context.WithTimeout(ctx, defaultHelperLimits.Quiesce)
 		g, guestErr := hr.HelperGuest(bounded, slot.Host)
 		if guestErr == nil {
@@ -550,14 +558,6 @@ func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run, installed bo
 	}
 	s.removeSidecar(r.ID)
 	return true
-}
-
-// endLeftStart ends the place of run, whose start an earlier server did
-// not finish, beside a session recovery has installed if it runs.
-func (s *Scheduler) endLeftStart(ctx context.Context, run domain.RunID) {
-	if err := s.endHelperOfEnded(ctx, run); err != nil {
-		slog.Warn("scheduler: end a subsession's place whose start did not finish", "run", run, "error", err)
-	}
 }
 
 // forgetHelperLocked takes run, whose place is closed, out of what host

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -299,6 +300,69 @@ func TestARestartEndsAnUnfinishedStartOnceItsSessionIsTakenUp(t *testing.T) {
 	next.mu.Unlock()
 	if refusal != "" {
 		t.Fatalf("the session is still held for the subsession that never started: %s", refusal)
+	}
+}
+
+// A server that stops twice in a row over a subsession whose start beside a
+// session did not finish still ends the place. The first server after the
+// stop ends the run as interrupted, removes its record and stops before it
+// ends any place; the next one ends the place from its row, with the guest
+// asked, and the session is held for no subsession afterwards.
+func TestARestartEndsAnUnfinishedStartAnEarlierRestartLeft(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.cfg.HelperSlots.MoveHelperSlot(t.Context(), child.ID, e.slot(t, child.ID).Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(vms.guest.made())
+
+	first, err := New(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := e.db.GetRun(t.Context(), child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.leaveHelper(t.Context(), left, false) {
+		t.Fatal("the subsession was not left as one beside a session")
+	}
+	if err = first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status != domain.RunInterrupted {
+		t.Fatalf("subsession after the first restart = %+v, %v; want interrupted", got, getErr)
+	}
+	if _, statErr := os.Stat(e.sched.sidecarPath(child.ID)); !os.IsNotExist(statErr) {
+		t.Fatalf("the subsession's record after the first restart: %v, want it removed", statErr)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperStarting || len(vms.guest.made()) != calls {
+		t.Fatalf("slot = %+v and guest calls %v after the first restart; want the place not ended yet", slot, vms.guest.made()[calls:])
+	}
+
+	next := e.startNextACP(t)
+	waitFor(t, "the place of the unfinished start to be ended", func() bool {
+		return e.slot(t, child.ID).State == store.HelperRemoved
+	})
+	if got := vms.guest.made(); len(got) == calls || got[len(got)-1] != "remove" {
+		t.Fatalf("guest calls after the second restart = %v, want the helper removed in the guest", got[calls:])
+	}
+	next.mu.Lock()
+	entry := next.runs[parent.ID]
+	shares := entry.sharesVMLocked()
+	switched := next.switchableLocked(entry, domain.LaunchTUI)
+	next.mu.Unlock()
+	if shares || switched != nil && strings.Contains(switched.Error(), "shares its VM") {
+		t.Fatalf("shares its VM = %v, switch: %v; want the session free to sleep and to switch modes", shares, switched)
 	}
 }
 

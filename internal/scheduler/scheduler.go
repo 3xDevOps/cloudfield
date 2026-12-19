@@ -323,9 +323,6 @@ type Scheduler struct {
 	// leftHelpers holds, while recovery installs the runs, the helpers the
 	// stored places name beside each session. Guarded by mu.
 	leftHelpers map[domain.RunID][]domain.RunID
-	// leftStarts holds, for as long, the runs whose start beside a session
-	// the last server did not finish.
-	leftStarts []domain.RunID
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
 	recoveredConfined sync.Map // domain.RunID to carry.Confinement

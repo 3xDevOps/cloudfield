@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -85,14 +86,14 @@ func (e *supervised) holdHelperLocked(run domain.RunID) {
 
 // readLeftHelpers reads which runs the stored places name beside each
 // session, before recovery installs any: a session is a host, with what
-// that refuses, from the moment it is there.
-func (s *Scheduler) readLeftHelpers(ctx context.Context) error {
+// that refuses, from the moment it is there. It returns those places.
+func (s *Scheduler) readLeftHelpers(ctx context.Context) ([]*store.HelperSlot, error) {
 	if s.cfg.HelperSlots == nil {
-		return nil
+		return nil, nil
 	}
 	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
 	if err != nil {
-		return fmt.Errorf("list the subsessions beside sessions: %w", err)
+		return nil, fmt.Errorf("list the subsessions beside sessions: %w", err)
 	}
 	left := map[domain.RunID][]domain.RunID{}
 	for _, slot := range slots {
@@ -101,7 +102,26 @@ func (s *Scheduler) readLeftHelpers(ctx context.Context) error {
 	s.mu.Lock()
 	s.leftHelpers = left
 	s.mu.Unlock()
-	return nil
+	return slots, nil
+}
+
+// endLeftStarts ends each place among left, the ones read before recovery
+// installed the sessions, whose start did not finish. The stored row alone
+// says so, whatever became of its run: a server that stops before this ran
+// ends the place at its next start.
+func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot) {
+	for _, was := range left {
+		slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, was.Run)
+		if err == nil && (slot.Incarnation != was.Incarnation || slot.State != store.HelperStarting) {
+			continue
+		}
+		if err == nil {
+			err = s.endHelperOfEnded(ctx, was.Run)
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			slog.Warn("scheduler: recovery: end a subsession's place whose start did not finish", "run", was.Run, "session", was.Host, "error", err)
+		}
+	}
 }
 
 // placeBesideLocked refuses to open again a run that still has a place
