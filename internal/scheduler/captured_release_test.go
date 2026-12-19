@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,6 +104,7 @@ type captureGit struct {
 	vm                      *captureVM
 	skip                    domain.RunID
 	failPublic, failCapture bool
+	bound                   bool
 	published               [][]artifact.Receipt
 	removed                 []domain.RunID
 }
@@ -130,6 +132,9 @@ func (g *captureGit) CaptureWork(_ context.Context, r *domain.Run, c artifact.Ca
 
 func (g *captureGit) PublishCaptured(_ context.Context, _ *domain.Run, receipts []artifact.Receipt, _ string, _ domain.GitIdentity, _ []byte) (string, error) {
 	g.published = append(g.published, receipts)
+	if g.bound {
+		return "", fmt.Errorf("checkout %s: %w", receipts[len(receipts)-1].Checkout, gitengine.ErrCapturePublishBound)
+	}
 	if g.failPublic {
 		return "0123456789abcdef0123456789abcdef01234567", errors.New("publish of an extra checkout failed")
 	}
@@ -141,8 +146,26 @@ func (g *captureGit) RemoveParkedCheckouts(_ context.Context, _ domain.RunID, ke
 	return nil
 }
 
-func (g *captureGit) FlattenVMCheckout(context.Context, domain.RunID, string) (gitengine.FlatDisk, error) {
-	return gitengine.FlatDisk{}, errors.New("no flatten")
+func (g *captureGit) FlattenVMCheckout(_ context.Context, key domain.RunID, dst string) (gitengine.FlatDisk, error) {
+	if !g.vm.saved || g.vm.removed {
+		return gitengine.FlatDisk{}, errors.New("cannot read disk")
+	}
+	data := []byte("disk of " + key)
+	return gitengine.FlatDisk{Path: dst, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))}, os.WriteFile(dst, data, 0o600)
+}
+
+// failingParks fails the first fails retirements of parked images.
+type failingParks struct {
+	checkoutParks
+	fails int
+}
+
+func (p *failingParks) SupersedeParks(ctx context.Context, run domain.RunID, keys []domain.RunID) error {
+	if p.fails > 0 {
+		p.fails--
+		return errors.New("database is locked")
+	}
+	return p.checkoutParks.SupersedeParks(ctx, run, keys)
 }
 
 func (g *captureGit) RestoreVMCheckoutDisk(context.Context, domain.RunID, string, string, string, string) error {
@@ -182,6 +205,31 @@ func newCapturedFixture(t *testing.T) *capturedFixture {
 	}
 	f.run.Extras = []domain.RunRepo{{Key: f.run.ID + "-r1"}}
 	return f
+}
+
+// parkStale selects an earlier image of every checkout, as an earlier
+// release that parked them left for the sandbox's next start.
+func (f *capturedFixture) parkStale(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	at := time.Now().UTC().Add(-time.Hour)
+	keys := checkoutKeys(&f.run)
+	var receipts []artifact.Receipt
+	for _, key := range keys {
+		data := "stale image of " + string(key)
+		p := artifact.Park{
+			Point:    artifact.Point{Capture: artifact.Capture{Run: f.run.ID, Generation: f.run.VMGeneration, At: at, Wake: 2}, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))},
+			Checkout: key, Reason: "carry failed", Readable: true,
+		}
+		receipt, err := f.db.ParkCheckout(ctx, f.objects, p, strings.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipts = append(receipts, receipt)
+	}
+	if err := f.db.SelectParks(ctx, f.run.ID, f.run.VMGeneration, 2, keys, receipts); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // reopen opens the database again, as a server restart does.
@@ -612,7 +660,7 @@ func TestAFailedCapturedPublishKeepsTheSandboxAsleep(t *testing.T) {
 	if f.vm.boots != 0 || f.vm.removed {
 		t.Fatalf("booted %d times, removed %t", f.vm.boots, f.vm.removed)
 	}
-	if s.publishCaptured(ctx, entry, &intent, "vm") || intent.Published != "" || entry.end.Captured == nil || entry.end.RetryAt.IsZero() {
+	if s.publishCaptured(ctx, entry, &intent, "vm") || intent.Published != "" || entry.end.Captured == nil || entry.end.Park != nil || entry.end.RetryAt.IsZero() {
 		t.Fatalf("a failed publish went on: %+v", entry.end)
 	}
 	// The next try publishes the same receipts, from the same stopped VM.
@@ -654,5 +702,151 @@ func TestACapturedReleaseRetriesAnUnrecordedRemovalFromSave(t *testing.T) {
 	sc, err := s.readSidecar(f.run.ID)
 	if err != nil || sc.Ending == nil || sc.Ending.Step != protocol.SandboxStepRemove || sc.Ending.Captured == nil {
 		t.Fatalf("recorded end after retry = %+v, %v", sc.Ending, err)
+	}
+}
+
+// TestACapturedReleaseRetiresAStaleParkBeforeRemoval removes no sandbox
+// released from captured work while an earlier parked image of its
+// checkouts is still selected: its next start would restore that image
+// over the commit the release published.
+func TestACapturedReleaseRetiresAStaleParkBeforeRemoval(t *testing.T) {
+	ctx := t.Context()
+	kept := func(t *testing.T, f *capturedFixture) bool {
+		t.Helper()
+		has, err := f.db.HasParkedCheckouts(ctx, f.run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return has
+	}
+	t.Run("the retirement fails once", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		f.parkStale(t)
+		s, entry := f.scheduler(t)
+		s.parks = &failingParks{checkoutParks: f.db, fails: 1}
+		f.sleep(t, s, entry)
+		intent := *entry.end
+		if !s.releaseCaptured(ctx, entry, &intent, "vm") {
+			t.Fatal("captured work refused")
+		}
+		if s.publishCaptured(ctx, entry, &intent, "vm") || !kept(t, f) || entry.end.RetryAt.IsZero() {
+			t.Fatal("the release went on to removal with the stale park still selected")
+		}
+		if intent.Published == "" || entry.end.Published != intent.Published {
+			t.Fatalf("the publish was not recorded: %+v", entry.end)
+		}
+		if !s.publishCaptured(ctx, entry, &intent, "vm") || kept(t, f) {
+			t.Fatal("the next try did not retire the stale park")
+		}
+		if len(f.git.published) != 1 {
+			t.Fatalf("published %d times; want once", len(f.git.published))
+		}
+	})
+	t.Run("a restart after the publish", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		f.parkStale(t)
+		s, entry := f.scheduler(t)
+		f.writeState(t, s, "state at wake 4")
+		f.sleep(t, s, entry)
+		intent := *entry.end
+		if !s.releaseCaptured(ctx, entry, &intent, "vm") {
+			t.Fatal("captured work refused")
+		}
+		// The publish was recorded; the server stopped before the stale
+		// park was retired.
+		c := *intent.Captured
+		f.reopen(t)
+		s, entry = f.scheduler(t)
+		entry.end.Step, entry.end.Captured, entry.end.Published = protocol.SandboxStepRemove, &c, "0123456789abcdef0123456789abcdef01234567"
+		intent = *entry.end
+		if !s.publishCaptured(ctx, entry, &intent, "vm") || kept(t, f) || len(f.git.published) != 0 {
+			t.Fatalf("after a restart: stale park kept %t, published %d times", kept(t, f), len(f.git.published))
+		}
+		if err := s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed {
+			t.Fatalf("removal: removed %t, %v", f.vm.removed, err)
+		}
+		// The next start reopens the published commit, with the state
+		// disk the capture checked.
+		selected, err := f.db.SelectedParks(ctx, f.run.ID)
+		if err != nil || len(selected) != 0 {
+			t.Fatalf("selected parks after the release: %d, %v", len(selected), err)
+		}
+		points, err := f.db.StatePoints(ctx, f.run.ID)
+		if err != nil || len(points) == 0 || points[0].Wake != 4 {
+			t.Fatalf("state points after the release: %+v, %v", points, err)
+		}
+		if err = f.objects.CheckState(ctx, points[0]); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestACapturedPublishPastItsBoundParksTheCheckouts parks every checkout
+// of a sandbox whose captured work no publish can take, even after some
+// checkouts were published: it never boots the VM nor retries forever,
+// and removes it only once all its checkouts are parked at its wake.
+func TestACapturedPublishPastItsBoundParksTheCheckouts(t *testing.T) {
+	ctx := t.Context()
+	f := newCapturedFixture(t)
+	f.git.bound = true
+	f.parkStale(t)
+	s, entry := f.scheduler(t)
+	f.writeState(t, s, "state at wake 4")
+	f.sleep(t, s, entry)
+	intent := *entry.end
+	if !s.releaseCaptured(ctx, entry, &intent, "vm") {
+		t.Fatal("captured work refused")
+	}
+	if err := s.persistEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove }); err != nil {
+		t.Fatal(err)
+	}
+	intent = *entry.end
+	if !s.publishCaptured(ctx, entry, &intent, "vm") || intent.Park == nil || intent.Published != "" || f.vm.boots != 0 {
+		t.Fatalf("a publish past its bound: %+v, booted %d", intent, f.vm.boots)
+	}
+	sc, err := s.readSidecar(f.run.ID)
+	if err != nil || sc.Ending == nil || sc.Ending.Park == nil || sc.Ending.Captured == nil || sc.Ending.Step != protocol.SandboxStepRemove ||
+		!sc.Ending.Park.At.Equal(intent.Park.At) || sc.Ending.Park.Generation != f.run.VMGeneration || sc.Ending.Park.Reason == "" {
+		t.Fatalf("recorded end %+v, %v; want the park recorded with the capture", sc.Ending, err)
+	}
+	// The park keeps the capture's checks: a VM that ran since stays.
+	f.vm.wake++
+	if err = s.destroyWithState(ctx, f.run.ID, "vm"); err == nil || f.vm.removed {
+		t.Fatalf("parked and removed a VM that ran since its capture: %v", err)
+	}
+	f.vm.wake--
+	// A restart takes up the recorded park and publishes nothing more.
+	f.reopen(t)
+	s, entry = f.scheduler(t)
+	entry.end = sc.Ending
+	intent = *entry.end
+	published := len(f.git.published)
+	if !s.publishCaptured(ctx, entry, &intent, "vm") || len(f.git.published) != published {
+		t.Fatal("a recorded park was published again")
+	}
+	if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed {
+		t.Fatalf("removal: removed %t, %v", f.vm.removed, err)
+	}
+	selected, err := f.db.SelectedParks(ctx, f.run.ID)
+	if err != nil || len(selected) != 2 {
+		t.Fatalf("selected parks: %d, %v", len(selected), err)
+	}
+	for key, p := range selected {
+		if p.Wake != 4 || !p.At.Equal(intent.Park.At) || !p.Readable {
+			t.Fatalf("park of %s: %+v; want this release's image of wake 4", key, p)
+		}
+	}
+	if err = s.checkParkSelection(ctx, f.run.ID, *intent.Park); err != nil {
+		t.Fatal(err)
+	}
+	points, err := f.db.StatePoints(ctx, f.run.ID)
+	if err != nil || len(points) == 0 || points[0].Wake != 4 {
+		t.Fatalf("state points: %+v, %v", points, err)
+	}
+	if err = f.objects.CheckState(ctx, points[0]); err != nil {
+		t.Fatal(err)
+	}
+	if f.vm.boots != 0 {
+		t.Fatalf("booted %d times", f.vm.boots)
 	}
 }
