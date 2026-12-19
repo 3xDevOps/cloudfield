@@ -2341,22 +2341,39 @@ things publish it:
   it. The row stays `placed` and the subsession runs on. A commit, park
   or publish that fails is noted on the subsession with its error and
   changes nothing of the report. A thaw frees the guest's park markers,
-  so the next report or the end parks again.
+  so the next report or the end parks again. The commit is the reporting
+  turn's: a publish that gets the helper's lock only after the subsession
+  has a later report or a new turn commits nothing and publishes what the
+  branch holds, as a fetch does. A server that starts makes the publish
+  again for a subsession that holds a report and no turn since, in case
+  the last server stopped before it did.
 - The parent's `child.fetch`, before it fetches the branch. It makes no
   commit: the agent may be at work in the tree. When `Park` without
   discard refuses, because the tree holds files no commit holds, it asks
   for the park with discard, which lands the branch's commit in the
   checkout and changes nothing of the tree. The helper is thawed with
-  those files as they were, and the row records nothing left behind.
+  those files as they were, and the row records nothing left behind. Any
+  other failure of the park, and a park the checkout did not take
+  (`Dropped`, or no head), fails the fetch.
 - Every end that parked a commit, after `RemoveHelper`. A publish that
   fails there holds no end: the note on the run says the commit is in the
   parent's checkout and gives the error.
 
-A helper that does not thaw after a report's park answers no prompt, so
+A publish takes the session's lifecycle lock and then the helper's, the
+order of the session's end, and reads the row and the run again under
+them: a helper that an end took meanwhile is left to that end. A pause of
+the session, which would freeze the helper under the publish, waits for
+it, and a publish beside a paused session fails and holds nothing still.
+Finding the guest has the limit an end gives it. From the quiesce on the
+calls no longer end with their caller, so a fetch whose client went away
+still thaws the helper.
+
+A helper that does not thaw after a publish's park answers no prompt, so
 the subsession is ended as interrupted. That end asks the guest for
 nothing (`endIntent.KeepPlace`): the row stays `placed` and the tree as it
 is, with a note on the run, until the session's end commits and parks it
-or a person deletes the subsession.
+or a person deletes the subsession. The git engine's record of the run,
+which a publish needs, stays until the session's end has published.
 
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
@@ -2454,11 +2471,15 @@ up each helper whose row is `placed` and whose host runs
 (`recoverHelper`): it links the sockets again from the run's record,
 attaches to the main process and reaches the agent's keeper. The guest
 is asked only to thaw the helper, which a publish the last server did not
-finish may have left held still. A helper it cannot
+finish may have left held still; finding the guest and the thaw have the
+limits an end gives them. A helper it cannot
 take up, because the host is paused, asleep or ending, the links fail or
-the keeper does not answer, ends as interrupted by the end above, which
-parks its work and frees the place, and waits while the guest does not
-answer.
+the keeper or the guest does not answer, ends as interrupted by the end
+above, which parks its work and frees the place, and waits while the
+guest does not answer. An end the last server left waiting is taken over
+as it was recorded; the session's end knows it as the end of the helper
+in its VM by the helper's ID, ends the helper under that run's lock and
+makes the waiting end due.
 
 The VM runtime starts no process of a helper whose environment the VM's
 record does not hold (`ErrNoHelperEnv`), so none ever gets the VM's own
@@ -2478,6 +2499,10 @@ It also ends each place it read as live whose row is still `starting`,
 whatever became of its run (`endLeftStarts`), so a server that stopped
 before it ended such a place ends it at its next start. Until every
 session is taken up, an end beside a session that is not there yet waits.
+A run whose record cannot be read and whose row is `placed` or `ending`
+is not such a start: the run ends as interrupted, its helper is held
+still where the guest answers, and the row and the tree stay for the
+session's end, which commits and parks the tree.
 
 A server that starts over a VM that stopped gives its session, where it
 has a row that is not `removed`, the end that boots the VM, with the
