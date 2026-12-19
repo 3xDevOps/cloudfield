@@ -29,7 +29,9 @@ function Sessions() {
       {lanes ? <SessionLanes /> : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-2">
           <WaitingLaunches />
-          <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length)} />
+          <div className="flex min-h-0 flex-1 flex-col px-2.5">
+            <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length)} />
+          </div>
         </div>
       )}
     </div>

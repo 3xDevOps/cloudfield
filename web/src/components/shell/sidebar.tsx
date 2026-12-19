@@ -237,6 +237,8 @@ function DesktopSidebar({ hidden, glide: glides, onHide, onHidden }: {
           'absolute inset-y-0 -right-1 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:-right-3 coarse:w-6',
           'after:absolute after:inset-y-0 after:left-1/2 after:w-0.75 after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-hover',
           'hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent motion-reduce:after:transition-none',
+          // Forced colours repaint the line's fill, so focus shows as an outline there.
+          'forced-colors:focus-visible:outline-1 forced-colors:focus-visible:-outline-offset-1 forced-colors:focus-visible:outline-solid',
         )}
       />
     </div>
@@ -276,7 +278,6 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
   )
 }
 
-/** Opens the command palette; the sidebar's, and the first thing in the phone's More sheet. */
 function SearchButton() {
   const togglePalette = useStore((s) => s.togglePalette)
   return (

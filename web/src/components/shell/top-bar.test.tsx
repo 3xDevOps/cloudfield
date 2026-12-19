@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { onTestFinished } from 'vitest'
 import { AppShell } from '@/components/shell/app-shell'
 import { TopBar } from '@/components/shell/top-bar'
 import { useStore } from '@/store'
@@ -43,6 +44,24 @@ describe('top bar', () => {
       ['Home', 'Needs you', 'Agents', 'Environment', 'Files', 'Memory', 'Templates', 'Insights', 'Activity'],
     )
     expect(screen.queryByRole('button', { name: 'More navigation' })).toBeNull()
+  })
+
+  it('keeps the current page tab in view as the strip changes size', () => {
+    const resized = new Set<ResizeObserverCallback>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly callback: ResizeObserverCallback) { resized.add(callback) }
+      observe() {}
+      disconnect() { resized.delete(this.callback) }
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    render(<TopBar />)
+    act(() => useStore.setState({ route: { name: 'timeline', params: {} } }))
+    const scroll = vi.mocked(Element.prototype.scrollIntoView)
+    scroll.mockClear()
+
+    act(() => resized.forEach((callback) => callback([], {} as ResizeObserver)))
+
+    expect(scroll.mock.contexts).toEqual([tabs().getByRole('button', { name: 'Activity' }).closest('li')])
   })
 
   it('ends with the mark and the release, its whole version on hover', () => {

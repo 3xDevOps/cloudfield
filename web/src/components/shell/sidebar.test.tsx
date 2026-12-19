@@ -1,12 +1,14 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { onTestFinished } from 'vitest'
 import { AppShell } from '@/components/shell/app-shell'
+import { openToSide } from '@/components/tiles/area'
 import { SidebarRuns } from '@/components/shell/sidebar-runs'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Toaster } from '@/components/ui/toast'
 import type * as agentGlyph from '@/components/ui/agent-glyph'
 import { api } from '@/lib/api'
+import { clockTime } from '@/lib/format'
 import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -14,6 +16,7 @@ import { applyEvent, hydrate } from '@/store/sync'
 import type { Event, ServerUpdateStatus } from '@/lib/types'
 import { alice, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
+import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/ui/agent-glyph', async (importOriginal) => {
@@ -176,6 +179,27 @@ describe('run rows', () => {
     expect(resume).toHaveBeenCalledWith('run_5')
   })
 
+  it("says on a row's Resume since when its sandbox is gone", async () => {
+    const released = '2026-08-14T10:40:00Z'
+    const lost = run({ id: 'run_released', task: 'lost its sandbox', status: 'needs-attention', state: 'finished', review: 'ready', sandbox: { state: 'none', released_at: released } })
+    useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] }, runs: { ...s.runs, run_released: toRecord(lost) } }))
+    render(<AppShell />)
+
+    const resume = within(runList().getByText('lost its sandbox').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Resume' })
+    expect(await hintOn(resume)).toBe(`Resume / No sandbox since ${clockTime(released)}`)
+  })
+
+  it('names the answer in words at rest on a coarse pointer, and draws it as an icon under a fine one', () => {
+    render(<AppShell />)
+    const answer = () => within(runList().getByText('answer the schema question').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Reply' })
+    expect(answer().textContent).toBe('')
+    cleanup()
+
+    atViewport(1024, { pointer: 'coarse' })
+    render(<AppShell />)
+    expect(answer().textContent).toBe('Reply')
+  })
+
   it('shows Resume in place of the meta at rest on a coarse pointer', () => {
     atViewport(1024, { pointer: 'coarse' })
     useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
@@ -232,6 +256,19 @@ describe('run rows', () => {
     const indicator = runList().getByRole('button', { name: /^Working · rewrite/ }).closest('[data-indicator-key]')!
     expect(indicator.getAttribute('data-indicator-key')).toBe('run_1')
     expect(document.querySelector('#sidebar-runs [data-slot=sliding-indicator]')!.className).toContain('bg-selection')
+  })
+
+  it('keeps the selection fill under the pointer on a session open beside the open one', () => {
+    render(<AppShell />)
+    const row = (name: RegExp) => runList().getByRole('button', { name }).closest('[data-slot=list-row]')!.className
+
+    fireEvent.click(runList().getByRole('button', { name: /^Working · rewrite the checkout flow/ }))
+    act(() => openToSide('run_2'))
+
+    expect(useStore.getState().route.params.runId).toBe('run_2')
+    expect(row(/answer the schema question/)).toContain('hover:bg-transparent')
+    expect(row(/^Working · rewrite the checkout flow/)).toContain('bg-selection')
+    expect(row(/^Working · rewrite the checkout flow/)).not.toContain('hover:bg-transparent')
   })
 
   it('shows how long ago each row last changed and says it in full in its name', () => {
@@ -1154,6 +1191,11 @@ describe('update notice and footer', () => {
       fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, server lab, Connecting' }), { key: 'Enter' })
       return within(await screen.findByRole('menu'))
     }
+
+    it('names the server in use on the account button', () => {
+      render(<AppShell />)
+      expect(nav().getByRole('button', { name: 'Alice, server lab, Connecting' }).textContent).toBe('AAlicelab')
+    })
 
     it('lists each saved server once, checks the one in use, and switches to another', async () => {
       const spy = vi.spyOn(api, 'localLinkSwitch').mockResolvedValue({ active: 'home' })

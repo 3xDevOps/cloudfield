@@ -26,7 +26,6 @@ function Tab({ label, icon, active, badge, unread, ink, className, ...props }: O
   badge?: number
   /** Something new waits behind the tab: the unread stroke in this colour class. */
   unread?: string
-  /** New session: an ink tile on every page. */
   ink?: boolean
 }) {
   return (

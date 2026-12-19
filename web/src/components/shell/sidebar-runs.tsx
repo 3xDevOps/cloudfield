@@ -7,7 +7,7 @@ import { RunDetails, RunDetailsGroup } from '@/components/shell/run-details'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { ChevronRight, Columns2, Copy, Network, Play, Reply } from '@/components/icons'
+import { ArrowUpRight, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
@@ -17,7 +17,7 @@ import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { StatusMark } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
 import { copyText } from '@/lib/clipboard'
-import { timeAgo } from '@/lib/format'
+import { clockTime, timeAgo } from '@/lib/format'
 import { useIsMobile } from '@/lib/breakpoints'
 import { formatKeys } from '@/lib/keybindings'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
@@ -406,7 +406,6 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
 
 const names = new Intl.ListFormat(undefined, { type: 'conjunction' })
 
-// A sidebar row: 4px before the mark, 6px after the meta, 8px between.
 const rowClass = 'hover:bg-hover-chrome [&>button]:pr-1.5 [&>button]:pl-1'
 
 function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, workspaceName, counts, childCount, subsessions, expanded, onToggle }: {
@@ -511,7 +510,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         aria-current={selected ? 'page' : undefined}
         selected={shown && !selected}
         // The open session's fill is the list's one indicator, which glides from row to row.
-        className={cn(rowClass, (selected || shown) && 'hover:bg-transparent', menuOpen && !selected && !shown && 'bg-hover-chrome', subsessions > 0 && '[&>button]:pl-2')}
+        className={cn(rowClass, selected ? 'hover:bg-transparent' : shown && 'hover:bg-selection', menuOpen && !selected && !shown && 'bg-hover-chrome', subsessions > 0 && '[&>button]:pl-2')}
         onClick={() => navigate('run', { runId: run.id })}
         onPointerDown={beside ? dragFrom({ runId: run.id }) : undefined}
         onKeyDown={beside ? (event) => {
@@ -543,7 +542,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         hoverAction={actions && (
           <>
             {resumes && <ResumeAction run={run} />}
-            {waiting && <AnswerButton run={run} resumes={resumes} />}
+            {waiting && <AnswerButton run={run} resumes={resumes} labelled={coarse} />}
             {beside && (
               <Button variant="ghost" size="icon-sm" tabIndex={-1} label="Open to the side" hint={`Open to the side / ${formatKeys('$mod+Enter')}`} onClick={() => openToSide(run.id)}>
                 <Columns2 />
@@ -569,35 +568,34 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
 function ResumeAction({ run }: { run: RunRecord }) {
   const { label, busy, act } = useRowResume(run)
   const stale = useStale()
+  const released = !isTerminal(run.status) && run.sandbox?.released_at
   return (
-    <Button variant="ghost" size="icon-sm" tabIndex={-1} label={label} busy={busy} disabled={stale} onClick={act}>
+    <Button variant="ghost" size="icon-sm" tabIndex={-1} label={label} hint={released ? `${label} / No sandbox since ${clockTime(released)}` : undefined} busy={busy} disabled={stale} onClick={act}>
       <Play />
     </Button>
   )
 }
 
-function AnswerButton({ run, resumes }: { run: RunRecord; resumes: boolean }) {
+/** Touch shows no tooltip, so there the action is its word. */
+function AnswerButton({ run, resumes, labelled }: { run: RunRecord; resumes: boolean; labelled: boolean }) {
   const navigate = useStore((s) => s.navigate)
   const ctx = useStateContext()
   const condition = needsYou(run, ctx)
   if (!condition) return null
   const action = condition.action(run)
   if (resumes && opensOnly(action)) return null
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      tabIndex={-1}
-      label={action.label}
-      onClick={() => {
-        if (action.kind === 'reply') navigate('run', { runId: run.id, view: 'session', focus: 'composer' }, { remember: false })
-        else {
-          const route = needsYouRoute(run, ctx)
-          navigate(route.name, route.params, { remember: false })
-        }
-      }}
-    >
-      <Reply />
+  const answer = () => {
+    if (action.kind === 'reply') navigate('run', { runId: run.id, view: 'session', focus: 'composer' }, { remember: false })
+    else {
+      const route = needsYouRoute(run, ctx)
+      navigate(route.name, route.params, { remember: false })
+    }
+  }
+  return labelled ? (
+    <Button variant="ghost" size="sm" tabIndex={-1} onClick={answer}>{action.label}</Button>
+  ) : (
+    <Button variant="ghost" size="icon-sm" tabIndex={-1} label={action.label} onClick={answer}>
+      {action.kind === 'reply' ? <MessageSquare /> : <ArrowUpRight />}
     </Button>
   )
 }

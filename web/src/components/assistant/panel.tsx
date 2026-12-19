@@ -472,9 +472,11 @@ function DesktopAside({ children, main, onClose }: { children: React.ReactNode; 
           onPointerDown={startResize}
           onKeyDown={resizeKey}
           className={cn(
-            'absolute inset-y-0 left-0 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:w-6',
+            'absolute inset-y-0 left-0 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:-left-3 coarse:w-6',
             'after:absolute after:inset-y-0 after:left-1/2 after:w-0.75 after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-hover',
             'hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent motion-reduce:after:transition-none',
+            // Forced colours repaint the line's fill, so focus shows as an outline there.
+            'forced-colors:focus-visible:outline-1 forced-colors:focus-visible:-outline-offset-1 forced-colors:focus-visible:outline-solid',
           )}
         />
       )}

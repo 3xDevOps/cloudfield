@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Bell, Search } from '@/components/icons'
 import { AssistantButton } from '@/components/assistant/button'
 import { ConnectionLine } from '@/components/shell/connection'
@@ -82,10 +82,20 @@ function PageTabs() {
     return attention ? [home!, { name: 'needs-you', label: 'Needs you', Icon: Bell, tabs: undefined }, ...rest] : [home!, ...rest]
   }, [cap, attention])
   const active = list.find(({ name, tabs }) => current === name || tabs?.includes(current))?.name
+  const nav = useRef<HTMLElement>(null)
+  // Tabs and the top bar's buttons arrive after the first paint, so the current tab comes back into view on each resize.
+  useEffect(() => {
+    const el = nav.current
+    if (!el?.parentElement) return
+    const observer = new ResizeObserver(() => el.querySelector(`[data-indicator-key="${active}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+    observer.observe(el)
+    observer.observe(el.parentElement)
+    return () => observer.disconnect()
+  }, [active])
 
   return (
     <FadeStrip className="h-full">
-      <nav aria-label="Main navigation" className="relative flex h-full w-max items-center">
+      <nav ref={nav} aria-label="Main navigation" className="relative flex h-full w-max items-center">
         <SlidingIndicator activeKey={active} className="rounded-control bg-selection" />
         <ul className="flex items-center gap-0.5">
           {list.map(({ name, label, Icon }) => {

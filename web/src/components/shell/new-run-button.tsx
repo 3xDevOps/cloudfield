@@ -15,7 +15,6 @@ import { useCapability, useSelfRole } from '@/store/hooks'
 // Joined halves share an edge, so a pressed half changes its fill and never scales.
 const half = 'pointer-fine:active:not-aria-disabled:scale-100 coarse:h-11 coarse:active:not-aria-disabled:brightness-100'
 
-/** The frame's New session: the sidebar's, or the top bar's while the sidebar is hidden (`compact`, 28px). */
 export function NewSessionButton({ compact = false }: { compact?: boolean }) {
   const cap = useCapability()
   const role = useSelfRole()

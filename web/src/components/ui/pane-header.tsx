@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { PanelLeft } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { shortcutLabel } from '@/lib/keybindings'
@@ -35,6 +36,18 @@ export function PaneHeader({
   className?: string
 }) {
   const Heading = level === 1 ? 'h1' : 'h2'
+  const crumbs = useRef<HTMLDivElement>(null)
+  // A parent on the clipped second line is out of sight, so it leaves the tab order too.
+  useLayoutEffect(() => {
+    const row = crumbs.current
+    if (!row || parents.length === 0) return
+    const observer = new ResizeObserver(() => {
+      const bottom = row.getBoundingClientRect().bottom
+      for (const crumb of row.querySelectorAll('[data-crumb]')) crumb.toggleAttribute('inert', crumb.getBoundingClientRect().top >= bottom)
+    })
+    for (const child of [row, ...row.children]) observer.observe(child)
+    return () => observer.disconnect()
+  }, [parents.length])
   return (
     <header
       data-slot="pane-header"
@@ -47,12 +60,12 @@ export function PaneHeader({
       )}
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         {/* Reversed and wrapping, so the parents nearest the root fall onto the clipped second line first. */}
-        <div className="flex h-7 min-w-0 flex-row-reverse flex-wrap content-start items-center justify-end gap-x-px gap-y-3 overflow-clip [overflow-clip-margin:4px]">
+        <div ref={crumbs} className="flex h-7 min-w-0 flex-row-reverse flex-wrap content-start items-center justify-end gap-x-px gap-y-3 overflow-clip [overflow-clip-margin:4px]">
           <Heading ref={titleRef} tabIndex={-1} style={{ order: -parents.length - 1 }} className="max-w-full min-w-0 truncate px-1.5 text-ui leading-7 font-medium text-text outline-none">
             {title}
           </Heading>
           {parents.map((parent, index) => (
-            <span key={index} style={{ order: -index }} className="flex shrink-0 items-center gap-px">
+            <span key={index} data-crumb style={{ order: -index }} className="flex shrink-0 items-center gap-px">
               <Button
                 variant="ghost"
                 size="sm"

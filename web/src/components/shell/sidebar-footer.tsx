@@ -54,7 +54,6 @@ export function UpdateNotice() {
   )
 }
 
-/** The account row at the sidebar's foot: your account, then Members and Settings where they are offered. */
 export function SidebarFooter({ client = api }: { client?: Api }) {
   const cap = useCapability()
   const current = useStore((s) => s.route.name)
@@ -142,7 +141,8 @@ export function AccountMenu({ compact = false, client = api }: { compact?: boole
           >
             {face('size-5.5')}
             <span className="min-w-0 truncate">{name}</span>
-            <ChevronsUpDown className="ml-auto size-3 text-icon-faint" />
+            {shown && <span className="min-w-0 shrink-[4] truncate text-ui-sm text-muted">{shown.label}</span>}
+            <ChevronsUpDown className="ml-auto size-3 shrink-0 text-icon-faint" />
           </Button>
         )}
       </MenuTrigger>
@@ -182,7 +182,7 @@ export function AccountMenu({ compact = false, client = api }: { compact?: boole
             <MenuSubContent>{themeItems}</MenuSubContent>
           </MenuSub>
         )}
-        <MenuItem onSelect={checkForUpdates}>
+        <MenuItem className="whitespace-nowrap" onSelect={checkForUpdates}>
           <ArrowUpCircle />
           Check for updates…
           {version && <span aria-hidden className="ml-auto max-w-28 truncate text-ui-sm text-icon-faint tabular-nums">{releaseOf(version) ?? 'dev'}</span>}

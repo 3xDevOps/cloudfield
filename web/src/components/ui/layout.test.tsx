@@ -1,8 +1,11 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { onTestFinished } from 'vitest'
 import { Bot } from '@/components/icons'
 import { EmptyState } from '@/components/ui/empty-state'
+import { FadeStrip } from '@/components/ui/fade-strip'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { PageBody } from '@/components/ui/page-body'
+import { PaneHeader } from '@/components/ui/pane-header'
 import { StatTile } from '@/components/ui/stat-tile'
 import { useTween } from '@/lib/use-tween'
 
@@ -135,5 +138,51 @@ describe('useTween', () => {
     rerender({ value: 20 })
     expect(result.current).toBe(20)
     expect(frames).toHaveLength(0)
+  })
+})
+
+describe('FadeStrip', () => {
+  it('scrolls sideways under an upright wheel until it reaches an end, then lets the page scroll', () => {
+    render(<FadeStrip data-testid="strip">tabs</FadeStrip>)
+    const strip = screen.getByTestId('strip')
+    let left = 0
+    Object.defineProperty(strip, 'scrollLeft', { get: () => left, set: (value: number) => { left = Math.max(0, Math.min(value, 150)) } })
+
+    expect(fireEvent.wheel(strip, { deltaY: 100 })).toBe(false)
+    expect(left).toBe(100)
+    expect(fireEvent.wheel(strip, { deltaY: 100 })).toBe(false)
+    expect(left).toBe(150)
+    expect(fireEvent.wheel(strip, { deltaY: 100 })).toBe(true)
+    expect(fireEvent.wheel(strip, { deltaX: 40, deltaY: 10 })).toBe(true)
+    expect(left).toBe(150)
+  })
+})
+
+describe('PaneHeader', () => {
+  it('takes a parent crumb that wrapped onto the clipped line out of the tab order', () => {
+    const observers: ResizeObserverCallback[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { observers.push(callback) }
+      observe() {}
+      disconnect() {}
+    })
+    let wrapped = false
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top = wrapped && this.hasAttribute('data-crumb') ? 40 : 0
+      return { x: 0, y: top, top, left: 0, right: 100, bottom: top + 28, width: 100, height: 28, toJSON: () => ({}) }
+    })
+    onTestFinished(() => {
+      rect.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    render(<PaneHeader title="docs-site" parents={[{ label: 'Manage workspaces', onClick: () => {} }]} />)
+    const crumb = screen.getByRole('button', { name: 'Manage workspaces' })
+    const measure = () => act(() => observers.forEach((callback) => callback([], {} as ResizeObserver)))
+
+    measure()
+    expect(crumb.closest('[inert]')).toBeNull()
+    wrapped = true
+    measure()
+    expect(crumb.closest('[inert]')).not.toBeNull()
   })
 })

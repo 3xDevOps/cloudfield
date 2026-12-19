@@ -20,7 +20,7 @@ export function StaleBanner() {
     <Callout
       tone={error ? 'failed' : 'neutral'}
       title={saved || undefined}
-      className="mx-2 mt-2"
+      className="mx-2 mt-2 md:mt-0 md:mb-(--panel-gap)"
       actions={(
         <Button size="sm" variant="secondary" onClick={() => window.dispatchEvent(new Event('online'))}>
           Retry
