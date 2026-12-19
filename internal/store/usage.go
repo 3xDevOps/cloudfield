@@ -32,6 +32,8 @@ type usageRecord struct {
 	Version int          `json:"version"`
 	Awake   *AwakeChange `json:"awake,omitempty"`
 	Disk    *UsageDisk   `json:"disk,omitempty"`
+	Change  *sizeChange  `json:"size_change,omitempty"`
+	Held    *sizePeriod  `json:"size_period,omitempty"`
 }
 
 const usageDay = 24 * time.Hour
@@ -149,6 +151,10 @@ func appendUsage(ctx context.Context, tx *sql.Tx, r usageRecord) error {
 // CheckpointUsage advances open intervals without inventing a transition.
 func (d *DB) CheckpointUsage(ctx context.Context, at time.Time) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
+		// A VM paused in memory still holds its size.
+		if err := checkpointSizes(ctx, tx, at, nil); err != nil {
+			return err
+		}
 		var open bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM usage_awake)`).Scan(&open); err != nil || !open {
 			return err

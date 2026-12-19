@@ -30,8 +30,16 @@ func TestUsageReportAndDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := usageMeter{dir: dir, db: s.db}
-	u.changed(store.AwakeChange{Run: run.ID, Member: admin.ID, From: "none", To: "awake", Cause: "start", At: time.Now().Add(-time.Minute)})
-	u.changed(store.AwakeChange{Run: run.ID, Member: admin.ID, From: "awake", To: "none", Cause: "end", At: time.Now()})
+	now := time.Now()
+	if err := s.db.RecordSizeHeld(ctx, run.ID, "private-size", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	u.changed(store.AwakeChange{Run: run.ID, Member: admin.ID, From: "none", To: "awake", Cause: "wake", At: now.Add(-time.Minute)})
+	// A checkpoint must flush a pending pause even when a full hour at a size is due.
+	u.pending = append(u.pending, store.AwakeChange{Run: run.ID, Member: admin.ID, From: "awake", To: "asleep", Cause: "pause", At: now})
+	if err := u.checkpoint(ctx); err != nil || len(u.pending) != 0 {
+		t.Fatalf("checkpoint left %d pending changes: %v", len(u.pending), err)
+	}
 	rt := sizedRuntime{sizes: map[string]uint64{string(run.ID): 1_500_000_000, "terminal:one": 999, "unknown": 999}}
 	if err := u.sample(ctx, rt); err != nil {
 		t.Fatal(err)
@@ -57,7 +65,7 @@ func TestUsageReportAndDisk(t *testing.T) {
 	if last.Builders != 3 || last.SessionGBDays != 1.5 || last.ControllerGBDays <= 0 || last.DiskReadings != 1 || hours < 1.0/60 || hours > 2.0/60 {
 		t.Fatalf("usage: %s", w.Body)
 	}
-	for _, private := range []string{string(run.ID), string(admin.ID), string(ws.ID), run.Task, admin.DisplayName} {
+	for _, private := range []string{string(run.ID), string(admin.ID), string(ws.ID), run.Task, admin.DisplayName, "private-size", "size_period"} {
 		if strings.Contains(w.Body.String(), private) {
 			t.Fatalf("identifier in usage response: %s", w.Body)
 		}

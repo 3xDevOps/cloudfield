@@ -501,7 +501,11 @@ When an administrator enables `usage-metrics`, your server records each
 time a session becomes awake or stops being awake. Each record contains
 the session ID, member ID, UTC timestamp, previous and new states, and
 the reason for the change. The server also records daily disk readings
-and team totals.
+and team totals. With session sizing enabled, the server also records
+the session ID, old and new size names and UTC time of each size change.
+It records the start and end of each hour at a size and any remaining
+part of an hour when the size ends. A pause in memory counts toward
+time at that size. It adds no awake time.
 
 The local reporting socket returns only team totals. Anyone who can read
 the server database or a backup of it can read the individual records,
