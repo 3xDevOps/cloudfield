@@ -1,0 +1,488 @@
+//go:build kvm
+
+package scheduler
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/egress"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+)
+
+// kvmHelperVMs reaches real session VMs for their helpers, as the server's
+// own adapter does.
+type kvmHelperVMs struct{ vms *vm.Runtime }
+
+func (h kvmHelperVMs) HelperGuest(ctx context.Context, host domain.RunID) (HelperGuest, error) {
+	client, err := h.vms.HelperClient(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func (h kvmHelperVMs) HelperGit(ctx context.Context, host domain.RunID) (HelperGit, error) {
+	git, err := h.vms.Git(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return git, nil
+}
+
+func (h kvmHelperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
+
+func (h kvmHelperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string) error {
+	return h.vms.LinkHelperSockets(host, links)
+}
+
+func (h kvmHelperVMs) UnlinkHelperSockets(host domain.RunID, ports []uint32) {
+	h.vms.UnlinkHelperSockets(host, ports)
+}
+
+func (h kvmHelperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
+	return vm.HelperID(host, ref)
+}
+
+func (h kvmHelperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
+
+func (h kvmHelperVMs) HelperUser(ctx context.Context, host domain.RunID) (int, int, error) {
+	return h.vms.HelperUser(ctx, host)
+}
+
+func (h kvmHelperVMs) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]guest.Socket, map[uint32]string, error) {
+	return h.vms.HelperSockets(mounts, ports)
+}
+
+func (h kvmHelperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
+	return h.vms.StartHelperMain(ctx, id, spec)
+}
+
+// answeringCoordinator gives each session directory a socket under the
+// coordination socket's name that answers a line with the run it is of.
+type answeringCoordinator struct {
+	*fakeCoordinator
+	t *testing.T
+}
+
+func (c answeringCoordinator) Provision(ctx context.Context, run domain.RunID, files map[string][]byte) (string, error) {
+	dir, err := c.fakeCoordinator.Provision(ctx, run, files)
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, coordtransport.SocketName)
+	if _, statErr := os.Stat(p); statErr == nil {
+		return dir, nil
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: p, Net: "unix"})
+	if err != nil {
+		return "", err
+	}
+	ln.SetUnlinkOnClose(false)
+	if err = os.Chmod(p, 0o666); err != nil {
+		return "", err
+	}
+	c.t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				if _, readErr := bufio.NewReader(conn).ReadString('\n'); readErr == nil {
+					_, _ = conn.Write([]byte(string(run) + " answered\n"))
+				}
+			}()
+		}
+	}()
+	return dir, nil
+}
+
+// kvmCheckouts is the git engine the VM runtime asks for checkout disks,
+// which is made after the runtime, as on a server.
+type kvmCheckouts struct{ *gitengine.Engine }
+
+// kvmHelperImage has git and bash: a helper's work is committed in its
+// tree by a process of the helper.
+const kvmHelperImage = "docker.io/library/buildpack-deps:bookworm-scm"
+
+func kvmHostGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@localhost"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// kvmHelperPair launches an Isolated Enhanced session in a real VM and,
+// through the scheduler's own placement and start, a subsession beside it.
+// It returns once the subsession's first turn ended, which its agent's
+// keeper, reached through the guest's call for a helper's socket, carried.
+// The scheduler has the git engine and the egress proxy a server gives it:
+// the guest runs helpers only beside a session whose checkout is on a disk
+// of its own, and an Isolated session starts with egress control. The names of the tests are short because
+// each is part of the path of a socket in the test's directory.
+func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+	t.Helper()
+	repos, disks := t.TempDir(), &kvmCheckouts{}
+	var images gitengine.VMDisks
+	e, vms = kvmEnhancedEnv(t, func(c *vm.Config) {
+		c.Helpers, c.CheckoutDisks, images = true, disks, c.Images.(gitengine.VMDisks)
+	}, func(cfg *Config) {
+		git, err := gitengine.New(gitengine.Config{
+			ReposDir: repos, CheckoutsDir: t.TempDir(), Bus: cfg.Bus,
+			VM: &gitengine.VM{Disks: images, Guest: cfg.Runtime.(*vm.Runtime).Git},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = git.Close() })
+		disks.Engine, cfg.Git, cfg.StandardImage = git, git, kvmHelperImage
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		// TestMain keeps the tests off the host's procfs, which the boot
+		// for an end reads for the host's memory.
+		cfg.hostMemory = func() (total, available uint64, err error) { return 32 << 30, 24 << 30, nil }
+		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
+		t.Cleanup(func() { _ = proxy.Close() })
+		cfg.Egress = proxy
+	})
+	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
+	seed := t.TempDir()
+	kvmHostGit(t, seed, "init", "--quiet", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kvmHostGit(t, seed, "add", ".")
+	kvmHostGit(t, seed, "commit", "--quiet", "-m", "seed")
+	repo := filepath.Join(repos, string(e.ws.ID)+".git")
+	kvmHostGit(t, repos, "clone", "--quiet", "--bare", seed, repo)
+	e.base.mu.Lock()
+	e.base.result.Commit = kvmHostGit(t, repo, "rev-parse", "main")
+	e.base.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+	parent, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP, isolated)
+	if err != nil {
+		t.Fatalf("launch the session: %v", err)
+	}
+	sc, err := e.sched.readSidecar(parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid = runtime.ID(sc.ContainerID)
+	t.Cleanup(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), time.Minute)
+		defer ccancel()
+		_ = vms.Destroy(cctx, cid)
+	})
+	waitItems(t, e.sched, parent.ID, "the session's turn", turnEnded("end_turn", 1))
+	if parent, err = e.db.GetRun(ctx, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reason := e.sched.HelperPlacement(ctx, parent, e.member.ID, parent.Account(), "claude", domain.LaunchACP, domain.PermissionIsolated, 4); reason != "" {
+		t.Fatalf("the subsession takes a VM of its own: %s", reason)
+	}
+	isolated.HelperHost = parent.ID
+	child, err = e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP, isolated)
+	if err != nil {
+		t.Fatalf("launch the subsession: %v", err)
+	}
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	if child, err = e.db.GetRun(ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sc, err = e.sched.readSidecar(child.ID); err != nil {
+		t.Fatal(err)
+	}
+	hid = runtime.ID(sc.ContainerID)
+	slot := kvmSlot(t, e, child.ID)
+	if want := vm.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID), Generation: slot.Generation, Incarnation: slot.Incarnation}); hid != want || slot.State != store.HelperPlaced {
+		t.Fatalf("the subsession runs as %s with slot %+v, want helper %s, placed", hid, slot, want)
+	}
+	if own, findErr := vms.FindByCreationKey(ctx, string(child.ID)); !errors.Is(findErr, runtime.ErrNotFound) {
+		t.Fatalf("the subsession has a VM of its own: %s, %v", own, findErr)
+	}
+	return e, vms, parent, child, cid, hid
+}
+
+func kvmSlot(t *testing.T, e *testEnv, run domain.RunID) *store.HelperSlot {
+	t.Helper()
+	slot, err := e.cfg.HelperSlots.GetHelperSlot(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slot
+}
+
+// kvmRecord says what the checkout record of run holds on the host.
+func kvmRecord(run *domain.Run) string {
+	entries, err := os.ReadDir(run.Worktree)
+	if err != nil {
+		return err.Error()
+	}
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	return run.Worktree + ": [" + strings.Join(names, " ") + "]"
+}
+
+func kvmSh(t *testing.T, rt runtime.Runtime, id runtime.ID, dir, script string) string {
+	t.Helper()
+	code, out, errOut, err := rt.Exec(t.Context(), id, []string{"/bin/bash", "-c", script}, dir)
+	if err != nil || code != 0 {
+		t.Fatalf("%q in %s: exit %d, %v: %s", script, id, code, err, errOut)
+	}
+	return strings.TrimSpace(out)
+}
+
+// TestKVMHelperEnds starts a subsession as a helper in its session's real
+// VM. The helper reaches the host over its own session directory's socket
+// and not its session's, has the network its session has, answers a
+// second prompt, and writes a file in its tree. Its end commits that file, parks
+// the commit on its branch in the session's checkout, and removes the
+// helper; the session then answers a prompt. The checkout record of the
+// subsession, which never had a disk, is logged before and after the end.
+func TestKVMHelperEnds(t *testing.T) {
+	e, vms, parent, child, cid, hid := kvmHelperPair(t)
+	// The forwarder only stands between bash, which opens no unix socket,
+	// and the session directory's socket.
+	const call = coordtransport.BinaryPath + ` egress-forward --listen 127.0.0.1:4000 --socket ` + coordtransport.MountDir + "/" + coordtransport.SocketName + ` >/dev/null 2>&1 &
+fwd=$!
+sleep 1
+exec 3<>/dev/tcp/127.0.0.1/4000 && echo report >&3 && head -n1 <&3
+kill $fwd`
+	if got, want := kvmSh(t, vms, hid, "/", call), string(child.ID)+" answered"; got != want {
+		t.Errorf("the helper's call over its session directory's socket was answered %q, want %q", got, want)
+	}
+	if got, want := kvmSh(t, vms, cid, "/", call), string(parent.ID)+" answered"; got != want {
+		t.Errorf("the session's call over its session directory's socket was answered %q, want %q", got, want)
+	}
+	inHelper := kvmEgress(t, e, vms, parent.ID, child.ID, hid, "helper")
+	if inSession := kvmEgress(t, e, vms, parent.ID, child.ID, cid, "session"); inHelper != inSession {
+		t.Errorf("a name lookup in the helper: %s; in the session: %s; want the same", inHelper, inSession)
+	}
+	if said, ended := kvmTurn(t, e, child.ID, 2, "a second prompt"); !ended {
+		t.Fatalf("the subsession's second turn did not end: %s", said)
+	}
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git status --short")
+	if seen := kvmSh(t, vms, cid, e.cfg.WorktreeMount, "ls"); strings.Contains(seen, "made-by-the-helper") {
+		t.Errorf("the session's checkout shows the helper's file before its end: %s", seen)
+	}
+	t.Logf("checkout record before the end: %s", kvmRecord(child))
+
+	sub := e.subscribe(t)
+	if err := e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("end the subsession: %v", err)
+	}
+	t.Logf("checkout record after the end: %s", kvmRecord(child))
+	if _, err := os.Stat(child.Worktree); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the subsession's checkout record is still there after its end: %v", err)
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" {
+		t.Fatalf("slot after the end = %+v, want removed with the commit its park left", slot)
+	}
+	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	t.Logf("note on the subsession: %s", note)
+	const git = "git -c safe.directory='*' "
+	if head := kvmSh(t, vms, cid, e.cfg.WorktreeMount, git+"rev-parse refs/heads/"+child.Branch); head != slot.Head {
+		t.Errorf("the session's checkout has the subsession's branch at %s, and the park left %s", head, slot.Head)
+	}
+	if made := kvmSh(t, vms, cid, e.cfg.WorktreeMount, git+"show "+slot.Head+":made-by-the-helper"); made != "made" {
+		t.Errorf("the parked commit holds %q for the helper's file, want it as written", made)
+	}
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || !got.Status.Terminal() {
+		t.Fatalf("subsession = %+v, %v; want ended", got, err)
+	}
+	if said, ended := kvmTurn(t, e, parent.ID, 2, "after the subsession"); !ended {
+		t.Fatalf("the session's turn after its subsession ended did not end: %s", said)
+	}
+}
+
+// kvmEgress checks the network of the session's VM from id, the session's
+// sandbox or a helper in it. A connection that does not go through the
+// egress proxy fails. The proxy answers for a host on an Isolated
+// session's list without refusing it, whether or not that host can be
+// reached from here, and refuses a host that is not on the list, which it
+// notes on the session and not on the subsession: the proxy names a run by
+// its VM's address. It returns how a name lookup ended there.
+func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, session, subsession domain.RunID, id runtime.ID, from string) string {
+	t.Helper()
+	env, err := e.cfg.Egress.Prepare(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := strings.Replace(strings.TrimPrefix(env["HTTP_PROXY"], "http://"), ":", "/", 1)
+	if direct := kvmSh(t, rt, id, "/", `timeout 10 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; echo "exit $?"`); direct == "exit 0" {
+		t.Errorf("from the %s a connection past the egress proxy was made", from)
+	} else {
+		t.Logf("from the %s a connection past the egress proxy: %s", from, direct)
+	}
+	connect := func(host string) string {
+		return kvmSh(t, rt, id, "/", `exec 3<>/dev/tcp/`+proxy+` && printf 'CONNECT `+host+`:443 HTTP/1.1\r\nHost: `+host+`:443\r\n\r\n' >&3 && timeout 30 head -n1 <&3`)
+	}
+	if allowed := connect(egress.AgentHosts[0]); !strings.HasPrefix(allowed, "HTTP/1.1 ") || strings.Contains(allowed, " 403") {
+		t.Errorf("from the %s the proxy answered %q for %s, want an answer that does not refuse the host", from, allowed, egress.AgentHosts[0])
+	}
+	sub := e.subscribe(t)
+	refused := from + ".example.org"
+	if answer := connect(refused); !strings.Contains(answer, " 403") {
+		t.Errorf("from the %s the proxy answered %q for %s, want it refused", from, answer, refused)
+	}
+	if note := waitTimelineEvent(t, sub, session, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "egress to "+refused+" denied; an isolated session reaches only the agents' own hosts") {
+		t.Errorf("the note on the session for the %s's refused host reads %q", from, note)
+	}
+	for quiet := time.After(2 * time.Second); ; {
+		select {
+		case ev := <-sub.Events():
+			if tl, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == subsession && strings.Contains(tl.Message, refused) {
+				t.Errorf("the subsession has a note for the %s's refused host: %q", from, tl.Message)
+			}
+			continue
+		case <-quiet:
+		}
+		break
+	}
+	lookup := kvmSh(t, rt, id, "/", `timeout 10 getent hosts `+egress.AgentHosts[0]+` >/dev/null 2>&1; echo "exit $?"`)
+	t.Logf("from the %s a lookup of %s: %s", from, egress.AgentHosts[0], lookup)
+	return lookup
+}
+
+// TestKVMHelperParentEnds ends a session whose VM holds
+// a live helper with an uncommitted file. The session's end commits and
+// parks the helper's work while the VM still runs, which the slot and the
+// note on the subsession show from the park's reply, and then removes the
+// VM.
+func TestKVMHelperParentEnds(t *testing.T) {
+	e, vms, parent, child, cid, hid := kvmHelperPair(t)
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper")
+	t.Logf("checkout record before the end: %s", kvmRecord(child))
+	sub := e.subscribe(t)
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatalf("end the session: %v", err)
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
+		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
+	}
+	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	t.Logf("note on the subsession: %s", note)
+	if !strings.Contains(note, slot.Head) {
+		t.Errorf("the note on the subsession does not name the parked commit %s", slot.Head)
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want ended", got, err)
+	}
+	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("the session's VM after its end: %v, want it gone", err)
+	}
+	t.Logf("checkout record after the session's end: %s", kvmRecord(child))
+}
+
+// TestKVMHelperRestart restarts the server
+// over a session with a live helper. The next server interrupts the
+// subsession, holds the helper still in the guest and keeps its place; the
+// session is taken up and answers. The session's end then parks what the
+// helper had committed and removes it, and the note on the subsession names
+// that commit and says the file it had not committed was not kept.
+func TestKVMHelperRestart(t *testing.T) {
+	e, vms, parent, child, _, hid := kvmHelperPair(t)
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git add -A && git commit -q --no-verify -m 'made by the helper' && echo left > not-committed")
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := e.startNextACP(t)
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status != domain.RunInterrupted {
+		t.Fatalf("subsession after the restart = %+v, %v; want interrupted", got, err)
+	}
+	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperEnding {
+		t.Fatalf("slot after the restart = %+v, want it kept as one held still", slot)
+	}
+	if code, _, errOut, err := vms.Exec(t.Context(), hid, []string{"true"}, "/"); err == nil && code == 0 {
+		t.Errorf("a command started in the helper the restart held still")
+	} else {
+		t.Logf("a command in the helper held still: exit %d, %v: %s", code, err, errOut)
+	}
+	waitFor(t, "the session's agent reattached after the restart", func() bool { return next.acp.session(parent.ID) != nil })
+	if _, err := next.Inject(t.Context(), parent.ID, e.member.ID, domain.AgentPrompt{Text: "after the restart"}, false, nil); err != nil {
+		t.Fatalf("a prompt to the session after the restart: %v", err)
+	}
+	waitItems(t, next, parent.ID, "the session's turn after the restart", turnEnded("end_turn", 2))
+	sub := e.subscribe(t)
+	if err := next.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatalf("end the session: %v", err)
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
+		t.Fatalf("slot after the session's end = %+v, want removed with the helper's commit parked", slot)
+	}
+	for {
+		note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+		if strings.Contains(note, "files it had not committed") {
+			if !strings.Contains(note, slot.Head) {
+				t.Fatalf("note on the subsession = %q, want it to name commit %s", note, slot.Head)
+			}
+			break
+		}
+	}
+}
+
+// TestKVMHelperVMKilled kills the VM of a session under a live helper with
+// an uncommitted file. The session's end boots the VM from its disks,
+// where the guest places the helper again from its record, commits and
+// parks the helper's work there, which the slot and the note on the
+// subsession show from the park's reply, and then removes the VM. Nothing
+// asks the guest for its helpers between the helper's end and the VM's
+// removal: the end job has no stop there.
+func TestKVMHelperVMKilled(t *testing.T) {
+	e, vms, parent, child, cid, hid := kvmHelperPair(t)
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && sync")
+	sub := e.subscribe(t)
+	if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "aether-"+string(cid)+".service").CombinedOutput(); err != nil {
+		t.Fatalf("kill the session's VM: %v: %s", err, out)
+	}
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
+		got, err := e.db.GetRun(t.Context(), parent.ID)
+		if err == nil && got.Status.Terminal() {
+			t.Logf("session after its VM was killed: %s, %s", got.Status, got.Reason)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session after its VM was killed = %+v, %v; want ended", got, err)
+		}
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" || slot.Head == child.BaseCommit {
+		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
+	}
+	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	t.Logf("note on the subsession: %s", note)
+	if !strings.Contains(note, slot.Head) {
+		t.Errorf("the note on the subsession does not name the parked commit %s", slot.Head)
+	}
+	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("the session's VM after its end: %v, want it gone", err)
+	}
+}

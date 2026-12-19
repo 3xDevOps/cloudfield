@@ -32,7 +32,7 @@ const (
 // kvmScheduler returns a scheduler that runs sessions and terminals in real
 // VMs, as the server does. It needs what the VM runtime's own KVM tests
 // need, and Docker.
-func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
+func kvmScheduler(t *testing.T, mutate func(*Config), vmMutate ...func(*vm.Config)) (*testEnv, *vm.Runtime) {
 	t.Helper()
 	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
@@ -50,11 +50,15 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vms, err := vm.New(vm.Config{
+	vmCfg := vm.Config{
 		Docker: docker, DataDir: dir, Images: images,
 		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: -1,
 		HostCheck: func() error { return nil },
-	})
+	}
+	for _, m := range vmMutate {
+		m(&vmCfg)
+	}
+	vms, err := vm.New(vmCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,9 +75,9 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	return e, vms
 }
 
-// kvmEnhancedSession launches an Enhanced session of the mock agent in a
-// real VM, as the server runs one, and returns once its task's turn ended.
-func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run, runtime.ID) {
+// kvmEnhancedEnv returns a scheduler whose Enhanced sessions of "claude"
+// run the mock agent in real VMs.
+func kvmEnhancedEnv(t *testing.T, vmMutate func(*vm.Config), mutate ...func(*Config)) (*testEnv, *vm.Runtime) {
 	t.Helper()
 	agent := filepath.Join(t.TempDir(), "acp-mock")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
@@ -92,7 +96,7 @@ func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domai
 		for _, m := range mutate {
 			m(cfg)
 		}
-	})
+	}, vmMutate)
 	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
 	home, err := e.cfg.Homes.Path(e.member.ID)
 	if err != nil {
@@ -108,6 +112,14 @@ func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domai
 	if err = os.WriteFile(filepath.Join(home, ".local/bin/acp-mock"), bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	return e, vms
+}
+
+// kvmEnhancedSession launches an Enhanced session of the mock agent in a
+// real VM, as the server runs one, and returns once its task's turn ended.
+func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run, runtime.ID) {
+	t.Helper()
+	e, vms := kvmEnhancedEnv(t, func(*vm.Config) {}, mutate...)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	launch := time.Now()

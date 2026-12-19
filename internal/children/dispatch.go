@@ -220,6 +220,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 	}
 	unlock := func() {}
 	defer func() { unlock() }()
+	var lead *domain.Run
 	account, opts, err := s.launchOf(ctx, p, c, func() (*domain.Run, error) {
 		s.cfg.AuthorizationMu.Lock()
 		unlock = sync.OnceFunc(s.cfg.AuthorizationMu.Unlock)
@@ -233,12 +234,21 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 		if getErr != nil || parent.MemberID != c.OwnerID || parent.Status.Terminal() {
 			return nil, errors.New("the parent session ended or changed owner before this subsession started")
 		}
+		lead = parent
 		return parent, nil
 	})
 	if err != nil {
 		unlock()
 		refuse(err.Error())
 		return
+	}
+	// Decided with the account the launch fell back to and the parent as
+	// read under the lock a handoff takes, so the answer holds until the
+	// launch has recorded where the subsession runs.
+	if ownVM := s.cfg.Runs.HelperPlacement(ctx, lead, c.OwnerID, domain.Account{Member: account, Login: opts.AccountLogin}, c.Harness, c.Mode, opts.Permission, p.limits.MaxLive); ownVM == "" {
+		opts.HelperHost = lead.ID
+	} else if ownVM != domain.HelpersOff {
+		slog.Info("subsessions: subsession takes a VM of its own", "run", c.RunID, "session", c.ParentRunID, "reason", ownVM)
 	}
 	created := false
 	var startedAt time.Time

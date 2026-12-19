@@ -923,6 +923,10 @@ func heldLocked(e *supervised, keepsCard bool) string {
 	switch {
 	case e.spare != nil:
 		return "a spare session"
+	case e.helper != nil:
+		return "runs beside its session, in that session's VM"
+	case e.sharesVMLocked():
+		return "a subsession runs beside it, in its VM"
 	case e.status != domain.RunRunning && e.status != domain.RunNeedsAttention:
 		return "not running"
 	case e.paused || e.destroyPending || e.finalizing || e.killRequested || e.exitObserved:
