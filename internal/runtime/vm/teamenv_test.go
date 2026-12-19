@@ -115,18 +115,17 @@ func TestATeamsVMKeepsNamedValuesOnItsDataDisk(t *testing.T) {
 	started("start on the disk as it was written")
 }
 
-// No helper starts in a team's VM: a helper's environment is kept in the
-// VM's record, and the record files of a team's VM stay as they were.
-func TestNoHelperStartsInATeamsVM(t *testing.T) {
+// A helper in a team's VM gets the value of a variable the VM's spec names
+// in SecretEnv, and neither record file ever holds it: the record keeps
+// the name alone for a value that is the VM's own, and refuses a helper
+// whose value differs or whose secret variable the VM keeps no value of.
+func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 	h := newTeamHarness(t)
 	const key = teamA + "-run-a"
 	spec := sessionSpec(key)
 	spec.SecretEnv = []string{"TOKEN"}
 	h.createStarted(key, spec)
 	r := &Runtime{vms: h.engine}
-	if !r.TeamHost(key) || r.TeamHost("run-a") {
-		t.Fatalf("a team's VM reads as one = %v, a VM of no team = %v", r.TeamHost(key), r.TeamHost("run-a"))
-	}
 	files := func() [2][]byte {
 		t.Helper()
 		var out [2][]byte
@@ -135,20 +134,103 @@ func TestNoHelperStartsInATeamsVM(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if bytes.Contains(data, []byte("s3cret")) || bytes.Contains(data, []byte("0ther-v4lue")) {
+				t.Fatalf("%s holds a value of a named variable", path)
+			}
 			out[i] = data
 		}
 		return out
 	}
 	before := files()
-	id := HelperID(key, guest.HelperRef{Run: "run-b", Incarnation: "life"})
-	err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"TOKEN=s3cret"}, Cols: 80, Rows: 24})
-	if err == nil || !strings.Contains(err.Error(), "is a team's VM") {
-		t.Fatalf("a helper's main process in a team's VM: %v, want it refused as a team's", err)
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	id := HelperID(key, ref)
+	start := func(env, secret []string) error {
+		return r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: env, Cols: 80, Rows: 24}, secret)
+	}
+	for _, c := range []struct {
+		what, name  string
+		env, secret []string
+	}{
+		{"a value that is not the VM's", "TOKEN", []string{"TOKEN=0ther-v4lue"}, []string{"TOKEN"}},
+		{"a value that is not the VM's, not called secret by the helper", "TOKEN", []string{"TOKEN=0ther-v4lue"}, nil},
+		{"a secret variable the VM keeps no value of", "ADDED", []string{"TOKEN=s3cret", "ADDED=0ther-v4lue"}, []string{"ADDED", "TOKEN"}},
+	} {
+		for how, err := range map[string]error{"asked": r.HelperValues(key, c.env, c.secret), "started": start(c.env, c.secret)} {
+			if err == nil || !strings.Contains(err.Error(), c.name) || strings.Contains(err.Error(), "0ther") || strings.Contains(err.Error(), "s3cret") {
+				t.Fatalf("%s, %s: %v; want a refusal that names %s and no value", c.what, how, err, c.name)
+			}
+		}
+		if after := files(); !bytes.Equal(after[0], before[0]) || !bytes.Equal(after[1], before[1]) {
+			t.Fatalf("%s: a record file of the team's VM changed", c.what)
+		}
+		if kept, err := r.HelperEnvKept(id); err != nil || kept {
+			t.Fatalf("%s: the helper's environment is kept = %v, %v; want none", c.what, kept, err)
+		}
+	}
+
+	env := []string{"AETHER_RUN_ID=run-b", "TOKEN=s3cret"}
+	if err := r.HelperValues(key, env, []string{"TOKEN"}); err != nil {
+		t.Fatal(err)
 	}
 	if after := files(); !bytes.Equal(after[0], before[0]) || !bytes.Equal(after[1], before[1]) {
-		t.Fatal("a record file of the team's VM changed")
+		t.Fatal("asking changed a record file of the team's VM")
 	}
-	if kept, keptErr := r.HelperEnvKept(id); keptErr != nil || kept {
-		t.Fatalf("the helper's environment is kept = %v, %v; want none", kept, keptErr)
+	if err := start(env, []string{"TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	files()
+	if rec := mustLoad(t, h.engine, key); !slices.Equal(rec.HelperEnv["run-b"], []string{"AETHER_RUN_ID=run-b", "TOKEN"}) {
+		t.Fatalf("the record keeps %v for the helper, want the named variable by name", rec.HelperEnv["run-b"])
+	}
+	whole := func(when, pid string) {
+		t.Helper()
+		for _, p := range h.guest(key).spawned() {
+			if p.ID == pid || pid == "" && slices.Contains(p.Argv, "keeper") {
+				if !slices.Contains(p.Env, "TOKEN=s3cret") || !slices.Contains(p.Env, "AETHER_RUN_ID=run-b") {
+					t.Fatalf("%s: the helper's process started with %v, want its whole environment", when, p.Env)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s: the guest started no process of the helper", when)
+	}
+	whole("its main process", helperMainID(ref))
+	// A server that starts again knows only the files.
+	later := h.newEngine(filepath.Dir(h.engine.root))
+	later.cfg.Teams, later.dial = h.engine.cfg.Teams, h.engine.dial
+	r = &Runtime{vms: later}
+	if _, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"}); err != nil {
+		t.Fatal(err)
+	}
+	whole("a process a later server starts", "")
+	r.ForgetHelper(id)
+	files()
+	if kept, err := r.HelperEnvKept(id); err != nil || kept {
+		t.Fatalf("a forgotten helper's environment is kept = %v, %v; want it gone", kept, err)
+	}
+}
+
+// The record of a VM of no team keeps a helper's environment whole, as
+// before.
+func TestAHelpersEnvironmentIsKeptWholeInAVMOfNoTeam(t *testing.T) {
+	h := newTeamHarness(t)
+	spec := sessionSpec("run-a")
+	spec.SecretEnv = []string{"TOKEN"}
+	h.createStarted("run-a", spec)
+	r := &Runtime{vms: h.engine}
+	env := []string{"TOKEN=0ther-v4lue", "ADDED=0ther-v4lue"}
+	if err := r.HelperValues("run-a", env, []string{"ADDED", "TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	id := HelperID("run-a", guest.HelperRef{Run: "run-b", Incarnation: "life"})
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: env, Cols: 80, Rows: 24}, []string{"ADDED", "TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(h.engine.recordPath("run-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"helper_env":{"run-b":["TOKEN=0ther-v4lue","ADDED=0ther-v4lue"]}`; !bytes.Contains(bytes.ReplaceAll(bytes.ReplaceAll(data, []byte(" "), nil), []byte("\n"), nil), []byte(want)) {
+		t.Fatalf("the record of a VM of no team holds %s, want %s in it", data, want)
 	}
 }

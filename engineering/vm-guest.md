@@ -2252,9 +2252,10 @@ its parent. A subsession takes a VM of its own when:
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
-- the parent's VM is a team's. A helper's environment is kept in the VM's
-  record, which holds no value of a team's named variables, and
-  `StartHelperMain` refuses one there;
+- the parent's VM is a team's and its record cannot keep the
+  subsession's secret variables (`HelperValues`): one of the workspace's
+  secret variables was added or changed since the VM was made. The reason
+  names the variable and never a value;
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;
@@ -2514,6 +2515,20 @@ record (`vm.json`) holds, under `helper_env`, the environment of each
 helper's main process, beside the session's own. The run's record in the
 scheduler's state directory holds the host (`helper_host`) and the host
 socket each of the helper's ports reaches (`helper_links`).
+
+The record of a team's VM holds no value of a variable its spec names in
+`SecretEnv` (`namedValues`), and none of a helper's either (`helperEnv`).
+A helper's secret variable whose value is the VM's own is kept there by
+name alone, and each process of the helper gets the value with the VM's
+environment (`engine.env`), also after a restart. `StartHelperMain`
+refuses a helper whose value differs, or whose secret variable the VM
+keeps no value of, with an error that names the variable. The comparison
+and the write are one step under the record's lock. The placement asks
+first, so such a subsession takes a VM of its own; a variable changed
+between the placement and the start fails that start. A variable removed
+from the workspace since the VM was made still reaches the helper with
+the VM's value, as it reaches the session's own processes. The record of
+any other VM keeps a helper's environment whole.
 
 A server that starts takes up the sessions first and reads, from the rows
 that are not `removed`, which runs are helpers beside each. It then takes

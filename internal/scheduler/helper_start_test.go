@@ -48,11 +48,20 @@ type fakeHelperVMs struct {
 	// silent is a guest that answers no lookup: one ends at its deadline,
 	// and one without a deadline when its caller goes.
 	silent atomic.Bool
-	// team is a VM that is a team's.
-	team atomic.Bool
+	// valuesErr is what HelperValues answers, asked the environment and
+	// the secret names it was last asked with, and secret the names each
+	// helper's main process was started with.
+	valuesErr error
+	asked     [2][]string
+	secret    map[runtime.ID][]string
 }
 
-func (f *fakeHelperVMs) TeamHost(domain.RunID) bool { return f.team.Load() }
+func (f *fakeHelperVMs) HelperValues(_ domain.RunID, env, secret []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = [2][]string{env, secret}
+	return f.valuesErr
+}
 
 func (f *fakeHelperVMs) HelperGuest(ctx context.Context, host domain.RunID) (HelperGuest, error) {
 	if _, ok := ctx.Deadline(); !ok {
@@ -93,9 +102,13 @@ func (f *fakeHelperVMs) UnlinkHelperSockets(_ domain.RunID, ports []uint32) {
 func (f *fakeHelperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 	return runtime.ID("helper-of-" + string(host) + "-" + ref.Run)
 }
-func (f *fakeHelperVMs) StartHelperMain(_ context.Context, id runtime.ID, spec runtime.ExecSpec) error {
+func (f *fakeHelperVMs) StartHelperMain(_ context.Context, id runtime.ID, spec runtime.ExecSpec, secret []string) error {
 	f.mu.Lock()
 	f.mains[id] = spec
+	if f.secret == nil {
+		f.secret = map[runtime.ID][]string{}
+	}
+	f.secret[id] = secret
 	f.mu.Unlock()
 	f.rt.mu.Lock()
 	defer f.rt.mu.Unlock()

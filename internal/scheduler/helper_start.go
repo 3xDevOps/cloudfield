@@ -188,7 +188,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		pairs = append(pairs, name+"="+env[name])
 	}
-	if err = hr.StartHelperMain(ctx, id, runtime.ExecSpec{Argv: spec.Command, Env: pairs, WorkingDir: spec.WorkingDir, Cols: 80, Rows: 24}); err != nil {
+	if err = hr.StartHelperMain(ctx, id, runtime.ExecSpec{Argv: spec.Command, Env: pairs, WorkingDir: spec.WorkingDir, Cols: 80, Rows: 24}, spec.SecretEnv); err != nil {
 		return fail("start the helper's main process", err)
 	}
 	if err = s.cfg.HelperSlots.MoveHelperSlot(ctx, run.ID, ref.Incarnation, store.HelperPlaced, time.Now().UTC(), store.HelperStarting); err != nil {

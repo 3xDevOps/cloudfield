@@ -46,7 +46,9 @@ func (h kvmHelperVMs) HelperGit(ctx context.Context, host domain.RunID) (HelperG
 	return git, nil
 }
 
-func (h kvmHelperVMs) TeamHost(host domain.RunID) bool            { return h.vms.TeamHost(host) }
+func (h kvmHelperVMs) HelperValues(host domain.RunID, env, secret []string) error {
+	return h.vms.HelperValues(host, env, secret)
+}
 func (h kvmHelperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
 
 func (h kvmHelperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string) error {
@@ -73,8 +75,8 @@ func (h kvmHelperVMs) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]g
 	return h.vms.HelperSockets(mounts, ports)
 }
 
-func (h kvmHelperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
-	return h.vms.StartHelperMain(ctx, id, spec)
+func (h kvmHelperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec, secret []string) error {
+	return h.vms.StartHelperMain(ctx, id, spec, secret)
 }
 
 // answeringCoordinator gives each session directory a socket under the
