@@ -6,13 +6,13 @@ import { RunActions, type ExtraItem } from '@/components/run-actions'
 import { ConnectionLine } from '@/components/shell/connection'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { useKeyboardUp } from '@/lib/keyboard-inset'
 import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
 import { cn } from '@/lib/utils'
-import { headerStateName, runLabel, toneOf } from '@/lib/status'
+import { headerStateName, markOf, runLabel, toneOf } from '@/lib/status'
 import { historyDepth, redirectRoute, sessionEntry } from '@/lib/url-state'
 import { modeLabel } from '@/routes/run/agent-name'
 import { autoAllowLabel } from '@/routes/run/auto-allow'
@@ -105,7 +105,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             {run.protected && <Lock role="img" aria-label="Protected: only the owner or an admin can message, control or stop this session" className="size-3.5 shrink-0 text-muted" />}
           </h1>
           <p className="flex min-w-0 shrink-0 items-center gap-1.5 text-ui-sm text-muted">
-            <StatusDot tone={toneOf(shown)} pulse={shown.state === 'working'} />
+            <StatusMark tone={toneOf(shown)} mark={markOf(shown)} />
             <span className={keyboard ? 'whitespace-nowrap max-[399px]:sr-only' : 'min-w-0 truncate'}>
               <span role="status">{state}</span>
               {!keyboard && <span>{autoAllow && run.auto_allow && ` · ${autoAllowLabel(run.auto_allow)}`} · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}

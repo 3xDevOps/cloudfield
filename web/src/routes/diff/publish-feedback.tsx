@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { InsetList } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { message } from '@/lib/format'
 import type { RoomMessage, RunPRCheck, RunPRFeedbackResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -149,7 +149,7 @@ export function PRFeedback({
     const key = `check:${pr.head_oid}:${check.name}:${check.url ?? ''}`
     return (
       <li key={key} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">
-        <StatusDot tone={checkTone[state]} label={checkWord[state]} />
+        <StatusMark tone={checkTone[state]} label={checkWord[state]} />
         <span className="min-w-0 flex-1 basis-40 break-words">
           {check.url ? <a className="text-text underline-offset-2 hover:underline" href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : check.name}
           <span className="text-muted"> · {words(check.conclusion || check.status)}</span>

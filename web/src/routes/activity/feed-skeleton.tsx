@@ -15,7 +15,7 @@ export function FeedSkeleton({ label, runLink = true }: { label: string; runLink
             <Skeleton className="h-3 w-14" />
           </span>
           <span className="flex h-5 items-center [grid-area:dot]">
-            <Skeleton className="size-2.5 rounded-full" />
+            <Skeleton className="size-3.5 rounded-full" />
           </span>
           <span className="flex h-5 items-center [grid-area:who]">
             <Skeleton className="size-4 rounded-full" />

@@ -1,7 +1,7 @@
 import { awaitingReview } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { resumeLabel } from '@/lib/resume'
-import { backgroundReason, clipLabel, groupLabel, groupOf, headerStateName, liveStateOf, presentRun, runLabel, stateDetail, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
+import { backgroundReason, clipLabel, groupLabel, groupOf, headerStateName, liveStateOf, markOf, presentRun, runLabel, stateDetail, stateLabel, stateMark, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
 import { clockTime } from '@/lib/format'
 import type { RunActivity, RunWait } from '@/lib/types'
 import { isTerminal, toRecord } from '@/store/runs'
@@ -303,7 +303,7 @@ describe('run presentation', () => {
     expect(awaitingReview({ status: 'running', state: 'working', outcome_unseen: true })).toBe(false)
   })
 
-  it('labels every state in words and gives each its own dot, so no state is told by colour alone', () => {
+  it('labels every state in words and gives each a colour and a mark, so no state is told by colour alone', () => {
     expect(Object.values(stateLabel)).toEqual([
       'Working', 'Waiting for agents', 'Waiting for CI', 'Waiting for process', 'Turn ended', 'Waiting', 'Answered', 'Needs you', 'Finished: review',
       'Failed', 'Disconnected', 'Completed', 'Finished: reported to its parent', 'Merged', 'Closed', 'Interrupted', 'Paused', 'Running', 'Possibly stalled',
@@ -314,6 +314,18 @@ describe('run presentation', () => {
       'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting', 'not-running': 'disconnected',
       closing: 'closed',
     })
+    expect(stateMark).toMatchObject({
+      working: 'turn', running: 'turn', 'needs-you': 'ask', stalled: 'stall', 'waiting-agents': 'wait', waiting: 'wait', paused: 'pause',
+      disconnected: 'sleep', 'not-running': 'sleep', ended: 'reply', answered: 'reply', ready: 'finish', closed: 'finish', completed: 'check',
+      reported: 'check', merged: 'merge', failed: 'cross', interrupted: 'cross',
+    })
+  })
+
+  it('marks Starting and a stale wait by their words, not their state', () => {
+    expect(markOf({ state: 'working', cause: 'sandbox-start' })).toBe('start')
+    expect(markOf({ state: 'working', cause: 'agent-start' })).toBe('start')
+    expect(markOf({ state: 'ended', cause: 'wait-expired' })).toBe('stall')
+    expect(markOf({ state: 'ended' })).toBe('reply')
   })
 
   it("reads Closing with the end's step, open or ended, asks nothing of anyone and lists under Finished", () => {

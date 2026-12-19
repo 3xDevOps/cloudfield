@@ -97,7 +97,8 @@ A row is `--row-height` (30px), `rounded-control`, padding 0 6px 0 4px, 8px gaps
   [logo](status-identity.md#agent-logos), and the owner's avatar at 14px when it is not your session.
 - Under **All workspaces** the title starts with "project / ". The workspace part stops at 45% of the row, so the title
   always shows.
-- Subsessions list under their parent, indented and joined to it by 1px `--icon-faint` tree lines. The lines stay in
+- Subsessions list under their parent, indented and joined to it by 1px `--icon-faint` tree lines: a trunk under the
+  centre of the parent's status mark, and a line from it to each child, level with the child's mark. The lines stay in
   the indent, outside every row's hover, selection and focus box.
 - Under the pointer the row fills `bg-hover-chrome` and its title turns `--text`, its weight unchanged. The open
   session's row is `--text` at weight 500 on `bg-selection`, and that fill glides between rows. Unread titles are weight

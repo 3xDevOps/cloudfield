@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
 import { ArrowUpCircle, ChevronsUpDown, Keyboard, Plus, User } from '@/components/icons'
-import { ConnectionDot, useConnectionWord } from '@/components/shell/connection'
+import { useConnectionPresence, useConnectionWord } from '@/components/shell/connection'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -63,6 +63,7 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
   const openProfile = useStore((s) => s.setProfileOpen)
   const name = self?.display_name ?? 'Not connected'
   const word = useConnectionWord()
+  const presence = useConnectionPresence()
   const caps = useCapability()
   const navigate = useStore((s) => s.navigate)
   const servers = savedServers(useStore((s) => s.linkStatus))
@@ -94,7 +95,7 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
             className={cn('w-full justify-start', shown && 'h-auto py-1')}
           >
             {self ? (
-              <Avatar name={name} color={color} size="header" />
+              <Avatar name={name} color={color} presence={presence} size="header" />
             ) : (
               <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] border-seam bg-chrome text-muted">
                 <User className="size-3" />
@@ -105,7 +106,6 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
               {shown && <span className="truncate text-ui-sm text-muted">{shown.label}</span>}
             </span>
             {shown && servers.length > 1 && <ChevronsUpDown className="text-muted" />}
-            <ConnectionDot />
           </Button>
         </MenuTrigger>
         <MenuContent side="top" align="start" className={mobile ? undefined : 'w-60'}>

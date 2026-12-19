@@ -17,7 +17,7 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useClock } from '@/lib/clock'
@@ -450,7 +450,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
         </Row>
         <Row label="Given">
           <span className="flex items-start gap-1.5">
-            <StatusDot tone={tone} className="mt-1" />
+            <StatusMark tone={tone} className="mt-px" />
             <span role={tone === 'failed' ? 'alert' : undefined}>{outcome}</span>
           </span>
         </Row>

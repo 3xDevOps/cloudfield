@@ -6,7 +6,7 @@ import { Network } from '@/components/icons'
 import type { ExtraItem } from '@/components/run-actions'
 import { Button } from '@/components/ui/button'
 import { SectionLabel } from '@/components/ui/section-label'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { type Mark, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
 import { errorSentence, message, money } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
@@ -25,9 +25,9 @@ import { useHeldRuns } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { descendantRuns } from '@/store/selectors'
 
-const childState: Record<ChildState, { label: string; tone: Tone }> = {
+const childState: Record<ChildState, { label: string; tone: Tone; mark?: Mark }> = {
   queued: { label: 'Queued', tone: 'waiting' },
-  starting: { label: 'Starting', tone: 'working' },
+  starting: { label: 'Starting', tone: 'working', mark: 'start' },
   working: { label: 'Working', tone: 'working' },
   waiting: { label: 'Waiting', tone: 'waiting' },
   'needs-you': { label: 'Needs you', tone: 'needs-you' },
@@ -106,24 +106,24 @@ function ChildRow({ child }: { child: Child }) {
   const machines = useCapability().hasMethod('server.capacity')
   // A queued or starting subsession with an error was refused for room on the server and is tried again.
   const waiting = (child.state === 'queued' || child.state === 'starting') && Boolean(child.error)
-  const { label, tone } = waiting ? { label: 'Waiting to start', tone: 'waiting' as const } : childState[child.state]
+  const { label, tone, mark } = waiting ? { label: 'Waiting to start', tone: 'waiting' as const } : childState[child.state]
   const started = child.state !== 'queued' && child.state !== 'cancelled' && child.state !== 'refused'
   return (
     <li className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0">
       <div className="flex min-w-0 items-center gap-2">
-        <StatusDot tone={tone} label={label} />
+        <StatusMark tone={tone} mark={mark} label={label} />
         <span className="min-w-0 flex-1 truncate text-ui font-medium">{child.purpose}</span>
         {child.detached && <Badge>Detached</Badge>}
       </div>
-      <p className="pl-4 text-ui-sm text-muted">
+      <p className="pl-5.5 text-ui-sm text-muted">
         {[label, [child.harness, child.model].filter(Boolean).join(' · ')].join(' · ')} · <Account child={child} /> · {child.cost_usd === undefined ? 'Cost not reported' : money.format(child.cost_usd)}
       </p>
-      {child.report && <p className="pl-4 text-ui-sm break-words">{child.report.summary}</p>}
+      {child.report && <p className="pl-5.5 text-ui-sm break-words">{child.report.summary}</p>}
       {child.error && (waiting
-        ? <p className="ml-4 max-h-28 overflow-auto rounded-control border border-seam bg-chrome px-2 py-1.5 font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-text">{child.error}</p>
-        : <p className="pl-4 text-ui-sm break-words text-state-failed">{child.error}</p>)}
-      {waiting && <p className="pl-4 text-ui-sm text-muted">The server tries it again until it has room, for up to 24 hours from the request.</p>}
-      <div className="flex gap-1 pl-3">
+        ? <p className="ml-5.5 max-h-28 overflow-auto rounded-control border border-seam bg-chrome px-2 py-1.5 font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-text">{child.error}</p>
+        : <p className="pl-5.5 text-ui-sm break-words text-state-failed">{child.error}</p>)}
+      {waiting && <p className="pl-5.5 text-ui-sm text-muted">The server tries it again until it has room, for up to 24 hours from the request.</p>}
+      <div className="flex gap-1 pl-3.5">
         <HeldResume runID={child.run_id} />
         {started && !waiting && <Button size="sm" variant="ghost" onClick={() => navigate('run', { runId: child.run_id })}>Open</Button>}
         {waiting && machines && <Button size="sm" variant="ghost" onClick={() => navigate('settings', { section: 'machines' })}>Open Machines</Button>}

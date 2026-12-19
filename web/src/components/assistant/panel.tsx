@@ -344,7 +344,7 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
         title="Assistant"
         level={2}
         stateLine={status && (
-          <StateLine tone={waiting ? 'needs-you' : stateTone[status.state]} pulse={status.state === 'running' && !waiting}>
+          <StateLine tone={waiting ? 'needs-you' : stateTone[status.state]} mark={!waiting && status.state === 'starting' ? 'start' : undefined}>
             {[agent, waiting ? 'Waiting for you' : stateWord[status.state]].filter(Boolean).join(' · ')}
           </StateLine>
         )}

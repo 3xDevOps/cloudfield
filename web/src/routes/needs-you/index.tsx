@@ -16,7 +16,7 @@ import { Clamped, RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { KeptCheckouts, useMayDiscard } from '@/components/unpublished-branches'
 import { Textarea } from '@/components/ui/textarea'
@@ -614,7 +614,7 @@ function FinishedRow({ item, action }: { item: AttentionItem; action?: React.Rea
   return (
     <li>
       <ListRow
-        leading={<StatusDot tone="review" />}
+        leading={<StatusMark tone="review" />}
         trailing={item.since && <RelativeTime at={item.since} compact className="text-ui-sm text-muted" />}
         action={action}
         onClick={() => navigate('run', { runId: item.run_id })}
@@ -650,7 +650,7 @@ function SavedNeeds() {
         {runs.map((run) => (
           <li key={run.id}>
             <ListRow
-              leading={<StatusDot tone="needs-you" />}
+              leading={<StatusMark tone="needs-you" />}
               onClick={() => {
                 const route = runRoute(run.id)
                 navigate(route.name, route.params)

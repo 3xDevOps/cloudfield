@@ -13,6 +13,7 @@ import { useAskingCount, useAttentionSupported } from '@/routes/needs-you/attent
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
 import { useCapability, useSelfRole } from '@/store/hooks'
+import { UnreadMark } from '@/components/ui/status-dot'
 
 const sessionRoutes = new Set(['sessions', 'board', 'run', 'overview'])
 
@@ -46,7 +47,7 @@ function Tab({ label, icon, active, badge, dot, className, ...props }: Omit<Reac
               <CountBadge tone="needs-you">{badge}</CountBadge>
             </span>
           )}
-          {dot && <span aria-hidden className="absolute top-0.5 right-2.5 size-2 rounded-full bg-state-needs-you" />}
+          {dot && <UnreadMark className="absolute top-1 right-2 bg-state-needs-you" />}
         </span>
         <span className="max-w-full truncate">{label}</span>
       </Button>

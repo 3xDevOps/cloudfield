@@ -13,7 +13,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { ApiError, codeDenied, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { isAdminRole } from '@/lib/permissions'
@@ -245,7 +245,7 @@ export function Roster({ client }: { client: Api }) {
                   <Avatar name={member.display_name} color={member.color} size="header" className="size-7" />
                   <span className="flex min-w-0 flex-[1_1_14rem] flex-col max-sm:basis-0">
                     <span className="flex min-w-0 items-center gap-1.5">
-                      {superAdmin && <StatusDot tone="needs-you" label="Needs you" />}
+                      {superAdmin && <StatusMark tone="needs-you" label="Needs you" />}
                       <span className="truncate text-ui font-medium text-text">{member.display_name}</span>
                     </span>
                     <span className="text-ui-sm break-words text-muted">
@@ -297,7 +297,7 @@ export function Roster({ client }: { client: Api }) {
                   </Button>
                 )
                 : online.has(member.id)
-                  ? <span key="seen" className="flex items-center gap-1 text-text"><StatusDot tone="done" />Online</span>
+                  ? <span key="seen" className="text-text">Online</span>
                   : <span key="seen">{seen ? <>seen <RelativeTime at={seen} /></> : 'Offline'}</span>,
               !you && sharing.sharesWithMe(member.id) && <span key="shares">shares their agent logins with you</span>,
               devices.length > 0 && (
@@ -311,7 +311,7 @@ export function Roster({ client }: { client: Api }) {
             return (
               <li key={member.id} id={rowID(member)} tabIndex={-1} aria-label={member.display_name} className={cn(focusRingInset, 'relative flex min-w-0 flex-col')}>
                 <div className="flex min-w-0 flex-wrap items-center gap-3 px-3 py-2.5">
-                  <Avatar name={member.display_name} color={member.color} size="header" className="size-7" />
+                  <Avatar name={member.display_name} color={member.color} presence={online.has(member.id) ? undefined : 'offline'} size="header" className="size-7" />
                   <span className={cn('flex min-w-0 flex-[1_1_14rem] flex-col max-sm:basis-0', canRemove && 'max-sm:pr-10')}>
                     <span className="flex min-w-0 items-baseline gap-1">
                       <span className="min-w-0 truncate text-ui font-medium text-text">{member.display_name}</span>

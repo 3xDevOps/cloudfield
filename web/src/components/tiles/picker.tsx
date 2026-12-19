@@ -5,10 +5,10 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { canLaunch } from '@/lib/commands'
-import { runLabel, toneOf } from '@/lib/status'
+import { markOf, runLabel, toneOf } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { isRunView, offeredViews, runViewLabel, runViews } from '@/routes/run/views'
@@ -62,7 +62,7 @@ export function Picker({ tileId, runId, autoFocus, onPicked, className }: {
   const parent = new Map(groups.flatMap((group) => group.runs.flatMap((tree) => tree.children.map((child) => [child.run.id, tree.run.id] as const))))
   const session = (row: RunRow, indent = false) => (
     <CommandItem key={row.run.id} value={`${runLabel(row.run)} ${row.run.id}`} onSelect={() => pick(row.run.id)} className={cn(indent && 'pl-6')}>
-      <StatusDot tone={toneOf(row)} />
+      <StatusMark tone={toneOf(row)} mark={markOf(row)} />
       <span className="min-w-0 flex-1 truncate">{runLabel(row.run)}</span>
       <RelativeTime at={row.since} compact title={undefined} className="text-ui-sm text-muted" />
       <AgentGlyph agent={row.run.harness} />

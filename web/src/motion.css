@@ -16,7 +16,6 @@
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
-  --ease-pulse: cubic-bezier(0.22, 0, 0.56, 0.87);
   --ease-linear: linear;
 
   --duration-100: 100ms;
@@ -42,6 +41,8 @@
   --duration-expand: var(--duration-250);
   --duration-pulse: var(--duration-1600);
   --duration-mail-live: 4500ms;
+  --duration-mark-turn: 3000ms;
+  --duration-mark-nod: 3200ms;
 
   --default-transition-duration: var(--duration-hover);
   --default-transition-timing-function: var(--ease-hover);
@@ -84,6 +85,9 @@
   --animate-mail-travel: mail-travel var(--duration-500) linear forwards;
   --animate-mail-bow: mail-bow var(--duration-500) forwards;
   --animate-mail-ping: mail-ping var(--duration-500) var(--ease-enter) var(--duration-450) both;
+  --animate-mark-turn: spin var(--duration-mark-turn) var(--ease-linear) infinite;
+  --animate-mark-nudge: mark-nudge var(--duration-pulse) var(--ease-enter) infinite;
+  --animate-mark-nod: mark-nod var(--duration-mark-nod) var(--ease-glide) infinite;
 
   /* Overlays grow from the Radix transform origin their content sets. */
   @keyframes overlay-in {
@@ -261,6 +265,29 @@
       transform: none;
     }
   }
+  /* Starting's arrow: out over 45% of the loop on the animation's curve, back on this one. */
+  @keyframes mark-nudge {
+    45% {
+      transform: translateX(14%);
+      animation-timing-function: var(--ease-in-out);
+    }
+  }
+  @keyframes mark-nod {
+    0%,
+    64%,
+    100% {
+      transform: none;
+    }
+    74% {
+      transform: rotate(-12deg);
+    }
+    84% {
+      transform: rotate(7deg);
+    }
+    92% {
+      transform: rotate(-2deg);
+    }
+  }
   /* Hidden through its delay, until the pulse reaches the head. */
   @keyframes mail-ping {
     from {
@@ -314,19 +341,6 @@
 }
 
 @layer components {
-  /* The Working pulse: the dot dims and shrinks, then returns, each half on
-     the pulse curve. */
-  .state-pulse {
-    animation: breathe var(--duration-1000) var(--ease-pulse) infinite;
-  }
-
-  @keyframes breathe {
-    50% {
-      opacity: var(--opacity-muted);
-      transform: scale(0.67);
-    }
-  }
-
   /* The live row: a light band crosses muted text, then rests for the
      remainder of the period. Only transforms move it, so it stays on the
      compositor (engineering/design-system/motion.md, "What may animate"). */
@@ -379,10 +393,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .state-pulse {
-      animation: none;
-    }
-
     .live-shimmer-band {
       display: none;
     }

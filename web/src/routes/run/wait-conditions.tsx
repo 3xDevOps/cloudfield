@@ -7,7 +7,7 @@ import { Code } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { api, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
@@ -139,7 +139,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
     <Collapsible asChild open={open}>
       <li className="flex min-w-0 flex-col py-2 first:pt-0 last:pb-0" aria-label={wait.spec}>
         <div className="flex min-w-0 items-start gap-2">
-          <StatusDot tone={tone} label={stateLabel[wait.state]} className="mt-1.5" />
+          <StatusMark tone={tone} label={stateLabel[wait.state]} className="mt-0.75" />
           <p className="flex min-w-0 flex-1 items-baseline gap-1 text-ui font-medium">
             <Target wait={wait} repoName={repoName} name={name} />
             {pending && <span className="shrink-0">{verb[wait.kind]}</span>}

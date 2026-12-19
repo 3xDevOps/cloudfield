@@ -7,7 +7,7 @@ import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { actionSummary, type ActionTarget, type AssistantAction } from '@/lib/assistant-actions'
 import { useStore } from '@/store'
 import { loadOlderAssistant } from '@/store/assistant-stream'
@@ -51,7 +51,7 @@ function Entry({ action, onOpen }: { action: AssistantAction; onOpen: () => void
         }}
         className="h-auto w-full min-w-0 items-start justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal text-text aria-disabled:cursor-default aria-disabled:opacity-100 coarse:h-auto coarse:min-h-11 coarse:px-2"
       >
-        <span className="flex h-5 shrink-0 items-center"><StatusDot tone={background ? 'working' : actionTone[action.state]} /></span>
+        <span className="flex h-5 shrink-0 items-center"><StatusMark tone={background ? 'working' : actionTone[action.state]} /></span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="break-words text-text">{actionSummary(action, names)}</span>
           <span className="text-ui-sm text-muted">

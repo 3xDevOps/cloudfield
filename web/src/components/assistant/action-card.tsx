@@ -8,7 +8,7 @@ import { ChevronRight, ExternalLink, RotateCcw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { ToolValue } from '@/components/ui/session-blocks'
-import { StatusDot, type Tone, toneClasses } from '@/components/ui/status-dot'
+import { StatusMark, type Tone, toneClasses } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { actionSummary, isKnownAction, launchLine, preferenceFacts, readNoun, readSummary, refusedAgain, watchLine, type ActionNames, type ActionState, type ActionTarget, type AssistantAction } from '@/lib/assistant-actions'
 import { message } from '@/lib/format'
@@ -182,7 +182,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
   if (action.state === 'approval') {
     return (
       <div data-slot="action-card" data-state={action.state} role="group" aria-label={`${summary}. ${state}`} className="flex min-w-0 items-start gap-2 px-3 text-ui-sm">
-        <span className="flex h-5 shrink-0 items-center"><StatusDot tone={tone} pulse /></span>
+        <span className="flex h-5 shrink-0 items-center"><StatusMark tone={tone} /></span>
         <p className="min-w-0 flex-1 break-words"><span className="text-text">{summary}</span><span className={toneClasses(tone).text}> · {state} below</span></p>
       </div>
     )
@@ -202,7 +202,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
       className="flex min-w-0 flex-col gap-1.5 rounded-panel border border-seam bg-raised px-3 py-2.5 text-ui"
     >
       <div className="flex min-w-0 items-start gap-2">
-        <span className="flex h-5 shrink-0 items-center"><StatusDot tone={tone} pulse={tone === 'working'} /></span>
+        <span className="flex h-5 shrink-0 items-center"><StatusMark tone={tone} /></span>
         <p className="min-w-0 flex-1 font-medium break-words">{summary}</p>
         <span className="flex h-5 shrink-0 items-center text-ui-sm text-muted tabular-nums"><RelativeTime at={action.at} /></span>
       </div>
@@ -291,7 +291,7 @@ export function ReadsLine({ id, actions }: { id: string; actions: AssistantActio
         onClick={() => setRow(assistantSessionID, id, !open)}
         className="min-h-7 w-full min-w-0 justify-start gap-1 text-left font-normal whitespace-normal hover:not-aria-disabled:no-underline coarse:min-h-11"
       >
-        <span className="flex w-5 shrink-0 justify-center"><StatusDot tone={failed ? 'failed' : running ? 'working' : 'neutral'} pulse={running} /></span>
+        <span className="flex w-5 shrink-0 justify-center"><StatusMark tone={failed ? 'failed' : running ? 'working' : 'neutral'} /></span>
         <span className="min-w-0 flex-1 break-words">
           {readSummary(actions)}
           {failed > 0 && <span className="text-state-failed"> · {failed} failed</span>}
@@ -313,7 +313,7 @@ function ReadEntry({ action }: { action: AssistantAction }) {
     <li className="flex min-w-0 flex-col gap-1">
       <WholeItem seq={action.seq} />
       <span className="flex min-w-0 items-center gap-1.5">
-        <StatusDot tone={actionTone[action.state]} />
+        <StatusMark tone={actionTone[action.state]} />
         <span className="min-w-0 break-words text-text">{readNoun(action.tool, action.input)[0]}</span>
         {params && <span className="min-w-0 break-all">{params}</span>}
       </span>

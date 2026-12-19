@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Check, File as FileIcon, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { formatBytes } from '@/lib/format'
 import { useTimedFlag } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -19,7 +19,7 @@ function ChipState({ state, attached }: { state: AttachmentState; attached: bool
     was.current = attached
   }, [attached, flash])
   if (state.status === 'uploading') return <Spinner className="size-3" />
-  if (state.status === 'failed' || state.status === 'idle') return <StatusDot tone="failed" label="Not uploaded" />
+  if (state.status === 'failed' || state.status === 'idle') return <StatusMark tone="failed" label="Not uploaded" />
   if (justAttached) return <Check aria-hidden className="size-3 shrink-0 animate-pop-in text-state-done motion-reduce:animate-none" />
   return null
 }

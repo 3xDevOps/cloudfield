@@ -324,8 +324,8 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--duration-glide` | 300ms | Highlights, panels and layouts gliding; a swapped block changing size. |
 | `--duration-pulse` | 1600ms | The period of live loops: the live shimmer, a running Trace bar, a skeleton, the Starting mark. |
 | `--duration-mail-live` | 4500ms | A live mail arrow on Home, in and out. |
-| `--duration-mark-turn` | 3000ms | One turn of the Working mark. With its component. |
-| `--duration-mark-nod` | 3200ms | One loop of the Needs you mark's nod. With its component. |
+| `--duration-mark-turn` | 3000ms | One turn of the Working mark. |
+| `--duration-mark-nod` | 3200ms | One loop of the Needs you mark's nod. |
 
 Each role has a `duration-<role>` utility that also sets `--tw-duration`, so a later `transition-*` class cannot reset
 it. Raw steps cover the rest: `--duration-100`, `-130`, `-150`, `-200`, `-220`, `-250`, `-300`, `-360`, `-450`, `-500`,
@@ -373,9 +373,9 @@ A scale below 1 is one of 0.95, 0.97, 0.98 and 0.985.
 | `animate-shake` | 3px each way; 360ms `--ease-in-out` | A row that failed, once. |
 | `animate-bob` | 3px up and back; 450ms, alternating | The arrow in a drop zone being dragged over. |
 | `animate-mail-live`, `-travel`, `-bow`, `-ping` | Mail arrows on Home | Live messages between sessions. |
-| `animate-mark-turn` | A full turn; `--duration-mark-turn`, linear, endless | The Working mark. With its component. |
-| `animate-mark-nudge` | 14% right and back; `--duration-pulse`, out on `--ease-enter`, back on `--ease-in-out`, endless | The Starting mark's arrow. With its component. |
-| `animate-mark-nod` | Still, then -12, +7, -2 and 0 degrees; `--duration-mark-nod` on `--ease-glide`, endless | The Needs you mark. With its component. |
+| `animate-mark-turn` | A full turn; `--duration-mark-turn`, linear, endless | The Working mark. |
+| `animate-mark-nudge` | 14% right and back; `--duration-pulse`, out on `--ease-enter`, back on `--ease-in-out`, endless | The Starting mark's arrow. |
+| `animate-mark-nod` | Still, then -12, +7, -2 and 0 degrees; `--duration-mark-nod` on `--ease-glide`, endless | The Needs you mark. |
 
 ## Component values
 

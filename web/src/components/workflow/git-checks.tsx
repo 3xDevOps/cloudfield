@@ -2,7 +2,7 @@ import { AskAssistantButton } from '@/components/assistant/ask'
 import { Sparkles } from '@/components/icons'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { RunPRFeedbackResult } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
@@ -22,7 +22,7 @@ function Pill({ entry, feedback, target }: { entry: CheckPill; feedback: RunPRFe
   const { check } = entry
   const body = (
     <>
-      <StatusDot tone={pillTone[entry.state]} pulse={entry.state === 'running'} />
+      <StatusMark tone={pillTone[entry.state]} />
       <span className="min-w-0 truncate text-text">{entry.name}</span>
       <span className="shrink-0 text-muted">{entry.word}</span>
     </>
@@ -80,13 +80,13 @@ export function Reviews({ feedback }: { feedback: RunPRFeedbackResult }) {
     <section aria-label="Reviews" className="grid min-w-0 gap-1 text-ui-sm">
       {changes.length > 0 && (
         <p className="flex min-w-0 items-center gap-1.5 text-text">
-          <StatusDot tone="failed" />
+          <StatusMark tone="failed" />
           <span className="min-w-0 break-words">Changes requested by {changes.join(', ')}</span>
         </p>
       )}
       {approved.length > 0 && (
         <p className="flex min-w-0 items-center gap-1.5 text-text">
-          <StatusDot tone="done" />
+          <StatusMark tone="done" />
           <span className="min-w-0 break-words">Approved by {approved.join(', ')}</span>
         </p>
       )}
@@ -131,7 +131,7 @@ export function ReadinessList({ ready }: { ready: Readiness }) {
       <ul className="grid min-w-0 gap-0.5">
         {ready.items.map((entry) => (
           <li key={entry.key} className="grid min-w-0 grid-cols-[auto_5rem_minmax(0,1fr)] items-center gap-x-1.5">
-            <StatusDot tone={entry.tone} label={stateWord[entry.state]} pulse={entry.tone === 'working'} />
+            <StatusMark tone={entry.tone} label={stateWord[entry.state]} />
             <span className="text-muted">{entry.label}</span>
             <span className={cn('min-w-0 break-words', entry.state === 'unknown' ? 'text-muted' : 'text-text')}>{entry.text}</span>
           </li>

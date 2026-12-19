@@ -1,7 +1,7 @@
 import { Users } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { reopen } from '@/components/failure'
 import { memberName } from '@/lib/member-name'
 import type { MergeProposal } from '@/lib/types'
@@ -21,7 +21,7 @@ export function MergeProposalCard({ proposal }: { proposal: MergeProposal }) {
         {proposal.refusal ?? 'Review the settings they chose to keep, then accept or cancel.'}
       </p>
       <div className={cn('mt-2 flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', wideIndent)}>
-        <StatusDot tone="needs-you" label="Needs you" />
+        <StatusMark tone="needs-you" label="Needs you" />
         <span className="min-w-0 flex-1 truncate">Needs you</span>
         <Button variant="secondary" size="sm" onClick={() => reopen('sign-ins', null)}>Review</Button>
       </div>

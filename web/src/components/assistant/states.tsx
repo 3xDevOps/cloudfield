@@ -3,7 +3,7 @@ import { AssistantSignIn } from '@/components/assistant/sign-in'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import type { AssistantStatus } from '@/lib/assistant-types'
 import { assistantAsk } from '@/lib/commands'
@@ -77,7 +77,7 @@ export function AssistantSetup({ status }: { status: AssistantStatus }) {
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5 font-medium">
                 {agent.display_name}
-                <StatusDot tone={agent.ready ? 'done' : 'needs-you'} label={agent.ready ? 'Ready' : 'Not ready'} />
+                <StatusMark tone={agent.ready ? 'done' : 'needs-you'} label={agent.ready ? 'Ready' : 'Not ready'} />
               </p>
               <p className="text-ui-sm break-words text-muted">{agent.ready ? 'Ready' : agent.reason}</p>
             </div>

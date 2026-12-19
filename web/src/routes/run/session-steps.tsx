@@ -6,7 +6,7 @@ import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { DiffBlock, OutputTail, PlanEntries, ToolValue } from '@/components/ui/session-blocks'
 import { Shimmer } from '@/components/ui/shimmer'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { IconStack, StepChip, StepChipToggle, StepLine, StepRow, StepsHeader, StepsLiveMark, StepStatus } from '@/components/ui/steps'
 import { TextSwap } from '@/components/ui/text-swap'
 import { duration, toolIcon } from '@/components/ui/timeline'
@@ -24,6 +24,9 @@ import { workSummary, type Step, type StepsRow, type WorkItem } from '@/store/se
 import { loadWholeItem } from '@/store/session-stream'
 
 const chipsShown = 4
+
+/** A past step's mark rests; a step with no state keeps the rail's small node. */
+const stepMark = (tone?: Tone) => (tone && tone !== 'neutral' ? <StatusMark tone={tone} still /> : <span className="size-1 rounded-full bg-icon-faint" />)
 
 function useOpen(runID: string, key: string, fallback = false): [boolean, () => void] {
   const open = useStore((s) => s.expandedRows[runID]?.[key] ?? fallback)
@@ -186,7 +189,7 @@ function ThoughtStep({ id, text, streaming, first, last, live, runID }: { id: st
 
 export function MoreSteps({ id, hidden, open, runID }: { id: string; hidden: number; open: boolean; runID: string }) {
   return (
-    <StepRow mark={<span className="size-1 rounded-full bg-icon-faint" />}>
+    <StepRow mark={stepMark()}>
       <Button variant="quiet" className="h-7" aria-expanded={open} onClick={() => useStore.getState().setSessionRow(runID, id, !open)}>
         {open ? 'Show fewer steps' : `Show ${hidden} more steps`}
       </Button>
@@ -219,13 +222,13 @@ export function StepView({ step, first, last, live, runID }: { step: Step; first
       )
     case 'answered':
       return (
-        <StepRow mark={<StatusDot tone={answerTone(step.request)} />} first={first} last={last}>
+        <StepRow mark={stepMark(answerTone(step.request))} first={first} last={last}>
           <StepLine className="text-text"><AnsweredText request={step.request} command={step.command} /></StepLine>
         </StepRow>
       )
     case 'event':
       return (
-        <StepRow mark={<StatusDot tone={step.tone ?? 'neutral'} />} first={first} last={last}>
+        <StepRow mark={stepMark(step.tone)} first={first} last={last}>
           <StepLine className={step.tone && step.tone !== 'neutral' ? 'text-text' : undefined}>{step.text}</StepLine>
           {step.detail && <p className={cn('pb-2 text-ui-sm break-words whitespace-pre-wrap text-muted', !step.full && 'line-clamp-2')}><LinkedText text={step.detail} /></p>}
         </StepRow>

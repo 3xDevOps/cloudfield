@@ -28,7 +28,8 @@ describe('the header state of a launched Enhanced session', () => {
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: false, starting: true }))
     render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Starting')
-    expect(screen.getByRole('status').parentElement!.title).toMatch(/^Starting since .* A message you send now is delivered when the agent is ready\./)
+    expect(screen.getByRole('status').closest<HTMLElement>('[data-slot=state-badge]')!.title).toMatch(/^Starting since .* A message you send now is delivered when the agent is ready\./)
+    expect(screen.getByRole('status').closest('[data-slot=state-badge]')!.querySelector('[data-slot=status-mark]')!.getAttribute('data-mark')).toBe('start')
 
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: true }))
     expect(screen.getByRole('status').textContent).toBe('Running')

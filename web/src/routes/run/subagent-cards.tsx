@@ -1,7 +1,7 @@
 import { memo, useEffect, useId, useRef } from 'react'
 import { AgentCard, AgentEntry, duration, WorkGroup } from '@/components/ui/timeline'
 import { Shimmer } from '@/components/ui/shimmer'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import type { WorkflowProgress } from '@/lib/session-types'
@@ -22,8 +22,8 @@ import {
   type Subagent,
 } from '@/store/subagents'
 
-const tones: Record<AgentState, { tone: Tone; pulse?: boolean; word: string }> = {
-  running: { tone: 'working', pulse: true, word: 'Running' },
+const tones: Record<AgentState, { tone: Tone; word: string }> = {
+  running: { tone: 'working', word: 'Running' },
   done: { tone: 'done', word: 'Done' },
   failed: { tone: 'failed', word: 'Failed' },
   stopped: { tone: 'paused', word: 'Stopped' },
@@ -60,8 +60,7 @@ export function openAgent(runID: string, id: string, replace = false) {
 }
 
 export function AgentDot({ state }: { state: AgentState }) {
-  const { tone, pulse } = tones[state]
-  return <StatusDot tone={tone} pulse={pulse} />
+  return <StatusMark tone={tones[state].tone} />
 }
 
 function runningMinutes(startedAt: string | undefined, now: number): string {

@@ -1,14 +1,14 @@
 import { useMemo, useState, type MouseEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { ChevronDown, ChevronRight } from '@/components/icons'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { RunInputIndicator } from '@/components/run-input-indicator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { useClock } from '@/lib/clock'
 import { useDelayed } from '@/lib/hooks'
 import { branchLabel } from '@/lib/repos'
-import { runLabel, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf, type PresentationState } from '@/lib/status'
+import { markOf, type PresentationState, runLabel, stateLabel, stateMark, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import type { RunRow } from '@/store/selectors'
@@ -92,8 +92,8 @@ export function RunList({ runs, empty }: { runs: RunRow[]; empty: string }) {
                   hidden={shown(row, workers).length === 0}
                   aria-label={`Subsessions of ${runLabel(row.run)}`}
                   className={cn(
-                    '[--wire:--spacing(4.75)]',
-                    foldable(workers) > 0 ? '[--trunk:--spacing(12.75)] coarse:[--trunk:--spacing(17.75)]' : '[--trunk:--spacing(4.75)]',
+                    '[--wire:--spacing(4.5)]',
+                    foldable(workers) > 0 ? '[--trunk:--spacing(13.25)] coarse:[--trunk:--spacing(18.25)]' : '[--trunk:--spacing(5.25)]',
                   )}
                 >
                   {shown(row, workers).map((worker) => (
@@ -159,7 +159,7 @@ function Row({
       className={cn(
         focusRing,
         'grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-l-2 border-l-transparent px-3 py-2 text-left transition-colors hover:bg-hover md:grid-cols-[minmax(0,1fr)_10rem_8rem_7rem] md:items-center',
-        nested && 'pl-[calc(var(--trunk)+--spacing(3.25)+--spacing(3))]',
+        nested && 'pl-[calc(var(--trunk)+--spacing(2.75)+--spacing(3))]',
       )}
     >
       <div className="col-start-1 row-start-1 flex min-w-0 items-start gap-2 md:col-auto md:row-auto">
@@ -175,7 +175,7 @@ function Row({
             {toggle.expanded ? <ChevronDown /> : <ChevronRight />}
           </Button>
         )}
-        <StatusDot tone={toneOf({ state, wait })} label={stateName({ state, cause })} className="mt-1.5" />
+        <StatusMark tone={toneOf({ state, wait })} mark={markOf({ state, cause })} label={stateName({ state, cause })} className="mt-0.75" />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <button
@@ -248,7 +248,7 @@ function Row({
 function StatusChip({ state, tone = stateTone[state], label = stateLabel[state], title }: { state: PresentationState; tone?: Tone; label?: string; title?: string }) {
   return (
     <span title={title} className="inline-flex min-h-5 items-center gap-1.5 rounded-chip border border-seam/80 px-1.5 py-px text-ui-sm leading-4 text-text">
-      <StatusDot tone={tone} />
+      <StatusMark tone={tone} mark={stateMark[state]} />
       <span>{label}</span>
     </span>
   )

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { cn, focusRingInset } from '@/lib/utils'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
@@ -151,7 +151,7 @@ export function AgentList({
                 <span className={cn('text-ui font-medium text-text', !compactAction && 'truncate')}>{name}</span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
                   <span className={compactAction ? 'inline-flex min-w-0 items-center gap-1.5' : 'contents'}>
-                    <StatusDot tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
+                    <StatusMark tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
                     <span>{facts(agent, !!compactAction)}</span>
                   </span>
                   <span className={compactAction ? 'inline-flex items-center gap-1.5' : 'contents'}>

@@ -2,7 +2,7 @@ import { CopyableCommand } from '@/components/copyable-command'
 import { Globe } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import type { EdgeNeed } from '@/lib/needs-you'
 import { cn } from '@/lib/utils'
 import { wideIndent } from '@/routes/board/run-card'
@@ -85,7 +85,7 @@ export function EdgeNoticeCard({ need }: { need: EdgeNeed }) {
         <EdgeMoveSteps need={need} />
       </div>
       <div className={cn('mt-2 flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', wideIndent)}>
-        <StatusDot tone={tone} label={need.state === 'retired' ? 'Retired' : 'Retiring'} />
+        <StatusMark tone={tone} label={need.state === 'retired' ? 'Retired' : 'Retiring'} />
         <span className="min-w-0 flex-1 break-words">{need.state === 'retired' ? 'Retired' : 'Retiring'} · Run on the server's host</span>
         <Button variant="ghost" size="sm" onClick={() => navigate('settings', { section: 'edge' })}>Remote access</Button>
       </div>

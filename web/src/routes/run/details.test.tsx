@@ -247,7 +247,7 @@ describe('what the session was given', () => {
   })
   const outcome = () => {
     const row = screen.getByText('Given', { selector: 'dt' }).nextElementSibling!
-    return `${row.querySelector('[data-slot="status-dot"]')?.getAttribute('data-tone')} ${row.textContent}`
+    return `${row.querySelector('[data-slot="status-mark"]')?.getAttribute('data-tone')} ${row.textContent}`
   }
   const deferred = <T,>() => {
     let resolve!: (v: T) => void

@@ -4,7 +4,7 @@ import { AskAssistantButton } from '@/components/assistant/ask'
 import { Eye, GitPullRequest, Sparkles } from '@/components/icons'
 import type { ExtraItem } from '@/components/run-actions'
 import { Button } from '@/components/ui/button'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { workingBranch, type RunRepo } from '@/lib/types'
 import { PRFeedback } from '@/routes/diff/publish-feedback'
 import { repoWorkspaceID, summarizePR, usePullRequestList } from '@/routes/diff/publish-pr'
@@ -145,15 +145,15 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
         {live
           ? (
             <Button variant="ghost" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={openChecks}>
-              <StatusDot tone={live.tone} pulse={live.tone === 'working'} />
+              {live.tone !== 'neutral' && <StatusMark tone={live.tone} />}
               {live.short && <span aria-hidden className="tabular-nums @min-[480px]/views:hidden">{live.short}</span>}
-              <span className="sr-only @min-[480px]/views:not-sr-only">{live.text}</span>
+              <span className={live.tone === 'neutral' ? undefined : 'sr-only @min-[480px]/views:not-sr-only'}>{live.text}</span>
             </Button>
           )
-          : <span className="flex items-center gap-1.5 px-1 text-muted"><StatusDot tone={open ? 'working' : state === 'Merged' ? 'done' : 'neutral'} />{state}</span>}
+          : <span className="flex items-center gap-1.5 px-1 text-muted">{(open || state === 'Merged') && <StatusMark tone={open ? 'working' : 'done'} mark={open ? undefined : 'merge'} still />}{state}</span>}
         {count > 1 && (
           <Button variant="ghost" size="sm" hint={all} aria-label={all} onClick={reveal}>
-            {rows.some((pr) => pr !== lead && pr.checks?.tone === 'failed') && <StatusDot tone="failed" />}
+            {rows.some((pr) => pr !== lead && pr.checks?.tone === 'failed') && <StatusMark tone="failed" />}
             <span className="tabular-nums">+{count - 1} {count === 2 ? 'PR' : 'PRs'}</span>
           </Button>
         )}

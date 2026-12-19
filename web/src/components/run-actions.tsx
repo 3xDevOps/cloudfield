@@ -12,6 +12,7 @@ import { useStore } from '@/store'
 import { useCapability, useSelf, useStale } from '@/store/hooks'
 import { stillWaiting } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
+import { UnreadMark } from '@/components/ui/status-dot'
 
 const replaced = new Set(['inject'])
 const closing = new Set(['release', 'close', 'kill', 'delete'])
@@ -104,7 +105,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       onSelect={() => entry.onSelect(trigger.current)}
     >
       {entry.label}
-      {entry.dot && <span role="img" aria-label={entry.dot} className="ml-auto size-1.5 shrink-0 rounded-full bg-accent" />}
+      {entry.dot && <UnreadMark label={entry.dot} className="ml-auto" />}
     </MenuItem>
   )
 
@@ -188,7 +189,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
           {compact ? (
             <Button ref={trigger} variant="ghost" size="icon" label={dot ? `More, ${dot}` : 'More'} aria-disabled={(running !== null && views.length === 0) || undefined}>
               {running !== null ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Ellipsis />}
-              {dot && <span aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent coarse:top-2.5 coarse:right-2.5" />}
+              {dot && <UnreadMark className="pointer-events-none absolute top-1 right-0.5 coarse:top-3 coarse:right-2" />}
             </Button>
           ) : (
             <Button ref={trigger} variant="ghost" size="sm" aria-disabled={running !== null || undefined}>

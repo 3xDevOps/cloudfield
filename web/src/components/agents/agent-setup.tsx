@@ -15,7 +15,7 @@ import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentInfo, AgentInstallResult } from '@/lib/types'
@@ -51,7 +51,7 @@ function SetupStep({ number, title, headingRef, children }: {
 function Fact({ ok, children }: { ok: boolean; children: ReactNode }) {
   return (
     <li className="flex items-center gap-1.5 text-ui text-text">
-      <StatusDot tone={ok ? 'done' : 'needs-you'} />
+      <StatusMark tone={ok ? 'done' : 'needs-you'} />
       {children}
     </li>
   )
