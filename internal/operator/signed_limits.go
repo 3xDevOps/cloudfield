@@ -2,6 +2,7 @@ package operator
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,8 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/provision"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // SignedLimits serializes delivery over multiple links. A stale document
@@ -18,23 +21,49 @@ import (
 type SignedLimits struct {
 	mu                   sync.RWMutex
 	operator, team, path string
+	anchor               ed25519.PublicKey
 	current              limitsv1.Document
 	token                string
 }
 
+// A restart can be the first time we see a new limits key. Check the
+// previous document with its original certificates under the configured
+// anchor, even if those certificates have since expired.
+type savedLimits struct {
+	Certificates []string
+	Token        string
+	AcceptedAt   time.Time
+}
+
+func (s *SignedLimits) verify(saved savedLimits) (limitsv1.Document, error) {
+	f := provision.File{Operator: s.operator, KeyCertificates: saved.Certificates}
+	key, err := f.Key(s.anchor, provision.PurposeLimits, saved.AcceptedAt)
+	if err != nil {
+		return limitsv1.Document{}, err
+	}
+	return limitsv1.Verify(key, s.operator, s.team, saved.Token, saved.AcceptedAt)
+}
+
 // BindSignedLimits attaches a team's signed source before the policy is served.
-func (p *Policy) BindSignedLimits(operator, team, path string, key ed25519.PublicKey, now time.Time) (*SignedLimits, error) {
+func (p *Policy) BindSignedLimits(operator, team, path string, anchor ed25519.PublicKey, now time.Time) (*SignedLimits, error) {
 	if v := p.Current(); !teamID.MatchString(team) || v.TeamID != "" && team != v.TeamID {
 		return nil, errors.New("signed limits team does not match the operator file")
 	}
-	s := &SignedLimits{operator: operator, team: team, path: path}
+	s := &SignedLimits{operator: operator, team: team, path: path, anchor: anchor}
 	data, err := os.ReadFile(path)
 	if err == nil {
-		s.token = string(data)
-		s.current, err = limitsv1.Verify(key, operator, team, s.token, now)
+		var saved savedLimits
+		if err = json.Unmarshal(data, &saved); err != nil {
+			return nil, fmt.Errorf("read signed limits cache: %w", err)
+		}
+		s.current, err = s.verify(saved)
 		if err != nil {
 			return nil, fmt.Errorf("restore signed limits: %w", err)
 		}
+		if saved.AcceptedAt.After(now.Add(signed.ClockTolerance)) || s.current.Stale(saved.AcceptedAt) {
+			return nil, errors.New("invalid signed limits acceptance time")
+		}
+		s.token = saved.Token
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read signed limits: %w", err)
 	}
@@ -55,8 +84,9 @@ func (p *Policy) BindSignedLimits(operator, team, path string, key ed25519.Publi
 	return s, nil
 }
 
-func (s *SignedLimits) Apply(key ed25519.PublicKey, token string, now time.Time) error {
-	doc, err := limitsv1.Verify(key, s.operator, s.team, token, now)
+func (s *SignedLimits) Apply(certificates []string, token string, now time.Time) error {
+	saved := savedLimits{Certificates: certificates, Token: token, AcceptedAt: now}
+	doc, err := s.verify(saved)
 	if err != nil {
 		return err
 	}
@@ -77,7 +107,11 @@ func (s *SignedLimits) Apply(key ed25519.PublicKey, token string, now time.Time)
 	if doc.Stale(now) {
 		return errors.New("cannot apply an expired limits document")
 	}
-	if err := selfupdate.WriteFileAtomic(s.path, []byte(token)); err != nil {
+	data, err := json.Marshal(saved)
+	if err != nil {
+		return fmt.Errorf("encode signed limits: %w", err)
+	}
+	if err := selfupdate.WriteFileAtomic(s.path, data); err != nil {
 		return fmt.Errorf("persist signed limits: %w", err)
 	}
 	s.current, s.token = doc, token

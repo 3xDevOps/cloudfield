@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -17,7 +18,9 @@ func TestSignedLimits(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	const team = "tabcdefghijkl"
 	priv := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	pub := priv.Public().(ed25519.PublicKey)
+	issuer := provisiontest.New(t)
+	issuer.Operator, issuer.CellID = "example", ""
+	certs := []string{issuer.Certificate(t, priv, "limits", 1, now)}
 	sign := func(doc limitsv1.Document) string {
 		body, err := json.Marshal(doc)
 		if err != nil {
@@ -49,10 +52,10 @@ func TestSignedLimits(t *testing.T) {
 	if err = p.apply(file, func(string, string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = p.BindSignedLimits("example", "tzzzzzzzzzzzz", path, pub, now); err == nil {
+	if _, err = p.BindSignedLimits("example", "tzzzzzzzzzzzz", path, issuer.Anchor(), now); err == nil {
 		t.Fatal("accepted unrelated team")
 	}
-	source, err := p.BindSignedLimits("example", team, path, pub, now)
+	source, err := p.BindSignedLimits("example", team, path, issuer.Anchor(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +63,7 @@ func TestSignedLimits(t *testing.T) {
 		t.Fatal("empty source overrode local limits")
 	}
 	for range 2 {
-		if err = source.Apply(pub, sign(doc), now); err != nil {
+		if err = source.Apply(certs, sign(doc), now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -71,22 +74,27 @@ func TestSignedLimits(t *testing.T) {
 		t.Fatalf("boot = %d, %d", cpus, mem)
 	}
 	t.Run("key rotation", func(t *testing.T) {
-		newPub, newPriv, keyErr := ed25519.GenerateKey(nil)
+		_, newPriv, keyErr := ed25519.GenerateKey(nil)
 		if keyErr != nil {
 			t.Fatal(keyErr)
 		}
 		enc := base64.RawURLEncoding
 		sig := ed25519.Sign(newPriv, append([]byte("cloudfield-limits-v1\x00"), body...))
 		token := enc.EncodeToString(body) + "." + enc.EncodeToString(sig)
-		if applyErr := source.Apply(newPub, token, now); applyErr != nil {
+		next := []string{issuer.Certificate(t, newPriv, "limits", 2, now)}
+		if applyErr := source.Apply(next, token, now); applyErr != nil {
 			t.Fatal(applyErr)
 		}
 		reopened := new(Policy)
-		if _, restoreErr := reopened.BindSignedLimits("example", team, path, newPub, now); restoreErr != nil {
+		if _, restoreErr := reopened.BindSignedLimits("example", team, path, issuer.Anchor(), now); restoreErr != nil {
 			t.Fatal(restoreErr)
 		}
-		if got := reopened.Lookup(Limits{}); got != doc.Limits {
+		if got := reopened.Lookup(Limits{}); got != doc.Limits || reopened.signed.token != token {
 			t.Fatalf("restored limits = %+v", got)
+		}
+		foreign := provisiontest.New(t)
+		if _, bindErr := new(Policy).BindSignedLimits("example", team, path, foreign.Anchor(), now); bindErr == nil {
+			t.Fatal("restored limits under a different anchor")
 		}
 	})
 	for name, change := range map[string]func(*limitsv1.Document){
@@ -109,7 +117,7 @@ func TestSignedLimits(t *testing.T) {
 			bad := doc
 			bad.Seq++
 			change(&bad)
-			if applyErr := source.Apply(pub, sign(bad), now); applyErr == nil {
+			if applyErr := source.Apply(certs, sign(bad), now); applyErr == nil {
 				t.Fatal("accepted invalid replacement")
 			}
 			if got, ok := p.Verified(); !ok || got != doc.Limits {
@@ -119,12 +127,12 @@ func TestSignedLimits(t *testing.T) {
 	}
 	doc.Seq++
 	doc.Hold = &limitsv1.Hold{ReasonCode: "maintenance"}
-	if applyErr := source.Apply(pub, sign(doc), now); applyErr != nil {
+	if applyErr := source.Apply(certs, sign(doc), now); applyErr != nil {
 		t.Fatal(applyErr)
 	}
 	later := doc.NotAfter.Add(time.Minute)
 	p = new(Policy)
-	source, err = p.BindSignedLimits("example", team, path, pub, later)
+	source, err = p.BindSignedLimits("example", team, path, issuer.Anchor(), later)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +148,7 @@ func TestSignedLimits(t *testing.T) {
 	doc.Seq++
 	doc.IssuedAt, doc.NotAfter = signed.At(later), signed.At(later.Add(time.Hour))
 	doc.MinReader = 2
-	if applyErr := source.Apply(pub, sign(doc), later); applyErr != nil {
+	if applyErr := source.Apply(certs, sign(doc), later); applyErr != nil {
 		t.Fatal(applyErr)
 	}
 	if p.Paused() || p.CheckStart() == nil || !p.Status().Unsupported {
@@ -149,7 +157,7 @@ func TestSignedLimits(t *testing.T) {
 	if writeErr := os.WriteFile(path, []byte("invalid"), 0600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	if _, restoreErr := new(Policy).BindSignedLimits("example", team, path, pub, later); restoreErr == nil {
+	if _, restoreErr := new(Policy).BindSignedLimits("example", team, path, issuer.Anchor(), later); restoreErr == nil {
 		t.Fatal("used corrupt state")
 	}
 }

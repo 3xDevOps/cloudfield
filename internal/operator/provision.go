@@ -1,7 +1,6 @@
 package operator
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"os"
@@ -36,19 +35,15 @@ func (p *Policy) WithProvisioning(path, dataDir string, now time.Time) (*Policy,
 	if err != nil {
 		return nil, fmt.Errorf("limits anchor: %w", err)
 	}
-	key, err := limitsKey(f, anchor, now)
-	if err != nil {
-		return nil, err
-	}
 	if p == nil {
 		p = &Policy{}
 	}
-	s, err := p.BindSignedLimits(f.Operator, f.TeamID, cache, key, now)
+	s, err := p.BindSignedLimits(f.Operator, f.TeamID, cache, anchor, now)
 	if err != nil {
 		return nil, err
 	}
 	if f.LimitsDocument != "" {
-		if err := s.Apply(key, f.LimitsDocument, now); err != nil && s.current.Seq == 0 {
+		if err := s.Apply(f.KeyCertificates, f.LimitsDocument, now); err != nil && s.current.Seq == 0 {
 			return nil, err
 		}
 	}
@@ -63,19 +58,7 @@ func (p *Policy) WithProvisioning(path, dataDir string, now time.Time) (*Policy,
 		if next.LimitsDocument == "" {
 			return errors.New("signed limits document missing")
 		}
-		now := time.Now()
-		key, err := limitsKey(next, anchor, now)
-		if err != nil {
-			return err
-		}
-		return s.Apply(key, next.LimitsDocument, now)
+		return s.Apply(next.KeyCertificates, next.LimitsDocument, time.Now())
 	}
 	return p, nil
-}
-
-// The limits key is global. A certificate for just this cell cannot
-// authorize a team-wide limit.
-func limitsKey(f provision.File, anchor ed25519.PublicKey, now time.Time) (ed25519.PublicKey, error) {
-	f.CellID = ""
-	return f.Key(anchor, provision.PurposeLimits, now)
 }

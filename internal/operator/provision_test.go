@@ -76,3 +76,53 @@ func TestProvisionedLimits(t *testing.T) {
 		t.Fatalf("lost accepted document after restart: %+v", got)
 	}
 }
+
+func TestProvisionedLimitsRotateWhileStopped(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	issuer := provisiontest.New(t)
+	issuer.CellID = ""
+	old := provisiontest.New(t).Identity
+	next := provisiontest.New(t).Identity
+	doc := limitsv1.Document{Version: 1, MinReader: 1, Operator: issuer.Operator, TeamID: issuer.TeamID, Seq: 3,
+		IssuedAt: signed.At(now), NotAfter: signed.At(now.Add(time.Hour)), Limits: Limits{AwakeSessions: 2}}
+	for _, tt := range []struct {
+		name      string
+		seq       uint64
+		awake     int
+		wantSeq   uint64
+		wantAwake int
+	}{
+		{"newer", 4, 1, 4, 1},
+		{"reissued", 3, 2, 3, 2},
+		{"older", 2, 9, 3, 2},
+		{"conflicting", 3, 9, 3, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "provision.json")
+			start := func(key ed25519.PrivateKey, number uint64, d limitsv1.Document) *Policy {
+				t.Helper()
+				provisiontest.Write(t, path, provision.File{
+					Version: 1, Operator: issuer.Operator, TeamID: issuer.TeamID, CellID: "cell-1", Anchor: provisiontest.Key(issuer.Root),
+					KeyCertificates: []string{issuer.Certificate(t, key, provision.PurposeLimits, number, now)},
+					LimitsDocument:  provisiontest.Sign(t, key, "limits", d),
+				})
+				p, err := (*Policy)(nil).WithProvisioning(path, dir, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			start(old, 1, doc)
+			replacement := doc
+			replacement.Seq, replacement.Limits.AwakeSessions = tt.seq, tt.awake
+			p := start(next, 2, replacement)
+			if got := p.Status(); got.SignedSeq != tt.wantSeq || got.Limits.AwakeSessions != tt.wantAwake {
+				t.Fatalf("after rotation: %+v", got)
+			}
+			if err := p.Reload(nil); (err == nil) != (tt.wantSeq == tt.seq && tt.wantAwake == tt.awake) {
+				t.Fatalf("reload after rotation: %v", err)
+			}
+		})
+	}
+}

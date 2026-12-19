@@ -709,6 +709,10 @@ a higher `seq` without the hold. A local compute pause still applies.
 
 Include the first document before starting the server. To replace it,
 increase `seq` and replace the file. The server checks every 10 seconds.
+To rotate the limits key, replace its certificate and sign the document
+with the new key. Keep the same `seq` only for an identical payload.
+The server checks the previous document with its original certificate
+under the configured anchor, even if it was stopped during rotation.
 Check `signed_seq` on the [operator socket](install.md#operator-managed-servers).
 The server keeps the last accepted limits across restarts and reports
 `stale` after expiry. If `unsupported` is true, upgrade the server to read
