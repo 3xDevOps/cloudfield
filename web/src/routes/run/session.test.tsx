@@ -1675,6 +1675,7 @@ describe('Enhanced multiplayer controls', () => {
     const shown = (node: Element): number => {
       if (node.matches('.sr-only, .hidden, [data-slot=state-reason]')) return 0
       if (node.matches('[data-fold=text]') && header().className.includes('[data-fold=text]]:sr-only')) return 0
+      if (node.matches('[data-fold=crumb]') && header().className.includes('[data-fold=crumb]]:hidden')) return 0
       const inner = [...node.childNodes].reduce((sum, child) => sum + (child instanceof Element ? shown(child) : 8 * child.textContent!.length), 0)
       return inner === 0 && node.matches('button') ? 24 : inner
     }
@@ -1724,12 +1725,14 @@ describe('Enhanced multiplayer controls', () => {
   /** The words beside the controller's avatar. */
   const shownWords = () => screen.getByRole('group', { name: 'Session controller' }).querySelector(':scope > span:not([role=img]):not(.sr-only)')?.textContent ?? ''
   const folds = () => ({
+    crumb: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=crumb]]:hidden'),
+    branch: screen.getByRole('button', { name: /^Branch details: / }).classList.contains('max-w-28'),
     pile: !screen.queryByRole('button', { name: /^Watching: / }),
     text: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only'),
     words: shownWords(),
   })
 
-  it('folds the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
+  it('folds the parent crumb, the branch, the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
     open({ member_id: bob.id, controller_member_id: bob.id })
@@ -1743,11 +1746,13 @@ describe('Enhanced multiplayer controls', () => {
       needed.push(row.needs())
     }
     expect(steps).toEqual([
-      { pile: false, text: false, words: 'Bob controls' },
-      { pile: true, text: false, words: 'Bob controls' },
-      { pile: true, text: true, words: 'Bob controls' },
-      { pile: true, text: true, words: 'Bob' },
-      { pile: true, text: true, words: '' },
+      { crumb: false, branch: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: true, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: true, words: 'Bob' },
+      { crumb: true, branch: true, pile: true, text: true, words: '' },
     ])
     // A part comes back once the row has 2px more than it took.
     for (let i = steps.length - 2; i >= 0; i--) {
