@@ -2441,8 +2441,12 @@ two steps:
    the helper without discard, and asks for the publish of the parked
    commit before `CopyHelperHome` and `RemoveHelper`
    (`helperEnder.parked`): a publish that fails holds it with the helper
-   held still, to be tried again as an end is. It counts no tries and
-   never parks with discard.
+   held still, to be tried again as an end is. It counts no tries. It
+   parks with discard only for a helper whose environment the VM's
+   record does not hold, in which no commit can be started: step 1
+   parked that tree strictly, which the guest refuses for one with
+   uncommitted files or commits its branch lacks, so the discard can
+   drop only files written between that park and the agent's stop.
 
 The row is then `removed`, the place free, and the run open with no
 sandbox (`sandbox_released_at`), still its parent's subsession: no
