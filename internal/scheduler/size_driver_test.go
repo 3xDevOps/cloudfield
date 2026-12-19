@@ -789,3 +789,103 @@ func TestARestartWithExactlyItsRoomStartsItsVM(t *testing.T) {
 		})
 	}
 }
+
+// stopsBeforeStarting is a store whose server stops once a size change has
+// stopped its VM: the move from stopping to starting fails.
+type stopsBeforeStarting struct {
+	store.Store
+	reached chan struct{}
+}
+
+func (s *stopsBeforeStarting) AdvanceSizeOp(ctx context.Context, id string, from, to store.SizeOpState, detail string, at time.Time) (*store.SizeOp, error) {
+	if from == store.SizeOpStopping && to == store.SizeOpStarting {
+		select {
+		case s.reached <- struct{}{}:
+		default:
+		}
+		return nil, errors.New("the server stopped here")
+	}
+	return s.Store.AdvanceSizeOp(ctx, id, from, to, detail, at)
+}
+
+// A change the server stopped in the middle of, with the VM stopped and
+// its new limit not set, is gone on with by the next server: done with
+// exactly the room for the size, undone with the VM running at its old
+// size when a byte of that room is missing or the start fails. The agent
+// is told once, and the restart's own claim is given up.
+func TestAServerRestartGoesOnWithASizeChangeWhoseVMStopped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		short     uint64
+		failStart bool
+		want      store.SizeOpState
+	}{
+		"exactly its room": {want: store.SizeOpDone},
+		"a byte short":     {short: 1, want: store.SizeOpUndone},
+		"the start fails":  {failStart: true, want: store.SizeOpUndone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var real store.Store
+			reached := make(chan struct{}, 1)
+			e, sr, c := sizeEnv(t, "mem-32", func(cfg *Config) {
+				real = cfg.Store
+				cfg.Store = &stopsBeforeStarting{Store: real, reached: reached}
+			})
+			ctx := t.Context()
+			sr.roomy()
+			cid := e.launchVM(t, sr.memoryRuntime, "say pong", 0)
+			run := e.runOf(t, cid)
+			if got, err := e.sched.SetRunSize(ctx, run, "", "mem-32", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
+				t.Fatalf("the ask = %+v, %v", got, err)
+			}
+			<-reached
+			if err := e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if ops := e.sizeOps(t, run); len(ops) != 1 || ops[0].State != store.SizeOpStopping || containerState(e.container(t, run)) != "stopped" {
+				t.Fatalf("the server stopped with the operation %+v and the container %s, want stopping and stopped", ops, containerState(e.container(t, run)))
+			}
+			sr.set(func() {
+				if tc.failStart {
+					sr.failStartAt = 32 << 30
+				}
+			})
+			sr.setAvailable(memoryFloor(sr.hostTotal()) + uint64(sr.HostMemory(32<<30)) - tc.short)
+
+			cfg := e.cfg
+			cfg.Store = real
+			cfg.PTY = newFakePTY()
+			cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+			s2, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s2.Close() })
+			s2.UseCoordination(c, filepath.Join(t.TempDir(), "bin"))
+			startScheduler(t, s2)
+			<-s2.RecoveryReady()
+
+			if op := e.waitSizeOp(t, run); op.State != tc.want {
+				t.Fatalf("the next server ended the operation as %+v, want %s", op, tc.want)
+			}
+			limit, standing := int64(sizeBase), uint64(0)
+			if tc.want == store.SizeOpDone {
+				limit, standing = 32<<30, uint64(sr.HostMemory(32<<30))
+			}
+			waitFor(t, "the VM running", func() bool { return containerState(e.container(t, run)) == "running" })
+			if got, _ := sr.MemoryLimit(ctx, cid); got != limit {
+				t.Fatalf("the VM's limit = %d, want %d", got, limit)
+			}
+			waitFor(t, "the restart's claim given up and the standing one set", func() bool {
+				if s2.sizeReserved(cid, 0) {
+					return false
+				}
+				s2.capacityGate <- struct{}{}
+				defer func() { <-s2.capacityGate }()
+				return s2.sizeClaims[cid] == standing
+			})
+			waitFor(t, "the one prompt", func() bool { return len(c.messagesOf(run)) == 1 })
+		})
+	}
+}
