@@ -229,13 +229,13 @@ func (s *Scheduler) RunSize(ctx context.Context, run domain.RunID) (protocol.Run
 	killed := slices.ContainsFunc(episodes, func(ep store.LimitEpisode) bool {
 		return ep.Kind == store.LimitMemory && ep.Limit == sizes[at].MemoryBytes
 	})
-	if killed && at < len(sizes)-1 {
-		room, roomErr := s.sizeRoom(ctx, cid, sizes[at].MemoryBytes)
+	if limits, resizes := s.resizable(cid); resizes && killed && at < len(sizes)-1 {
+		room, _, roomErr := s.sizeRoom(ctx, cid, limits.HostMemory(sizes[at].MemoryBytes))
 		if roomErr != nil {
 			return protocol.RunSizeResult{}, roomErr
 		}
 		for _, size := range sizes[at+1:] {
-			if size.MemoryBytes-sizes[at].MemoryBytes <= room {
+			if limits.HostMemory(size.MemoryBytes)-limits.HostMemory(sizes[at].MemoryBytes) <= room {
 				out.Fits = size.Name
 			}
 		}

@@ -1023,3 +1023,13 @@ func TestOnlyAStoppedVMTakesANewMemoryLimit(t *testing.T) {
 		t.Fatal("a memory limit of 0 was taken")
 	}
 }
+
+// The host memory a VM may hold is its unit's MemoryMax: for a 32 GiB
+// limit, the limit, a 32nd of it for the guest's page structures and
+// watermarks, and what the guest and its unit keep around it.
+func TestHostMemoryIsTheUnitsMemoryMax(t *testing.T) {
+	var r *Runtime
+	if got, want := r.HostMemory(32<<30), int64(32768+1024+guestOverheadMiB+unitOverheadMiB)<<20; got != want || got != unitMemoryMiB(&record{MemoryMiB: 32768})<<20 {
+		t.Fatalf("host memory of a 32 GiB VM = %d, want %d, its unit's MemoryMax", got, want)
+	}
+}

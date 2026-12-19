@@ -65,6 +65,9 @@ func (r *sizeRuntime) MemoryLimit(_ context.Context, id runtime.ID) (int64, erro
 	return sizeBase, nil
 }
 
+// HostMemory is the limit and 1 GiB around it.
+func (r *sizeRuntime) HostMemory(limit int64) int64 { return limit + 1<<30 }
+
 func (r *sizeRuntime) SetMemoryLimit(ctx context.Context, id runtime.ID, bytes int64) error {
 	info, err := r.Inspect(ctx, id)
 	if err != nil {
@@ -240,8 +243,8 @@ func TestAnAgentsSizeChangeRestartsItsVMOnce(t *testing.T) {
 		!strings.Contains(msg, "Kept: every file on disk, the checkout and the conversation.") {
 		t.Fatalf("the prompt = %q", msg)
 	}
-	if claim := e.sizeClaim(cid); claim != 4<<30 {
-		t.Fatalf("the size claims %d bytes, want its 4 GiB limit", claim)
+	if claim := e.sizeClaim(cid); claim != uint64(sr.HostMemory(4<<30)) {
+		t.Fatalf("the size claims %d bytes, want what a VM of 4 GiB may hold", claim)
 	}
 	look, err := e.sched.RunSize(ctx, run)
 	if err != nil || look.Size != "mem-4" || len(look.Sizes) != 4 || look.Sizes[0].Name != launchSize {
@@ -649,5 +652,61 @@ func TestAServerThatRecordsNoSizesEndsEveryClock(t *testing.T) {
 	e.sched.observeSizes(ctx)
 	if got := e.sizeClock(t, run, "mem-4"); got != "" {
 		t.Fatalf("the clock after the reconciliation was tried again counts %q, want none", got)
+	}
+}
+
+// A size fits when the machine has room for what a VM of it may hold, the
+// limit and what runs the VM around it, and not one byte below that. The
+// refusal gives the machine's totals and names no session.
+func TestASizeFitsOnlyWithWhatItsVMMayHold(t *testing.T) {
+	t.Parallel()
+	e, sr, _ := sizeEnv(t, "mem-4")
+	ctx := t.Context()
+	cid := e.launchVM(t, sr.memoryRuntime, acpmock.PromptWait, 1<<30)
+	run := e.runOf(t, cid)
+	const available = 24 << 30
+	room, _, err := e.sched.sizeRoom(ctx, cid, sr.HostMemory(sizeBase))
+	if err != nil || room <= 0 {
+		t.Fatalf("room = %d, %v", room, err)
+	}
+	need := sr.HostMemory(4<<30) - sr.HostMemory(sizeBase)
+	sr.setAvailable(uint64(available - room + need - 1))
+	got, err := e.sched.SetRunSize(ctx, run, "", "mem-4", "the build needs it")
+	if err != nil || got.Outcome != SizeNoRoom || !strings.Contains(got.Detail, "are kept free") || !strings.Contains(got.Detail, "no larger size fits") ||
+		strings.Contains(got.Detail, string(run)) || strings.Contains(got.Detail, string(e.member.ID)) {
+		t.Fatalf("one byte short of the room = %+v, %v; want no_room with the machine's totals and no names", got, err)
+	}
+	sr.setAvailable(uint64(available - room + need))
+	if got, err = e.sched.SetRunSize(ctx, run, "", "mem-4", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
+		t.Fatalf("with exactly the room = %+v, %v", got, err)
+	}
+}
+
+// A restart keeps the session's standing claim until its new one is
+// admitted, and the two are never counted together.
+func TestARestartKeepsItsStandingClaimUntilTheNewOneIsAdmitted(t *testing.T) {
+	t.Parallel()
+	e, sr, _ := sizeEnv(t, "mem-8")
+	ctx := t.Context()
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	standing := sr.HostMemory(4 << 30)
+	e.sched.setSizeClaim(cid, standing)
+	sr.setAvailable(6 << 30)
+	if _, err := e.sched.reserveSize(ctx, run, cid, sr, 8<<30); err == nil {
+		t.Fatal("a restart was admitted with no room for it")
+	}
+	if claim := e.sizeClaim(cid); claim != uint64(standing) {
+		t.Fatalf("a refused restart left a standing claim of %d bytes, want %d", claim, standing)
+	}
+	// Room for the new claim alone, not for both.
+	sr.setAvailable(13 << 30)
+	release, err := e.sched.reserveSize(ctx, run, cid, sr, 8<<30)
+	if err != nil {
+		t.Fatalf("a restart that fits once its standing claim gives way: %v", err)
+	}
+	defer release()
+	if claim := e.sizeClaim(cid); claim != 0 {
+		t.Fatalf("the standing claim stayed at %d bytes beside the new one", claim)
 	}
 }

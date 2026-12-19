@@ -171,7 +171,8 @@ func (s *Scheduler) readSizeFacts(ctx context.Context, run domain.RunID, asker d
 			f.ask.lastKill = ep.LastAt
 		}
 	}
-	if f.ask.free, err = s.sizeRoom(ctx, cid, f.from.MemoryBytes); err != nil {
+	f.ask.hold = limits.HostMemory
+	if f.ask.free, f.ask.room, err = s.sizeRoom(ctx, cid, limits.HostMemory(f.from.MemoryBytes)); err != nil {
 		return nil, err
 	}
 	attachments, connections := s.sizeAttachments(run, s.memberNames(ctx))
@@ -223,24 +224,29 @@ func (s *Scheduler) sizeTerminals(ctx context.Context, run domain.RunID) ([]stri
 }
 
 // sizeRoom is the memory this machine can still give cid's session above
-// its floor and every claim, for a limit above fromLimit: what the session
-// does not hold of fromLimit is not room it has.
-func (s *Scheduler) sizeRoom(ctx context.Context, cid runtime.ID, fromLimit int64) (int64, error) {
+// its floor and every claim, for a size above the one it has, whose VM may
+// hold fromHeld bytes: what the session does not hold of that is not room
+// it has. said tells what holds the machine's memory, in totals that name
+// no session and no person.
+func (s *Scheduler) sizeRoom(ctx context.Context, cid runtime.ID, fromHeld int64) (room int64, said string, err error) {
 	held := int64(s.vmMemoryUse(ctx)[cid])
 	s.capacityGate <- struct{}{}
 	defer func() { <-s.capacityGate }()
 	available, floor, err := s.hostMemory()
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrCapacityUnknown, err)
+		return 0, "", fmt.Errorf("%w: %w", ErrCapacityUnknown, err)
 	}
-	own := s.sizeClaims[cid]
+	own, has := s.sizeClaims[cid]
 	delete(s.sizeClaims, cid)
 	claimed := s.claimedMemory(ctx)
-	if own > 0 {
+	if has {
 		s.sizeClaims[cid] = own
 	}
-	room := int64(available) - int64(floor) - int64(claimed) - max(0, fromLimit-held)
-	return max(0, room), nil
+	unheld := max(0, fromHeld-held)
+	room = max(0, int64(available)-int64(floor)-int64(claimed)-unheld)
+	said = "of the " + formatGiB(available) + " the machine has available, " + formatGiB(floor) + " are kept free, " +
+		formatGiB(claimed) + " are set aside for other sandboxes and " + formatGiB(uint64(unheld)) + " for what this session does not use of its size"
+	return room, said, nil
 }
 
 // sizeStopLines lists what a restart stops, as size set answers it.

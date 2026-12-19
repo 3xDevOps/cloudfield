@@ -171,24 +171,16 @@ func (s *Scheduler) sizeNotice(ctx context.Context, op *store.SizeOp, what strin
 	}
 }
 
-// reserveSize sets aside, before the stop, the memory cid's session does
-// not hold yet of a limit of to bytes. The session's standing claim at its
-// present size gives way to it.
-func (s *Scheduler) reserveSize(ctx context.Context, run domain.RunID, cid runtime.ID, to int64) (release func(), err error) {
+// reserveSize sets aside, before the stop, the memory cid's VM does not
+// hold yet of what it may hold at a limit of to bytes. The session's
+// standing claim at its present size gives way to it in the same step.
+func (s *Scheduler) reserveSize(ctx context.Context, run domain.RunID, cid runtime.ID, limits runtime.MemoryLimitRuntime, to int64) (release func(), err error) {
 	held := int64(s.vmMemoryUse(ctx)[cid])
-	s.capacityGate <- struct{}{}
-	own, had := s.sizeClaims[cid]
-	delete(s.sizeClaims, cid)
-	<-s.capacityGate
-	release, err = s.tryReserveCapacity(ctx, &memoryClaim{bytes: uint64(max(0, to-held)), op: opSize, run: run, wake: true})
-	if err != nil && had {
-		s.setSizeClaim(cid, int64(own))
-	}
-	return release, err
+	return s.tryReserveCapacity(ctx, &memoryClaim{bytes: uint64(max(0, limits.HostMemory(to)-held)), op: opSize, run: run, wake: true, resizes: cid})
 }
 
-// setSizeClaim makes cid's session count at limit bytes in every memory
-// test while its VM holds memory; 0 ends the claim.
+// setSizeClaim makes cid's session count at limit bytes, what its VM may
+// hold, in every memory test while its VM holds memory; 0 ends the claim.
 func (s *Scheduler) setSizeClaim(cid runtime.ID, limit int64) {
 	s.capacityGate <- struct{}{}
 	defer func() { <-s.capacityGate }()
@@ -202,14 +194,15 @@ func (s *Scheduler) setSizeClaim(cid runtime.ID, limit int64) {
 	s.sizeClaims[cid] = uint64(limit)
 }
 
-// claimSize makes cid's session count at the size done op gave it. The
-// launch size claims nothing.
+// claimSize makes cid's session count at what its VM may hold at the size
+// done op gave it. The launch size claims nothing.
 func (s *Scheduler) claimSize(cid runtime.ID, op *store.SizeOp) {
-	if op.ToSize == launchSize {
+	limits, ok := s.resizable(cid)
+	if !ok || op.ToSize == launchSize {
 		s.setSizeClaim(cid, 0)
 		return
 	}
-	s.setSizeClaim(cid, op.ToMemory)
+	s.setSizeClaim(cid, limits.HostMemory(op.ToMemory))
 }
 
 // restartAtSize stops entry's sandbox and starts it at op's size, once
@@ -235,7 +228,7 @@ func (s *Scheduler) restartAtSize(ctx context.Context, entry *supervised, op *st
 		entry.lifecycleMu.Unlock()
 		return false
 	}
-	release, err := s.reserveSize(ctx, run, f.cid, op.ToMemory)
+	release, err := s.reserveSize(ctx, run, f.cid, f.limits, op.ToMemory)
 	if err != nil {
 		s.endSleep(entry, false)
 		entry.lifecycleMu.Unlock()
@@ -245,7 +238,7 @@ func (s *Scheduler) restartAtSize(ctx context.Context, entry *supervised, op *st
 	defer release()
 	keepClaim := func() {
 		if op.FromSize != launchSize {
-			s.setSizeClaim(f.cid, op.FromMemory)
+			s.setSizeClaim(f.cid, f.limits.HostMemory(op.FromMemory))
 		}
 	}
 	now := s.cfg.Now()
@@ -360,7 +353,7 @@ func (s *Scheduler) revertSize(ctx context.Context, entry *supervised, op *store
 	}
 	wakeErr := s.wakeAfterSize(ctx, entry)
 	if op.FromSize != launchSize {
-		s.setSizeClaim(cid, op.FromMemory)
+		s.setSizeClaim(cid, limits.HostMemory(op.FromMemory))
 	}
 	if _, err = s.cfg.Store.AdvanceSizeOp(ctx, op.ID, store.SizeOpReverting, store.SizeOpUndone, why, s.cfg.Now()); err != nil {
 		slog.Warn("scheduler: record an undone size change", "run", run, "error", err)

@@ -405,7 +405,13 @@ func guestMiB(limitMiB int64) int64 {
 
 // unitMemoryMiB is the MemoryMax of rec's unit.
 func unitMemoryMiB(rec *record) int64 {
-	return guestMiB(rec.MemoryMiB) + unitOverheadMiB
+	return unitMiB(rec.MemoryMiB)
+}
+
+// unitMiB is the MemoryMax of the unit of a VM whose session's limit is
+// limitMiB.
+func unitMiB(limitMiB int64) int64 {
+	return guestMiB(limitMiB) + unitOverheadMiB
 }
 
 // swapBytes is the swap file of a VM whose session's limit is limitMiB: a

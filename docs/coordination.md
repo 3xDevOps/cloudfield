@@ -1502,7 +1502,7 @@ itself:
 | `accepted` | The restart is recorded. `stops` lists what it stops. End the turn. |
 | `already` | The session has that size, or a restart at it is accepted. |
 | `not_allowed` | The size is above `agent-size-limit`, or the agent's asks restarted the session 6 times in a day. |
-| `no_room` | The machine lacks the memory: the size's full limit, less what the VM holds, must fit beside every other claim. |
+| `no_room` | The machine lacks the memory: what a VM of the size may hold, which is its limit, a 32nd of it and 944 MiB, less what the VM holds now, must fit beside every other claim. `detail` gives the machine's totals and the largest size that fits. It names no other session. |
 | `too_soon` | The session changed size less than 10 minutes ago and no process was killed for memory since, another change is accepted, or a person answered **Not now** in the last 30 minutes. `until` says when to ask again. |
 | `setup_running` | The setup script still runs. |
 | `cannot_resume` | The agent's conversation would not come back after the restart. |
@@ -1537,7 +1537,7 @@ cloudfield size set run-d6ay38tj8j mem-32 --reason "the build is killed at 16 Gi
 ```
 
 ```
-session run-d6ay38tj8j accepted: the restart at mem-32 comes once the agent's turn has ended
+accepted: the restart at mem-32 comes once the agent's turn has ended
 The restart stops:
 - Terminal build, running
 - Every other process in the sandbox, and files in memory file systems
@@ -1550,8 +1550,8 @@ the 6 restarts a day and `cannot_resume` bind only the agent's asks. A size
 a person took outlasts a stop of the VM and ends with the sandbox. The
 Assistant and connectors are refused.
 
-A size holds its full memory limit against the machine while the VM holds
-memory. A session VM whose limit is above 16 GiB is not saved to disk when
+A size holds all a VM of it may hold against the machine while the VM
+holds memory. A session VM whose limit is above 16 GiB is not saved to disk when
 it sleeps: it is stopped, and starts from its disks at the next wake. That
 stop, and a release of the sandbox, end a size the agent took: the next
 start has `base`, and the agent's next turn opens with one line that says

@@ -59,10 +59,7 @@ func setSize(c *protocol.Client, w io.Writer, runID, size, reason string) error 
 	if res.Detail != "" {
 		line += ": " + res.Detail
 	}
-	if res.Until != "" {
-		line += " (ask again at " + res.Until + ")"
-	}
-	if _, err := fmt.Fprintf(w, "session %s %s\n", runID, line); err != nil {
+	if _, err := fmt.Fprintln(w, line); err != nil {
 		return err
 	}
 	if len(res.Stops) == 0 {

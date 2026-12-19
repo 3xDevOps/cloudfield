@@ -662,6 +662,12 @@ func (e *engine) setCommand(key string, command []string) error {
 	return e.store(rec)
 }
 
+// HostMemory is the MemoryMax of the unit of a VM whose session's limit is
+// limit bytes.
+func (r *Runtime) HostMemory(limit int64) int64 {
+	return unitMiB((limit+(1<<20-1))>>20) << 20
+}
+
 func (r *Runtime) MemoryLimit(_ context.Context, id runtime.ID) (int64, error) {
 	if v, ok := r.onHost(id); ok {
 		return 0, v.notHere("read the memory limit of")

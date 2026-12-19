@@ -135,6 +135,9 @@ type memoryClaim struct {
 	held     uint64
 	grew     time.Time
 	released bool
+	// resizes is the session VM whose standing size claim this claim takes
+	// the place of once it is admitted.
+	resizes runtime.ID
 	// admitted marks the reservation of a start that already holds an
 	// admission (admitStart): closing starts does not refuse it.
 	admitted bool
@@ -336,7 +339,12 @@ func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, clai
 	if claim.spare {
 		floor *= 2
 	}
+	standing, has := s.sizeClaims[claim.resizes]
+	delete(s.sizeClaims, claim.resizes)
 	claimed := s.claimedMemory(ctx)
+	if has {
+		s.sizeClaims[claim.resizes] = standing
+	}
 	if saving := s.savingFor.Load(); saving != nil && saving != claim {
 		claimed += saving.bytes
 	}
@@ -515,6 +523,7 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 	// Transfer the claim under capacityGate so no probe counts it twice.
 	s.savingFor.CompareAndSwap(claim, nil)
 	s.memoryClaims = append(s.memoryClaims, claim)
+	delete(s.sizeClaims, claim.resizes)
 	var once sync.Once
 	return func() {
 		once.Do(func() {

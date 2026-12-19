@@ -16,9 +16,9 @@ func TestSizeSetPrintsTheServersAnswer(t *testing.T) {
 	}{
 		{"accepted", &fakeReply{result: protocol.RunSizeSetResult{Outcome: "accepted", Detail: "the restart at mem-32 comes once the agent's turn has ended",
 			Stops: []string{"Terminal build, running", "Every other process in the sandbox, and files in memory file systems"}}},
-			"session r1 accepted: the restart at mem-32 comes once the agent's turn has ended\nThe restart stops:\n- Terminal build, running\n- Every other process in the sandbox, and files in memory file systems\n"},
+			"accepted: the restart at mem-32 comes once the agent's turn has ended\nThe restart stops:\n- Terminal build, running\n- Every other process in the sandbox, and files in memory file systems\n"},
 		{"too soon", &fakeReply{result: protocol.RunSizeSetResult{Outcome: "too_soon", Detail: "the session changed size at 2026-12-18T09:00:00Z; it may change again at 2026-12-18T09:10:00Z", Until: "2026-12-18T09:10:00Z"}},
-			"session r1 too_soon: the session changed size at 2026-12-18T09:00:00Z; it may change again at 2026-12-18T09:10:00Z (ask again at 2026-12-18T09:10:00Z)\n"},
+			"too_soon: the session changed size at 2026-12-18T09:00:00Z; it may change again at 2026-12-18T09:10:00Z\n"},
 		{"off", &fakeReply{err: &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.size.request: this server has no size but base (session-sizes)"}}, ""},
 	} {
 		c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunSizeRequest: tc.reply})

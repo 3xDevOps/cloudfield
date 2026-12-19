@@ -51,6 +51,11 @@ type sizeAsk struct {
 	recent       []*store.SizeOp
 	lastKill     time.Time
 	free         int64
+	// hold is the host memory a sandbox with a memory limit may hold, the
+	// limit itself when nil. room says what holds the machine's memory, in
+	// totals that name nobody.
+	hold func(int64) int64
+	room string
 }
 
 // sizeVerdict is the answer to a sizeAsk. Until is when a too_soon ends.
@@ -135,15 +140,22 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 			return sizeVerdict{Outcome: SizeNotAllowed, Detail: detail}, nil
 		}
 	}
-	if need := a.sizes[to].MemoryBytes - a.sizes[from].MemoryBytes; need > a.free {
+	hold := a.hold
+	if hold == nil {
+		hold = func(limit int64) int64 { return limit }
+	}
+	if need := hold(a.sizes[to].MemoryBytes) - hold(a.sizes[from].MemoryBytes); need > a.free {
 		fits := ""
 		for i := to - 1; i > from; i-- {
-			if a.sizes[i].MemoryBytes-a.sizes[from].MemoryBytes <= a.free {
+			if hold(a.sizes[i].MemoryBytes)-hold(a.sizes[from].MemoryBytes) <= a.free {
 				fits = a.sizes[i].Name
 				break
 			}
 		}
 		detail := "this machine has no room for " + a.want + " now: it needs " + formatGiB(uint64(need)) + " more than the session holds"
+		if a.room != "" {
+			detail += "; " + a.room
+		}
 		if fits != "" {
 			detail += "; " + fits + " fits"
 		} else {
