@@ -221,7 +221,17 @@ func part(v, thousandths int64) int64 {
 	return v/1000*thousandths + v%1000*thousandths/1000
 }
 
-// pastStop reports whether used is over stop thousandths of total.
+// pastStop reports whether used is at stop thousandths of total or past
+// it. A total of zero has no such line: only something used is past it.
 func pastStop(used, total, stop int64) bool {
-	return used > part(total, stop)
+	if total == 0 {
+		return used > 0
+	}
+	line := part(total, stop)
+	// part rounds down: a line that is not whole is first reached by the
+	// next whole number.
+	if total%1000*stop%1000 != 0 {
+		line++
+	}
+	return used >= line
 }

@@ -60,6 +60,10 @@ const (
 	// Save writes the VM's memory to an image and wakes it when there is
 	// room: it loses nothing.
 	Save
+	// Leave takes nothing from the VM. Its Take only carries the fault: a
+	// paused session that must not be stopped, of a team inside its
+	// entitlement, for which no image may be written either.
+	Leave
 )
 
 // Take is one VM to take memory from.
@@ -77,7 +81,8 @@ type Take struct {
 // machine again and asks again, until memory is back above the floor.
 //
 // A team inside its entitlement loses no awake VM, ever, and no paused VM
-// before every team that is over has given all it can.
+// before every team that is over has given all it can. Its paused sessions
+// that must not be stopped are never taken: they come last, as Leave.
 func MemoryOrder(vms []VM, teams []TeamMemory) []Take {
 	over := make(map[teamkey.Key]uint64, len(teams))
 	for _, t := range teams {
@@ -124,15 +129,15 @@ func MemoryOrder(vms []VM, teams []TeamMemory) []Take {
 	}))
 	inside := func(v VM) bool { return v.State == Paused && !isOver(v) }
 	add(Stop, true, pick(func(v VM) bool { return inside(v) && !v.KeepPaused }, longest))
-	add(Save, true, pick(func(v VM) bool { return inside(v) && v.KeepPaused }, longest))
+	add(Leave, true, pick(func(v VM) bool { return inside(v) && v.KeepPaused }, longest))
 	return takes
 }
 
 // Brake is the VMs to freeze at once when memory runs out faster than
 // MemoryOrder frees it: those that grew since the last check and belong to
 // a team that is over. Below half the floor it is every VM that grew,
-// whatever its team, and fault is true when one of them belongs to a team
-// inside its entitlement. A frozen VM loses nothing.
+// whatever its team, and being there is the machine's fault whether or
+// not anything grew: fault is then true. A frozen VM loses nothing.
 func Brake(vms []VM, teams []TeamMemory, belowHalfFloor bool) (freeze []VM, fault bool) {
 	over := make(map[teamkey.Key]bool, len(teams))
 	for _, t := range teams {
@@ -145,8 +150,7 @@ func Brake(vms []VM, teams []TeamMemory, belowHalfFloor bool) (freeze []VM, faul
 		teamOver := v.State != Own && over[v.Team]
 		if teamOver || belowHalfFloor {
 			freeze = append(freeze, v)
-			fault = fault || v.State != Own && !teamOver
 		}
 	}
-	return freeze, fault
+	return freeze, belowHalfFloor
 }

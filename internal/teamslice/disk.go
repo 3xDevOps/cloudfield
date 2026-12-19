@@ -18,14 +18,17 @@ import (
 const DiskCheckInterval = 5 * time.Second
 
 // Account measures what team key holds under dataDir, by the top-level
-// entries of its folder. uncounted is true when a tree was too deep or too
-// large to read whole, and the sizes are then partial. It reads names and
-// sizes only, never a file's content.
+// entries of its folder. A file counts what it stores, so a VM's disk
+// counts what the guest has written and not its capacity. What a removal
+// quarantined is no entry: it is kept for its receipt, not held by the
+// team. uncounted is true when a tree was too deep or too large to read
+// whole, and the sizes are then partial. It reads names and sizes only,
+// never a file's content.
 func Account(dataDir string, key teamkey.Key) (sizes map[string]int64, uncounted bool, err error) {
 	if !key.Valid() {
 		return nil, false, fmt.Errorf("team slice: team key %q is not valid", key)
 	}
-	return disk.MeasureTree(filepath.Join(dataDir, teamsDir), key.String())
+	return disk.MeasureStoredTree(filepath.Join(dataDir, teamsDir), key.String(), quarantineDir)
 }
 
 // MaxWriteRate is the most each of writers VMs may write a second so that

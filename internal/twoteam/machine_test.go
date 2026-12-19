@@ -2,12 +2,15 @@ package twoteam
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
@@ -22,6 +25,52 @@ func write(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func sameSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
+}
+
+// retained checks what a removal kept of team under data. entries is the
+// kept entries as the removal or teamslice.Quarantined names them: each a
+// generation, a slash and the entry's name. want is every file kept, by
+// its path from the entry's name on, with its bytes; its first path parts
+// are all the names kept.
+func retained(t *testing.T, data string, team teamkey.Key, entries []string, want map[string]string) {
+	t.Helper()
+	dir, err := teamslice.Dir(data, team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]string{}
+	for _, entry := range entries {
+		generation, name, ok := strings.Cut(entry, "/")
+		if _, twice := kept[name]; !ok || generation == "" || name == "" || strings.Contains(name, "/") || twice {
+			t.Errorf("kept entry %q of %v; want a generation, a slash and a name, each name once", entry, entries)
+			continue
+		}
+		kept[name] = entry
+	}
+	names := map[string]bool{}
+	for file, content := range want {
+		name, _, _ := strings.Cut(file, "/")
+		names[name] = true
+		entry, ok := kept[name]
+		if !ok {
+			t.Errorf("%s was not kept: the removal kept %v", name, entries)
+			continue
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "quarantine", filepath.FromSlash(entry), filepath.FromSlash(strings.TrimPrefix(file, name))))
+		if err != nil || string(got) != content {
+			t.Errorf("%s kept as %s holds %q (%v), want %q", file, entry, got, err, content)
+		}
+	}
+	if len(kept) != len(names) || len(entries) != len(names) {
+		t.Errorf("the removal kept %v, want only %v", entries, slices.Sorted(maps.Keys(names)))
 	}
 }
 
@@ -51,9 +100,14 @@ var g8 = []ruleCase{
 		if err != nil {
 			t.Fatal(err)
 		}
-		slices.Sort(done.Quarantined)
-		if !slices.Equal(done.Deleted, []string{"carried"}) || !slices.Equal(done.Quarantined, []string{"stray", "uncarried"}) {
+		if !slices.Equal(done.Deleted, []string{"carried"}) {
 			t.Errorf("removal: %+v", done)
+		}
+		retained(t, data, b.a.team, done.Quarantined, map[string]string{
+			"stray": "nobody has a record of it", "uncarried/disk": "has no receipt",
+		})
+		if listed, lErr := teamslice.Quarantined(data, b.a.team); lErr != nil || !sameSet(listed, done.Quarantined) {
+			t.Errorf("quarantine lists %v (%v), the removal kept %v", listed, lErr, done.Quarantined)
 		}
 		left, err := os.ReadDir(dirA)
 		if err != nil || len(left) != 1 || left[0].Name() != "quarantine" {

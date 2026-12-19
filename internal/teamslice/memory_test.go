@@ -58,6 +58,15 @@ func TestMemoryOrder(t *testing.T) {
 		if take.VM.KeepPaused || take.VM.State == AwakeWorking {
 			wantAction = Save
 		}
+		// A memory image is only for a team over its entitlement: the
+		// kept session of a team inside is named for the fault and left
+		// as it is.
+		if take.VM.ID == "b-paused-kept" {
+			if take.Action == Save || take.Action == Stop || !take.OperatorFault {
+				t.Errorf("%s: action %d, operator fault %v; want the fault and neither an image nor a stop", take.VM.ID, take.Action, take.OperatorFault)
+			}
+			continue
+		}
 		if take.Action != wantAction {
 			t.Errorf("%s: action %d, want %d", take.VM.ID, take.Action, wantAction)
 		}
@@ -150,9 +159,20 @@ func TestBrake(t *testing.T) {
 	if got := ids(freeze); !slices.Equal(got, []string{"a-grew", "b-grew", "spare-grew"}) || !fault {
 		t.Fatalf("below half the floor: %q, fault %v", got, fault)
 	}
-	// Below half the floor with only the over team growing is no fault.
+	// Below half the floor is the machine's fault whoever grew.
 	freeze, fault = Brake(vms[:2], teams, true)
+	if got := ids(freeze); !slices.Equal(got, []string{"a-grew"}) || !fault {
+		t.Fatalf("below half the floor, only the over team grew: %q, fault %v", got, fault)
+	}
+	freeze, fault = Brake(vms[:2], teams, false)
 	if got := ids(freeze); !slices.Equal(got, []string{"a-grew"}) || fault {
-		t.Fatalf("only the over team grew: %q, fault %v", got, fault)
+		t.Fatalf("above half the floor, only the over team grew: %q, fault %v", got, fault)
+	}
+	// So is being there at all, on a check where nothing grew.
+	if freeze, fault = Brake(vms[1:2], teams, true); len(freeze) != 0 || !fault {
+		t.Fatalf("below half the floor with nothing grown: %v, fault %v", freeze, fault)
+	}
+	if freeze, fault = Brake(vms[1:2], teams, false); len(freeze) != 0 || fault {
+		t.Fatalf("above half the floor with nothing grown: %v, fault %v", freeze, fault)
 	}
 }
