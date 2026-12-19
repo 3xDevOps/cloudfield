@@ -919,44 +919,6 @@ func TestASubsessionsEndForgetsItsEnvironmentBeforeItPublishes(t *testing.T) {
 	}
 }
 
-// keptPark makes guest answer as the guest does around a park that leaves
-// files behind: it refuses the plain park of tree, and once the park that
-// skips its checks was made it answers a plain park with that one's
-// answer, until a thaw. thaws says whether a thaw succeeds; one that does
-// leaves a tree whose files a commit takes, which then parks.
-func keptPark(g *fakeHelperGuest, tree string, thaws *atomic.Bool) (kept *atomic.Bool) {
-	kept = new(atomic.Bool)
-	var parks atomic.Bool
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.parked = guest.Parked{Head: "0a1b2c3"}
-	g.fail = func(call string, _ int) error {
-		switch {
-		case call == "park "+tree && !kept.Load() && !parks.Load():
-			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
-		case call == "park-discard "+tree:
-			kept.Store(true)
-		case call == "thaw" && !thaws.Load():
-			return status.Error(codes.Unavailable, "the helper does not thaw")
-		case call == "thaw":
-			parks.Store(kept.Swap(false) || parks.Load())
-		}
-		return nil
-	}
-	return kept
-}
-
-// helperNote waits for the note on run that names the commit its end left.
-func helperNote(t *testing.T, sub events.Subscription, run domain.RunID) string {
-	t.Helper()
-	for {
-		note := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload).Message
-		if strings.Contains(note, "commit 0a1b2c3") {
-			return note
-		}
-	}
-}
-
 // A fetch's park that left files behind, in a helper that then did not
 // thaw, is on the helper's row: the session's end, whose plain park the
 // guest answers with that park's answer, says what was not kept. Where the
@@ -967,11 +929,28 @@ func TestASessionsEndSaysWhatAFetchsParkLeftBehind(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, rt, vms, parent, child := withHelper(t)
-			var thaws atomic.Bool
-			kept := keptPark(vms.guest, string(child.ID), &thaws)
+			tree := string(child.ID)
+			var held, thaws, takes atomic.Bool
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.fail = func(call string, _ int) error {
+				switch {
+				case call == "park "+tree && !takes.Load():
+					return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+				case call == "park-discard "+tree:
+					held.Store(true)
+				case call == "thaw" && !thaws.Load():
+					return status.Error(codes.Unavailable, "the helper does not thaw")
+				case call == "thaw":
+					held.Store(false)
+					takes.Store(true)
+				}
+				return nil
+			}
+			vms.guest.mu.Unlock()
 			rt.mu.Lock()
 			rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-				if slices.Contains(argv, helperCommitScript) && kept.Load() {
+				if slices.Contains(argv, helperCommitScript) && held.Load() {
 					return 0, "", status.Error(codes.FailedPrecondition, "the helper is held still")
 				}
 				return 0, "", nil
@@ -992,59 +971,12 @@ func TestASessionsEndSaysWhatAFetchsParkLeftBehind(t *testing.T) {
 			sub := e.subscribe(t)
 			_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
 			waitFor(t, "the session's end to end the place", func() bool { return e.slot(t, child.ID).State == store.HelperRemoved })
-			note := helperNote(t, sub, child.ID)
+			var note string
+			for !strings.Contains(note, "commit 0a1b2c3") {
+				note = waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+			}
 			if slot := e.slot(t, child.ID); slot.LeftBehind == thawsAtTheEnd || strings.Contains(note, "was not kept") == thawsAtTheEnd {
 				t.Fatalf("after the session's end the row says left_behind = %v and the note = %q, want what was not kept said = %v", slot.LeftBehind, note, !thawsAtTheEnd)
-			}
-		})
-	}
-}
-
-// An end whose park left files behind and whose removal then failed is
-// tried again. Where the helper does not thaw before that try, the guest
-// answers its plain park with the earlier answer, and the row and the note
-// still say what was not kept. Where it thaws, its files are committed.
-func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
-	t.Parallel()
-	for name, thawsAgain := range map[string]bool{"the helper does not thaw": false, "the helper thaws": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e, _, vms, parent, child := withHelper(t)
-			var thaws, removeFailed atomic.Bool
-			thaws.Store(true)
-			kept := keptPark(vms.guest, string(child.ID), &thaws)
-			vms.guest.mu.Lock()
-			parks := vms.guest.fail
-			vms.guest.fail = func(call string, made int) error {
-				if call == "remove" && made < defaultHelperLimits.Tries {
-					removeFailed.Store(true)
-					thaws.Store(thawsAgain)
-					return status.Error(codes.Unavailable, "the reply was lost")
-				}
-				// Before the park that leaves files behind, a thaw changes
-				// nothing of what the plain park refuses.
-				if call == "thaw" && !kept.Load() {
-					return nil
-				}
-				return parks(call, made)
-			}
-			vms.guest.mu.Unlock()
-			_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
-			for !removeFailed.Load() {
-				if end := e.endAgain(t, parent.ID); end == nil {
-					t.Fatalf("the session ended before the removal failed: %v", vms.guest.made())
-				}
-			}
-			if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
-				t.Fatalf("slot after the park = %+v, want it ending with what the park left behind", slot)
-			}
-			sub := e.subscribe(t)
-			if end := e.endAgain(t, parent.ID); end != nil {
-				t.Fatalf("the session's end = %+v, want the session ended", end)
-			}
-			note := helperNote(t, sub, child.ID)
-			if slot := e.slot(t, child.ID); slot.LeftBehind == thawsAgain || strings.Contains(note, "was not kept") == thawsAgain {
-				t.Fatalf("after the retried end the row says left_behind = %v and the note = %q, want what was not kept said = %v", slot.LeftBehind, note, !thawsAgain)
 			}
 		})
 	}

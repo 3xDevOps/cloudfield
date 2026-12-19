@@ -2406,12 +2406,9 @@ which a publish needs, stays until the session's end has published. That
 end holds the subsession as `holdKept` does, from before the row is
 `removed` until it has discarded the record, so a resume in between is
 answered as still ending and builds no checkout the discard would take.
-Until a thaw the guest answers a park with what an earlier park of the
-same quiesce answered, also one made with discard. So a park that left
-files behind stays on the row (`left_behind`) for the end that follows:
-a fetch whose helper then did not thaw writes it, an end that is tried
-again reads it, and a thaw that succeeds clears it, since the tree still
-holds those files and the commit that follows takes them.
+A fetch's park with discard whose helper then does not thaw is written
+on the row as an end's is (`left_behind`), for the session's end, whose
+park the guest answers with that park's answer.
 The two ends take the subsession's lifecycle lock one after the other,
 and the one that runs last discards the record: the subsession's own end
 when it finds the row `removed`, the session's end when it finds the
@@ -2456,7 +2453,12 @@ A saving end leaves nothing of a helper behind while it has tries left
   that (`left_behind`), and the note on the subsession names the commit
   its branch is at and says what was not kept: the files the tree held
   uncommitted, and the commits its branch did not hold. A later try that
-  finds the helper gone writes the same note from the row.
+  finds the helper gone writes the same note from the row. So does one
+  that parks again with the helper never thawed: until a thaw the guest
+  answers a park with what the earlier park of that quiesce answered,
+  whichever way either was asked. A thaw that succeeds clears
+  `left_behind`: the tree still holds those files, and the commit that
+  follows takes them.
 - A row still `starting` is ended without a commit and with discard: no
   subsession worked in its tree.
 
