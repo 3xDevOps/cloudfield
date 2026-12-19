@@ -30,7 +30,7 @@ describe('AgentList', () => {
 
   it('offers Run on a working login', () => {
     render(<AgentList agents={[agentInfo({ display_name: 'Claude Code', login_found: true })]} onRun={vi.fn()} onSetUp={vi.fn()} />)
-    expect(screen.getByRole('listitem').textContent).toContain('Installed · Login found')
+    expect(screen.getByRole('listitem').textContent).toContain('Installed / Login found')
     expect(screen.getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
   })
 

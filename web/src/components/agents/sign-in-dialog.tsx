@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
 import { NamedCodexSignIn } from './named-codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
-import { AddedTerminal, ConsoleDetail, LoginFacts, LoginName, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useSignInResult } from '@/components/agents/sign-in-parts'
+import { AddedTerminal, ConsoleDetail, LoginFacts, LoginName, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useSignInResult, Waiting } from '@/components/agents/sign-in-parts'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
@@ -263,7 +263,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         {(replacing || named) && (
           <DialogDescription>
             {replacing
-              ? `Sign in with the same account${replacing.email ? `, ${[replacing.email, replacing.organization_name].filter(Boolean).join(' · ')}` : ''}. The login keeps its name, place and switches, and stays as it is until the sign-in ends.`
+              ? `Sign in with the same account${replacing.email ? `, ${[replacing.email, replacing.organization_name].filter(Boolean).join(' / ')}` : ''}. The login keeps its name, place and switches, and stays as it is until the sign-in ends.`
               : offersConsole
                 ? 'Sign in to another Claude subscription or Anthropic Console account beside your default login.'
                 : 'Sign in to another Claude subscription beside your default login.'}
@@ -305,7 +305,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
               <Button onClick={reloadAgents}>Retry</Button>
             </div>
           </>
-        ) : <p role="status" className="text-ui-sm text-muted">Reading your agents…</p>
+        ) : <Waiting>Reading your agents…</Waiting>
       ) : replacing && replacing.kind === 'console' && !offersConsole ? (
         <>
           <StepBody>
@@ -361,7 +361,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           onStart={(chosen, shared, kind) => start(chosen, shared === undefined ? {} : { shared }, offersConsole ? kind : 'subscription')}
         />
       ) : (
-        <p role="status" className="text-ui-sm text-muted">Reading your logins…</p>
+        <Waiting>Reading your logins…</Waiting>
       )}
     </>
   )

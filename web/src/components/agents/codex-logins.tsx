@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { LogIn, Trash2 } from '@/components/icons'
+import { LogIn, Trash2, TriangleAlert } from '@/components/icons'
+import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import type { Api } from '@/lib/api'
 import { handOverFocus } from '@/lib/hooks'
@@ -10,7 +11,7 @@ import { openSignIn } from '@/store/sign-in-dialog'
 import { RemoveLogin } from './agent-logins'
 import { useLoginUsage } from './agent-usage'
 import { codexDevice, codexMethod } from './codex-login'
-import { RemainingMeters } from './remaining-meters'
+import { LoginMeters } from './login-meters'
 
 export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signingIn }: {
   agent: AgentInfo
@@ -27,7 +28,7 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
   const now = Date.now()
   return (
     <>
-      <p className="my-3 text-ui-sm text-muted">Only you can choose these logins. Pick one for a new session. It stays on that login without fallback. A ChatGPT login serves one session at a time.</p>
+      <p className="my-3 text-ui-sm text-muted">Only you can choose these logins, in New session. A session stays on its login without fallback; a ChatGPT login serves one session at a time.</p>
       <ul aria-label="Private Codex logins" className="flex flex-col divide-y divide-seam border-t border-seam">
         {logins.map((login) => {
           const key = login.kind === 'api_key'
@@ -38,25 +39,25 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
           const limit = limitWords(row?.provider, now)
           const error = row?.error || row?.provider?.error
           return (
-            <li key={login.id} aria-label={`Login ${login.name}`} className="flex min-w-0 flex-col gap-2 py-3 wrap-anywhere">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 @min-[900px]/agents:pointer-fine:min-h-8.5">
-                  <span className="text-(length:--text-title) font-semibold text-text">{login.name}</span>
-                  <span className="text-ui-sm text-muted">{codexMethod(login)}</span>
+            <li key={login.id} aria-label={`Login ${login.name}`} className="flex min-w-0 flex-col gap-1.5 py-3 wrap-anywhere">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2">
+                  <span className="text-ui font-medium text-text">{login.name}</span>
+                  {key ? <><span className="text-ui-sm text-muted">API key</span><PerUseBadge /></> : <span className="text-ui-sm text-muted">{codexMethod(login)}</span>}
                 </div>
                 {caps.hasMethod('agent.login.remove') && (
-                  <Button variant="ghost" size="icon" className="size-11 @min-[900px]/agents:pointer-fine:size-8.5" label={`Remove ${login.name}`}
+                  <Button variant="ghost" size="icon" label={`Remove ${login.name}`}
                     onClick={(event) => { handOverFocus(event.currentTarget); setRemoving(login) }}>
                     <Trash2 />
                   </Button>
                 )}
               </div>
               {login.problem && <span className="font-code text-ui-sm text-state-needs-you">{login.problem}</span>}
-              {limit && <span className="text-ui-sm text-state-needs-you">{limit}</span>}
+              {limit && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{limit}</span>}
               {error && <span className="text-ui-sm text-muted">{windows.length ? 'Last read, not current' : 'Usage not read'}: <span className="font-code">{error}</span></span>}
-              {windows.length > 0 && <RemainingMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
+              {windows.length > 0 && <LoginMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
               {canReplace && (
-                <Button variant="link" className="min-h-11 self-start @min-[900px]/agents:pointer-fine:min-h-8.5"
+                <Button variant="quiet" size="sm" className="self-start"
                   disabled={!!refusedBy} aria-describedby={refusedBy}
                   aria-label={key ? `Replace API key for ${login.name}` : `Sign in again to ${login.name}`}
                   onClick={() => openSignIn({ agent: 'codex', mode: 'again', login: login.id, name: login.name })}>

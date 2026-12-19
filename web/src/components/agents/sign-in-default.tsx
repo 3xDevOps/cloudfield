@@ -3,7 +3,7 @@ import { codexCheckFailure, codexCheckUnsupported, sameCodexLogin, serverChanged
 import { CodexSignIn, type CodexMethod, keyLoginFailure } from '@/components/agents/codex-sign-in'
 import { label, loginFor } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
-import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, type SignInKind, SignInKindChoice, StepBody } from '@/components/agents/sign-in-parts'
+import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, type SignInKind, SignInKindChoice, StepBody, Waiting } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -307,7 +307,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         <StepIndicator steps={steps} current={0} />
         <StepBody>
           {check === 'checking'
-            ? <p role="status" className="text-ui-sm text-muted">{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</p>
+            ? <Waiting>{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</Waiting>
             : isCodex && check === codexCheckUnsupported
               ? <Callout tone="needs-you" role="alert">{check}</Callout>
               : (
@@ -324,7 +324,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   }
 
   if (saving) {
-    return <>{header}<p role="status" className="text-ui-sm text-muted">Saving and checking the API key…</p></>
+    return <>{header}<Waiting>Saving and checking the API key…</Waiting></>
   }
 
   if (choosing && codex) {
@@ -370,7 +370,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
           {agent?.console_login_command
             ? kindRead || logins.error !== null
               ? <SignInKindChoice value={kind} onChange={setChosen} use="default" />
-              : <p role="status" className="text-ui-sm text-muted">Reading your logins…</p>
+              : <Waiting>Reading your logins…</Waiting>
             : <p className="text-ui text-text">{loginInfo?.hint}</p>}
           {loginInfo?.alternative && <LoginAlternative text={loginInfo.alternative} />}
         </StepBody>
@@ -428,7 +428,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
           )}
         />
       ) : (
-        <p role="status" className="text-ui-sm text-muted">Reading your agents…</p>
+        <Waiting>Reading your agents…</Waiting>
       )}
     </>
   )

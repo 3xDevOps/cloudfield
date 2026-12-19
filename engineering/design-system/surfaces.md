@@ -267,6 +267,9 @@ never "Nothing here."
 - A meter is a labelled progress bar for a limit: the label at the left in `text-ui-sm` `text-muted`; at the right the
   value in `text-ui-sm` 500 `text-text` and " of {limit}" in `text-muted`, `tabular-nums`; the bar 6px under them. The
   fill is `--accent-mark`, and `--state-warning` from 80% of the limit, at the limit included.
+- A usage window of an agent login (`LoginMeters`, `web/src/components/agents/login-meters.tsx`) reads its share
+  used ("42% used") in place of " of {limit}", with its reset time under the bar in `text-ui-sm` `text-muted`; its
+  track is the fill's colour at `--tone-ring`.
 
 ## Steps
 

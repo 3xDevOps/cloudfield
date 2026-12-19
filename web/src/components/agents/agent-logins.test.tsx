@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps } from 'react'
 import { firstAutomaticLogin, LoginList, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
@@ -48,12 +48,11 @@ describe('login list', () => {
     expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['Login default', 'Login work', 'Login console'])
 
     expect(items.map((item) => item.textContent?.charAt(0))).toEqual(['1', '2', '3'])
-    expect(within(row('default')).getByText('Subscription · max')).toBeDefined()
+    expect(row('default').textContent).toContain('Subscription / max / alice@example.test / Alice personal')
     expect(within(row('default')).getByText('Tried first')).toBeDefined()
     expect(row('work').textContent).not.toContain('Tried first')
-    expect(row('default').textContent).toContain('alice@example.test · Alice personal')
     expect(row('default').textContent).toContain(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too.`)
-    expect(await within(row('default')).findByRole('meter', { name: 'Login default 5-hour left', value: { now: 58 } })).toBeDefined()
+    expect(await within(row('default')).findByRole('meter', { name: 'Login default 5-hour used', value: { now: 42 } })).toBeDefined()
     expect(row('work').textContent).not.toContain('Sessions of')
     expect(row('work').textContent).not.toContain('your sessions')
     expect(within(row('work')).queryByText('Billed per use')).toBeNull()
@@ -65,7 +64,7 @@ describe('login list', () => {
     expect(client.accountUsage).toHaveBeenCalledWith({ login: 'lgn-work0000001' })
 
     expect(within(row('default')).queryByRole('button', { name: 'More for default' })).toBeNull()
-    expect(row('default').textContent).toContain('Your default login, kept in your home. It cannot be renamed or removed.')
+    expect(within(row('default')).queryByRole('button', { name: 'More for default' })).toBeNull()
     expect(within(row('work')).getByRole('button', { name: 'More for work' })).toBeDefined()
     expect(within(row('default')).getByRole('button', { name: 'Move default up' })).toHaveProperty('disabled', true)
     expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', false)
@@ -163,10 +162,11 @@ describe('login list', () => {
       })),
     })
     expect(await within(row('default')).findByText(/At its limit/)).toBeDefined()
-    expect(await within(row('work')).findByRole('meter', { name: 'Login work 5 hours left', value: { now: 80 } })).toBeDefined()
-    const guide = screen.getByRole('region', { name: 'Claude Code logins' }).textContent
-    expect(guide).toContain('At launch')
-    expect(guide).toContain('only with fallback enabled and a recognized usage-limit response')
+    expect(await within(row('work')).findByRole('meter', { name: 'Login work 5 hours used', value: { now: 20 } })).toBeDefined()
+    const region = screen.getByRole('region', { name: 'Claude Code logins' })
+    expect(region.textContent).toContain('At launch')
+    fireEvent.click(within(region).getByRole('button', { name: 'How it works' }))
+    expect(region.textContent).toContain('only with fallback enabled and a recognized usage-limit response')
   })
 
   it('says which login is at its limit and when it serves again, in days past 24 hours', async () => {
@@ -183,7 +183,7 @@ describe('login list', () => {
         providers: [{ provider: 'claude' as const, status: 'ok' as const, windows: windows[params.login ?? 'default'] ?? [], checked_at: at(0) }],
       })),
     })
-    expect(await within(row('work')).findByText('work · At its limit (7 days) · resets in 1d 16h')).toBeDefined()
+    expect(await within(row('work')).findByText('work: At its limit (7 days) · resets in 1d 16h')).toBeDefined()
     expect(await within(row('default')).findByText('resets in 3d 18h')).toBeDefined()
     expect(row('default').textContent).not.toContain('At its limit')
     expect(row('console').textContent).not.toContain('At its limit')
@@ -202,8 +202,8 @@ describe('login list', () => {
         providers: [{ provider: 'claude' as const, checked_at: resets, error: 'claude usage: 429 Too Many Requests', ...(usage[params.login ?? 'default'] ?? { status: 'ok' as const, windows: [] }) }],
       })),
     })
-    expect(await within(row('default')).findByRole('meter', { name: 'Login default 7 days (Opus) left' })).toBeDefined()
-    expect(await within(row('work')).findByRole('meter', { name: 'Login work 5 hours left' })).toBeDefined()
+    expect(await within(row('default')).findByRole('meter', { name: 'Login default 7 days (Opus) used' })).toBeDefined()
+    expect(await within(row('work')).findByRole('meter', { name: 'Login work 5 hours used' })).toBeDefined()
     expect(row('default').textContent).not.toContain('At its limit')
     expect(row('work').textContent).not.toContain('At its limit')
   })
@@ -300,7 +300,7 @@ describe('login list', () => {
     const { client, onChanged } = show({ agentLoginRemove: vi.fn(async () => { throw new Error(refusal) }) })
     await choose(user, 'work', 'Remove')
     const dialog = screen.getByRole('alertdialog', { name: 'Remove the login “work”?' })
-    expect(dialog.textContent).toContain('Signed in as alice@work.example.test · Example Co.')
+    expect(dialog.textContent).toContain('Signed in as alice@work.example.test / Example Co.')
     expect(dialog.textContent).toContain('It does not sign the login out at Anthropic')
     expect(within(dialog).getByRole('button', { name: 'Remove' }).className).toContain('bg-state-failed')
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
@@ -350,7 +350,7 @@ describe('login list', () => {
     })
     expect(await within(row('default')).findByText('claude usage: 429 Too Many Requests')).toBeDefined()
     expect(row('default').textContent).toContain('Last read, not current: claude usage: 429 Too Many Requests')
-    expect(within(row('default')).getByRole('meter', { name: 'Login default 5-hour left', value: { now: 58 } })).toBeDefined()
+    expect(within(row('default')).getByRole('meter', { name: 'Login default 5-hour used', value: { now: 42 } })).toBeDefined()
   })
 
   it('reads the list again after a refused rename and after a call the server may have run without answering', async () => {

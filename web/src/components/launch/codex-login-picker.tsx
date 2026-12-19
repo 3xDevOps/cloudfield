@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { codexMethod, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
-import { RemainingMeters } from '@/components/agents/remaining-meters'
+import { LoginMeters } from '@/components/agents/login-meters'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Label } from '@/components/ui/label'
@@ -101,7 +101,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
         <>
           <p className="text-ui-sm text-muted">Private login · {codexMethod(selected)}. {selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
           {row && (row.error || row.provider?.error) && <p className="text-ui-sm wrap-anywhere text-muted">{windows.length ? 'Last read, not current' : 'Usage unavailable'}: {row.error || row.provider?.error}</p>}
-          {windows.length > 0 && <RemainingMeters label={`Login ${selected.name}`} windows={windows} now={Date.now()} compact />}
+          {windows.length > 0 && <LoginMeters label={`Login ${selected.name}`} windows={windows} now={Date.now()} compact />}
         </>
       )}
     </div>

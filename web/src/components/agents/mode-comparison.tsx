@@ -1,12 +1,11 @@
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { type ReactNode, useId } from 'react'
 import { enhancedUnavailable, label, modeLines, permissionNote } from '@/components/agents/agent-copy'
 import { mockMoment } from '@/components/agents/mock-moment'
 import { SessionMock } from '@/components/agents/session-mock'
 import { TerminalMock } from '@/components/agents/terminal-mock'
-import { RadioMark } from '@/components/ui/radio'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import type { AgentInfo } from '@/lib/types'
-import { cn, focusRing } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
 import { useStore } from '@/store'
 
@@ -20,7 +19,7 @@ const copy = {
   },
   acp: {
     title: 'Enhanced',
-    description: 'Cloudfield reads what your agent is doing instead of only showing its terminal: messages, tool activity, file changes, approvals and progress appear as native controls.',
+    description: 'Messages, tool activity, file changes, approvals and progress appear as Cloudfield controls.',
     tradeOff: "Runs through an adapter, not the agent's own screen; some agent-specific commands and screens are missing; starts a few seconds slower.",
   },
 } satisfies Record<SetupMode, { title: string; description: string; tradeOff: string }>
@@ -30,18 +29,15 @@ const mocks: Record<SetupMode, ReactNode> = {
   acp: <SessionMock items={mockMoment} />,
 }
 
-function CardBody({ id, mode, note, disabled, marker }: { id: string; mode: SetupMode; note: string; disabled?: boolean; marker?: ReactNode }) {
+function CardBody({ id, mode, note, disabled }: { id: string; mode: SetupMode; note: string; disabled?: boolean }) {
   const { title, description, tradeOff } = copy[mode]
   return (
-    <>
-      <span className="flex items-center gap-2">
-        {marker}
-        <span id={`${id}-title`} className={cn('text-title', disabled ? 'text-muted' : 'text-text')}>
-          {title}
-        </span>
+    <span className="flex min-w-0 flex-col gap-2">
+      <span id={`${id}-title`} className={cn('text-ui font-medium', disabled ? 'text-muted' : 'text-text')}>
+        {title}
       </span>
       {mocks[mode]}
-      <span id={`${id}-description`} className={cn('text-ui', disabled ? 'text-muted' : 'text-text')}>
+      <span id={`${id}-description`} className={cn('text-ui-sm', disabled ? 'text-muted' : 'text-text')}>
         {description}
       </span>
       <span id={`${id}-trade-off`} className="text-ui-sm text-muted">
@@ -51,42 +47,28 @@ function CardBody({ id, mode, note, disabled, marker }: { id: string; mode: Setu
       <span id={`${id}-note`} className={cn('text-ui-sm', disabled ? 'text-text' : 'text-muted')}>
         {note}
       </span>
-    </>
+    </span>
   )
 }
-
-const card = 'flex min-w-0 flex-col gap-2 rounded-panel border border-seam p-3 text-left'
 
 function ModeCard({ value, note, disabled }: { value: SetupMode; note: string; disabled?: boolean }) {
   const id = useId()
   return (
-    <RadioGroupPrimitive.Item
+    <ChoiceCard
       value={value}
       disabled={disabled}
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-description ${id}-trade-off ${id}-note`}
-      className={cn(
-        focusRing,
-        card,
-        'group cursor-pointer transition-colors duration-100 motion-reduce:transition-none',
-        'hover:enabled:bg-hover data-[state=checked]:border-accent data-[state=checked]:bg-hover disabled:cursor-not-allowed',
-      )}
     >
-      <CardBody
-        id={id}
-        mode={value}
-        note={note}
-        disabled={disabled}
-        marker={<RadioMark />}
-      />
-    </RadioGroupPrimitive.Item>
+      <CardBody id={id} mode={value} note={note} disabled={disabled} />
+    </ChoiceCard>
   )
 }
 
 function OverviewCard({ mode, note }: { mode: SetupMode; note: string }) {
   const id = useId()
   return (
-    <li className={card}>
+    <li className="flex min-w-0 rounded-card bg-canvas px-3.5 py-3 shadow-card">
       <CardBody id={id} mode={mode} note={note} />
     </li>
   )
@@ -117,11 +99,11 @@ export function ModeComparison({
   const lines = modeLines(agent)
   return (
     <div className="@container flex min-w-0 flex-col gap-3">
-      <RadioGroupPrimitive.Root
+      <RadioGroup
         aria-label={`How sessions show ${label(agent)}`}
         value={value}
         onValueChange={(next) => onChange(next as SetupMode)}
-        className="grid gap-3 @min-[640px]:grid-cols-2"
+        className="gap-3 @min-[640px]:grid-cols-2"
       >
         <ModeCard value="tui" note="Works with every agent." />
         <ModeCard
@@ -129,7 +111,7 @@ export function ModeComparison({
           note={unavailable ?? permissionNote(agent, promptDefaults)}
           disabled={unavailable !== null}
         />
-      </RadioGroupPrimitive.Root>
+      </RadioGroup>
       {lines.length > 0 && (
         <dl aria-label={`Enhanced for ${label(agent)}`} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">
           {lines.map((line) => (

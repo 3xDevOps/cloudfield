@@ -60,7 +60,7 @@ describe('the Standard and Enhanced comparison', () => {
 
   it('shows the same moment in both mocks, with no permission prompt in either, hidden from assistive tech', () => {
     const { container } = render(<ModeComparison agent={claude} value="tui" onChange={vi.fn()} />)
-    const [terminal, session] = container.querySelectorAll('[aria-hidden="true"].min-h-40')
+    const [terminal, session] = container.querySelectorAll('[aria-hidden="true"].min-h-28')
     expect(terminal.textContent).toContain('Fix the flaky login test')
     expect(terminal.textContent).toContain('Run go test ./auth/...')
     expect(terminal.textContent).not.toContain('Approve')

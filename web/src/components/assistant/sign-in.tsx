@@ -275,10 +275,10 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         </Callout>
       )}
       {!settled && (
-        <div className="relative rounded-panel bg-chrome p-3">
+        <div className="relative rounded-control bg-soft px-3 py-2.5 ring-1 ring-seam ring-inset">
         {/* Between a sent code and the outcome the panel keeps its height, so the terminal below does not jump. */}
         {sent && (
-          <div className="absolute inset-0 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 p-3">
+          <div className="absolute inset-0 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-2.5">
             <p role="status" className="flex items-center gap-2 text-ui-sm text-muted"><Spinner />Finishing the sign-in…</p>
             <Button size="sm" variant="ghost" onClick={() => setSent(false)}>Send another code</Button>
           </div>

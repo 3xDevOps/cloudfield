@@ -32,8 +32,8 @@ describe('agents settings', () => {
     render(<SettingsRoute params={{ section: 'agents' }} client={client} />)
 
     const list = await screen.findByRole('list', { name: 'Agents' })
-    expect(within(list).getByText('Installed · No default login found')).toBeDefined()
-    expect(within(list).getByText('Installed · Login found')).toBeDefined()
+    expect(within(list).getByText('Installed / No default login found')).toBeDefined()
+    expect(within(list).getByText('Installed / Login found')).toBeDefined()
     const [missing, signedOut, ready] = within(list).getAllByRole('listitem')
     expect(within(missing).getByRole('button', { name: 'Set up GitHub Copilot CLI' })).toBeDefined()
     expect(within(signedOut).getByRole('button', { name: 'Sign in to Codex' })).toBeDefined()
@@ -70,7 +70,7 @@ describe('agents settings', () => {
     await user.keyboard('{Enter}')
     expect(client.agentInstall).toHaveBeenCalledWith('copilot', false)
     await user.click(await screen.findByRole('button', { name: 'Done' }))
-    const row = (await screen.findByText('Installed · Login found')).closest('li')!
+    const row = (await screen.findByText('Installed / Login found')).closest('li')!
     expect(within(row).queryByRole('button')).toBeNull()
     expect(document.activeElement).toBe(row)
   })
@@ -97,7 +97,7 @@ describe('agents settings', () => {
     await screen.findByRole('button', { name: 'Start device sign-in' })
     vi.mocked(client.agentList).mockResolvedValue([problem, { ...codex, login_found: true }])
     await user.keyboard('{Escape}')
-    const row = (await screen.findByText('Installed · Login found')).closest('li')!
+    const row = (await screen.findByText('Installed / Login found')).closest('li')!
     expect(document.activeElement).toBe(row)
     expect(within(row).queryByRole('button')).toBeNull()
     expect(vi.mocked(client.agentList).mock.calls.every((args) => args.length === 0)).toBe(true)
@@ -152,7 +152,7 @@ describe('agents settings', () => {
     ])
     render(<SettingsRoute params={{ section: 'agents' }} client={client} />)
     const list = within(await screen.findByRole('list', { name: 'Agents' }))
-    expect(list.getByText('Installed · No default login found')).toBeDefined()
+    expect(list.getByText('Installed / No default login found')).toBeDefined()
     expect(list.getAllByRole('button')).toHaveLength(1)
     expect(list.getByText('Installed')).toBeDefined()
     expect(list.getByText('Installation unknown')).toBeDefined()
