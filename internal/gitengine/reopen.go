@@ -38,12 +38,15 @@ const (
 
 // ReopenedCheckout is what ReopenRunCheckout did for the checkout of Key at
 // Path. At is the commit a new checkout starts at, and Published the last
-// commit the session published, when its history records one.
+// commit the session published, when its history records one. Restored is
+// set once the disk of a new checkout was made from the checkout's saved
+// image instead: it then holds what the session left, not At.
 type ReopenedCheckout struct {
 	Key           domain.RunID
 	How           ReopenHow
 	Path          string
 	At, Published string
+	Restored      bool
 }
 
 // reopenStaging is the suffix of the folder beside a checkout that a reopen
@@ -297,12 +300,7 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		}
 		meta.Origin, meta.Confined = origin, confined
 		if reset {
-			fresh, freshErr := e.freshSettings(ctx, key, meta, given)
-			if freshErr != nil {
-				return freshErr
-			}
-			meta.ResetAfter, meta.ResetSettings, meta.ResetExclude, meta.ResetAgent = resetAfter, string(fresh.Config), string(fresh.Exclude), agent
-			if _, err = e.resetToken(key, &meta, resetAfter); err != nil {
+			if err = e.planVMReset(ctx, key, &meta, given, resetAfter, agent); err != nil {
 				return err
 			}
 		}
@@ -352,6 +350,19 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		return fmt.Errorf("gitengine: point session %s at its origin: %s", key, strings.ReplaceAll(err.Error(), origin, "<origin>"))
 	}
 	return nil
+}
+
+// planVMReset records in meta, and in the metadata of key's VM checkout,
+// the git settings its next boot puts in place of those the confined
+// sandbox resetAfter could write, with origin as a new checkout takes it.
+func (e *Engine) planVMReset(ctx context.Context, key domain.RunID, meta *runMeta, origin, resetAfter, agent string) error {
+	fresh, err := e.freshSettings(ctx, key, *meta, origin)
+	if err != nil {
+		return err
+	}
+	meta.ResetAfter, meta.ResetSettings, meta.ResetExclude, meta.ResetAgent = resetAfter, string(fresh.Config), string(fresh.Exclude), agent
+	_, err = e.resetToken(key, meta, resetAfter)
+	return err
 }
 
 // DropRedirects unsets each credscan.RedirectKeys key in every git
@@ -441,11 +452,14 @@ func (e *Engine) reopenBranch(ctx context.Context, repo string, r domain.RunRepo
 // checkouts given as ReopenRecreated at their base, made, for a start
 // that failed before its session's agent ran there: each checkout it made
 // new, with its disk and identity, and each branch it made again while
-// that is still where it was made. A checkout it reused stays as it is.
+// that is still where it was made. A checkout it reused stays as it is,
+// and so does one whose disk was restored from its saved image, with a
+// branch made again for it: the next start reuses that disk, restoring
+// nothing and making no branch.
 func (e *Engine) DropReopenedCheckout(ctx context.Context, reopened Reopened) error {
 	var errs []error
 	for _, c := range reopened {
-		if c.How == "" || c.How == ReopenReused {
+		if c.How == "" || c.How == ReopenReused || c.Restored {
 			continue
 		}
 		meta, err := e.readRunMeta(c.Key)

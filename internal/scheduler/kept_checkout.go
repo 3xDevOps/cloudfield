@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -121,7 +122,20 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return fmt.Errorf("scheduler: session %s's checkout is kept: open session %s works in it", r.ID, a.ID)
 		}
 	}
-	if checkErr := s.checkUncarried(ctx, r.ID); checkErr != nil {
+	s.mu.Lock()
+	var park *parkRequest
+	if entry := s.runs[r.ID]; entry != nil && entry.end != nil {
+		park = entry.end.Park
+	}
+	s.mu.Unlock()
+	if park != nil {
+		if s.images == nil || s.parks == nil {
+			return errors.New("scheduler: cannot verify parked disks")
+		}
+		if err = s.checkParkSelection(ctx, r.ID, *park); err != nil {
+			return err
+		}
+	} else if checkErr := s.checkUncarried(ctx, r.ID); checkErr != nil {
 		err = fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, checkErr)
 		held, listErr := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
 		if listErr != nil {
@@ -132,11 +146,19 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
 		return err
 	}
+	if park == nil {
+		if err = s.retireCheckoutSelection(ctx, r); err != nil {
+			return err
+		}
+	}
 	remove := func(cleanupCtx context.Context) error {
 		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
 		defer cancel()
 		if devErr := s.deleteDevelopment(cleanupCtx, r.ID); devErr != nil {
 			return devErr
+		}
+		if park != nil {
+			return s.images.RemoveParkedCheckouts(cleanupCtx, r.ID, checkoutKeys(r))
 		}
 		if rmErr := s.cfg.Git.RemoveRunCheckout(cleanupCtx, r.ID); rmErr != nil {
 			return fmt.Errorf("scheduler: remove session checkout: %w", rmErr)
@@ -348,6 +370,21 @@ func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor dom
 	}
 	if len(rows) == 0 {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout to discard", run)}
+	}
+	// Discard removes every checkout, even one without a refusal row.
+	// Commit the selection change first so a restart between removals
+	// cannot restore an earlier disk. The images stay available for export.
+	selected, err := s.selectedParks(ctx, run)
+	if err != nil {
+		return err
+	}
+	if len(selected) != 0 {
+		if s.parks == nil {
+			return errRecoveryOff
+		}
+		if err = s.parks.UnselectParks(ctx, run, slices.Collect(maps.Keys(selected))); err != nil {
+			return err
+		}
 	}
 	if err = s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
 		return fmt.Errorf("scheduler: discard session %s's kept checkout: %w", run, err)

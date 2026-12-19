@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -669,9 +670,11 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 			s.mu.Unlock()
 			return false, false
 		}
+		var need *needsPark
+		park := errors.As(err, &need) && s.images != nil && s.parks != nil && ctx.Err() == nil
 		switch hold = check(); {
 		case hold != "":
-		case err != nil:
+		case err != nil && !park:
 			hold = "F5: " + err.Error()
 		case helperHold != "":
 			// A delivery moves the deadline without failing the work proof.
@@ -679,7 +682,24 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		case returns != nil:
 			hold = "F6: " + returns.Error()
 		default:
-			s.updateEndLocked(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+			if park {
+				next := *entry.end
+				next.Park = &parkRequest{
+					Generation: need.generation, At: s.cfg.Now().UTC(),
+					Reason: publicRunStatusReason(gitengine.ReasonText(need.error)),
+				}
+				next.Step = protocol.SandboxStepRemove
+				entry.end = &next
+				if err = s.writeSidecar(entry.sidecar()); err == nil {
+					err = fsyncDir(s.cfg.StateDir)
+				}
+				if err != nil {
+					hold = "F5: " + err.Error()
+					break
+				}
+			} else {
+				s.updateEndLocked(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+			}
 			s.mu.Unlock()
 			s.publishSleep(entry)
 			return true, false

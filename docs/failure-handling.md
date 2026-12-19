@@ -2790,8 +2790,25 @@ The server keeps a sandbox on another machine because it cannot verify the work 
 For F6, set a limit on awake sessions or a CPU floor so a request that
 has to wait for capacity stays in the queue across a restart.
 
-If the server cannot verify the work, it keeps the disks and tries again
-an hour later. A VM loaded from saved memory stays paused in memory until
+If the server cannot verify a checkout after publication, it tries to
+save a full image of each checkout disk before release. If any save
+fails, it keeps the source disks and retries. If an older server made a
+checkout disk without recording its base, the server keeps the sandbox
+and checks again an hour later.
+
+On resume, the server restores missing disks and leaves existing disks
+in place. If a start fails, the next attempt reuses disks already restored.
+If a missing disk needs a saved image, enable both `carry-git-work` and
+`durable-commits` before resuming. For a failed restore, check the server
+log for `scheduler: restore parked checkouts`.
+
+A later release that verifies and removes the checkout prevents its old
+image from being restored. Once the server verifies the new Git work,
+it drops the readable images that work replaces.
+Keep the [recovery files](install.md#what-lives-in-the-data-directory)
+with the server database.
+
+When a release is cancelled, a VM loaded from saved memory stays paused until
 `--vm-unload-after` saves it again. An operator hold keeps it in memory.
 If the server started the VM from disk for the check, it stops the VM.
 The next message starts it from disk.
@@ -3670,9 +3687,13 @@ What only you can settle stays until you do:
   the next end checks again. A VM's uncommitted changes come back this way:
   publishing again does not commit them.
 - **Discard…** on the session, or `cfd discard <session-id>`, deletes every
-  checkout the server keeps for the session, whatever it holds. Both list
-  each branch with why its checkout is kept, then ask; `--yes` skips the
-  question and is needed without a terminal. The branches, the transcript
+  checkout the server keeps for the session, whatever it holds. Resume
+  then uses the session branches even if the server saved checkout images
+  earlier. If an image is still selected, enable both `carry-git-work` and
+  `durable-commits` before discarding so the server can clear the selection.
+  Both the dashboard and the CLI list each branch and why its checkout is
+  kept, then ask for confirmation. `--yes` skips the question and is needed
+  without a terminal. The branches, the transcript
   and the history stay, and the timeline notes `Discarded the checkout
   Cloudfield kept for this session. What it held that the branches lack is
   gone:` with each branch and its reason. It needs the same permission as

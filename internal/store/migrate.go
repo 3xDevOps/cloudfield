@@ -4869,7 +4869,19 @@ CREATE TABLE usage_daily (
 	disk_partial INTEGER NOT NULL DEFAULT 0
 );
 `,
-	// v205: helpers that run beside their session in its VM
+	// v205: parked checkout images.
+	`
+CREATE TABLE parked_checkouts (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout TEXT NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	park BLOB NOT NULL,
+	selected INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (run_id, checkout, manifest)
+);
+CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
+`,
+	// v206: helpers that run beside their session in its VM
 	// (store/helper_slots.go). A removed helper gives its place back.
 	`
 CREATE TABLE helper_slots (

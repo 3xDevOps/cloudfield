@@ -643,14 +643,20 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 	if err = e.stopUnit(ctx, key); err != nil {
 		return err
 	}
-	if visit != nil && loadErr == nil && rec.State.Path != "" && rec.Booted {
+	if visit != nil && loadErr == nil && rec.Booted {
 		if rec.WakeCount == 0 {
 			return errors.New("vm runtime: cannot capture a state disk without its wake count")
 		}
-		if up {
+		// A retry after a forced stop finds the unit down but no recorded exit.
+		if up || !rec.Exited {
 			rec.CacheSynced = false
 		}
-		if err = visitState(rec, visit); err != nil {
+		if rec.State.Path == "" {
+			err = visit(nil, rec.WakeCount, rec.CacheSynced)
+		} else {
+			err = visitState(rec, visit)
+		}
+		if err != nil {
 			return fmt.Errorf("vm runtime: capture state before removing VM %s: %w", key, err)
 		}
 	}

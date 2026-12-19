@@ -30,7 +30,7 @@ func (s *Store) HelperDisk(ctx context.Context, binary, path string) (Disk, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if h := s.helper; h.info == nil || !os.SameFile(h.info, info) || h.info.Size() != info.Size() || !h.info.ModTime().Equal(info.ModTime()) {
-		sum, err := fileDigest(binary)
+		sum, err := fileDigest(ctx, binary)
 		if err != nil {
 			return Disk{}, err
 		}
@@ -131,15 +131,27 @@ func run(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
-func fileDigest(path string) (string, error) {
+func fileDigest(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("vmimage: read %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("vmimage: read %s: %w", path, err)
+	// Even a sparse checkout hashes its full virtual size.
+	buf := make([]byte, 128<<10)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		n, err := f.Read(buf)
+		_, _ = h.Write(buf[:n])
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("vmimage: read %s: %w", path, err)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
