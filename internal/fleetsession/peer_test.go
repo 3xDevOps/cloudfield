@@ -184,7 +184,7 @@ func (s statementHost) Call(ctx context.Context, req *hostpb.CallRequest) (*host
 	if len(statements) != 1 {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: "a create carries one statement"}, nil
 	}
-	return s.Residents.Create(ctx, statements[0], req)
+	return s.Create(ctx, statements[0], req)
 }
 
 // stating is ctx for a create that carries statement.
