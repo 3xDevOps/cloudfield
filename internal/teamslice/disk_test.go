@@ -156,8 +156,9 @@ func TestAccountLeavesQuarantineOut(t *testing.T) {
 	if err != nil || !maps.Equal(sizes, map[string]int64{"s1": 9000, "s2": 8000}) {
 		t.Fatalf("control: before the removal Account = %v, %v", sizes, err)
 	}
-	if _, err = RemoveTeam(data, teamA, func(string) bool { return false }); err != nil {
-		t.Fatal(err)
+	removed, err := RemoveTeam(data, teamA, func(string) bool { return false })
+	if err != nil || len(removed.Quarantined) != 2 {
+		t.Fatalf("RemoveTeam = %+v, %v", removed, err)
 	}
 	write("s3", 2000)
 	sizes, uncounted, err := Account(data, teamA)
@@ -179,6 +180,16 @@ func TestAccountLeavesQuarantineOut(t *testing.T) {
 	write(filepath.Join("s3", "quarantine"), 500)
 	if sizes, _, err = Account(data, teamA); err != nil || sizes["s3"] != 2500 {
 		t.Fatalf("Account = %v, %v with a folder named quarantine inside an entry", sizes, err)
+	}
+	// A file the team still holds under another name is the team's, though
+	// quarantine has it too.
+	dir, _ := Dir(data, teamA)
+	kept := filepath.Join(dir, "quarantine", filepath.FromSlash(removed.Quarantined[0]), "disk.img")
+	if err = os.Link(kept, filepath.Join(dir, "s3", "linked.img")); err != nil {
+		t.Fatal(err)
+	}
+	if sizes, _, err = Account(data, teamA); err != nil || !maps.Equal(sizes, map[string]int64{"s3": 2500 + 9000}) {
+		t.Fatalf("Account = %v, %v with a file linked from quarantine", sizes, err)
 	}
 }
 

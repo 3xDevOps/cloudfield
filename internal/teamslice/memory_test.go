@@ -168,7 +168,11 @@ func TestBrake(t *testing.T) {
 	if got := ids(freeze); !slices.Equal(got, []string{"a-grew"}) || fault {
 		t.Fatalf("above half the floor, only the over team grew: %q, fault %v", got, fault)
 	}
-	if freeze, fault = Brake(vms[1:2], teams, true); len(freeze) != 0 || fault {
+	// So is being there at all, on a check where nothing grew.
+	if freeze, fault = Brake(vms[1:2], teams, true); len(freeze) != 0 || !fault {
 		t.Fatalf("below half the floor with nothing grown: %v, fault %v", freeze, fault)
+	}
+	if freeze, fault = Brake(vms[1:2], teams, false); len(freeze) != 0 || fault {
+		t.Fatalf("above half the floor with nothing grown: %v, fault %v", freeze, fault)
 	}
 }

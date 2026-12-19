@@ -317,6 +317,62 @@ func TestApplyDoesNotLowerACapOnASliceItCannotHold(t *testing.T) {
 	}
 }
 
+// A cap is lowered on a reading of what the slice holds, never on the
+// lack of one: only a slice that reads empty may get its first cap before
+// its memory is counted.
+func TestApplyNeedsAReadingToLowerACap(t *testing.T) {
+	ctx := context.Background()
+	refused := func(name string, m *Manager, units *fakeUnits, dir, wantMax string) {
+		t.Helper()
+		before := len(units.calls)
+		err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 4 << 30})
+		if err == nil || errors.Is(err, ErrOverCap) {
+			t.Fatalf("%s: Apply = %v, want an error that is not ErrOverCap", name, err)
+		}
+		if got := setCalls(units, before); len(got) != 0 {
+			t.Fatalf("%s: the slice was set: %q", name, got)
+		}
+		if got, freeze := readFile(t, filepath.Join(dir, "memory.max")), readFile(t, filepath.Join(dir, "cgroup.freeze")); got != wantMax || freeze != "0" {
+			t.Fatalf("%s: after the refusal memory.max = %q, cgroup.freeze = %q", name, got, freeze)
+		}
+	}
+	events := func(dir, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m, units, dir := capped(t, "1", 3<<30)
+	if err := os.Remove(filepath.Join(dir, "memory.current")); err != nil {
+		t.Fatal(err)
+	}
+	refused("a capped slice with no reading", m, units, dir, "8589934592")
+	events(dir, "populated 1\nfrozen 1\n")
+	refused("a capped slice in use with no reading", m, units, dir, "8589934592")
+
+	m, units = newTestManager(t, "1")
+	if err := m.Apply(ctx, teamA, Shape{}); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ = Path(units.root, teamA)
+	events(dir, "populated 1\nfrozen 1\n")
+	refused("a first cap on a slice in use with no reading", m, units, dir, "max")
+	events(dir, "frozen 1\n")
+	refused("a first cap on a slice that does not say it is empty", m, units, dir, "max")
+	events(dir, "populated 0\nfrozen 1\n")
+	if err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 4 << 30}); err != nil {
+		t.Fatalf("a first cap on an empty slice with no reading: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "memory.current"), []byte("1073741824\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events(dir, "populated 1\nfrozen 1\n")
+	if err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 2 << 30}); err != nil {
+		t.Fatalf("control: a cap lowered on a slice in use with a reading: %v", err)
+	}
+}
+
 // The limit on a freeze counts from the call, the wait for systemd
 // included, whatever the caller's own context allows.
 func TestFreezeIsTimedFromTheCall(t *testing.T) {
