@@ -252,8 +252,8 @@ export function SignInChoices<T extends string>({ options, value, onChange, disa
               'disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >
-            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-accent group-disabled:border-seam">
-              <span className="size-2 rounded-full bg-accent opacity-0 group-data-[state=checked]:opacity-100" />
+            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-action group-disabled:border-seam">
+              <span className="size-2 rounded-full bg-action opacity-0 group-data-[state=checked]:opacity-100" />
             </span>
             <span className="flex min-w-0 flex-col gap-0.5">
               <span id={`${id}-${kind.value}`} className="text-ui font-medium text-text">{kind.label}</span>

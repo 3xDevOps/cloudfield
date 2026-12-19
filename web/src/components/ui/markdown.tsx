@@ -253,7 +253,7 @@ const Block = memo(function Block({ source, open, components }: { source: string
   )
 })
 
-const blockEnter: Entrance = { motion: { duration: '--duration-270', easing: '--ease-enter' }, blur: true }
+const blockEnter: Entrance = { motion: { duration: '--duration-300', easing: '--ease-enter' }, rise: 6 }
 
 // Keep multiline display math together even when a line looks like a Markdown
 // heading, list item or paragraph break. Remark still parses the actual syntax.
@@ -278,7 +278,7 @@ function splitBlocks(text: string) {
   return tokens.map((token) => token.raw).filter((raw) => raw.trim())
 }
 
-/** While `live`, each block that appears after the first render fades in from a blur, and code in the last block stays unhighlighted until another block follows. A `muted` text is the agent's own reasoning. `overrides` replaces how elements render; keep it stable, or every block renders again. */
+/** While `live`, each block that appears after the first render fades in and rises, and code in the last block stays unhighlighted until another block follows. A `muted` text is the agent's own reasoning. `overrides` replaces how elements render; keep it stable, or every block renders again. */
 export function Markdown({ text, live = false, muted = false, overrides }: { text: string; live?: boolean; muted?: boolean; overrides?: Components }) {
   const blocks = useMemo(() => splitBlocks(text), [text])
   const merged = useMemo(() => ({ ...components, ...overrides }), [overrides])

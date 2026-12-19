@@ -31,7 +31,7 @@ describe('SleepCallout', () => {
     render(<SleepCallout run={record({ asleep_since: since })} opensUp />)
     expect(screen.queryByRole('button', { name: 'Wake' })).toBeNull()
     const button = screen.getByRole('button', { name: 'Resume' })
-    expect(button.className).toContain('bg-raised')
+    expect(button.className).toContain('bg-soft')
     expect(await hintOn(button)).toBe('Starts the container and restores the conversation')
     fireEvent.click(screen.getByRole('button', { name: /^Asleep since/ }))
     expect(screen.getByText(/Send a message or press Resume to start it\.$/)).toBeDefined()

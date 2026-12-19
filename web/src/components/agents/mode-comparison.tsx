@@ -77,8 +77,8 @@ function ModeCard({ value, note, disabled }: { value: SetupMode; note: string; d
         note={note}
         disabled={disabled}
         marker={
-          <span className="grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-accent group-disabled:border-seam">
-            <span className="size-2 rounded-full bg-accent opacity-0 group-data-[state=checked]:opacity-100" />
+          <span className="grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-action group-disabled:border-seam">
+            <span className="size-2 rounded-full bg-action opacity-0 group-data-[state=checked]:opacity-100" />
           </span>
         }
       />

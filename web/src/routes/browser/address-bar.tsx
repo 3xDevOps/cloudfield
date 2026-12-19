@@ -135,7 +135,7 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
                 event.preventDefault()
                 pick(port)
               }}
-              className={cn('flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-control px-2 text-ui-sm text-text hover:bg-hover-chrome coarse:h-11', index === active && 'bg-hover-chrome')}
+              className={cn('flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-control px-2 text-ui-sm text-text hover:bg-hover coarse:h-11', index === active && 'bg-hover')}
             >
               <span className="shrink-0 font-code">{portAddress(port)}</span>
               {port.process && <span className="min-w-0 truncate text-muted">{port.process}</span>}

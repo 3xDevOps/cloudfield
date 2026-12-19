@@ -382,7 +382,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
       <div className="flex items-center gap-1.5">
         <span className="w-5 shrink-0 text-ui text-muted tabular-nums">{index + 1}</span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5">
-          <span className="text-(length:--title-size) font-semibold text-text">{login.name}</span>
+          <span className="text-(length:--text-title) font-semibold text-text">{login.name}</span>
           {firstAutomatic && <span className="text-ui-sm text-state-done">Tried first</span>}
         </div>
         <Button variant="ghost" size="icon" className={iconSize} label={`Move ${login.name} up`} disabled={ordering || index === 0} onClick={() => onMove(-1)}>

@@ -68,7 +68,7 @@ function Tooltip({ day, index, count, tags, team }: { day: Day; index: number; c
   return (
     <div
       role="tooltip"
-      className={cn('pointer-events-none absolute bottom-full z-10 mb-1 w-max max-w-56 rounded-panel border border-seam bg-raised px-2.5 py-2 text-ui-sm shadow-overlay', edge)}
+      className={cn('pointer-events-none absolute bottom-full z-10 mb-1 w-max max-w-56 rounded-panel border border-transparent bg-raised px-2.5 py-2 text-ui-sm shadow-overlay', edge)}
       style={{ left: `${((index + 0.5) / count) * 100}%` }}
     >
       <p className="font-medium text-text">{dayLabel(day.start, { weekday: 'short', month: 'short', day: 'numeric' })}</p>

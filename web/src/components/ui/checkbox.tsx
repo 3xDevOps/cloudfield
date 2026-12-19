@@ -13,7 +13,7 @@ export function Checkbox({ className, ...props }: React.ComponentProps<typeof Ch
         focusRing,
         coarseHitArea,
         'size-4 shrink-0 rounded-chip border border-control bg-canvas text-on-accent transition-colors duration-100 motion-reduce:transition-none',
-        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent data-[state=checked]:bg-accent data-[state=indeterminate]:border-accent data-[state=indeterminate]:bg-accent',
+        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-action data-[state=checked]:bg-action data-[state=indeterminate]:border-action data-[state=indeterminate]:bg-action',
         className,
       )}
       {...props}

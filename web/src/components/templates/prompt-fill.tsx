@@ -36,7 +36,7 @@ export function useEntranceOnChange(ref: RefObject<HTMLElement | null>, key: str
 
 const fieldBox = 'relative inline-grid h-5.5 max-w-full rounded-chip px-1.5 align-middle leading-5.5 whitespace-pre'
 const filledLook = 'bg-accent-soft font-medium text-accent'
-const emptyLook = 'bg-hover-chrome text-text ring-1 ring-seam ring-inset'
+const emptyLook = 'bg-soft text-text ring-1 ring-seam ring-inset'
 
 function hintFor(template: Template, name: string): string {
   const fallback = own(template.params, name)

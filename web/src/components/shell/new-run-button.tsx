@@ -133,7 +133,7 @@ export function SplitNewRun({ blocked, shortcut, onOpen }: {
 function LaunchPreview({ id, open, top, last, needsTask }: { id: string; open: boolean; top: number; last: LastLaunch; needsTask: boolean }) {
   return (
     <SlideOut open={open} top={top} width="16rem">
-      <div id={id} role="tooltip" className="rounded-panel rounded-l-none border border-l-0 border-seam bg-raised p-3 text-ui shadow-overlay">
+      <div id={id} role="tooltip" className="rounded-panel rounded-l-none border border-l-0 border-transparent bg-raised p-3 text-ui shadow-overlay">
         <p className="text-ui-sm text-muted">{needsTask ? 'Opens New session with your last launch' : 'Launches again with no task'}</p>
         <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
           <dt className="text-muted">Agent</dt>

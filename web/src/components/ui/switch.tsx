@@ -11,7 +11,7 @@ export function Switch({ className, ...props }: React.ComponentProps<typeof Swit
         focusRing,
         coarseHitArea,
         'inline-flex h-4 w-7 shrink-0 items-center rounded-full border border-control bg-canvas px-0.5 transition-colors duration-100 motion-reduce:transition-none',
-        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent data-[state=checked]:bg-accent',
+        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-action data-[state=checked]:bg-action',
         className,
       )}
       {...props}

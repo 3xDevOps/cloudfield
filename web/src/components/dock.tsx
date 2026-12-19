@@ -348,7 +348,7 @@ export function Dock({
                     <span
                       data-tab-close
                       aria-hidden="true"
-                      className="mr-0.5 inline-flex size-[22px] shrink-0 items-center justify-center rounded-none text-muted transition-[background-color,color] duration-100 hover:bg-hover-chrome hover:text-text active:bg-hover-chrome motion-reduce:transition-none"
+                      className="mr-0.5 inline-flex size-[22px] shrink-0 items-center justify-center rounded-none text-muted transition-[background-color,color] duration-100 hover:bg-hover hover:text-text active:bg-selection motion-reduce:transition-none"
                     >
                       <X className="pointer-events-none size-4" />
                     </span>

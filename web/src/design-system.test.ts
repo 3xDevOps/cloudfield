@@ -26,7 +26,7 @@ type Rule = {
 const rules: Rule[] = [
   {
     name: 'type scale',
-    why: 'Use text-ui-xs, text-ui-sm, text-ui, text-prose or text-title; no other sizes.',
+    why: 'Use the steps in index.css (text-ui-xs, text-ui-sm, text-ui, text-prose, text-title, text-page-title, text-eyebrow); no other sizes.',
     pattern: /\btext-(?:xs|sm|base|lg|xl|[2-9]xl)\b|\btext-\[\d+(?:\.\d+)?(?:px|rem|em)\]/,
     legacy: [],
   },
@@ -82,6 +82,12 @@ const rules: Rule[] = [
     legacy: [],
   },
   {
+    name: 'retired tokens',
+    why: 'These tokens are gone and render nothing: secondary buttons keep their shadow on hover, titles are text-title, and swaps blur by --blur-swap.',
+    pattern: /\bshadow-button-hover\b|--title-size\b|\bfont-title\b|--blur-fade\b|\bduration-270\b/,
+    legacy: [],
+  },
+  {
     name: 'no group-has or peer-has',
     why: 'These compile to a :has() that is not the subject, which Chromium re-checks on DOM changes far from it; with one, a sidebar hover card restyled thousands of elements on every swap. Mark the target with a peer before it instead.',
     pattern: /\b(?:group|peer)-has-/,
@@ -132,6 +138,13 @@ function themeColours(selector: string): Record<string, string> {
   return Object.fromEntries([...themeBlock(selector).matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/gi)].map((m) => [m[1], m[2]]))
 }
 
+/** Fills written as a token over transparent, such as `--selection`, with that token and its share. */
+function themeMixes(selector: string): Record<string, [token: string, share: number]> {
+  return Object.fromEntries(
+    [...themeBlock(selector).matchAll(/--([\w-]+):\s*color-mix\(in srgb, var\(--([\w-]+)\) ([\d.]+)%, transparent\);/g)].map((m) => [m[1], [m[2], Number(m[3]) / 100]]),
+  )
+}
+
 /** `fg` at `alpha` composited over `bg`, as a `color-mix(..., transparent)` fill paints. */
 function over(fg: string, bg: string, alpha: number): string {
   const channel = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16)
@@ -155,7 +168,7 @@ const states = ['state-working', 'state-needs-you', 'state-failed', 'state-done'
 const agentHues = ['agent-claude', 'agent-pi', 'agent-omp', 'agent-cursor']
 const pairs: [fg: string, bg: string, min: number][] = [
   ...['text', 'text-muted'].flatMap((fg) =>
-    ['canvas', 'chrome', 'raised', 'hover', 'hover-chrome'].map((bg): [string, string, number] => [fg, bg, 4.5]),
+    ['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome'].map((bg): [string, string, number] => [fg, bg, 4.5]),
   ),
   ['text', 'selection', 4.5],
   ...['chrome', 'hover-chrome'].flatMap((bg): [string, string, number][] => [['text-recede', bg, 4.5], ['text-unread', bg, 4.5]]),
@@ -168,11 +181,12 @@ const pairs: [fg: string, bg: string, min: number][] = [
   ['on-failed', 'state-failed', 4.5],
   ['on-done', 'state-done', 4.5],
   ...[...states, 'diff-add', 'diff-del'].map((fg): [string, string, number] => [fg, 'canvas', 4.5]),
-  ...['canvas', 'raised', 'hover', 'hover-chrome'].map((bg): [string, string, number] => ['control-border', bg, 3]),
-  ...['canvas', 'chrome', 'raised', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['focus-ring', bg, 3]),
-  ['icon-faint', 'canvas', 3],
+  ...['canvas', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['control-border', bg, 3]),
+  ...['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['focus-ring', bg, 3]),
+  ['icon-faint', 'canvas', 4.5],
+  ['icon-faint', 'chrome', 4.5],
   ...agentHues.flatMap((agent) =>
-    ['canvas', 'chrome', 'raised', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => [agent, bg, 3]),
+    ['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => [agent, bg, 3]),
   ),
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): [string, string, number] => [`series-${n}`, 'canvas', 3]),
   ['series-other', 'canvas', 3],
@@ -184,10 +198,23 @@ describe.each([
   ['dark', '\\.dark'],
 ])('%s theme contrast', (_, selector) => {
   const colours = themeColours(selector)
+  const mixes = themeMixes(selector)
+  // A mixed fill is measured over both surfaces it lies on.
+  const painted = (token: string): string[] => {
+    const mix = mixes[token]
+    if (!mix) return [colours[token]]
+    return ['chrome', 'canvas'].map((bg) => over(colours[mix[0]], colours[bg], mix[1]))
+  }
   it.each(pairs)('%s on %s', (fg, bg, min) => {
-    expect(colours[fg], `--${fg} is not a hex colour in ${selector}`).toMatch(/^#/)
-    expect(colours[bg], `--${bg} is not a hex colour in ${selector}`).toMatch(/^#/)
-    expect(contrast(colours[fg], colours[bg])).toBeGreaterThanOrEqual(min)
+    for (const token of [fg, bg]) {
+      expect(colours[token] ?? mixes[token], `--${token} is neither a hex colour nor a mix over transparent in ${selector}`).toBeDefined()
+    }
+    for (const fill of painted(bg)) {
+      for (const ink of painted(fg)) expect(contrast(ink, fill)).toBeGreaterThanOrEqual(min)
+    }
+  })
+  it('acts in ink: the action colour is the text colour', () => {
+    expect(colours['accent-fill']).toBe(colours.text)
   })
   it.each(agentHues)('%s is no state, accent or primary colour', (agent) => {
     expect(reserved.map((token) => colours[token])).not.toContain(colours[agent])

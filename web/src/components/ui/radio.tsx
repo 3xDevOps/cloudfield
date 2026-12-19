@@ -15,12 +15,12 @@ export function Radio({ className, ...props }: React.ComponentProps<typeof Radio
         focusRing,
         coarseHitArea,
         'grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas transition-colors duration-100 motion-reduce:transition-none',
-        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent',
+        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-action',
         className,
       )}
       {...props}
     >
-      <RadioGroupPrimitive.Indicator className="size-2 rounded-full bg-accent" />
+      <RadioGroupPrimitive.Indicator className="size-2 rounded-full bg-action" />
     </RadioGroupPrimitive.Item>
   )
 }

@@ -315,7 +315,7 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
           <li
             key={w.id}
             aria-current={narrow && shown === w.id ? 'page' : undefined}
-            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 border-t border-seam/60 px-3 py-2 first:border-t-0 aria-[current]:bg-hover-chrome border-l-2 ${over ? 'border-l-state-failed' : 'border-l-transparent'}`}
+            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 border-t border-seam/60 px-3 py-2 first:border-t-0 aria-[current]:bg-selection border-l-2 ${over ? 'border-l-state-failed' : 'border-l-transparent'}`}
           >
             <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
             <Button

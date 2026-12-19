@@ -35,7 +35,7 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
           <InsetList>
             {changes.map((change) => (
               <li key={change.path}>
-                <label className="flex min-w-0 cursor-pointer items-start gap-2 px-2 py-1.5 hover:bg-hover-chrome">
+                <label className="flex min-w-0 cursor-pointer items-start gap-2 px-2 py-1.5 hover:bg-hover">
                   <Checkbox
                     className="mt-0.5"
                     checked={p.paths.includes(change.path)}

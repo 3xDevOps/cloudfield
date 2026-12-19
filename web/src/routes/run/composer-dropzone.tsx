@@ -27,7 +27,7 @@ export function DropOverlay({ count, refused, blocked, limit, compact }: { count
       className={cn('group/zone pointer-events-none absolute inset-0 z-10 flex animate-scrim-in items-center justify-center overflow-hidden rounded-composer border border-dashed border-control data-drag:border-accent motion-reduce:animate-none', compact ? 'bg-chrome' : 'bg-chrome/70')}
     >
       <span aria-hidden className="absolute inset-0 hidden bg-accent-soft group-data-drag/zone:block" />
-      <span className={cn('relative flex items-center gap-2 text-ui font-medium', !compact && 'flex-col rounded-panel border border-seam bg-raised px-4 py-3 shadow-overlay')}>
+      <span className={cn('relative flex items-center gap-2 text-ui font-medium', !compact && 'flex-col rounded-panel border border-transparent bg-raised px-4 py-3 shadow-overlay')}>
         {compact ? <Upload className="size-3.5 text-muted group-data-drag/zone:text-accent" /> : <DropIllustration />}
         <span role="status">{label}</span>
       </span>

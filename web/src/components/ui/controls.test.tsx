@@ -99,8 +99,9 @@ test('the variants paint the tokens the design system names', () => {
   )
   expect(screen.getByRole('button', { name: 'Primary' }).className).toContain('bg-action')
   const secondary = screen.getByRole('button', { name: 'Secondary' }).className
-  expect(secondary).toContain('bg-raised')
-  expect(secondary).toContain('hover:not-aria-disabled:bg-hover-chrome')
+  expect(secondary).toContain('bg-soft')
+  expect(secondary).toContain('shadow-button')
+  expect(secondary).toContain('hover:not-aria-disabled:bg-hover')
   const danger = screen.getByRole('button', { name: 'Danger' }).className
   expect(danger).toContain('bg-state-failed')
   expect(danger).toContain('text-on-failed')
@@ -174,7 +175,7 @@ test('a form field without help or error describes nothing', () => {
 test('fields are 28px on canvas, and 44px on a coarse pointer', () => {
   render(<Input aria-label="Name" />)
   const input = screen.getByRole('textbox', { name: 'Name' }).className
-  for (const token of ['h-7', 'coarse:h-11', 'bg-canvas', 'border-control', 'rounded-control']) {
+  for (const token of ['h-7', 'coarse:h-11', 'bg-canvas', 'shadow-field', 'rounded-control']) {
     expect(input).toContain(token)
   }
 })

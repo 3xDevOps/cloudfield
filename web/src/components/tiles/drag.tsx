@@ -268,7 +268,7 @@ export function TileDragLayer() {
         ref={chip}
         data-slot="drag-chip"
         style={{ maxWidth: (target?.tile.width ?? window.innerWidth) - 8 }}
-        className="fixed flex h-7 items-center gap-2 rounded-control border border-seam bg-raised px-2 text-ui font-medium shadow-overlay"
+        className="fixed flex h-7 items-center gap-2 rounded-control border border-transparent bg-raised px-2 text-ui font-medium shadow-overlay"
       >
         {named}
         {target && ActionIcon && (

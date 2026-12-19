@@ -448,7 +448,7 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
       <label className="mt-3 block text-ui-sm">
         Verification notes
         <textarea
-          className="mt-1 min-h-20 w-full rounded border border-control bg-canvas px-2 py-1 text-ui-sm"
+          className="mt-1 min-h-20 w-full rounded border border-transparent bg-canvas px-2 py-1 text-ui-sm shadow-field"
           value={notes}
           disabled={retaining}
           maxLength={4096}

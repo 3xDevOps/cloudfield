@@ -223,7 +223,7 @@ export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal 
   // Measure only distinct glyph/font variants, not cells; equal-advance glyphs
   // then share one span rather than expanding a dense buffer into a million boxes.
   const measure = element.ownerDocument.createElement('span')
-  measure.style.cssText = `position:absolute;visibility:hidden;white-space:pre;line-height:normal;letter-spacing:0;font-kerning:none;font-variant:${fontVariant};text-spacing-trim:${spacingTrim};`
+  measure.style.cssText = `position:absolute;visibility:hidden;white-space:pre;line-height:normal;letter-spacing:0;word-spacing:normal;font-kerning:none;font-variant:${fontVariant};text-spacing-trim:${spacingTrim};`
   measure.style.fontFamily = frozen.fontFamily
   measure.style.fontSize = `${frozen.fontSize}px`
   element.ownerDocument.body.append(measure)

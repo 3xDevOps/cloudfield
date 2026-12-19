@@ -3,7 +3,7 @@ import { TextSwap } from '@/components/ui/text-swap'
 import { fitLabel, useFileDrop } from '@/lib/file-drag'
 import { cn, focusRing } from '@/lib/utils'
 
-const sheet = 'absolute top-1 h-8 w-6.5 rounded-chip border border-seam bg-raised shadow-card transition-[translate,rotate] duration-glide ease-glide motion-reduce:transition-none'
+const sheet = 'absolute top-1 h-8 w-6.5 rounded-chip border border-transparent bg-raised shadow-card transition-[translate,rotate] duration-glide ease-glide motion-reduce:transition-none'
 
 /** Reads `data-drag` and `:hover` from an ancestor marked `group/zone`. */
 export function DropIllustration() {
@@ -11,7 +11,7 @@ export function DropIllustration() {
     <span aria-hidden className="relative flex h-9 w-14 shrink-0 justify-center">
       <span className={cn(sheet, 'left-1.5 -rotate-8 group-data-drag/zone:-translate-x-3.5 group-data-drag/zone:-translate-y-0.5 group-data-drag/zone:-rotate-12')} />
       <span className={cn(sheet, 'right-1.5 rotate-8 group-data-drag/zone:translate-x-3.5 group-data-drag/zone:-translate-y-0.5 group-data-drag/zone:rotate-12')} />
-      <span className="relative z-10 flex h-full w-8 items-center justify-center rounded-control border border-seam bg-raised shadow-card transition-[translate] duration-glide ease-glide group-[:hover:not(:disabled)]/zone:-translate-y-0.5 group-data-drag/zone:-translate-y-1.5 motion-reduce:transition-none">
+      <span className="relative z-10 flex h-full w-8 items-center justify-center rounded-control border border-transparent bg-raised shadow-card transition-[translate] duration-glide ease-glide group-[:hover:not(:disabled)]/zone:-translate-y-0.5 group-data-drag/zone:-translate-y-1.5 motion-reduce:transition-none">
         <Upload className="size-3.5 text-muted transition-colors group-[:hover:not(:disabled)]/zone:text-text group-data-drag/zone:animate-bob group-data-drag/zone:text-accent motion-reduce:transition-none motion-reduce:group-data-drag/zone:animate-none" />
       </span>
     </span>

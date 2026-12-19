@@ -113,7 +113,7 @@ export function SelectItem({
       data-slot="select-item"
       className={cn(
         focusRingInset,
-        'relative flex h-7 cursor-default items-center gap-2 rounded-control pr-8 pl-2 text-ui text-text transition-colors duration-100 select-none motion-reduce:transition-none coarse:h-11 data-[highlighted]:bg-hover-chrome data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'relative flex h-7 cursor-default items-center gap-2 rounded-control pr-8 pl-2 text-ui text-text transition-colors duration-100 select-none motion-reduce:transition-none coarse:h-11 data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         description !== undefined && 'h-auto min-h-7 py-1 coarse:h-auto coarse:min-h-11',
         className,
       )}

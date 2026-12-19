@@ -148,7 +148,7 @@ export function StepChip({ icon: Icon, tip, onOpen, href, children }: { icon: Lu
       <span className="truncate">{children}</span>
     </>
   )
-  const active = cn(focusRing, chip, 'cursor-pointer transition-colors hover:bg-hover-chrome')
+  const active = cn(focusRing, chip, 'cursor-pointer transition-colors hover:bg-hover')
   if (href) {
     return (
       <Tooltip content={tip}>
@@ -172,7 +172,7 @@ export function StepChipToggle({ open, hidden, onToggle }: { open: boolean; hidd
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className={cn(focusRing, 'inline-flex h-6 items-center rounded-control px-1.5 text-ui-xs text-muted transition-colors hover:bg-hover-chrome hover:text-text coarse:h-8')}
+      className={cn(focusRing, 'inline-flex h-6 items-center rounded-control px-1.5 text-ui-xs text-muted transition-colors hover:bg-hover hover:text-text coarse:h-8')}
     >
       {open ? 'Show less' : `+${hidden} more`}
     </button>

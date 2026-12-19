@@ -7,12 +7,15 @@ import { extendTailwindMerge } from 'tailwind-merge'
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      radius: ['chip', 'control', 'panel', 'composer'],
-      shadow: ['card', 'card-hover', 'button', 'button-hover', 'overlay', 'dialog', 'field-focus'],
+      radius: ['chip', 'thumb', 'control-sm', 'control', 'panel', 'card', 'composer', 'dialog'],
+      shadow: ['lit', 'sunk', 'panel', 'card', 'card-hover', 'button', 'thumb', 'keycap', 'field', 'field-hover', 'field-focus', 'field-invalid', 'overlay', 'dialog'],
       ease: ['hover', 'standard', 'enter', 'glide', 'press', 'pop', 'sheet', 'pulse'],
       animate: [
         'overlay-in',
         'fade-in',
+        'swap-in',
+        'toast-in',
+        'count-pop',
         'dialog-in',
         'scrim-in',
         'sheet-up',
@@ -23,6 +26,7 @@ const twMerge = extendTailwindMerge({
         'collapsible-down',
         'collapsible-up',
         'entrance',
+        'thinking',
         'skeleton-sweep',
         'progress-sweep',
         'pop-in',
@@ -31,7 +35,7 @@ const twMerge = extendTailwindMerge({
       ],
     },
     classGroups: {
-      'font-size': [{ text: ['ui-xs', 'ui-sm', 'ui', 'prose', 'title', 'avatar', 'stat'] }],
+      'font-size': [{ text: ['ui-xs', 'ui-sm', 'ui', 'prose', 'title', 'page-title', 'eyebrow', 'avatar', 'stat'] }],
       duration: [{ duration: ['instant', 'hover', 'press', 'release', 'popover', 'glide', 'expand', 'pulse'] }],
     },
   },
@@ -55,16 +59,17 @@ export const focusRingInset =
 /** A disclosure marker that turns as its body opens. */
 export const chevronTurn = 'transition-transform duration-200 ease-standard motion-reduce:transition-none'
 
-export const surface = 'rounded-panel border border-seam bg-raised text-text shadow-overlay'
+export const surface = 'rounded-panel border border-transparent bg-raised text-text shadow-overlay'
 
+/** The sky outline lies on the field's ring, so keyboard focus still shows at 3:1. */
 export const fieldFocus =
-  'focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent focus-visible:shadow-field-focus focus-visible:transition-none'
+  'focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-focus focus-visible:shadow-field-focus focus-visible:transition-none'
 
 /** Composed by `Input`, `Textarea`, `SelectTrigger` and `PopoverFieldTrigger`; only the sidebar's Search bar wears it by hand. */
 export const field = cn(
   fieldFocus,
-  'h-7 w-full rounded-control border border-control bg-canvas px-2 py-0 text-ui text-text coarse:h-11',
-  'placeholder:text-muted aria-[invalid=true]:border-state-failed',
+  'h-7 w-full rounded-control border border-transparent bg-canvas px-2 py-0 text-ui text-text shadow-field hover:shadow-field-hover coarse:h-11',
+  'placeholder:text-muted aria-[invalid=true]:shadow-field-invalid',
   'disabled:cursor-not-allowed disabled:opacity-50',
   'read-only:cursor-default read-only:bg-chrome read-only:text-muted',
 )

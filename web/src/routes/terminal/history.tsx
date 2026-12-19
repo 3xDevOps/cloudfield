@@ -702,7 +702,7 @@ export function TerminalHistory({
         }
       }}
     >
-      <div style={{ position: 'relative', height: totalHeight, minHeight: '100%', width, minWidth: '100%', fontFamily: frozen.fontFamily, fontSize, letterSpacing: frozen.letterSpacing * scale, lineHeight: `${cellHeight}px` }}>
+      <div style={{ position: 'relative', height: totalHeight, minHeight: '100%', width, minWidth: '100%', fontFamily: frozen.fontFamily, fontSize, letterSpacing: frozen.letterSpacing * scale, wordSpacing: 'normal', lineHeight: `${cellHeight}px` }}>
         {rows.filter((row) => row.index >= archiveStart && row.index < archiveEnd).map(({ index, line }) => (
           <div key={index} data-history-row={index} data-history-cursor={line.cursor}
             className={match === index ? 'bg-selection' : undefined}
