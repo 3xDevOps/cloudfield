@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMCheckoutRescueReadsAStoppedVMsWork kills a session VM with work in
@@ -199,5 +201,63 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 	}
 	if now, loadErr := h.e.load(key); loadErr != nil || now.WakeCount != src.WakeCount+1 {
 		t.Errorf("the session's wake count after its next start: %+v, %v, want %d", now, loadErr, src.WakeCount+1)
+	}
+}
+
+func TestKVMCheckoutRescueNamesOnlyTheDiskThatDidNotMount(t *testing.T) {
+	h := newCheckoutHost(t)
+	ctx := t.Context()
+	key := fmt.Sprintf("run-vmmount-%x", time.Now().Unix())
+	run := domain.RunID(key)
+	extra := domain.RepoKey(run, 1)
+	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), run) })
+	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
+	checkout := func(ws domain.WorkspaceID, id domain.RunID) string {
+		t.Helper()
+		path, _, err := h.git.CreateRunCheckoutAt(ctx, ws, id, h.workspace(t, ws, 10), "main", domain.DefaultBranchPrefix, "a task", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	spec := runtime.Spec{
+		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+		Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
+		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
+		WorktreeHostPath: checkout("wsmountmain", run), WorktreeMountPath: domain.PrimaryRepoPath, WorkingDir: domain.PrimaryRepoPath,
+		ExtraWorktrees: []runtime.Mount{{HostPath: checkout("wsmountextra", extra), ContainerPath: domain.ExtraReposRoot + "/extra"}},
+	}
+	if _, err := h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.start(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.end(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.e.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.CheckoutDisks) != 2 || rec.CheckoutDisks[1].Checkout.Key != string(extra) {
+		t.Fatalf("checkout disks: %+v", rec.CheckoutDisks)
+	}
+	// Clear the ext4 superblock in the test session's extra overlay.
+	path := rec.CheckoutDisks[1].Disk.Path
+	if out, err := exec.CommandContext(ctx, "qemu-io", "-f", "qcow2", "-c", "write -z 0 4096", path).CombinedOutput(); err != nil {
+		t.Fatalf("prepare unmountable checkout: %v: %s", err, out)
+	}
+	rt := &Runtime{vms: h.e}
+	err = rt.WithCheckoutRescue(ctx, runtime.ID(idPrefix+key), spec.Image, func(context.Context, uint64) error {
+		t.Error("the rescue offered a partial checkout set")
+		return nil
+	})
+	failed, ok := err.(*UnreadableCheckoutError)
+	if !ok || failed.Wake != rec.WakeCount || !slices.Equal(failed.Keys, []string{string(extra)}) {
+		t.Fatalf("rescue of two disks with one failed mount: %v", err)
+	}
+	if _, err = os.Stat(h.e.dir("rescue")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rescue folder after mount failure: %v", err)
 	}
 }
