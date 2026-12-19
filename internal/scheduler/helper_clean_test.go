@@ -37,6 +37,13 @@ func (e *testEnv) helperReports(t *testing.T, parent, child *domain.Run, key str
 		t.Fatal(err)
 	}
 	waitFor(t, "the report's publish", func() bool { return len(e.helperPublished()) == before+1 })
+	// The publish holds the subsession's lifecycle lock until it returns,
+	// and a look that finds it held starts no cleanup.
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child.ID]
+	e.sched.mu.Unlock()
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the publish
 	if handed {
 		// The inbox returns an earlier batch again until it is acknowledged.
 		_, token, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16)
@@ -105,6 +112,11 @@ func TestASubsessionsTreeIsRemovedOnceItsReportWasRead(t *testing.T) {
 	}
 	if state := e.sched.Sandbox(child.ID); state.State != protocol.SandboxNone {
 		t.Fatalf("sandbox of the subsession = %+v, want none", state)
+	}
+	// The removal is a release of a run with no sandbox of its own: it
+	// keeps no captured work.
+	if _, captured, err := e.db.ReleasedTree(t.Context(), child.ID); err != nil || captured {
+		t.Fatalf("release receipt of the subsession = %v, %v; want none", captured, err)
 	}
 	e.sched.mu.Lock()
 	host, entry := e.sched.runs[parent.ID], e.sched.runs[child.ID]
