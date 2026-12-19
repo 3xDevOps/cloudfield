@@ -1364,6 +1364,48 @@ func TestConnectorMarkReviewedNeedsReadyRun(t *testing.T) {
 	}
 }
 
+// aether_mark_reviewed with all closes the member's sessions without close
+// warnings and returns the warned ones; acknowledged with their ids, it
+// closes those.
+func TestConnectorMarkAllReviewed(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunReviewFinished] = func(raw json.RawMessage) (any, error) {
+		var p protocol.RunReviewFinishedParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if len(p.Close) == 0 {
+			return protocol.RunReviewFinishedResult{Others: 2, Runs: []protocol.RunReviewFinished{
+				{RunID: "run-1", Warnings: []protocol.CloseWarning{}},
+				{RunID: "run-2", Warnings: []protocol.CloseWarning{}},
+				{RunID: "run-3", Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningSubsessions, Detail: "1 subsession closes with it: run-4"}}},
+			}}, nil
+		}
+		res := protocol.RunReviewFinishedResult{}
+		for _, id := range p.Close {
+			res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: id, Closed: true})
+		}
+		return res, nil
+	}
+	cs := connectorSession(t, f, ScopeWrite)
+	text, out := run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete"})
+	if want := "Marked 2 complete. 1 have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose. 2 sessions of other members are not included."; text != want {
+		t.Fatalf("all = %q, want %q", text, want)
+	}
+	if warned := out["untrusted"].(map[string]any)["warned"].([]any); len(warned) != 1 || warned[0].(map[string]any)["run_id"] != "run-3" {
+		t.Fatalf("warned = %+v, want run-3", warned)
+	}
+	got := called(f, protocol.MethodRunReviewFinished)
+	if len(got) != 2 || got[0].params != `{}` || got[1].params != `{"close":["run-1","run-2"]}` || got[1].scope != ScopeWrite {
+		t.Fatalf("calls = %+v, want a check, then a close of the clean ones", got)
+	}
+	f.calls = nil
+	text, _ = run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete", "acknowledge": true, "run_ids": []string{"run-3"}})
+	if got := f.acted(); text != "Marked 1 complete." || got.params != `{"close":["run-3"],"acknowledge":["run-3"]}` {
+		t.Fatalf("acknowledged = %q, %+v", text, got)
+	}
+}
+
 // On a server that keeps a launch it has no room for, the launch tool asks
 // it to, says the launch waits with the server's refusal, and repeats to
 // the same waiting launch under its key.

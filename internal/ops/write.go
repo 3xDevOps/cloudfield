@@ -81,9 +81,11 @@ type answerInput struct {
 }
 
 type reviewInput struct {
-	RunID       string `json:"run_id"`
-	Action      string `json:"action"`
-	Acknowledge bool   `json:"acknowledge,omitempty"`
+	RunID       string   `json:"run_id,omitempty"`
+	Action      string   `json:"action"`
+	Acknowledge bool     `json:"acknowledge,omitempty"`
+	All         bool     `json:"all,omitempty"`
+	RunIDs      []string `json:"run_ids,omitempty"`
 }
 
 type decideInput struct {
@@ -104,7 +106,7 @@ type stopInput struct {
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
 
-const closeRule = " Refused with any close warnings; show them to the user, then retry with acknowledge true."
+const closeRule = " Refused on close warnings; show them to the user, then retry with acknowledge true."
 
 // killRule follows closeRule in the description of the op that kills.
 const killRule = " A kill without acknowledge is refused, with what it loses."
@@ -120,24 +122,25 @@ var writeOps = []Op{
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"aether_get_session with it later reads the message's state, such as accepted while delivery runs. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"aether_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
 		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays open and paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused, ended or no-sandbox session going again (an ended Background one as Standard), "+
 			"or a Standard session's stopped agent started on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
 	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
-		"Use this when the user has checked a session's reported success: complete accepts it and closes the session, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
+		"Use this when the user has checked a session's reported success: complete accepts and closes it, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
 		enum("action", protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet).hints(true, false).
-		offer(TierConfirmed).behindAccess().
-		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview),
+		offer(TierConfirmed).behindAccess().hide(Assistant, "all", "run_ids").
+		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview).
+		onConnector(" all takes every own one; warned ones come back for run_ids.", protocol.MethodRunReviewFinished),
 }
 
 var controlOps = []Op{
@@ -990,6 +993,9 @@ func pauseRun(method, did string) func(context.Context, calls, runIDInput) (stri
 // markReviewed completes only a run whose reported success awaits review:
 // run.review complete closes any live run, which is control's to do.
 func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
+	if in.All {
+		return markAllReviewed(ctx, c, in)
+	}
 	if in.Action == protocol.RunReviewComplete {
 		r, err := getRunRecord(ctx, c.read, in.RunID)
 		if err != nil {
@@ -1004,6 +1010,64 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 		}
 	}
 	return runAction(ctx, c, protocol.MethodRunReview, in.RunID, "Marked reviewed ("+in.Action+")", protocol.RunReviewParams{RunID: in.RunID, Action: in.Action})
+}
+
+// markAllReviewed completes the caller's own sessions in Finished: review
+// without close warnings and returns the warned ones; acknowledged, it
+// closes run_ids, warned or not. The server checks each again as it closes.
+func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
+	if in.Action != protocol.RunReviewComplete || in.RunID != "" {
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all takes action complete and no run_id"}
+	}
+	p := protocol.RunReviewFinishedParams{Close: in.RunIDs}
+	var warned []protocol.RunReviewFinished
+	others := 0
+	if in.Acknowledge {
+		if len(in.RunIDs) == 0 {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with acknowledge closes run_ids, the warned sessions the user chose; none were given"}
+		}
+		p.Acknowledge = in.RunIDs
+	} else {
+		var check protocol.RunReviewFinishedResult
+		if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{}, &check); err != nil {
+			return "", nil, err
+		}
+		others = check.Others
+		p.Close = nil
+		for _, row := range check.Runs {
+			if row.Error != nil || len(row.Warnings) > 0 {
+				warned = append(warned, row)
+			} else {
+				p.Close = append(p.Close, row.RunID)
+			}
+		}
+	}
+	res := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
+	if len(p.Close) > 0 {
+		if err := c.act(ctx, protocol.MethodRunReviewFinished, p, &res); err != nil {
+			return "", nil, err
+		}
+	}
+	closed, failed := []string{}, []protocol.RunReviewFinished{}
+	for _, row := range res.Runs {
+		if row.Closed {
+			closed = append(closed, row.RunID)
+		} else {
+			failed = append(failed, row)
+		}
+	}
+	said := fmt.Sprintf("Marked %d complete.", len(closed))
+	if len(failed) > 0 {
+		said += fmt.Sprintf(" %d were not closed; their errors are under untrusted.not_closed.", len(failed))
+	}
+	if len(warned) > 0 {
+		said += fmt.Sprintf(" %d have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose.", len(warned))
+	}
+	if others > 0 {
+		said += fmt.Sprintf(" %d sessions of other members are not included.", others)
+	}
+	return said, map[string]any{"closed": closed, "others": others,
+		"untrusted": map[string]any{"not_closed": failed, "warned": warned}}, nil
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.

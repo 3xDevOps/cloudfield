@@ -943,6 +943,14 @@ for a stop without `outcome`, until the call repeats with
 affects first. A stop without `outcome` and without `acknowledge` is refused
 whether or not the session has warnings: `killing session <id> ends it
 abandoned: ...` says what a kill loses and names the pause.
+
+`aether_mark_reviewed` with `all: true` and `action: complete` is
+[Mark all complete](watches.md#mark-all-complete): it completes every one of
+your own sessions in Finished: review that has no close warning, and lists
+the rest under `untrusted.warned` with their warnings. To close some of those
+anyway, call it again with `all: true`, `acknowledge: true` and their ids in
+`run_ids`. The Cloudfield Assistant does not offer `all`; it marks sessions
+complete one at a time.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.
