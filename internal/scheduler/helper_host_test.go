@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -334,13 +335,17 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 	}
 	rt.mu.Unlock()
 	tree := string(child.ID)
+	var unreachable atomic.Bool
 	vms.guest.mu.Lock()
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
-		if call == "park "+tree {
-			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+		switch {
+		case call != "park "+tree:
+			return nil
+		case unreachable.Load():
+			return status.Error(codes.Unavailable, "the guest does not answer")
 		}
-		return nil
+		return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 	}
 	vms.guest.mu.Unlock()
 
@@ -363,8 +368,15 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 			t.Fatalf("the session's end after try %d = %+v, want it to wait with that many tries counted for the subsession", try, end)
 		}
 	}
+	// With the tries spent, a park that does not reach the guest is still
+	// no refusal: nothing is left behind for it.
+	unreachable.Store(true)
+	if end := e.endAgain(t, parent.ID); end == nil || end.Unsaved != captureTries {
+		t.Fatalf("the session's end after a park that did not reach the guest = %+v, want it to wait", end)
+	}
+	unreachable.Store(false)
 	if got := vms.guest.made(); slices.Contains(got, "park-discard "+tree) {
-		t.Fatalf("guest calls before the tries are spent = %v, want no park that leaves files behind", got)
+		t.Fatalf("guest calls before the guest refuses with the tries spent = %v, want no park that leaves files behind", got)
 	}
 	sub := e.subscribe(t)
 	e.endAgain(t, parent.ID)
@@ -388,12 +400,16 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
+	var unreachable atomic.Bool
 	rt.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-		if slices.Contains(argv, helperCommitScript) {
-			return 128, "fatal: Unable to create index.lock: File exists", nil
+		switch {
+		case !slices.Contains(argv, helperCommitScript):
+			return 0, "", nil
+		case unreachable.Load():
+			return 0, "", status.Error(codes.Unavailable, "the guest does not answer")
 		}
-		return 0, "", nil
+		return 128, "fatal: Unable to create index.lock: File exists", nil
 	}
 	rt.mu.Unlock()
 	calls := len(vms.guest.made())
@@ -415,8 +431,15 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 			t.Fatalf("the session's end after try %d = %+v, want it to wait with that many tries counted", try, end)
 		}
 	}
+	// With the tries spent, a commit that does not reach the guest is
+	// still no refusal: the tree is not parked without it.
+	unreachable.Store(true)
+	if end = e.endAgain(t, parent.ID); end == nil || end.Unsaved != captureTries {
+		t.Fatalf("the session's end after a commit that did not reach the guest = %+v, want it to wait", end)
+	}
+	unreachable.Store(false)
 	if got := vms.guest.made()[calls:]; len(got) != 0 {
-		t.Fatalf("guest calls before the tries are spent = %v, want none", got)
+		t.Fatalf("guest calls before git refuses with the tries spent = %v, want none", got)
 	}
 	e.endAgain(t, parent.ID)
 	if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got, want) {
@@ -467,11 +490,12 @@ func TestALaterTrySaysWhatAnEarlierParkLeftBehind(t *testing.T) {
 }
 
 // A try in which the guest was not reached, at the commit or at the park,
-// is not one of those a saving end has: after six of them, the guest's
-// first refusal still holds the end and leaves nothing behind.
+// or in which it gave up starting the commit, is not one of those a saving
+// end has: after six of them, the guest's first refusal still holds the
+// end and leaves nothing behind.
 func TestATryThatDidNotReachTheGuestSpendsNoneOfASavingEndsTries(t *testing.T) {
 	t.Parallel()
-	for _, at := range []string{"commit", "park"} {
+	for _, at := range []string{"commit", "start", "park"} {
 		t.Run(at, func(t *testing.T) {
 			t.Parallel()
 			e, rt, vms, parent, child := withHelper(t)
@@ -480,8 +504,14 @@ func TestATryThatDidNotReachTheGuestSpendsNoneOfASavingEndsTries(t *testing.T) {
 			unreachable := status.Error(codes.Unavailable, "the guest does not answer")
 			rt.mu.Lock()
 			rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-				if at == "commit" && slices.Contains(argv, helperCommitScript) && !refuses.Load() {
+				switch {
+				case !slices.Contains(argv, helperCommitScript) || refuses.Load():
+				case at == "commit":
 					return 0, "", unreachable
+				case at == "start":
+					// As the VM runtime returns a helper's command the guest
+					// gave up starting.
+					return 0, "", fmt.Errorf("vm runtime: exec: %w", &guest.StartError{Code: 126, TimedOut: true, Err: errors.New("guest: the program did not start within 10s")})
 				}
 				return 0, "", nil
 			}
@@ -513,6 +543,27 @@ func TestATryThatDidNotReachTheGuestSpendsNoneOfASavingEndsTries(t *testing.T) {
 				t.Fatalf("guest calls = %v, want no park that leaves files behind", got)
 			}
 		})
+	}
+}
+
+// While a server that starts has not taken up a session yet, the end of a
+// subsession beside it waits: the place is not closed as beside a session
+// whose VM runs no more.
+func TestAnEndBesideASessionNotTakenUpYetWaits(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[parent.ID]
+	delete(e.sched.runs, parent.ID)
+	e.sched.leftHelpers = map[domain.RunID][]domain.RunID{parent.ID: {child.ID}}
+	e.sched.mu.Unlock()
+	calls := len(vms.guest.made())
+	err := e.sched.endHelper(t.Context(), child.ID)
+	e.sched.mu.Lock()
+	e.sched.runs[parent.ID], e.sched.leftHelpers = entry, nil
+	e.sched.mu.Unlock()
+	if slot := e.slot(t, child.ID); err == nil || !strings.Contains(err.Error(), "is not taken up yet") || slot.State != store.HelperPlaced || len(vms.guest.made()) != calls {
+		t.Fatalf("end = %v, slot = %+v, guest calls = %v; want the end refused with the place as it was", err, slot, vms.guest.made()[calls:])
 	}
 }
 
