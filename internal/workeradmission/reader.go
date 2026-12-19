@@ -36,11 +36,14 @@ import (
 
 // State is what must survive a restart. Bound is the newest head the reader
 // authenticated as current, which can be ahead of View when its bytes were
-// missing or unusable; MinRevision is the lowest revision a view may have.
+// missing or unusable, and BoundScope the scope it was bound under: a head
+// for another scope needs a newer revision. MinRevision is the lowest
+// revision a view may have.
 type State struct {
 	Scope        Scope
 	View         *View
 	Bound        Head
+	BoundScope   Scope
 	MinRevision  uint64
 	NeedLiveRead bool
 }
@@ -74,8 +77,10 @@ type Request struct {
 type Kind uint8
 
 const (
-	// Current binds Head to the request; View is nil when its bytes could
-	// not be fetched or verified.
+	// Current binds Head to the request. View is nil when its bytes could
+	// not be fetched or verified, which never opens admission: for a head
+	// already installed the caller passes the installed view again after
+	// rechecking it.
 	Current Kind = iota + 1
 	// Superseded carries MinRevision only.
 	Superseded
@@ -225,10 +230,12 @@ func (r *Reader) Apply(resp Response) error {
 			return fmt.Errorf("%w: empty head", ErrInvalidView)
 		case h.Revision < next.MinRevision || h.Issuance < next.Bound.Issuance:
 			return fmt.Errorf("%w: head %d/%d", ErrStale, h.Revision, h.Issuance)
+		case next.Bound != (Head{}) && h.Revision == next.Bound.Revision && next.BoundScope != r.cfg.Scope:
+			return fmt.Errorf("%w: revision %d was bound under another scope", ErrConflict, h.Revision)
 		case h.Issuance == next.Bound.Issuance && h != next.Bound:
 			return fmt.Errorf("%w: issuance %d was bound to other bytes", ErrConflict, h.Issuance)
 		}
-		next.MinRevision, next.Bound = h.Revision, h
+		next.MinRevision, next.Bound, next.BoundScope = h.Revision, h, r.cfg.Scope
 		var v *View
 		if v, payloadErr = r.payload(resp.View, h, now); payloadErr == nil {
 			next.View, next.NeedLiveRead = v, false
@@ -249,14 +256,11 @@ func (r *Reader) Apply(resp Response) error {
 }
 
 func (r *Reader) payload(v *View, h Head, now time.Time) (*View, error) {
-	cur := r.st.View
-	same := cur != nil && cur.Head == h
 	if v == nil {
-		if same {
-			return cur, nil
-		}
 		return nil, ErrNoPayload
 	}
+	cur := r.st.View
+	same := cur != nil && cur.Head == h
 	if err := v.check(r.cfg.Scope, h, now); err != nil {
 		return nil, err
 	}
@@ -340,10 +344,11 @@ func (r *Reader) Review(a Admission) (residentOnly bool, err error) {
 }
 
 // RefreshDue reports whether a fresh read is owed: admission is closed or the
-// installed view has reached RenewAfter.
+// installed view has reached RenewAfter or left its signed life.
 func (r *Reader) RefreshDue() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	v := r.st.View
-	return !r.live || v == nil || !r.cfg.Now().Before(v.IssuedAt.Add(RenewAfter))
+	now := r.cfg.Now()
+	return !r.live || v == nil || !v.covers(now) || !now.Before(v.IssuedAt.Add(RenewAfter))
 }

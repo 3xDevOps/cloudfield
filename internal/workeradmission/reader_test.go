@@ -217,7 +217,7 @@ func TestRestartIsClosedUntilACurrentRead(t *testing.T) {
 	wantErr(t, h.current(head(6, 11, 9), view(head(6, 11, 9), entry("w3", Assign, 5))), ErrStale)
 	h.wantAdmit("w1", ErrNoLiveRead)
 
-	if err := h.current(h712, nil); err != nil {
+	if err := h.current(h712, v712()); err != nil {
 		t.Fatalf("unchanged head: %v", err)
 	}
 	h.wantAdmit("w1", nil)
@@ -426,7 +426,7 @@ func TestOnlyTheMatchingAuthenticatedAnswerCounts(t *testing.T) {
 		h.install(v712())
 		req := h.begin()
 		resp := answer(req, Current)
-		resp.Head = h712
+		resp.Head, resp.View = h712, v712()
 		if err := h.r.Apply(resp); err != nil {
 			t.Fatal(err)
 		}
@@ -644,10 +644,167 @@ func TestOfflineWindowEndsWithTheViewAndKeepsLinks(t *testing.T) {
 		t.Fatalf("Review after expiry = %v, %v; expiry alone keeps a checked link", only, err)
 	}
 
-	if err := h.current(h712, nil); err != nil {
+	wantErr(t, h.current(h712, v712()), ErrExpired)
+	h.wantAdmit("w2", ErrNoLiveRead)
+	if only, err := h.r.Review(a); err != nil || only {
+		t.Fatalf("Review after a read of the expired head = %v, %v", only, err)
+	}
+}
+
+func TestRefreshIsDueAtExpiryOfAShortLife(t *testing.T) {
+	h := newHarness(t)
+	short := v712()
+	short.ExpiresAt = t0.Add(6 * time.Hour)
+	h.install(short)
+	a, err := h.admit("w1")
+	if err != nil {
 		t.Fatal(err)
 	}
-	h.wantAdmit("w2", ErrExpired)
+
+	h.now = t0.Add(6*time.Hour - time.Nanosecond)
+	if h.r.RefreshDue() {
+		t.Fatal("not due inside a life shorter than the renewal age")
+	}
+	h.wantAdmit("w1", nil)
+
+	h.now = t0.Add(6 * time.Hour)
+	if !h.r.RefreshDue() {
+		t.Fatal("due at expiry")
+	}
+	h.wantAdmit("w1", ErrExpired)
+	if only, err := h.r.Review(a); err != nil || only {
+		t.Fatalf("Review at expiry = %v, %v; expiry alone keeps a checked link", only, err)
+	}
+}
+
+func TestHeadWithoutBytesNeverReopens(t *testing.T) {
+	h := newHarness(t)
+	h.install(v712())
+	if err := h.unconfirmed(); err != nil {
+		t.Fatal(err)
+	}
+
+	wantErr(t, h.current(h712, nil), ErrNoPayload)
+	h.wantAdmit("w1", ErrRecoveryUnconfirmed)
+	h.restart()
+	wantErr(t, h.current(h712, nil), ErrNoPayload)
+	h.wantAdmit("w1", ErrRecoveryUnconfirmed)
+	if got := h.store.st; !got.NeedLiveRead || got.Bound != h712 || got.MinRevision != 7 || !got.View.ExpiresAt.Equal(t0.Add(MaxLife)) {
+		t.Fatalf("stored %+v, want the hold, the marks and the original life kept", got)
+	}
+
+	if err := h.current(h712, v712()); err != nil {
+		t.Fatalf("the rechecked installed view: %v", err)
+	}
+	h.wantAdmit("w1", nil)
+
+	t.Run("no hold", func(t *testing.T) {
+		h := newHarness(t)
+		h.install(v712())
+		wantErr(t, h.current(h712, nil), ErrNoPayload)
+		h.wantAdmit("w1", ErrNoLiveRead)
+		h.restart()
+		wantErr(t, h.current(h712, nil), ErrNoPayload)
+		h.wantAdmit("w1", ErrNoLiveRead)
+	})
+
+	t.Run("a lost channel still leaves admission open", func(t *testing.T) {
+		h := newHarness(t)
+		h.install(v712())
+		h.r.Abandon(h.begin().Channel)
+		h.wantAdmit("w1", nil)
+	})
+}
+
+func TestScopeChangeNeedsANewRevision(t *testing.T) {
+	next := scope
+	next.Epoch = 4
+	reopen := func(t *testing.T, h *harness) {
+		t.Helper()
+		r, err := New(h.config(next))
+		if err != nil {
+			t.Fatalf("New at epoch 4: %v", err)
+		}
+		h.r = r
+	}
+	answer4 := func(h *harness, kind Kind) Response {
+		resp := answer(h.begin(), kind)
+		resp.Scope = next
+		return resp
+	}
+	current4 := func(h *harness, hd Head) error {
+		e := entry("w1", Assign, 6)
+		e.OrderEpoch = 4
+		v := view(hd, e)
+		v.Scope = next
+		resp := answer4(h, Current)
+		resp.Head, resp.View = hd, v
+		return h.r.Apply(resp)
+	}
+	admit4 := func(h *harness) error {
+		c := candidate("w1", Assign, 6)
+		c.Controller, c.OrderEpoch = next, 4
+		_, err := h.r.Admit(c)
+		return err
+	}
+
+	t.Run("across a recovery hold and restart", func(t *testing.T) {
+		h := newHarness(t)
+		h.install(v712())
+		reopen(t, h)
+		if err := h.r.Apply(answer4(h, RecoveryUnconfirmed)); err != nil {
+			t.Fatal(err)
+		}
+		reopen(t, h)
+
+		wantErr(t, current4(h, head(7, 13, 6)), ErrConflict)
+		wantErr(t, admit4(h), ErrRecoveryUnconfirmed)
+		if err := current4(h, head(8, 14, 7)); err != nil {
+			t.Fatalf("8/14 at the new epoch: %v", err)
+		}
+		if err := admit4(h); err != nil {
+			t.Fatalf("Admit at the new epoch: %v", err)
+		}
+		if err := current4(h, head(8, 15, 8)); err != nil {
+			t.Fatalf("re-signing the same facts in the same scope: %v", err)
+		}
+	})
+
+	t.Run("bound head whose bytes were missing", func(t *testing.T) {
+		h := newHarness(t)
+		h.install(v712())
+		wantErr(t, h.current(h813, nil), ErrNoPayload)
+		reopen(t, h)
+		wantErr(t, current4(h, head(8, 14, 7)), ErrConflict)
+		wantErr(t, current4(h, h813), ErrConflict)
+		if err := current4(h, head(9, 15, 8)); err != nil {
+			t.Fatalf("9/15 at the new epoch: %v", err)
+		}
+	})
+
+	t.Run("a higher floor already covers the change", func(t *testing.T) {
+		h := newHarness(t)
+		h.install(v712())
+		if err := h.superseded(9); err != nil {
+			t.Fatal(err)
+		}
+		reopen(t, h)
+		if err := current4(h, head(9, 13, 6)); err != nil {
+			t.Fatalf("9/13 at the new epoch: %v", err)
+		}
+		if h.store.st.MinRevision != 9 {
+			t.Fatalf("floor %d, want 9", h.store.st.MinRevision)
+		}
+	})
+
+	t.Run("highest revision does not wrap", func(t *testing.T) {
+		h := newHarness(t)
+		top := head(^uint64(0), 12, 1)
+		h.install(view(top, entry("w1", Assign, 5)))
+		reopen(t, h)
+		wantErr(t, current4(h, head(^uint64(0), 13, 6)), ErrConflict)
+		wantErr(t, current4(h, head(0, 14, 7)), ErrStale)
+	})
 }
 
 // An Apply is held inside its write with the lock taken while the clock moves
@@ -675,7 +832,7 @@ func TestTimeIsReadUnderTheLockAfterAnyWait(t *testing.T) {
 	h.r.RefreshDue()
 
 	resp := answer(h.begin(), Current)
-	resp.Head = h712
+	resp.Head, resp.View = h712, v712()
 	entered, release := make(chan struct{}), make(chan struct{})
 	h.store.onSave = func() {
 		close(entered)
@@ -683,7 +840,11 @@ func TestTimeIsReadUnderTheLockAfterAnyWait(t *testing.T) {
 	}
 	applied, admitted := make(chan error, 1), make(chan error, 1)
 	go func() { applied <- h.r.Apply(resp) }()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-applied:
+		t.Fatalf("Apply returned before its write: %v", err)
+	}
 	go func() {
 		_, admitErr := h.r.Admit(candidate("w1", Assign, 5))
 		admitted <- admitErr
@@ -796,7 +957,7 @@ func TestStoredScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp := Response{Channel: req.Channel, Peer: pinned, Nonce: req.Nonce, Scope: next, Kind: Current, Head: h712}
-	wantErr(t, r.Apply(resp), ErrNoPayload)
+	wantErr(t, r.Apply(resp), ErrConflict)
 	c := candidate("w1", Assign, 5)
 	c.Controller = next
 	_, err = r.Admit(c)
