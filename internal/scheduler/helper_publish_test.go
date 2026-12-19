@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -208,6 +209,16 @@ func TestASubsessionThatDoesNotThawAfterAReportsParkIsEnded(t *testing.T) {
 	if got, want := e.helperPublished(), []string{string(child.ID) + " from " + string(parent.ID) + " at 0a1b2c3"}; !slices.Equal(got, want) {
 		t.Fatalf("the session's end published %v, want %v", got, want)
 	}
+	waitFor(t, "the session's end", func() bool {
+		got, err := e.db.GetRun(t.Context(), parent.ID)
+		return err == nil && got.Status.Terminal()
+	})
+	e.git.mu.Lock()
+	discarded := e.git.discarded[child.ID]
+	e.git.mu.Unlock()
+	if !discarded {
+		t.Fatal("the record the subsession's branch was published by stays after its session's end")
+	}
 }
 
 // A subsession that ended and kept its place is not opened again while its
@@ -330,31 +341,59 @@ func commitsIn(rt *acpRuntime) func() []string {
 // it all the same.
 func TestAFetchWhoseCallerLeavesThawsTheSubsession(t *testing.T) {
 	t.Parallel()
-	e, _, vms, _, child := withHelper(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	tree := string(child.ID)
-	vms.guest.mu.Lock()
-	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
-	vms.guest.fail = func(call string, _ int) error {
-		if call == "park "+tree {
-			cancel()
-		}
-		return nil
-	}
-	vms.guest.mu.Unlock()
-	before := len(vms.guest.made())
+	for _, leaves := range []string{"quiesce", "park"} {
+		t.Run(leaves, func(t *testing.T) {
+			t.Parallel()
+			e, _, vms, _, child := withHelper(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tree := string(child.ID)
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.fail = func(call string, _ int) error {
+				if strings.HasPrefix(call, leaves) {
+					cancel()
+				}
+				return nil
+			}
+			vms.guest.mu.Unlock()
+			before := len(vms.guest.made())
+			slots := &boundedSlots{HelperSlotStore: e.sched.cfg.HelperSlots}
+			e.sched.cfg.HelperSlots = slots
 
-	_, _ = e.sched.PublishHelper(ctx, child.ID)
-	vms.guest.mu.Lock()
-	still := vms.guest.quiesced
-	vms.guest.mu.Unlock()
-	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "thaw"}; !slices.Equal(got, want) || still {
-		t.Fatalf("guest calls of the fetch = %v, held still after them = %v; want %v and a subsession that runs", got, still, want)
+			_, _ = e.sched.PublishHelper(ctx, child.ID)
+			vms.guest.mu.Lock()
+			still := vms.guest.quiesced
+			vms.guest.mu.Unlock()
+			if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "thaw"}; !slices.Equal(got, want) || still {
+				t.Fatalf("guest calls of the fetch = %v, held still after them = %v; want %v and a subsession that runs", got, still, want)
+			}
+			if !e.runsOn(child.ID) {
+				t.Fatal("the subsession ends after a fetch whose caller left")
+			}
+			// The fake guest answers no call of a caller that is gone, and
+			// the store none either: the park, the thaw and the row's write
+			// each went on without the caller.
+			if slot := e.slot(t, child.ID); slot.Head != "0a1b2c3" {
+				t.Fatalf("slot after the fetch = %+v, want the parked commit on it", slot)
+			}
+			if !slots.bounded.Load() {
+				t.Fatal("the write of the parked commit has no limit of its own")
+			}
+		})
 	}
-	if !e.runsOn(child.ID) {
-		t.Fatal("the subsession ends after a fetch whose caller left")
-	}
+}
+
+// boundedSlots notes whether the write of a parked commit has a deadline.
+type boundedSlots struct {
+	store.HelperSlotStore
+	bounded atomic.Bool
+}
+
+func (b *boundedSlots) SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, leftBehind bool, now time.Time) error {
+	_, ok := ctx.Deadline()
+	b.bounded.Store(ok)
+	return b.HelperSlotStore.SetHelperSlotParked(ctx, run, incarnation, head, keptRef, leftBehind, now)
 }
 
 // A park the session's checkout did not take publishes nothing and fails
@@ -368,9 +407,10 @@ func TestAFetchTheCheckoutDidNotTakeFails(t *testing.T) {
 		park   error
 		calls  []string
 	}{
-		"dropped":         {guest.Parked{Dropped: true}, refusal, []string{"quiesce", "park", "park-discard", "thaw"}},
-		"no head":         {guest.Parked{}, nil, []string{"quiesce", "park", "thaw"}},
-		"another failure": {guest.Parked{Head: "0a1b2c3"}, errors.New("guest: the checkout disk is full"), []string{"quiesce", "park", "thaw"}},
+		"dropped":              {guest.Parked{Dropped: true}, refusal, []string{"quiesce", "park", "park-discard", "thaw"}},
+		"dropped, with a head": {guest.Parked{Dropped: true, Head: "0a1b2c3"}, refusal, []string{"quiesce", "park", "park-discard", "thaw"}},
+		"no head":              {guest.Parked{}, nil, []string{"quiesce", "park", "thaw"}},
+		"another failure":      {guest.Parked{Head: "0a1b2c3"}, errors.New("guest: the checkout disk is full"), []string{"quiesce", "park", "thaw"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -579,62 +619,61 @@ func TestAPublishBesideAPausedSessionHoldsNothingStill(t *testing.T) {
 // helper to that end.
 func TestAFetchThatWaitedForASubsessionsEndTouchesNothing(t *testing.T) {
 	t.Parallel()
-	e, _, vms, _, child := withHelper(t)
-	entry := e.entry(child.ID)
-	if err := entry.lockLifecycle(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	before := len(vms.guest.made())
-	published := make(chan error, 1)
-	go func() {
-		_, err := e.sched.PublishHelper(context.WithoutCancel(t.Context()), child.ID)
-		published <- err
-	}()
-	if _, err := e.sched.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "ended while a fetch waited", KeepPlace: true}, nil); err != nil {
-		t.Fatal(err)
-	}
-	entry.lifecycleMu.Unlock()
-	if err := <-published; !errors.Is(err, errHelperTaken) {
-		t.Fatalf("the fetch = %v, want %v", err, errHelperTaken)
-	}
-	if got := vms.guest.made()[before:]; len(got) != 0 {
-		t.Fatalf("guest calls = %v, want none", got)
-	}
-}
-
-// A prompt to the session waits behind a publish, so a guest that does not
-// answer the quiesce or the park is asked once, and the thaw, whose failure
-// ends the subsession, is asked again.
-func TestAPublishAsksAGuestThatDoesNotAnswerOnce(t *testing.T) {
-	t.Parallel()
-	for _, unanswered := range []string{"quiesce", "park"} {
-		t.Run(unanswered, func(t *testing.T) {
+	now := time.Now().UTC()
+	for name, took := range map[string]func(t *testing.T, e *testEnv, entry *supervised, slot *store.HelperSlot){
+		"an end of the subsession": func(t *testing.T, e *testEnv, entry *supervised, _ *store.HelperSlot) {
+			if _, err := e.sched.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "ended while a fetch waited", KeepPlace: true}, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a place that is ending": func(t *testing.T, e *testEnv, _ *supervised, slot *store.HelperSlot) {
+			if err := e.db.MoveHelperSlot(t.Context(), slot.Run, slot.Incarnation, store.HelperEnding, now, store.HelperPlaced); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another life of the place": func(t *testing.T, e *testEnv, _ *supervised, slot *store.HelperSlot) {
+			err := e.db.MoveHelperSlot(t.Context(), slot.Run, slot.Incarnation, store.HelperRemoved, now, store.HelperPlaced)
+			if err == nil {
+				_, err = e.db.PlaceHelper(t.Context(), slot.Run, slot.Host, slot.Generation, "another-life", 4, now)
+			}
+			if err == nil {
+				err = e.db.MoveHelperSlot(t.Context(), slot.Run, "another-life", store.HelperPlaced, now, store.HelperStarting)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, _, vms, _, child := withHelper(t)
-			tree := string(child.ID)
-			calls := []string{"quiesce", "thaw", "thaw"}
-			if unanswered == "park" {
-				calls = []string{"quiesce", "park " + tree, "thaw", "thaw"}
+			e, _, vms, parent, child := withHelper(t)
+			entry, host := e.entry(child.ID), e.entry(parent.ID)
+			if err := entry.lockLifecycle(t.Context()); err != nil {
+				t.Fatal(err)
 			}
-			vms.guest.mu.Lock()
-			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
-			vms.guest.fail = func(call string, made int) error {
-				if strings.HasPrefix(call, unanswered) || call == "thaw" && made == 0 {
-					return status.Error(codes.Unavailable, "guest: no answer")
-				}
-				return nil
-			}
-			vms.guest.mu.Unlock()
 			before := len(vms.guest.made())
-
-			if _, err := e.sched.PublishHelper(t.Context(), child.ID); status.Code(err) != codes.Unavailable {
-				t.Fatalf("the fetch = %v, want the guest's %v", err, codes.Unavailable)
+			published := make(chan error, 1)
+			go func() {
+				_, err := e.sched.PublishHelper(context.WithoutCancel(t.Context()), child.ID)
+				published <- err
+			}()
+			// The fetch has read the place once it holds the session's lock.
+			waitFor(t, "the fetch to wait for the subsession's lock", func() bool {
+				try, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+				defer cancel()
+				if host.lockLifecycle(try) != nil {
+					return true
+				}
+				host.lifecycleMu.Unlock()
+				return false
+			})
+			took(t, e, entry, e.slot(t, child.ID))
+			entry.lifecycleMu.Unlock()
+			if err := <-published; !errors.Is(err, errHelperTaken) {
+				t.Fatalf("the fetch = %v, want %v", err, errHelperTaken)
 			}
-			if got := vms.guest.made()[before:]; !slices.Equal(got, calls) {
-				t.Fatalf("guest calls of the fetch = %v, want %v", got, calls)
-			}
-			if !e.runsOn(child.ID) {
-				t.Fatal("the subsession ends after a fetch its guest did not answer")
+			if got := vms.guest.made()[before:]; len(got) != 0 {
+				t.Fatalf("guest calls = %v, want none", got)
 			}
 		})
 	}

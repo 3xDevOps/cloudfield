@@ -190,7 +190,10 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	if parked.Dropped || parked.Head == "" {
 		return fmt.Errorf("the checkout of session %s did not take the subsession's branch", slot.Host)
 	}
-	if err = slots.SetHelperSlotParked(held, slot.Run, slot.Incarnation, parked.Head, parked.Kept, false, ender.now()); err != nil {
+	record, cancel := context.WithTimeout(held, ender.limits.Reach)
+	err = slots.SetHelperSlotParked(record, slot.Run, slot.Incarnation, parked.Head, parked.Kept, false, ender.now())
+	cancel()
+	if err != nil {
 		return err
 	}
 	if _, err = s.cfg.Git.PublishHelperBranch(ctx, slot.Run, slot.Host, parked.Head); err != nil {
