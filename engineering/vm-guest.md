@@ -2417,6 +2417,63 @@ and the one that runs last discards the record: the subsession's own end
 when it finds the row `removed`, the session's end when it finds the
 subsession's end done.
 
+A subsession that has reported and stays open does not keep its place
+for good. The supervisor's poll (`cleanHelpers`) removes its tree 15
+minutes after its parent's inbox returned the message that carries its
+latest report, or an hour after a report no inbox returned
+(`store.ReportDelivery`); both count again from a person's use of the
+subsession. A subsession that was sent a message since that report, or
+whose agent works, has a new instruction and is left alone, and so is
+one beside a session that is paused, asleep, ending or held, or a
+helper whose environment the VM's record does not hold: no commit can be
+started in it, so a cleanup could leave its files behind. The poll
+waits for nothing: where another operation holds the session's lifecycle
+lock or the subsession's, as the publish of a report does until the
+workspace's repository has its commit, the subsession is looked at again
+at the next poll. Each look that leaves the tree of a subsession that has
+reported writes one debug line with the reason:
+`scheduler: a subsession's tree is kept at this look`. The cleanup has
+two steps:
+
+1. It publishes as a report does, with the helper thawed after the park.
+   A commit, park or publish that fails leaves the subsession running as
+   it was, and the next cleanup of it waits an hour from that look. The
+   publish takes time, so the subsession is judged again after it, with
+   the report's delivery read again: one whose report was read meanwhile,
+   that was sent a message, was used or whose agent works keeps its
+   tree, and no release is recorded.
+2. It records a release of the subsession's sandbox (`endKindReleasing`),
+   which a restart goes on with. The release stops the agent and ends
+   the helper without discard, and asks for the publish of the parked
+   commit before `CopyHelperHome` and `RemoveHelper`
+   (`helperEnder.parked`): a publish that fails holds it with the helper
+   held still, to be tried again as an end is. It counts no tries and
+   never parks with discard. Where the session ends while the release
+   waits for that next try, the session's end ends the helper by its
+   ordinary rules, below. It parks the commit on the subsession's branch
+   in the session's checkout, or, where the session moved or removed its
+   copy of that branch, under
+   `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, and the note
+   on the subsession says where the commit is and whether it was
+   published. That checkout lasts as long as the session's end keeps it.
+   The release's next try finds the row `removed`.
+
+The release also clears the conversation the run records and notes why:
+the agent kept it in the helper's home, which `CopyHelperHome` copied
+into the session's, and the subsession's next sandbox is its own. The
+row is then `removed`, the place free, and the run open with no sandbox
+(`sandbox_released_at`) and
+no helper on its record. It is still its parent's subsession: no outcome
+is written and the parent waits on. A message sent once the release is
+done is held for the agent the next sandbox starts.
+
+From there the subsession is a session like any other whose sandbox was
+released. Its next start goes through the ordinary admission and gives it
+a VM of its own on its published branch, with a new conversation; it is
+not placed beside its session again. It outlives its session's end only
+while it stays open: the children service stops or closes an attached
+subsession with its parent (`internal/children/dispatch.go`).
+
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
 commits and parks each helper's. An end that does not save parks with

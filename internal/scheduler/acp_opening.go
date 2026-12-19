@@ -96,7 +96,7 @@ func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopene
 		return nil
 	}
 	if profile, _ := harness.Lookup(run.Harness); session != "" && d.s.wentWithSandbox(run, profile) {
-		if err = d.s.forgetLost(ctx, entry, run, session); err != nil {
+		if err = d.s.forgetLost(ctx, entry, run, session, lostWithSandbox); err != nil {
 			return err
 		}
 	}

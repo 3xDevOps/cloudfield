@@ -1153,6 +1153,9 @@ use the observed `viewport_id`; semantic actions use revision-scoped node IDs
 from `snapshot`. Re-observe after navigation/DOM/viewport changes. `reset` is
 explicit, invalidates old identities, and requires a new control acquisition.
 
+If the page does not answer a `text` or `load` check before `timeout_ms`
+expires, `browser wait` returns `matched: false` and `timed_out: true`.
+
 `inspect` describes the element under one viewport point. It takes
 `session_id`, `page_id`, `page_revision`, the observed `viewport_id`, and `x`
 and `y` in that viewport, and returns `element`: its `tag`, `role`, accessible

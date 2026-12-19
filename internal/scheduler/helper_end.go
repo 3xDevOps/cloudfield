@@ -46,6 +46,10 @@ type helperEnder struct {
 	now    func() time.Time
 	// unlink ends the relays of a removed helper's sockets.
 	unlink func(ports []uint32)
+	// parked, when set, is asked with the commit the first tree's park
+	// left before anything of the helper is removed. Its error ends the
+	// call with the helper held still.
+	parked func(ctx context.Context, head string) error
 }
 
 // helperEnded is what the end of a helper left.
@@ -136,6 +140,11 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 			ended.Head, ended.KeptRef = parked.Head, parked.Kept
 			if err = e.slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, discarded, e.now()); err != nil {
 				return ended, err
+			}
+			if e.parked != nil && parked.Head != "" {
+				if err = e.parked(ctx, parked.Head); err != nil {
+					return ended, err
+				}
 			}
 		}
 	}

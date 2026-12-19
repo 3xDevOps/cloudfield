@@ -137,11 +137,26 @@ test('a card run reads an unmatched wait as its timeout and scrolls at a viewpor
 });
 
 test('a wait whose page does not answer before its deadline reads as timed out', { timeout: 120000 }, async (t) => {
-  const { call, origin } = await liveCompanion(t, '<!doctype html><title>Busy</title><script>setTimeout(() => { const start = Date.now(); while (Date.now() - start < 2000); }, 200)</script>busy');
+  const { call, origin, session } = await liveCompanion(t, '<!doctype html><title>Busy</title>busy');
   const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
-  await delay(300);
+  const native = session.pages.get(page.page_id).page;
+  await native.evaluate(() => {
+    Object.defineProperty(document, 'readyState', { get() { throw new Error('load check failed'); } });
+    window.reads = 0;
+    Object.defineProperty(document.body, 'innerText', { get() {
+      window.reads++;
+      const start = performance.now();
+      while (performance.now() - start < 2000);
+      return this.textContent;
+    } });
+  });
+  await assert.rejects(call('/command', { ...page, operation: 'wait', condition: 'load', timeout_ms: 500 }), /load check failed/);
+  // Keep the companion wall clock behind the deadline while real timers and Chromium run.
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const waited = await call('/command', { ...page, operation: 'wait', condition: 'text', text: 'Never shown', timeout_ms: 500 });
   assert.deepEqual([waited.matched, waited.timed_out], [false, true]);
+  assert.equal(await native.evaluate(() => window.reads), 1);
 });
 
 test('physical input keeps live identity and the last observed title until observation refreshes it', { timeout: 120000 }, async (t) => {

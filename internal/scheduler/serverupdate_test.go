@@ -246,7 +246,9 @@ func TestLaunchHoldsItsAdmissionWhileItsBaseIsCaptured(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	waitFor(t, "the launch to stop starting", func() bool { return e.sched.Busy(t.Context()).Starting == 0 })
+	// The launch's open starts a spare in place of the one it claimed, which
+	// holds an admission until it is ready.
+	e.waitSpare(t)
 	if busy, reopen := e.closeStarts(t, false); busy.Starting != 0 || reopen == nil {
 		t.Fatalf("CloseStarts after the launch = %+v, reopen set %v; want it closed", busy, reopen != nil)
 	}
