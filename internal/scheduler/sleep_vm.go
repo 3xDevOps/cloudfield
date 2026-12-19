@@ -170,7 +170,12 @@ const stoppedOverLimitNote = "Stopped this idle session's VM instead of saving i
 // would take the sandbox past its disk limit. Caller holds
 // entry.lifecycleMu and marked the run asleep.
 func (s *Scheduler) stopOverLimit(ctx context.Context, entry *supervised) error {
-	return s.stopVMKeepingDisks(ctx, entry, "whose save would pass its disk limit", fmt.Sprintf(stoppedOverLimitNote, protocol.DiskSize(s.diskLimit())))
+	began := time.Now()
+	if err := s.stopVMKeepingDisks(ctx, entry, "whose save would pass its disk limit", fmt.Sprintf(stoppedOverLimitNote, protocol.DiskSize(s.diskLimit()))); err != nil {
+		return err
+	}
+	logDiskAction(entry.runID, "stop", true, began)
+	return nil
 }
 
 // stopVMKeepingDisks stops entry's VM, keeping its disks, lets go of what this

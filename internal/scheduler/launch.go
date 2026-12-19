@@ -1231,6 +1231,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 	}
 	timing, _ := ctx.Value(buildKey{}).(*sandboxBuild)
+	if timing != nil && entry.helper == nil {
+		timing.cpu = s.markCPU(ctx, cid)
+	}
 	var serr error
 	switch {
 	case entry.helper != nil:

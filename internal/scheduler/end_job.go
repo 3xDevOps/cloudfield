@@ -284,6 +284,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 // written onto it; an end recorded once it left the session with no
 // sandbox runs as the job stops.
 func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
+	began := time.Now()
 	var released, startAfter bool
 	defer func() {
 		s.mu.Lock()
@@ -541,9 +542,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		}
 		if releasing {
 			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
-				if t := intent.Timed; t != nil {
-					s.logTimed("done", entry.runID, t.Rule, t.Due)
-				}
+				s.logRelease(entry.runID, intent, !removed || intent.Park != nil, began)
 				return
 			}
 			// The end written onto the release after its status step.
@@ -551,6 +550,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 				return
 			}
 			s.acp.ended(entry.runID)
+		}
+		if intent.Disk {
+			logDiskAction(entry.runID, "end", !removed, began)
 		}
 	}
 	s.dropRecord(ctx, entry)

@@ -488,6 +488,24 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	return true, intent.StartAfter
 }
 
+func (s *Scheduler) logRelease(run domain.RunID, intent endIntent, kept bool, began time.Time) {
+	duration := time.Since(began).Milliseconds()
+	if t := intent.Timed; t != nil {
+		s.logTimed("done", run, t.Rule, t.Due, "kept", kept, "duration_ms", duration)
+		return
+	}
+	cause := "idle"
+	switch {
+	case intent.Disk:
+		cause = "disk_limit"
+	case intent.Actor != "":
+		cause = "requested"
+	case intent.Reason != "":
+		cause = "low_disk"
+	}
+	slog.Info("scheduler: sandbox release done", "run", run, "cause", cause, "kept", kept, "duration_ms", duration)
+}
+
 // startAfterRelease builds a new sandbox for entry's session, as a person's
 // use would, once its release is done; after a release at the disk limit,
 // which records only a Resume, as that Resume.
