@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -268,6 +269,63 @@ func TestASubsessionIsNotOpenedAgainWhileItsSessionsEndPublishesIt(t *testing.T)
 	e.git.mu.Unlock()
 	if !asked || !errors.Is(resumeErr, ErrInvalidTransition) || !discarded {
 		t.Fatalf("a resume during the publish: asked %v, answered %v; record discarded %v; want it refused as %v and the record discarded", asked, resumeErr, discarded, ErrInvalidTransition)
+	}
+	// Opened again after that end, it has a checkout that stays.
+	if _, err := e.sched.ResumeSession(t.Context(), child.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("the subsession is not opened again after its session's end: %v", err)
+	}
+	waitFor(t, "the reopened subsession's checkout", func() bool {
+		_, err := os.Stat(e.git.checkoutPath(child.ID))
+		return err == nil
+	})
+	if err := e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The record a subsession's branch is published by goes with the end that
+// runs last: the subsession's own, which kept its place, or its session's,
+// which began while the server still held the subsession. Both wait for the
+// subsession's lifecycle lock here, and either may get it first.
+func TestTheRecordOfASubsessionThatKeptItsPlaceGoesWithTheEndThatRunsLast(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	entry, host := e.entry(child.ID), e.entry(parent.ID)
+	if err := entry.lockLifecycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	killed := make(chan error, 1)
+	go func() { killed <- e.sched.Kill(context.WithoutCancel(t.Context()), parent.ID, e.member.ID) }()
+	waitFor(t, "the session's end to begin", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return host.endingLocked()
+	})
+	time.Sleep(100 * time.Millisecond)
+	if _, err := e.sched.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "held still and did not start again", KeepPlace: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	entry.lifecycleMu.Unlock()
+	if err := <-killed; err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "both ends", func() bool {
+		e.sched.mu.Lock()
+		dropped := e.sched.runs[child.ID] == nil
+		e.sched.mu.Unlock()
+		return dropped && e.slot(t, child.ID).State == store.HelperRemoved
+	})
+	if got, want := e.helperPublished(), []string{string(child.ID) + " from " + string(parent.ID) + " at 0a1b2c3"}; !slices.Equal(got, want) {
+		t.Fatalf("the session's end published %v, want %v", got, want)
+	}
+	e.git.mu.Lock()
+	discarded := e.git.discarded[child.ID]
+	e.git.mu.Unlock()
+	if !discarded {
+		t.Fatal("the record the subsession's branch was published by stays after both ends")
 	}
 }
 

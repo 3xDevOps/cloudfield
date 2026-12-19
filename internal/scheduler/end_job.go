@@ -366,8 +366,10 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			return
 		}
 		// A place that stays is published from by its session's end, which
-		// needs the record.
-		if !intent.KeepPlace {
+		// needs the record and discards it. That end takes this run's
+		// lifecycle lock, so it ran before this job or runs after it: one
+		// that has closed the place leaves the discard to this job.
+		if !intent.KeepPlace || s.helperPlaceGone(ctx, entry.runID) {
 			s.discardHelperCheckout(ctx, entry.runID)
 		}
 		s.dropRecord(ctx, entry)

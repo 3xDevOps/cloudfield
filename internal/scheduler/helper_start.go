@@ -409,7 +409,7 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 	}
 	for _, slot := range slots {
 		s.mu.Lock()
-		helper, known := s.helperOfLocked(slot), s.runs[slot.Run] != nil
+		helper := s.helperOfLocked(slot)
 		s.mu.Unlock()
 		var commit string
 		if intent.Step == protocol.SandboxStepSave {
@@ -433,6 +433,12 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
 			}
 		}
+		// Read under the helper's lock, which the helper's own end holds
+		// for its whole length: one that kept the place has dropped the
+		// run by now, or runs after this and finds the place closed.
+		s.mu.Lock()
+		known := s.runs[slot.Run] != nil
+		s.mu.Unlock()
 		// A subsession that ended and left its place is not opened again
 		// from when its place goes until the record this end publishes its
 		// branch by is discarded: a checkout built meanwhile would go with
@@ -447,6 +453,9 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				// The run is another's by now, and so is its record.
 				known = true
 			default:
+				if helper != nil {
+					helper.lifecycleMu.Unlock()
+				}
 				s.retryEnd(entry, fmt.Errorf("hold subsession %s, which ran beside the session: %w", slot.Run, holdErr))
 				return false
 			}
