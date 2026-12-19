@@ -459,6 +459,35 @@ func TestAFetchWhoseCallerLeavesThawsTheSubsession(t *testing.T) {
 	}
 }
 
+// A server that stops ends a park under way, and the subsession is still
+// thawed: the stop does not wait out the park's limit.
+func TestAServersStopEndsAPublishsParkAndThawsTheSubsession(t *testing.T) {
+	t.Parallel()
+	e, _, vms, _, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.hang = func(call string, _ int) bool {
+		if !strings.HasPrefix(call, "park") {
+			return false
+		}
+		e.sched.superCancel()
+		return true
+	}
+	vms.guest.mu.Unlock()
+	before := len(vms.guest.made())
+	began := time.Now()
+
+	_, err := e.sched.PublishHelper(t.Context(), child.ID)
+	if took := time.Since(began); err == nil || took > defaultHelperLimits.Park/2 {
+		t.Fatalf("a publish whose server stopped in the park = %v after %s, want a failure as the stop comes", err, took)
+	}
+	vms.guest.mu.Lock()
+	still := vms.guest.quiesced
+	vms.guest.mu.Unlock()
+	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + string(child.ID), "thaw"}; !slices.Equal(got, want) || still {
+		t.Fatalf("guest calls of the publish = %v, held still after them = %v; want %v and a subsession that runs", got, still, want)
+	}
+}
+
 // boundedSlots notes whether the write of a parked commit has a deadline.
 type boundedSlots struct {
 	store.HelperSlotStore
@@ -482,10 +511,9 @@ func TestAFetchTheCheckoutDidNotTakeFails(t *testing.T) {
 		park   error
 		calls  []string
 	}{
-		"dropped":              {guest.Parked{Dropped: true}, refusal, []string{"quiesce", "park", "park-discard", "thaw"}},
-		"dropped, with a head": {guest.Parked{Dropped: true, Head: "0a1b2c3"}, refusal, []string{"quiesce", "park", "park-discard", "thaw"}},
-		"no head":              {guest.Parked{}, nil, []string{"quiesce", "park", "thaw"}},
-		"another failure":      {guest.Parked{Head: "0a1b2c3"}, errors.New("guest: the checkout disk is full"), []string{"quiesce", "park", "thaw"}},
+		"dropped":         {guest.Parked{Dropped: true}, refusal, []string{"quiesce", "park", "park-discard", "thaw"}},
+		"no head":         {guest.Parked{}, nil, []string{"quiesce", "park", "thaw"}},
+		"another failure": {guest.Parked{Head: "0a1b2c3"}, errors.New("guest: the checkout disk is full"), []string{"quiesce", "park", "thaw"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

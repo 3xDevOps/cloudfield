@@ -176,7 +176,13 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	held := context.WithoutCancel(ctx)
 	var parked guest.Parked
 	if err == nil {
-		parked, _, err = once.park(held, ref, string(slot.Run), commit == "")
+		// A stop of the server waits for this, so it ends the park. The
+		// thaw goes on: the next server publishes the report again.
+		parking, stop := context.WithCancel(held)
+		ended := context.AfterFunc(s.superCtx, stop)
+		parked, _, err = once.park(parking, ref, string(slot.Run), commit == "")
+		ended()
+		stop()
 	}
 	if thawErr := ender.call(held, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) }); thawErr != nil {
 		// A helper left held still answers no prompt, so its subsession
