@@ -6,9 +6,9 @@ import { Avatar } from '@/components/ui/avatar'
 import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { useCanResume } from '@/lib/resume'
-import { runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
+import { markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
 import { CardActionButton, cardAction, ReplyComposer, ResumeButton, setReplying, useReply } from '@/routes/board/card-action'
@@ -71,9 +71,9 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
               className="flex min-w-0 flex-1 items-center gap-1.5"
               title={stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now)}
             >
-              <StatusDot tone={toneOf({ state, wait })} label={label} />
+              <StateBadge tone={toneOf({ state, wait })} mark={markOf({ state, cause: card.cause })} label={label}>{label}</StateBadge>
               <span className="min-w-0 truncate">
-                <span>{label}</span> · <RelativeTime compact at={since} className="tabular-nums" />
+                <RelativeTime compact at={since} className="tabular-nums" />
                 {card.workspaceName && <> · <span>{card.workspaceName}</span></>}
               </span>
             </span>
@@ -137,7 +137,7 @@ function ChildRunCounts({ summary }: { summary: TreeSummary }) {
       <span>{childRunsText(summary)}</span>
       {shown.map(({ key, tone, words }) => (
         <span key={key} role="img" aria-label={`${counts[key]} ${words}`} title={`${counts[key]} ${words}`} className="flex items-center gap-1">
-          <StatusDot tone={tone} />
+          <StatusMark tone={tone} />
           {counts[key]}
         </span>
       ))}

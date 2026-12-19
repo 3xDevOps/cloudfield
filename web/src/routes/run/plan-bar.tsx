@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef } from 'react'
 import { PlanEntries } from '@/components/ui/session-blocks'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { WorkGroup } from '@/components/ui/timeline'
 import { useRunFinished } from '@/routes/run/agents-bar'
 import { toggleSessionBar } from '@/routes/run/session-bars'
@@ -38,7 +38,7 @@ export function PlanBar({ runID }: { runID: string }) {
         <WorkGroup
           summary={(
             <span className="flex min-w-0 items-center gap-2">
-              <StatusDot tone={current && working ? 'working' : 'neutral'} pulse={Boolean(current) && working} />
+              <StatusMark tone={current && working ? 'working' : 'neutral'} mark="turn" />
               <span className="sr-only">To-dos, {done} of {plan!.length} done{!open && `, ${current && working ? 'now' : 'next'}:`}</span>
               <span aria-hidden="true" className="shrink-0">To-dos <span className="tabular-nums">{done}/{plan!.length}</span></span>
               {!open && <>{' '}<span className="truncate text-text">{shown.content}</span></>}

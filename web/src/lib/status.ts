@@ -1,4 +1,4 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { Mark, Tone } from '@/components/ui/status-dot'
 import {
   agentNotRunning,
   awaitsCompletion,
@@ -375,7 +375,7 @@ export const stateLabel: Record<PresentationState, string> = {
   closing: 'Closing',
 }
 
-/** Each state's dot: the tone picks both its colour and its shape. */
+/** Each state's colour. */
 export const stateTone: Record<PresentationState, Tone> = {
   working: 'working',
   'waiting-agents': 'waiting',
@@ -398,6 +398,37 @@ export const stateTone: Record<PresentationState, Tone> = {
   stalled: 'waiting',
   'not-running': 'disconnected',
   closing: 'closed',
+}
+
+/** Each state's mark; states that share a meaning share one, and their words tell them apart. */
+export const stateMark: Record<PresentationState, Mark> = {
+  working: 'turn',
+  'waiting-agents': 'wait',
+  'waiting-ci': 'wait',
+  'waiting-tools': 'wait',
+  ended: 'reply',
+  waiting: 'wait',
+  answered: 'reply',
+  'needs-you': 'ask',
+  ready: 'finish',
+  failed: 'cross',
+  disconnected: 'sleep',
+  completed: 'check',
+  reported: 'check',
+  merged: 'merge',
+  closed: 'finish',
+  interrupted: 'cross',
+  paused: 'pause',
+  running: 'turn',
+  stalled: 'stall',
+  'not-running': 'sleep',
+  closing: 'finish',
+}
+
+/** The mark of the word `stateName` gives: Starting and Stale wait have their own. */
+export function markOf({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): Mark {
+  if (cause === 'agent-start' || cause === 'sandbox-start') return 'start'
+  return state === 'ended' && cause === 'wait-expired' ? 'stall' : stateMark[state]
 }
 
 export const groupLabel: Record<RunGroup, string> = {

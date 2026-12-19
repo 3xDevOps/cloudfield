@@ -3,7 +3,7 @@ import { Callout } from '@/components/ui/callout'
 import { Markdown } from '@/components/ui/markdown'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Shimmer } from '@/components/ui/shimmer'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { type Mark, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { AgentCard, duration, WorkGroup } from '@/components/ui/timeline'
 import type { WorkflowAgent, WorkflowProgress } from '@/lib/session-types'
 import { usageFormat } from '@/routes/run/context-usage'
@@ -11,9 +11,9 @@ import { firstLine, RunningElapsed } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { workflowRowState, workflowTally, type WorkflowRowState } from '@/store/subagents'
 
-const rowStates: Record<WorkflowRowState, { tone: Tone; pulse?: boolean; word: string }> = {
-  queued: { tone: 'neutral', word: 'Queued' },
-  running: { tone: 'working', pulse: true, word: 'Running' },
+const rowStates: Record<WorkflowRowState, { tone: Tone; mark?: Mark; word: string }> = {
+  queued: { tone: 'neutral', mark: 'wait', word: 'Queued' },
+  running: { tone: 'working', word: 'Running' },
   done: { tone: 'done', word: 'Done' },
   failed: { tone: 'failed', word: 'Failed' },
   skipped: { tone: 'neutral', word: 'Skipped' },
@@ -55,7 +55,7 @@ function rowLine(row: WorkflowAgent, state: WorkflowRowState): React.ReactNode {
 function AgentRow({ runID, foldKey, row, live }: { runID: string; foldKey: string; row: WorkflowAgent; live: boolean }) {
   const state = workflowRowState(row, live)
   const [open, toggle] = useFold(runID, foldKey, state === 'failed')
-  const { tone, pulse, word } = rowStates[state]
+  const { tone, mark, word } = rowStates[state]
   const facts = [
     row.model,
     row.tool_calls && `${row.tool_calls} ${row.tool_calls === 1 ? 'tool call' : 'tool calls'}`,
@@ -64,7 +64,7 @@ function AgentRow({ runID, foldKey, row, live }: { runID: string; foldKey: strin
   return (
     <li>
       <AgentCard
-        dot={<StatusDot tone={tone} pulse={pulse} />}
+        dot={<StatusMark tone={tone} mark={mark} />}
         label={row.label}
         type={[row.type, row.attempt && `attempt ${row.attempt}`].filter(Boolean).join(' · ') || undefined}
         accessibleName={`${row.label}${row.type ? `, ${row.type}` : ''}, ${word}`}

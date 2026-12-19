@@ -5,9 +5,9 @@ import { ArrowRightLeft, Columns2, Plus, Rows2 } from '@/components/icons'
 import { changeTiles, TileAreaContext, tileNode } from '@/components/tiles/area'
 import { dropZone, fits, tileRects, type Rect } from '@/components/tiles/geometry'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { useDrag } from '@/lib/hooks'
-import { runLabel, toneOf } from '@/lib/status'
+import { markOf, runLabel, toneOf } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { runViewLabel } from '@/routes/run/views'
@@ -115,7 +115,7 @@ function ChipSession({ run }: { run: RunRecord }) {
   const shown = useRunPresentation(run)
   return (
     <>
-      <StatusDot tone={toneOf(shown)} />
+      <StatusMark tone={toneOf(shown)} mark={markOf(shown)} />
       <AgentGlyph agent={run.harness} />
     </>
   )

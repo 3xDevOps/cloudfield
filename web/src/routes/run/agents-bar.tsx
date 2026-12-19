@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { AgentEntry, WorkGroup } from '@/components/ui/timeline'
 import { cn } from '@/lib/utils'
 import { useRunParams } from '@/routes/run/agent-context'
@@ -64,7 +64,7 @@ export function AgentsBar({ runID }: { runID: string }) {
       </ul>
       <div data-bar-row>
         <WorkGroup
-          summary={<span className="flex min-w-0 items-center gap-2"><StatusDot tone={tone} pulse={tone === 'working'} /><span className="truncate">{summary(kinds)}</span></span>}
+          summary={<span className="flex min-w-0 items-center gap-2"><StatusMark tone={tone} /><span className="truncate">{summary(kinds)}</span></span>}
           expanded={open}
           controls={listID}
           opensUp

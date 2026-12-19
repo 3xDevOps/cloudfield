@@ -13,7 +13,7 @@ import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
 import { copyText } from '@/lib/clipboard'
 import { timeAgo } from '@/lib/format'
@@ -22,7 +22,7 @@ import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou, type StateContext } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
-import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
+import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
 import { chevronTurn, cn } from '@/lib/utils'
 import { opensOnly, ResumeButton, targetRoute } from '@/routes/board/card-action'
 import { useEndedRuns } from '@/routes/needs-you/attention'
@@ -346,7 +346,7 @@ function MergesRow() {
   if (waiting === 0) return null
   return (
     <li>
-      <ListRow data-run-row="" leading={<StatusDot tone="needs-you" />} onClick={() => reopen('sign-ins', null)}>
+      <ListRow data-run-row="" leading={<StatusMark tone="needs-you" />} onClick={() => reopen('sign-ins', null)}>
         {waiting === 1 ? 'A merge proposal' : `${waiting} merge proposals`} waiting for you
       </ListRow>
     </li>
@@ -495,7 +495,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         } : undefined}
         leading={subsessions > 0 ? undefined : (
           <>
-            <StatusDot tone={toneOf({ state, wait })} />
+            <StatusMark tone={toneOf({ state, wait })} mark={markOf({ state, cause })} />
             <span
               data-slot="owner-mark"
               aria-hidden
@@ -506,7 +506,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         )}
         leadingAction={subsessions > 0 && (
           <span className="flex shrink-0 items-center pl-2">
-            <StatusDot tone={toneOf({ state, wait })} />
+            <StatusMark tone={toneOf({ state, wait })} mark={markOf({ state, cause })} />
             <Button
               variant="ghost"
               size="icon-sm"
@@ -542,7 +542,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         )}
       >
         {workspaceName && <span className={quiet ? 'text-recede' : 'text-muted'}>{workspaceName} · </span>}
-        <span className={cn(!recedes && 'font-medium', quiet ? 'text-recede' : lifted ? 'text-muted' : !recedes && !selected && 'text-unread')}>{title}</span>
+        <span className={cn(selected ? 'font-medium' : !recedes && 'font-semibold', quiet ? 'text-recede' : lifted ? 'text-muted' : !recedes && !selected && 'text-unread')}>{title}</span>
         <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>
       </ListRow>
     </RunDetails>

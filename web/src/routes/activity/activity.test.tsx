@@ -215,13 +215,13 @@ describe('activity feed', () => {
     expect(windowsAsked(client)).toEqual([head - window])
   })
 
-  it('marks a state change with a dot and leaves other rows without one', async () => {
+  it('marks a state change with its status mark and leaves other rows without one', async () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi()} />)
     await screen.findByText(/waiting on a question/)
     const [status, pause] = screen.getAllByRole('listitem')
-    expect(status.querySelector('[data-slot="status-dot"]')?.getAttribute('data-tone')).toBe('needs-you')
-    expect(pause.querySelector('[data-slot="status-dot"]')).toBeNull()
+    expect(status.querySelector('[data-slot="status-mark"]')?.getAttribute('data-tone')).toBe('needs-you')
+    expect(pause.querySelector('[data-slot="status-mark"]')).toBeNull()
   })
 
   it('labels a stored event without a state by its status alone', async () => {
@@ -229,10 +229,10 @@ describe('activity feed', () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi([old])} />)
     const row = (await screen.findByText('Running')).closest('li')
-    expect(row?.querySelector('[data-slot="status-dot"]')?.getAttribute('data-tone')).toBe('neutral')
+    expect(row?.querySelector('[data-slot="status-mark"]')?.getAttribute('data-tone')).toBe('neutral')
   })
 
-  it('renders retention metadata without a business-state dot and clears stale metadata', async () => {
+  it('renders retention metadata without a business-state mark and clears stale metadata', async () => {
     const deadline = '2026-08-21T10:04:00Z'
     const cause = 'Evidence preservation failed; cleanup will retry'
     const retention: Event = {
@@ -243,7 +243,7 @@ describe('activity feed', () => {
     render(<ActivityRoute params={{}} client={feedApi([retention])} />)
     const row = (await screen.findByText(cause, { exact: false })).closest('li')
     expect(row).not.toBeNull()
-    expect(row?.querySelector('[data-slot="status-dot"]')).toBeNull()
+    expect(row?.querySelector('[data-slot="status-mark"]')).toBeNull()
     expect(row?.querySelector(`time[datetime="${deadline}"]`)).not.toBeNull()
     const record = useStore.getState().runs.run_1
     act(() => useStore.setState({ feed: [{ ...retention, payload: {} }] }))

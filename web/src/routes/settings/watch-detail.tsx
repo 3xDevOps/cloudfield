@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StateLine, StatusDot } from '@/components/ui/status-dot'
+import { StateLine, StatusMark } from '@/components/ui/status-dot'
 import type { Api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
@@ -106,7 +106,7 @@ function Notices({ notices }: { notices: WatchNotification[] | undefined }) {
               <ul aria-label="Delivery" className="flex min-w-0 flex-col gap-0.5">
                 {notice.deliveries.map((delivery) => (
                   <li key={`${delivery.channel}-${delivery.run_id ?? ''}-${delivery.at}`} className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-                    <StatusDot tone={deliveryTone(delivery)} />
+                    <StatusMark tone={deliveryTone(delivery)} />
                     <span className="min-w-0 break-words">{deliveryText(delivery)}</span>
                   </li>
                 ))}

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { GitPullRequest } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { PRFeedback } from '@/routes/diff/publish-feedback'
 import { refreshPullRequest, repoParam, stateLabel, summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
@@ -35,7 +35,7 @@ export function RepoPR({ run, agent, agentName }: { run: ScopedRecord; agent: Ag
       <span>{stateLabel(pr)}</span>
       {watch && (
         <Button variant="ghost" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <StatusDot tone={tone} pulse={tone === 'working'} />
+          <StatusMark tone={tone} />
           {text}
         </Button>
       )}

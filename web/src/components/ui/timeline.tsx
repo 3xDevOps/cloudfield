@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from '@/components/icons'
 import { Shimmer } from '@/components/ui/shimmer'
-import { type Tone, StatusDot } from '@/components/ui/status-dot'
+import { type Tone, StatusMark } from '@/components/ui/status-dot'
 import { prefersReducedMotion, useElementSize } from '@/lib/hooks'
 import { cn, focusRingInset } from '@/lib/utils'
 
@@ -143,7 +143,7 @@ export function AssistantRow({ outcome, actions, streaming = false, children }: 
   return (
     <div data-slot="assistant-row" className="group/assistant flex flex-col gap-1 pl-6">
       {children}
-      {streaming && <span aria-hidden data-slot="stream-caret" className="state-pulse mt-1 size-1.5 rounded-full bg-state-working" />}
+      {streaming && <StatusMark tone="working" className="mt-1" />}
       {(outcome || actions) && (
         <div className="flex h-6 items-center gap-2 text-ui-sm text-muted tabular-nums coarse:h-11">
           {outcome}
@@ -279,11 +279,12 @@ export function AgentEntry({ dot, label, state, current, onOpen }: { dot: React.
   )
 }
 
+/** The thinking indicator while Working: the turning mark, then the word with the live shimmer. */
 export function LiveActivityRow({ tone, children }: { tone: Tone; children: string }) {
   const working = tone === 'working'
   return (
     <div data-slot="live-row" data-tone={tone} className="flex h-7 min-w-0 items-center text-ui-sm">
-      <span className="flex w-6 shrink-0 justify-center"><StatusDot tone={tone} pulse={working} /></span>
+      <span className="flex w-6 shrink-0 justify-center"><StatusMark tone={tone} /></span>
       {working ? <Shimmer text={children} className="min-w-0 truncate" /> : <span className={cn('min-w-0 truncate', tone === 'needs-you' ? 'text-text' : 'text-muted')}>{children}</span>}
     </div>
   )
@@ -306,7 +307,7 @@ export function EventRow({
   return (
     <div data-slot="event-row" className="flex min-w-0 flex-col text-ui-sm text-muted">
       <div className="flex min-h-7 min-w-0 items-center">
-        <span className="flex w-6 shrink-0 justify-center"><StatusDot tone={tone} /></span>
+        <span className="flex w-6 shrink-0 justify-center"><StatusMark tone={tone} /></span>
         <span className={cn('min-w-0 flex-1 break-words', tone !== 'neutral' && 'text-text')}>{children}</span>
         {trailing !== undefined && <span className="shrink-0 pl-2 tabular-nums">{trailing}</span>}
       </div>

@@ -319,9 +319,9 @@ describe('tabs', () => {
   it('puts the Needs you badge on a background tab and the lock on a protected session, and names a parked tile by the tab that needs you', async () => {
     act(() => state().upsertRun({ ...seeds[1], protected: true }))
     show('run_3')
-    expect(strip(1).queryByText('Needs you', { selector: '[data-slot=badge]' })).toBeNull()
+    expect(strip(1).queryByText('Needs you', { selector: '[data-slot=state-badge] > span' })).toBeNull()
     arrange((layout, ctx) => openTab(layout, layout.focused, 'run_2', ctx))
-    expect(within(strip(1).getByRole('tab', { name: /answer the schema question/ })).getByText('Needs you', { selector: '[data-slot=badge]' })).toBeDefined()
+    expect(within(strip(1).getByRole('tab', { name: /answer the schema question/ })).getByText('Needs you', { selector: '[data-slot=state-badge] > span' })).toBeDefined()
     expect(within(strip(1).getByRole('tab', { name: new RegExp(second) })).getByRole('img', { name: /^Protected/ })).toBeDefined()
     beside('run_1')
     await settled()

@@ -3,12 +3,12 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactEleme
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { ReasonWarning } from '@/components/reason-warning'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
-import { clipLabel, runLabel, stateTitle, toneOf, type PresentationState, type StateCause } from '@/lib/status'
+import { clipLabel, markOf, type PresentationState, runLabel, type StateCause, stateTitle, toneOf } from '@/lib/status'
 import { cn, surface } from '@/lib/utils'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
@@ -140,7 +140,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
         {/* An agent's own title has no length limit; every other title already stops where clipLabel does. */}
         <p className={cn('text-ui font-medium break-words', squeeze > peopleLines && 'line-clamp-3')}>{clipLabel(runLabel(run))}</p>
         <p className="flex gap-1.5">
-          <StatusDot tone={toneOf({ state, wait })} className="mt-0.75" />
+          <StatusMark tone={toneOf({ state, wait })} mark={markOf({ state, cause })} className="mt-px" />
           <span
             className={cn(
               'min-w-0 break-words',

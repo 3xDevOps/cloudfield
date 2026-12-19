@@ -12,7 +12,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped } from '@/components/ui/request-card'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, message } from '@/lib/format'
@@ -105,7 +105,7 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
         </div>
         <Clamped className="max-h-[3lh]"><p className="break-words whitespace-pre-wrap text-text">{q.text}</p></Clamped>
         <p className="flex min-w-0 items-start gap-1.5">
-          <StatusDot tone={said.tone} className="mt-1" />
+          <StatusMark tone={said.tone} className="mt-px" />
           <span className="min-w-0 break-words whitespace-pre-wrap text-text">{said.text}</span>
         </p>
         {said.detail && <p className="text-muted">{said.detail}</p>}

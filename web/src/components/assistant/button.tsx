@@ -5,6 +5,7 @@ import { useStore } from '@/store'
 import { assistantSwitchOn, assistantWaiting } from '@/store/assistant'
 import { canLaunch } from '@/lib/commands'
 import { useCapability, useSelfRole } from '@/store/hooks'
+import { UnreadMark } from '@/components/ui/status-dot'
 
 export const assistantTriggerID = 'assistant-trigger'
 
@@ -51,7 +52,7 @@ export function AssistantButton({ variant = 'ghost' }: { variant?: 'ghost' | 'se
       >
         <Sparkles />
       </Button>
-      {waiting + updates > 0 && <span aria-hidden className="pointer-events-none absolute top-2 right-2 size-2 rounded-full bg-state-needs-you" />}
+      {waiting + updates > 0 && <UnreadMark className="pointer-events-none absolute top-2 right-1.5 bg-state-needs-you" />}
     </span>
   )
 }

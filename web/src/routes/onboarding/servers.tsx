@@ -17,6 +17,7 @@ import type { HandedLink } from '@/lib/url-state'
 import { cn } from '@/lib/utils'
 import { roleLabel } from '@/routes/members/roster'
 import { ErrorLine, type SignIn } from '@/routes/onboarding/edge-link'
+import { StatusMark } from '@/components/ui/status-dot'
 
 const installCommand = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'
 
@@ -237,12 +238,12 @@ export function ServerPicker({
   )
 }
 
-/** Filled when the edge sees the server online. A link's row leaves the slot
+/** A check when the edge sees the server online, Zz when it does not. A link's row leaves the slot
  * empty: its server is not this account's yet. */
 function Presence({ online }: { online?: boolean }) {
   return (
-    <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
-      {online !== undefined && <span className={cn('size-2 rounded-full', online ? 'bg-state-done' : 'border border-icon-faint')} />}
+    <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
+      {online !== undefined && <StatusMark tone={online ? 'done' : 'disconnected'} />}
     </span>
   )
 }

@@ -1,12 +1,12 @@
 import { useMemo, useRef } from 'react'
 import { Network, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { WorkflowTree } from '@/components/workflow/workflow-tree'
 import { useClock } from '@/lib/clock'
 import { needsYou } from '@/lib/needs-you'
-import { headerStateName, runLabel, toneOf } from '@/lib/status'
+import { headerStateName, markOf, runLabel, toneOf } from '@/lib/status'
 import { workingBranch } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { countChecks, usePullRequest } from '@/routes/diff/publish-pr'
@@ -63,7 +63,7 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
       className="-mx-1.5 shrink-0 text-text"
       onClick={(event) => onToggle(event.currentTarget)}
     >
-      <StatusDot tone={toneOf(shown)} pulse={state === 'working'} />
+      <StatusMark tone={toneOf(shown)} mark={markOf(shown)} />
       <span data-fold="text">{label}</span>
       {busy && <span data-fold="text" className="hidden @min-[480px]/views:inline">· {busy}</span>}
       <Network aria-hidden className="text-muted" />

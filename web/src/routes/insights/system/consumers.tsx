@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react'
 import { Cell, Pie, PieChart, Tooltip } from 'recharts'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { ChartContainer, ChartTooltipContent } from '@/components/ui/chart'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Callout } from '@/components/ui/callout'
 import { formatBytes } from '@/lib/format'
-import { presentRun, stateLabel, stateTone } from '@/lib/status'
+import { presentRun, stateLabel, stateMark, stateTone } from '@/lib/status'
 import type { SystemContainer } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Section } from '@/routes/insights/sections'
@@ -211,7 +211,7 @@ function Rows({ stats, metric, rows, result, capacity }: { stats: SystemStats; m
                     {(present || c.status) && (
                       <>
                         <span aria-hidden>·</span>
-                        <StatusDot tone={present ? stateTone[present.state] : 'neutral'} />
+                        <StatusMark tone={present ? stateTone[present.state] : 'neutral'} mark={present && stateMark[present.state]} />
                         <span className="truncate">{present ? stateLabel[present.state] : c.status}</span>
                       </>
                     )}

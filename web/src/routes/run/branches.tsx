@@ -3,7 +3,7 @@ import { Copy } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { copyText } from '@/lib/clipboard'
 import { timeAgo } from '@/lib/format'
@@ -124,7 +124,7 @@ function OpenRow({ pr, branch, base, openChecks }: { pr: SessionPullRequest; bra
   return (
     <li className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-center gap-1.5">
-        <StatusDot tone={pr.checks?.tone ?? 'neutral'} pulse={pr.checks?.tone === 'working'} />
+        <StatusMark tone={pr.checks?.tone ?? 'neutral'} />
         <Title pr={pr} className="text-text" />
       </span>
       <span className="flex min-w-0 items-center pl-4 text-ui-sm text-muted">
@@ -147,7 +147,7 @@ function FinishedRow({ pr }: { pr: SessionPullRequest }) {
   const branches = pr.head_branch && pr.base_branch ? `${pr.head_branch} into ${pr.base_branch}` : pr.head_branch
   return (
     <li className="flex min-w-0 items-center gap-1.5">
-      <StatusDot tone={merged ? 'done' : 'closed'} label={merged ? 'Merged' : 'Closed'} />
+      <StatusMark tone={merged ? 'done' : 'closed'} mark={merged ? 'merge' : undefined} label={merged ? 'Merged' : 'Closed'} />
       <Title pr={pr} tip={[outcome, branches].filter(Boolean).join(' · ')} className="text-muted" />
     </li>
   )

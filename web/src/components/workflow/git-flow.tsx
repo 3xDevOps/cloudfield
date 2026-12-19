@@ -5,7 +5,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@/components/ui/menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusDot, toneClasses } from '@/components/ui/status-dot'
+import { StatusMark, toneClasses } from '@/components/ui/status-dot'
 import { CheckPills, ReadinessList, Reviews } from '@/components/workflow/git-checks'
 import { refreshGitLog, useGitLog, useOfferPrimary } from '@/components/workflow/git-data'
 import { GitGraphView } from '@/components/workflow/git-graph'
@@ -288,7 +288,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         )}
         {word && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5 text-ui-sm text-muted">
-            <StatusDot tone={prTone[word]} />
+            <StatusMark tone={prTone[word]} mark={word === 'Merged' ? 'merge' : undefined} still />
             {word}
           </span>
         )}
@@ -304,7 +304,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
       )}
       {pr && feedback && (compact ? (
         <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-          <StatusDot tone={ready.items[0]!.tone} label={ready.items[0]!.label} />
+          <StatusMark tone={ready.items[0]!.tone} label={ready.items[0]!.label} />
           <span className="min-w-0 truncate">{checkCounts(feedback.checks ?? [])}</span>
         </p>
       ) : (

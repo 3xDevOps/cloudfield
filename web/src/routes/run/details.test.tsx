@@ -247,7 +247,7 @@ describe('what the session was given', () => {
   })
   const outcome = () => {
     const row = screen.getByText('Given', { selector: 'dt' }).nextElementSibling!
-    return `${row.querySelector('[data-slot="status-dot"]')?.getAttribute('data-tone')} ${row.textContent}`
+    return `${row.querySelector('[data-slot="status-mark"]')?.getAttribute('data-tone') ?? 'no mark'} ${row.textContent}`
   }
   const deferred = <T,>() => {
     let resolve!: (v: T) => void
@@ -487,14 +487,14 @@ describe('what the session was given', () => {
     view.rerender(<RunContext run={{ ...taskless, ...over }} inset={false} />)
     await act(async () => {})
     expect(screen.getByText(/^v1 · built at launch,/)).toBeDefined()
-    expect(outcome()).toBe(`neutral not given: ${reason}`)
+    expect(outcome()).toBe(`no mark not given: ${reason}`)
   })
 
   it('says an open that reached no agent sent it nothing', async () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ event: 'open', state: 'not_reached' }) })
     await mount()
     expect(screen.getByText(/^v2 · built when the session reopened,/)).toBeDefined()
-    expect(outcome()).toBe('neutral not given: this open sent the running agent nothing')
+    expect(outcome()).toBe('no mark not given: this open sent the running agent nothing')
   })
 
   it('says an open\'s pack was given in the system prompt of the conversation it opened', async () => {

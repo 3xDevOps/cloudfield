@@ -26,16 +26,16 @@ test('a waiting run says what Aether last read, never a status it could not read
   const checked = row(tasks.condition)
   await expect(checked).toContainText(`Waiting on ${spec}: open, 3 checks running · checked 2m ago`, { timeout: 30_000 })
   await expect(checked.getByText(/^Waiting on /)).toHaveAttribute('title', /Last read .* The agent reported: CI on #582\./)
-  await expect(checked.locator('[data-slot="status-dot"]').first()).toHaveAttribute('data-tone', 'waiting')
+  await expect(checked.locator('[data-slot="status-mark"]').first()).toHaveAttribute('data-tone', 'waiting')
 
   const unknown = row(tasks.unknown)
   await expect(unknown).toContainText(new RegExp(`Waiting on ${spec}: status unknown since \\d{1,2}:\\d{2}.* — ${unreadable.replace(/[()]/g, '\\$&')}`))
   await expect(unknown).not.toContainText('checked')
-  await expect(unknown.locator('[data-slot="status-dot"]').first()).toHaveAttribute('data-tone', 'wait-unknown')
+  await expect(unknown.locator('[data-slot="status-mark"]').first()).toHaveAttribute('data-tone', 'wait-unknown')
 
   const fault = row(tasks.fault)
   await expect(fault).toContainText(`Wait fault: ${spec}: error, waking the agent — ${missing}`)
-  await expect(fault.locator('[data-slot="status-dot"]').first()).toHaveAttribute('data-tone', 'wait-fault')
+  await expect(fault.locator('[data-slot="status-mark"]').first()).toHaveAttribute('data-tone', 'wait-fault')
 
   const broken = row(tasks.broken)
   await expect(broken).toContainText(`Wait broken: ${spec} resolved, but the agent was not woken · reply to continue — ${undelivered}`)

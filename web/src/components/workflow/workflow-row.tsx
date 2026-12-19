@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import type * as React from 'react'
 import { ChevronRight } from '@/components/icons'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
 import type { Run } from '@/lib/types'
 import { cn, focusRing, focusRingInset } from '@/lib/utils'
@@ -9,7 +9,7 @@ import { stateLabel as prStateLabel, usePullRequest } from '@/routes/diff/publis
 import { elapsed } from '@/lib/format'
 import type { WorkflowRow } from '@/components/workflow/flatten'
 import { useStore } from '@/store'
-import { countsText, workflowLabel, workflowTone, type WorkflowNode } from '@/store/workflow'
+import { countsText, workflowLabel, workflowMark, workflowTone, type WorkflowNode } from '@/store/workflow'
 
 const step = 16
 
@@ -127,7 +127,7 @@ export const WorkflowRowItem = memo(function WorkflowRowItem({ row, active, fres
             <ChevronRight className={cn('size-3.5 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} />
           </span>
         )}
-        {nested === undefined && <StatusDot tone={workflowTone[node.state]} pulse={node.state === 'working'} label={state} />}
+        {nested === undefined && <StatusMark tone={workflowTone[node.state]} mark={workflowMark[node.state]} label={state} />}
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-ui-sm">
           <span className={cn('min-w-0 shrink truncate text-text', row.surfaced && 'font-medium')}>
             {label}

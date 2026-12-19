@@ -93,6 +93,12 @@ const rules: Rule[] = [
     legacy: [],
   },
   {
+    name: 'no glowing dots',
+    why: 'A state is a status mark (StatusMark, StateBadge), presence is the avatar ring and unread is UnreadMark; nothing pulses.',
+    pattern: /\bstate-pulse\b|\banimate-(?:pulse|ping)\b/,
+    legacy: [],
+  },
+  {
     name: 'token names',
     why: 'These colour names are not tokens and render nothing; use the names in index.css (engineering/design-system/tokens.md).',
     pattern:
@@ -317,12 +323,13 @@ describe('endless animations', () => {
     expect(sheets.match(/\.live-shimmer \{[^}]*\}/)?.[0]).toContain('overflow: clip')
   })
 
-  it('finds the live shimmer among them', () => {
-    expect(endless).toEqual(expect.arrayContaining(['live-shimmer-band', 'live-shimmer-copy', 'trace-live', 'breathe']))
+  it('finds the live shimmer and the status marks among them', () => {
+    expect(endless).toEqual(expect.arrayContaining(['live-shimmer-band', 'live-shimmer-copy', 'trace-live', 'mark-nudge', 'mark-nod']))
   })
 
   it.each(endless)('%s animates only what the compositor runs', (name) => {
     const properties = new Set([...keyframes.get(name)!.matchAll(/([\w-]+)\s*:/g)].map((m) => m[1]))
-    expect([...properties].filter((p) => p !== 'opacity' && p !== 'transform')).toEqual([])
+    // A keyframe's own easing animates nothing.
+    expect([...properties].filter((p) => p !== 'opacity' && p !== 'transform' && p !== 'animation-timing-function')).toEqual([])
   })
 })

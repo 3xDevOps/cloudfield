@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Highlighted } from '@/components/ui/markdown'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { cn, focusRingInset } from '@/lib/utils'
 import { parsePatch, type PatchFile } from '@/routes/diff/parse'
 import { PathText } from '@/routes/files/path-link'
@@ -24,7 +24,7 @@ export function PlanEntries({ entries, live, fold = true }: { entries: PlanEntry
           <li key={index} aria-current={entry.status === 'in_progress' ? 'step' : undefined} className="flex min-h-6 items-start gap-2">
             <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
               {entry.status === 'completed' ? <CircleCheck aria-label="Done" className="size-3.5 text-icon-faint" />
-                : entry.status === 'in_progress' ? <StatusDot tone="working" pulse={live} label="In progress" />
+                : entry.status === 'in_progress' ? <StatusMark tone="working" still={!live} label="In progress" />
                 : <Circle role="img" aria-label="To do" className="size-3.5 text-icon-faint" />}
             </span>
             <span className={cn('min-w-0 py-0.5 break-words', entry.status === 'in_progress' ? 'text-text' : 'text-muted')}>
@@ -45,7 +45,7 @@ export function PlanEntries({ entries, live, fold = true }: { entries: PlanEntry
       )}
       {entries.length > 0 && done === entries.length && (
         <p className="flex min-h-6 items-center gap-2 text-state-done">
-          <span className="flex w-3.5 shrink-0 justify-center"><StatusDot tone="done" /></span>
+          <span className="flex w-3.5 shrink-0 justify-center"><StatusMark tone="done" /></span>
           All {entries.length} {entries.length === 1 ? 'step' : 'steps'} done
         </p>
       )}

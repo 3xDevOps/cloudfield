@@ -203,7 +203,7 @@ describe('run frame', () => {
     expect(teammate).toEqual(['Terminal', 'Chat', 'Changes', 'Files', 'Browser'])
   })
 
-  it('folds a login run\'s state to its dot with the row\'s words when a narrow row is still full, and keeps it for a screen reader', async () => {
+  it('folds a login run\'s state to its mark with the row\'s words when a narrow row is still full, and keeps it for a screen reader', async () => {
     const measure = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
@@ -260,8 +260,7 @@ describe('run frame', () => {
     const banner = await screen.findByRole('banner')
     const label = within(banner).getByText('Working')
     await act(async () => {})
-    expect(label.className).toBe('font-medium')
-    expect(label.parentElement!.className).toContain('shrink-0')
+    expect(label.closest('[data-slot=state-badge]')!.className).toContain('shrink-0')
     view.unmount()
 
     width = 700

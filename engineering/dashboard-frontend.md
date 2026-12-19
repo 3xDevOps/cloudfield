@@ -522,7 +522,7 @@ top to bottom:
    page is painted), because the gateway answers it, not the server.
 
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
-static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
+static `StatusMark`; the owner mark, a 6px right-pointing triangle filled
 with the colour of the session's owner (`member_id`, not the agent account and
 not the controller); the title; the row's age; the agent's monochrome glyph;
 and the avatars of whoever is on the session. The age is the compact form
@@ -628,7 +628,7 @@ listed in Needs you instead while it is unopened, as the server's `ended`
 item is ([Session state](#session-state)).
 
 Every subsession in the list is indented beneath its parent and joined to it
-by tree connectors: a vertical trunk under the parent's status dot and a
+by tree connectors: a vertical trunk under the parent's status mark and a
 horizontal wire into each subsession row
 ([Session rows](design-system/layout.md#session-rows)). A subsession that finished
 with nothing left for a person leaves the list: one that reported success
@@ -911,7 +911,7 @@ On a phone a session opens full screen: the `run` route renders no top bar
 and the tab bar hides, so the shell pads the top safe area (above the
 reconnect banner) and `main` the bottom and side ones.
 The header (`routes/run/phone-header.tsx`) is one 48px row: **Back**, the
-title with its protection lock, a state line (status dot, state, agent and
+title with its protection lock, a state line (status mark, state, agent and
 mode), the header's primary action when there is one, and **More**. Under it
 the tabs **Chat**, **Terminal** and **Changes** fill a 44px row; a Standard
 session orders them **Terminal**, **Chat**, **Changes**. **Changes** carries
@@ -952,7 +952,7 @@ link or a reload has no app page below it, and **Back** replaces it with
 Sessions.
 
 While the soft keyboard is up, the header folds to one 44px row: the title,
-the status dot and, from 400px wide, the state's name. The tabs (kept
+the status mark and, from 400px wide, the state's name. The tabs (kept
 mounted but visually hidden, since each view's panel is labelled by its
 tab), the wait line, the lineage line and the
 [multiplayer strip](#multiplayer-controls) leave. The keyboard counts as up
@@ -2158,7 +2158,7 @@ A card (`run-card.tsx`, on the `Card` primitive) has three parts:
    state's reason (`stateDetail`) in muted; two lines at most, one on a
    Working card, whose live tool activity must not change the card's
    height; a card whose reason only restates its state has none;
-3. the footer: `StatusDot`, state label, compact wait or change time
+3. the footer: a `StateBadge` with the state label, compact wait or change time
    ("4m") and the workspace name for a session outside the active workspace or
    across several repos, which truncates first; then the agent name
    (`agent.list` `display_name`, else the session's `harness` value), owner
@@ -2183,7 +2183,7 @@ one hierarchy: `runParents` in `map-layout.ts` takes a session's parent
 from `parent_run_id`, and
 `runTrees` in `src/store/selectors.ts` folds each tree under its root. Child
 sessions fold into their
-root's card, which adds "N subsessions" and a `StatusDot` count per state.
+root's card, which adds "N subsessions" and a `StatusMark` count per state.
 Subsessions never appear as separate cards. One that needs you puts its root
 in Needs you, and the card's description names it:
 "`<purpose>`: `<reason>`". A subsession whose parent is not loaded is its own
@@ -2332,8 +2332,7 @@ the viewer.
 
 A map card (`map-card.tsx`) has three rows: the agent glyph in a tile, the
 session's label over a muted line (agent display name, model, and the workspace
-for a session outside the active one) and a state pill (`Badge` with the
-`StatusDot`); the reason, two lines at most, in the text colour when it
+for a session outside the active one) and a `StateBadge`; the reason, two lines at most, in the text colour when it
 needs you and muted otherwise; and a meta row with the owner avatar when
 it differs from the section's, `+added −deleted` (or **Diff not current**,
 as on a board card), the compact age, the
@@ -3149,7 +3148,7 @@ verb rather than offering the one the server would refuse.
 
 The global `overview` route (`src/routes/overview.tsx`) is **All workspaces**:
 every session in every workspace in one `RunList`, in the board's group order
-(Needs you, Working, Finished) with a `StatusDot` and the state word per row.
+(Needs you, Working, Finished) with a `StatusMark` and the state word per row.
 A subsession whose parent is also listed is indented under it, by the board
 map's rule (`runParents` in `src/routes/board/map-layout.ts`); a detached
 subsession stays in place. The tree sits where its earliest member falls, so a
@@ -4513,7 +4512,7 @@ that failed part-way, or stopped at its limit of 100 checks, may be missing
 some: it still reports a failure it saw, and otherwise reads **Checks
 incomplete**, never passed. A row under 480px wide keeps the dot and the
 failing count. A session with more than one pull request adds **+N PRs**
-("+1 PR" for one), the number of the others, led by a failed dot when another repo's tracked one
+("+1 PR" for one), the number of the others, led by a failed mark when another repo's tracked one
 has failing checks; it and the **More** item "All pull requests (10)" open
 [Details](#details) at **Branch and pull requests**. **More** names the
 lead as "Pull request #412" with its checks or state. An ended session
@@ -5106,7 +5105,7 @@ incrementally; a history page that arrives out of order prepends, and a
 reset starts it over. Only the turns' own items reach `turnRows`, so a
 child item re-renders its card, not the conversation. A launch call
 becomes a subagents step, and consecutive launches share one step:
-"3 subagents · 2 running", expanded by default. Each card shows a status dot,
+"3 subagents · 2 running", expanded by default. Each card shows a status mark,
 the description, the subagent type, the tool and nested counts, and the
 elapsed time. A running card shows its latest activity, a settled one the
 first line of its report, without Markdown marks. The state comes from the
@@ -5272,7 +5271,7 @@ Attaching has three surfaces over the one draft. Above the field,
 `composer-attachments.tsx` draws one compact chip per file: a 40px thumbnail
 for an image (an object URL, revoked when the file goes), an icon with the name and size for any other file, and a state
 mark - a spinner while it uploads, a check that shows for a second once it
-lands, a failed dot with "Not uploaded" when it did not. Under a fine pointer
+lands, a failed mark with "Not uploaded" when it did not. Under a fine pointer
 the **+** (**Attach files**, `composer-dropzone.tsx`) opens a popover holding
 the drop zone, one row per file and a footer. Clicking the zone or pressing
 Enter on it opens the file chooser, and a file dropped on it is attached; its
@@ -7499,7 +7498,7 @@ and applies again once there is room. Sections (`details.tsx`):
   and so does a session's `context pack ...` timeline note. Version
   ("v2 · built at launch, <time>" or "built when the session reopened",
   the time the pack was built) and Route, each with a muted hint, and
-  between them Given: a `StatusDot` in the state's tone before "given",
+  between them Given: a `StatusMark` in the state's tone before "given",
   "waiting for the session's first message", "not yet given: the agent
   is still starting", "not given: <reason>", "not given: this open sent
   the running agent nothing", or "not given: <error>"
@@ -7636,7 +7635,7 @@ opens it. Node ids are server
 ids (`run:<id>`, `agent:<tool call id>`), and a re-derivation keeps every
 unchanged subtree's object, so only rows that changed re-render.
 
-Each 28px row shows a status dot (shape and text, the vocabulary of
+Each 28px row shows a status mark (shape and text, the vocabulary of
 [Session state](#session-state) plus `Not started` and `Not checked yet`), the label,
 the muted reason, and at the right the elapsed time in tabular figures, or
 on the root real counts (`2 agents running`, counting every depth, or
@@ -7768,7 +7767,7 @@ launch** (`launch.waiting.cancel`). On a server with the `awake-settings`
 feature, while it is at its limit of awake sessions (`server.awake`, read every 5 seconds while the launch
 waits) it lists them under the refusal, after **Awake now on this server ·
 2 of 2** and a line that says sessions in every workspace count: the ones
-the member may read with a status dot, **Working** or **Idle**, their
+the member may read with a status mark, **Working** or **Idle**, their
 owner, and **Sleep now** (`run.pause`) where they may pause it, then the
 rest as a count by owner. For a session at work the button reads **Sleep
 now…** and asks first, naming the session and its owner and saying it
@@ -8045,7 +8044,7 @@ dot, in place of **Start session** for an issue with a live linked session (the 
 `src/routes/run/linear-issue.tsx` is the link to `run.linear_issue_url`: the
 identifier alone in the session header and the phone header, and in the Details
 panel's **Linear** row with the status from `linear.issue` as muted text beside
-the accent `<ID>` link (never a status dot, which belongs to session state). [linear.md](../docs/linear.md) covers the behavior.
+the accent `<ID>` link (never a status mark, which belongs to session state). [linear.md](../docs/linear.md) covers the behavior.
 
 ## Insights
 
@@ -12019,21 +12018,20 @@ coarse pointer at all and the dock offers collapsed, half and full instead
   command palette, the shortcuts dialog and the updates dialog once in
   `AppShell`.
 - **Agent and state are separate.** The agent glyph says who is running;
-  the state mark says what state. `StatusDot`
-  (`src/components/ui/status-dot.tsx`) is the only session-state mark: one shape
-  and colour per state (filled circle Working, clock Waiting for, dashed ring
-  Waiting, needs-you ring Needs you, filled accent check Finished: review, check
-  Completed, ring with a bar Closed, cross Failed, ring with an exclamation
-  mark Interrupted, broken ring Disconnected, bars Paused), named by the state
-  word where it stands alone.
-  `StateLine` pairs it with the reason. The states are
-  described under [Session state](#session-state).
-- **Lists stay still.** Sidebar rows, board cards, the palette and All
-  workspaces draw a static dot. Only the session header's dot and the Session
-  view's live row or live steps header pulse while Working (`state-pulse`, a
-  breathe in opacity and size).
+  the status mark says what state. `StatusMark`
+  (`src/components/ui/status-dot.tsx`) is the only session-state mark: a few
+  short strokes in the state's colour, one drawing per meaning (`stateMark` and
+  `markOf` in `src/lib/status.ts`), named by the state word where it stands
+  alone. `StateBadge` is the pill of mark and word, `StateLine` pairs the
+  mark with the reason, and `UnreadMark` is the short stroke that marks
+  unread where no status mark leads. The states are described under
+  [Session state](#session-state).
+- **Live marks move, nothing pulses.** Working's arrows turn, Starting's arrow
+  nudges off its line and Needs you's question mark nods wherever they show;
+  each moving part is its own small `<svg>` that animates `transform` only.
+  Every other mark is still.
 - **Motion is optional.** Every animation and transition stops under
-  `prefers-reduced-motion: reduce`: the state pulse, the Session live
+  `prefers-reduced-motion: reduce`: the status marks, the Session live
   shimmer, row and answer-block entrances, overlay and sheet entrances, tab indicators, disclosures, spinners
   and skeletons. The controlling terminal's 1px accent outline is always static.
   There is no startup scene or reveal-flash animation.
@@ -12045,7 +12043,7 @@ coarse pointer at all and the dock offers collapsed, half and full instead
   `CountBadge`, `ProgressBar`, `TextSwap`, `IconSwap`, `SlidingIndicator`,
   `ListRow`, `PageBody`, `InsetList`, `StatTile`, `IconTile`, `PaneHeader`,
   `EmptyState`, `RequestCard` with its `request-section` and `request-choice`
-  parts, `StatusDot`, `Skeleton`, `CopyButton` and the Session `timeline`,
+  parts, `StatusMark`, `Skeleton`, `CopyButton` and the Session `timeline`,
   `steps` and `session-blocks` rows. They are tuned to the shared scale and
   `focusRing`, and preserve props, events, refs and accessibility contracts.
   Use them instead of raw form elements. Fields and buttons are 28px, small

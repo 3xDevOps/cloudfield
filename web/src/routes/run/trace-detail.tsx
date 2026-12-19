@@ -4,7 +4,7 @@ import { Bot, ExternalLink, MessageSquare, X, ZoomIn } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StateBadge } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { clockTime } from '@/lib/format'
 import { stepTarget } from '@/routes/run/session-rows'
@@ -96,10 +96,7 @@ export function TraceDetail({
           <p className="truncate text-ui font-medium text-text" title={span.label}>{span.label}</p>
           <p className="truncate text-ui-sm text-muted">{kindLine(span)}</p>
         </div>
-        <span className="flex h-5 shrink-0 items-center gap-1.5 rounded-chip bg-chrome px-1.5 text-ui-xs text-text">
-          <StatusDot tone={statusTone[span.status]} pulse={span.status === 'running'} />
-          {statusLabel[span.status]}
-        </span>
+        <StateBadge tone={statusTone[span.status]} className="mt-0.75">{statusLabel[span.status]}</StateBadge>
         <Button variant="ghost" size="icon-sm" label="Close" className="-mt-0.5 -mr-1" onClick={onClose}>
           <X />
         </Button>

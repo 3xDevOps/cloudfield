@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { cn, focusRingInset } from '@/lib/utils'
 
 export function RequestCard({
@@ -54,7 +54,7 @@ export function RequestCard({
             )}
           </div>
           {meta !== undefined && <div className={cn('flex h-5 shrink-0 items-center gap-1 text-ui-sm text-muted tabular-nums', centered && 'mt-1')}>{meta}</div>}
-          <span className={cn('flex h-5 shrink-0 items-center', centered && 'mt-1')}><StatusDot tone={tone} /></span>
+          <span className={cn('flex h-5 shrink-0 items-center', centered && 'mt-1')}><StatusMark tone={tone} /></span>
         </div>
         {description && (
           <div className={cn('mt-2.5 flex min-w-0 gap-2.5', avatar && '@min-[21rem]:ml-9.5')}>

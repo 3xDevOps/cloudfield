@@ -5,19 +5,18 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { resolveMember } from '@/lib/member-name'
-import { liveStateOf, outcomeState, runLabel, stateTone } from '@/lib/status'
+import { liveStateOf, outcomeState, runLabel, stateMark, stateTone, type PresentationState } from '@/lib/status'
 import type { CoordMessageAckedPayload, CoordMessagePayload, Event, RunStatusPayload } from '@/lib/types'
 import type { Visit } from '@/routes/activity/visits'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 
-function statusTone({ to, state, reason }: Partial<RunStatusPayload>): Tone | undefined {
+function statusState({ to, state, reason }: Partial<RunStatusPayload>): PresentationState | undefined {
   if (!to) return undefined
-  if (to === 'running' || to === 'needs-attention') return stateTone[liveStateOf(to, state, reason)]
-  const outcome = outcomeState(to)
-  return outcome ? stateTone[outcome] : 'working'
+  if (to === 'running' || to === 'needs-attention') return liveStateOf(to, state, reason)
+  return outcomeState(to) ?? 'working'
 }
 
 function MessageEvent({ payload }: { payload: CoordMessagePayload }) {
@@ -59,15 +58,15 @@ function RunLink({ runID }: { runID: string }) {
   )
 }
 
-export const rowGrid = "grid min-w-0 grid-cols-[0.625rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] sm:grid-cols-[6rem_0.625rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']"
+export const rowGrid = "grid min-w-0 grid-cols-[0.875rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] sm:grid-cols-[6rem_0.875rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']"
 
-function Row({ time, dot, who, children, runID }: { time: string; dot?: Tone; who: ReactNode; children: ReactNode; runID?: string }) {
+function Row({ time, state, who, children, runID }: { time: string; state?: PresentationState; who: ReactNode; children: ReactNode; runID?: string }) {
   return (
     <div className={`${rowGrid} hover:bg-hover`}>
       <span className="pt-0.5 text-ui-sm text-muted tabular-nums [grid-area:time] max-sm:text-right">
         <RelativeTime at={time} />
       </span>
-      <span className="flex h-5 items-center [grid-area:dot]">{dot && <StatusDot tone={dot} />}</span>
+      <span className="flex h-5 items-center [grid-area:dot]">{state && <StatusMark tone={stateTone[state]} mark={stateMark[state]} still />}</span>
       <span className="flex h-5 items-center [grid-area:who]">{who}</span>
       <div className="min-w-0 break-words text-text select-text [grid-area:text]">{children}</div>
       {runID && <RunLink runID={runID} />}
@@ -100,7 +99,7 @@ export function isAgentMessage(type: string): boolean {
 }
 
 export const EventRow = memo(function EventRow({ event, raw }: { event: Event; raw: boolean }) {
-  const status = event.type === 'run.status' ? statusTone((event.payload ?? {}) as Partial<RunStatusPayload>) : undefined
+  const status = event.type === 'run.status' ? statusState((event.payload ?? {}) as Partial<RunStatusPayload>) : undefined
   const message = isAgentMessage(event.type)
   const kind = message ? ((event.payload as Partial<CoordMessagePayload>)?.kind ?? 'message') : ''
   // The server writes a held mail wake as the session's owner, who did nothing.
@@ -116,7 +115,7 @@ export const EventRow = memo(function EventRow({ event, raw }: { event: Event; r
   return (
     <Row
       time={event.time}
-      dot={status}
+      state={status}
       who={message ? <MessageKindGlyph kind={kind} /> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} />}
       runID={message ? undefined : event.run_id}
     >

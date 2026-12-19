@@ -7,9 +7,9 @@ import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Shimmer } from '@/components/ui/shimmer'
-import { StatusDot, toneClasses, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, toneClasses, type Tone } from '@/components/ui/status-dot'
 import { compactAge, elapsed } from '@/lib/format'
-import { stateLabel, stateTone, stateWords } from '@/lib/status'
+import { markOf, stateLabel, stateTone, stateWords } from '@/lib/status'
 import { cn, focusRingInset } from '@/lib/utils'
 import { HeldResume } from '@/routes/board/card-action'
 import { xOf, type TimeWindow } from '@/routes/board/lanes/axis'
@@ -134,12 +134,12 @@ function RunBar({ lane, g, now }: { lane: RunLane; g: LaneGeometry; now: number 
     <>
       <Segments segments={lane.segments} outcome={lane.outcome} g={g} height={g.metrics.bar} className={working ? 'border-r-2 border-state-working' : undefined}>
         {box && box.width >= 48 && <span className={cn('relative flex h-full min-w-0 items-center gap-1.5 px-2 text-ui-sm font-medium whitespace-nowrap text-text', tagged && 'pr-24')}>
-          <StatusDot tone={stateTone[card.state]} />
+          <StatusMark tone={stateTone[card.state]} mark={markOf(card)} />
           {working ? <Shimmer text={barText(lane)} className="min-w-0 overflow-hidden text-ellipsis" /> : <span className="min-w-0 overflow-hidden text-ellipsis">{barText(lane)}</span>}
         </span>}
         {tagged && (
           <span aria-hidden className="absolute top-1/2 right-1 flex h-4.5 -translate-y-1/2 items-center gap-1 rounded-chip bg-raised px-1.5 text-ui-xs font-medium text-state-needs-you shadow-button">
-            <StatusDot tone="needs-you" pulse />
+            <StatusMark tone="needs-you" size={12} />
             Needs you
           </span>
         )}
@@ -184,7 +184,7 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
     return (
       <span className="flex min-w-0 flex-1 flex-col justify-center">
         <span className="flex min-w-0 items-center gap-1.5">
-          <StatusDot tone={stateTone[state]} pulse={state === 'working'} />
+          <StatusMark tone={stateTone[state]} mark={markOf(card)} />
           <span className={cn('min-w-0 truncate text-ui leading-4 font-medium', lane.outcome && 'text-muted')}>{lane.title}</span>
           {card.run.protected && <ProtectedMark />}
         </span>
@@ -199,7 +199,7 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
   return (
     <span className="flex min-w-0 flex-1 flex-col justify-center">
       <span className="flex min-w-0 items-center gap-1.5">
-        <StatusDot tone={stateTone[state]} />
+        <StatusMark tone={stateTone[state]} mark={markOf(card)} />
         {owner}
         <span className={cn('min-w-0 truncate text-ui leading-4 font-medium', lane.outcome && 'text-muted')}>{lane.title}</span>
         {card.run.protected && <ProtectedMark />}
@@ -315,7 +315,7 @@ export const LaneRow = memo(function LaneRow({ lane, top, height, g, now, tree, 
       const tone: Tone = agentTone(lane.state)
       label = (
         <span className="flex min-w-0 items-center gap-1.5 text-ui-sm">
-          <StatusDot tone={tone} pulse={lane.state === 'running'} />
+          <StatusMark tone={tone} />
           {!g.compact && <span className="min-w-0 truncate">{lane.label}</span>}
         </span>
       )

@@ -4,14 +4,13 @@ import { ChevronDown } from '@/components/icons'
 import { Slot } from '@/components/slots'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StateBadge, StatusMark } from '@/components/ui/status-dot'
 import { useCanResume } from '@/lib/resume'
-import { runLabel, stateName, stateTitle, stateWords, toneOf } from '@/lib/status'
+import { markOf, runLabel, stateName, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
 import { CardActionButton, cardAction, ReplyComposer, ResumeButton } from '@/routes/board/card-action'
@@ -64,14 +63,9 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
                 {[agentName ?? run.harness, run.model, card.workspaceName].filter(Boolean).join(' · ')}
               </p>
             </div>
-            <Badge
-              tone={toneOf(card)}
-              title={stateTitle(card, since, now)}
-              className="mt-0.5 text-ui-xs"
-            >
-              <StatusDot tone={toneOf(card)} />
-              <span className="truncate">{stateName(card)}</span>
-            </Badge>
+            <StateBadge tone={toneOf(card)} mark={markOf(card)} title={stateTitle(card, since, now)} className="mt-0.5">
+              {stateName(card)}
+            </StateBadge>
           </div>
           <p className={cn('mt-1.5 line-clamp-2 text-ui-sm break-words', needsYou ? 'text-text' : 'text-muted')}>
             {stateWords(card, undefined, now).detail ?? card.reason}
@@ -139,7 +133,7 @@ function FoldButton({ label, unitKey, childRuns, partial, hidden, hiddenNeedsYou
       className={cn('gap-1 px-1.5 tabular-nums', hiddenNeedsYou > 0 && 'text-state-needs-you')}
       onClick={() => onFold(unitKey, !folded)}
     >
-      {hiddenNeedsYou > 0 && <StatusDot tone="needs-you" />}
+      {hiddenNeedsYou > 0 && <StatusMark tone="needs-you" />}
       {folded ? `+${hidden}` : partial ? `${childRuns} shown` : childRuns}
       {hiddenNeedsYou > 0 && ` · ${hiddenNeedsYou} need you`}
       <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-100 motion-reduce:transition-none', folded && '-rotate-90')} />

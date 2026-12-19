@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button'
 import { ListRow } from '@/components/ui/list-row'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot } from '@/components/ui/status-dot'
-import { endedBadly, runLabel, stateDetail, stateTone } from '@/lib/status'
+import { StatusMark } from '@/components/ui/status-dot'
+import { endedBadly, markOf, runLabel, stateDetail, stateTone } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { runKey } from '@/routes/board/map-layout'
 import type { MapCard } from '@/routes/board/selectors'
@@ -73,7 +73,7 @@ function Chip({ kind, cards, unread = 0, onReveal }: { kind: keyof typeof chips;
             return (
               <li key={runKey(card)}>
                 <ListRow
-                  leading={<StatusDot tone={stateTone[card.state]} />}
+                  leading={<StatusMark tone={stateTone[card.state]} mark={markOf(card)} />}
                   trailing={<RelativeTime compact at={kind === 'failed' ? card.run.stateChangedAt : card.waitingSince} />}
                   title={card.reason}
                   onClick={() => {

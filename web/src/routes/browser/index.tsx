@@ -35,6 +35,7 @@ import { LogStrip, useBrowserLogs } from './logs'
 import { OpenAPage, PortsControl, usePorts } from './ports'
 import { BrowserSurface, type BrowserPick, type BrowserSurfaceHandle } from './surface'
 import { paneViewport, viewportPresets } from './viewport'
+import { UnreadMark } from '@/components/ui/status-dot'
 
 // A tab-local identity survives pane detach but is never cloned through
 // sessionStorage into another window. A reload starts a new one.
@@ -751,7 +752,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         <MenuTrigger asChild>
           <Button ref={menuTrigger} variant="ghost" size="icon" label="Browser actions" className="relative">
             <Ellipsis />
-            {compact && unseenLogs > 0 && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-state-failed" />}
+            {compact && unseenLogs > 0 && <UnreadMark className="absolute top-1 right-0.5 bg-state-failed" />}
           </Button>
         </MenuTrigger>
         <MenuContent
@@ -826,7 +827,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
               onKeyDown={(event) => onTabListKeyDown(event, pages.length, focusedTab, setFocusedTab)}
               onClick={() => { if (item.page_id !== selected) selectPage(item) }}
             >
-              {fresh && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />}
+              {fresh && <UnreadMark />}
               <span className="max-w-48 truncate">{pageLabel(item)}</span>
             </Button>
           )

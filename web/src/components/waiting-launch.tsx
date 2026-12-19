@@ -12,7 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { api, ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence, formatDuration, timeAgo } from '@/lib/format'
@@ -244,7 +244,7 @@ function AwakeHolders() {
             >
               <span className="block truncate text-ui leading-5">{h.title || h.run_id}</span>
               <span className="flex items-center gap-1.5 text-ui-sm leading-5 text-muted">
-                <StatusDot tone={h.working ? 'working' : 'neutral'} />
+                <StatusMark tone={h.working ? 'working' : 'neutral'} />
                 <span className={h.working ? 'text-state-working' : undefined}>{h.working ? 'Working' : 'Idle'}</span>
                 <span>· {h.owner}</span>
               </span>

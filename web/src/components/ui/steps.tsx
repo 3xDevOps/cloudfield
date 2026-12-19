@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import { ChevronRight, CircleCheck, CircleX, type LucideIcon } from '@/components/icons'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { TextSwap } from '@/components/ui/text-swap'
 import { Tooltip } from '@/components/ui/tooltip'
 import { cn, focusRing, focusRingInset } from '@/lib/utils'
@@ -61,7 +61,7 @@ export function StepsHeader({
 export function StepsLiveMark({ tone }: { tone: Tone }) {
   return (
     <span className="-mr-2 flex w-6 shrink-0 justify-center">
-      <StatusDot tone={tone} pulse={tone === 'working'} />
+      <StatusMark tone={tone} />
     </span>
   )
 }
@@ -129,7 +129,7 @@ export function StepStatus({ status, waiting = false, children }: { status: 'run
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums">
       <TextSwap swapKey={state} mode="crossfade" layerClassName="flex items-center">
-        {state === 'waiting' ? <StatusDot tone="needs-you" />
+        {state === 'waiting' ? <StatusMark tone="needs-you" />
           : state === 'running' ? <Spinner label="Running" className="text-state-working" />
           : state === 'done' ? <CircleCheck aria-label="Done" className="size-3.5 text-icon-faint" />
           : <CircleX aria-label="Failed" className="size-3.5 text-state-failed" />}

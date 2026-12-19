@@ -1,3 +1,4 @@
+import type { Presence } from '@/components/ui/avatar'
 import { StateLine } from '@/components/ui/status-dot'
 import { edgeHost } from '@/lib/format'
 import type { ConnectionState } from '@/lib/stream'
@@ -14,11 +15,11 @@ export const connectionLabel: Record<ConnectionState, string> = {
   offline: 'Offline',
 }
 
-const connectionDot: Record<ConnectionState, string> = {
-  connecting: 'bg-state-paused',
-  live: 'bg-state-done',
-  reconnecting: 'bg-state-needs-you',
-  offline: 'bg-state-failed',
+const connectionPresence: Record<ConnectionState, Presence | undefined> = {
+  connecting: 'away',
+  live: undefined,
+  reconnecting: 'away',
+  offline: 'offline',
 }
 
 /** Which of the four connectivity layers a failure belongs to. The gateway
@@ -170,8 +171,9 @@ export function ConnectionAnnouncer() {
   )
 }
 
-export function ConnectionDot({ className }: { className?: string }) {
+/** The connection on the viewer's own avatar: Live is the plain ring. */
+export function useConnectionPresence(): Presence | undefined {
   const connection = useStore((s) => s.connection)
   const unreachable = useStore((s) => s.unreachable !== null)
-  return <span aria-hidden className={cn('size-2 shrink-0 rounded-full', unreachable ? connectionDot.offline : connectionDot[connection], className)} />
+  return unreachable ? 'offline' : connectionPresence[connection]
 }

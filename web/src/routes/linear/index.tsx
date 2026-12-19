@@ -8,7 +8,7 @@ import { PageBody } from '@/components/ui/page-body'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -45,7 +45,7 @@ function Actions({ issue }: { issue: LinearIssue }) {
     <span className="flex shrink-0 items-center gap-2">
       {open ? (
         <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('run', { runId: open })}>
-          <StatusDot tone="working" />Open session
+          <StatusMark tone="working" still />Open session
         </Button>
       ) : (
         <Button size="sm" variant="secondary" onClick={() => useStore.getState().openLaunchWithTask(linearTask(issue), { identifier: issue.identifier, url: issue.url })}>Start session</Button>

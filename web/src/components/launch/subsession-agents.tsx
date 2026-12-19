@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { ChevronDown } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuCheckboxItem, MenuContent, MenuLabel, MenuTrigger } from '@/components/ui/menu'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { type Api, api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { ChildChoice, ChildChoiceSetting, ChildSettings } from '@/lib/types'
@@ -90,7 +90,7 @@ export function SubsessionAgents({ settings, id, disabled, client = api }: { set
           aria-label={`Subsession agents: ${summary}${attention}`}
           title={warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`).join('\n') || undefined}
         >
-          {warnings.length > 0 && <StatusDot tone="needs-you" />}
+          {warnings.length > 0 && <StatusMark tone="needs-you" />}
           {summary}
           <ChevronDown />
         </Button>

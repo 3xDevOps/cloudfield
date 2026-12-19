@@ -5,14 +5,13 @@ import { changeTiles, focusInTile, TileAreaContext } from '@/components/tiles/ar
 import { useTileDrag } from '@/components/tiles/drag'
 import { Picker } from '@/components/tiles/picker'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StateBadge, StatusMark } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useElementSize } from '@/lib/hooks'
-import { runLabel, stateName, stateTitle, toneOf } from '@/lib/status'
+import { markOf, runLabel, stateName, stateTitle, toneOf } from '@/lib/status'
 import { redirectRoute } from '@/lib/url-state'
 import { cn } from '@/lib/utils'
 import { runViewIcon } from '@/routes/run/view-icons'
@@ -35,7 +34,7 @@ function TabLabel({ run, tab, background, narrow }: { run: RunRecord; tab: TileT
   return (
     <>
       <span className="sr-only">{asks ? 'Needs you' : stateName(shown)}: </span>
-      {!badge && <StatusDot tone={asks ? 'needs-you' : toneOf(shown)} />}
+      {!badge && <StatusMark tone={asks ? 'needs-you' : toneOf(shown)} mark={asks ? undefined : markOf(shown)} />}
       {/* A background tab keeps its floor for the view's name. */}
       {!narrow && !(several && background) && <AgentGlyph agent={run.harness} />}
       <span className={cn('min-w-[4ch] shrink-[100] truncate', background && 'max-w-60')} title={`${runLabel(run)}\n${stateTitle(shown, since)}`}>{runLabel(run)}</span>
@@ -47,7 +46,7 @@ function TabLabel({ run, tab, background, narrow }: { run: RunRecord; tab: TileT
         </span>
       )}
       {run.protected && <ProtectedMark />}
-      {badge && <Badge tone="needs-you"><StatusDot tone="needs-you" />Needs you</Badge>}
+      {badge && <StateBadge tone="needs-you">Needs you</StateBadge>}
     </>
   )
 }
@@ -87,7 +86,7 @@ function SessionTab({ tile, tab, active, width, narrow, pressed, onClose }: {
       <TabsTrigger
         value={tab.id}
         onPointerDown={dragFrom({ tabId: tab.id, runId: tab.runId, view: run && resolveView(tab, run, ctx.cap, ctx.memory) })}
-        className="min-w-0 flex-1 group-data-[look=underline]/tabs:pt-0.5 group-data-[look=underline]/tabs:pr-7 group-data-[look=underline]/tabs:pl-3 [&_[data-slot=status-dot]]:size-2.5"
+        className="min-w-0 flex-1 group-data-[look=underline]/tabs:pt-0.5 group-data-[look=underline]/tabs:pr-7 group-data-[look=underline]/tabs:pl-3"
         onDoubleClick={() => {
           // A close moves the next tab under the pointer: a double click maximizes only when both presses were on this tab.
           if (pressed.current !== tab.id || cramped || tileList(layout.root).length < 2) return
@@ -143,7 +142,7 @@ function ParkedPill({ tile }: { tile: Tile }) {
           <MenuTrigger asChild>
             <Button variant="ghost" size="sm" className={cn(pill, 'shrink-0')}>
               <LayoutGrid aria-hidden className="text-muted" />
-              {asking.size > 0 && <StatusDot tone="needs-you" />}
+              {asking.size > 0 && <StatusMark tone="needs-you" />}
               {chips.length} parked
               <ChevronDown aria-hidden />
             </Button>
@@ -245,7 +244,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
               <Menu>
                 <MenuTrigger asChild>
                   <Button variant="ghost" size="header" className="shrink-0 border border-seam">
-                    {folded.some((tab) => asking.has(tab.runId)) && <StatusDot tone="needs-you" />}
+                    {folded.some((tab) => asking.has(tab.runId)) && <StatusMark tone="needs-you" />}
                     {folded.length} more
                     <ChevronDown aria-hidden />
                   </Button>

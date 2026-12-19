@@ -14,43 +14,57 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { ToolValue } from '@/components/ui/session-blocks'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { StateLine, StatusDot, type Tone, toneClasses } from '@/components/ui/status-dot'
+import { type Mark, StateBadge, StateLine, StatusMark, toneClasses } from '@/components/ui/status-dot'
 
-const tones: Tone[] = ['working', 'needs-you', 'failed', 'done', 'paused', 'neutral']
+const marks: Mark[] = ['turn', 'start', 'ask', 'stall', 'wait', 'pause', 'sleep', 'reply', 'finish', 'check', 'merge', 'cross']
 
-test('every tone draws a shape of its own', () => {
+test('every mark draws a shape of its own, and a neutral tone draws none', () => {
   const { container } = render(
     <>
-      {tones.map((tone) => (
-        <StatusDot key={tone} tone={tone} />
+      {marks.map((mark) => (
+        <StatusMark key={mark} tone="paused" mark={mark} />
       ))}
+      <StatusMark tone="neutral" />
     </>,
   )
-  const shapes = [...container.querySelectorAll('[data-slot="status-dot"]')].map((dot) => dot.innerHTML)
-  expect(new Set(shapes).size).toBe(tones.length)
+  const shapes = [...container.querySelectorAll('[data-slot="status-mark"]')].map((mark) => mark.innerHTML)
+  expect(new Set(shapes).size).toBe(marks.length)
 })
 
-test('a dot is an image only when it is the one copy of the state', () => {
+test('a mark is an image only when it is the one copy of the state', () => {
   render(
     <>
-      <StatusDot tone="failed" label="Failed" />
-      <StatusDot tone="done" />
+      <StatusMark tone="failed" label="Failed" />
+      <StatusMark tone="done" />
     </>,
   )
   expect(screen.getByRole('img', { name: 'Failed' })).toBeDefined()
   expect(screen.getAllByRole('img')).toHaveLength(1)
 })
 
-test('only a pulsing dot animates, and the stylesheet stills it under reduced motion', () => {
+test('only a live mark moves, one layer by its transform, and only when motion is allowed', () => {
   const { container } = render(
     <>
-      <StatusDot tone="working" pulse />
-      <StatusDot tone="working" />
+      <StatusMark tone="working" />
+      <StatusMark tone="working" mark="start" />
+      <StatusMark tone="needs-you" />
+      <StatusMark tone="working" still />
+      <StatusMark tone="neutral" mark="turn" />
+      <StatusMark tone="done" />
     </>,
   )
-  const [pulsing, still] = container.querySelectorAll('[data-slot="status-dot"]')
-  expect(pulsing.getAttribute('class')).toContain('state-pulse')
-  expect(still.getAttribute('class')).not.toContain('state-pulse')
+  const moving = [...container.querySelectorAll('[data-slot="status-mark"]')].map((mark) =>
+    [...mark.querySelectorAll('svg')].map((layer) => layer.getAttribute('class')!.match(/motion-safe:animate-[\w-]+/)?.[0] ?? '-').join(' '),
+  )
+  expect(moving).toEqual(['motion-safe:animate-mark-turn', '- motion-safe:animate-mark-nudge', 'motion-safe:animate-mark-nod', '-', '-', '-'])
+})
+
+test('a state badge holds the 12px mark and the word in the state colour', () => {
+  render(<StateBadge tone="needs-you" label="Needs you">Permission</StateBadge>)
+  const badge = screen.getByText('Permission').closest('[data-slot="state-badge"]')!
+  expect(badge.className).toContain(toneClasses('needs-you').text)
+  expect(badge.querySelector('[data-slot="status-mark"]')!.className).toContain('size-3')
+  expect(screen.getByRole('img', { name: 'Needs you' })).toBeDefined()
 })
 
 test('a state line reads its reason in full text only when the run needs you', () => {

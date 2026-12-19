@@ -70,7 +70,7 @@ dashboard sends no link after **Unlink**. A Linear issue URL you type into the
 task still links the session, because without `linear_issue_url` the server
 links the first Linear URL in the task. The `<ID>` in the chip opens the issue
 in Linear. **Open in Linear** opens the issue in a new tab. An issue
-that already has a live session shows **Open session**, with a dot, instead.
+that already has a live session shows **Open session** instead.
 
 The launch dialog saves its draft, and the draft carries its linked issue. A
 restored draft shows its own chip. If a draft is open when you press **Start

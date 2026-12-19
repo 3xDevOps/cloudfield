@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StateBadge, StatusMark, UnreadMark } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -27,7 +27,7 @@ import { useClock } from '@/lib/clock'
 import { useElementSize, useReducedMotion } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
 import { needsYou, terminalAction } from '@/lib/needs-you'
-import { headerStateName, runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
+import { headerStateName, markOf, runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
 import { HeaderNewConversation, useAgentAction } from '@/routes/run/agent-callout'
@@ -162,7 +162,7 @@ function WaitLine({ run }: { run: RunRecord }) {
   if (!line) return null
   return (
     <p className="flex gap-1.5 border-b border-seam px-4 py-1 text-ui-sm text-muted">
-      <StatusDot tone={toneOf(shown)} className="mt-1" />
+      <StatusMark tone={toneOf(shown)} mark={markOf(shown)} className="mt-px" />
       <span className="min-w-0 break-words">{line}</span>
     </p>
   )
@@ -224,10 +224,9 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
           {chip}
         </>
       ) : (
-        <span className="flex shrink-0 items-center gap-1.5 text-ui-sm" title={stateTitle(presentation, since)}>
-          <StatusDot tone={toneOf(presentation)} pulse={state === 'working'} />
-          <span data-fold="text" role={controls ? 'status' : undefined} className="font-medium">{name}</span>
-        </span>
+        <StateBadge tone={toneOf(presentation)} mark={markOf(presentation)} title={stateTitle(presentation, since)}>
+          <span data-fold="text" role={controls ? 'status' : undefined}>{name}</span>
+        </StateBadge>
       )}
       {/* One line of a wrapping row: a part that does not fit whole wraps out of sight with its separator, and the reason, first, is the one that truncates. */}
       <div
@@ -653,7 +652,7 @@ export function RunHeader({
                 onClick={sideQuestions.onToggle}
               >
                 <MessagesSquare />
-                {sideQuestions.unseen && <span aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent coarse:top-2.5 coarse:right-2.5" />}
+                {sideQuestions.unseen && <UnreadMark className="pointer-events-none absolute top-1 right-0.5 coarse:top-3 coarse:right-2" />}
               </Button>
             )}
             <Button

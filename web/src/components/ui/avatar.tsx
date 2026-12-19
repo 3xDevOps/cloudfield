@@ -8,14 +8,19 @@ export function initials(name: string): string {
   return (first + last).toUpperCase()
 }
 
+/** Online is the plain ring. Away cuts the ring into six strokes; offline drops it to a hairline and dims the face. */
+export type Presence = 'away' | 'offline'
+
 export function Avatar({
   name,
   color,
+  presence,
   size = 'row',
   className,
 }: {
   name: string
   color?: string
+  presence?: Presence
   size?: 'row' | 'header'
   className?: string
 }) {
@@ -23,13 +28,16 @@ export function Avatar({
   return (
     <span
       data-slot="avatar"
+      data-presence={presence}
       role="img"
       aria-label={name}
       title={name}
-      style={color ? { borderColor: color } : undefined}
+      style={color && presence !== 'offline' ? { borderColor: color } : undefined}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] border-seam bg-chrome text-avatar font-medium text-text',
+        'relative inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] border-seam bg-chrome text-avatar font-medium text-text',
         size === 'row' ? 'size-4' : 'size-5',
+        presence === 'away' && 'border-none after:absolute after:inset-0 after:rounded-full after:border-[1.5px] after:[border-color:inherit] after:[mask:repeating-conic-gradient(black_0deg_40deg,transparent_40deg_60deg)]',
+        presence === 'offline' && 'border text-muted',
         className,
       )}
     >

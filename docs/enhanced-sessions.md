@@ -594,7 +594,7 @@ A **Side questions** panel opens on the right with the question and
 it. It lists the session's last 100 side questions, oldest first, naming who asked
 each one that is not yours. `/btw` alone opens it, as does the **Side questions**
 button beside **Details** in the header (under **More** on a phone); `Esc` closes it.
-An answer that lands while the panel is closed puts a dot on that button.
+An answer that lands while the panel is closed puts a short stroke on that button.
 
 Anyone who may message the agent can ask, without control of the session, and
 anyone who can see the session can read the panel. A session answers one side

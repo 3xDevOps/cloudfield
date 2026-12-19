@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { FolderGit2 } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import {
   CommandEmpty,
   CommandGroup,
@@ -21,7 +21,7 @@ import {
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { branchLabel } from '@/lib/repos'
-import { presentRun, runLabel, stateLabel, stateTone } from '@/lib/status'
+import { presentRun, runLabel, stateLabel, stateMark, stateTone } from '@/lib/status'
 import { surfaces } from '@/lib/surfaces'
 import { useStore } from '@/store'
 import { useCapability, useSelf, useStale, useStateContext } from '@/store/hooks'
@@ -166,7 +166,7 @@ export function PaletteBody({
       onSelect={() => go('run', { runId: run.id })}
       className="items-start py-1"
     >
-      <StatusDot tone={stateTone[state]} className="mx-1 mt-1 shrink-0" />
+      <StatusMark tone={stateTone[state]} mark={stateMark[state]} className="mx-0.5 mt-0.75" />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{runLabel(run)}</span>
         <span className="block truncate text-ui-sm text-muted">
