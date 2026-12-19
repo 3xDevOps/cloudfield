@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -284,10 +285,11 @@ func (f *fakeRuns) AgentModels(context.Context, domain.MemberID, domain.MemberID
 // ended session's kept checkout fails with. published, when set, runs as a
 // live branch is published, and fetches counts the parent's fetches.
 type fakeGit struct {
-	head      string
-	keptErr   error
-	published func()
-	fetches   int
+	head          string
+	keptErr       error
+	published     func()
+	fetches       int
+	fetchCaptured func(domain.WorkspaceID, artifact.Receipt, domain.RunID, string) (string, error)
 }
 
 func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) {
@@ -300,6 +302,10 @@ func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error { retur
 func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
 	g.fetches++
 	return g.head, nil
+}
+
+func (g *fakeGit) FetchCaptured(_ context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error) {
+	return g.fetchCaptured(ws, tree, into, ref)
 }
 
 // fakeAgents signs every member in to every agent except those in missing,
@@ -394,8 +400,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessUsing(t, store.Open)
+}
+
+func newHarnessUsing(t *testing.T, open func(string) (*store.DB, error)) *harness {
+	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

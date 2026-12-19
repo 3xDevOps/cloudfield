@@ -285,8 +285,19 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
+	commit, err := e.git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	return e.fetchCommit(ctx, repo, repo, commit, branch, into, dst, ref)
+}
+
+// fetchCommit copies commit, which errors name branch, from source into
+// run into's checkout as ref. source is repo, into's workspace repository,
+// or a repository that borrows it.
+func (e *Engine) fetchCommit(ctx context.Context, repo, source, commit, branch string, into domain.RunID, dst runMeta, ref string) (string, error) {
 	if dst.VM {
-		return e.vmFetchBranch(ctx, repo, branch, into, dst, ref)
+		return e.vmFetchCommit(ctx, repo, source, commit, branch, into, dst, ref)
 	}
 	checkout, err := e.existingCheckoutPath(into)
 	if err != nil {
@@ -305,10 +316,6 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
 	old, err := resolveRefIn(gitDir, ref)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
-	}
-	commit, err := e.git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
-	if err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
 	if commit == old {
@@ -348,14 +355,14 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 		if !validObjectID(have) {
 			continue
 		}
-		if _, inRepo := e.git(ctx, repo, "cat-file", "-e", have+"^{commit}"); inRepo != nil {
+		if _, inRepo := e.git(ctx, source, "cat-file", "-e", have+"^{commit}"); inRepo != nil {
 			continue
 		}
 		if _, held := e.git(ctx, reader, "cat-file", "-e", have+"^{commit}"); held == nil {
 			haves = append(haves, have)
 		}
 	}
-	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), repo, []string{commit}, haves)
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), source, []string{commit}, haves)
 	if err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}

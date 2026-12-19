@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -78,6 +79,7 @@ type Git interface {
 	// holds commits it cannot publish.
 	PublishKeptBranch(ctx context.Context, run domain.RunID) error
 	FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error)
+	FetchCaptured(ctx context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error)
 }
 
 // Agents lists the agents member can launch on account, as agent.list does.
@@ -102,6 +104,7 @@ type Admitter interface {
 type Store interface {
 	store.Store
 	store.ChildStore
+	ReleasedTree(ctx context.Context, run domain.RunID) (artifact.Receipt, bool, error)
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 }
 

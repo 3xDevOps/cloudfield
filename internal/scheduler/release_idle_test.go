@@ -806,3 +806,25 @@ func TestParkedReleaseReportsItsProgress(t *testing.T) {
 		t.Errorf("release note %q, want %q", msg, want)
 	}
 }
+
+func TestCapturedReleaseReportsTheSessionStaysOpen(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	sub := e.subscribe(t)
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove, Actor: e.member.ID,
+		Captured: &capturedRelease{Wake: 1},
+	}
+	s.mu.Unlock()
+	if done, _ := s.releaseDone(t.Context(), entry, run, false, 0); !done {
+		t.Fatal("release did not complete")
+	}
+	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message
+	if want := releasedAskedNote + "The session stays open." + releasedResumeNote; msg != want {
+		t.Errorf("release note %q, want %q", msg, want)
+	}
+}
