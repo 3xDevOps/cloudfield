@@ -31,6 +31,9 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 	// paths.
 	shared := os.Getenv("AETHER_VM_TEST_DIR")
 	if shared != "" && os.Geteuid() == 0 {
+		if err := os.MkdirAll(shared, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		private, ownErr := os.MkdirTemp(shared, "e")
 		if ownErr != nil {
 			t.Fatal(ownErr)
