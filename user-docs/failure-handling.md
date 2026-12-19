@@ -54,6 +54,5 @@ If it mentions disk space or memory, ask the server owner to check
 [ask for help](../docs/failure-handling.md#support). Remove private links,
 codes and credentials before sharing logs.
 
-Report security issues privately to both
-[hugo@cloudfield.ai](mailto:hugo@cloudfield.ai) and
+Report security issues privately to
 [team@cloudfield.ai](mailto:team@cloudfield.ai).

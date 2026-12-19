@@ -2,9 +2,9 @@
 
 ## Review the history
 
-Start at the root of a full clone and record the exact commit. Check author and committer
-aliases against assignment records. A fork, account name or email domain
-alone cannot establish who owns the work. Keep the results out of Git.
+Start at the root of a full clone. Record the revision, license history,
+authors, committers, co-authors and merged pull requests from forks.
+Keep the results out of Git.
 
 ```sh
 git rev-parse HEAD
@@ -25,10 +25,6 @@ gh api graphql --paginate -f query='
            [.number,.author.login,.mergeCommit.oid] | @tsv'
 ```
 
-Compare the root date with the incorporation date. Check assignments for
-earlier work and classify each identity as founder, employee, contractor,
-bot, outside contributor or unresolved. Review co-authors separately.
-
 On Linux, count surviving Go lines for server packages, excluding packages
 the client also uses. Review protocol sources separately.
 
@@ -44,12 +40,13 @@ drawing conclusions. Git attributes each line to one commit.
 
 The [agreement](agreement.md) and [form](metadata) are inactive templates
 for [CLA Assistant](https://github.com/cla-assistant/cla-assistant).
-A maintainer needs approval of the final text, recipient identity, data
-handling and repository access before enabling the app.
+A maintainer needs approval of the final text, data handling and
+repository access before enabling the app.
 
 1. Replace `[approved legal entity]` with the recipient's full legal name
-   in the agreement. Replace the draft warning with the approved version and effective date. Put that text
-   and the file named `metadata` together in one GitHub Gist. Save its revision.
+   in the signing copy. Replace the draft warning with the approved version
+   and effective date. Put that text and the file named `metadata` together
+   in one GitHub Gist. Save its revision.
 2. Test the Gist in CLA Assistant on a separate test repository. Check all pull
    requests. Exempt only accounts with verified, applicable assignments.
 3. Verify that an unsigned contributor blocks merging,
