@@ -47,6 +47,10 @@ func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
 	f.calls = append(f.calls, call)
 	fail, hang := f.fail, f.hang
 	f.mu.Unlock()
+	// No call reaches a guest for a caller that is gone.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(err).Err())
+	}
 	if hang != nil && hang(call, made) {
 		<-ctx.Done()
 		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(ctx.Err()).Err())

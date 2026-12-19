@@ -178,6 +178,15 @@ func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) erro
 	return nil
 }
 
+// discardHelperCheckout removes what the git engine holds of run, an ended
+// subsession that ran beside its session: the record its branch was
+// published by.
+func (s *Scheduler) discardHelperCheckout(ctx context.Context, run domain.RunID) {
+	if err := s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
+		slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", run, "error", err)
+	}
+}
+
 // helperPlaceKeptNote is the note on a subsession that ended while its
 // helper was held still: nothing of its tree was touched.
 const helperPlaceKeptNote = "This subsession's tree stays in the sandbox of session %s, which it ran beside. That session's end commits what the tree holds and leaves it on the subsession's branch in its checkout."

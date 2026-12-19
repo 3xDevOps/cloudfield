@@ -10,8 +10,12 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // leftHelper starts a session and a subsession beside it and restarts the
@@ -391,5 +395,198 @@ func TestARestartEndsThePlaceOfAStartThatFailed(t *testing.T) {
 	next.mu.Unlock()
 	if refusal != "" {
 		t.Fatalf("the session is still held for the subsession that never started: %s", refusal)
+	}
+}
+
+// A server that stopped after a subsession's report was recorded and
+// before its work was published leaves the publish to the next server.
+func TestARestartPublishesAReportTheLastServerDidNotPublish(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	entry := e.entry(child.ID)
+	if err := entry.lockLifecycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entry.lifecycleMu.Unlock()
+	if got := e.helperPublished(); len(got) != 0 {
+		t.Fatalf("the server that stopped published %v, want nothing", got)
+	}
+	commits := commitsIn(rt)
+
+	e.startNextACP(t)
+	want := string(child.ID) + " from " + string(parent.ID) + " at 0a1b2c3"
+	waitFor(t, "the next server to publish the report's work", func() bool { return slices.Equal(e.helperPublished(), []string{want}) })
+	if got := commits(); len(got) != 1 || !strings.HasPrefix(got[0], completedCommitPrefix) {
+		t.Fatalf("commits in the subsession's tree = %q, want one for a completed report", got)
+	}
+}
+
+// A guest that answers no lookup does not hold a server's start: the
+// subsession beside its session ends as interrupted, by an end that waits
+// to try again, and no lookup is made without a limit.
+func TestARestartDoesNotWaitOnAGuestThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	vms.silent.Store(true)
+	vms.unbounded.Store(0)
+	next := e.beginNextACP(t)
+	select {
+	case <-next.RecoveryReady():
+	case <-time.After(waitTimeout):
+		t.Fatal("the server's start waits on a guest that does not answer")
+	}
+	waitFor(t, "the subsession's end to wait for its next try", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		entry := next.runs[child.ID]
+		return entry != nil && entry.end != nil && !entry.end.RetryAt.IsZero()
+	})
+	if n := vms.unbounded.Load(); n != 0 {
+		t.Errorf("%d lookups of the guest had no limit", n)
+	}
+	if slot := e.slot(t, child.ID); slot.State == store.HelperRemoved {
+		t.Fatal("the place of a subsession whose guest did not answer was closed")
+	}
+	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("session after the restart = %+v, %v; want it open", got, err)
+	}
+}
+
+// A report's publish does not wait without a limit on a guest that answers
+// no lookup: the subsession is told its work was not published.
+func TestAReportsPublishDoesNotWaitOnAGuestThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	e, _, vms, _, child := withHelper(t)
+	vms.silent.Store(true)
+	vms.unbounded.Store(0)
+	sub := e.subscribe(t)
+	if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	if !strings.Contains(note, "not published") {
+		t.Fatalf("note on the subsession = %q, want one that says its work was not published", note)
+	}
+	if n := vms.unbounded.Load(); n != 0 {
+		t.Errorf("%d lookups of the guest had no limit", n)
+	}
+}
+
+// A placed subsession whose record the starting server cannot read is not
+// an unfinished start: its place and tree stay for its session's end,
+// which saves its work, and nothing of it is left behind.
+func TestARestartLeavesAPlacedSubsessionWhoseRecordCannotBeRead(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.sched.sidecarPath(child.ID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "park "+tree {
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	calls := len(vms.guest.made())
+
+	next := e.startNextACP(t)
+	waitFor(t, "the subsession to end as interrupted", func() bool {
+		got, err := e.db.GetRun(t.Context(), child.ID)
+		return err == nil && got.Status == domain.RunInterrupted
+	})
+	if got := vms.guest.made()[calls:]; !slices.Equal(got, []string{"quiesce"}) {
+		t.Fatalf("guest calls of the restart = %v, want the helper held still and nothing else", got)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced {
+		t.Fatalf("slot after the restart = %s, want placed", slot.State)
+	}
+	_ = next.Kill(t.Context(), parent.ID, e.member.ID)
+	if got := vms.guest.made()[calls:]; slices.Contains(got, "park-discard "+tree) || !slices.Contains(got, "park "+tree) {
+		t.Fatalf("guest calls up to the session's end = %v, want a park that leaves nothing behind", got)
+	}
+}
+
+// The end of a subsession that waited to try again when the server stopped
+// is known to the next server as the end of the helper beside its session:
+// that session's end ends the helper and makes the waiting end due.
+func TestASessionsEndMakesDueASubsessionsEndTheLastServerLeft(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, n int) error {
+		if call == "quiesce" && n == 0 {
+			return errors.New("guest: the helper does not hold still")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	_ = e.sched.Kill(t.Context(), child.ID, e.member.ID)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	next := e.startNextACP(t)
+	next.mu.Lock()
+	entry := next.runs[child.ID]
+	waits := entry != nil && entry.end != nil && entry.end.RetryAt.After(time.Now())
+	next.mu.Unlock()
+	if !waits {
+		t.Fatal("the next server did not take over the subsession's end as one that waits")
+	}
+	if err := next.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the subsession to end after its session's end", func() bool {
+		next.drainOne(t.Context())
+		got, err := e.db.GetRun(t.Context(), child.ID)
+		return err == nil && got.Status.Terminal()
+	})
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %s, want removed", slot.State)
+	}
+}
+
+// A subsession is taken up after its session, however long that session's
+// take-up takes.
+func TestARestartTakesUpASubsessionAfterItsSlowSession(t *testing.T) {
+	t.Parallel()
+	e, _, _, parent, child := withHelper(t)
+	cid := e.entry(parent.ID).containerID
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.inspectHook = func(id runtime.ID) {
+		if id == cid {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	e.rt.mu.Unlock()
+	next := e.startNextACP(t)
+	waitFor(t, "the subsession's agent to be reached again", func() bool { return next.acp.session(child.ID) != nil })
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after the restart = %+v, %v; want it open", got, err)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced {
+		t.Fatalf("slot after the restart = %s, want placed", slot.State)
 	}
 }

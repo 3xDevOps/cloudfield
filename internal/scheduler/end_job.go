@@ -344,8 +344,10 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if !s.writeEnd(ctx, entry) {
 			return
 		}
-		if err := s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
-			slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", entry.runID, "error", err)
+		// A place that stays is published from by its session's end, which
+		// needs the record.
+		if !intent.KeepPlace {
+			s.discardHelperCheckout(ctx, entry.runID)
 		}
 		s.dropRecord(ctx, entry)
 		return

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -203,6 +204,9 @@ func TestASubsessionThatDoesNotThawAfterAReportsParkIsEnded(t *testing.T) {
 	if made := vms.guest.made()[before:]; slices.Contains(made, "park-discard "+string(child.ID)) {
 		t.Fatalf("guest calls of the session's end = %v, want no park that leaves work behind", made)
 	}
+	if got, want := e.helperPublished(), []string{string(child.ID) + " from " + string(parent.ID) + " at 0a1b2c3"}; !slices.Equal(got, want) {
+		t.Fatalf("the session's end published %v, want %v", got, want)
+	}
 }
 
 // The end of a subsession publishes the commit its park left in the
@@ -241,5 +245,301 @@ func TestASubsessionsEndPublishesItsParkedCommit(t *testing.T) {
 				t.Fatalf("published %v with note %q, want %s and a note that says so", e.helperPublished(), note, want)
 			}
 		})
+	}
+}
+
+// runsOn reports a run that has not ended and has no end recorded.
+func (e *testEnv) runsOn(run domain.RunID) bool {
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	entry := e.sched.runs[run]
+	return entry != nil && entry.end == nil && !entry.status.Terminal()
+}
+
+// commitsIn records the commit messages of the commits started in a
+// helper's tree.
+func commitsIn(rt *acpRuntime) func() []string {
+	var commits []string
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if len(argv) > 2 && argv[2] == helperCommitScript {
+			commits = append(commits, argv[len(argv)-1])
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	return func() []string {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return slices.Clone(commits)
+	}
+}
+
+// A fetch whose caller goes away while the subsession is held still thaws
+// it all the same.
+func TestAFetchWhoseCallerLeavesThawsTheSubsession(t *testing.T) {
+	t.Parallel()
+	e, _, vms, _, child := withHelper(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "park "+tree {
+			cancel()
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	before := len(vms.guest.made())
+
+	_, _ = e.sched.PublishHelper(ctx, child.ID)
+	vms.guest.mu.Lock()
+	still := vms.guest.quiesced
+	vms.guest.mu.Unlock()
+	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "thaw"}; !slices.Equal(got, want) || still {
+		t.Fatalf("guest calls of the fetch = %v, held still after them = %v; want %v and a subsession that runs", got, still, want)
+	}
+	if !e.runsOn(child.ID) {
+		t.Fatal("the subsession ends after a fetch whose caller left")
+	}
+}
+
+// A park the session's checkout did not take publishes nothing and fails
+// the fetch, and only the guest's refusal to park a tree as it is makes
+// the park that skips its checks.
+func TestAFetchTheCheckoutDidNotTakeFails(t *testing.T) {
+	t.Parallel()
+	refusal := status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+	for name, c := range map[string]struct {
+		parked guest.Parked
+		park   error
+		calls  []string
+	}{
+		"dropped":         {guest.Parked{Dropped: true}, refusal, []string{"quiesce", "park", "park-discard", "thaw"}},
+		"no head":         {guest.Parked{}, nil, []string{"quiesce", "park", "thaw"}},
+		"another failure": {guest.Parked{Head: "0a1b2c3"}, errors.New("guest: the checkout disk is full"), []string{"quiesce", "park", "thaw"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _, vms, _, child := withHelper(t)
+			tree := string(child.ID)
+			vms.guest.mu.Lock()
+			vms.guest.parked = c.parked
+			vms.guest.fail = func(call string, _ int) error {
+				if call == "park "+tree {
+					return c.park
+				}
+				return nil
+			}
+			vms.guest.mu.Unlock()
+			before := len(vms.guest.made())
+
+			beside, err := e.sched.PublishHelper(t.Context(), child.ID)
+			if !beside || err == nil {
+				t.Fatalf("PublishHelper = %v, %v; want a subsession beside its session and an error", beside, err)
+			}
+			var made []string
+			for _, call := range vms.guest.made()[before:] {
+				made = append(made, strings.TrimSuffix(call, " "+tree))
+			}
+			if !slices.Equal(made, c.calls) {
+				t.Fatalf("guest calls of the fetch = %v, want %v", made, c.calls)
+			}
+			if got := e.helperPublished(); len(got) != 0 {
+				t.Fatalf("published %v, want nothing", got)
+			}
+			if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced || slot.Head != "" {
+				t.Fatalf("slot after the fetch = %+v, want placed with no parked commit", slot)
+			}
+		})
+	}
+}
+
+// The commit of a report belongs to the turn that made it. A publish that
+// starts only after the subsession's next turn began, or after its next
+// report, commits nothing: it publishes what the branch holds.
+func TestAReportsPublishMadeLaterCommitsOnlyForItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		next    func(t *testing.T, e *testEnv, child domain.RunID)
+		commits int
+		publish int
+	}{
+		"next turn": {func(t *testing.T, e *testEnv, child domain.RunID) {
+			if _, err := e.sched.Inject(t.Context(), child, e.member.ID, domain.AgentPrompt{Text: "go on"}, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			entry := e.entry(child)
+			waitFor(t, "the subsession's next turn", func() bool {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				return entry.idleReason == ""
+			})
+		}, 0, 1},
+		"next report": {func(t *testing.T, e *testEnv, child domain.RunID) {
+			if err := e.sched.FinishReported(t.Context(), child, "report-2", domain.RunCompleted, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+		}, 1, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, vms, _, child := withHelper(t)
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.mu.Unlock()
+			commits := commitsIn(rt)
+			entry := e.entry(child.ID)
+			if err := entry.lockLifecycle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			c.next(t, e, child.ID)
+			entry.lifecycleMu.Unlock()
+			waitFor(t, "the publishes of the reports", func() bool { return len(e.helperPublished()) == c.publish })
+			if got := commits(); len(got) != c.commits {
+				t.Fatalf("commits in the subsession's tree = %q, want %d", got, c.commits)
+			}
+		})
+	}
+}
+
+// A pause of the session waits for a publish that holds a subsession beside
+// it still, which thaws it first and does not end it.
+func TestAPauseOfASessionWaitsForAPublishBesideIt(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	tree := string(child.ID)
+	entered, release := make(chan struct{}), make(chan struct{})
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, _ int) error {
+		switch call {
+		case "park " + tree:
+			close(entered)
+			<-release
+		case "thaw":
+			c := rt.byName(string(parent.ID))
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.state == "paused" {
+				return status.Error(codes.FailedPrecondition, "fake vm runtime: it is paused")
+			}
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	published, paused := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := e.sched.PublishHelper(context.WithoutCancel(t.Context()), child.ID)
+		published <- err
+	}()
+	<-entered
+	go func() { paused <- e.sched.Pause(context.WithoutCancel(t.Context()), parent.ID, e.member.ID) }()
+	// A pause that does not wait is made within this time.
+	var pauseErr error
+	var done bool
+	select {
+	case pauseErr = <-paused:
+		done = true
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if err := <-published; err != nil {
+		t.Fatalf("the publish beside a session being paused: %v", err)
+	}
+	if !done {
+		pauseErr = <-paused
+	}
+	if pauseErr != nil {
+		t.Fatalf("the pause: %v", pauseErr)
+	}
+	if done {
+		t.Fatal("the pause did not wait for the publish")
+	}
+	if !e.runsOn(child.ID) {
+		t.Fatal("the subsession ends after its session was paused during a publish")
+	}
+}
+
+// A publish beside a paused session says so and holds nothing still.
+func TestAPublishBesideAPausedSessionHoldsNothingStill(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := len(vms.guest.made())
+	_, err := e.sched.PublishHelper(t.Context(), child.ID)
+	if err == nil || !strings.Contains(err.Error(), "is paused") {
+		t.Fatalf("PublishHelper beside a paused session = %v, want it to say the session is paused", err)
+	}
+	if got := vms.guest.made()[before:]; len(got) != 0 {
+		t.Fatalf("guest calls = %v, want none", got)
+	}
+	if !e.runsOn(child.ID) {
+		t.Fatal("the subsession ends after a publish beside its paused session")
+	}
+}
+
+// A fetch that waited while the subsession's end was recorded leaves the
+// helper to that end.
+func TestAFetchThatWaitedForASubsessionsEndTouchesNothing(t *testing.T) {
+	t.Parallel()
+	e, _, vms, _, child := withHelper(t)
+	entry := e.entry(child.ID)
+	if err := entry.lockLifecycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before := len(vms.guest.made())
+	published := make(chan error, 1)
+	go func() {
+		_, err := e.sched.PublishHelper(context.WithoutCancel(t.Context()), child.ID)
+		published <- err
+	}()
+	if _, err := e.sched.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "ended while a fetch waited", KeepPlace: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	entry.lifecycleMu.Unlock()
+	if err := <-published; !errors.Is(err, errHelperTaken) {
+		t.Fatalf("the fetch = %v, want %v", err, errHelperTaken)
+	}
+	if got := vms.guest.made()[before:]; len(got) != 0 {
+		t.Fatalf("guest calls = %v, want none", got)
+	}
+}
+
+// Once a subsession's helper is removed, nothing keeps its environment: it
+// is forgotten before the publish, which may take long or fail.
+func TestASubsessionsEndForgetsItsEnvironmentBeforeItPublishes(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	slot := e.slot(t, child.ID)
+	id := vms.HelperID(parent.ID, guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation})
+	if kept, err := vms.HelperEnvKept(id); err != nil || !kept {
+		t.Fatalf("the environment of a helper that runs is kept = %v, %v", kept, err)
+	}
+	var atPublish []bool
+	e.git.mu.Lock()
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) {
+		kept, _ := vms.HelperEnvKept(id)
+		atPublish = append(atPublish, kept)
+	}
+	e.git.mu.Unlock()
+	if err := e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the end's publish", func() bool { return len(e.helperPublished()) == 1 })
+	e.git.mu.Lock()
+	defer e.git.mu.Unlock()
+	if !slices.Equal(atPublish, []bool{false}) {
+		t.Fatalf("the environment was kept at the publish = %v, want one publish with it forgotten", atPublish)
 	}
 }
