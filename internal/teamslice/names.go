@@ -1,5 +1,11 @@
-// Package teamslice names what a shared machine keeps for each team: its
-// systemd slice, that slice's cgroup directory and its folder.
+// Package teamslice keeps each team's session VMs on a shared machine in a
+// systemd slice of their own, and holds the arithmetic that decides what a
+// team is owed there: its CPU weight, the admission lines for CPU, memory
+// and disk, and the order in which a short machine takes memory and disk
+// back.
+//
+// Nothing here knows a session. The caller counts a team's VMs and applies
+// what these functions return.
 package teamslice
 
 import (
@@ -19,7 +25,8 @@ const (
 	// no team's weight or freeze reaches them.
 	System = "aether-sys.slice"
 
-	teamsDir = "teams"
+	teamsDir      = "teams"
+	quarantineDir = "quarantine"
 )
 
 // Name is the systemd slice of team key.
