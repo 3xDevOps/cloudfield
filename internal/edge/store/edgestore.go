@@ -422,7 +422,7 @@ END;
 ALTER TABLE servers ADD COLUMN signs_since INTEGER;
 `}, {floor: 1, sql: `
 ALTER TABLE directory_entries ADD COLUMN join_by_sign_in INTEGER NOT NULL DEFAULT 0;
-`}, {floor: 1, sql: `
+`}, {floor: 6, sql: `
 CREATE TABLE provision_receipts (
  server_id TEXT PRIMARY KEY NOT NULL,
  installation_id TEXT NOT NULL UNIQUE,

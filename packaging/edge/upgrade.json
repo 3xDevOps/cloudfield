@@ -1,6 +1,6 @@
 {
   "store_schema": 6,
-  "store_compat_floor": 1,
+  "store_compat_floor": 6,
   "protocol": {
     "version": 7,
     "min_version": 1

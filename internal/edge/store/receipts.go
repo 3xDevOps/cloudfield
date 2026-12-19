@@ -40,6 +40,17 @@ func (r ProvisionReceipt) current(now time.Time) bool {
 		now.Before(r.NotAfter) && r.NotAfter.Sub(r.IssuedAt) <= provision.OwnerStatementTTL
 }
 
+func checkReceiptSchema(tx *sql.Tx) error {
+	schema, err := readSchema(tx)
+	if err != nil {
+		return err
+	}
+	if schema.Version != SchemaVersion() || schema.CompatFloor != CompatFloor() {
+		return errReceipt
+	}
+	return nil
+}
+
 func readOrder(ctx context.Context, path string, read func(*sql.Tx) error) (err error) {
 	db, err := openRO(path)
 	if err != nil {
@@ -51,12 +62,8 @@ func readOrder(ctx context.Context, path string, read func(*sql.Tx) error) (err 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	schema, err := readSchema(tx)
-	if err != nil {
+	if err = checkReceiptSchema(tx); err != nil {
 		return err
-	}
-	if schema.Version != SchemaVersion() || schema.CompatFloor > SchemaVersion() {
-		return errReceipt
 	}
 	if err = read(tx); err != nil {
 		return err
@@ -101,6 +108,9 @@ func (s *Store) InstallProvision(ctx context.Context, r ProvisionReceipt) error 
 		return err
 	}
 	defer end()
+	if err = checkReceiptSchema(tx); err != nil {
+		return err
+	}
 	account, err := eligibleOrder(ctx, tx, r.InstallationID, r.ServerID, r.Owner)
 	if err != nil {
 		return err

@@ -153,6 +153,40 @@ func TestReceiptReadOnly(t *testing.T) {
 	}
 }
 
+func TestReceiptBackupRequiresAwareRestore(t *testing.T) {
+	s, path, r := receiptStore(t)
+	if err := s.InstallProvision(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "copy.db")
+	schema, err := Backup(path, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Older restore commands check only the floor before copying the database.
+	if schema.CompatFloor < 6 {
+		t.Fatalf("schema %d could restore an active receipt", schema.CompatFloor)
+	}
+}
+
+func TestReceiptInstallAfterMigration(t *testing.T) {
+	s, path, r := receiptStore(t)
+	ctx := t.Context()
+	if err := CheckProvision(ctx, path, r.InstallationID, r.ServerID, r.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at, compat_floor)
+ VALUES (?, unixepoch(), ?)`, SchemaVersion()+1, CompatFloor()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InstallProvision(ctx, r); err == nil {
+		t.Error("accepted an order on a schema the reader cannot use")
+	}
+	if countRows(t, s, "servers") != 0 || countRows(t, s, "provision_receipts") != 0 {
+		t.Fatal("installation changed the database")
+	}
+}
+
 func TestReceiptRestore(t *testing.T) {
 	s, path, r := receiptStore(t)
 	ctx := t.Context()

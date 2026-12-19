@@ -2876,6 +2876,10 @@ restore that backup with the new binary or image (older releases have no
 check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
 
+Schema 6 requires a binary that supports schema 6 or later, even when the
+receipt commands are off. To roll back to an earlier schema, restore the
+pre-upgrade backup. Changes since that backup will be lost.
+
 #### Rolling back below signed control messages
 
 An edge signs its control messages to every server whose `hello` asks for it
@@ -3227,6 +3231,8 @@ Check for `{"eligible_absent":true}` before signing. This reserves nothing.
 Install checks again and records the claim and receipt together. Use the
 same file and trusted root public key as for [a server a program
 made](#a-server-a-program-made). The file's anchor must match that key.
+Every identity certificate in the file must remain valid through the
+statement’s expiry.
 
 Install and read print one JSON object. Check `installation_id`, `server_id`,
 `owner` (`type`, `provider`, `subject`), `statement_id`, `issued_at` and

@@ -87,6 +87,11 @@ func installOrder(ctx context.Context, path, installation, anchor, file string) 
 	if err != nil {
 		return "", err
 	}
+	// Key allows clock skew after expiry. Require actual certificate
+	// coverage through the statement's entire remaining lifetime.
+	if _, err = order.Key(key, provision.PurposeIdentity, st.NotAfter.Add(provision.ClockSkew)); err != nil {
+		return "", err
+	}
 	s, err := edgestore.OpenCurrent(path)
 	if err != nil {
 		return "", err

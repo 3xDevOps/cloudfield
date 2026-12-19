@@ -67,8 +67,22 @@ func TestReceiptCommands(t *testing.T) {
 	altered.Anchor = provisiontest.Key(provisiontest.New(t).Root)
 	provisiontest.Write(t, file, altered)
 	command(false, install, id, "--anchor", anchor, file)
-	provisiontest.Write(t, file, issuer.File(t, testServer, owner, now.Add(-provision.OwnerStatementTTL-time.Second)))
+	// The signing clock tolerance does not extend the receipt window.
+	for _, delta := range []time.Duration{20 * time.Second, -provision.OwnerStatementTTL - time.Second} {
+		skewed := issuer.File(t, testServer, owner, now.Add(delta))
+		if _, err = skewed.FirstOwner(testServer, now); err != nil {
+			t.Fatal(err)
+		}
+		provisiontest.Write(t, file, skewed)
+		command(false, install, id, "--anchor", anchor, file)
+	}
+	short := issuer.FileOf(t, st, st.NotAfter.Add(-time.Second-provision.KeyCertificateTTL))
+	if _, err = short.FirstOwner(testServer, now); err != nil {
+		t.Fatal(err)
+	}
+	provisiontest.Write(t, file, short)
 	command(false, install, id, "--anchor", anchor, file)
+	command(true, check, id, testServer, "github:42")
 	data, err := json.Marshal(order)
 	if err != nil {
 		t.Fatal(err)
