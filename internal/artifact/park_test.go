@@ -2,7 +2,10 @@ package artifact
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"errors"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -45,11 +48,38 @@ func TestParkRestoresOnlyTheRecordedCheckout(t *testing.T) {
 	if err = os.Remove(name); err != nil {
 		t.Fatal(err)
 	}
+	stream, err := store.ExportPark(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = io.ReadAll(stream)
+	if closeErr := stream.Close(); err != nil || closeErr != nil || !bytes.Equal(got, data) {
+		t.Fatalf("exported %d bytes: %v, %v", len(got), err, closeErr)
+	}
+	download, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err = store.ExportPark(download, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.CopyN(io.Discard, stream, 10); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err = io.Copy(io.Discard, stream); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted export: %v", err)
+	}
+	if err = stream.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err = os.Remove(store.path(sha256.Sum256(data[BlockSize : 2*BlockSize]))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.RestorePark(ctx, p, dir); err == nil {
 		t.Fatal("restored without the middle block")
+	}
+	if _, err = store.ExportPark(ctx, p); err == nil {
+		t.Fatal("export began with a missing block")
 	}
 	files, err := os.ReadDir(dir)
 	if err != nil || len(files) != 0 {

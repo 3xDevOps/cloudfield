@@ -3732,6 +3732,36 @@ The second `debugfs` command reports an error when the checkout has no
 `packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
 clone then brings the commits in.
 
+### A parked checkout
+
+When a local VM server cannot verify the checkout's Git work before
+[releasing a sandbox](#release-after-an-agent-finishes), it can save the
+entire checkout disk as a raw image. This is a **parked checkout**.
+With `carry-git-work` and `durable-commits` enabled, the server lists
+`parked-checkouts` in `server.info`.
+
+Sign in directly as the session owner and open the session. Under the
+header, **Checkout parked** shows why the server saved the image, its
+size, the time it was saved and its SHA-256 digest.
+
+| Action | What it does |
+| --- | --- |
+| **Resume** | Starts a new sandbox from the parked checkout. For an image the server could not read, it starts from the last recorded commit. |
+| **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
+| **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the last recorded commit. |
+
+The server keeps a parked checkout until its member discards it, a later
+sandbox of the session saves its work, or the session is deleted.
+
+**Checkout not parked yet** means the save did not finish. The server
+keeps the sandbox's disks until it verifies the saved images. Wait for
+the automatic retry or select **Retry** to try again now.
+
+Export and Discard act only on the image shown. If the server holds a
+different one by then, they answer `-32003`
+(`the parked checkout changed since it was shown; nothing was done. Open the session again to see what the server keeps now`)
+and change nothing.
+
 ### Resuming an ended session
 
 **Developer nightly.** On v0.10.0 use [Relaunch](#relaunching-a-closed-session).

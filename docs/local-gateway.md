@@ -382,6 +382,7 @@ unavailable identity service is reported as `-32004`.
 | `GET` | `/api/v1/run/<run_id>/patch` | `run.patch` |
 | `GET` | `/api/runs/<run_id>/terminal-history` | non-dashboard compatibility stream of the complete retained raw ANSI archive |
 | `POST` | `/api/runs/<run_id>/terminal-history` | legacy form compatibility for that raw archive; not a dashboard action |
+| `POST` | `/api/runs/<run_id>/parks/<checkout>/<manifest>` | form download of one [parked checkout](failure-handling.md#a-parked-checkout) as a raw disk image, for the session's own member |
 | `GET` | `/api/v1/disk` | `server.disk` |
 | `GET` | `/api/v1/capabilities` | what this gateway can do |
 | `GET` | `/ws/events` | event subscription (WebSocket) |
@@ -1141,6 +1142,31 @@ set, including an empty set after the last close. Clients must preserve
 events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
 
+Only the session owner signed in directly can use the
+[parked checkout](failure-handling.md#a-parked-checkout) methods. Other
+callers get `-32001`. A server without `parked-checkouts` returns `-32601`.
+
+- `run.parks` accepts `{"run_id":"..."}`. Its `parked` array lists the
+  saved images while the session has no sandbox. Each entry gives the
+  `checkout`, `manifest`, raw image `size` in bytes, `sha256`, capture time
+  `at`, `reason` and `readable` flag. An extra checkout also has a `repo`
+  name. If a release is waiting for a save to finish, `incomplete` reports
+  the last failure in `reason`, the next attempt in `retry_at` when
+  scheduled, and `retrying: true` during an attempt.
+- `run.parks.discard` accepts
+  `{"run_id":"...","parked":[{"checkout":"...","manifest":"..."}]}`.
+  Send the entire set shown to the owner. The server returns `{}` after
+  discarding that set. A changed set returns `-32003`. An active sandbox
+  returns `-32002`. Both errors leave the images in place.
+- `run.parks.retry` accepts `{"run_id":"..."}` and returns `{}` when the
+  retry starts. It returns `-32002` if there is no unfinished save.
+
+`POST /api/runs/<run_id>/parks/<checkout>/<manifest>` takes a form body of
+`token=<bearer>` and answers the image as
+`Content-Disposition: attachment; filename="parked-checkout-<checkout>.raw"`
+with its exact `Content-Length`. The server rebuilds the image and checks
+it against its digest before the first byte. A stream that ends short
+aborts the response.
 
 `run.discard` accepts `{"run_id":"..."}` and returns `{}`, with the `Kill`
 permission. It deletes every checkout the server keeps for the session,
