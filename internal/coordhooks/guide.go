@@ -130,7 +130,7 @@ const (
 	SubsessionLine   = "Parallel or bulky work stays in this session, on your own subagents or workflows, reviews by a fresh subagent included. A subsession is a separate session for a large independent stream that needs its own branch or pull request, hours, or another agent or model: `aether-internal skill subsessions`."
 	NoSubsessionLine = "Subsessions are not available to this session now; `aether-internal subsession options` gives the reason. If the user asks for one, tell them that reason."
 	PeerLine         = "Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `aether-internal send --help`."
-	InboxLine        = "Mail from peers, subsessions and Cloudfield (aether_inbox): where nothing announces it in your turn, read it between steps, and read all of it before a success or failure report: `aether-internal inbox --help`."
+	InboxLine        = "Mail from peers, subsessions and Cloudfield (aether_inbox): `aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `aether-internal inbox --help`."
 	// AskOwnerLine is for a run mail wakes, the only runs coord.ask to
 	// owner serves.
 	AskOwnerLine = "Need your owner's decision? Ask with a default and keep working, never in prose (aether_ask to owner): `aether-internal ask --help`."

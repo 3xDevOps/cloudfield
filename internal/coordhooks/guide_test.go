@@ -215,3 +215,12 @@ func TestProtectedRunWaitsInItsTurn(t *testing.T) {
 		}
 	}
 }
+
+// Only the skill's last line knows whether mail is announced to a session,
+// so the card must not tell every session to poll.
+func TestTheCardSendsASessionToTheSkillForHowMailArrives(t *testing.T) {
+	card := RoleCard(Guide{Role: RoleInteractive, Wake: true})
+	if !strings.Contains(card, "`aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps") {
+		t.Errorf("the mail line does not say where to learn how mail arrives: %s", card)
+	}
+}

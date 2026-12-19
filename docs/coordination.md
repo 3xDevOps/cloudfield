@@ -819,7 +819,7 @@ Features, one line each; run its command when you use one:
 - Commits, pushes and pull requests from this session: `cloudfield-internal skill git`.
 - Parallel or bulky work stays in this session, on your own subagents or workflows, reviews by a fresh subagent included. A subsession is a separate session for a large independent stream that needs its own branch or pull request, hours, or another agent or model: `cloudfield-internal skill subsessions`.
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `cloudfield-internal send --help`.
-- Mail from peers, subsessions and Cloudfield (aether_inbox): where nothing announces it in your turn, read it between steps, and read all of it before a success or failure report: `cloudfield-internal inbox --help`.
+- Mail from peers, subsessions and Cloudfield (aether_inbox): `cloudfield-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `cloudfield-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `cloudfield-internal memory search <words>`; `cloudfield-internal memory --help` says when to add a note.
 ```
 
