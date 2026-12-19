@@ -546,10 +546,9 @@ func TestTheMemoryBrakeLeavesAHaltedVMThawedAfterARestart(t *testing.T) {
 // stopped instead of saved, at its sleep or after its halt, says so, and
 // its next wake starts it from its disks.
 func TestASaveThatWouldPassTheLimitIsAStop(t *testing.T) {
-	t.Parallel()
 	for _, halts := range []bool{false, true} {
 		t.Run(map[bool]string{false: "at its sleep", true: "after its halt"}[halts], func(t *testing.T) {
-			t.Parallel()
+			logs := captureLog(t)
 			sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
 			e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
 				if halts {
@@ -583,6 +582,7 @@ func TestASaveThatWouldPassTheLimitIsAStop(t *testing.T) {
 					break
 				}
 			}
+			checkActionLog(t, logs, run, "scheduler: disk limit action", "action=stop", "kept=true")
 			e.prompt(t, e.sched, run, "after the stop")
 			if n := len(mr.all()); n != 2 {
 				t.Fatalf("agents after the wake = %d, want a second one started from the disks", n)

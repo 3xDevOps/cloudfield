@@ -91,19 +91,19 @@ func resolveRunBudgets(cfg *Config) {
 	cfg.RunDiskBytes = cmp.Or(cfg.RunDiskBytes, 32<<30)
 }
 
-// runLimits is the ceiling for a container: the run's own override, else the
-// limits an admin set from the dashboard, else the server's flags and
-// automatic values. Each field resolves on its own.
-func (s *Scheduler) runLimits(ctx context.Context, override domain.RunLimits) (domain.RunLimits, error) {
-	server, err := s.cfg.Store.ServerRunLimits(ctx)
+// Member environments (nil run) keep the caps but not the VM defaults.
+func (s *Scheduler) runLimits(ctx context.Context, run *domain.Run) (domain.RunLimits, error) {
+	saved, err := s.cfg.Store.ServerRunLimits(ctx)
 	if err != nil {
 		return domain.RunLimits{}, fmt.Errorf("scheduler: read server session limits: %w", err)
 	}
-	return s.cfg.Operator.ClampRun(domain.RunLimits{
-		CPUs:        cmp.Or(override.CPUs, server.CPUs, s.cfg.RunCPULimit),
-		MemoryBytes: cmp.Or(override.MemoryBytes, server.MemoryBytes, s.cfg.RunMemoryBytes),
-		Pids:        cmp.Or(override.Pids, server.Pids, s.cfg.RunPidsLimit),
-	}), nil
+	var launch domain.RunLimits
+	if run != nil {
+		launch = run.Limits
+	}
+	boot := s.cfg.Operator.SessionBoot(run != nil && s.sessionVMs())
+	defaults := domain.RunLimits{CPUs: s.cfg.RunCPULimit, MemoryBytes: s.cfg.RunMemoryBytes, Pids: s.cfg.RunPidsLimit}
+	return boot.Resolve(defaults, saved, launch), nil
 }
 
 // memoryFloor is the host memory admission keeps available.

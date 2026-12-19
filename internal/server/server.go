@@ -106,6 +106,9 @@ func releaseImageTag(buildVersion string) string {
 // DefaultAddr with the Docker runtime and all port forwards denied.
 type Config struct {
 	Operator *operator.Policy
+	// OperatorMembership is operator-membership: operator.sock answers
+	// POST /v1/membership.
+	OperatorMembership bool
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
 	DataDir        string
@@ -405,6 +408,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
+	}
+	cfg.Operator, err = cfg.Operator.WithProvisioning(cfg.ProvisioningFile, cfg.DataDir, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("server: load signed limits: %w", err)
 	}
 	// Only the server's user reaches the directory the Assistant's sockets
 	// are under, whatever the data directory's own mode.
@@ -783,6 +790,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Addr:            cfg.Addr,
 		HostKeyPath:     HostKeyPath(cfg.DataDir),
 		Store:           s.db,
+		SessionVMs:      cfg.SessionRuntime == SessionRuntimeVM,
 		RunLimits:       scheduler.ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit}),
 		Bus:             s.bus,
 		Git:             lazyGit{s.git},

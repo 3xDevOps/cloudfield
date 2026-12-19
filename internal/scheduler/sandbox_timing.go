@@ -18,6 +18,7 @@ type sandboxBuild struct {
 	began    time.Time
 	timer    *time.Timer
 	first    sync.Once
+	cpu      *cpuMark
 	setupRan bool
 	excluded time.Duration
 }

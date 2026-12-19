@@ -110,7 +110,9 @@ func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta 
 			return err
 		}
 	}
-	if _, err := borrowObjects(archive, filepath.Join(repo, "objects"), key); err != nil {
+	// Git resolves this from saved/<run>.git/objects. The workspace
+	// and its saved repositories move together on restore.
+	if _, err := borrowObjects(archive, "../../../objects", key); err != nil {
 		return err
 	}
 	settled := filepath.Join(archive, "objects", "info")

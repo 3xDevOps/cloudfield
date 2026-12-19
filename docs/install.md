@@ -1015,6 +1015,7 @@ after the key and value of `config set`.
 | `assistant-actions` | off | Let each member's assistant offer, each on a card you approve, the actions [What it does on a card](assistant.md#what-it-does-on-a-card) lists. Needs `assistant-access`: with this on and that off, the server refuses to start with `-assistant-actions needs -assistant-access: turn both on, or neither`. With `assistant-memory` also on, members can [edit their memory as files](assistant-memory.md#edit-your-memory-as-files). |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `operator-file` | off | Path to the root-owned JSON file for [operator-managed servers](#operator-managed-servers). |
+| `operator-membership` | off | Answer [membership lookups](#look-up-a-members-role) on `operator.sock`. Needs `operator-file`: without it the server refuses to start. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
@@ -1244,6 +1245,49 @@ Resume the session to continue.` until `cfd resume <session>`. The
 request is refused with `409` for a session that is held, already
 paused, asleep, starting or without a sandbox. It is written to the
 audit log as `operator.pause`.
+
+#### Look up a member's role
+
+A program on the server can ask which role a sign-in account holds. The
+lookup is off until you turn it on:
+
+```sh
+sudo cfd-server config set operator-membership true
+sudo systemctl restart cloudfield-server
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -d '{"team":"tabcdefghijkl","provider":"github","subject":"1234567"}' \
+  http://localhost/v1/membership
+```
+
+The request holds exactly `team`, `provider` and `subject`, as strings,
+in at most 4096 bytes. `team` is the operator file's `team_id`. For
+`github`, `subject` is the account's numeric user id, written in decimal
+with no sign or leading zero.
+
+```json
+{"team":"tabcdefghijkl","provider":"github","subject":"1234567","member":{"role":"admin","revision":"0123456789abcdef0123456789abcdef"}}
+```
+
+`role` is `viewer`, `collaborator`, `admin` or `super_admin`. `member` is
+`null` when no member has that account. `revision` is 1 to 128 visible
+ASCII characters with no meaning of their own: compare it for equality
+only. It stays the same across reads, restarts and changes to other
+members, and is replaced in the same database transaction as a change to
+this member's role or approval, a merge, or the account being removed and
+added again, also with the same role. A role that changed and changed
+back between two reads therefore shows a different revision.
+
+| Status | Meaning |
+| -- | -- |
+| `400` | The request is not the three strings above. |
+| `404` | `operator-membership` is off. |
+| `409` | `team` is not this server's team. |
+| `503` | No operator file has been accepted, or the membership is not certain: the member waits for approval, or the stored role or revision cannot be read. Treat it as no answer, never as absence. |
+
+The server does not log or keep the account it was asked about. The
+revision describes this server's database only. It does not tell you
+that the database was restored from a backup or replaced: a caller that
+must know which copy answers checks that separately.
 
 ### Keep the server reachable under load
 
@@ -2625,6 +2669,9 @@ expanded data. Restore checks the digest, host key and database
 before publishing the directory. It stops if a host still needs to report
 or a session has a remote placement. Keep the archive and the original
 data directory intact if a check fails.
+
+Saved branches and carried Git work use the restored workspace's Git
+objects. The original data directory can stay offline.
 
 Restore starts no services. Before starting the recovered server, restore
 its configuration and the latest `preference-tombstones` file if available.

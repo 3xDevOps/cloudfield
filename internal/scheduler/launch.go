@@ -1161,7 +1161,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.subsession {
 		plan.Env[coordtransport.SubsessionEnv] = "1"
 	}
-	limits, err := s.runLimits(ctx, run.Limits)
+	limits, err := s.runLimits(ctx, run)
 	if err != nil {
 		return nil, err
 	}
@@ -1231,6 +1231,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 	}
 	timing, _ := ctx.Value(buildKey{}).(*sandboxBuild)
+	if timing != nil && entry.helper == nil {
+		timing.cpu = s.markCPU(ctx, cid)
+	}
 	var serr error
 	switch {
 	case entry.helper != nil:
