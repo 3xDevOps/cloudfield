@@ -1,0 +1,205 @@
+package helper
+
+import (
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// The measured image of CLO-566: 4 GiB of 4 KiB blocks made with mkfs's
+// defaults, statfs right after the mount.
+const (
+	imageBlocks   = 1048576
+	imageFBlocks  = 1011640
+	imageFree     = 1011634
+	imageRootResv = 52428
+	imageReserve  = 4096
+)
+
+func imageStatfs(free, rootReserved, reserve int64) unix.Statfs_t {
+	return unix.Statfs_t{Bsize: 4096, Blocks: imageFBlocks, Bfree: uint64(free), Bavail: uint64(max(free-rootReserved-reserve, 0))}
+}
+
+func TestReservesLeaveWhatIsLeftOfTheLimit(t *testing.T) {
+	t.Parallel()
+	const gib, mib = int64(1 << 30), int64(1 << 20)
+	disk := func(rootReserved int64, checkout bool) budgetDisk {
+		return budgetDisk{checkout: checkout, firstSeen: imageReserve, rootReserved: rootReserved, then: imageStatfs(imageFree, rootReserved, imageReserve)}
+	}
+	for _, c := range []struct {
+		name         string
+		limit, used  int64
+		rootReserved int64
+		agentRoot    bool
+		checkout     bool
+		want         int64
+	}{
+		// The values the measurement wrote, and dd then filled to the byte.
+		{"0 left, user", 10 * gib, 10 * gib, imageRootResv, false, true, 959206},
+		{"64 MiB left, user", 10 * gib, 10*gib - 64*mib, imageRootResv, false, true, 942822},
+		{"1 GiB left, user", 10 * gib, 9 * gib, imageRootResv, false, true, 697062},
+		{"0 left, root", 10 * gib, 10 * gib, imageRootResv, true, true, 1011634},
+		{"64 MiB left, root", 10 * gib, 10*gib - 64*mib, imageRootResv, true, true, 995250},
+		{"1 GiB left, root", 10 * gib, 9 * gib, imageRootResv, true, true, 749490},
+		{"0 left, no root reserve", 10 * gib, 10 * gib, 0, false, true, 1011634},
+		{"64 MiB left, no root reserve", 10 * gib, 10*gib - 64*mib, 0, false, true, 995250},
+		{"1 GiB left, no root reserve", 10 * gib, 9 * gib, 0, false, true, 749490},
+		// Outside the checkouts commitRoom stays for them.
+		{"1 GiB and the commit room left, root disk", 10 * gib, 9*gib - commitRoom, imageRootResv, false, false, 697062},
+		{"64 MiB left, root disk", 10 * gib, 10*gib - 64*mib, imageRootResv, false, false, 959206},
+		{"over the limit", 10 * gib, 11 * gib, imageRootResv, false, true, 959206},
+		{"limit lifted", 0, 11 * gib, imageRootResv, false, true, imageReserve},
+		{"more left than the disk has free", 10 * gib, 2 * gib, imageRootResv, false, true, imageReserve},
+	} {
+		d := disk(c.rootReserved, c.checkout)
+		got := reserves(c.limit, c.used, c.agentRoot, []budgetDisk{d}, []unix.Statfs_t{d.then})[0]
+		if got != c.want {
+			t.Errorf("%s: reserve %d, want %d", c.name, got, c.want)
+		}
+		if got >= imageBlocks {
+			t.Errorf("%s: reserve %d, which the kernel refuses for a filesystem of %d blocks", c.name, got, imageBlocks)
+		}
+	}
+	// 64 MiB written to another disk since the budget arrived is 64 MiB
+	// less on this one.
+	this, other := disk(imageRootResv, true), disk(imageRootResv, false)
+	got := reserves(10*gib, 9*gib, false, []budgetDisk{this, other}, []unix.Statfs_t{this.then, imageStatfs(imageFree-16384, imageRootResv, imageReserve)})
+	if got[0] != 697062+16384 {
+		t.Errorf("after 64 MiB on another disk the reserve is %d, want %d", got[0], 697062+16384)
+	}
+}
+
+// fakeExt4 is a mounted filesystem of the measured image as statfs and its
+// reserved_clusters file show it; one that is xfs has no such file.
+type fakeExt4 struct {
+	free, rootReserved, reserve int64
+	xfs                         bool
+	writes                      int
+}
+
+// avail is what a writer that is not root finds free, in MiB.
+func (f *fakeExt4) avail() int64 {
+	return max(f.free-f.rootReserved-f.reserve, 0) * 4096 >> 20
+}
+
+// fakeBudget is a disk budget over fakes, each mounted at /mnt/<name>.
+func fakeBudget(t *testing.T, checkouts []string, fakes map[string]*fakeExt4) *diskBudget {
+	t.Helper()
+	var disks []budgetDisk
+	for name := range fakes {
+		disks = append(disks, budgetDisk{path: "/mnt/" + name, reserve: "/sys/fs/ext4/" + name + "/reserved_clusters", checkout: slices.Contains(checkouts, name)})
+	}
+	b := newDiskBudget(disks)
+	b.statfs = func(path string, st *unix.Statfs_t) error {
+		f, ok := fakes[strings.TrimPrefix(path, "/mnt/")]
+		if !ok {
+			return unix.ENOENT
+		}
+		*st = imageStatfs(f.free, f.rootReserved, f.reserve)
+		return nil
+	}
+	ext4 := func(file string) (*fakeExt4, bool) {
+		f, ok := fakes[filepath.Base(filepath.Dir(file))]
+		return f, ok && !f.xfs
+	}
+	b.readFile = func(file string) ([]byte, error) {
+		f, ok := ext4(file)
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		return []byte(strconv.FormatInt(f.reserve, 10) + "\n"), nil
+	}
+	b.writeFile = func(file string, data []byte) error {
+		f, ok := ext4(file)
+		if !ok {
+			t.Errorf("wrote %s, which is not ext4's", file)
+			return fs.ErrNotExist
+		}
+		v, err := strconv.ParseInt(string(data), 10, 64)
+		if err != nil || v < 0 || v >= imageBlocks {
+			return unix.EINVAL
+		}
+		f.reserve = v
+		f.writes++
+		return nil
+	}
+	return b
+}
+
+func TestDiskBudgetFollowsEveryDisksGrowthWithinATick(t *testing.T) {
+	t.Parallel()
+	image := func() *fakeExt4 {
+		return &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
+	}
+	root, data, checkout := image(), image(), image()
+	xfs := &fakeExt4{free: imageFree, xfs: true}
+	b := fakeBudget(t, []string{"checkout", "xfs"}, map[string]*fakeExt4{"root": root, "data": data, "checkout": checkout, "xfs": xfs})
+	b.setAgent("1000:1000")
+	writes := func() int { return root.writes + data.writes + checkout.writes }
+	want := func(step string, rootData, checkoutMiB int64) {
+		t.Helper()
+		if b.failed != "" {
+			t.Errorf("%s: %s", step, b.failed)
+		}
+		for name, c := range map[string]struct {
+			f    *fakeExt4
+			want int64
+		}{"root": {root, rootData}, "data": {data, rootData}, "checkout": {checkout, checkoutMiB}} {
+			if got := c.f.avail(); got != c.want {
+				t.Errorf("%s: %s gives the session's user %d MiB, want %d", step, name, got, c.want)
+			}
+		}
+	}
+	const mib = 1 << 20 >> 12
+
+	b.tick()
+	if writes() != 0 {
+		t.Fatal("the loop set a reserve before a budget arrived")
+	}
+	if err := b.set(10<<30, 9<<30); err != nil {
+		t.Fatal(err)
+	}
+	want("a budget with 1 GiB left", 512, 1024)
+	data.free -= 256 * mib
+	b.tick()
+	want("256 MiB written to /tmp", 256, 768)
+	xfs.free -= 128 * mib
+	b.tick()
+	want("128 MiB written to a disk that is not ext4", 128, 640)
+	data.free -= 128 * mib
+	b.tick()
+	want("/tmp at the limit, the commit room left for the checkout", 0, 512)
+	data.free -= 1024 * mib
+	b.tick()
+	want("past the limit", 0, 0)
+	data.free += (1024 + 128 + 256) * mib
+	b.tick()
+	want("/tmp emptied", 384, 896)
+	before := writes()
+	b.tick()
+	if writes() != before {
+		t.Error("a tick that changed nothing wrote a reserve")
+	}
+	data.reserve = imageReserve
+	b.tick()
+	want("data remounted", 384, 896)
+
+	b.setAgent("0")
+	b.tick()
+	if got := checkout.free - checkout.reserve; got != 896*mib {
+		t.Errorf("a root session finds %d blocks free in the checkout, want %d", got, 896*mib)
+	}
+	if err := b.set(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]*fakeExt4{"root": root, "data": data, "checkout": checkout} {
+		if f.reserve != imageReserve {
+			t.Errorf("with the limit lifted %s reserves %d blocks, want the %d it had", name, f.reserve, imageReserve)
+		}
+	}
+}

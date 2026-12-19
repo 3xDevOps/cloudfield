@@ -517,6 +517,22 @@ func (c *Client) TrimCache(ctx context.Context, keepBytes uint64) error {
 	return fmt.Errorf("guest: trim the cache: %w", err)
 }
 
+// DiskBudget gives the helper the session's disk limit and the bytes the
+// host measured its disks hold; a limit of 0 lifts it. A helper from
+// before the call fails with errors.ErrUnsupported.
+func (c *Client) DiskBudget(ctx context.Context, limit, used int64) error {
+	_, err := retry(ctx, func() (*guestpb.DiskBudgetReply, error) {
+		return c.api.DiskBudget(ctx, &guestpb.DiskBudgetRequest{LimitBytes: limit, UsedBytes: used})
+	})
+	switch status.Code(err) {
+	case codes.OK:
+		return nil
+	case codes.Unimplemented:
+		return fmt.Errorf("guest: set the disk budget: the VM's helper predates it: %w", errors.ErrUnsupported)
+	}
+	return fmt.Errorf("guest: set the disk budget: %w", err)
+}
+
 // PowerOff flushes the VM's disks and powers it off. It returns once the
 // disks are flushed.
 func (c *Client) PowerOff(ctx context.Context) error {

@@ -292,6 +292,8 @@ func serve() error {
 	}
 	svc.freezer = &freezer{set: freezeRoot}
 	svc.companion = &browser{}
+	svc.budget = newDiskBudget(budgetDisks(cfg.Checkouts))
+	go svc.budget.run()
 	if cfg.Helpers && cgroup != nil && len(cfg.Checkouts) > 0 {
 		helpers, helpersErr := newSlots(slotRecordsDir, procs, cfg, vmSlots)
 		if helpersErr != nil {
