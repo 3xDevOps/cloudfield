@@ -122,6 +122,10 @@ func (s *Scheduler) helperEndsDue(ctx context.Context, host domain.RunID) {
 // says on the run what that left. False means the end waits for its next
 // try.
 func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, intent *endIntent) bool {
+	if intent.KeepPlace {
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", fmt.Sprintf(helperPlaceKeptNote, entry.helper.host))
+		return true
+	}
 	var commit string
 	if intent.Step == protocol.SandboxStepSave {
 		commit = intent.Prefix + taskLine(entry.task)
@@ -173,6 +177,10 @@ func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) erro
 	}
 	return nil
 }
+
+// helperPlaceKeptNote is the note on a subsession that ended while its
+// helper was held still: nothing of its tree was touched.
+const helperPlaceKeptNote = "This subsession's tree stays in the sandbox of session %s, which it ran beside. That session's end commits what the tree holds and leaves it on the subsession's branch in its checkout."
 
 // helperKeptNote is the note on a subsession whose session ended with a VM
 // that did not boot: the end keeps that session's checkout, and the

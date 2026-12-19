@@ -2342,14 +2342,21 @@ things publish it:
   or publish that fails is noted on the subsession with its error and
   changes nothing of the report. A thaw frees the guest's park markers,
   so the next report or the end parks again.
-- The parent's `child.fetch`, the same way, before it fetches the branch.
+- The parent's `child.fetch`, before it fetches the branch. It makes no
+  commit: the agent may be at work in the tree. When `Park` without
+  discard refuses, because the tree holds files no commit holds, it asks
+  for the park with discard, which lands the branch's commit in the
+  checkout and changes nothing of the tree. The helper is thawed with
+  those files as they were, and the row records nothing left behind.
 - Every end that parked a commit, after `RemoveHelper`. A publish that
   fails there holds no end: the note on the run says the commit is in the
   parent's checkout and gives the error.
 
 A helper that does not thaw after a report's park answers no prompt, so
-the subsession is ended as interrupted: the end above thaws it for its
-commit, or removes it.
+the subsession is ended as interrupted. That end asks the guest for
+nothing (`endIntent.KeepPlace`): the row stays `placed` and the tree as it
+is, with a note on the run, until the session's end commits and parks it
+or a person deletes the subsession.
 
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work

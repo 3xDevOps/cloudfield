@@ -12,6 +12,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (e *testEnv) helperPublished() []string {
@@ -119,11 +121,56 @@ func TestARefusedParkAtAReportLeavesTheSubsessionRunning(t *testing.T) {
 	}
 }
 
-// A subsession that does not start again after the park is ended, by the
-// end that thaws or removes it: held still, it would answer no prompt.
+// A fetch of a subsession whose agent is at work publishes the commits its
+// branch holds: no commit is made in the tree, whose other files stay.
+func TestAFetchOfASubsessionAtWorkPublishesItsCommitsAndMakesNone(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "park "+tree {
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	var started [][]string
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		started = append(started, argv)
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	before := len(vms.guest.made())
+
+	beside, err := e.sched.PublishHelper(t.Context(), child.ID)
+	if err != nil || !beside {
+		t.Fatalf("PublishHelper = %v, %v; want a subsession beside its session, published", beside, err)
+	}
+	if got, want := e.helperPublished(), []string{tree + " from " + string(parent.ID) + " at 0a1b2c3"}; !slices.Equal(got, want) {
+		t.Fatalf("published = %v, want %v", got, want)
+	}
+	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "park-discard " + tree, "thaw"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the fetch = %v, want %v", got, want)
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if len(started) != 0 {
+		t.Fatalf("commands started in the subsession's tree = %q, want none", started)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced || slot.Head != "0a1b2c3" || slot.LeftBehind {
+		t.Fatalf("slot after the fetch = %+v, want placed with the published commit and nothing left behind", slot)
+	}
+}
+
+// A subsession that does not start again after the park is ended: held
+// still, it would answer no prompt. Its place and its tree stay as they
+// are until its session ends.
 func TestASubsessionThatDoesNotThawAfterAReportsParkIsEnded(t *testing.T) {
 	t.Parallel()
-	e, _, vms, _, child := withHelper(t)
+	e, _, vms, parent, child := withHelper(t)
 	vms.guest.mu.Lock()
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, made int) error {
@@ -133,6 +180,7 @@ func TestASubsessionThatDoesNotThawAfterAReportsParkIsEnded(t *testing.T) {
 		return nil
 	}
 	vms.guest.mu.Unlock()
+	before := len(vms.guest.made())
 
 	if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -141,8 +189,19 @@ func TestASubsessionThatDoesNotThawAfterAReportsParkIsEnded(t *testing.T) {
 		got, err := e.db.GetRun(t.Context(), child.ID)
 		return err == nil && got.Status.Terminal()
 	})
-	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
-		t.Fatalf("slot after the end = %s, want removed", slot.State)
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced {
+		t.Fatalf("slot after the subsession's end = %s, want placed", slot.State)
+	}
+	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + string(child.ID), "thaw"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls up to the subsession's end = %v, want %v", got, want)
+	}
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session's end to end the place", func() bool { return e.slot(t, child.ID).State == store.HelperRemoved })
+	if made := vms.guest.made()[before:]; slices.Contains(made, "park-discard "+string(child.ID)) {
+		t.Fatalf("guest calls of the session's end = %v, want no park that leaves work behind", made)
 	}
 }
 

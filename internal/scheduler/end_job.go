@@ -62,6 +62,9 @@ type endIntent struct {
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
 	Disk        bool             `json:"disk,omitempty"`
+	// KeepPlace ends a subsession beside its session without ending its
+	// helper: the place and the tree stay for that session's end.
+	KeepPlace bool `json:"keep_place,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
