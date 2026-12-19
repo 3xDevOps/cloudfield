@@ -22,13 +22,15 @@ type needsPark struct {
 	error
 	generation int64
 	wake       uint64
+	unreadable []domain.RunID
 }
 
 // request is the park need asks for, made at at.
 func (need *needsPark) request(at time.Time) *parkRequest {
 	return &parkRequest{
 		Generation: need.generation, Wake: need.wake, At: at.UTC(),
-		Reason: publicRunStatusReason(gitengine.ReasonText(need.error)),
+		Unreadable: need.unreadable,
+		Reason:     publicRunStatusReason(gitengine.ReasonText(need.error)),
 	}
 }
 

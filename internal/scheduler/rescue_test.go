@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -383,5 +384,76 @@ func TestARescueForAnExplicitRelease(t *testing.T) {
 				t.Fatalf("parks %d, VM removed %t, checkouts removed %v, end %+v, %v", len(parks), vm.removed, git.removed, entry.end, err)
 			}
 		})
+	}
+}
+
+type rescueMountFailure struct {
+	wake uint64
+	keys []string
+}
+
+func (e rescueMountFailure) Error() string                    { return "checkout mount failed" }
+func (e rescueMountFailure) UnreadableCheckoutKeys() []string { return e.keys }
+func (e rescueMountFailure) UnreadableCheckoutWake() uint64   { return e.wake }
+
+func TestRescueParksOnlyTheUnmountedDiskForExport(t *testing.T) {
+	ctx := t.Context()
+	f := newCapturedFixture(t)
+	s, entry, vm, git, seen := rescueScheduler(t, f)
+	extra := f.run.Extras[0].Key
+	failure := rescueMountFailure{vm.wake, []string{string(extra)}}
+	intent := *entry.end
+	for _, err := range []error{
+		rescueMountFailure{0, failure.keys},
+		rescueMountFailure{vm.wake, nil},
+		rescueMountFailure{vm.wake, []string{string(extra), string(extra)}},
+		rescueMountFailure{vm.wake, []string{string(extra), "unknown"}},
+		errors.Join(failure, errors.New("teardown failed")),
+	} {
+		vm.lane = err
+		if captured, park, failureErr := s.rescueRelease(ctx, entry, &intent, "vm"); captured || park != nil || failureErr == nil {
+			t.Fatalf("accepted incomplete result %#v", err)
+		}
+	}
+
+	vm.lane = failure
+	captured, park, err := s.rescueRelease(ctx, entry, &intent, "vm")
+	if captured || park == nil || err != nil || git.reads != 0 {
+		t.Fatalf("mount failure: captured %t, park %v, reads %d, err %v", captured, park, git.reads, err)
+	}
+	if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true, park); !ok || entry.end.Park == nil {
+		t.Fatal("missing park intent")
+	}
+	data, err := json.Marshal(entry.end.Park)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req parkRequest
+	if err = json.Unmarshal(data, &req); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen(t)
+	s, entry = f.scheduler(t)
+	entry.end.Park = &req
+	if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil {
+		t.Fatal(err)
+	}
+	parks, err := s.selectedParks(ctx, f.run.ID)
+	if err != nil || len(parks) != 2 || parks[extra].Readable || !parks[f.run.ID].Readable {
+		t.Fatalf("selected parks: %+v, err %v", parks, err)
+	}
+	if err = s.checkParkSelection(ctx, f.run.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	req.Unreadable = nil
+	if err = s.checkParkSelection(ctx, f.run.ID, req); !errors.Is(err, errIncompletePark) {
+		t.Fatalf("accepted mismatched readability after restart: %v", err)
+	}
+	if err = s.parks.SupersedeParks(ctx, f.run.ID, checkoutKeys(&f.run)); err != nil {
+		t.Fatal(err)
+	}
+	parks, err = s.selectedParks(ctx, f.run.ID)
+	if err != nil || len(parks) != 1 || parks[extra].Checkout != extra {
+		t.Fatalf("after next carry: %+v, err %v", parks, err)
 	}
 }

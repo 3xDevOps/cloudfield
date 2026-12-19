@@ -3785,8 +3785,11 @@ size, the time it was saved and its SHA-256 digest.
 | **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
 | **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the tip of the session's branch. |
 
-The server keeps a parked checkout until its member discards it, a later
-sandbox of the session saves its work, or the session is deleted.
+If the rescue VM cannot mount one checkout, **Resume** uses the branch
+for that checkout and restores the other images it could read. An image
+that failed to mount stays available for **Export** until you discard it
+or delete the session. Saving the work in a later sandbox also removes
+the images the server could read.
 
 **Checkout not parked yet** means the save did not finish. The server
 keeps the sandbox's disks until it verifies the saved images. Wait for
