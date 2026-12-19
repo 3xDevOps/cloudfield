@@ -310,3 +310,68 @@ func TestStartingAfterItsCreatesHoldExpired(t *testing.T) {
 		t.Errorf("admit once every boot ended = %v", err)
 	}
 }
+
+// A first boot asks its caller once it holds its room, so what stops
+// standing while the machine is measured refuses it: nothing starts, and
+// the room is another's.
+func TestAFirstBootAsksItsCallerAfterItTookItsRoom(t *testing.T) {
+	f := newTeamsFixture(t)
+	f.machine(roomForOne())
+	if _, created := f.made(teamA); created.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create = %v", created)
+	}
+	var withdrawn atomic.Bool
+	f.teams.budget.mu.Lock()
+	f.teams.budget.measure = func() scheduler.MachineStatus {
+		withdrawn.Store(true)
+		return roomForOne()
+	}
+	f.teams.budget.mu.Unlock()
+	still := func() error {
+		if withdrawn.Load() {
+			return errors.New("the team was withdrawn")
+		}
+		return nil
+	}
+	if reply := f.firstBoot(teamA, "op-boot", 3, still); reply.GetStatus() != hostcall.StatusRefused || reply.GetError() != "the team was withdrawn" {
+		t.Fatalf("a first boot whose caller's check changed while the machine was measured = %v", reply)
+	}
+	if got := f.boots(); len(got) != 0 {
+		t.Fatalf("the engine was asked %v", got)
+	}
+	if admitted, created := f.made(teamB); created.GetStatus() != hostcall.StatusDone {
+		t.Errorf("another team's start in the room the refused boot gave back: admit %v, create %v", admitted, created)
+	}
+}
+
+// A create's hold that runs out while the machine is measured is still
+// its boot's one start: a machine with no room refuses the boot, and one
+// with room for it keeps the place held.
+func TestStartingCountsItsStartWhenItsHoldRunsOutAsItMeasures(t *testing.T) {
+	for _, room := range []bool{false, true} {
+		c := &clock{now: time.Unix(1_800_000_000, 0)}
+		m, late := roomForOne(), time.Duration(0)
+		a := newAdmission(func() scheduler.MachineStatus {
+			c.now = c.now.Add(late)
+			return m
+		}, c.Now)
+		token, _, err := a.admit("a-run-1/1")
+		if err == nil {
+			err = a.spend("a-run-1/1", token)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.created("a-run-1/1")
+		late = startHold + time.Minute
+		if !room {
+			m.MemoryAvailableBytes = m.MemoryFloorBytes
+		}
+		if err = a.starting("a-run-1/1"); (err == nil) != room {
+			t.Errorf("starting on a machine with room for it: %t; its hold ran out as it measured: %v", room, err)
+		}
+		if _, _, err = a.admit("b-run-1/1"); err == nil {
+			t.Errorf("another start was admitted beside it (room for the boot: %t)", room)
+		}
+	}
+}
