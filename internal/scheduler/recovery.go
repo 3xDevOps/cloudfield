@@ -170,13 +170,14 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		recoverRun(r)
 	}
 	wg.Wait()
+	// Every session is there now: one that is not has no VM that runs.
+	s.mu.Lock()
+	s.leftHelpers = nil
+	s.mu.Unlock()
 	for _, r := range helpers {
 		recoverRun(r)
 	}
 	wg.Wait()
-	s.mu.Lock()
-	s.leftHelpers = nil
-	s.mu.Unlock()
 	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
@@ -633,7 +634,7 @@ func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outco
 // agent would keep mutating the checkout. A crash between Runtime.Create and
 // the sidecar write is reconciled through the container's creation key.
 func (s *Scheduler) recoverUnstarted(ctx context.Context, r *domain.Run) {
-	s.endLeftHelper(ctx, r.ID)
+	s.endLeftStart(ctx, r.ID)
 	var (
 		cid       runtime.ID
 		sc        sidecar
@@ -748,7 +749,7 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.nameHelperHost(ctx, r.ID, &sc)
 	}
 	if err != nil && (r.SandboxReleasedAt == nil || !os.IsNotExist(err)) {
-		s.endLeftHelper(ctx, r.ID)
+		s.endLeftStart(ctx, r.ID)
 		s.interrupt(ctx, r)
 		return
 	}

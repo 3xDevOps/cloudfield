@@ -144,6 +144,17 @@ func (r *Runtime) ForgetHelper(id runtime.ID) {
 	}
 }
 
+// HostFrozen reports whether the record of host's VM reads its session as
+// paused: freezeSession records a freeze before it asks the guest, and a
+// failed one that no thaw undid stays recorded.
+func (r *Runtime) HostFrozen(host domain.RunID) (bool, error) {
+	rec, err := r.vms.load(string(host))
+	if err != nil {
+		return false, err
+	}
+	return rec.Frozen, nil
+}
+
 // HelperUser is the user host's session runs as, which owns the home and
 // the checkout a helper of it shares, as the numbers the guest takes.
 func (r *Runtime) HelperUser(ctx context.Context, host domain.RunID) (uid, gid int, err error) {

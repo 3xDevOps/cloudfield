@@ -2310,8 +2310,11 @@ The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a
 deadline and repeated when the deadline cut it short: `QuiesceHelper`,
 `Park`, `CopyHelperHome`, `RemoveHelper`. Finding the guest has 30 seconds
-and the commit one minute; the runtime kills in the guest a helper's
-command whose caller stopped waiting. A quiesce that fails is followed by a
+and the commit one minute; the runtime sends a kill to a helper's command
+whose caller stopped waiting, which ends the process the guest started for
+it and that process's shell. A git under the shell can finish the step it
+is in: a commit that runs beside it fails on git's lock of the index and
+is tried again. A quiesce that fails is followed by a
 thaw and never by a park. A file of the conversations the home refuses is
 left behind and named in a note on the run, with where the work is: on the
 run's branch in the parent's checkout, or under the ref `Park` kept it at.
@@ -2375,12 +2378,17 @@ A saving end leaves nothing of a helper behind while it has tries left
   more after a thaw. Refused again, the helper takes no process, and the
   end parks the tree as it is: the guest parks a tree that was never cut
   as empty, and refuses one that holds uncommitted files.
-- A commit that fails, and a park the guest refuses, end the try with
-  nothing left behind. The end tries again with the backoff of every end
-  and counts these tries on their own (`unsaved` in the end's record).
-  After six of them the end goes on: it parks with discard, and the note
-  on the subsession names the commit its branch is at and says the files
-  it had not committed were not kept.
+- A commit git ends with an error, and a park the guest refuses, end the
+  try with nothing left behind. The end tries again with the backoff of
+  every end and counts these tries on their own, for each helper
+  (`unsaved` and `unsaved_of` in the end's record). A call that did not
+  reach the guest, or that its limit cut short, repeats without being
+  counted and is never followed by a park with discard. After six
+  counted tries the end goes on: it parks with discard, the row records
+  that (`left_behind`), and the note on the subsession names the commit
+  its branch is at and says what was not kept: the files the tree held
+  uncommitted, and the commits its branch did not hold. A later try that
+  finds the helper gone writes the same note from the row.
 - A row still `starting` is ended without a commit and with discard: no
   subsession worked in its tree.
 

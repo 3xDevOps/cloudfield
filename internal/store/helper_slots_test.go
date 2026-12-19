@@ -68,11 +68,11 @@ func TestHelperSlotsTakeDistinctPlacesInAVM(t *testing.T) {
 	if err = db.MoveHelperSlot(ctx, runs[2], "old", HelperEnding, at, HelperPlaced); !errors.Is(err, ErrConflict) {
 		t.Fatalf("move by another life: %v", err)
 	}
-	if err = db.SetHelperSlotParked(ctx, runs[2], "a", "c0ffee", "refs/cloudfield/helpers/x/a/b", at); err != nil {
+	if err = db.SetHelperSlotParked(ctx, runs[2], "a", "c0ffee", "refs/cloudfield/helpers/x/a/b", true, at); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.GetHelperSlot(ctx, runs[2])
-	if err != nil || got.State != HelperPlaced || got.Head != "c0ffee" || got.KeptRef != "refs/cloudfield/helpers/x/a/b" {
+	if err != nil || got.State != HelperPlaced || got.Head != "c0ffee" || got.KeptRef != "refs/cloudfield/helpers/x/a/b" || !got.LeftBehind {
 		t.Fatalf("slot: %+v, %v", got, err)
 	}
 

@@ -646,19 +646,13 @@ func claudeIdentity(root *os.Root, oauth string, configs []string, profile strin
 		identity.Email, identity.OrganizationID, identity.OrganizationName = jsonString(a, "emailAddress"), jsonString(a, "organizationUuid"), jsonString(a, "organizationName")
 	}
 	defer func() { identity = identity.clean() }()
-	data, err := readLoginFile(root, oauth)
+	plan, found, err := claudeSubscription(root, oauth)
 	if err != nil {
 		return LoginIdentity{}, err
 	}
-	if len(data) > 0 {
-		file := jsonObject(data)
-		if file == nil {
-			return LoginIdentity{}, notJSON(oauth)
-		}
-		if o := jsonObject(file["claudeAiOauth"]); o != nil && (strings.TrimSpace(jsonString(o, "accessToken")) != "" || strings.TrimSpace(jsonString(o, "refreshToken")) != "") {
-			identity.Kind, identity.Plan = LoginSubscription, jsonString(o, "subscriptionType")
-			return identity, configErr
-		}
+	if found {
+		identity.Kind, identity.Plan = LoginSubscription, plan
+		return identity, configErr
 	}
 	if configErr != nil {
 		return LoginIdentity{}, configErr
@@ -675,6 +669,37 @@ func claudeIdentity(root *os.Root, oauth string, configs []string, profile strin
 		identity.Kind = LoginConsole
 	}
 	return identity, nil
+}
+
+// ClaudeSubscriptionFound checks only the file a shared Claude Code session
+// mounts. It can hold MCP sign-ins even after the subscription is gone.
+func (m *Manager) ClaudeSubscriptionFound(member domain.MemberID) (bool, error) {
+	home, err := m.openExistingHome(member)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = home.Close() }()
+	_, found, err := claudeSubscription(home, claudeCredentialPath)
+	return found, err
+}
+
+func claudeSubscription(root *os.Root, rel string) (plan string, found bool, err error) {
+	data, err := readLoginFile(root, rel)
+	if err != nil || len(data) == 0 {
+		return "", false, err
+	}
+	file := jsonObject(data)
+	if file == nil {
+		return "", false, notJSON(rel)
+	}
+	o := jsonObject(file["claudeAiOauth"])
+	if strings.TrimSpace(jsonString(o, "accessToken")) == "" && strings.TrimSpace(jsonString(o, "refreshToken")) == "" {
+		return "", false, nil
+	}
+	return jsonString(o, "subscriptionType"), true, nil
 }
 
 // jsonObject decodes data as a JSON object by its exact keys, where a

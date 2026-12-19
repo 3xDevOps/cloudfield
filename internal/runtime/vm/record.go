@@ -174,9 +174,12 @@ func (r *record) session() bool {
 	return runtime.EnvValue(r.Env, coordtransport.RunIDEnv) == r.Key
 }
 
-func (e *engine) dir(key string) string { return filepath.Join(e.root, key) }
+func (e *engine) dir(key string) string {
+	h := e.place(key)
+	return filepath.Join(h.root, h.name)
+}
 
-func (e *engine) path(key, name string) string { return filepath.Join(e.root, key, name) }
+func (e *engine) path(key, name string) string { return filepath.Join(e.dir(key), name) }
 
 // imagesDir is the image store's directory beside the VMs.
 const imagesDir = "images"
@@ -188,12 +191,13 @@ func checkKey(key string) error {
 	return nil
 }
 
-// recordsDir, in e.root beside the VMs' directories, holds the record the
-// server reads for each VM, <key>.json: no VM's unit sees it.
+// recordsDir, beside the VMs' directories, holds the record the server
+// reads for each VM, named by the VM's directory: no VM's unit sees it.
 const recordsDir = ".records"
 
 func (e *engine) recordPath(key string) string {
-	return filepath.Join(e.root, recordsDir, key+".json")
+	h := e.place(key)
+	return filepath.Join(h.root, recordsDir, h.name+".json")
 }
 
 // load returns runtime.ErrNotFound for a key with no VM.
@@ -248,19 +252,20 @@ func (e *engine) store(rec *record) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode VM %q: %w", rec.Key, err)
 	}
-	if err = writeFileAtomic(e.root, e.path(rec.Key, recordFile), data); err != nil {
+	root := e.place(rec.Key).root
+	if err = writeFileAtomic(root, e.path(rec.Key, recordFile), data); err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Join(e.root, recordsDir), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Join(root, recordsDir), 0o700); err != nil {
 		return fmt.Errorf("vm runtime: write VM %q: %w", rec.Key, err)
 	}
-	return writeFileAtomic(e.root, e.recordPath(rec.Key), data)
+	return writeFileAtomic(root, e.recordPath(rec.Key), data)
 }
 
 // writeFileAtomic writes data to path through a temporary file made in
 // tmpDir, which must be on path's filesystem. A file the server trusts in a
-// VM's directory, which the VM's unit writes, gets e.root: no unit sees
-// the temporary file there.
+// VM's directory, which the VM's unit writes, gets the directory that holds
+// it: no unit sees the temporary file there.
 func writeFileAtomic(tmpDir, path string, data []byte) error {
 	tmp, err := os.CreateTemp(tmpDir, "."+filepath.Base(path)+".*")
 	if err != nil {
@@ -281,24 +286,18 @@ func writeFileAtomic(tmpDir, path string, data []byte) error {
 }
 
 func (e *engine) keys() ([]string, error) {
-	entries, err := os.ReadDir(e.root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	folders, err := e.folders()
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+		return nil, err
 	}
 	var keys []string
-	for _, entry := range entries {
-		if !entry.IsDir() || checkKey(entry.Name()) != nil {
-			continue
-		}
-		_, err := os.Stat(e.recordPath(entry.Name()))
+	for _, key := range folders {
+		_, err := os.Stat(e.recordPath(key))
 		if errors.Is(err, fs.ErrNotExist) {
-			_, err = os.Stat(e.path(entry.Name(), recordFile))
+			_, err = os.Stat(e.path(key, recordFile))
 		}
 		if err == nil {
-			keys = append(keys, entry.Name())
+			keys = append(keys, key)
 		}
 	}
 	return keys, nil

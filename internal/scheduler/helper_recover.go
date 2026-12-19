@@ -131,23 +131,3 @@ func (s *Scheduler) attachHelper(ctx context.Context, entry *supervised, sc side
 	}
 	return nil
 }
-
-// endLeftHelper ends the helper of run, whose launch the last server did
-// not finish, so that its place is free. No subsession worked in its tree,
-// which is left behind where the checkout cannot take it. A helper it
-// cannot end keeps its place until its session ends.
-func (s *Scheduler) endLeftHelper(ctx context.Context, run domain.RunID) {
-	if s.cfg.HelperSlots == nil {
-		return
-	}
-	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
-	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
-		return
-	}
-	if err == nil {
-		err = s.endHelper(ctx, run)
-	}
-	if err != nil {
-		slog.Warn("scheduler: recovery: end a subsession that did not start beside its session", "run", run, "error", err)
-	}
-}

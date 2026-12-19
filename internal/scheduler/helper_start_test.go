@@ -96,6 +96,15 @@ func (f *fakeHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) {
 	return kept, nil
 }
 func (f *fakeHelperVMs) ForgetHelper(runtime.ID) {}
+func (f *fakeHelperVMs) HostFrozen(host domain.RunID) (bool, error) {
+	c := f.rt.byName(string(host))
+	if c == nil {
+		return false, runtime.ErrNotFound
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state == "paused", nil
+}
 func (f *fakeHelperVMs) HelperUser(context.Context, domain.RunID) (int, int, error) {
 	return 1000, 1000, nil
 }
@@ -633,7 +642,7 @@ func TestAnEndLeavesBehindWhatAHelperWithNoEnvironmentDidNotCommit(t *testing.T)
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "park "+tree {
-			return errors.New("guest: the tree has uncommitted files")
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 		}
 		return nil
 	}
@@ -654,8 +663,8 @@ func TestAnEndLeavesBehindWhatAHelperWithNoEnvironmentDidNotCommit(t *testing.T)
 	if ran {
 		t.Fatal("a commit was started in a helper whose environment the VM's record does not hold")
 	}
-	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "had not committed were not kept") {
-		t.Fatalf("note on the subsession = %q, want it to name the commit and say its uncommitted files were not kept", note)
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "files it had not committed, and commits its branch did not hold") {
+		t.Fatalf("note on the subsession = %q, want it to name the commit and say what was not kept", note)
 	}
 	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want it open", got, getErr)

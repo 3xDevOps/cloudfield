@@ -267,6 +267,40 @@ func TestAStartThatFailedOutOfTheGuestsReachEndsItsPlaceLater(t *testing.T) {
 	}
 }
 
+// A server that starts over a subsession whose start beside a session did
+// not finish takes the session up first, ends the place in the guest, and
+// the session is held for no subsession afterwards.
+func TestARestartEndsAnUnfinishedStartOnceItsSessionIsTakenUp(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.cfg.HelperSlots.MoveHelperSlot(t.Context(), child.ID, e.slot(t, child.ID).Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(vms.guest.made())
+	next := e.startNextACP(t)
+	waitFor(t, "the place of the unfinished start to be ended", func() bool {
+		return e.slot(t, child.ID).State == store.HelperRemoved
+	})
+	if got := vms.guest.made(); len(got) == calls || got[len(got)-1] != "remove" {
+		t.Fatalf("guest calls after the restart = %v, want the helper removed in the guest", got[calls:])
+	}
+	next.mu.Lock()
+	refusal := next.runs[parent.ID].sharedVMRefusalLocked("switch modes")
+	next.mu.Unlock()
+	if refusal != "" {
+		t.Fatalf("the session is still held for the subsession that never started: %s", refusal)
+	}
+}
+
 // A server that starts ends the place of a subsession whose start an
 // earlier server could not undo.
 func TestARestartEndsThePlaceOfAStartThatFailed(t *testing.T) {

@@ -53,7 +53,7 @@ func (r *Runtime) Thaw(id runtime.ID) error {
 // guest has to answer, so it works on a host with no memory left. A frozen
 // monitor runs no vCPU, so the guest touches no new memory.
 func (e *engine) freezeFile(key string) string {
-	return filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key), "cgroup.freeze")
+	return filepath.Join(e.cgroup(key), "cgroup.freeze")
 }
 
 // frozen is false for a VM whose unit does not run.

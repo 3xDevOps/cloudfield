@@ -25,7 +25,7 @@ const heldEndRetry = 30 * time.Second
 // helper's work is committed by a process in it: a paused VM that holds a
 // helper is resumed for as long as their ends take, and paused again for
 // the session's own.
-func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, paused bool) bool {
+func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, paused, held bool) bool {
 	if paused && cid != "" {
 		slots, err := s.helpersOf(ctx, entry.runID)
 		if err != nil {
@@ -35,13 +35,11 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 		if len(slots) == 0 {
 			return true
 		}
-		s.mu.Lock()
-		person := entry.personPaused && !entry.diskHeld && s.heldLocked(entry.runID) == nil
-		s.mu.Unlock()
-		if !person {
-			// Only a person's pause is lifted for the ends. A session that
-			// an operator, its provider or the disk guard holds stays as
-			// it is, and its end waits for the hold to lift.
+		if held {
+			// A pause is lifted for the ends unless a hold is live now. A
+			// session that an operator, its provider or the disk guard
+			// holds stays as it is, and its end waits for the hold to
+			// lift. A hold that was dropped keeps no end.
 			s.updateEnd(entry, func(i *endIntent) {
 				i.RemoveError = "The session is on hold, and the subsessions beside it are ended in its sandbox, which would run for that: its end waits for the hold to lift."
 				i.RetryAt = s.cfg.Now().Add(heldEndRetry)
@@ -60,8 +58,15 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 		}
 		ended := s.endHelpersOf(ctx, entry, intent, false)
 		if err = s.cfg.Runtime.Pause(ctx, cid); err != nil {
-			// The sandbox runs, so it is not recorded as paused.
-			s.setPaused(entry, false)
+			// A sandbox that runs is not recorded as paused. A freeze that
+			// failed and could not be undone leaves one its VM's record
+			// reads as paused: the entry stays paused for the next try,
+			// which resumes it.
+			if hr := s.cfg.Helpers; hr == nil {
+				s.setPaused(entry, false)
+			} else if frozen, readErr := hr.HostFrozen(entry.runID); readErr != nil || !frozen {
+				s.setPaused(entry, false)
+			}
 			if ended {
 				s.retryEnd(entry, fmt.Errorf("pause the sandbox again after the ends of the subsessions beside the session: %w", err))
 			}
@@ -72,13 +77,25 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 	return s.endHelpersOf(ctx, entry, intent, false)
 }
 
-// countUnsaved counts, on entry's end, a try that could not save a
-// helper's work. Only these spend the tries after which an end leaves
-// uncommitted files behind: a try that waited on anything else does not.
-func (s *Scheduler) countUnsaved(entry *supervised, err error) {
+// countUnsaved counts, on entry's end, a try in which the guest refused to
+// save the work of helper. Only these spend the tries after which an end
+// leaves uncommitted files behind: a try that waited on anything else
+// does not. Each helper has its own tries.
+func (s *Scheduler) countUnsaved(entry *supervised, helper domain.RunID, err error) {
 	if errors.Is(err, errUnsaved) {
-		s.updateEnd(entry, func(i *endIntent) { i.Unsaved++ })
+		s.updateEnd(entry, func(i *endIntent) {
+			if i.UnsavedOf != helper {
+				i.UnsavedOf, i.Unsaved = helper, 0
+			}
+			i.Unsaved++
+		})
 	}
+}
+
+// unsavedSpent reports that the end has spent its tries to save the work
+// of helper.
+func (i *endIntent) unsavedSpent(helper domain.RunID) bool {
+	return i.UnsavedOf == helper && cleanupRetry{attempts: i.Unsaved}.spent()
 }
 
 // helperEndsDue makes the ends of the helpers beside host that wait to try
@@ -109,9 +126,9 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	if intent.Step == protocol.SandboxStepSave {
 		commit = intent.Prefix + taskLine(entry.task)
 	}
-	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, cleanupRetry{attempts: intent.Unsaved}.spent())
+	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, intent.unsavedSpent(entry.runID))
 	if err != nil {
-		s.countUnsaved(entry, err)
+		s.countUnsaved(entry, entry.runID, err)
 		s.retryEnd(entry, fmt.Errorf("end the subsession beside session %s: %w", entry.helper.host, err))
 		return false
 	}
@@ -181,7 +198,7 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 		lines = append(lines, fmt.Sprintf("This subsession's work, commit %s, is on its branch in the checkout of session %s.", ended.Head, host))
 	}
 	if ended.Uncommitted {
-		lines = append(lines, "The files this subsession had not committed were not kept: no commit could be made in its tree, and the tree could not be parked with them.")
+		lines = append(lines, "What this subsession's tree held beyond its branch was not kept: files it had not committed, and commits its branch did not hold. The tree could not be parked with them.")
 	}
 	switch {
 	case !up || ended.Head == "":

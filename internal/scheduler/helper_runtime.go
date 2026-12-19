@@ -48,6 +48,10 @@ type HelperRuntime interface {
 	// environment StartHelperMain gave it for the helper, without which
 	// it starts no process of the helper.
 	HelperEnvKept(id runtime.ID) (bool, error)
+	// HostFrozen reports whether the record of host's VM reads its session
+	// as paused. A freeze is recorded before the guest is asked for it,
+	// and one that failed and could not be undone stays recorded.
+	HostFrozen(host domain.RunID) (bool, error)
 	// ForgetHelper drops what the runtime keeps of a removed helper.
 	ForgetHelper(id runtime.ID)
 	// HelperUser is the user host's session runs as, which a helper of it

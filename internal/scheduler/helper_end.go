@@ -34,7 +34,7 @@ var defaultHelperLimits = helperLimits{
 // helperSlots is what the end of a helper writes of its slot.
 type helperSlots interface {
 	MoveHelperSlot(ctx context.Context, run domain.RunID, incarnation, to string, now time.Time, from ...string) error
-	SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, now time.Time) error
+	SetHelperSlotParked(ctx context.Context, run domain.RunID, incarnation, head, keptRef string, leftBehind bool, now time.Time) error
 }
 
 // helperEnder ends the helpers of one VM.
@@ -66,21 +66,24 @@ type helperEnded struct {
 	// parked or removed.
 	NoRecord bool
 	// Uncommitted is a saving end that left behind what a tree held
-	// uncommitted.
+	// beyond its branch.
 	Uncommitted bool
 	// Unpublished is why Head did not reach the workspace's repository.
 	Unpublished error
 	// Discarded is an end that parked a tree with discard after the guest
-	// refused to park it without: the guest then leaves behind what the
-	// tree held uncommitted, and says so only when the branch is lost too.
+	// refused to park it without: the guest then leaves behind the files
+	// no commit holds and the commits the tree's branch does not, and
+	// says so only when the branch is lost too.
 	Discarded bool
 	// NoVM is an end on a server that reaches no VM: the place was closed
 	// and the guest was not asked.
 	NoVM bool
 }
 
-// errUnsaved is an end that stopped because the helper's work could not be
-// saved: its commit failed, or the guest refused to park a tree as it is.
+// errUnsaved is an end that stopped because the guest refused to save the
+// helper's work: git ended the commit with an error, or the guest refused
+// to park a tree as it is. A call that did not reach the guest, or that
+// its limit cut short, is not one: nothing says what the guest holds.
 var errUnsaved = errors.New("the subsession's work is not saved")
 
 // errQuiesce is an end that stopped before anything of the helper was
@@ -116,8 +119,11 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	var ended helperEnded
 	for i, key := range trees {
 		parked, discarded, err := e.park(ctx, ref, key, discard)
+		if parkRefused(err) {
+			err = fmt.Errorf("%w: %w", errUnsaved, err)
+		}
 		if err != nil {
-			return ended, fmt.Errorf("%w: %w", errUnsaved, err)
+			return ended, err
 		}
 		ended.Discarded = ended.Discarded || discarded
 		if parked.Dropped {
@@ -125,7 +131,7 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 		}
 		if i == 0 {
 			ended.Head, ended.KeptRef = parked.Head, parked.Kept
-			if err = e.slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, e.now()); err != nil {
+			if err = e.slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, discarded, e.now()); err != nil {
 				return ended, err
 			}
 		}
@@ -142,15 +148,22 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	return ended, e.slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, e.now(), store.HelperEnding)
 }
 
+// parkRefused reports the guest's answer that it does not park a tree as
+// it is.
+func parkRefused(err error) bool {
+	return status.Code(err) == codes.FailedPrecondition
+}
+
 // park parks one tree, first without discard so that the checkout takes
-// the work wherever it can. It reports a park that needed discard.
+// the work wherever it can. It reports a park that needed discard, which
+// is made only after the guest refused the first.
 func (e helperEnder) park(ctx context.Context, ref guest.HelperRef, key string, discard bool) (guest.Parked, bool, error) {
 	var parked guest.Parked
 	err := e.call(ctx, e.limits.Park, func(ctx context.Context) (err error) {
 		parked, err = e.git.Park(ctx, ref, key, false)
 		return err
 	})
-	if err == nil || !discard || ctx.Err() != nil {
+	if !discard || !parkRefused(err) || ctx.Err() != nil {
 		return parked, false, err
 	}
 	err = e.call(ctx, e.limits.Park, func(ctx context.Context) (err error) {

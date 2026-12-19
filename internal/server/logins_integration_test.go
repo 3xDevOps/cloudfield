@@ -81,6 +81,47 @@ func signInDefault(t *testing.T, dataDir string, member domain.MemberID) {
 	}
 }
 
+func TestIntegrationSharedClaudeDiscoveryWithMCPOnlyDefault(t *testing.T) {
+	ctx := t.Context()
+	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", usage: &stubLoginUsage{}}
+	srv := e.seed(ctx, t, false)
+	home := filepath.Join(e.dataDir, "homes", string(e.ada.id))
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":{"tools":{}}}`)
+	writeFile(t, filepath.Join(home, ".claude.json"), `{"primaryApiKey":"fixture-key"}`)
+	if _, err := srv.srv.Store().ShareAccount(ctx, e.ada.id, e.bo.id); err != nil {
+		t.Fatal(err)
+	}
+	ctrl, client := srv.control(t, e.bo.key)
+	defer client.Close()
+	check := func(want bool) {
+		t.Helper()
+		var list protocol.AgentListResult
+		if err := ctrl.Call(protocol.MethodAgentList, protocol.AgentListParams{AccountMemberID: string(e.ada.id)}, &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range list.Agents {
+			if a.Name == "claude" {
+				if a.LoginFound == nil || *a.LoginFound != want || a.LoginMissing == want || a.Unavailable != "" || a.LoginProblem != "" {
+					t.Fatalf("shared Claude Code = %+v; want available %v", a, want)
+				}
+				return
+			}
+		}
+		t.Fatal("Claude Code missing from agent.list")
+	}
+	check(false)
+	const work = domain.LoginID("lgn-work000000")
+	addLogin(ctx, t, srv, e.dataDir, e.ada.id, work, "work")
+	check(true)
+	if err := srv.srv.Store().SetAgentLoginShared(ctx, e.ada.id, "claude", work, false); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
 // TestIntegrationSpentFirstLoginLaunchesOnTheSecond: Ada keeps a second
 // login. Her default login is spent, so a launch that names no login starts
 // on the second one, whose files the container mounts, and the session

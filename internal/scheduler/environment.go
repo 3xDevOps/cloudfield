@@ -1001,8 +1001,6 @@ var errNotLoggedIn = errors.New("not logged in")
 
 type unshareableLoginError struct{ error }
 
-// accountLogins changes nothing in account's home. When every declared path is
-// missing it refuses, since the run could only start logged out.
 // ownLoginFiles mounts the agent's login files from the member's own home
 // over an isolated run's throwaway copy: agents replace their refresh token
 // on every refresh, so a refresh kept in the copy would revoke the real
@@ -1027,6 +1025,7 @@ func ownLoginFiles(homes *memberhome.Manager, member domain.MemberID, profile ha
 	return mounts, nil
 }
 
+// accountLogins returns only logins that a session in another home can use.
 func (s *Scheduler) accountLogins(ctx context.Context, account domain.MemberID, profile harness.Profile) ([]accountLogin, error) {
 	paths, err := profile.LoginPaths()
 	if err != nil {
@@ -1040,6 +1039,15 @@ func (s *Scheduler) accountLogins(ctx context.Context, account domain.MemberID, 
 		}
 		if pathErr != nil {
 			return nil, unshareableLoginError{fmt.Errorf("scheduler: %w", pathErr)}
+		}
+		if profile.Name == "claude" && profile.AccountConfig != nil {
+			found, loginErr := s.cfg.Homes.ClaudeSubscriptionFound(account)
+			if loginErr != nil {
+				return nil, unshareableLoginError{fmt.Errorf("scheduler: check shared Claude Code login: %w", loginErr)}
+			}
+			if !found {
+				continue
+			}
 		}
 		logins = append(logins, accountLogin{rel: rel, dir: dir})
 	}

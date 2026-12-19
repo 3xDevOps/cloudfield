@@ -229,7 +229,9 @@ func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, wor
 	if place.helper != (guest.HelperRef{}) {
 		// A helper is held still and thawed with its processes, so one
 		// left behind by a caller that stopped waiting would run on beside
-		// the caller's next.
+		// the caller's next. The signal goes to the process the guest
+		// started for the command, whose shell ends with it; a process
+		// under that shell can finish the step it is in.
 		defer func() {
 			if ctx.Err() == nil {
 				return

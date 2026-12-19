@@ -157,7 +157,7 @@ func (f *fakeHelperSlots) MoveHelperSlot(_ context.Context, _ domain.RunID, _ st
 	return nil
 }
 
-func (f *fakeHelperSlots) SetHelperSlotParked(_ context.Context, _ domain.RunID, _, head, kept string, _ time.Time) error {
+func (f *fakeHelperSlots) SetHelperSlotParked(_ context.Context, _ domain.RunID, _, head, kept string, _ bool, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.head, f.kept = head, kept

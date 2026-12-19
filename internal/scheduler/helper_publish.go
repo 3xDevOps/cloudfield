@@ -17,13 +17,14 @@ import (
 // commitInHelper commits what the tree of helper id holds, as a process of
 // that helper.
 func (s *Scheduler) commitInHelper(ctx context.Context, id runtime.ID, message string) error {
-	// The runtime stops in the guest a commit this limit cuts short, so the
-	// next try's does not run beside it.
+	// The runtime sends a kill to a commit this limit cuts short. A git of
+	// it that still runs holds the index's lock, on which the next try's
+	// commit fails and repeats.
 	ctx, cancel := context.WithTimeout(ctx, defaultHelperLimits.Commit)
 	defer cancel()
 	code, _, errOut, err := s.cfg.Runtime.Exec(ctx, id, []string{"/bin/sh", "-c", helperCommitScript, "commit", message}, s.cfg.WorktreeMount)
 	if err == nil && code != 0 {
-		err = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
+		err = fmt.Errorf("%w: git exited %d: %s", errUnsaved, code, strings.TrimSpace(errOut))
 	}
 	return err
 }
@@ -127,7 +128,7 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, commit
 	if err != nil || parked.Head == "" {
 		return err
 	}
-	if err = slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, ender.now()); err != nil {
+	if err = slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, false, ender.now()); err != nil {
 		return err
 	}
 	_, err = s.cfg.Git.PublishHelperBranch(ctx, slot.Run, slot.Host, parked.Head)
