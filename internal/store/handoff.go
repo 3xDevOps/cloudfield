@@ -122,6 +122,9 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 		return fmt.Errorf("store: begin handoff transfer: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = refuseSharedVM(ctx, tx, h.RunID); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE runs SET member_id = ?1, adoption_needed = MAX(adoption_needed, member_id <> ?1) WHERE id = ?2 AND member_id = ?3`,
 		h.ToMemberID, h.RunID, h.FromMemberID)
 	if err != nil {

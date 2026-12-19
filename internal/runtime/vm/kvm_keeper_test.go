@@ -87,7 +87,7 @@ func TestKVMShutdownLetsGoOfAFrozenVMsKeeper(t *testing.T) {
 		t.Fatalf("the keeper answered %q", line)
 	}
 	_ = keeper.Detach()
-	conn, err := e.dialSocket(t.Context(), key, socket)
+	conn, err := e.dialSocket(t.Context(), execPlace{key: key}, socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestKVMWakeReachesTheKeeperWithoutStartingAProcess(t *testing.T) {
 	_ = keeper.Detach()
 	attach := func(gen uint64) *acpkeeper.Client {
 		t.Helper()
-		conn, dialErr := e.dialSocket(t.Context(), key, socket)
+		conn, dialErr := e.dialSocket(t.Context(), execPlace{key: key}, socket)
 		if dialErr != nil {
 			t.Fatal(dialErr)
 		}

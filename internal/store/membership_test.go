@@ -289,10 +289,10 @@ func TestMembershipReadsRoleAndRevisionTogether(t *testing.T) {
 	}
 }
 
-func TestMembershipRevisionMigrationFromV205(t *testing.T) {
+func TestMembershipRevisionMigrationFromV206(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, 205)
+	raw := openLegacy(t, path, 206)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, tailnet_login, pending, color, role, created_at) VALUES
 			('m0', 'Boss', 'boss@', 0, '#e6194b', 'super_admin', 1),
@@ -308,7 +308,7 @@ func TestMembershipRevisionMigrationFromV205(t *testing.T) {
 	}
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("Open (migration from v205): %v", err)
+		t.Fatalf("Open (migration from v206): %v", err)
 	}
 	defer func() { _ = db.Close() }()
 	ctx := context.Background()

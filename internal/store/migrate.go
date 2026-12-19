@@ -4881,7 +4881,27 @@ CREATE TABLE parked_checkouts (
 );
 CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
 `,
-	// v206: membership revisions. An identity's revision is replaced in
+	// v206: helpers that run beside their session in its VM
+	// (store/helper_slots.go). A removed helper gives its place back.
+	`
+CREATE TABLE helper_slots (
+	run_id       TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	host_run_id  TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation   INTEGER NOT NULL,
+	incarnation  TEXT NOT NULL,
+	state        TEXT NOT NULL CHECK (state IN ('starting', 'placed', 'ending', 'removed')),
+	place        INTEGER CHECK (place >= 0),
+	head         TEXT NOT NULL DEFAULT '',
+	kept_ref     TEXT NOT NULL DEFAULT '',
+	left_behind  INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL,
+	updated_at   INTEGER NOT NULL,
+	CHECK ((state = 'removed') = (place IS NULL)),
+	CHECK (run_id <> host_run_id)
+);
+CREATE UNIQUE INDEX helper_slots_place ON helper_slots (host_run_id, place) WHERE place IS NOT NULL;
+`,
+	// v207: membership revisions. An identity's revision is replaced in
 	// the statement that binds it, moves it to another member, or changes
 	// its member's role, approval or merge state, so it commits or rolls
 	// back with that write. ADD COLUMN takes no random default: the
