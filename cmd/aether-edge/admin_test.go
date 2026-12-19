@@ -200,8 +200,8 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 // server's unsigned control messages. None may grant: approve a device, record an
 // owner, or admit an account to a server. The edge is not a recovery path
 // (docs/plans/2026-09-28-edge-access-policies.md, rule 10). A command
-// added here needs that review. provision records only the owner a signed
-// order names, and the server admits that owner only with an owner
+// added here needs that review. Both provisioning commands require a signed
+// order, and the server admits that owner only with an owner
 // statement that names the same server id and account
 // (TestProvisionedOwner in internal/edge/edgetest).
 func TestOperatorCommandsOnlyRemoveAndBlock(t *testing.T) {
@@ -212,6 +212,7 @@ func TestOperatorCommandsOnlyRemoveAndBlock(t *testing.T) {
 	}{
 		{"aether-edge", slices.Collect(maps.Keys(commands)), []string{"accounts", "backup", "healthcheck", "relay", "relays", "release-check", "restore", "retiring", "reviewer", "schema", "serve", "servers", "version"}},
 		{"aether-edge servers", slices.Collect(maps.Keys(serverCommands)), []string{"accept-unsigned", "block", "list", "provision", "remove", "unblock"}},
+		{"aether-edge servers with receipts", slices.Collect(maps.Keys(receiptCommands)), []string{"provision-check", "provision-install", "provision-read"}},
 		{"aether-edge accounts", slices.Collect(maps.Keys(accountCommands)), []string{"block", "delete", "list", "unblock"}},
 	} {
 		slices.Sort(tt.got)

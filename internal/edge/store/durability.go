@@ -43,6 +43,7 @@ var (
 	wEnrollServer     = write{name: "EnrollServer", full: true}
 	wReplaceDirectory = write{name: "replaceDirectory"}
 	wRecordClaim      = write{name: "RecordClaim", full: true}
+	wInstallProvision = write{name: "InstallProvision", full: true}
 	wProvisionServer  = write{name: "ProvisionServer", full: true}
 	wTransferOwner    = write{name: "TransferOwner", full: true}
 	wDropOwner        = write{name: "DropOwner", full: true}
