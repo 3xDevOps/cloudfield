@@ -2,7 +2,9 @@ package gitengine
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -42,5 +44,33 @@ func TestASubsessionsBranchIsPublishedFromItsSessionsCheckout(t *testing.T) {
 	}
 	if at := gitOutput(t, r.repo, "rev-parse", "refs/heads/main"); at != r.base {
 		t.Fatalf("main moved to %s", at)
+	}
+}
+
+// A publish whose caller has no deadline, as an end's, does not wait on a
+// session's git service that does not answer.
+func TestASubsessionsPublishDoesNotWaitOnAGitServiceThatDoesNotAnswer(t *testing.T) {
+	r := started(t)
+	const sub domain.RunID = "sub1"
+	if err := r.e.writeRunMeta(sub, runMeta{Workspace: "ws", Base: r.base, BaseBranch: "main", Branch: "cloudfield/run-sub1", VM: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.e.vmRecordStep = 100 * time.Millisecond
+	r.e.cfg.VM.Guest = func(ctx context.Context, _ domain.RunID) (*guest.Git, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.e.PublishHelperBranch(context.Background(), sub, baseRun, r.base)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("publish = %v, want %v", err, context.DeadlineExceeded)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the publish still waits on the git service")
 	}
 }

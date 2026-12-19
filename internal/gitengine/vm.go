@@ -335,7 +335,11 @@ func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID
 	if err != nil {
 		return "", err
 	}
-	g, err := e.vmGit(ctx, host)
+	// An end's context has no deadline, and the receive's own limit starts
+	// later: a git service that does not answer holds this for one step.
+	step, cancel := context.WithTimeout(ctx, e.vmRecordStep)
+	defer cancel()
+	g, err := e.vmGit(step, host)
 	if err != nil {
 		return "", err
 	}
@@ -343,7 +347,7 @@ func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID
 	// a snapshot or a read of HEAD brings up to date. A park moves a ref
 	// that is not HEAD, so no snapshot followed it: this read does, as the
 	// one before a session's own publish.
-	if _, err = g.Head(ctx, string(host)); err != nil {
+	if _, err = g.Head(step, string(host)); err != nil {
 		return "", vmErr(err)
 	}
 	return e.publishVMHead(ctx, run, host, meta, head)
