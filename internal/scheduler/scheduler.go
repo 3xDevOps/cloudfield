@@ -318,6 +318,10 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	images    checkoutImages
+	parks     checkoutParks
+	parkIndex parkIndex
+
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
@@ -1338,9 +1342,14 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.ReturnProof == nil {
 		s.cfg.ReturnProof = s
 	}
+	if cfg.StateObjects != nil {
+		s.images, _ = cfg.Git.(checkoutImages)
+		s.parks, _ = cfg.StatePoints.(checkoutParks)
+	}
+	s.parkIndex, _ = cfg.Store.(parkIndex)
 	if cfg.WorkProof == nil && cfg.StateObjects != nil {
 		if verifier, ok := cfg.Git.(releaseVerifier); ok {
-			s.cfg.WorkProof = releaseWork{git: verifier, db: cfg.Store, budget: cfg.uncarriedCheck}
+			s.cfg.WorkProof = releaseWork{git: verifier, parks: s.parks, db: cfg.Store, budget: cfg.uncarriedCheck}
 		}
 	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}

@@ -2454,7 +2454,8 @@ and resumes them only in new sandboxes.
 
 With `carry-git-work` and `durable-commits` enabled together on a VM server,
 back up `artifacts/` and `artifact.key` with the server database. Restore
-all three together. Anyone with the key and files can read the disks.
+all three together to recover both session databases and parked checkout
+images. Anyone with the key and files can read the disks.
 
 Deleting a session drops its recovery records. The server removes an
 encrypted block only after it is over 30 days old and two scans at least

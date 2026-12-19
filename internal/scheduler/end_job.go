@@ -59,6 +59,7 @@ type endIntent struct {
 	Disk        bool             `json:"disk,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
+	Park  *parkRequest `json:"park,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -187,6 +188,16 @@ func (s *Scheduler) runEnd(entry *supervised) {
 	}
 }
 
+// The sandbox status and delete response are shared. Only the owner
+// sees why a checkout needed parking.
+func (end *endIntent) waitReason() string {
+	reason := cmp.Or(end.RemoveError, end.BootError)
+	if end.Park != nil && reason != "" {
+		return "the server could not finish removing the sandbox"
+	}
+	return reason
+}
+
 // endWaitsLocked answers a delete of entry's session while its end waits
 // to go on, after a failed step or a boot host memory refused; nil while
 // its job runs or no end is recorded. The caller holds Scheduler.mu.
@@ -196,7 +207,7 @@ func (s *Scheduler) endWaitsLocked(entry *supervised) error {
 	}
 	end := entry.end
 	return fmt.Errorf("%w; it tries again from %s: %s; delete session %s again once its end is done",
-		errEnding, end.RetryAt.UTC().Format(time.RFC3339), cmp.Or(end.RemoveError, end.BootError), entry.runID)
+		errEnding, end.RetryAt.UTC().Format(time.RFC3339), end.waitReason(), entry.runID)
 }
 
 // updateEnd changes entry's recorded end and publishes the sandbox state.
@@ -333,7 +344,34 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			return
 		}
 	}
-	if intent.Timed != nil && !removedBeforeRestart {
+	if intent.Park != nil && intent.Step == protocol.SandboxStepRemove {
+		gone := removedBeforeRestart || intent.Timed == nil && cid == ""
+		if intent.Timed == nil && cid != "" {
+			_, err := s.cfg.Runtime.Inspect(ctx, cid)
+			switch {
+			case errors.Is(err, runtime.ErrNotFound):
+				gone = true
+			case err != nil:
+				s.retryEnd(entry, fmt.Errorf("check the sandbox before parking: %w", err))
+				return
+			}
+		}
+		if gone {
+			// Without the VM an incomplete park can never finish. Only
+			// fall back to the ordinary checkout check after a successful
+			// read, so a read failure keeps the recorded park for retry.
+			err := s.checkParkSelection(ctx, entry.runID, *intent.Park)
+			switch {
+			case errors.Is(err, errIncompletePark):
+				s.updateEnd(entry, func(i *endIntent) { i.Park = nil })
+				intent.Park = nil
+			case err != nil:
+				s.retryEnd(entry, err)
+				return
+			}
+		}
+	}
+	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
 			// A close can take over this job while the proof runs.
@@ -544,6 +582,18 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 	}
 	if err != nil {
 		slog.Warn("scheduler: check what a commit cannot carry", "run", run, "error", err)
+	} else if intent.Timed == nil && saved && cid != "" && s.parks != nil && s.cfg.WorkProof != nil {
+		// A nil from the carry check proves nothing of a checkout it did
+		// not list. Only the work proof a timed release takes lets this
+		// carry drop the images it replaced.
+		var kept bool
+		kept, err = s.parks.HasParkedCheckouts(ctx, run)
+		if err == nil && kept {
+			err = s.cfg.WorkProof.Prove(ctx, run, cid)
+		}
+		if err != nil {
+			slog.Info("scheduler: keep the parked checkout images", "run", run, "error", err)
+		}
 	}
 	return freeVM, saved, stopped
 }
