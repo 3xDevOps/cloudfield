@@ -73,6 +73,39 @@ func (e *supervised) runsHelpersLocked() bool {
 		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention)
 }
 
+// lockHelperHost takes the lifecycle lock of the session entry runs
+// beside, which every operation takes before the helper's own, and returns
+// what lets it go. An entry that runs beside none has no such lock.
+func (s *Scheduler) lockHelperHost(ctx context.Context, entry *supervised) (func(), error) {
+	s.mu.Lock()
+	var host *supervised
+	if entry.helper != nil {
+		host = s.runs[entry.helper.host]
+	}
+	s.mu.Unlock()
+	if host == nil {
+		return func() {}, nil
+	}
+	if err := host.lockLifecycle(ctx); err != nil {
+		return nil, err
+	}
+	return host.lifecycleMu.Unlock, nil
+}
+
+// hostPausedLocked refuses a pause or a resume of entry's helper while the
+// session it runs beside is paused: the whole VM stands still then, and
+// that session's resume leaves each helper as its own pause had it. The
+// caller holds Scheduler.mu.
+func (s *Scheduler) hostPausedLocked(entry *supervised) error {
+	if entry.helper == nil {
+		return nil
+	}
+	if host := s.runs[entry.helper.host]; host != nil && host.paused {
+		return fmt.Errorf("%w: session %s, which this subsession runs beside, is paused: resume that session first", ErrInvalidTransition, host.runID)
+	}
+	return nil
+}
+
 // sharesVMLocked reports a session with a helper beside it, or with a
 // launch that holds a place for one. The caller holds Scheduler.mu.
 func (e *supervised) sharesVMLocked() bool { return len(e.helpers) > 0 || e.helperHolds > 0 }

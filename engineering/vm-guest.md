@@ -2555,6 +2555,28 @@ A commit is started only in a helper whose environment the VM's record
 holds (`helper_env`): the VM runtime starts no process in any other. The
 end of a helper without it parks with discard at once, with the same note.
 
+A pause of one subsession beside its session freezes that helper's group
+alone (`FreezeHelper`, through the runtime's `Pause` for a helper's ID),
+and its resume thaws it. The session and the other helpers run on, and
+the session stays held awake for it. The pause takes the session's
+lifecycle lock and then the subsession's, as every operation on a helper
+does.
+
+- The fact is the subsession's own record (`paused` in its run record),
+  as for a session with a VM of its own, so messages, prompts, exec and
+  the awake count treat it as they treat any paused session. The guest
+  keeps a freeze only in memory: a server that starts freezes a helper
+  its record reads as paused where it thaws any other.
+- A pause or a resume is refused while the session is paused: the whole
+  VM stands still then. The subsession reads paused under its session's
+  pause, and that session's resume leaves a helper paused on its own
+  frozen.
+- A publish and a cleanup end with a thaw, so neither runs for a paused
+  subsession: a report's publish and a fetch say it is paused, and the
+  cleanup's clock starts again at the resume, which counts as a use.
+- Its end, its session's end and a delete thaw it for the commit and go
+  on in the order above.
+
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released
 while idle. The host and the helper also refuse what would move or rebuild
@@ -2578,8 +2600,9 @@ up each helper whose row is `placed` and whose host runs
 (`recoverHelper`): it links the sockets again from the run's record,
 attaches to the main process and reaches the agent's keeper. The guest
 is asked only to thaw the helper, which a publish the last server did not
-finish may have left held still; finding the guest and the thaw have the
-limits an end gives them. A helper it cannot
+finish may have left held still, or to freeze one its record reads as
+paused; finding the guest and that call have the limits an end gives
+them. A helper it cannot
 take up, because the host is paused, asleep or ending, the links fail or
 the keeper or the guest does not answer, ends as interrupted by the end
 above, which parks its work and frees the place, and waits while the

@@ -735,6 +735,11 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if refused != nil {
 		return refused
 	}
+	hosted, hostErr := s.lockHelperHost(ctx, entry)
+	if hostErr != nil {
+		return hostErr
+	}
+	defer hosted()
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
 	}
@@ -767,6 +772,10 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if !entry.asleepSince.IsZero() {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: session is asleep and its container is already stopped", ErrInvalidTransition)
+	}
+	if err := s.hostPausedLocked(entry); err != nil {
+		s.mu.Unlock()
+		return err
 	}
 	if entry.paused {
 		s.mu.Unlock()
@@ -848,11 +857,14 @@ func (s *Scheduler) confirmPauses(ctx context.Context) {
 func (s *Scheduler) confirmPause(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	cid, unproved := entry.containerID, s.runs[entry.runID] == entry && entry.pausing
+	// The runtime answers for the VM a helper runs in, not for the helper,
+	// and a freeze of one that is frozen changes nothing.
+	helper := entry.helper != nil
 	s.mu.Unlock()
 	if !unproved {
 		return nil
 	}
-	if info, err := s.cfg.Runtime.Inspect(ctx, cid); err != nil || !info.Paused {
+	if info, err := s.cfg.Runtime.Inspect(ctx, cid); helper || err != nil || !info.Paused {
 		if err = s.cfg.Runtime.Pause(ctx, cid); err != nil {
 			return err
 		}
@@ -944,6 +956,11 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
 	}
+	hosted, hostErr := s.lockHelperHost(ctx, entry)
+	if hostErr != nil {
+		return hostErr
+	}
+	defer hosted()
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
 	}
@@ -963,6 +980,10 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 		entry.status.Terminal() || entry.destroyPending || entry.finalizing {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: retained or terminal sessions must use Relaunch", ErrInvalidTransition)
+	}
+	if err := s.hostPausedLocked(entry); err != nil {
+		s.mu.Unlock()
+		return err
 	}
 	if !entry.paused {
 		s.mu.Unlock()
@@ -1071,6 +1092,12 @@ func (s *Scheduler) Paused(run domain.RunID) bool {
 	}
 	if _, held := s.operatorHolds[run]; held {
 		return true
+	}
+	if entry.helper != nil {
+		// A helper stands still with the VM it runs in.
+		if host := s.runs[entry.helper.host]; host != nil && host.pausedAwake() {
+			return true
+		}
 	}
 	if entry.gone || entry.releasingLocked() {
 		return entry.personPaused

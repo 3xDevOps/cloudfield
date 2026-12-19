@@ -280,6 +280,9 @@ func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
 	if key, ok := vmKey(id); ok {
 		return r.vms.pause(ctx, key)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.freezeHelper(ctx, place, true)
+	}
 	return r.Docker.Pause(ctx, id)
 }
 
@@ -292,6 +295,9 @@ func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.resume(ctx, key)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.freezeHelper(ctx, place, false)
 	}
 	return r.Docker.Resume(ctx, id)
 }
