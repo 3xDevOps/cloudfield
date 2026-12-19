@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,21 +26,27 @@ type fakeUnits struct {
 	root   string
 	frozen string
 	calls  []string
+	// onStart runs at the end of each Start and onSet at the start of
+	// each SetProperties, as what the machine does meanwhile.
+	onStart func(ctx context.Context) error
+	onSet   func()
 }
 
-func (f *fakeUnits) Start(_ context.Context, unit string) error {
+func (f *fakeUnits) Start(ctx context.Context, unit string) error {
 	f.calls = append(f.calls, "start "+unit)
 	dir := filepath.Join(f.root, runtime.SessionSlice, Parent, unit)
-	if _, err := os.Stat(dir); err == nil {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	for name, content := range map[string]string{"cgroup.freeze": "0\n", "cgroup.events": "populated 0\nfrozen " + f.frozen + "\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+	if _, err := os.Stat(dir); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
+		for name, content := range map[string]string{"cgroup.freeze": "0\n", "cgroup.events": "populated 0\nfrozen " + f.frozen + "\n", "memory.max": "max\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	if f.onStart != nil {
+		return f.onStart(ctx)
 	}
 	return nil
 }
@@ -49,8 +56,20 @@ func (f *fakeUnits) Stop(_ context.Context, unit string) error {
 	return nil
 }
 
+// SetProperties puts MemoryMax in the slice's memory.max, as systemd does.
 func (f *fakeUnits) SetProperties(_ context.Context, unit string, properties ...string) error {
+	if f.onSet != nil {
+		f.onSet()
+	}
 	f.calls = append(f.calls, "set "+unit+" "+strings.Join(properties, " "))
+	for _, p := range properties {
+		if v, ok := strings.CutPrefix(p, "MemoryMax="); ok {
+			if v == "infinity" {
+				v = "max"
+			}
+			return os.WriteFile(filepath.Join(f.root, runtime.SessionSlice, Parent, unit, "memory.max"), []byte(v+"\n"), 0o644)
+		}
+	}
 	return nil
 }
 
@@ -80,7 +99,7 @@ func TestWeightNeverExceedsTheReservation(t *testing.T) {
 }
 
 func TestApplySetsEveryProperty(t *testing.T) {
-	m, units := newTestManager(t, "0")
+	m, units := newTestManager(t, "1")
 	err := m.Apply(context.Background(), teamA, Shape{ReservedMilliCores: 2500, CPUQuotaMilliCores: 4005, MemoryMaxBytes: 33 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +150,7 @@ func TestApplyRefusesBeforeItCallsSystemd(t *testing.T) {
 // With no swap the kernel meets a cap under what a slice holds by ending
 // a process in it. Apply must refuse it and leave the slice as it was.
 func TestApplyRefusesACapUnderWhatTheSliceHolds(t *testing.T) {
-	m, units := newTestManager(t, "0")
+	m, units := newTestManager(t, "1")
 	ctx := context.Background()
 	if err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 8 << 30}); err != nil {
 		t.Fatal(err)
@@ -144,11 +163,257 @@ func TestApplyRefusesACapUnderWhatTheSliceHolds(t *testing.T) {
 	if err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 4 << 30}); !errors.Is(err, ErrOverCap) {
 		t.Fatalf("Apply = %v, want ErrOverCap", err)
 	}
-	if len(units.calls) != before {
-		t.Fatalf("systemd was called for a refused cap: %q", units.calls[before:])
+	if slices.ContainsFunc(units.calls[before:], func(call string) bool { return strings.HasPrefix(call, "set ") }) {
+		t.Fatalf("the slice was set for a refused cap: %q", units.calls[before:])
 	}
 	if err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 5 << 30}); err != nil {
 		t.Fatalf("a cap equal to what the slice holds: %v", err)
+	}
+}
+
+// capped is a manager whose team A slice holds held bytes under a cap of
+// 8 GiB, with the slice's folder.
+func capped(t *testing.T, frozen string, held int64) (*Manager, *fakeUnits, string) {
+	t.Helper()
+	m, units := newTestManager(t, frozen)
+	if err := m.Apply(context.Background(), teamA, Shape{}); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := Path(units.root, teamA)
+	for name, content := range map[string]string{"memory.max": "8589934592", "memory.current": strconv.FormatInt(held, 10)} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m, units, dir
+}
+
+func setCalls(units *fakeUnits, from int) []string {
+	var out []string
+	for _, call := range units.calls[from:] {
+		if strings.HasPrefix(call, "set ") {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+// A cap is lowered only on a reading taken while nothing in the slice can
+// grow: the slice is held still from before the reading until the cap is
+// set.
+func TestApplyLowersACapOnlyWhileNothingGrows(t *testing.T) {
+	const gib = int64(1) << 30
+	ctx := context.Background()
+	m, units, dir := capped(t, "1", 39*gib/10)
+	freeze := func() string { return readFile(t, filepath.Join(dir, "cgroup.freeze")) }
+
+	// The team grows past the new cap while systemd is asked for the
+	// slice.
+	units.onStart = func(context.Context) error {
+		return os.WriteFile(filepath.Join(dir, "memory.current"), []byte(strconv.FormatInt(41*gib/10, 10)), 0o644)
+	}
+	before := len(units.calls)
+	if err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 4 * gib}); !errors.Is(err, ErrOverCap) {
+		t.Fatalf("Apply = %v, want ErrOverCap", err)
+	}
+	if got := setCalls(units, before); len(got) != 0 {
+		t.Fatalf("the slice was set for a cap under what it grew to: %q", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "memory.max")); got != "8589934592" || freeze() != "0" {
+		t.Fatalf("after the refusal memory.max = %q, cgroup.freeze = %q", got, freeze())
+	}
+
+	units.onStart = nil
+	var during []string
+	units.onSet = func() { during = append(during, freeze()) }
+	for _, c := range []struct {
+		name   string
+		shape  Shape
+		during string
+	}{
+		{"a cap raised", Shape{MemoryMaxBytes: 16 * gib}, "0"},
+		{"the same cap again", Shape{MemoryMaxBytes: 16 * gib}, "0"},
+		{"a cap lowered", Shape{MemoryMaxBytes: 5 * gib}, "1"},
+		{"the cap lifted", Shape{}, "0"},
+		{"a cap where there was none", Shape{MemoryMaxBytes: 5 * gib}, "1"},
+	} {
+		during = nil
+		if err := m.Apply(ctx, teamA, c.shape); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !slices.Equal(during, []string{c.during}) || freeze() != "0" {
+			t.Errorf("%s: cgroup.freeze was %q while the slice was set and is %q after; want %q and 0", c.name, during, freeze(), c.during)
+		}
+	}
+}
+
+// Lowering a cap never lifts a freeze it did not ask for, and never lets
+// the team run before the cap is set.
+func TestApplyKeepsAFreezeItDidNotAsk(t *testing.T) {
+	const gib = int64(1) << 30
+	ctx := context.Background()
+	lower := Shape{MemoryMaxBytes: 4 * gib}
+	for name, c := range map[string]struct {
+		before func(m *Manager, dir string) error
+		onSet  func(m *Manager) error
+		after  string
+	}{
+		"a freeze asked for before": {
+			before: func(m *Manager, _ string) error { return m.Freeze(ctx, teamA) }, after: "1",
+		},
+		"a freeze found on the slice": {
+			before: func(_ *Manager, dir string) error {
+				return os.WriteFile(filepath.Join(dir, "cgroup.freeze"), []byte("1\n"), 0o644)
+			}, after: "1",
+		},
+		"a freeze asked for while the cap is lowered": {
+			onSet: func(m *Manager) error { return m.Freeze(ctx, teamA) }, after: "1",
+		},
+		"a thaw while the cap is lowered": {
+			onSet: func(m *Manager) error { return m.Thaw(teamA) }, after: "0",
+		},
+	} {
+		m, units, dir := capped(t, "1", 3*gib)
+		if c.before != nil {
+			if err := c.before(m, dir); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		during := ""
+		units.onSet = func() {
+			if c.onSet != nil {
+				if err := c.onSet(m); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+			during = readFile(t, filepath.Join(dir, "cgroup.freeze"))
+		}
+		if err := m.Apply(ctx, teamA, lower); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if after := readFile(t, filepath.Join(dir, "cgroup.freeze")); during != "1" || after != c.after {
+			t.Errorf("%s: cgroup.freeze was %q while the cap was set and is %q after; want 1 and %s", name, during, after, c.after)
+		}
+	}
+}
+
+// A slice that does not come to a stop keeps its cap: nothing is lowered
+// on a reading the team can outgrow.
+func TestApplyDoesNotLowerACapOnASliceItCannotHold(t *testing.T) {
+	m, units, dir := capped(t, "0", 3<<30)
+	before := len(units.calls)
+	err := m.Apply(context.Background(), teamA, Shape{MemoryMaxBytes: 4 << 30})
+	if err == nil || errors.Is(err, ErrOverCap) {
+		t.Fatalf("Apply = %v, want an error that is not ErrOverCap", err)
+	}
+	if got := setCalls(units, before); len(got) != 0 {
+		t.Fatalf("the slice was set: %q", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "cgroup.freeze")); got != "0" {
+		t.Fatalf("cgroup.freeze = %q after the refusal", got)
+	}
+	if err := m.Apply(context.Background(), teamA, Shape{MemoryMaxBytes: 16 << 30}); err != nil {
+		t.Fatalf("control: a cap raised on the same slice: %v", err)
+	}
+}
+
+// The limit on a freeze counts from the call, the wait for systemd
+// included, whatever the caller's own context allows.
+func TestFreezeIsTimedFromTheCall(t *testing.T) {
+	m, units := newTestManager(t, "1")
+	ctx := context.Background()
+	dir, _ := Path(units.root, teamA)
+
+	units.onStart = func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * m.confirm):
+			return nil
+		}
+	}
+	began := time.Now()
+	if err := m.Freeze(ctx, teamA); !errors.Is(err, ErrNotFrozen) {
+		t.Fatalf("with systemd slower than the limit: Freeze = %v, want ErrNotFrozen", err)
+	}
+	if took := time.Since(began); took >= 10*m.confirm {
+		t.Fatalf("Freeze took %s with a limit of %s", took, m.confirm)
+	}
+	if got := readFile(t, filepath.Join(dir, "cgroup.freeze")); got != "1" {
+		t.Fatalf("cgroup.freeze = %q after an unconfirmed freeze", got)
+	}
+	if err := m.Thaw(teamA); err != nil {
+		t.Fatal(err)
+	}
+
+	// A systemd that returns after the limit, with the slice frozen by
+	// then, was still not confirmed in time.
+	units.onStart = func(context.Context) error {
+		time.Sleep(2 * m.confirm)
+		return nil
+	}
+	if err := m.Freeze(ctx, teamA); !errors.Is(err, ErrNotFrozen) {
+		t.Fatalf("with systemd back after the limit: Freeze = %v, want ErrNotFrozen", err)
+	}
+	if got := readFile(t, filepath.Join(dir, "cgroup.freeze")); got != "1" {
+		t.Fatalf("cgroup.freeze = %q after a late freeze", got)
+	}
+
+	units.onStart = nil
+	if err := m.Freeze(ctx, teamA); err != nil {
+		t.Fatalf("control: with systemd in time: %v", err)
+	}
+}
+
+// After one frozen unit of a held slice is ended, the slice's own events
+// can read frozen 0 while every unit left is frozen. The slice then counts
+// as frozen by its units: all of them, and at least one.
+func TestFrozenByItsUnits(t *testing.T) {
+	m, units := newTestManager(t, "0")
+	ctx := context.Background()
+	if err := m.Apply(ctx, teamA, Shape{}); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := Path(units.root, teamA)
+	unit := func(name, events string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "cgroup.events"), []byte(events), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frozen := func() bool {
+		t.Helper()
+		state, err := m.State(teamA)
+		if err != nil || !state.Exists {
+			t.Fatalf("State = %+v, %v", state, err)
+		}
+		return state.Frozen
+	}
+
+	unit("vm1.service", "populated 1\nfrozen 1\n")
+	if frozen() {
+		t.Fatal("a slice nobody holds reads frozen by its units")
+	}
+	if err := m.Freeze(ctx, teamA); err != nil || !frozen() {
+		t.Fatalf("held, with its one unit frozen: Freeze = %v, frozen %v", err, frozen())
+	}
+	unit("vm2.service", "populated 1\nfrozen 0\n")
+	if err := m.Freeze(ctx, teamA); !errors.Is(err, ErrNotFrozen) || frozen() {
+		t.Fatalf("with a unit that runs: Freeze = %v, frozen %v", err, frozen())
+	}
+	unit("vm2.service", "populated 1\n")
+	if err := m.Freeze(ctx, teamA); !errors.Is(err, ErrNotFrozen) || frozen() {
+		t.Fatalf("with a unit whose state cannot be read: Freeze = %v, frozen %v", err, frozen())
+	}
+	unit("vm2.service", "populated 1\nfrozen 1\n")
+	if err := m.Freeze(ctx, teamA); err != nil || !frozen() {
+		t.Fatalf("with both units frozen: Freeze = %v, frozen %v", err, frozen())
+	}
+	if err := m.Thaw(teamA); err != nil || frozen() {
+		t.Fatalf("after the thaw: %v, frozen %v", err, frozen())
 	}
 }
 

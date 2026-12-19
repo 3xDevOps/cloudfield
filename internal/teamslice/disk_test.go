@@ -1,6 +1,7 @@
 package teamslice
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -132,6 +133,52 @@ func TestDiskOrderWithNoProtectedBytes(t *testing.T) {
 	want := []string{"b-cache", "pause tbbbbbbbbbbbb", "a-cache", "pause taaaaaaaaaaaa"}
 	if got := stepNames(DiskOrder(items, teams)); !slices.Equal(got, want) {
 		t.Fatalf("order = %q\nwant    %q", got, want)
+	}
+}
+
+// What a removal quarantined is kept for its receipt and is no longer the
+// team's use: a team that comes back is charged for what it holds now.
+func TestAccountLeavesQuarantineOut(t *testing.T) {
+	data := t.TempDir()
+	write := func(entry string, size int) {
+		t.Helper()
+		dir, _ := Dir(data, teamA)
+		if err := os.MkdirAll(filepath.Join(dir, entry), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, entry, "disk.img"), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("s1", 9000)
+	write("s2", 8000)
+	sizes, _, err := Account(data, teamA)
+	if err != nil || !maps.Equal(sizes, map[string]int64{"s1": 9000, "s2": 8000}) {
+		t.Fatalf("control: before the removal Account = %v, %v", sizes, err)
+	}
+	if _, err = RemoveTeam(data, teamA, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	write("s3", 2000)
+	sizes, uncounted, err := Account(data, teamA)
+	if err != nil || uncounted || !maps.Equal(sizes, map[string]int64{"s3": 2000}) {
+		t.Fatalf("Account = %v, uncounted %v, %v; want only what the team holds now", sizes, uncounted, err)
+	}
+	var used int64
+	for _, size := range sizes {
+		used += size
+	}
+	steps := DiskOrder(
+		[]DiskItem{{Team: teamA, Kind: SleepingSandbox, ID: "s3", Bytes: sizes["s3"], Receipt: true}},
+		[]TeamDisk{{Key: teamA, UsedBytes: used, ProtectedBytes: 4000}},
+	)
+	if got := stepNames(steps); !slices.Equal(got, []string{"over own reserve"}) {
+		t.Fatalf("order = %q for a team inside its protected bytes", got)
+	}
+	// A folder of that name inside an entry is the entry's own.
+	write(filepath.Join("s3", "quarantine"), 500)
+	if sizes, _, err = Account(data, teamA); err != nil || sizes["s3"] != 2500 {
+		t.Fatalf("Account = %v, %v with a folder named quarantine inside an entry", sizes, err)
 	}
 }
 

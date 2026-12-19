@@ -139,17 +139,48 @@ func TestAdmitDiskLines(t *testing.T) {
 	}
 	wantClass(t, Admit(m, stopped(246), s), ClassDisk)
 
+	// Placement stops at the place stop itself, for bytes and for inodes
+	// each on its own.
 	one := stopped(1)
-	m.DiskUsedBytes = 700 * gib
+	m.DiskUsedBytes = 700*gib - 1
 	if err := Admit(m, one, s); err != nil {
-		t.Fatalf("exactly at the place stop: %v", err)
+		t.Fatalf("a byte under the place stop: %v", err)
 	}
-	m.DiskUsedBytes = 700*gib + 1
+	m.DiskUsedBytes = 700 * gib
 	wantClass(t, Admit(m, one, s), ClassDisk)
 
 	m.DiskUsedBytes = 0
-	m.InodesUsed = m.Inodes*7/10 + 1
+	m.Inodes = 1_000_000
+	m.InodesUsed = m.Inodes*7/10 - 1
+	if err := Admit(m, one, s); err != nil {
+		t.Fatalf("an inode under the place stop: %v", err)
+	}
+	m.InodesUsed = m.Inodes * 7 / 10
 	wantClass(t, Admit(m, one, s), ClassDisk)
+}
+
+func TestPastStop(t *testing.T) {
+	for _, c := range []struct {
+		used, total, stop int64
+		want              bool
+	}{
+		{699, 1000, 700, false},
+		{700, 1000, 700, true},
+		{701, 1000, 700, true},
+		// 70% of 1001 is 700.7: 700 is under it and 701 is past it.
+		{700, 1001, 700, false},
+		{701, 1001, 700, true},
+		// 70% of 3 is 2.1.
+		{2, 3, 700, false},
+		{3, 3, 700, true},
+		// A total that was not read stops nothing by itself.
+		{0, 0, 700, false},
+		{1, 0, 700, true},
+	} {
+		if got := pastStop(c.used, c.total, c.stop); got != c.want {
+			t.Errorf("pastStop(%d, %d, %d) = %v", c.used, c.total, c.stop, got)
+		}
+	}
 }
 
 // A refusal tells a team which line, and no figure of the machine.
