@@ -276,7 +276,7 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 		// A helper has no sandbox to destroy: its place in its session's
 		// VM is ended, and nothing of a start that failed is saved.
 		cause = cleanupRuntimeError
-		if _, _, err = s.endHelper(ctx, entry.runID, ""); err != nil {
+		if err = s.endHelper(ctx, entry.runID); err != nil {
 			return fmt.Errorf("end the subsession's place beside session %s: %w", entry.helper.host, err)
 		}
 		cause = cleanupStateError

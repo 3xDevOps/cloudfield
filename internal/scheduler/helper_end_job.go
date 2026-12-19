@@ -151,7 +151,7 @@ func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) erro
 		s.mu.Unlock()
 		defer s.needGuest(cid)()
 	}
-	if _, _, err = s.endHelperWhere(ctx, run, "", false, false); err != nil {
+	if err = s.endHelper(ctx, run); err != nil {
 		return fmt.Errorf("%w: subsession %s still has a place in the VM of session %s, which could not be ended: %v. Try again while that session runs, or end that session", ErrInvalidTransition, run, slot.Host, err)
 	}
 	return nil

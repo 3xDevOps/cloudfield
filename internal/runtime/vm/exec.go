@@ -235,8 +235,8 @@ func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, wor
 			}
 			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), helperExecStop)
 			defer cancel()
-			if err := p.Signal(stop, syscall.SIGKILL); err != nil {
-				slog.Warn("vm runtime: stop a helper's command whose caller stopped waiting", "vm", place.key, "helper", place.helper.Run, "error", err)
+			if stopErr := p.Signal(stop, syscall.SIGKILL); stopErr != nil {
+				slog.Warn("vm runtime: stop a helper's command whose caller stopped waiting", "vm", place.key, "helper", place.helper.Run, "error", stopErr)
 			}
 		}()
 	}

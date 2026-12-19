@@ -149,7 +149,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	ending := host.endingLocked()
 	s.mu.Unlock()
 	fail := func(step string, cause error) (runtime.ID, error) {
-		if _, _, endErr := s.endHelper(context.WithoutCancel(ctx), run.ID, ""); endErr != nil {
+		if endErr := s.endHelper(context.WithoutCancel(ctx), run.ID); endErr != nil {
 			cause = errors.Join(cause, fmt.Errorf("scheduler: end the helper that did not start: %w", endErr))
 			// The run stays supervised, as one whose sandbox could not be
 			// removed, for its place to be ended on a later try.
@@ -233,19 +233,21 @@ func helperFiles(dir string) ([]guest.HelperFile, error) {
 // and refuses one with uncommitted files.
 const helperCommitScript = `git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "$1"; }`
 
-// endHelper ends run's helper in the guest's order and frees its place. It
-// returns nothing for a run that has no place, or no longer has one. With
-// a commit message it first commits what the helper left in its tree, and
-// keeps work the session's checkout cannot take; without one it leaves
-// that work behind. up is false for a helper whose session's VM is gone,
-// which went with it.
-func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID, commit string) (ended helperEnded, up bool, err error) {
-	return s.endHelperWhere(ctx, run, commit, false, false)
+// endHelper ends run's helper without saving anything of it: what the
+// session's checkout cannot take is left behind.
+func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID) error {
+	_, _, err := s.endHelperWhere(ctx, run, "", false, false)
+	return err
 }
 
-// endHelperWhere is endHelper, and with lost it frees the place of a
-// helper whose session's VM stands but will not run again, as it does for
-// one whose VM is gone. An end that saves leaves nothing behind: a commit
+// endHelperWhere ends run's helper in the guest's order and frees its
+// place. It returns nothing for a run that has no place, or no longer has
+// one. With a commit message it first commits what the helper left in its
+// tree, and keeps work the session's checkout cannot take; without one it
+// leaves that work behind. up is false for a helper whose session's VM is
+// gone, which went with it. With lost it frees the place of a helper whose
+// session's VM stands but will not run again, as it does for one whose VM
+// is gone. An end that saves leaves nothing behind: a commit
 // that fails, or a tree the guest refuses to park as it is, ends the call
 // with errUnsaved for the caller to try again. spent says the caller's
 // tries have run out, and only then is what cannot be saved left behind.
@@ -512,7 +514,7 @@ func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
 	// A start that did not finish left no work: its place is ended here
 	// when the guest answers, and by its session's end when not.
 	if sc, scErr := s.readSidecar(r.ID); slot.State == store.HelperStarting || scErr == nil && sc.DestroyPending {
-		if _, _, endErr := s.endHelper(ctx, r.ID, ""); endErr != nil {
+		if endErr := s.endHelper(ctx, r.ID); endErr != nil {
 			slog.Warn("scheduler: end a subsession's place whose start did not finish", "run", r.ID, "session", slot.Host, "error", endErr)
 		}
 	} else if hr := s.cfg.Helpers; hr != nil {
