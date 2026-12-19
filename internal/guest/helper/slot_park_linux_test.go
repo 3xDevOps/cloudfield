@@ -206,40 +206,6 @@ func TestALaterLifeOfAHelperKeepsItsBranchBesideAnEarlierLifes(t *testing.T) {
 	}
 }
 
-func TestALaterLifeOfAHelperIsCutFromTheBranchItsEarlierLifeParked(t *testing.T) {
-	if !apartFromTheReaper(t) {
-		return
-	}
-	ctx, h := t.Context(), newTreeHost(t)
-	head := h.worked(t)
-	if _, err := h.svc.Park(ctx, h.park("a", false)); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.removes(t)("a"); err != nil {
-		t.Fatal(err)
-	}
-	rec := h.recs["a"]
-	rec.Incarnation, rec.Quiesces = "two", 0
-	h.recs["a"] = rec
-	h.state(t, "a", slotActive)
-	if _, err := h.svc.Cut(ctx, h.cut("a")); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("a cut from the commit the branch left: %v", err)
-	}
-	rec.Trees = []slotTree{rec.Trees[0]}
-	rec.Trees[0].Commit = head
-	h.recs["a"] = rec
-	h.state(t, "a", slotActive)
-	if _, err := h.svc.Cut(ctx, h.cut("a")); err != nil {
-		t.Fatalf("a cut from the commit the branch is at: %v", err)
-	}
-	if at := runGit(t, h.files("a"), "rev-parse", "HEAD"); at != head {
-		t.Fatalf("the tree is at %s, want %s", at, head)
-	}
-	if at := runGit(t, h.parent, "rev-parse", "task/a"); at != head {
-		t.Fatalf("the checkout's branch is at %s, want %s", at, head)
-	}
-}
-
 const keptOfA = "refs/cloudfield/helpers/a/one/task/a"
 
 // worked cuts the tree of helper a, commits in it and quiesces the helper.

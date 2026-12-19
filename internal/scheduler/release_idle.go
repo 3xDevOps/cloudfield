@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -440,8 +439,9 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	intent, withdrawn, member := *entry.end, entry.withdrawn, entry.memberID
 	var beside domain.RunID
 	if entry.helper != nil {
-		beside = entry.helper.host
-		entry.helper.ref, entry.helper.links = guest.HelperRef{}, nil
+		// A subsession whose tree a cleanup removed is a session like any
+		// other from here: its next sandbox is its own.
+		beside, entry.helper = entry.helper.host, nil
 	}
 	// The freeze was the release's; a person's pause stays.
 	entry.end, entry.finalizing, entry.paused, entry.diskHeld = nil, false, false, false

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/egress"
@@ -591,9 +592,10 @@ func TestKVMHelperReportPublishes(t *testing.T) {
 // file it did not commit, its parent's inbox return the report, and the
 // time pass. The cleanup publishes the subsession's work and removes its
 // helper from the guest, and the subsession stays open with no sandbox
-// while its session runs on. Its next start places it beside its session
-// again, in a new life of its place: the file is in its tree at the
-// published commit, and its agent holds the conversation it had.
+// while its session runs on, and the workspace's repository holds the
+// file on the subsession's branch. Its next start gives it a VM of its
+// own: the file is in its tree at the published commit, its place stays
+// removed, and its agent starts a new conversation.
 func TestKVMHelperCleanup(t *testing.T) {
 	e, vms, parent, child, _, hid := kvmHelperPair(t)
 	ctx := t.Context()
@@ -657,24 +659,26 @@ func TestKVMHelperCleanup(t *testing.T) {
 	if err = e.sched.WakeRun(ctx, child.ID, e.member.ID); err != nil {
 		t.Fatalf("the start a message asks for after the cleanup: %v", err)
 	}
-	again := kvmSlot(t, e, child.ID)
-	if again.State != store.HelperPlaced || again.Incarnation == first.Incarnation {
-		t.Fatalf("slot after the new start = %+v, want placed in a new life", again)
+	own, err := vms.FindByCreationKey(ctx, string(child.ID))
+	if err != nil {
+		t.Fatalf("the VM of the subsession's own: %v", err)
 	}
-	if own, findErr := vms.FindByCreationKey(ctx, string(child.ID)); !errors.Is(findErr, runtime.ErrNotFound) {
-		t.Fatalf("the subsession has a VM of its own: %s, %v", own, findErr)
+	if after := kvmSlot(t, e, child.ID); after.State != store.HelperRemoved || after.Incarnation != first.Incarnation {
+		t.Fatalf("slot after the new start = %+v, want the removed place of %s", after, first.Incarnation)
 	}
-	next := vm.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID), Generation: again.Generation, Incarnation: again.Incarnation})
-	if got, want := kvmSh(t, vms, next, e.cfg.WorktreeMount, "cat before-cleanup && git rev-parse HEAD && git status --porcelain"), "made\n"+first.Head; got != want {
-		t.Fatalf("the tree of the new life holds %q, want %q", got, want)
+	if got, want := kvmSh(t, vms, own, e.cfg.WorktreeMount, "cat before-cleanup && git rev-parse HEAD && git status --porcelain"), "made\n"+first.Head; got != want {
+		t.Fatalf("the tree in the subsession's own VM holds %q, want %q", got, want)
 	}
-	if sess := e.sched.acp.session(child.ID); sess == nil || sess.SessionID() != conversation {
-		t.Fatalf("the agent placed again holds the conversation %v, want %s taken up", sess, conversation)
+	if sess := e.sched.acp.session(child.ID); sess == nil || sess.SessionID() == conversation {
+		t.Fatalf("the agent in the subsession's own VM holds the conversation %v, want a new one, not %s", sess, conversation)
 	}
 	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the cleanup"}, false, nil); err != nil {
 		t.Fatalf("a prompt after the cleanup: %v", err)
 	}
-	waitItems(t, e.sched, child.ID, "the turn after the cleanup", turnEnded("end_turn", 2))
+	waitFor(t, "the turn after the cleanup", func() bool {
+		sess := e.sched.acp.session(child.ID)
+		return sess != nil && acphost.LastItem(sess.Log(), acphost.KindTurnEnd).StopReason == "end_turn"
+	})
 }
 
 // TestKVMHelperVMKilled kills the VM of a session under a live helper with

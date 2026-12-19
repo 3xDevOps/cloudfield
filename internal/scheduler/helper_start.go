@@ -73,13 +73,10 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	// The parent's end ends each helper under the helper's lifecycle lock,
 	// so it neither misses a place this start takes nor frees one while
 	// this start still makes the helper in it.
-	// The build of a new sandbox holds the lock already.
-	if ctx.Value(buildKey{}) == nil {
-		if err := entry.lockLifecycle(ctx); err != nil {
-			return "", err
-		}
-		defer entry.lifecycleMu.Unlock()
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return "", err
 	}
+	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	sb := entry.helper
 	host, coordDir := s.runs[sb.host], entry.coordDir
@@ -144,16 +141,6 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if reason := (helperPlacing{Parent: parent, Owner: run.MemberID, Account: run.Account(), Harness: run.Harness, Mode: run.Mode, Permission: run.Permission}).otherSession(); reason != "" {
 		return "", fmt.Errorf("session %s no longer takes this subsession beside it: %s", sb.host, reason)
 	}
-	// A subsession placed again goes on from the commit its last place
-	// parked: the guest cuts a tree whose branch the checkout already holds
-	// only at exactly that branch's commit.
-	commit := run.BaseCommit
-	switch last, lastErr := s.cfg.HelperSlots.GetHelperSlot(ctx, run.ID); {
-	case lastErr == nil && last.Head != "":
-		commit = last.Head
-	case lastErr != nil && !errors.Is(lastErr, store.ErrNotFound):
-		return "", lastErr
-	}
 	ref := guest.HelperRef{Run: string(run.ID), Incarnation: strings.ToLower(rand.Text())}
 	slot, err := s.cfg.HelperSlots.PlaceHelper(ctx, run.ID, sb.host, ref.Generation, ref.Incarnation, s.cfg.HelperRoom, time.Now().UTC())
 	if err != nil {
@@ -184,7 +171,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	tree := string(run.ID)
 	err = g.StartHelper(ctx, guest.HelperSpec{
 		Ref:     ref,
-		Trees:   []guest.HelperTree{{Key: tree, ParentKey: string(sb.host), Commit: commit, Branch: run.Branch}},
+		Trees:   []guest.HelperTree{{Key: tree, ParentKey: string(sb.host), Commit: run.BaseCommit, Branch: run.Branch}},
 		Sockets: sockets, Files: files,
 		// The keeper of the helper's agent listens here, out of reach of
 		// the agent's user.
