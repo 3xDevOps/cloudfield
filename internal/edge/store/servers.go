@@ -59,7 +59,7 @@ func (s *Store) OwnedBy(ctx context.Context, id string, owner edgeproto.Principa
 }
 
 // ProvisionedOwner returns the account that owns the hosted server id, a
-// record only ProvisionServer writes, and nil when id has no such record,
+// record made by ProvisionServer or InstallProvision, and nil when id has no such record,
 // the record has no owner or the owner's account is blocked. Like OwnedBy
 // it reads the record and the account in one statement.
 func (s *Store) ProvisionedOwner(ctx context.Context, id string) (*edgeproto.Account, error) {
@@ -267,7 +267,7 @@ func ownerAccount(ctx context.Context, tx *sql.Tx, owner edgeproto.Principal) (i
 // ownerless. It records the enrollment e the claim was made on, and
 // fails, recording nothing, with ErrServerBlocked, ErrNoAccount,
 // ErrAccountBlocked, or ErrHasOwner when another account owns it or it is
-// a hosted server, whose owner only ProvisionServer records. A server
+// a hosted server, whose owner comes from a signed order. A server
 // owner already owns records nothing else and returns nil, so a repeated
 // report succeeds.
 // With signs set, the server sent a signed Signing on the connection the
@@ -431,8 +431,8 @@ func (s *Store) DropOwner(ctx context.Context, id string) error {
 }
 
 // ServerOwned reports whether a claim cannot give server id an owner: it
-// has one, or it is a hosted server, whose owner only ProvisionServer
-// records. A server that is not claimed has none.
+// has one, or it is a hosted server, whose owner comes from a signed
+// order. A server that is not claimed has none.
 func (s *Store) ServerOwned(ctx context.Context, id string) (bool, error) {
 	var owned bool
 	err := s.rdb.QueryRowContext(ctx, `SELECT owner_account_id IS NOT NULL OR kind = ? FROM servers WHERE id = ?`,

@@ -6,9 +6,11 @@ package provision
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"syscall"
 	"time"
@@ -102,31 +104,66 @@ type OwnerStatement struct {
 // server, so it is refused unless it is a regular file that only root or
 // the server's own user can write.
 func Read(path string) (File, error) {
-	f, err := os.Open(path)
+	f, err := openFile(path)
 	if err != nil {
-		return File{}, fmt.Errorf("provision: %w", err)
+		return File{}, err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return File{}, fmt.Errorf("provision: %w", err)
-	}
-	st := info.Sys().(*syscall.Stat_t)
-	switch {
-	case !info.Mode().IsRegular():
-		return File{}, fmt.Errorf("provision: %s is not a regular file", path)
-	case info.Mode().Perm()&0o022 != 0:
-		return File{}, fmt.Errorf("provision: %s has mode %04o, writable by its group or by others; run: chmod 0600 %s", path, info.Mode().Perm(), path)
-	case st.Uid != 0 && int(st.Uid) != os.Geteuid():
-		return File{}, fmt.Errorf("provision: %s is owned by user %d, not by root or the server's user %d", path, st.Uid, os.Geteuid())
-	case info.Size() > maxFileSize:
-		return File{}, fmt.Errorf("provision: %s is %d bytes, limit %d", path, info.Size(), maxFileSize)
-	}
 	var file File
 	if err = json.NewDecoder(f).Decode(&file); err != nil {
 		return File{}, fmt.Errorf("provision: parse %s: %w", path, err)
 	}
 	return file, nil
+}
+
+// ReadOrder returns the file and the lowercase SHA-256 digest of the
+// exact bytes parsed. A receipt must cover one complete JSON document.
+func ReadOrder(path string) (File, string, error) {
+	f, err := openFile(path)
+	if err != nil {
+		return File{}, "", err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return File{}, "", err
+	}
+	if len(data) > maxFileSize {
+		return File{}, "", errors.New("provision: order exceeds size limit")
+	}
+	var file File
+	if err = json.Unmarshal(data, &file); err != nil {
+		return File{}, "", err
+	}
+	return file, fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func openFile(path string) (_ *os.File, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("provision: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("provision: %w", err)
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	switch {
+	case !info.Mode().IsRegular():
+		return nil, fmt.Errorf("provision: %s is not a regular file", path)
+	case info.Mode().Perm()&0o022 != 0:
+		return nil, fmt.Errorf("provision: %s has mode %04o, writable by its group or by others; run: chmod 0600 %s", path, info.Mode().Perm(), path)
+	case st.Uid != 0 && int(st.Uid) != os.Geteuid():
+		return nil, fmt.Errorf("provision: %s is owned by user %d, not by root or the server's user %d", path, st.Uid, os.Geteuid())
+	case info.Size() > maxFileSize:
+		return nil, fmt.Errorf("provision: %s is %d bytes, limit %d", path, info.Size(), maxFileSize)
+	}
+	return f, nil
 }
 
 // FirstOwner checks the file's owner statement for the server serverID at

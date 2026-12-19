@@ -207,7 +207,22 @@ func StageRestore(src, dst string) (string, Schema, error) {
 		return "", Schema{}, fmt.Errorf("edgestore: %s is at schema version %d and needs a binary that supports schema %d or later; this binary supports %d: restore it with the image that wrote it",
 			src, s.Version, s.CompatFloor, SchemaVersion())
 	}
-	return snapshot(src, dst)
+	staged, s, err := snapshot(src, dst)
+	// A restore cannot establish continuity with the claim in the
+	// snapshot. Retire its receipts before publishing the replacement.
+	const receiptSchema = 6
+	if err != nil || s.Version < receiptSchema {
+		return staged, s, err
+	}
+	db, err := sql.Open("sqlite", "file:"+url.PathEscape(staged)+"?mode=rw&_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)")
+	if err == nil {
+		_, err = db.Exec(`UPDATE provision_receipts SET account_id = NULL WHERE account_id IS NOT NULL`)
+		err = errors.Join(err, db.Close())
+	}
+	if err != nil {
+		return "", Schema{}, fmt.Errorf("edgestore: retire restored order receipts: %w", errors.Join(err, os.Remove(staged)))
+	}
+	return staged, s, nil
 }
 
 // FinishRestore replaces the database at dst with staged. Nothing else may
