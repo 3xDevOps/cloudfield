@@ -204,14 +204,17 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 	service := s.evidence
 	var releaseCommit string
 	var parked bool
-	if entry := s.runs[run]; entry != nil && entry.end != nil && entry.end.Captured != nil {
-		releaseCommit = entry.end.Published
-		parked = entry.end.Park != nil
+	if entry := s.runs[run]; entry != nil && entry.end != nil {
+		if entry.end.Captured != nil {
+			releaseCommit = entry.end.Published
+		}
+		req := entry.end.Park
+		parked = req != nil && (entry.end.Captured != nil || req.Wake != 0)
 	}
 	s.mu.Unlock()
-	// A refused capture has no release commit. Asking its guest for a
-	// tree would boot the VM or report the parked work lost. The caller
-	// checks the complete park selection before requesting cleanup.
+	// Asking the stopped guest for a tree would boot the VM or report
+	// the parked work lost. The caller checks the complete park selection
+	// before requesting cleanup.
 	if service == nil || parked {
 		if cleanup != nil {
 			return cleanup(ctx)

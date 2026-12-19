@@ -18,6 +18,13 @@ type Park struct {
 	Readable bool
 }
 
+// ParkImage names one parked image: a checkout can have a selected image
+// and older ones no reader could open.
+type ParkImage struct {
+	Checkout domain.RunID
+	Manifest Digest
+}
+
 // SavePark checks the whole raw image against the digest from flattening.
 // A caller must commit the park record before it can issue a receipt.
 func (s *Folder) SavePark(ctx context.Context, p Park, disk io.Reader) (Park, error) {

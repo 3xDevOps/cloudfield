@@ -934,6 +934,9 @@ otherwise the error ends `<n> available bytes; reserve <n> bytes plus ...`.
 Memory ceilings (`--run-memory`) are never counted, only what sessions hold
 now.
 
+- With `carry-git-work` and `durable-commits` on together, a VM server
+  keeps another 1 GiB available for a [rescue VM](#a-kept-checkout).
+  This does not raise the threshold for freezing session VMs.
 - A launch takes 512 MiB while it runs, an Enhanced one until its agent has
   started. On a hosted test runner a 2 GiB session VM held 159 MiB of the
   host once booted; what it grows to later is memory the next check sees as
@@ -3495,7 +3498,9 @@ done`, where the error is the boot's refusal or the runtime's removal error.
 While the boot backs off, a delete does not try it again; after a failed
 removal, a delete tries the removal again.
 
-When the VM does not boot, or the host refuses it a sixth time, the end
+For a release, Cloudfield can also try a [rescue VM](#a-kept-checkout)
+if the session VM fails to boot. Otherwise, when the VM does not boot
+or the host refuses it a sixth time, the end
 goes on without the commit. It removes the VM, keeps the checkout disk by
 the rules below, and notes on the timeline `Cloudfield could not boot this
 session's VM before removing it, so it keeps the session's checkout:
@@ -3618,6 +3623,25 @@ disk, it can make the release commit from the saved tree without booting
 the VM. If the branch moved or was deleted, the commit stays in the
 private archive. After **Resume**, use `git for-each-ref refs/carried/`
 to find the saved `HEAD` and staged tree.
+
+If the VM fails to boot for a release or stops answering before the
+final commit, the server can read copies of a stopped VM's checkout
+disks in a rescue VM. It waits if the session is still running or has
+saved memory. The rescue VM uses the standard image shipped with the
+server, even if you set `--standard-image`. It has no agent, home
+directory, network or setup script. Only one runs at a time, for up to
+ten minutes. If the image is missing, the guest cannot set up Git or
+the rescue cannot read the work in time, Cloudfield tries to
+[park the checkouts](#a-parked-checkout) and skips the evidence packet.
+If the server created a checkout disk before it recorded disk bases,
+it cannot park that disk. A requested release then keeps the checkouts
+[on the server](#a-kept-checkout) for **Resume**. An automatic release
+is withdrawn.
+
+A changed sandbox invalidates the rescue. If the server cannot confirm
+that the rescue VM stopped, an automatic release is withdrawn. A
+requested release waits and retries with
+`scheduler: waiting to recover the stopped sandbox's checkouts`.
 
 The server keeps the checkout if the stash log has more than 256 entries,
 or if a linked worktree is inside the checkout and `git-view` is off.
@@ -3770,8 +3794,12 @@ size, the time it was saved and its SHA-256 digest.
 | **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
 | **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the tip of the session's branch. |
 
-The server keeps a parked checkout until its member discards it, a later
-sandbox of the session saves its work, or the session is deleted.
+If the rescue VM cannot mount one checkout, **Resume** uses the branch
+for that checkout and restores the other images it could read. An image
+that failed to mount stays available for **Export** until you discard it
+or delete the session. A later park can show a second image for the same
+checkout. **Resume** uses the newer image if it is readable. Saving the
+work in a later sandbox removes the images the server could read.
 
 **Checkout not parked yet** means the save did not finish. The server
 keeps the sandbox's disks until it verifies the saved images. Wait for

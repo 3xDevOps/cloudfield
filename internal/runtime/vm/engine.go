@@ -409,8 +409,12 @@ func guestMiB(limitMiB int64) int64 {
 	return limitMiB + limitMiB/32 + guestOverheadMiB
 }
 
-// unitMemoryMiB is the MemoryMax of rec's unit.
+// unitMemoryMiB is the MemoryMax of rec's unit. The rescue VM's is fixed:
+// its unit runs no file service.
 func unitMemoryMiB(rec *record) int64 {
+	if rec.Kind == vmkind.Rescue {
+		return rescueUnitMiB
+	}
 	return guestMiB(rec.MemoryMiB) + unitOverheadMiB
 }
 

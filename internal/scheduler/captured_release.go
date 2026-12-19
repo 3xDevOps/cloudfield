@@ -103,9 +103,9 @@ func (s *Scheduler) thawStaged(ctx context.Context, run domain.RunID, cid runtim
 // zero when it has none. The caller holds the runtime's lock on the VM.
 // Work of another wake or generation is dropped: a release then boots the
 // VM, as without this.
-func (s *Scheduler) acceptStaged(ctx context.Context, r *domain.Run, staged *stagedWork, state artifact.Point, wake uint64) {
+func (s *Scheduler) acceptStaged(ctx context.Context, r *domain.Run, staged *stagedWork, state artifact.Point, wake uint64) error {
 	if staged == nil || !s.capturing() {
-		return
+		return nil
 	}
 	var err error
 	switch {
@@ -121,9 +121,7 @@ func (s *Scheduler) acceptStaged(ctx context.Context, r *domain.Run, staged *sta
 		}
 		err = s.captures.RecordCapture(ctx, r.ID, r.VMGeneration, wake, checkoutKeys(r), state.Disk, receipts)
 	}
-	if err != nil {
-		slog.Info("scheduler: the stopped sandbox's work was not captured; a release boots it", "run", r.ID, "wake", wake, "error", err)
-	}
+	return err
 }
 
 // capturedFor returns r's captured work when it proves every checkout of

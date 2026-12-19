@@ -33,6 +33,9 @@ const (
 	Dictation Kind = "dictation"
 	// Bare is an image and the processes its caller starts, nothing more.
 	Bare Kind = "bare"
+	// Rescue serves copies of a stopped session VM's checkout disks to the
+	// server, and nothing of the session.
+	Rescue Kind = "rescue"
 )
 
 // Ladder is what ends a VM of a kind, or puts it to sleep.
@@ -83,6 +86,9 @@ var table = []Entry{
 	{Kind: ImageCheck, NamePrefix: "check-", Ladder: LadderLifetime, Lifetime: 10 * time.Minute},
 	{Kind: Dictation, NamePrefix: "dictation-", Ladder: LadderOwner},
 	{Kind: Bare, NamePrefix: "bare-", Ladder: LadderLifetime},
+	// One a machine, named by its prefix alone. Its lifetime bounds a
+	// rescue, the VM's start included.
+	{Kind: Rescue, NamePrefix: "rescue", Ladder: LadderLifetime, Lifetime: 10 * time.Minute},
 }
 
 // Of returns kind's row. A kind the table does not list gets the zero
