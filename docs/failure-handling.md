@@ -3624,8 +3624,10 @@ the VM. If the branch moved or was deleted, the commit stays in the
 private archive. After **Resume**, use `git for-each-ref refs/carried/`
 to find the saved `HEAD` and staged tree.
 
-If the VM fails to boot for a release, the server can read copies of a
-stopped VM's checkout disks in a rescue VM. It uses the server's standard
+If the VM fails to boot for a release or stops answering before the
+final commit, the server can read copies of a stopped VM's checkout
+disks in a rescue VM. It waits if the session is still running or has
+saved memory. The rescue VM uses the server's standard
 image, without the agent, home directory, network or setup script. Only
 one runs at a time, for up to ten minutes. If it cannot read the work,
 Cloudfield tries to [park the checkouts](#a-parked-checkout) and skips

@@ -579,7 +579,7 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
 // boot waits for host memory or the server stopped. unanswered is the
-// failure of a released VM to boot, which the caller notes once no
+// failure of a released VM to boot or answer, which the caller notes once no
 // rescue VM saved the work (rescueRelease).
 func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare bool) (freeVM func(), saved, stopped bool, unanswered error) {
 	freeVM, saved = func() {}, true
@@ -623,6 +623,14 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 	}
 	// A VM checkout with no VM left is kept as it is: nothing can commit it.
 	if intent.Published == "" && saved && !stopped && (cid != "" || !vmCheckout) {
+		// Probe before any repository can publish. A commit or publish
+		// error afterwards may already have moved some of the branches.
+		if rescuer := s.checkoutRescuer(); canBoot && rescuer != nil && intent.Kind == endKindReleasing &&
+			s.releasing(entry) && s.checkOperatorHold(ctx, run) == nil {
+			if err := rescuer.CheckReleaseGuest(ctx, cid); err != nil {
+				return freeVM, false, false, err
+			}
+		}
 		msg := intent.Prefix + taskLine(entry.task)
 		res := s.finalCommitPublish(ctx, run, msg)
 		if errors.Is(res.commitErr, guest.ErrVMNotRunning) && canBoot && boot() {

@@ -730,3 +730,36 @@ func TestCheckoutRescueAfterACaptureBootLeftNoGuest(t *testing.T) {
 	}
 	h.noRescueLeft()
 }
+
+func TestCheckoutRescueProbesBeforeStoppingACaptureGuest(t *testing.T) {
+	for _, name := range []string{"ordinary", "saved", "capture", "exited", "answers"} {
+		t.Run(name, func(t *testing.T) {
+			h := newRescueHarness(t)
+			ctx := t.Context()
+			h.edit(func(rec *record) {
+				rec.CaptureMain = name == "capture" || name == "answers" || name == "saved"
+				rec.Saved = name == "saved"
+				rec.Exited = name == "exited"
+			})
+			h.engine.setFlag(h.engine.captured, "run-a", true)
+			if name != "answers" {
+				h.harness.guest("run-a").pingErr = errors.New("no answer")
+			}
+			err := h.rt.CheckReleaseGuest(ctx, "vm-run-a")
+			silent := name != "answers" && name != "saved"
+			if silent != (err != nil) {
+				t.Fatalf("probe of %s guest: %v", name, err)
+			}
+			stopped := name == "capture" || name == "exited"
+			if up, upErr := h.engine.running(ctx, "run-a"); upErr != nil || up == stopped {
+				t.Fatalf("%s guest after probe: running %t, %v", name, up, upErr)
+			}
+			if stopped {
+				if err = h.rescue(ctx, func(context.Context, uint64) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+				h.noRescueLeft()
+			}
+		})
+	}
+}

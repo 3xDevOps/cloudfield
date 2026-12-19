@@ -22,6 +22,7 @@ import (
 // stopped. It answers nil, or visit's own error, only once the scratch VM
 // is gone; any other error says nothing of what visit read.
 type checkoutRescue interface {
+	CheckReleaseGuest(context.Context, runtime.ID) error
 	WithCheckoutRescue(ctx context.Context, id runtime.ID, image string, visit func(context.Context, uint64) error) error
 }
 

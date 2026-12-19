@@ -26,9 +26,12 @@ type rescueVM struct {
 	calls  int
 	image  string
 	lane   error
+	probe  error
 	answer func(error) error
 	ran    bool
 }
+
+func (v *rescueVM) CheckReleaseGuest(context.Context, runtime.ID) error { return v.probe }
 
 func (v *rescueVM) WithCheckoutRescue(ctx context.Context, _ runtime.ID, image string, visit func(context.Context, uint64) error) error {
 	v.calls++
@@ -344,7 +347,7 @@ func (v *rescueVM) Inspect(context.Context, runtime.ID) (runtime.ContainerInfo, 
 }
 
 func TestARescueForAnExplicitRelease(t *testing.T) {
-	for _, failure := range []string{"read", "teardown"} {
+	for _, failure := range []string{"read", "teardown", "silent guest"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newCapturedFixture(t)
 			f.vm.saved = true
@@ -366,11 +369,16 @@ func TestARescueForAnExplicitRelease(t *testing.T) {
 				containerID: "vm", asleepSince: time.Now().Add(-time.Hour), status: domain.RunRunning,
 				end: &endIntent{Kind: endKindReleasing, Actor: f.run.MemberID, Step: protocol.SandboxStepSave},
 			}
+			wantBoots := 1
+			if failure == "silent guest" {
+				entry.asleepSince, entry.exitObserved = time.Time{}, true
+				vm.probe, wantBoots = errors.New("guest stopped answering"), 0
+			}
 			s.mu.Lock()
 			s.runs[f.run.ID] = entry
 			s.mu.Unlock()
 			s.runEnd(entry)
-			if vm.calls != 1 || vm.boots != 1 {
+			if vm.calls != 1 || vm.boots != wantBoots {
 				t.Fatalf("boots %d, rescues %d", vm.boots, vm.calls)
 			}
 			if failure == "teardown" {

@@ -113,6 +113,55 @@ func rescuedGit(ctx context.Context, run string) (*guest.Git, bool) {
 	return b.git, true
 }
 
+// CheckReleaseGuest probes a running guest before its final commit can
+// move any branch. A guest that times out may be powered off only if
+// Main has exited or is this capture's placeholder. Rescue independently
+// checks that the unit has gone and that there is no saved memory.
+func (r *Runtime) CheckReleaseGuest(ctx context.Context, id runtime.ID) error {
+	key, ok := vmKey(id)
+	if _, remote := r.onHost(id); !ok || remote {
+		return nil
+	}
+	e := r.vms
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := e.load(key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !rec.session() || rec.Key != key || !rec.Booted || rec.Saved || len(rec.CheckoutDisks) == 0 {
+		return nil
+	}
+	if up, err := e.running(ctx, key); err != nil || !up || e.halted(ctx, key) {
+		return err
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	probe, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	defer cancel()
+	_, err = h.Ping(probe)
+	if err == nil || probe.Err() != context.DeadlineExceeded || ctx.Err() != nil {
+		return err
+	}
+	if !rec.Exited {
+		if !rec.CaptureMain || !e.flag(e.captured, key) {
+			return err
+		}
+		if finishErr := e.finish(ctx, rec, killedExitCode); finishErr != nil {
+			return errors.Join(err, finishErr)
+		}
+	}
+	return errors.Join(err, e.shutDown(ctx, rec, true))
+}
+
 // WithCheckoutRescue reads the checkouts of the stopped session VM id
 // without starting it: a VM of its own serves copies of id's checkout
 // disks while visit runs. Under the context visit gets, and only there,
