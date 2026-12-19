@@ -2424,8 +2424,14 @@ latest report, or an hour after a report no inbox returned
 (`store.ReportDelivery`); both count again from a person's use of the
 subsession. A subsession that was sent a message since that report, or
 whose agent works, has a new instruction and is left alone, and so is
-one beside a session that is paused, asleep, ending or held. The cleanup
-has two steps:
+one beside a session that is paused, asleep, ending or held. The poll
+waits for nothing: where another operation holds the session's lifecycle
+lock or the subsession's, as the publish of a report does until the
+workspace's repository has its commit, the subsession is looked at again
+at the next poll. Each look that leaves the tree of a subsession that has
+reported writes one debug line with the reason:
+`scheduler: a subsession's tree is kept at this look`. The cleanup has
+two steps:
 
 1. It publishes as a report does, with the helper thawed after the park.
    A commit, park or publish that fails leaves the subsession running as
