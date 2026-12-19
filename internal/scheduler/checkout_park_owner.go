@@ -1,12 +1,15 @@
 package scheduler
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
@@ -15,8 +18,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-type selectedParkForgetter interface {
-	ForgetSelectedParks(context.Context, domain.RunID, map[domain.RunID]artifact.Digest) error
+// ownerParks are the images a member acts on: the selected set and each
+// image no reader could open, which can share a checkout with it.
+type ownerParks interface {
+	ShownParks(context.Context, domain.RunID) ([]artifact.Park, error)
+	ForgetShownParks(context.Context, domain.RunID, map[store.ParkImage]bool) error
 }
 
 // errParkChanged answers an action on a parked checkout that is no longer
@@ -37,8 +43,8 @@ func (s *Scheduler) parksOff() error {
 	return errParksOff
 }
 
-// ParkStatus is what the server keeps whole for run's next sandbox, listed
-// only while run has no sandbox, and whether a release waits on a park
+// ParkStatus is what the server keeps whole for run's next sandbox and
+// each image no reader could open, listed only while run has no sandbox, and whether a release waits on a park
 // that did not finish. The caller has checked that it answers run's member.
 func (s *Scheduler) ParkStatus(ctx context.Context, run domain.RunID) (protocol.RunParksResult, error) {
 	out := protocol.RunParksResult{Parked: []protocol.ParkedCheckout{}}
@@ -65,21 +71,31 @@ func (s *Scheduler) ParkStatus(ctx context.Context, run domain.RunID) (protocol.
 	if !none {
 		return out, nil
 	}
-	selected, err := s.parks.SelectedParks(ctx, run)
+	owner, ok := s.parks.(ownerParks)
+	if !ok {
+		return out, errParksOff
+	}
+	shown, err := owner.ShownParks(ctx, run)
 	if err != nil {
 		return out, err
 	}
 	names := make(map[domain.RunID]string, len(r.Extras))
+	order := make(map[domain.RunID]int, len(r.Extras)+1)
+	for i, key := range checkoutKeys(r) {
+		order[key] = i
+	}
 	for _, repo := range r.Extras {
 		names[repo.Key] = repo.Name
 	}
-	for _, key := range checkoutKeys(r) {
-		p, ok := selected[key]
-		if !ok {
+	slices.SortFunc(shown, func(a, b artifact.Park) int {
+		return cmp.Or(cmp.Compare(order[a.Checkout], order[b.Checkout]), a.At.Compare(b.At), bytes.Compare(a.Manifest[:], b.Manifest[:]))
+	})
+	for _, p := range shown {
+		if _, ok = order[p.Checkout]; !ok {
 			continue
 		}
 		out.Parked = append(out.Parked, protocol.ParkedCheckout{
-			Checkout: string(key), Repo: names[key], Manifest: hex.EncodeToString(p.Manifest[:]),
+			Checkout: string(p.Checkout), Repo: names[p.Checkout], Manifest: hex.EncodeToString(p.Manifest[:]),
 			Size: p.Size, SHA256: hex.EncodeToString(p.Disk[:]), At: p.At.UTC().Format(time.RFC3339), Reason: p.Reason, Readable: p.Readable,
 		})
 	}
@@ -94,17 +110,17 @@ func (s *Scheduler) DiscardParks(ctx context.Context, run domain.RunID, shown []
 	if err := s.parksOff(); err != nil {
 		return err
 	}
-	forgetter, ok := s.parks.(selectedParkForgetter)
+	forgetter, ok := s.parks.(ownerParks)
 	if !ok {
 		return errParksOff
 	}
-	set := make(map[domain.RunID]artifact.Digest, len(shown))
+	set := make(map[store.ParkImage]bool, len(shown))
 	for _, ref := range shown {
-		var manifest artifact.Digest
-		if _, dup := set[domain.RunID(ref.Checkout)]; dup || ref.Checkout == "" || manifest.UnmarshalText([]byte(ref.Manifest)) != nil {
-			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "parked names each checkout once, with its manifest"}
+		image := store.ParkImage{Checkout: domain.RunID(ref.Checkout)}
+		if ref.Checkout == "" || image.Manifest.UnmarshalText([]byte(ref.Manifest)) != nil || set[image] {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "parked names each image once, with its checkout and manifest"}
 		}
-		set[domain.RunID(ref.Checkout)] = manifest
+		set[image] = true
 	}
 	if len(set) == 0 {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "parked is required"}
@@ -129,7 +145,7 @@ func (s *Scheduler) DiscardParks(ctx context.Context, run domain.RunID, shown []
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s still has a checkout on this server. It may contain newer work. Nothing was discarded. Resume the session to continue from that checkout", run)}
 		}
 	}
-	if err = forgetter.ForgetSelectedParks(ctx, run, set); errors.Is(err, store.ErrConflict) {
+	if err = forgetter.ForgetShownParks(ctx, run, set); errors.Is(err, store.ErrConflict) {
 		return errParkChanged
 	} else if err != nil {
 		return fmt.Errorf("scheduler: discard session %s's parked checkout: %w", run, err)
@@ -141,35 +157,41 @@ func (s *Scheduler) DiscardParks(ctx context.Context, run domain.RunID, shown []
 // CheckPark describes the parked checkout ref names, which must be one the
 // server holds for run now.
 func (s *Scheduler) CheckPark(ctx context.Context, run domain.RunID, ref protocol.ParkRef) (protocol.ParkExport, error) {
-	p, err := s.selectedPark(ctx, run, ref)
+	p, err := s.shownPark(ctx, run, ref)
 	if err != nil {
 		return protocol.ParkExport{}, err
 	}
 	return protocol.ParkExport{Size: p.Size}, nil
 }
 
-// OpenPark returns a verified raw image of the selected checkout.
+// OpenPark returns a verified raw image of a parked checkout its member
+// is shown.
 func (s *Scheduler) OpenPark(ctx context.Context, run domain.RunID, ref protocol.ParkRef) (io.ReadCloser, error) {
-	p, err := s.selectedPark(ctx, run, ref)
+	p, err := s.shownPark(ctx, run, ref)
 	if err != nil {
 		return nil, err
 	}
 	return s.cfg.StateObjects.ExportPark(ctx, p)
 }
 
-func (s *Scheduler) selectedPark(ctx context.Context, run domain.RunID, ref protocol.ParkRef) (artifact.Park, error) {
+func (s *Scheduler) shownPark(ctx context.Context, run domain.RunID, ref protocol.ParkRef) (artifact.Park, error) {
 	if err := s.parksOff(); err != nil {
 		return artifact.Park{}, err
 	}
-	selected, err := s.parks.SelectedParks(ctx, run)
+	owner, ok := s.parks.(ownerParks)
+	if !ok {
+		return artifact.Park{}, errParksOff
+	}
+	shown, err := owner.ShownParks(ctx, run)
 	if err != nil {
 		return artifact.Park{}, err
 	}
-	p, ok := selected[domain.RunID(ref.Checkout)]
-	if !ok || hex.EncodeToString(p.Manifest[:]) != ref.Manifest {
-		return artifact.Park{}, errParkChanged
+	for _, p := range shown {
+		if string(p.Checkout) == ref.Checkout && hex.EncodeToString(p.Manifest[:]) == ref.Manifest {
+			return p, nil
+		}
 	}
-	return p, nil
+	return artifact.Park{}, errParkChanged
 }
 
 // RetryPark runs again now the release of run that waits because its park
