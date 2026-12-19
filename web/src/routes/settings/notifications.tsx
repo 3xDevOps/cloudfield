@@ -362,7 +362,7 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
           <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor="settings-digest-at" className="text-ui-sm text-muted">Daily digest at ({savedZone})</label>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Input id="settings-digest-at" type="time" required value={digestAt} disabled={busy} className="w-28" onChange={(event) => setDigestAt(event.target.value)} />
+              <Input id="settings-digest-at" type="time" required value={digestAt} disabled={busy} className="w-30" onChange={(event) => setDigestAt(event.target.value)} />
               {digestAt !== savedDigest.at && (
                 <Button size="sm" variant="secondary" disabled={busy || !digestAt} onClick={() => prefs && save({ digest: { at: digestAt, tz: savedDigest.tz }, quiet_hours: prefs.quiet_hours }, 'level')}>
                   Save digest time
@@ -406,11 +406,11 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
           <div className="flex min-w-0 flex-wrap items-start gap-3">
             <label className="flex flex-col gap-1.5 text-ui-sm text-muted">
               From
-              <Input type="time" required value={quiet.start} disabled={busy} className="w-28" onChange={(event) => setQuiet({ ...quiet, start: event.target.value })} />
+              <Input type="time" required value={quiet.start} disabled={busy} className="w-30" onChange={(event) => setQuiet({ ...quiet, start: event.target.value })} />
             </label>
             <label className="flex flex-col gap-1.5 text-ui-sm text-muted">
               Until
-              <Input type="time" required value={quiet.end} disabled={busy} className="w-28" onChange={(event) => setQuiet({ ...quiet, end: event.target.value })} />
+              <Input type="time" required value={quiet.end} disabled={busy} className="w-30" onChange={(event) => setQuiet({ ...quiet, end: event.target.value })} />
             </label>
             <div className="flex min-w-0 flex-col gap-1.5 text-ui-sm text-muted">
               <label className="flex min-w-0 flex-col gap-1.5">

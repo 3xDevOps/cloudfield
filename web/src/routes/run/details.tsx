@@ -16,7 +16,6 @@ import { runLoginName, useRunPayer } from '@/lib/run-account'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -60,11 +59,11 @@ const emptyMessages: RoomMessage[] = []
 export function Section({ id, title, count, inset, children, action }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
-      <SectionLabel as="h2" className="flex items-center gap-1.5">
+      <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">
         {title}
         {count !== undefined && count > 0 && <span className="text-text tabular-nums">{count}</span>}
         {action}
-      </SectionLabel>
+      </h2>
       {children}
     </section>
   )

@@ -640,7 +640,7 @@ function Side({ title, member }: { title: string; member: MergeMember }) {
   ]
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-1 rounded-panel border border-seam p-3">
-      <SectionLabel as="h3">{title}</SectionLabel>
+      <h3 className="text-ui-sm font-medium text-muted">{title}</h3>
       <p className="break-words text-ui font-medium text-text">{member.display_name} <span className="font-code text-ui-sm text-muted">{member.id}</span></p>
       <dl className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">
         {rows.map(([label, value]) => (

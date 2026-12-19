@@ -3,10 +3,6 @@ import * as React from 'react'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 
-/** On a raised surface the faint hint falls under 4.5:1, so it takes the muted colour there. */
-const hintClass =
-  'text-ui-sm text-icon-faint in-data-[slot=dialog-content]:text-muted in-data-[slot=alert-dialog-content]:text-muted in-data-[slot=popover-content]:text-muted'
-
 export function FormField({
   label,
   help,
@@ -30,7 +26,7 @@ export function FormField({
         {children}
       </Slot.Root>
       {line && (
-        <p id={lineID} className={error ? 'text-ui-sm text-state-failed' : hintClass}>
+        <p id={lineID} className={cn('text-ui-sm', error ? 'text-state-failed' : 'text-muted')}>
           {line}
         </p>
       )}

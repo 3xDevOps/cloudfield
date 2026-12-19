@@ -5,7 +5,6 @@ import { Badge } from '@/components/ui/badge'
 import { Network } from '@/components/icons'
 import type { ExtraItem } from '@/components/run-actions'
 import { Button } from '@/components/ui/button'
-import { SectionLabel } from '@/components/ui/section-label'
 import { type Mark, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
 import { errorSentence, message, money } from '@/lib/format'
@@ -224,10 +223,10 @@ export function ChildRuns({ run, inset, client = api }: { run: RunRecord; inset:
   if (!result?.children.length && !error) return null
   return (
     <section aria-label="Subsessions" className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
-      <SectionLabel as="h2" className="flex items-center gap-1.5">
+      <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">
         Subsessions
         {result && <span className="text-text tabular-nums">{result.children.length}</span>}
-      </SectionLabel>
+      </h2>
       {error && (
         <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
           <span className="min-w-0 flex-1 break-words">{error}</span>

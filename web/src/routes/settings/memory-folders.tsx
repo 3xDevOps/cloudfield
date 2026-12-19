@@ -143,7 +143,7 @@ export function FolderColumn({ folders, quarantined, review, selected, onSelect,
 export function FolderStrip({ folders, quarantined, review, selected, onSelect, onRules, onTeam }: Props) {
   return (
     <FadeStrip className="flex items-center gap-2 border-b border-seam p-2">
-      <RadioPills aria-label="Memory folders" value={selected} onValueChange={(key) => (key === 'rules/' ? onRules() : onSelect(key))}>
+      <RadioPills aria-label="Memory folders" className="max-w-none flex-nowrap" value={selected} onValueChange={(key) => (key === 'rules/' ? onRules() : onSelect(key))}>
         {quarantined > 0 && <RadioPillsItem value={quarantinedKey}><ShieldOff className="text-state-needs-you" />Quarantined<span className="text-muted tabular-nums">{quarantined}</span></RadioPillsItem>}
         {review > 0 && <RadioPillsItem value={reviewKey}><Archive />Keep or remove<span className="text-muted tabular-nums">{review}</span></RadioPillsItem>}
         {folders.map((f) => (

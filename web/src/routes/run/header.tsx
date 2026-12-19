@@ -347,7 +347,7 @@ export function MainViewTab({ ref, views, covering, elsewhere, uncover, arrows, 
                 // Radix ignores a press on the selected tab, so the click, which Enter and Space also fire, uncovers.
                 {...(covered && { 'aria-selected': false, 'data-indicator-key': undefined, onClick: () => frees && uncover() })}
                 // Styled from aria-selected: the tooltip's trigger overwrites data-state.
-                className="h-full w-7.5 justify-center px-0 hover:not-aria-selected:bg-hover aria-selected:text-text coarse:w-11 coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-0.75 [&_svg]:size-4 [&_svg+svg]:size-2.5"
+                className="h-full w-7.5 justify-center px-0 hover:not-aria-selected:bg-hover aria-selected:text-text coarse:w-11 [&_svg]:size-4 [&_svg+svg]:size-2.5"
                 {...arrowHandlers(arrow, onArrow)}
               >
                 <Icon aria-hidden />

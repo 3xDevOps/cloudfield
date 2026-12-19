@@ -69,7 +69,7 @@ export function WorkspaceEnvironmentImport({ current, onAdd, onClose }: {
             aria-label="NAME=VALUE lines"
             rows={6}
             autoFocus
-            className="font-code text-ui-sm"
+            className="max-h-80 font-code text-ui-sm"
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"

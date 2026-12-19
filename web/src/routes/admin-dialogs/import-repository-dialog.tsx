@@ -98,7 +98,7 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
           <Label className="space-y-1.5">Source authentication<select className={field} value={auth} onChange={(event) => setAuth(event.target.value as WorkspaceMirrorAuth)}><option value="public">Public HTTPS</option><option value="deploy-key">Read-only deploy key</option></select></Label>
           {auth === 'deploy-key' && <>
             <p className="text-ui-sm text-muted">Use GitHub HTTPS or a generic ssh:// source. Import generates a public deploy key without fetching. A repository administrator must install it read-only at the source, then choose Fetch branch and review the commit. Generic SSH requires known_hosts verified with the host administrator, not a blindly trusted scan. Do not reconfigure after installing the key: reconfiguration rotates it.</p>
-            <Label className="space-y-1.5">Pinned known_hosts (required for generic SSH)<Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} className="font-code text-ui-sm" /></Label>
+            <Label className="space-y-1.5">Pinned known_hosts (required for generic SSH)<Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} className="max-h-80 font-code text-ui-sm" /></Label>
           </>}
         </fieldset>
         {error && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{error}</p>}

@@ -3,7 +3,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { CodeBlock } from '@/components/ui/code'
 import { FormField } from '@/components/ui/form-field'
 import { InsetList } from '@/components/ui/inset-list'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Textarea } from '@/components/ui/textarea'
 import type { RunGitChange } from '@/lib/types'
 import { parsePatch } from '@/routes/diff/parse'
@@ -74,7 +73,7 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
           className="min-w-0 overflow-hidden rounded-panel border border-seam"
         >
           <div className="px-2 py-1.5">
-            <SectionLabel as="h3">{index ? 'Staged diff' : 'Worktree diff (tracked paths)'}</SectionLabel>
+            <h3 className="text-ui-sm font-medium text-muted">{index ? 'Staged diff' : 'Worktree diff (tracked paths)'}</h3>
           </div>
           <div className="px-2">
             <Diagnostics output={{ ...result.output, stdout: undefined }} error={result.error} />
@@ -109,7 +108,7 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
         label="Commit message"
         help="Commits use the selected paths' current worktree contents, not just their staged hunks. Other staged paths stay staged. Native identity and signing apply; commit hooks do not run."
       >
-        <Textarea value={p.commitMessage} onChange={(event) => p.setCommitMessage(event.target.value)} disabled={p.busy} />
+        <Textarea className="max-h-80" value={p.commitMessage} onChange={(event) => p.setCommitMessage(event.target.value)} disabled={p.busy} />
       </FormField>
       <div className="grid justify-items-start gap-1">
         <Button

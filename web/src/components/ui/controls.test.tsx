@@ -7,6 +7,8 @@ import { CountBadge } from '@/components/ui/count-badge'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Radio, RadioGroup } from '@/components/ui/radio'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { hintOn } from '@/test/tooltip'
@@ -200,6 +202,7 @@ test('a form field describes its control with its help, and an error takes the h
   const input = screen.getByRole('textbox', { name: 'Branch' })
   const described = () => (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent)
   expect(described()).toEqual(['Created from main.'])
+  expect(screen.getByText('Created from main.').className.split(' ')).toContain('text-muted')
   rerender(
     <FormField label="Branch" help="Created from main." error="Already taken.">
       <Input />
@@ -227,6 +230,34 @@ test('fields are 32px on canvas, and 44px on a coarse pointer', () => {
   for (const token of ['h-8', 'coarse:h-11', 'bg-canvas', 'shadow-field', 'rounded-control']) {
     expect(input).toContain(token)
   }
+})
+
+test('a long text box grows to its cap, and keeps a resize handle where the browser cannot grow it', () => {
+  render(<Textarea aria-label="Task" className="max-h-80" />)
+  const box = screen.getByRole('textbox', { name: 'Task' }).className
+  for (const token of ['max-h-80', 'field-sizing-content', 'not-supports-[field-sizing:content]:max-h-none', 'not-supports-[field-sizing:content]:resize-y']) {
+    expect(box).toContain(token)
+  }
+  expect(box).not.toContain('max-h-35')
+})
+
+test('a segment fills the 44px track on a coarse pointer and is at least 44px wide', () => {
+  render(
+    <RadioPills value="1h" aria-label="Time window">
+      <RadioPillsItem value="1h">1h</RadioPillsItem>
+    </RadioPills>,
+  )
+  const segment = screen.getByRole('radio', { name: '1h' }).className
+  for (const token of ['coarse:min-w-11', 'coarse:after:absolute', 'coarse:after:-inset-y-0.75']) {
+    expect(segment).toContain(token)
+  }
+})
+
+test('a switch keeps an edge and a thumb in forced colors', () => {
+  render(<Switch aria-label="Notify" defaultChecked />)
+  const track = screen.getByRole('switch', { name: 'Notify' })
+  expect(track.className).toContain('border-transparent')
+  expect(track.firstElementChild!.className).toContain('forced-colors:bg-[CanvasText]!')
 })
 
 test('a checkbox toggles with Space and grows its hit area on a coarse pointer', async () => {

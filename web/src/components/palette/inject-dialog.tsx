@@ -104,6 +104,7 @@ export function InjectDialog() {
             id="inject-text"
             autoFocus
             rows={5}
+            className="max-h-80"
             aria-describedby="inject-help"
             placeholder="Message the agent…"
             value={text}

@@ -108,7 +108,7 @@ export function TemplateForm({
             }} />
           </FormField>
           <FormField label="Task" help={<>Write <code className="font-code">{'{{name}}'}</code> where each launch fills in a value.</>}>
-            <Textarea rows={5} value={task} onChange={(e) => {
+            <Textarea rows={5} className="max-h-80" value={task} onChange={(e) => {
               setTask(e.target.value)
               onEdit()
             }} />

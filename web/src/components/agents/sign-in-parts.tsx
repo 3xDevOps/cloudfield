@@ -8,6 +8,7 @@ import { maxLoginNameLength } from '@/lib/login-name'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Label } from '@/components/ui/label'
+import { RadioMark } from '@/components/ui/radio'
 import { ServerText } from '@/components/ui/server-text'
 import { dialogFooterClass } from '@/components/ui/dialog'
 import { ApiError, type Api } from '@/lib/api'
@@ -252,9 +253,7 @@ export function SignInChoices<T extends string>({ options, value, onChange, disa
               'disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >
-            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-action group-disabled:border-seam">
-              <span className="size-2 rounded-full bg-action opacity-0 group-data-[state=checked]:opacity-100" />
-            </span>
+            <RadioMark className="mt-0.5" />
             <span className="flex min-w-0 flex-col gap-0.5">
               <span id={`${id}-${kind.value}`} className="text-ui font-medium text-text">{kind.label}</span>
               <span id={`${id}-${kind.value}-description`} className="text-ui-sm text-muted">{kind.description}</span>

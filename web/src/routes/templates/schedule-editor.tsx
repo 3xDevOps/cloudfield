@@ -151,7 +151,7 @@ export function ScheduleEditor({
           <>
             <div className="flex min-w-0 flex-wrap gap-4">
               <FormField label="At">
-                <Input type="time" required value={plan.at} className="w-28" onChange={(e) => set({ at: e.target.value })} />
+                <Input type="time" required value={plan.at} className="w-30" onChange={(e) => set({ at: e.target.value })} />
               </FormField>
               <FormField
                 label="Time zone"

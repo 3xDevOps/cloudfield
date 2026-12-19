@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { api, type Api } from '@/lib/api'
@@ -204,10 +203,10 @@ export function WaitConditions({ run, inset, client = api }: { run: RunRecord; i
     Number(b.state === 'pending') - Number(a.state === 'pending') || b.revision - a.revision || b.created_at.localeCompare(a.created_at))
   return (
     <section id="details-waiting" aria-label="Waiting until" className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
-      <SectionLabel as="h2" className="flex items-center gap-1.5">
+      <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">
         Waiting until
         {pending > 0 && <span className="text-text tabular-nums">{pending}</span>}
-      </SectionLabel>
+      </h2>
       <p className="text-ui-sm text-muted">
         {pending > 0 ? 'The server checks these and wakes the agent when one resolves.' : 'Nothing is pending. The agent last waited on:'}
       </p>

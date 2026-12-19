@@ -22,7 +22,7 @@ export function Switch({ className, size = 'default', ...props }: React.Componen
       className={cn(
         focusRing,
         coarseHitArea,
-        'group/switch inline-flex shrink-0 items-center bg-text/14 p-0.5 transition-colors motion-reduce:transition-none',
+        'group/switch inline-flex shrink-0 items-center border border-transparent bg-text/14 p-px transition-colors motion-reduce:transition-none',
         'disabled:cursor-not-allowed disabled:opacity-muted data-[state=checked]:bg-action',
         sizes[size].track,
         className,
@@ -31,7 +31,7 @@ export function Switch({ className, size = 'default', ...props }: React.Componen
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          'block bg-text transition-[translate,width,background-color] duration-200 ease-pop data-[state=checked]:bg-canvas motion-reduce:transition-none',
+          'block bg-text transition-[translate,width,background-color] duration-200 ease-pop data-[state=checked]:bg-canvas motion-reduce:transition-none forced-colors:bg-[CanvasText]!',
           sizes[size].thumb,
         )}
       />

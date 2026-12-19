@@ -246,7 +246,7 @@ export function PushStep({ p }: { p: Publish }) {
             <Input value={p.title} disabled={p.busy} onChange={(event) => p.setTitle(event.target.value)} />
           </FormField>
           <FormField label="PR description">
-            <Textarea value={p.body} disabled={p.busy} onChange={(event) => p.setBody(event.target.value)} />
+            <Textarea className="max-h-80" value={p.body} disabled={p.busy} onChange={(event) => p.setBody(event.target.value)} />
           </FormField>
           <Attest checked={p.draft} disabled={p.busy} onChange={p.setDraft}>
             Draft PR

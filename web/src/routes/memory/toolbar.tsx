@@ -60,7 +60,7 @@ export function ShowBar({
         {children}
       </div>
       <FadeStrip className="flex-none">
-        <RadioPills ref={pills} aria-label="Show" value={filter} onValueChange={(value) => onFilter(value as Filter)}>
+        <RadioPills ref={pills} aria-label="Show" className="max-w-none flex-nowrap" value={filter} onValueChange={(value) => onFilter(value as Filter)}>
           {filters.map((f) => (
             <RadioPillsItem key={f.value} value={f.value}>
               {f.label}

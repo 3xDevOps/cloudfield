@@ -184,6 +184,12 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
     }
   }
 
+  // Radix ignores a press on the shown tab; pressing it again retries a load that failed.
+  const again = (load: () => Promise<void>) => ({
+    onMouseDown: ({ button }: { button: number }) => button === 0 && void load(),
+    onKeyDown: ({ key }: { key: string }) => (key === 'Enter' || key === ' ') && void load(),
+  })
+
   const onCloseAutoFocus = (event: Event) => {
     if (!answering.current) {
       if (!returnTo?.isConnected) return
@@ -252,8 +258,8 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                     <Tabs value={view} onValueChange={(next) => (next === 'patch' ? void loadPatch() : next === 'transcript' ? void loadTranscript() : setView('summary'))} className="mt-2">
                       <TabsList look="segmented" aria-label="Capture views">
                         <TabsTrigger value="summary">Summary</TabsTrigger>
-                        <TabsTrigger value="patch">Patch</TabsTrigger>
-                        <TabsTrigger value="transcript">Transcript</TabsTrigger>
+                        <TabsTrigger value="patch" {...(view === 'patch' && again(loadPatch))}>Patch</TabsTrigger>
+                        <TabsTrigger value="transcript" {...(view === 'transcript' && again(loadTranscript))}>Transcript</TabsTrigger>
                       </TabsList>
                     </Tabs>
                     {view === 'summary' && (

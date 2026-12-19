@@ -5,7 +5,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { InsetList } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { message } from '@/lib/format'
 import type { RoomMessage, RunPRCheck, RunPRFeedbackResult } from '@/lib/types'
@@ -187,7 +186,7 @@ export function PRFeedback({
         )}
         <section aria-label="Checks" className="grid min-w-0 gap-1.5 text-ui-sm">
           <div className="flex min-h-6 items-center gap-2">
-            <SectionLabel as="h3">Checks</SectionLabel>
+            <h3 className="text-ui-sm font-medium text-muted">Checks</h3>
             <span className="min-w-0 flex-1 truncate text-muted tabular-nums">{checkSummary(checks)}</span>
             <Button
               variant="ghost"
@@ -216,7 +215,7 @@ export function PRFeedback({
           )}
         </section>
         <section aria-label="Review comments" className="grid min-w-0 gap-1.5 text-ui-sm">
-          <SectionLabel as="h3">Review comments</SectionLabel>
+          <h3 className="text-ui-sm font-medium text-muted">Review comments</h3>
           {comments.length === 0 ? (
             <p className="text-muted">No review comments.</p>
           ) : (

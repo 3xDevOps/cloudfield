@@ -237,7 +237,7 @@ export function WorkspaceMirrorDialog({
               </FormField>}
               {workspace && branch.trim() && branch.trim() !== workspace.base_branch && <p className="text-ui-sm text-muted">New sessions use this branch. Workspace files still show <Code>{workspace.base_branch}</Code>.</p>}
               {needsHostKey && <FormField label="Pinned known_hosts" help="Verify the host key with the host administrator before pasting it here.">
-                <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} placeholder="git.example.com ssh-ed25519 …" rows={3} required />
+                <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} placeholder="git.example.com ssh-ed25519 …" rows={3} className="max-h-80" required />
               </FormField>}
               {editing && <Callout tone="needs-you">Replacing the source resets commit approval.{result.auth === 'deploy-key' && ' The existing key will stop working. Revoke it at the Git host.'}</Callout>}
               {(auth !== 'github' || choice) && <p className="text-ui-sm text-muted">Members get the code, not your credentials. This won't change where sessions push.</p>}

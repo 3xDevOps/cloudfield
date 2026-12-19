@@ -8,7 +8,6 @@ import { Code } from '@/components/ui/code'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -85,7 +84,7 @@ function Provenance({ item, agents, onOpen }: { item: MemoryItem; agents: Record
 function Chain({ notes, current, onOpen }: { notes: MemoryItem[]; current: string; onOpen: (id: string) => void }) {
   return (
     <section aria-label="Supersede chain" className="flex min-w-0 flex-col gap-1">
-      <SectionLabel as="h3">Supersede chain, in replacement order</SectionLabel>
+      <h3 className="text-ui-sm font-medium text-muted">Supersede chain, in replacement order</h3>
       <ol className="flex min-w-0 flex-col gap-1 text-ui-sm">
         {notes.map((note) => (
           <li key={note.id} className="flex min-w-0 items-baseline gap-2">

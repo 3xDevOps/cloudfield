@@ -4,6 +4,7 @@ import { enhancedUnavailable, label, modeLines, permissionNote } from '@/compone
 import { mockMoment } from '@/components/agents/mock-moment'
 import { SessionMock } from '@/components/agents/session-mock'
 import { TerminalMock } from '@/components/agents/terminal-mock'
+import { RadioMark } from '@/components/ui/radio'
 import type { AgentInfo } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
@@ -76,11 +77,7 @@ function ModeCard({ value, note, disabled }: { value: SetupMode; note: string; d
         mode={value}
         note={note}
         disabled={disabled}
-        marker={
-          <span className="grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-action group-disabled:border-seam">
-            <span className="size-2 rounded-full bg-action opacity-0 group-data-[state=checked]:opacity-100" />
-          </span>
-        }
+        marker={<RadioMark />}
       />
     </RadioGroupPrimitive.Item>
   )

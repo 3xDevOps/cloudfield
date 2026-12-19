@@ -10,7 +10,6 @@ import { FailureCallout } from '@/components/ui/failure-callout'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StateLine, StatusMark } from '@/components/ui/status-dot'
 import type { Api } from '@/lib/api'
@@ -74,7 +73,7 @@ function Observed({ watch }: { watch: Watch }) {
   if (watch.next_check_at && isLive(watch)) rows.push(['Next check', <RelativeTime key="next" at={watch.next_check_at} />])
   return (
     <section aria-label="What the server sees" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h3">What the server sees</SectionLabel>
+      <h3 className="text-ui-sm font-medium text-muted">What the server sees</h3>
       {o.summary && <p className="text-ui text-text">{o.summary}</p>}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm [&_dt]:text-muted">
         {rows.map(([term, value]) => (
@@ -91,7 +90,7 @@ function Observed({ watch }: { watch: Watch }) {
 function Notices({ notices }: { notices: WatchNotification[] | undefined }) {
   return (
     <section aria-label="Notifications" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h3">Notifications</SectionLabel>
+      <h3 className="text-ui-sm font-medium text-muted">Notifications</h3>
       {!notices && <Skeleton className="h-12" />}
       {notices?.length === 0 && <p className="text-ui-sm text-muted">None yet. Each notice lists where it was delivered.</p>}
       {notices && notices.length > 0 && (
