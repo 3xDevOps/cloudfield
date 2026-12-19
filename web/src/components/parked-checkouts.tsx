@@ -140,7 +140,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
     <>
       <Row title={one ? 'Checkout parked' : `${parked.length} checkouts parked`} summary={`${size} kept on the server`}
         actions={actions} controls={controls} failure={failure}
-        list={parked.map((park) => <Image key={park.checkout} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}>
+        list={parked.map((park) => <Image key={`${park.checkout}:${park.manifest}`} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}>
         <p>
           {unreadable
             ? 'Resume starts a new sandbox from the session\'s branch, without an image the server could not read.'

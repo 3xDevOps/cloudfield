@@ -171,6 +171,30 @@ describe('ParkedCheckouts', () => {
     window.sessionStorage.removeItem('aether.token')
   })
 
+  it('keeps a row with its own image when one checkout has two images and one of them goes', async () => {
+    window.sessionStorage.setItem('aether.token', 'test-token')
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
+    const older = { ...parked, readable: false }
+    const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+    show({ parked: [older, newer] })
+    fireEvent.click(await screen.findByRole('button', { name: /2 checkouts parked/ }))
+    // Without a clipboard, Copy shows the whole digest of its own row.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy SHA-256' })[1]!)
+    await waitFor(() => expect(screen.getByTitle(newer.sha256).className).not.toContain('truncate'))
+    expect(screen.getByTitle(older.sha256).className).toContain('truncate')
+    // A refused export reads the server again, which now keeps the newer image alone.
+    vi.mocked(api.runParks).mockResolvedValue({ parked: [newer] })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Export' })[0]!)
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[name="park-export"]')!
+    Object.defineProperty(frame, 'contentWindow', { value: { location: { href: 'http://localhost/api/runs/run_1/parks' } } })
+    Object.defineProperty(frame, 'contentDocument', { value: { body: { textContent: '{"error":{"message":"run.parks: no such parked checkout"}}' } } })
+    fireEvent.load(frame)
+    await waitFor(() => expect(screen.queryByTitle(older.sha256)).toBeNull())
+    expect(screen.getByTitle(newer.sha256).className).not.toContain('truncate')
+    submit.mockRestore()
+    window.sessionStorage.removeItem('aether.token')
+  })
+
   it('offers only Retry while the park is not finished', async () => {
     const reason = 'copy the checkout disk: write /srv/parks/run_1.img: no space left on device'
     show({ parked: [], incomplete: { retry_at: new Date(Date.now() + 10 * 60_000).toISOString(), reason } }, { fields: { sandbox: { state: 'releasing' } } })
