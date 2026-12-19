@@ -8,13 +8,17 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
@@ -22,16 +26,59 @@ const (
 	// rescueLane is no VM's key: the engine's lock of that name lets one
 	// rescue run on the machine at a time.
 	rescueLane = "rescue/lane"
-	// rescueMemoryMiB is the rescue VM's memory limit, as a session states
-	// its own.
-	rescueMemoryMiB = 1024
-	// rescueEndTimeout bounds the removal of the rescue VM once a rescue
-	// ends, whatever ended it.
+	// rescueUnitMiB is all the memory the rescue VM's unit may hold, guest
+	// and hypervisor together.
+	rescueUnitMiB = 1024
+	// rescueEndTimeout is what a rescue keeps of its time to remove the
+	// rescue VM.
 	rescueEndTimeout = time.Minute
+	// checkoutsStep and checkoutStep start what the guest's helper reports
+	// of a boot whose checkout disks did not mount, and of each such disk
+	// (guest/helper: serve, mountCheckouts).
+	checkoutsStep = "mount checkouts: "
+	checkoutStep  = "mount checkout "
 )
 
+// What WithCheckoutRescue returns when the visit did not decide the
+// outcome. None of them wraps an error of the visit.
+var (
+	// ErrRescueIneligible: the VM is not a stopped session VM of this
+	// machine with its checkouts on disks. Nothing was tried.
+	ErrRescueIneligible = errors.New("vm runtime: the VM's checkouts are not rescued")
+	// ErrRescueUnproven: the VM looks stopped, but its record, its unit or
+	// its disks do not prove that nothing else holds them. Nothing was
+	// tried.
+	ErrRescueUnproven = errors.New("vm runtime: the VM is not proven stopped with its checkout disks its own")
+	// ErrRescueBusy: another rescue has the machine's one lane. Nothing
+	// was tried.
+	ErrRescueBusy = errors.New("vm runtime: another rescue runs")
+	// ErrRescueImage: the rescue image has no base disk on this machine.
+	// Nothing was tried.
+	ErrRescueImage = errors.New("vm runtime: the rescue image is not on this machine")
+	// ErrRescueFailed: the rescue VM did not start, did not last, ran out
+	// of time or could not be removed. It says nothing of the checkouts.
+	ErrRescueFailed = errors.New("vm runtime: the rescue VM failed")
+)
+
+// UnreadableCheckoutError reports checkout disks that a rescue VM, booted
+// and removed in full, could not serve: its guest could not mount one, or
+// its git service refused to set the checkouts up. Wake is the stopped
+// VM's wake count, which the rescue left as it was.
+type UnreadableCheckoutError struct {
+	Wake uint64
+	// Err is what the guest said.
+	Err error
+}
+
+func (e *UnreadableCheckoutError) Error() string {
+	return fmt.Sprintf("vm runtime: the rescue VM cannot read the checkouts: %v", e.Err)
+}
+
+func (e *UnreadableCheckoutError) Unwrap() error { return e.Err }
+
 // rescueKind is the rescue VM's row: its name, the one such VM a machine
-// has, and its lifetime, which systemd holds it to when no server does.
+// has, and its lifetime, which a rescue has from its turn to the removal
+// of its VM.
 func rescueKind() vmkind.Entry {
 	k, _ := vmkind.Of(vmkind.Rescue)
 	return k
@@ -63,143 +110,209 @@ func rescuedGit(ctx context.Context, run string) (*guest.Git, bool) {
 // checkout of the run as id's disks hold it now; wake is id's wake count,
 // which no start of id moves before visit returns.
 //
-// The rescue VM boots a new root disk over the base of id's image and has
-// one CPU, 1 GiB, an empty data disk and the copies, and nothing else of
-// the session: no network, home, state, cache, program or browser disk,
-// no shared folder, forwarded socket, environment, setup script or
-// process. Its guest sets up no checkout as a boot of id would: it takes
-// no objects from the server and resets nothing. What it writes goes to
-// the copies, which go with it, so id's disks stay as they were whether
-// the rescue succeeds, fails or is cut short; a server that stops
-// mid-rescue leaves a VM that holds only copies, which systemd ends at
-// its lifetime and the next server start removes.
+// The rescue VM boots a new root disk over the base of image, which must
+// be on this machine already, and has one CPU, an empty data disk and
+// the copies, in a unit held to 1 GiB. It has nothing of the session: not
+// its image, root disk, user or environment, and no network, home,
+// state, cache, program or browser disk, shared folder, forwarded
+// socket, setup script or process. Its guest sets up no checkout as a
+// boot of id would: it takes no objects from the server and resets
+// nothing. What it writes goes to the copies, which go with it, so id's
+// disks stay as they were however the rescue ends; a server that stops
+// mid-rescue leaves a VM that holds only copies, which systemd ends when
+// the rescue's time is up and the next server start removes.
 //
-// One rescue runs on a machine at a time, and from its turn on has the
-// rescue VM's lifetime, its start included. A VM that runs, is saved, has
-// no recorded stop, or whose last unit still has processes is refused as
-// it is: nothing of id is stopped, changed or removed.
-func (r *Runtime) WithCheckoutRescue(ctx context.Context, id runtime.ID, visit func(ctx context.Context, wake uint64) error) error {
+// One rescue runs on a machine at a time, and has the rescue kind's
+// lifetime from its turn to the removal of its VM. Nothing of id is
+// stopped, changed or removed.
+//
+// The result is nil or the visit's own error only when the visit ran to
+// its end in a rescue VM that lasted and was then removed in time.
+// Otherwise it is an *UnreadableCheckoutError or wraps one of the
+// ErrRescue errors.
+func (r *Runtime) WithCheckoutRescue(ctx context.Context, id runtime.ID, image string, visit func(ctx context.Context, wake uint64) error) error {
 	key, ok := vmKey(id)
 	if !ok {
-		return fmt.Errorf("vm runtime: only a session VM's checkouts are rescued, not %s", id)
+		return fmt.Errorf("%w: %s is no VM", ErrRescueIneligible, id)
 	}
-	if v, remote := r.onHost(id); remote {
-		return v.notHere("rescue the checkouts of")
+	if _, remote := r.onHost(id); remote {
+		return fmt.Errorf("%w: VM %s is on another machine", ErrRescueIneligible, key)
 	}
-	return r.vms.rescue(ctx, key, visit)
+	return r.vms.rescue(ctx, key, image, visit)
 }
 
-func (e *engine) rescue(ctx context.Context, key string, visit func(context.Context, uint64) error) (err error) {
+func (e *engine) rescue(ctx context.Context, key, image string, visit func(context.Context, uint64) error) error {
 	lane := e.keyLock(rescueLane)
 	select {
 	case lane <- struct{}{}:
 		defer func() { <-lane }()
-	case <-ctx.Done():
-		return fmt.Errorf("vm runtime: wait for the rescue that runs now: %w", ctx.Err())
+	default:
+		return ErrRescueBusy
 	}
 	kind := rescueKind()
-	ctx, cancel := context.WithTimeout(ctx, kind.Lifetime)
+	end := time.Now().Add(kind.Lifetime)
+	work, cancel := context.WithDeadline(ctx, end.Add(-rescueEndTimeout))
 	defer cancel()
 	// Held to the end: no start, restore, stop or removal of the source
 	// passes it.
-	unlock, err := e.lockCtx(ctx, key)
+	unlock, err := e.lockCtx(work, key)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrRescueFailed, err)
 	}
 	defer unlock()
-	src, err := e.rescuable(ctx, key)
+	src, err := e.rescuable(work, key)
 	if err != nil {
 		return err
 	}
-	name := kind.NamePrefix
-	if err = e.destroy(ctx, name); err != nil {
-		return fmt.Errorf("vm runtime: remove the last rescue VM: %w", err)
+	base, err := e.cfg.Images.LookupBase(image)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return fmt.Errorf("%w: %w", ErrRescueImage, err)
 	}
-	defer func() {
-		endCtx, endCancel := context.WithTimeout(context.WithoutCancel(ctx), rescueEndTimeout)
-		defer endCancel()
-		if endErr := e.destroy(endCtx, name); endErr != nil {
-			err = errors.Join(err, fmt.Errorf("vm runtime: remove the rescue VM: %w", endErr))
-		}
-	}()
-	rec, pins, err := e.newRescue(ctx, kind, src)
 	if err != nil {
-		return fmt.Errorf("vm runtime: rescue the checkouts of VM %s: %w", key, err)
+		return fmt.Errorf("%w: %w", ErrRescueFailed, err)
 	}
-	g, err := e.bootRescue(ctx, rec, pins)
+	if err = e.endRescue(work); err != nil {
+		return fmt.Errorf("%w: remove the last rescue VM: %w", ErrRescueFailed, err)
+	}
+
+	visited, lasted := false, false
+	var visitErr error
+	rec, pins, err := e.newRescue(work, kind, end, image, base, src)
 	if err != nil {
-		return fmt.Errorf("vm runtime: rescue the checkouts of VM %s: %w", key, err)
+		err = fmt.Errorf("%w: %w", ErrRescueFailed, err)
+	} else if g, bootErr := e.bootRescue(work, rec, pins, src.WakeCount); bootErr != nil {
+		err = bootErr
+	} else {
+		bound := &rescueGit{run: key, git: g}
+		bound.open.Store(true)
+		// The rescue VM's end, or its guest's restart, ends the visit: a
+		// guest that came up again is not the one the checkouts were set
+		// up in.
+		up, stop, _ := e.whileUp(work, rec.Key)
+		visitErr = visit(context.WithValue(up, rescueGitKey{}, bound), src.WakeCount)
+		visited, lasted = true, up.Err() == nil
+		stop()
+		bound.open.Store(false)
 	}
-	bound := &rescueGit{run: key, git: g}
-	bound.open.Store(true)
-	defer bound.open.Store(false)
-	// The rescue VM's end, or its guest's restart, ends the visit: a guest
-	// that came up again is not the one the checkouts were set up in.
-	upCtx, stop, _ := e.whileUp(ctx, name)
-	defer stop()
-	return visit(context.WithValue(upCtx, rescueGitKey{}, bound), src.WakeCount)
+
+	endCtx, endCancel := context.WithDeadline(context.WithoutCancel(ctx), end)
+	defer endCancel()
+	endErr := e.endRescue(endCtx)
+	switch {
+	case endErr != nil && visited:
+		return fmt.Errorf("%w: remove the rescue VM: %w (the visit ended: %v)", ErrRescueFailed, endErr, visitErr)
+	case endErr != nil:
+		return fmt.Errorf("%w: remove the rescue VM: %w (before that: %v)", ErrRescueFailed, endErr, err)
+	case err != nil:
+		return err
+	case !lasted:
+		return fmt.Errorf("%w: it stopped, or the rescue's time ended, under the visit (the visit ended: %v)", ErrRescueFailed, visitErr)
+	}
+	return visitErr
 }
 
 // rescuable returns the record of the stopped session VM key, whose lock
 // the caller holds, or why its checkouts are not rescued.
 func (e *engine) rescuable(ctx context.Context, key string) (*record, error) {
-	rec, err := e.load(key)
-	if err != nil {
-		return nil, err
+	ineligible := func(why string) (*record, error) {
+		return nil, fmt.Errorf("%w: VM %s %s", ErrRescueIneligible, key, why)
 	}
-	refused := func(why string) (*record, error) {
-		return nil, fmt.Errorf("vm runtime: the checkouts of VM %s are not rescued: %s", key, why)
+	unproven := func(why string, err error) (*record, error) {
+		if err != nil {
+			return nil, fmt.Errorf("%w: VM %s: %s: %w", ErrRescueUnproven, key, why, err)
+		}
+		return nil, fmt.Errorf("%w: VM %s: %s", ErrRescueUnproven, key, why)
+	}
+	rec, err := e.load(key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return ineligible("is not on this machine")
+	}
+	if err != nil {
+		return unproven("read its record", err)
 	}
 	if !rec.session() || len(rec.CheckoutDisks) == 0 {
-		return refused("it is not a session VM with its checkouts on disks of their own")
+		return ineligible("is not a session VM with its checkouts on disks of their own")
 	}
 	up, err := e.running(ctx, key)
-	if err != nil {
-		return nil, err
-	}
 	switch {
+	case err != nil:
+		return unproven("read its unit", err)
 	case up:
-		return refused("it runs")
+		return ineligible("runs")
 	case rec.Saved:
-		return refused("it is saved, and its memory may hold writes its disks do not")
-	case !rec.Exited || rec.WakeCount == 0:
-		return refused("it has no recorded stop")
+		return ineligible("is saved, and its memory may hold writes its disks do not")
+	case rec.Key != key || !rec.Exited || rec.WakeCount == 0:
+		return unproven("its record names no stop of it", nil)
 	}
 	// A unit still deactivating reads as inactive while its processes hold
 	// the disks.
 	if _, err = os.Stat(e.cgroup(key)); err == nil {
-		return refused("its last unit still has processes")
+		return unproven("its last unit still has processes", nil)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("vm runtime: check that the last unit of VM %s stopped: %w", key, err)
+		return unproven("check that its last unit stopped", err)
+	}
+	keys, paths := map[string]bool{}, map[string]bool{}
+	for _, c := range rec.CheckoutDisks {
+		if !guest.ValidCheckoutKey(c.Checkout.Key) || keys[c.Checkout.Key] || paths[c.Disk.Path] || c.Disk.Format != vmimage.FormatQcow2 {
+			return unproven(fmt.Sprintf("the checkout at %s is not one disk of one checkout, as the server makes them", c.Target), nil)
+		}
+		if _, err = basePinOf(c.Disk.Path); err != nil {
+			return unproven(fmt.Sprintf("the checkout disk at %s", c.Target), err)
+		}
+		keys[c.Checkout.Key], paths[c.Disk.Path] = true, true
 	}
 	return rec, nil
 }
 
-// newRescue makes the rescue VM for src: its folder, a root disk over
-// src's base, a data disk for the git service, and a copy of each of
-// src's checkout disks under the identity src's record keeps. pins are
-// the bases beside src's disks, which the copies still read through.
-func (e *engine) newRescue(ctx context.Context, kind vmkind.Entry, src *record) (_ *record, pins []string, err error) {
+// endRescue removes the rescue VM, when the VM of that name is one: its
+// record says so, or its folder is empty, as a server that stopped before
+// it wrote the record leaves it. Anything else there stays, as an error.
+func (e *engine) endRescue(ctx context.Context) error {
+	name := rescueKind().NamePrefix
+	rec, err := e.load(name)
+	switch {
+	case errors.Is(err, runtime.ErrNotFound):
+		if err = os.Remove(e.dir(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: the folder of VM %s has no record of a rescue VM: %w", name, err)
+		}
+		return nil
+	case err != nil:
+		return err
+	case rec.Kind != vmkind.Rescue:
+		return fmt.Errorf("vm runtime: VM %s is not a rescue VM: its record says %q", name, rec.Kind)
+	}
+	return e.destroy(ctx, name)
+}
+
+// newRescue makes the rescue VM for src, to end at end: its record first,
+// which proves the folder a rescue VM's, then a root disk over base, a
+// data disk for the git service, and a copy of each of src's checkout
+// disks under the identity src's record keeps. pins are the bases beside
+// src's disks, which the copies still read through.
+func (e *engine) newRescue(ctx context.Context, kind vmkind.Entry, end time.Time, image string, base vmimage.Base, src *record) (_ *record, pins []string, err error) {
 	name := kind.NamePrefix
-	if err = os.MkdirAll(e.dir(name), 0o700); err != nil {
+	if err = os.Mkdir(e.dir(name), 0o700); err != nil {
 		return nil, nil, err
 	}
 	rec := &record{
-		Key: name, Kind: kind.Kind, Image: src.Image, Base: src.Base, WorkingDir: "/",
-		CPUs: 1, CPULimit: 1, MemoryMiB: rescueMemoryMiB, NoSwap: true, Net: offline, Lifetime: kind.Lifetime,
+		Key: name, Kind: kind.Kind, Image: image, Base: base, WorkingDir: "/",
+		CPUs: 1, CPULimit: 1, MemoryMiB: minMemoryMiB, NoSwap: true, Net: offline, EndsAt: end,
 	}
-	if rec.Root, err = e.cfg.Images.NewRootDisk(ctx, src.Base, e.path(name, rootDisk)); err != nil {
+	if err = e.store(rec); err != nil {
+		return nil, nil, err
+	}
+	if rec.Root, err = e.cfg.Images.NewRootDisk(ctx, base, e.path(name, rootDisk)); err != nil {
 		return nil, nil, fmt.Errorf("root disk: %w", err)
 	}
 	if rec.Data, err = e.cfg.Images.NewDataDisk(ctx, e.path(name, dataDisk), sessionDataDiskBytes, dataRootPercent); err != nil {
 		return nil, nil, fmt.Errorf("data disk: %w", err)
 	}
 	for i, c := range src.CheckoutDisks {
-		found, pinErr := basePins(c.Disk.Path)
+		pin, pinErr := basePinOf(c.Disk.Path)
 		if pinErr != nil {
 			return nil, nil, fmt.Errorf("checkout disk at %s: %w", c.Target, pinErr)
 		}
-		pins = append(pins, found...)
+		pins = append(pins, pin)
 		disk := c.Disk
 		disk.Path = e.path(name, checkoutSerial(i)+".img")
 		if err = cloneDisk(c.Disk.Path, disk.Path); err != nil {
@@ -214,13 +327,13 @@ func (e *engine) newRescue(ctx context.Context, kind vmkind.Entry, src *record) 
 	return rec, pins, e.store(rec)
 }
 
-// basePins are the bases beside the checkout disk at path that the disk
-// may read through, by the names backingPins knows them by.
-func basePins(path string) ([]string, error) {
+// basePinOf is the one base beside the checkout disk at path that the
+// disk reads through, by the name backingPins knows it by.
+func basePinOf(path string) (string, error) {
 	dir, disk := filepath.Split(path)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var pins []string
 	for _, entry := range entries {
@@ -228,7 +341,10 @@ func basePins(path string) ([]string, error) {
 			pins = append(pins, filepath.Join(dir, entry.Name()))
 		}
 	}
-	return pins, nil
+	if len(pins) != 1 {
+		return "", fmt.Errorf("%d bases lie beside %s, and a checkout disk has one", len(pins), path)
+	}
+	return pins[0], nil
 }
 
 // cloneDisk makes dst, which must not exist, share every block of the
@@ -260,28 +376,45 @@ var cloneDisk = func(src, dst string) (err error) {
 
 // bootRescue starts rec's VM and returns its git service once it serves
 // rec's checkouts. It is no boot of a session: nothing is asked of the
-// server's record of the checkouts, and the guest starts no process.
-func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string) (*guest.Git, error) {
+// server's record of the checkouts, and the guest starts no process. A
+// guest that came up and said it cannot mount a checkout disk, or whose
+// git service refused to set the checkouts up, is an
+// *UnreadableCheckoutError with wake; every other failure is
+// ErrRescueFailed.
+func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wake uint64) (*guest.Git, error) {
+	failed := func(err error) (*guest.Git, error) {
+		return nil, fmt.Errorf("%w: %w", ErrRescueFailed, err)
+	}
 	l, err := e.bootLaunch(ctx, rec)
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
 	for _, pin := range pins {
 		l.Reveal[pin] = false
 	}
 	if err = e.launch(ctx, rec, l); err != nil {
-		return nil, err
+		return failed(err)
 	}
 	h, err := e.helper(rec.Key)
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
 	if err = e.waitHelper(ctx, rec.Key, h); err != nil {
-		return nil, err
+		// A guest that is still up is asked again: only its own words tell
+		// a disk it could not mount from a VM that did not come up.
+		if up, upErr := e.running(ctx, rec.Key); upErr != nil || !up {
+			return failed(err)
+		}
+		pingCtx, cancel := context.WithTimeout(ctx, helperCallTimeout)
+		defer cancel()
+		if info, pingErr := h.Ping(pingCtx); pingErr == nil && unmountedCheckouts(info.BootError) {
+			return nil, &UnreadableCheckoutError{Wake: wake, Err: errors.New(info.BootError)}
+		}
+		return failed(err)
 	}
 	g, err := e.gitClient(rec.Key)
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
 	checkouts := make([]guest.Checkout, len(rec.CheckoutDisks))
 	for i, c := range rec.CheckoutDisks {
@@ -290,16 +423,35 @@ func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string) (*g
 	setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
 	defer cancel()
 	if _, err = g.Setup(setupCtx, checkouts); err != nil {
-		return nil, fmt.Errorf("set up the copies of the checkouts: %w%s", err, e.logTail(rec.Key))
+		if st, _ := status.FromError(err); st.Code() == codes.FailedPrecondition {
+			return nil, &UnreadableCheckoutError{Wake: wake, Err: errors.New(st.Message())}
+		}
+		return failed(fmt.Errorf("set up the copies of the checkouts: %w%s", err, e.logTail(rec.Key)))
 	}
 	return g, nil
 }
 
+// unmountedCheckouts reports whether a guest's boot error names checkout
+// disks it could not mount and nothing else.
+func unmountedCheckouts(bootError string) bool {
+	rest, ok := strings.CutPrefix(bootError, checkoutsStep)
+	if !ok {
+		return false
+	}
+	for line := range strings.SplitSeq(rest, "\n") {
+		if !strings.HasPrefix(line, checkoutStep) {
+			return false
+		}
+	}
+	return true
+}
+
 // dropRescue removes the rescue VM a server that stopped mid-rescue left.
 func (e *engine) dropRescue(ctx context.Context) {
-	free := e.lock(rescueLane)
-	defer free()
-	if err := e.destroy(ctx, rescueKind().NamePrefix); err != nil {
+	lane := e.keyLock(rescueLane)
+	lane <- struct{}{}
+	defer func() { <-lane }()
+	if err := e.endRescue(ctx); err != nil {
 		slog.Warn("vm runtime: remove the rescue VM the last server left", "error", err)
 	}
 }

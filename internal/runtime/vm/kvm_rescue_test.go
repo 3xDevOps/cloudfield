@@ -3,12 +3,15 @@
 package vm
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +24,10 @@ import (
 // TestKVMCheckoutRescueReadsAStoppedVMsWork kills a session VM with work in
 // its checkout, as a release ends a guest that stopped answering, and
 // rescues the checkout: a VM with one CPU, no network and only copies of
-// the session's checkout disk serves the work, uncommitted files included,
-// and stages it. A rescue cut short and the one that succeeds both leave
-// the session's own disk byte for byte as it was, and the session starts
-// on it afterwards with its work.
+// the session's checkout disk, in a unit held to 1 GiB, serves the work,
+// uncommitted files included, and stages it. A rescue cut short and the
+// one that succeeds both leave the session's own disk byte for byte as it
+// was, and the session starts on it afterwards with its work.
 func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 	h := newCheckoutHost(t)
 	ws := domain.WorkspaceID("wsrescue")
@@ -33,13 +36,16 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 	h.session(t, ws, key, base)
 	ctx := t.Context()
 	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
+	// The image store holds the session's image, so it serves as the
+	// rescue image here.
+	image := cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage)
 
 	visit := func(context.Context, uint64) error {
 		t.Error("the visit ran")
 		return nil
 	}
-	if err := rt.WithCheckoutRescue(ctx, id, visit); err == nil || !strings.Contains(err.Error(), "it runs") {
-		t.Fatalf("rescue of a running VM = %v, want it refused", err)
+	if err := rt.WithCheckoutRescue(ctx, id, image, visit); !errors.Is(err, ErrRescueIneligible) {
+		t.Fatalf("rescue of a running VM = %v, want ErrRescueIneligible", err)
 	}
 	h.sh(t, key, "echo work > work.txt && git add work.txt && echo more > untracked.txt && sync")
 	head := h.sh(t, key, "git rev-parse HEAD")
@@ -61,6 +67,9 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 		return sha256.Sum256(data)
 	}
 	before := digest()
+	if err = rt.WithCheckoutRescue(ctx, id, "localhost/no-such-image:1", visit); !errors.Is(err, ErrRescueImage) {
+		t.Fatalf("rescue from an image the machine lacks = %v, want ErrRescueImage", err)
+	}
 	unchanged := func(after string) {
 		t.Helper()
 		if digest() != before {
@@ -79,7 +88,7 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 	}
 
 	cut, cancel := context.WithCancel(ctx)
-	err = rt.WithCheckoutRescue(cut, id, func(ctx context.Context, _ uint64) error {
+	err = rt.WithCheckoutRescue(cut, id, image, func(ctx context.Context, _ uint64) error {
 		g, gitErr := rt.Git(ctx, domain.RunID(key))
 		if gitErr != nil {
 			return gitErr
@@ -93,14 +102,15 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 		return ctx.Err()
 	})
 	cancel()
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("a rescue cut short = %v", err)
+	if !errors.Is(err, ErrRescueFailed) || errors.Is(err, context.Canceled) {
+		t.Fatalf("a rescue cut short = %v, want ErrRescueFailed without the visit's error", err)
 	}
 	unchanged("after a rescue cut short")
 
 	start := time.Now()
 	var served time.Duration
-	err = rt.WithCheckoutRescue(ctx, id, func(ctx context.Context, wake uint64) error {
+	var peak string
+	err = rt.WithCheckoutRescue(ctx, id, image, func(ctx context.Context, wake uint64) error {
 		served = time.Since(start)
 		if wake != src.WakeCount {
 			t.Errorf("the visit got wake %d, and the stopped VM's is %d", wake, src.WakeCount)
@@ -161,12 +171,24 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 		if mounts := inGuest("grep -c -e virtiofs -e fuse /proc/mounts || true"); mounts != "0" {
 			t.Errorf("the rescue VM mounts %s shared or home filesystems", mounts)
 		}
+		if again := rt.WithCheckoutRescue(ctx, id, image, visit); !errors.Is(again, ErrRescueBusy) {
+			t.Errorf("a second rescue during the first = %v, want ErrRescueBusy", again)
+		}
+		unit := h.e.cgroup("rescue")
+		if limit, readErr := os.ReadFile(filepath.Join(unit, "memory.max")); readErr != nil || strings.TrimSpace(string(limit)) != strconv.Itoa(rescueUnitMiB<<20) {
+			t.Errorf("the rescue VM's unit may hold %q, %v, want 1 GiB", limit, readErr)
+		}
+		if events, readErr := os.ReadFile(filepath.Join(unit, "memory.events")); readErr != nil || !strings.Contains(string(events), "\noom_kill 0\n") {
+			t.Errorf("the rescue VM's unit ran out of memory: %q, %v", events, readErr)
+		}
+		data, _ := os.ReadFile(filepath.Join(unit, "memory.peak"))
+		peak = strings.TrimSpace(string(data))
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("the rescue VM served the checkout %s after the call, and the rescue took %s", served, time.Since(start))
+	t.Logf("the rescue VM served the checkout %s after the call, and the rescue took %s; its unit held at most %s bytes of its 1 GiB", served, time.Since(start), peak)
 	unchanged("after a rescue")
 
 	if err = h.e.start(ctx, key); err != nil {

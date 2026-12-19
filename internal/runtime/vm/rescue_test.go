@@ -1,40 +1,48 @@
 package vm
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
+// rescueImage is the image the tests' rescues boot, which the image store
+// holds; the session's own is aether/standard:1.
+const rescueImage = "cloudfield/rescue:1"
+
 // rescueGuest is the git service of a rescue VM's guest: it records what
-// Setup was asked.
+// Setup was asked, and answers setupErr.
 type rescueGuest struct {
 	guestpb.UnimplementedGitServer
-	mu     sync.Mutex
-	setups [][]*guestpb.Checkout
+	mu       sync.Mutex
+	setups   [][]*guestpb.Checkout
+	setupErr error
 }
 
 func (g *rescueGuest) Setup(_ context.Context, req *guestpb.SetupRequest) (*guestpb.SetupReply, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.setups = append(g.setups, req.GetCheckouts())
-	return &guestpb.SetupReply{}, nil
+	return &guestpb.SetupReply{}, g.setupErr
 }
 
 func (g *rescueGuest) Head(context.Context, *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
@@ -70,9 +78,9 @@ func (c noCheckoutRecord) RestoreVMCheckoutCarry(context.Context, domain.RunID, 
 	return nil
 }
 
-// rescueHarness is a harness whose session VM run-a has stopped with its
-// checkout on disk, a qcow2 over the base link beside it, and whose
-// rescue VM's git service is guest.
+// rescueHarness is a harness whose session VM run-a has its checkout on
+// disk, a qcow2 over the base link beside it, and whose rescue VM's git
+// service is guest.
 type rescueHarness struct {
 	*harness
 	rt         *Runtime
@@ -85,6 +93,7 @@ func newRescueHarness(t *testing.T) *rescueHarness {
 	h := &rescueHarness{harness: newHarness(t), guest: &rescueGuest{}}
 	h.rt = &Runtime{vms: h.engine}
 	h.engine.cfg.CheckoutDisks = noCheckoutRecord{t}
+	h.images.tags = map[string]vmimage.Base{rescueImage: {ID: "sha256:rescue", Path: "/images/rescue.raw"}}
 	clone := cloneDisk
 	cloneDisk = func(src, dst string) error {
 		data, err := os.ReadFile(src)
@@ -131,20 +140,29 @@ func newRescueHarness(t *testing.T) *rescueHarness {
 			t.Fatal(err)
 		}
 	}
-	unlock := h.engine.lock("run-a")
-	rec, err := h.engine.load("run-a")
-	if err == nil {
+	h.edit(func(rec *record) {
+		rec.User, rec.SetupScript = "1000:1000", "make setup"
 		rec.CheckoutDisks = []checkoutDisk{{
 			Target: "/workspace", Disk: vmimage.Disk{Path: h.disk, Format: vmimage.FormatQcow2},
 			Checkout: guest.Checkout{Key: "run-a", Workspace: "ws", Branch: "aether/a", Base: "c1", BaseBranch: "main", UID: 1000, GID: 1000, Head: "c2"},
 		}}
-		err = h.engine.store(rec)
-	}
-	unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
 	return h
+}
+
+// edit changes run-a's record.
+func (h *rescueHarness) edit(change func(*record)) {
+	h.t.Helper()
+	unlock := h.engine.lock("run-a")
+	defer unlock()
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	change(rec)
+	if err = h.engine.store(rec); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 // stopSource stops run-a for good, as a release finds a VM it rescues.
@@ -156,6 +174,10 @@ func (h *rescueHarness) stopSource() {
 	if err := h.engine.powerOffExited(h.t.Context(), "run-a"); err != nil {
 		h.t.Fatal(err)
 	}
+}
+
+func (h *rescueHarness) rescue(ctx context.Context, visit func(context.Context, uint64) error) error {
+	return h.rt.WithCheckoutRescue(ctx, "vm-run-a", rescueImage, visit)
 }
 
 // rescueStarts are the starts of the rescue VM's unit.
@@ -171,6 +193,27 @@ func (h *rescueHarness) rescueStarts() []startCall {
 	return calls
 }
 
+// sourceAsItWas checks that run-a's checkout disk, its base and its record
+// are what before was, and that it does not run.
+func (h *rescueHarness) sourceAsItWas(before *record) {
+	h.t.Helper()
+	for path, want := range map[string]string{h.disk: "the session's work", h.base: "the base"} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			h.t.Errorf("%s = %q, %v", path, data, err)
+		}
+	}
+	after, err := h.engine.load("run-a")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if after.WakeCount != before.WakeCount || after.Boots != before.Boots || after.Exited != before.Exited || after.CheckoutDisks[0] != before.CheckoutDisks[0] {
+		h.t.Errorf("the source's record: %+v, and it was %+v", after, before)
+	}
+	if up, upErr := h.engine.running(h.t.Context(), "run-a"); upErr != nil || up {
+		h.t.Errorf("the source: running %v, %v", up, upErr)
+	}
+}
+
 // noRescueLeft checks that the rescue VM is gone, unit and folder.
 func (h *rescueHarness) noRescueLeft() {
 	h.t.Helper()
@@ -182,8 +225,16 @@ func (h *rescueHarness) noRescueLeft() {
 	}
 }
 
+func noVisit(t *testing.T) func(context.Context, uint64) error {
+	return func(context.Context, uint64) error {
+		t.Error("the visit ran")
+		return nil
+	}
+}
+
 // TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts rescues a stopped
-// session VM: a VM with nothing of the session serves a copy of its
+// session VM: a VM of the rescue image with nothing of the session, in a
+// unit held to 1 GiB and to the rescue's time, serves a copy of its
 // checkout disk to the visit alone, for that run alone, and the source is
 // as it was afterwards.
 func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
@@ -193,8 +244,9 @@ func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	began := time.Now()
 	var visitCtx context.Context
-	err = h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", func(ctx context.Context, wake uint64) error {
+	err = h.rescue(t.Context(), func(ctx context.Context, wake uint64) error {
 		visitCtx = ctx
 		if wake != before.WakeCount || wake == 0 {
 			t.Errorf("the visit got wake %d, and the stopped VM's is %d", wake, before.WakeCount)
@@ -215,14 +267,11 @@ func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
 		// The source stays locked, and the lane taken, while the visit runs.
 		short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		defer cancel()
-		if startErr := h.engine.stop(short, "run-a", 0); !errors.Is(startErr, context.DeadlineExceeded) {
-			t.Errorf("a stop of the source during its rescue = %v, want it to wait", startErr)
+		if stopErr := h.engine.stop(short, "run-a", 0); !errors.Is(stopErr, context.DeadlineExceeded) {
+			t.Errorf("a stop of the source during its rescue = %v, want it to wait", stopErr)
 		}
-		second, cancelSecond := context.WithTimeout(t.Context(), 20*time.Millisecond)
-		defer cancelSecond()
-		again := h.rt.WithCheckoutRescue(second, "vm-run-a", func(context.Context, uint64) error { return nil })
-		if !errors.Is(again, context.DeadlineExceeded) || !strings.Contains(again.Error(), "the rescue that runs now") {
-			t.Errorf("a second rescue during the first = %v, want it to wait for the first", again)
+		if again := h.rescue(t.Context(), noVisit(t)); !errors.Is(again, ErrRescueBusy) {
+			t.Errorf("a second rescue during the first = %v, want ErrRescueBusy", again)
 		}
 
 		starts := h.rescueStarts()
@@ -247,18 +296,22 @@ func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
 		if i := slices.Index(args, "--cpus"); i < 0 || args[i+1] != "boot=1,nested=off" {
 			t.Errorf("the rescue VM's CPUs: %v", args)
 		}
-		if i := slices.Index(args, "--memory"); i < 0 || args[i+1] != "size=1488M,shared=on" {
+		// 696 MiB of guest leave the hypervisor and the monitor 328 MiB of
+		// the unit's 1024.
+		if i := slices.Index(args, "--memory"); i < 0 || args[i+1] != "size=696M,shared=on" {
 			t.Errorf("the rescue VM's memory: %v", args)
+		}
+		if !slices.Contains(props, "MemoryMax=1024M") || !slices.Contains(props, "MemorySwapMax=0") || !slices.Contains(props, "CPUQuota=100%") {
+			t.Errorf("the rescue VM's unit is not held to 1 GiB and one CPU: %v", props)
 		}
 		if len(starts[0].launch.Shares) != 0 || starts[0].launch.Home != nil {
 			t.Errorf("the rescue VM shares %v and serves home %v", starts[0].launch.Shares, starts[0].launch.Home)
 		}
-		reveal := starts[0].launch.Reveal
 		want := map[string]bool{
 			h.engine.dir("rescue"): true, h.base: false, "/k/vmlinux": false,
 			h.engine.path("rescue", recordFile): false, h.engine.path("rescue", launchFile): false, h.engine.path("rescue", helperImage): false,
 		}
-		for path, writable := range reveal {
+		for path, writable := range starts[0].launch.Reveal {
 			if w, ok := want[path]; !ok || w != writable {
 				t.Errorf("the rescue VM's unit sees %s, writable %v", path, writable)
 			}
@@ -267,12 +320,24 @@ func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
 		if len(want) != 0 {
 			t.Errorf("the rescue VM's unit does not see %v", want)
 		}
-		if !slices.Contains(props, "RuntimeMaxSec=600") || !slices.Contains(props, "CPUQuota=100%") {
-			t.Errorf("the rescue VM's unit has no lifetime of 10 minutes or CPU limit of one: %v", props)
+		// systemd ends the unit when the rescue's time is up: 10 minutes
+		// from its turn, not from the unit's start.
+		lifetime := time.Duration(-1)
+		for _, p := range props {
+			if ms, ok := strings.CutSuffix(strings.TrimPrefix(p, "RuntimeMaxSec="), "ms"); ok && strings.HasPrefix(p, "RuntimeMaxSec=") {
+				n, _ := strconv.Atoi(ms)
+				lifetime = time.Duration(n) * time.Millisecond
+			}
+		}
+		if left := 10*time.Minute - time.Since(began); lifetime <= 0 || lifetime > 10*time.Minute || lifetime < left-time.Second {
+			t.Errorf("the rescue VM's unit ends after %s, and %s of the rescue's 10 minutes are left: %v", lifetime, left, props)
 		}
 		rec, loadErr := h.engine.load("rescue")
 		if loadErr != nil {
 			t.Fatal(loadErr)
+		}
+		if rec.Kind != vmkind.Rescue || rec.Image != rescueImage || rec.Base.ID != "sha256:rescue" {
+			t.Errorf("the rescue VM is a %q VM of image %s, base %s", rec.Kind, rec.Image, rec.Base.ID)
 		}
 		if rec.session() || len(rec.Env)+len(rec.Mounts)+len(rec.Checkouts)+len(rec.Programs)+len(rec.SecretEnv)+len(rec.Serves) != 0 ||
 			rec.SetupScript != "" || rec.User != "" || rec.Command != nil || rec.State.Path+rec.Cache.Path+rec.Browser.Path != "" || rec.Net != offline {
@@ -284,6 +349,7 @@ func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.noRescueLeft()
+	h.sourceAsItWas(before)
 	if _, err = h.rt.Git(visitCtx, "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Errorf("Git under the visit's context after the rescue = %v, want ErrVMNotRunning", err)
 	}
@@ -304,35 +370,19 @@ func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
 		t.Errorf("the rescue VM's guest booted %d times and ran %d processes", len(g.boots), len(g.procs))
 	}
 	g.mu.Unlock()
-
-	if data, readErr := os.ReadFile(h.disk); readErr != nil || string(data) != "the session's work" {
-		t.Errorf("the source's checkout disk after the rescue = %q, %v", data, readErr)
-	}
-	after, err := h.engine.load("run-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.WakeCount != before.WakeCount || after.Boots != before.Boots || !after.Exited || after.CheckoutDisks[0].Checkout.Head != "c2" {
-		t.Errorf("the source's record after the rescue: %+v", after)
-	}
-	if up, upErr := h.engine.running(t.Context(), "run-a"); upErr != nil || up {
-		t.Errorf("the source after the rescue: running %v, %v", up, upErr)
-	}
 }
 
-// TestCheckoutRescueRefusesASourceThatIsNotStopped leaves a VM that runs,
-// lingers, is saved, has no recorded stop or still has processes as it
-// is, and starts no rescue VM for it.
-func TestCheckoutRescueRefusesASourceThatIsNotStopped(t *testing.T) {
-	visit := func(context.Context, uint64) error {
-		t.Error("the visit ran")
-		return nil
-	}
-	refused := func(t *testing.T, h *rescueHarness, id runtime.ID, want string) {
+// TestCheckoutRescueTriesNothingOnASourceItDoesNotProveStopped leaves a VM
+// that is no stopped session VM, or not proven one, as it is, starts no
+// rescue VM for it, and says which of the two it is.
+func TestCheckoutRescueTriesNothingOnASourceItDoesNotProveStopped(t *testing.T) {
+	refused := func(t *testing.T, h *rescueHarness, err, class error, want string) {
 		t.Helper()
-		err := h.rt.WithCheckoutRescue(t.Context(), id, visit)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("rescue = %v, want it refused: %s", err, want)
+		if !errors.Is(err, class) || !strings.Contains(err.Error(), want) {
+			t.Errorf("rescue = %v, want %v: %s", err, class, want)
+		}
+		if _, unreadable := errors.AsType[*UnreadableCheckoutError](err); unreadable || errors.Is(err, ErrRescueFailed) {
+			t.Errorf("rescue = %v, which reads as an attempt", err)
 		}
 		if len(h.rescueStarts()) != 0 {
 			t.Error("a rescue VM started")
@@ -341,22 +391,9 @@ func TestCheckoutRescueRefusesASourceThatIsNotStopped(t *testing.T) {
 			t.Errorf("the source's checkout disk = %q, %v", data, readErr)
 		}
 	}
-	edit := func(t *testing.T, h *rescueHarness, change func(*record)) {
-		t.Helper()
-		unlock := h.engine.lock("run-a")
-		defer unlock()
-		rec, err := h.engine.load("run-a")
-		if err != nil {
-			t.Fatal(err)
-		}
-		change(rec)
-		if err = h.engine.store(rec); err != nil {
-			t.Fatal(err)
-		}
-	}
 	t.Run("running", func(t *testing.T) {
 		h := newRescueHarness(t)
-		refused(t, h, "vm-run-a", "it runs")
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueIneligible, "runs")
 		if up, err := h.engine.running(t.Context(), "run-a"); err != nil || !up {
 			t.Errorf("the running source after the refusal: running %v, %v", up, err)
 		}
@@ -369,7 +406,7 @@ func TestCheckoutRescueRefusesASourceThatIsNotStopped(t *testing.T) {
 		if err := h.engine.stop(t.Context(), "run-a", 0); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, h, "vm-run-a", "it runs")
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueIneligible, "runs")
 		if up, err := h.engine.running(t.Context(), "run-a"); err != nil || !up {
 			t.Errorf("the lingering source after the refusal: running %v, %v", up, err)
 		}
@@ -377,111 +414,275 @@ func TestCheckoutRescueRefusesASourceThatIsNotStopped(t *testing.T) {
 	t.Run("saved", func(t *testing.T) {
 		h := newRescueHarness(t)
 		h.stopSource()
-		edit(t, h, func(rec *record) { rec.Saved = true })
-		refused(t, h, "vm-run-a", "it is saved")
+		h.edit(func(rec *record) { rec.Saved = true })
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueIneligible, "is saved")
+	})
+	t.Run("no checkout disk", func(t *testing.T) {
+		h := newRescueHarness(t)
+		h.stopSource()
+		h.edit(func(rec *record) { rec.CheckoutDisks = nil })
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueIneligible, "not a session VM with its checkouts on disks")
+	})
+	t.Run("no VM", func(t *testing.T) {
+		h := newRescueHarness(t)
+		for _, id := range []runtime.ID{"0123abcd", "vm-run-b"} {
+			refused(t, h, h.rt.WithCheckoutRescue(t.Context(), id, rescueImage, noVisit(t)), ErrRescueIneligible, "")
+		}
 	})
 	t.Run("no recorded stop", func(t *testing.T) {
 		h := newRescueHarness(t)
 		h.stopSource()
-		edit(t, h, func(rec *record) { rec.Exited = false })
-		refused(t, h, "vm-run-a", "no recorded stop")
+		h.edit(func(rec *record) { rec.Exited = false })
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueUnproven, "names no stop")
 	})
 	t.Run("processes left", func(t *testing.T) {
 		h := newRescueHarness(t)
 		h.units.lingers = true
 		h.stopSource()
-		refused(t, h, "vm-run-a", "still has processes")
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueUnproven, "still has processes")
 	})
-	t.Run("no checkout disk", func(t *testing.T) {
+	t.Run("a second base beside the disk", func(t *testing.T) {
 		h := newRescueHarness(t)
 		h.stopSource()
-		edit(t, h, func(rec *record) { rec.CheckoutDisks = nil })
-		refused(t, h, "vm-run-a", "not a session VM with its checkouts on disks")
+		if err := os.WriteFile(h.disk+".parked-0a.base", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueUnproven, "2 bases")
 	})
-	t.Run("not a VM", func(t *testing.T) {
+	t.Run("two checkouts on one disk", func(t *testing.T) {
 		h := newRescueHarness(t)
-		refused(t, h, "0123abcd", "only a session VM's checkouts")
+		h.stopSource()
+		h.edit(func(rec *record) {
+			second := rec.CheckoutDisks[0]
+			second.Target, second.Checkout.Key = "/extra", "run-a-x"
+			rec.CheckoutDisks = append(rec.CheckoutDisks, second)
+		})
+		refused(t, h, h.rescue(t.Context(), noVisit(t)), ErrRescueUnproven, "/extra")
+	})
+	t.Run("an image the machine lacks", func(t *testing.T) {
+		h := newRescueHarness(t)
+		h.stopSource()
+		// The session's own image is no rescue image unless the caller
+		// names it and the store holds it.
+		refused(t, h, h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", "aether/standard:1", noVisit(t)), ErrRescueImage, "aether/standard:1")
 	})
 }
 
-// TestCheckoutRescueLeavesNothingWhenItFails ends the rescue VM and keeps
-// the source as it was when the rescue VM's guest fails to boot, when the
-// visit fails, and when the rescue VM stops under the visit.
-func TestCheckoutRescueLeavesNothingWhenItFails(t *testing.T) {
-	unchanged := func(t *testing.T, h *rescueHarness) {
+// TestCheckoutRescueSaysWhatFailed removes the rescue VM and keeps the
+// source as it was whatever fails, and returns the visit's error only
+// when the rescue VM lasted the visit and was removed: a guest that could
+// not read the checkouts is told from a rescue VM that failed.
+func TestCheckoutRescueSaysWhatFailed(t *testing.T) {
+	stopped := func(t *testing.T) (*rescueHarness, *record) {
 		t.Helper()
-		h.noRescueLeft()
-		if data, err := os.ReadFile(h.disk); err != nil || string(data) != "the session's work" {
-			t.Errorf("the source's checkout disk = %q, %v", data, err)
+		h := newRescueHarness(t)
+		h.stopSource()
+		before, err := h.engine.load("run-a")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if base, err := os.ReadFile(h.base); err != nil || !bytes.Equal(base, []byte("the base")) {
-			t.Errorf("the source's base = %q, %v", base, err)
+		return h, before
+	}
+	visitFailed := errors.New("the archive refused the tree")
+	failed := func(t *testing.T, err error) {
+		t.Helper()
+		if _, unreadable := errors.AsType[*UnreadableCheckoutError](err); !errors.Is(err, ErrRescueFailed) || unreadable || errors.Is(err, visitFailed) {
+			t.Errorf("rescue = %v, want ErrRescueFailed alone", err)
 		}
 	}
-	t.Run("boot", func(t *testing.T) {
-		h := newRescueHarness(t)
-		h.stopSource()
-		h.harness.guest("rescue").bootError = "mount checkout run-a at /workspace: no such device"
-		err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", func(context.Context, uint64) error {
-			t.Error("the visit ran")
-			return nil
+	unreadable := func(t *testing.T, err error, wake uint64, said string) {
+		t.Helper()
+		got, ok := errors.AsType[*UnreadableCheckoutError](err)
+		if !ok || got.Wake != wake || wake == 0 || !strings.Contains(err.Error(), said) || errors.Is(err, ErrRescueFailed) {
+			t.Errorf("rescue = %v, want an UnreadableCheckoutError at wake %d that says %q", err, wake, said)
+		}
+	}
+	t.Run("a checkout disk the guest cannot mount", func(t *testing.T) {
+		h, before := stopped(t)
+		h.harness.guest("rescue").bootError = "mount checkouts: mount checkout run-a at /workspace: structure needs cleaning"
+		unreadable(t, h.rescue(t.Context(), noVisit(t)), before.WakeCount, "structure needs cleaning")
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
+	})
+	for name, bootError := range map[string]string{
+		"a guest without its root disk": guest.RootStep + ": no disk with serial root",
+		"a guest without its data disk": "mount checkouts: mount the data volume: no such device",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, before := stopped(t)
+			h.harness.guest("rescue").bootError = bootError
+			failed(t, h.rescue(t.Context(), noVisit(t)))
+			h.noRescueLeft()
+			h.sourceAsItWas(before)
 		})
-		if err == nil || !strings.Contains(err.Error(), "no such device") {
-			t.Errorf("rescue with a guest that failed to boot = %v", err)
-		}
-		unchanged(t, h)
+	}
+	t.Run("checkouts the git service refuses", func(t *testing.T) {
+		h, before := stopped(t)
+		h.guest.setupErr = status.Error(codes.FailedPrecondition, "set up checkouts: checkout run-a: open .git/HEAD: input/output error")
+		unreadable(t, h.rescue(t.Context(), noVisit(t)), before.WakeCount, "input/output error")
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
 	})
-	t.Run("visit", func(t *testing.T) {
-		h := newRescueHarness(t)
-		h.stopSource()
-		failed := errors.New("the archive refused the tree")
-		if err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", func(context.Context, uint64) error { return failed }); !errors.Is(err, failed) {
-			t.Errorf("rescue = %v, want the visit's error", err)
-		}
-		unchanged(t, h)
+	t.Run("a git service that fails", func(t *testing.T) {
+		h, before := stopped(t)
+		h.guest.setupErr = status.Error(codes.Internal, "out of memory")
+		failed(t, h.rescue(t.Context(), noVisit(t)))
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
 	})
-	t.Run("rescue VM stops", func(t *testing.T) {
-		h := newRescueHarness(t)
-		h.stopSource()
-		err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", func(ctx context.Context, _ uint64) error {
+	t.Run("a rescue VM that does not start", func(t *testing.T) {
+		h, before := stopped(t)
+		h.units.failNext = true
+		h.harness.guest("rescue").pingErr = errors.New("connection refused")
+		failed(t, h.rescue(t.Context(), noVisit(t)))
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
+	})
+	t.Run("the visit", func(t *testing.T) {
+		h, before := stopped(t)
+		if err := h.rescue(t.Context(), func(context.Context, uint64) error { return visitFailed }); err != visitFailed {
+			t.Errorf("rescue = %v, want the visit's own error", err)
+		}
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
+	})
+	t.Run("a rescue VM that stops under the visit", func(t *testing.T) {
+		h, before := stopped(t)
+		err := h.rescue(t.Context(), func(ctx context.Context, _ uint64) error {
 			if stopErr := h.units.Stop(context.Background(), unitName("rescue")); stopErr != nil {
 				t.Fatal(stopErr)
 			}
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
 			case <-time.After(10 * time.Second):
 				t.Error("the visit's context outlived the rescue VM")
-				return nil
 			}
+			return visitFailed
 		})
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("rescue whose VM stopped = %v", err)
+		failed(t, err)
+		if !strings.Contains(err.Error(), visitFailed.Error()) {
+			t.Errorf("rescue = %v, which does not say how the visit ended", err)
 		}
-		unchanged(t, h)
+		h.noRescueLeft()
+		h.sourceAsItWas(before)
 	})
-	t.Run("a rescue VM a server left", func(t *testing.T) {
+	t.Run("a caller that gives up under the visit", func(t *testing.T) {
+		for _, visitErr := range []error{visitFailed, nil} {
+			h, before := stopped(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			failed(t, h.rescue(ctx, func(ctx context.Context, _ uint64) error {
+				cancel()
+				<-ctx.Done()
+				return visitErr
+			}))
+			cancel()
+			h.noRescueLeft()
+			h.sourceAsItWas(before)
+		}
+	})
+	t.Run("a rescue VM that cannot be removed", func(t *testing.T) {
+		h, before := stopped(t)
+		for _, visitErr := range []error{visitFailed, nil} {
+			err := h.rescue(t.Context(), func(context.Context, uint64) error {
+				h.units.mu.Lock()
+				h.units.lingers = true
+				h.units.mu.Unlock()
+				return visitErr
+			})
+			failed(t, err)
+			if !strings.Contains(err.Error(), "still has processes") {
+				t.Errorf("rescue = %v, which does not say what kept the rescue VM", err)
+			}
+			h.sourceAsItWas(before)
+			h.units.mu.Lock()
+			h.units.lingers = false
+			h.units.mu.Unlock()
+			if err = os.RemoveAll(h.units.cgroup(unitName("rescue"))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The next rescue removes what that one left.
+		if err := h.rescue(t.Context(), func(context.Context, uint64) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		h.noRescueLeft()
+	})
+}
+
+// TestCheckoutRescueRemovesOnlyARescueVM removes what an earlier server
+// left under the rescue VM's name when it is a rescue VM's or an empty
+// folder, and leaves anything else there, with no rescue.
+func TestCheckoutRescueRemovesOnlyARescueVM(t *testing.T) {
+	left := func(h *rescueHarness, name string) string { return h.engine.path("rescue", name) }
+	write := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("an older copy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("a rescue VM", func(t *testing.T) {
 		h := newRescueHarness(t)
 		h.stopSource()
-		left := h.engine.path("rescue", "repo0.img")
-		if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+		write(t, left(h, "repo0.img"))
+		if err := h.engine.store(&record{Key: "rescue", Kind: vmkind.Rescue}); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(left, []byte("an older copy"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", func(context.Context, uint64) error {
-			if data, err := os.ReadFile(left); err != nil || string(data) != "the session's work" {
+		if err := h.rescue(t.Context(), func(context.Context, uint64) error {
+			if data, err := os.ReadFile(left(h, "repo0.img")); err != nil || string(data) != "the session's work" {
 				t.Errorf("the copy after a rescue VM a server left = %q, %v", data, err)
 			}
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+		h.noRescueLeft()
+		write(t, left(h, "repo0.img"))
+		if err := h.engine.store(&record{Key: "rescue", Kind: vmkind.Rescue}); err != nil {
 			t.Fatal(err)
 		}
 		h.engine.dropRescue(t.Context())
-		unchanged(t, h)
+		h.noRescueLeft()
+	})
+	t.Run("an empty folder", func(t *testing.T) {
+		h := newRescueHarness(t)
+		h.stopSource()
+		if err := os.Mkdir(h.engine.dir("rescue"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.rescue(t.Context(), func(context.Context, uint64) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		h.noRescueLeft()
+	})
+	t.Run("a folder with no record", func(t *testing.T) {
+		h := newRescueHarness(t)
+		h.stopSource()
+		write(t, left(h, "disk.img"))
+		err := h.rescue(t.Context(), noVisit(t))
+		if !errors.Is(err, ErrRescueFailed) || len(h.rescueStarts()) != 0 {
+			t.Errorf("rescue over a folder with no record = %v, after %d starts", err, len(h.rescueStarts()))
+		}
+		h.engine.dropRescue(t.Context())
+		if data, readErr := os.ReadFile(left(h, "disk.img")); readErr != nil || string(data) != "an older copy" {
+			t.Errorf("the folder with no record = %q, %v", data, readErr)
+		}
+	})
+	t.Run("a VM of another kind", func(t *testing.T) {
+		h := newRescueHarness(t)
+		h.stopSource()
+		if _, err := h.engine.create(t.Context(), "rescue", sessionSpec("rescue"), options{Kind: vmkind.Session}); err != nil {
+			t.Fatal(err)
+		}
+		err := h.rescue(t.Context(), noVisit(t))
+		if !errors.Is(err, ErrRescueFailed) || !strings.Contains(err.Error(), "not a rescue VM") || len(h.rescueStarts()) != 0 {
+			t.Errorf("rescue over a session VM of the rescue VM's name = %v, after %d starts", err, len(h.rescueStarts()))
+		}
+		h.engine.dropRescue(t.Context())
+		if rec, loadErr := h.engine.load("rescue"); loadErr != nil || rec.Kind != vmkind.Session {
+			t.Errorf("the session VM of the rescue VM's name = %+v, %v", rec, loadErr)
+		}
 	})
 }
