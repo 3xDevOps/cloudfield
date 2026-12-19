@@ -334,8 +334,9 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		}
 		if commits {
 			commitIn := func() error {
-				// The runtime stops in the guest a commit this limit cuts
-				// short, so the next try's does not run beside it.
+				// The runtime sends a kill to a commit this limit cuts
+				// short. A git of it that still runs holds the index's
+				// lock, on which the next try's commit fails and repeats.
 				bounded, cancel := context.WithTimeout(ctx, ender.limits.Commit)
 				defer cancel()
 				code, _, errOut, execErr := s.cfg.Runtime.Exec(bounded, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)

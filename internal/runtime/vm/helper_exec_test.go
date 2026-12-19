@@ -149,8 +149,8 @@ func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
 	}
 }
 
-// A command in a helper whose caller stops waiting is stopped in the
-// guest: it does not run on beside the caller's next.
+// A command in a helper whose caller stops waiting is sent a kill in the
+// guest.
 func TestACommandOfAHelperIsStoppedWhenItsCallerStopsWaiting(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))

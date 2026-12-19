@@ -2310,8 +2310,11 @@ The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a
 deadline and repeated when the deadline cut it short: `QuiesceHelper`,
 `Park`, `CopyHelperHome`, `RemoveHelper`. Finding the guest has 30 seconds
-and the commit one minute; the runtime kills in the guest a helper's
-command whose caller stopped waiting. A quiesce that fails is followed by a
+and the commit one minute; the runtime sends a kill to a helper's command
+whose caller stopped waiting, which ends the process the guest started for
+it and that process's shell. A git under the shell can finish the step it
+is in: a commit that runs beside it fails on git's lock of the index and
+is tried again. A quiesce that fails is followed by a
 thaw and never by a park. A file of the conversations the home refuses is
 left behind and named in a note on the run, with where the work is: on the
 run's branch in the parent's checkout, or under the ref `Park` kept it at.
