@@ -763,7 +763,9 @@ describe('summary row and columns', () => {
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Sessions that failed' })).getByRole('button', { name: /broke/ }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: failed.id } })
 
-    onTestFinished(() => useStore.setState({ singleKeyShortcuts: true }))
+    onTestFinished(() => {
+      useStore.setState({ singleKeyShortcuts: true })
+    })
     act(() => useStore.setState({ singleKeyShortcuts: false }))
     expect(screen.queryByText('next that needs you')).toBeNull()
   })
