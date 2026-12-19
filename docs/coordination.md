@@ -2456,8 +2456,10 @@ waits parked, as `subsession cancel` does: its work is saved, its sandbox
 released, its end time recorded, and `subsession fetch` still copies its
 commit. The parent gets no message for these ends. It stays under the parent
 and closes with it. While that success stands, `subsession start` answers
-`-32002` `session <id> reported success, which ends its subsessions; it can
-start one again once a message or a person wakes it`. A parent that reported
+`-32002` `session <id> reported success, which ended its subsessions, so none
+starts under it now; do the new work in this session and report again, or
+start a subsession once a message or a person sets this session working
+again`. A parent that reported
 success before 19 December 2026 keeps its subsessions open. Under a parent
 that completed without a success report and is not yet accepted, a subsession
 that reported stays under the parent and closes with it. Otherwise a

@@ -1258,6 +1258,10 @@ func TestALeadsSuccessEndsItsLiveSubsessions(t *testing.T) {
 		if !r.Status.Terminal() || r.FinishedAt == nil {
 			t.Fatalf("subsession %s is %s (%s), ended at %v; want it ended with an end time once its lead reported success", id, r.Status, r.Activity, r.FinishedAt)
 		}
+		out, err := h.svc.HandleAgent(h.ctx, lead.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+string(id)+`"}`))
+		if err != nil || out.(protocol.ChildFetchResult).Ref != "refs/remotes/children/"+string(id) {
+			t.Fatalf("fetch of ended subsession %s = %+v, %v; want its branch still fetched", id, out, err)
+		}
 	}
 	h.settle()
 	if len(h.mail.sent) != 0 {

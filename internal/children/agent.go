@@ -163,7 +163,7 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 		return protocol.ChildReceipt{}, rpcErr(method, err)
 	} else if succeeded {
 		return protocol.ChildReceipt{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: session %s reported success, which ends its subsessions; it can start one again once a message or a person wakes it", method, run)}
+			"%s: session %s reported success, which ended its subsessions, so none starts under it now; do the new work in this session and report again, or start a subsession once a message or a person sets this session working again", method, run)}
 	}
 	spec, perr := s.choose(ctx, p, req)
 	if perr != nil {
