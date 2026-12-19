@@ -957,9 +957,17 @@ func TestASubsessionPlacedBeforeTheStopDropsTheSizeChange(t *testing.T) {
 	if got, err := e.sched.SetRunSize(ctx, host, "", "mem-8", "the build needs more"); err != nil || got.Outcome != SizeAccepted {
 		t.Fatalf("the ask = %+v, %v", got, err)
 	}
-	if err := <-placed; err != nil {
-		t.Fatalf("the subsession's place: %v", err)
-	}
+	waitFor(t, "the subsession taking its place before the stop", func() bool {
+		select {
+		case err := <-placed:
+			if err != nil {
+				t.Fatalf("the subsession's place: %v", err)
+			}
+			return true
+		default:
+			return false
+		}
+	})
 	var op *store.SizeOp
 	waitFor(t, "the size change ended", func() bool {
 		ops := e.sizeOps(t, host)
