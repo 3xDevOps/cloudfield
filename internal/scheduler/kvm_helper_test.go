@@ -46,6 +46,8 @@ func (h kvmHelperVMs) HelperGit(ctx context.Context, host domain.RunID) (HelperG
 	return git, nil
 }
 
+func (h kvmHelperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
+
 func (h kvmHelperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string) error {
 	return h.vms.LinkHelperSockets(host, links)
 }

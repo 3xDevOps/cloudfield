@@ -44,6 +44,10 @@ type HelperRuntime interface {
 	// Attach reaches and whose end Wait reports. Every later process of
 	// the helper gets spec.Env over the VM's own environment.
 	StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error
+	// HostFrozen reports whether the record of host's VM reads its session
+	// as paused. A freeze is recorded before the guest is asked for it,
+	// and one that failed and could not be undone stays recorded.
+	HostFrozen(host domain.RunID) (bool, error)
 	// ForgetHelper drops what the runtime keeps of a removed helper.
 	ForgetHelper(id runtime.ID)
 	// HelperUser is the user host's session runs as, which a helper of it

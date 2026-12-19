@@ -276,12 +276,15 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	down := asleep || entry.exitObserved
 	paused := entry.paused
 	shares := entry.sharesVMLocked()
+	// A hold that is live now: the disk guard's or an operator's.
+	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
-	if shares && !down && !paused && cid != "" && intent.Failures+intent.Unsaved > 0 {
+	if shares && !down && !(paused && held) && cid != "" && intent.Failures+intent.Unsaved > 0 {
 		// A VM that stopped while this end waited for its next try left
 		// no exit on record: the run was the end's by then. A stop the
 		// runtime confirms sends the end through the boot, as the end of
-		// any session whose VM stopped.
+		// any session whose VM stopped. A paused VM is asked too, as the
+		// resume of one that stopped fails for ever.
 		probe, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
 		st, err := s.cfg.Runtime.Wait(probe, cid)
 		cancel()
@@ -290,7 +293,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			down, frozen = true, true
 		}
 	}
-	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused) {
+	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
 		return
 	}
 	if intent.Disk && cid != "" && !asleep && !frozen && !helper {

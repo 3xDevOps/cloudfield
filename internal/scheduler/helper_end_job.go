@@ -25,7 +25,7 @@ const heldEndRetry = 30 * time.Second
 // helper's work is committed by a process in it: a paused VM that holds a
 // helper is resumed for as long as their ends take, and paused again for
 // the session's own.
-func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, paused bool) bool {
+func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, paused, held bool) bool {
 	if paused && cid != "" {
 		slots, err := s.helpersOf(ctx, entry.runID)
 		if err != nil {
@@ -35,13 +35,11 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 		if len(slots) == 0 {
 			return true
 		}
-		s.mu.Lock()
-		person := entry.personPaused && !entry.diskHeld && s.heldLocked(entry.runID) == nil
-		s.mu.Unlock()
-		if !person {
-			// Only a person's pause is lifted for the ends. A session that
-			// an operator, its provider or the disk guard holds stays as
-			// it is, and its end waits for the hold to lift.
+		if held {
+			// A pause is lifted for the ends unless a hold is live now. A
+			// session that an operator, its provider or the disk guard
+			// holds stays as it is, and its end waits for the hold to
+			// lift. A hold that was dropped keeps no end.
 			s.updateEnd(entry, func(i *endIntent) {
 				i.RemoveError = "The session is on hold, and the subsessions beside it are ended in its sandbox, which would run for that: its end waits for the hold to lift."
 				i.RetryAt = s.cfg.Now().Add(heldEndRetry)
@@ -60,8 +58,15 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 		}
 		ended := s.endHelpersOf(ctx, entry, intent, false)
 		if err = s.cfg.Runtime.Pause(ctx, cid); err != nil {
-			// The sandbox runs, so it is not recorded as paused.
-			s.setPaused(entry, false)
+			// A sandbox that runs is not recorded as paused. A freeze that
+			// failed and could not be undone leaves one its VM's record
+			// reads as paused: the entry stays paused for the next try,
+			// which resumes it.
+			if hr := s.cfg.Helpers; hr == nil {
+				s.setPaused(entry, false)
+			} else if frozen, readErr := hr.HostFrozen(entry.runID); readErr != nil || !frozen {
+				s.setPaused(entry, false)
+			}
 			if ended {
 				s.retryEnd(entry, fmt.Errorf("pause the sandbox again after the ends of the subsessions beside the session: %w", err))
 			}

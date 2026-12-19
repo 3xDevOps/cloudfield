@@ -645,25 +645,54 @@ func TestAPausedSessionsEndResumesItsSandboxToEndItsSubsession(t *testing.T) {
 	}
 }
 
-// Only a person's pause is lifted for the ends of the subsessions beside
-// a session: one the disk guard or an operator holds stays as it is, and
-// its end waits without spending its tries.
+// A pause is lifted for the ends of the subsessions beside a session
+// unless a hold is live: a session the disk guard or an operator holds
+// stays as it is, and its end waits without spending its tries. Once the
+// hold is dropped, as the guard drops its own for a session that ends, the
+// end goes on.
 func TestAHeldSessionsEndWaitsForTheHoldToLift(t *testing.T) {
 	t.Parallel()
-	for name, hold := range map[string]func(*Scheduler, *supervised){
-		"the disk guard": func(_ *Scheduler, e *supervised) { e.personPaused, e.diskHeld = false, true },
-		"an operator":    func(s *Scheduler, e *supervised) { s.operatorHolds[e.runID] = store.RunHold{} },
+	for name, hold := range map[string]struct {
+		actor      domain.MemberID
+		hold, lift func(*testing.T, *Scheduler, *supervised)
+	}{
+		"the disk guard": {
+			hold: func(_ *testing.T, s *Scheduler, e *supervised) {
+				s.mu.Lock()
+				e.diskHeld = true
+				s.mu.Unlock()
+			},
+			lift: func(t *testing.T, s *Scheduler, _ *supervised) { s.releaseHeldVMs(t.Context()) },
+		},
+		"an operator": {
+			actor: "person",
+			hold: func(_ *testing.T, s *Scheduler, e *supervised) {
+				s.mu.Lock()
+				s.operatorHolds[e.runID] = store.RunHold{}
+				s.mu.Unlock()
+			},
+			lift: func(_ *testing.T, s *Scheduler, e *supervised) {
+				s.mu.Lock()
+				delete(s.operatorHolds, e.runID)
+				s.mu.Unlock()
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, rt, vms, parent, child := withHelper(t)
-			if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+			pausedHostsAnswerNothing(rt, vms)
+			actor := hold.actor
+			if actor != "" {
+				actor = e.member.ID
+			}
+			if err := e.sched.Pause(t.Context(), parent.ID, actor); err != nil {
 				t.Fatal(err)
 			}
 			e.sched.mu.Lock()
 			entry := e.sched.runs[parent.ID]
-			hold(e.sched, entry)
 			e.sched.mu.Unlock()
+			hold.hold(t, e.sched, entry)
 			resumes := 0
 			rt.mu.Lock()
 			rt.resumeHook = func() { resumes++ }
@@ -683,7 +712,63 @@ func TestAHeldSessionsEndWaitsForTheHoldToLift(t *testing.T) {
 			if end == nil || end.Failures != 0 || end.Unsaved != 0 || end.RetryAt.IsZero() || !strings.Contains(end.RemoveError, "waits for the hold to lift") {
 				t.Fatalf("the session's end = %+v, want one that waits for the hold and has spent no try", end)
 			}
+
+			hold.lift(t, e.sched, entry)
+			if end = e.endAgain(t, parent.ID); end != nil {
+				t.Fatalf("the session's end after the hold was dropped = %+v, want the session ended", end)
+			}
+			if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; resumes != 1 || !slices.Equal(got, want) {
+				t.Fatalf("%d resumes and guest calls %v after the hold was dropped; want one resume and %v", resumes, got, want)
+			}
 		})
+	}
+}
+
+// A sandbox whose pause after the ends failed, and whose VM's record still
+// reads paused, stays recorded as paused: the next try resumes it and ends
+// the subsession the first could not.
+func TestASandboxWhoseRecordReadsPausedAfterAFailedPauseIsResumedByTheNextTry(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	pausedHostsAnswerNothing(rt, vms)
+	if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, made int) error {
+		if call == "park "+tree && made == 0 {
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	// The freeze is recorded, and fails with no thaw that undoes it.
+	rt.mu.Lock()
+	rt.pauseErr = errors.New("runtime: the guest did not answer the freeze or the thaw")
+	rt.pauseHook = func() {
+		c := rt.byName(string(parent.ID))
+		c.mu.Lock()
+		c.state = "paused"
+		c.mu.Unlock()
+	}
+	rt.mu.Unlock()
+
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	e.sched.mu.Lock()
+	paused := e.sched.runs[parent.ID].paused
+	e.sched.mu.Unlock()
+	if slot := e.slot(t, child.ID); !paused || slot.State != store.HelperEnding {
+		t.Fatalf("paused = %v and slot = %+v; want the session recorded as paused, as its VM's record reads, with its subsession's end unfinished", paused, slot)
+	}
+	rt.mu.Lock()
+	rt.pauseErr, rt.pauseHook = nil, nil
+	rt.mu.Unlock()
+	if end := e.endAgain(t, parent.ID); end != nil {
+		t.Fatalf("the session's end after its next try = %+v, want the session ended", end)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %+v, want removed", slot)
 	}
 }
 

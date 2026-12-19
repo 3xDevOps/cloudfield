@@ -54,6 +54,8 @@ func (h helperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 
 func (h helperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
 
+func (h helperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
+
 func (h helperVMs) HelperUser(ctx context.Context, host domain.RunID) (int, int, error) {
 	return h.vms.HelperUser(ctx, host)
 }

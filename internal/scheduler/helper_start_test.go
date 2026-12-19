@@ -83,6 +83,15 @@ func (f *fakeHelperVMs) StartHelperMain(_ context.Context, id runtime.ID, spec r
 	return nil
 }
 func (f *fakeHelperVMs) ForgetHelper(runtime.ID) {}
+func (f *fakeHelperVMs) HostFrozen(host domain.RunID) (bool, error) {
+	c := f.rt.byName(string(host))
+	if c == nil {
+		return false, runtime.ErrNotFound
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state == "paused", nil
+}
 func (f *fakeHelperVMs) HelperUser(context.Context, domain.RunID) (int, int, error) {
 	return 1000, 1000, nil
 }

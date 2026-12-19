@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -127,9 +128,19 @@ func TestASessionWhoseVMCannotBootClosesItsSubsessionsPlace(t *testing.T) {
 
 // A session's end that waits to try again, and whose VM stops meanwhile,
 // finds on its next try that the VM stopped and boots it to end the
-// subsession beside it.
+// subsession beside it. So does the end of a session a person had paused,
+// which pauses its sandbox again for the wait.
 func TestAWaitingEndWhoseVMStoppedBootsItOnItsNextTry(t *testing.T) {
 	t.Parallel()
+	for _, paused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("paused=%v", paused), func(t *testing.T) {
+			t.Parallel()
+			waitingEndBootsAStoppedVM(t, paused)
+		})
+	}
+}
+
+func waitingEndBootsAStoppedVM(t *testing.T, paused bool) {
 	e, vr, vms := newHelperVMEnv(t)
 	parent := e.launchACP(t, "lead the work")
 	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
@@ -137,6 +148,11 @@ func TestAWaitingEndWhoseVMStoppedBootsItOnItsNextTry(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.opened(t, child.ID)
+	if paused {
+		if err = e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tree := string(child.ID)
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, made int) error {
