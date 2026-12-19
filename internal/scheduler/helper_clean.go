@@ -25,6 +25,8 @@ const (
 	helperCleanHandedReason = "its parent's agent had read its report"
 	helperCleanReportReason = "nobody had read its report for an hour"
 
+	helperCleanedConversation = "it was kept in this subsession's home in the sandbox of session %s, whose home has the copy made of it; this subsession's next sandbox is its own"
+
 	helperCleanedNote = "Removed this subsession's tree from the sandbox of session %s: %s. Its next message starts it again in a sandbox of its own, on its published branch."
 )
 

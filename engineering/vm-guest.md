@@ -2458,10 +2458,11 @@ two steps:
    published. That checkout lasts as long as the session's end keeps it.
    The release's next try finds the row `removed`.
 
-The release also clears the conversation the run records, with the note
-an Isolated session's lost conversation gets: the agent kept it in the
-helper's home, which went with the helper. The row is then `removed`, the
-place free, and the run open with no sandbox (`sandbox_released_at`) and
+The release also clears the conversation the run records and notes why:
+the agent kept it in the helper's home, which `CopyHelperHome` copied
+into the session's, and the subsession's next sandbox is its own. The
+row is then `removed`, the place free, and the run open with no sandbox
+(`sandbox_released_at`) and
 no helper on its record. It is still its parent's subsession: no outcome
 is written and the parent waits on. A message sent once the release is
 done is held for the agent the next sandbox starts.
