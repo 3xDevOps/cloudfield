@@ -638,10 +638,12 @@ lacks ([A kept checkout](failure-handling.md#a-kept-checkout)), are not in that 
 the details say why, as does the CLI. **Publish again** only appears if
 there is a branch to retry.
 
-A parent's `aether-internal subsession fetch` of an ended subsession
-publishes the checkout of the branch it fetches as cleanup does, without
-waiting for the next try, and fails with that publish's error while it
-cannot.
+When an ended subsession keeps a checkout, the parent's
+`aether-internal subsession fetch` tries to publish it immediately and
+reports any publish error. If Cloudfield [released the subsession from a
+saved tree](failure-handling.md#a-kept-checkout), fetch uses the commit
+recorded at release. If the branch moved or was deleted, fetch looks in
+the subsession's private archive. It fails if the commit is unavailable.
 
 A session's end, and the hourly pass after it, remove a checkout only once
 the session's branch holds its HEAD, among the other checks of [A kept

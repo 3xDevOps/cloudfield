@@ -2659,8 +2659,9 @@ that reported its result.
    ([How a session ends](#how-a-session-ends)): it commits what changed as
    `wip: <task>`, publishes each branch, checks for work a commit cannot
    carry, removes the sandbox, and deletes each checkout whose branch holds
-   all its work ([A kept checkout](#a-kept-checkout)). A sleeping VM is
-   booted without its agent for the commit. Before it deletes a checkout it
+   all its work ([A kept checkout](#a-kept-checkout)). Cloudfield can commit
+   a verified saved tree without booting a sleeping VM. Otherwise it boots
+   the VM without its agent for the commit. Before it deletes a checkout it
    captures an evidence packet of it, which stays the session's evidence if
    the session is closed before it has a sandbox again: that close has no
    checkout left to capture.
@@ -3601,6 +3602,15 @@ saved branches:
 - what was staged when Cloudfield committed the session's files, when the
   commit holds something else. The next checkout has that tree at
   `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
+
+With both `carry-git-work` and `durable-commits` on, Cloudfield can save
+a session VM's working files as a Git tree in that archive while the
+session is frozen. Saving leaves the index and branch unchanged. If the VM
+has stayed asleep and Cloudfield verifies every checkout and the state
+disk, it can make the release commit from the saved tree without booting
+the VM. If the branch moved or was deleted, the commit stays in the
+private archive. After **Resume**, use `git for-each-ref refs/carried/`
+to find the saved `HEAD` and staged tree.
 
 The server keeps the checkout if the stash log has more than 256 entries,
 or if a linked worktree is inside the checkout and `git-view` is off.
