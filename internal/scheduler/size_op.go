@@ -59,7 +59,7 @@ type sizeAsk struct {
 	room string
 }
 
-const sizeSharedVM = "the session shares its VM with a subsession; a restart would stop it; ask again after the subsession has ended"
+const sizeSharedVM = "a subsession shares this VM; try again after it ends to avoid stopping it"
 
 // sizeVerdict is the answer to a sizeAsk. Until is when a too_soon ends.
 type sizeVerdict struct {

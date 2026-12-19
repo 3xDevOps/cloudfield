@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -892,5 +893,100 @@ func TestAServerRestartGoesOnWithASizeChangeWhoseVMStopped(t *testing.T) {
 			})
 			waitFor(t, "the one prompt", func() bool { return len(c.messagesOf(run)) == 1 })
 		})
+	}
+}
+
+// placesBeforeStop is a store in which something takes place after a size
+// change was judged and before its stop is recorded.
+type placesBeforeStop struct {
+	store.Store
+	place func()
+}
+
+func (s *placesBeforeStop) AdvanceSizeOp(ctx context.Context, id string, from, to store.SizeOpState, detail string, at time.Time) (*store.SizeOp, error) {
+	if from == store.SizeOpPending && to == store.SizeOpStopping {
+		s.place()
+	}
+	return s.Store.AdvanceSizeOp(ctx, id, from, to, detail, at)
+}
+
+// A subsession that takes a place in the session's VM after a size change
+// was judged, before the VM stops, ends the change: nothing stops, the
+// session keeps its size and its claim, and the subsession its place.
+func TestASubsessionPlacedBeforeTheStopDropsTheSizeChange(t *testing.T) {
+	t.Parallel()
+	var helper domain.RunID
+	var host domain.RunID
+	var db *store.DB
+	placed := make(chan error, 1)
+	e, sr, c := sizeEnv(t, "mem-8", func(cfg *Config) {
+		cfg.HelperSlots = cfg.Store.(store.HelperSlotStore)
+		cfg.Store = &placesBeforeStop{Store: cfg.Store, place: func() {
+			_, err := db.PlaceHelper(context.Background(), helper, host, 0, "a", 4, time.Now().UTC())
+			placed <- err
+		}}
+	})
+	ctx := t.Context()
+	db = e.db
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	host = e.runOf(t, cid)
+	beside := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Mode: domain.LaunchTUI, Status: domain.RunQueued}
+	if err := e.db.CreateRun(ctx, beside); err != nil {
+		t.Fatal(err)
+	}
+	helper = beside.ID
+	// The session took mem-4 an hour ago.
+	then := e.sched.cfg.Now().Add(-time.Hour)
+	held := &store.SizeOp{RunID: host, WorkspaceID: e.ws.ID, FromSize: launchSize, FromMemory: sizeBase, ToSize: "mem-4", ToMemory: 4 << 30, ByAgent: true, Reason: "the build needs it", CreatedAt: then}
+	if err := e.db.CreateSizeOp(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.AdvanceSizeOp(ctx, held.ID, store.SizeOpPending, store.SizeOpStopping, "", then); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.AdvanceSizeOp(ctx, held.ID, store.SizeOpStopping, store.SizeOpStarting, "", then); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.CompleteSizeOp(ctx, held.ID, false, then); err != nil {
+		t.Fatal(err)
+	}
+	standing := sr.HostMemory(4 << 30)
+	sr.set(func() { sr.limits[cid] = 4 << 30 })
+	e.sched.setSizeClaim(cid, standing)
+
+	if got, err := e.sched.SetRunSize(ctx, host, "", "mem-8", "the build needs more"); err != nil || got.Outcome != SizeAccepted {
+		t.Fatalf("the ask = %+v, %v", got, err)
+	}
+	if err := <-placed; err != nil {
+		t.Fatalf("the subsession's place: %v", err)
+	}
+	var op *store.SizeOp
+	waitFor(t, "the size change ended", func() bool {
+		ops := e.sizeOps(t, host)
+		i := slices.IndexFunc(ops, func(o *store.SizeOp) bool { return o.ToSize == "mem-8" })
+		if i < 0 {
+			return false
+		}
+		op = ops[i]
+		return op.State.Ended()
+	})
+	if op.State != store.SizeOpDropped || op.Detail != SizeRunning+": a subsession shares this VM; try again after it ends to avoid stopping it" {
+		t.Fatalf("the operation ended as %+v, want dropped for the subsession", op)
+	}
+	if limit, _ := sr.MemoryLimit(ctx, cid); limit != 4<<30 || containerState(e.container(t, host)) != "running" || e.memorySaved(host) != 0 {
+		t.Fatalf("limit %d, container %s; want the VM running untouched at mem-4", limit, containerState(e.container(t, host)))
+	}
+	waitFor(t, "the standing claim kept and the restart's given up", func() bool {
+		return e.sizeClaim(cid) == uint64(standing) && !e.sched.sizeReserved(cid, 0)
+	})
+	if slot, err := e.db.GetHelperSlot(ctx, helper); err != nil || slot.Host != host || slot.State != store.HelperStarting {
+		t.Fatalf("the subsession's place = %+v, %v; want it kept", slot, err)
+	}
+	if now, err := e.db.HeldSizeOp(ctx, host); err != nil || now.ID != held.ID {
+		t.Fatalf("the size the session holds = %+v, %v; want mem-4 still", now, err)
+	}
+	waitFor(t, "the one prompt", func() bool { return len(c.messagesOf(host)) == 1 })
+	if msg := c.messagesOf(host)[0]; !strings.Contains(msg, "a subsession shares this VM; try again after it ends to avoid stopping it. Nothing stopped: it keeps mem-4.") {
+		t.Fatalf("the prompt = %q", msg)
 	}
 }

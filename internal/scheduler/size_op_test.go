@@ -44,7 +44,7 @@ func TestJudgeSize(t *testing.T) {
 		"a declared run": {ask: ask(func(a *sizeAsk) { a.terminalWait = true }), outcome: SizeRunning},
 		"a declared run comes before the admin's line": {ask: ask(func(a *sizeAsk) { a.terminalWait, a.want = true, "mem-48" }),
 			outcome: SizeRunning},
-		"a subsession runs in the session's VM": {ask: ask(func(a *sizeAsk) { a.sharedVM = true }), outcome: SizeRunning, detail: "shares its VM with a subsession"},
+		"a subsession runs in the session's VM": {ask: ask(func(a *sizeAsk) { a.sharedVM = true }), outcome: SizeRunning, detail: "a subsession shares this VM; try again after it ends to avoid stopping it"},
 		"the setup script runs":                 {ask: ask(func(a *sizeAsk) { a.setupRunning = true }), outcome: SizeSetupRunning},
 		"an agent whose conversation would not come back": {ask: ask(func(a *sizeAsk) { a.cannotResume = "this agent has no resume command" }),
 			outcome: SizeCannotResume, detail: "no resume command"},
