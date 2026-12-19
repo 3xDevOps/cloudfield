@@ -106,6 +106,9 @@ func releaseImageTag(buildVersion string) string {
 // DefaultAddr with the Docker runtime and all port forwards denied.
 type Config struct {
 	Operator *operator.Policy
+	// OperatorMembership is operator-membership: operator.sock answers
+	// POST /v1/membership.
+	OperatorMembership bool
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
 	DataDir        string

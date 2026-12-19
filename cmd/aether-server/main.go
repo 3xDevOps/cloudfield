@@ -367,6 +367,7 @@ type serveOptions struct {
 	config               map[string]string
 	dataDir              *string
 	operatorFile         *string
+	operatorMembership   *bool
 	durableCommits       *bool
 	addr                 *string
 	webPort              *int
@@ -421,6 +422,7 @@ type serveOptions struct {
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
 	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
+	o.operatorMembership = fs.Bool("operator-membership", false, "answer POST /v1/membership on operator.sock with one account's role and revision; needs -operator-file")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
 	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
@@ -562,6 +564,9 @@ func serve(args []string) error {
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
 	}
+	if *o.operatorMembership && *o.operatorFile == "" {
+		return errors.New("-operator-membership needs -operator-file: the lookup answers only for the operator file's team")
+	}
 	if *o.sharedHelpers && (*o.helpersPerVM < 1 || *o.helpersPerVM > 64) {
 		return fmt.Errorf("-helpers-per-vm %d: want a number from 1 to 64", *o.helpersPerVM)
 	}
@@ -677,6 +682,7 @@ func serve(args []string) error {
 		RunPidsLimit:         int64(*o.runPids),
 		RunDiskBytes:         *o.runDisk,
 		UsageMetrics:         *o.usageMetrics,
+		OperatorMembership:   *o.operatorMembership,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,
