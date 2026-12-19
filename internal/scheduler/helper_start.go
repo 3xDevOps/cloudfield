@@ -527,11 +527,11 @@ func (s *Scheduler) endLeftStart(ctx context.Context, run domain.RunID) {
 	if err == nil && slot.State == store.HelperStarting {
 		err = s.endHelperOfEnded(ctx, run)
 	} else if err == nil && hr != nil {
-		ctx, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+		reach, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
 		defer cancel()
 		var g HelperGuest
-		if g, err = hr.HelperGuest(ctx, slot.Host); err == nil {
-			err = g.QuiesceHelper(ctx, guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation})
+		if g, err = hr.HelperGuest(reach, slot.Host); err == nil {
+			err = g.QuiesceHelper(reach, guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation})
 		}
 	}
 	if err != nil {
