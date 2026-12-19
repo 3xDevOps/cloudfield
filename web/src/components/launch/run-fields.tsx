@@ -195,7 +195,8 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, chips
 }) {
   const id = useId()
   const headless = mode === 'headless'
-  const offersImages = Boolean(images) && mode === 'acp'
+  const characters = [...task].length
+  const lines = task.split('\n').length
   const imageNote = headless
     ? `A Background session cannot take images: its task is text only and it takes no input after it starts.${images ? ' Enhanced attaches images to the task.' : ''}`
     : images
@@ -203,24 +204,30 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, chips
       : "The task takes text only. Paste images into the session's message box once it starts."
   return (
     <>
-      {shared && <Callout tone="neutral" role="status" title={shared} />}
+      {shared && (
+        <Callout tone="neutral" role="status" title={shared}>
+          {characters} {characters === 1 ? 'character' : 'characters'}, {lines} {lines === 1 ? 'line' : 'lines'}. Nothing runs until you choose Launch.
+        </Callout>
+      )}
       <div className="flex min-w-0 flex-col gap-1.5">
-        <label htmlFor={id} className="sr-only">Task</label>
+        {/* New session names the box by its placeholder and says in its footer why Launch is off. */}
+        <Label htmlFor={id} className={cn(tools && 'sr-only')}>Task</Label>
         <TaskBox
           id={id}
-          aria-describedby={headless ? `${id}-help` : undefined}
+          aria-describedby={headless && !tools ? `${id}-help` : undefined}
           className={shared ? 'max-h-none' : 'max-h-80'}
           autoFocus={autoFocus}
           readOnly={disabled}
           required={headless}
           value={task}
           onTask={onTask}
-          images={offersImages ? images : undefined}
+          images={images}
+          imagesOff={mode !== 'acp'}
           imageNote={imageNote}
           chips={chips}
           tools={tools}
         />
-        {headless && <p id={`${id}-help`} className="px-3 text-ui-sm text-muted">Required in Background mode.</p>}
+        {headless && !tools && <p id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</p>}
       </div>
     </>
   )
@@ -289,11 +296,13 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
   )
 }
 
-/** The composer's text box: chips and images over the text, the tools row under it. */
-function TaskBox({ onTask, images, imageNote, chips, tools, className, ...props }: React.ComponentProps<'textarea'> & {
+/** The composer's text box: chips and images over the text, the tools row under it. With `imagesOff` the box takes no
+ * images and Attach stays in place, off, with `imageNote` as the reason. */
+function TaskBox({ onTask, images: offered, imagesOff, imageNote, chips, tools, className, ...props }: React.ComponentProps<'textarea'> & {
   value: string
   onTask: (task: string) => void
   images?: LaunchImages
+  imagesOff: boolean
   imageNote: string
   chips?: React.ReactNode
   tools?: React.ReactNode
@@ -327,6 +336,7 @@ function TaskBox({ onTask, images, imageNote, chips, tools, className, ...props 
       observer.disconnect()
     }
   }, [props.value, textSize])
+  const images = imagesOff ? undefined : offered
   const thumbs = images && images.images.length > 0
   return (
     <div
@@ -362,8 +372,10 @@ function TaskBox({ onTask, images, imageNote, chips, tools, className, ...props 
       />
       <div className="px-3 empty:hidden"><DictationNotice textarea={textarea} /></div>
       <div className="flex min-w-0 items-start gap-0.5 px-1.5 pt-1 pb-1.5">
-        {images && <LaunchImageButton images={images} disabled={Boolean(props.readOnly)} />}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{tools}</div>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
+          {offered && <LaunchImageButton images={offered} refusal={imagesOff ? imageNote : undefined} disabled={Boolean(props.readOnly)} />}
+          {tools}
+        </div>
         <DictationButton textarea={textarea} onInsert={onTask} />
       </div>
       {images?.error && <p role="alert" className="px-3 pb-2 text-ui-sm text-state-failed">{images.error}</p>}

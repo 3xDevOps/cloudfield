@@ -863,6 +863,15 @@ describe('new run', () => {
     expect(retry).toEqual(first)
   })
 
+  it('opens a draft that continues a branch with More options open, and names the start in its row', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, launchDraft: draft({ start: { name: 'orders', continue: true } }) })
+    await open({ options: false })
+    const more = screen.getByRole('button', { name: /^More options/ })
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Separate checkout. No automatic push.')).toBeDefined()
+    expect(more.textContent).toContain('on orders')
+  })
+
   it('requires a fresh selection for a PR draft missing its repository', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, launchDraft: draft({ start: { number: 42 } }) })
     await open()
@@ -977,6 +986,13 @@ describe('new run', () => {
   const url = 'https://linear.app/acme/issue/ENG-123'
   const eng123 = { identifier: 'ENG-123', url }
   const eng9 = { identifier: 'ENG-9', url: 'https://linear.app/acme/issue/ENG-9' }
+
+  it('says how long shared text is and that nothing runs until Launch', async () => {
+    useStore.getState().openLaunchWithTask('hi')
+    await open()
+    const notice = screen.getByText('Shared from another app: review it before launching').closest('[role="status"]')!
+    expect(notice.textContent).toContain('2 characters, 1 line. Nothing runs until you choose Launch.')
+  })
 
   it('launches from a Linear issue with its URL passed explicitly and no shared-text notice', async () => {
     useStore.getState().openLaunchWithTask('ENG-123 Fix rounding', eng123)
@@ -1716,7 +1732,7 @@ describe('new run', () => {
     expect(screen.getByLabelText('Task').hasAttribute('aria-describedby')).toBe(false)
     expect(screen.getByText('closes and keeps the draft')).toBeDefined()
     await pickMode('Background')
-    expect(screen.getByText('Required in Background mode.')).toBeDefined()
+    expect(screen.queryByText('Required in Background mode.')).toBeNull()
     expect(launchButton().disabled).toBe(true)
     // The footer says why Launch is off, in the place of the Esc hint.
     expect(screen.getByText('A Background session needs a task.')).toBeDefined()
@@ -2414,6 +2430,19 @@ describe('login', () => {
     expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('login')
   })
 
+  it('points a phone to the Login above More options once the picked login is gone', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
+    render(<PaletteDialogs />)
+    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
+    setTask('on work')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [logins[0]!, logins[2]!] })
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    expect(await screen.findByText('Pick another login.')).toBeDefined()
+  })
+
   it('offers turning automatic changes off and saving it with only your own account', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open()
@@ -2796,10 +2825,12 @@ describe('images', () => {
     await open()
     const user = userEvent.setup()
     await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
+    // Attach stays in its place, off, so the pills beside it never move.
     await pickMode('Background')
-    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Attach images' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.queryByRole('list', { name: 'Attached images' })).toBeNull()
     await pickMode('Standard')
-    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Attach images' }).getAttribute('aria-disabled')).toBe('true')
     await user.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
     expect(takeLaunchImages(run().id)).toEqual([])

@@ -58,7 +58,8 @@ export function useLaunchImages(): LaunchImages {
   }
 }
 
-export function LaunchImageButton({ images, disabled }: { images: LaunchImages; disabled?: boolean }) {
+/** `refusal` keeps the button in place, off, and says why the launch takes no images. */
+export function LaunchImageButton({ images, refusal, disabled }: { images: LaunchImages; refusal?: string; disabled?: boolean }) {
   const input = useRef<HTMLInputElement>(null)
   return (
     <>
@@ -80,10 +81,11 @@ export function LaunchImageButton({ images, disabled }: { images: LaunchImages; 
         size="icon"
         variant="ghost"
         label="Attach images"
-        hint="Attach, paste or drop images"
+        hint={refusal ?? 'Attach, paste or drop images'}
         className="size-7.5"
+        aria-disabled={refusal ? true : undefined}
         disabled={disabled || images.images.length >= maxAttachments}
-        onClick={() => input.current?.click()}
+        onClick={() => !refusal && input.current?.click()}
       >
         <Plus />
       </Button>

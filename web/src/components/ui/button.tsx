@@ -1,5 +1,6 @@
 import { cva } from 'class-variance-authority'
 import * as React from 'react'
+import { Kbd } from '@/components/ui/kbd'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip } from '@/components/ui/tooltip'
 import { cn, focusRing } from '@/lib/utils'
@@ -77,12 +78,18 @@ export function Button({ className, variant, size, label, hint, busy, onClick, c
   return tip ? <Tooltip content={tip}>{button}</Tooltip> : button
 }
 
-// A leading element with no children of its own (an icon, a logo, a mark) gives its place to the spinner.
+// A leading element with no children of its own (an icon, a logo, a mark) gives its place to the spinner; without one,
+// a trailing keycap does, and keeps its width under it.
 function Busy({ children }: { children: React.ReactNode }) {
-  const [first, ...rest] = React.Children.toArray(children)
-  const icon = React.isValidElement<{ children?: unknown }>(first) && first.props.children === undefined
+  const parts = React.Children.toArray(children)
+  const [first] = parts
+  const last = parts.at(-1)
   const spinner = <Spinner className="text-current" />
-  return icon ? <>{spinner}{rest}</> : <>{spinner}{first}{rest}</>
+  if (React.isValidElement<{ children?: unknown }>(first) && first.props.children === undefined) return <>{spinner}{parts.slice(1)}</>
+  if (parts.length > 1 && React.isValidElement(last) && last.type === Kbd) {
+    return <>{parts.slice(0, -1)}<span className="grid place-items-center *:[grid-area:1/1]"><span className="invisible">{last}</span>{spinner}</span></>
+  }
+  return <>{spinner}{parts}</>
 }
 
 export { buttonVariants }

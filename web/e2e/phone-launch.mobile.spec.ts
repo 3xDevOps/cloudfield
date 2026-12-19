@@ -71,7 +71,7 @@ test('a shared prompt fills + New without launching and leaves the address', asy
 
   const sheet = page.getByRole('dialog', { name: 'New session' })
   await expect(sheet.getByLabel('Task')).toHaveValue('hi')
-  await expect(sheet.getByRole('status').filter({ hasText: 'Shared from another app: review it before launching' })).toBeVisible()
+  await expect(sheet.getByRole('status').filter({ hasText: 'Shared from another app' })).toContainText('2 characters, 1 line')
   // Launch could start a session now; none starts until it is tapped.
   await expect(sheet.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled()
   await page.waitForTimeout(2000)

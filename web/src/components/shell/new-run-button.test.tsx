@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { toast } from 'sonner'
-import { NewSessionButton, SplitNewRun } from '@/components/shell/new-run-button'
+import { NewSessionButton, ResumeDraftButton, SplitNewRun } from '@/components/shell/new-run-button'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
@@ -149,7 +149,7 @@ it('leaves subsessions to the server when it cannot set them per session', async
   expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('children')
 })
 
-it('offers a draft kept by Escape beside New session, and opens it again', () => {
+it('offers a draft kept by Escape on its own line in the sidebar and beside New session in the top bar, and opens it again', () => {
   useStore.setState({
     paletteDialog: null,
     launchDraft: {
@@ -157,7 +157,12 @@ it('offers a draft kept by Escape beside New session, and opens it again', () =>
       permission: 'default', childRuns: '', limits: { cpus: '', memory: '', pids: '' }, harness: 'claude', mode: 'acp', model: '', effort: '', task: 'half written',
     },
   })
-  render(<NewSessionButton />)
+  const { rerender } = render(<NewSessionButton />)
+  expect(screen.queryByRole('button', { name: 'Resume new session draft' })).toBeNull()
+  rerender(<NewSessionButton compact />)
+  expect(screen.getByRole('button', { name: 'Resume new session draft' })).toBeDefined()
+  rerender(<ResumeDraftButton />)
+  expect(screen.getByRole('button', { name: 'Resume new session draft' }).textContent).toBe('Resume new session draft')
   fireEvent.click(screen.getByRole('button', { name: 'Resume new session draft' }))
   expect(useStore.getState().paletteDialog).toBe('launch')
   expect(screen.queryByRole('button', { name: 'Resume new session draft' })).toBeNull()

@@ -3,7 +3,7 @@ import { AssistantButton } from '@/components/assistant/button'
 import { PanelLeft, Search } from '@/components/icons'
 import { OwnerFilter } from '@/components/owner-filter'
 import { focusView } from '@/components/shell/center-view'
-import { NewSessionButton } from '@/components/shell/new-run-button'
+import { NewSessionButton, ResumeDraftButton } from '@/components/shell/new-run-button'
 import { AccountMenu, SidebarFooter, UpdateNotice } from '@/components/shell/sidebar-footer'
 import { runRowSelector, SidebarRuns } from '@/components/shell/sidebar-runs'
 import { WaitingLaunches } from '@/components/waiting-launch'
@@ -266,6 +266,7 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
         <NewSessionButton />
         <AssistantButton variant="secondary" className="size-(--row-height)" />
       </div>
+      <ResumeDraftButton className="-mt-1 mb-2.5" />
       <WaitingLaunches narrow />
       <div className="mt-1.5 flex h-8 shrink-0 items-center justify-between gap-2 pl-1.5">
         <p className="truncate text-eyebrow text-icon-faint">Sessions</p>

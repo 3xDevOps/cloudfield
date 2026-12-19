@@ -40,7 +40,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
   const choose = (item: Branch, keep: boolean) => {
     onChange({ name: item.name, workspace: item.workspace, continue: keep })
   }
-  const label = pr ? `Continue #${pr.number}` : `${continuing ? 'on' : 'from'} ${name ?? 'workspace default'}`
+  const label = startLabel(start, defaultBranch)
   const head = pr?.head_branch && `${pr.head_repository ? `${pr.head_repository}:` : ''}${pr.head_branch}`
   const target = pr?.repository ? `${pr.repository}:${pr.base_branch}` : pr?.base_branch
   const preview = pr ? `${label}${head ? ` ${head} → ${target}` : ''}` : `${label}${source?.workspace ? ' (workspace)' : ''}`
@@ -94,6 +94,12 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
       )}
     </div>
   )
+}
+
+/** The starting point in words: "from main", "on orders" or "Continue #12". */
+export function startLabel(start: BranchStart | undefined, defaultBranch?: string): string {
+  if (start && 'number' in start) return `Continue #${start.number}`
+  return `${start?.continue ? 'on' : 'from'} ${start?.name ?? defaultBranch ?? 'workspace default'}`
 }
 
 function BranchSearch({ workspaceID, defaultBranch, onBranch, onPR }: {

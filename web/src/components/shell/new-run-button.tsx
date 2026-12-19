@@ -21,17 +21,29 @@ export function NewSessionButton({ compact = false }: { compact?: boolean }) {
   const blocked = useStore((s) => launchBlocked(s.linkStatus))
   const openDialog = useStore((s) => s.openPaletteDialog)
   const singleKeys = useStore((s) => s.singleKeyShortcuts)
-  const collapsedDraft = useStore((s) => s.launchDraft !== null && s.paletteDialog !== 'launch')
   if (!canLaunch({ cap, role })) return null
   return (
     <>
       <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={() => openDialog('launch')} compact={compact} />
-      {collapsedDraft && (
-        <Button variant="secondary" size="icon" label="Resume new session draft" className={compact ? 'size-7' : 'size-(--row-height)'} onClick={() => openDialog('launch')}>
-          <FilePen />
-        </Button>
-      )}
+      {compact && <ResumeDraftButton compact />}
     </>
+  )
+}
+
+/** In the sidebar it takes a line of its own, so New session keeps its label down to the narrowest sidebar. */
+export function ResumeDraftButton({ compact = false, className }: { compact?: boolean; className?: string }) {
+  const kept = useStore((s) => s.launchDraft !== null && s.paletteDialog !== 'launch')
+  const openDialog = useStore((s) => s.openPaletteDialog)
+  if (!kept) return null
+  return compact ? (
+    <Button variant="secondary" size="icon" label="Resume new session draft" className="size-7" onClick={() => openDialog('launch')}>
+      <FilePen />
+    </Button>
+  ) : (
+    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pl-2.25', className)} onClick={() => openDialog('launch')}>
+      <FilePen className="size-3.75" />
+      <span className="truncate">Resume new session draft</span>
+    </Button>
   )
 }
 

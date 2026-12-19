@@ -561,8 +561,8 @@ logins**. Each row shows its method and any remaining ChatGPT usage.
 **Replace API key** changes the saved key. Confirm either replacement or
 **Remove** on the login you chose.
 
-In **New session**, choose your own account and Codex, then choose the
-name under **Login**. New sessions start with **Default login** unless
+In **New session**, choose Codex, open **More options**, choose your own
+account, then choose the name under **Login**. New sessions start with **Default login** unless
 you choose a private login. On a phone, **New session** in **Private Codex
 logins** opens the launch dialog. **Login** is above **More options**.
 Standard, Enhanced and Background can use a private login even when the

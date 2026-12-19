@@ -742,7 +742,8 @@ workspace, the agents that ran in it, and anything that read its timeline.
 ### Working on branches
 
 A workspace's base is a default, not a merge requirement. In **New session**,
-select the branch to search branches and open GitHub pull requests. For a
+open **More options** and select the starting point to search branches and
+open GitHub pull requests. For a
 mirrored repository, **Workspace** identifies a branch stored on Cloudfield,
 not a branch fetched from the source. Two branches can have the same name.
 
@@ -1304,7 +1305,7 @@ automatic login with usage left, after the requested account's own logins and,
 when your account is among the fallback accounts, your own. `--fallback` lists
 the other accounts; the requested account's own logins stay candidates. In the
 launch dialog, **Fallback → Fall back to another account** (with several logins
-of your own, the **Move to another login or account when one runs out** switch)
+of your own, the **Move to another login or account when one runs out** box)
 turns it off and lists
 **Fallback accounts**, which you untick or reorder; an account a launch could
 not run on reads **Skipped:** and the reason. Your own account with no login

@@ -189,11 +189,12 @@ Write the task, pick agent, model, mode and workspace, launch.
 - **Offers above the task:** the newest closed draft as a neutral [callout](surfaces.md#banners-and-callouts) with
   Restore and Discard, the older ones behind "2 more closed drafts"; a Linear issue or a Needs you follow-up offered
   while a draft is open ("Use ENG-9 instead", "Keep the draft"); text shared from another app ("Shared from another
-  app: review it before launching").
+  app: review it before launching") with its size and "Nothing runs until you choose Launch."
 - **Task box:** the [composer](chat.md#the-composer) shell, holding the text box, the note slot and More options. In
   the text box, the linked issue ("ENG-123 will be linked", with Unlink) and attached images sit as 30px chips above
-  the text. The text is `text-prose` and grows to 320px. The tools row under it holds Attach (+, Enhanced only), then
-  the pickers as pills ([forms.md](forms.md#selects-and-comboboxes)), then Dictate at the trailing end:
+  the text. The text is `text-prose` and grows to 320px. The tools row under it holds Attach (+, off outside Enhanced
+  with the reason as its tooltip, so the pills never move), then the pickers as pills
+  ([forms.md](forms.md#selects-and-comboboxes)), wrapping under +, then Dictate at the trailing end:
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after
     launch", "Signed out" in `--state-warning`). The list shows every installed agent with its state at the right,
     those that cannot launch off, then custom (Server-defined) and Install more agents….
@@ -211,8 +212,9 @@ Write the task, pick agent, model, mode and workspace, launch.
 - **More options,** the tray at the foot of the shell: a 40px row with a live summary of what differs from a plain
   launch, joined by ` / `: the access level ("Default access", Root access in `--state-warning` with its triangle),
   permission prompts other than Default, whose account, the picked login, "Billed per use" with `Coins` when the
-  launch can start on or move to a login billed per use, a typed branch name, extra repos ("+1 repo"), session limits
-  and a changed Subsessions. Folded by default; it opens itself when the server refuses the branch name. Inside, in
+  launch can start on or move to a login billed per use, a starting point other than the default ("on orders",
+  "Continue #12"), a typed branch name, extra repos ("+1 repo"), session limits and a changed Subsessions. Folded by
+  default; it opens itself when the server refuses the branch name and for a restored draft with a starting point. Inside, in
   groups split by a `--seam` line: the starting point and New branch name (Optional); Account, Login with "Move to
   another login when one runs out", Fallback and Save as default; Permission as
   [choice cards](forms.md#radios-and-choice-cards) that keep their consequence, and Permission prompts; Subsessions
@@ -220,10 +222,11 @@ Write the task, pick agent, model, mode and workspace, launch.
 - **Footer:** at the leading end "`Esc` closes and keeps the draft" with a fine pointer; in its place, the reason
   Launch is off ("A Background session needs a task.", "Reading accounts…"), then "Launching…" and, after 5 seconds,
   "Still waiting for the server…". At the trailing end Cancel (Delete draft, `danger`, for a reopened draft) and
-  **Launch** with its `⌘Enter` keycap; busy, Launch keeps its label beside a spinner. On a phone Launch fills the row
-  and the sheet's close keeps the draft.
+  **Launch** with its `⌘Enter` keycap; busy, Launch keeps its label and width, with a spinner in its keycap's place.
+  On a phone Launch fills the row and the sheet's close keeps the draft.
 - **Closing:** Esc or a click on the scrim keeps a form with a task, images or a launch in flight as the current
-  draft; **Resume new session draft** (`FilePen`) then sits beside New session in the sidebar or the top bar. A blank
+  draft; **Resume new session draft** (`FilePen`) then takes its own line under New session in the sidebar, or sits beside
+  it in the top bar. A blank
   form is dropped, remembering the agent, mode and model.
 - **Failed:** a failed callout under the shell with the server's words, the setup script's output, the adopt command,
   Sign in again for a signed-out login, or the sessions that hold a sandbox with Free sandbox.

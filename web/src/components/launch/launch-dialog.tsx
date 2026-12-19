@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
 import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
-import { BranchPicker } from '@/components/launch/branch-picker'
+import { BranchPicker, startLabel } from '@/components/launch/branch-picker'
 import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
 import { agentLabel } from '@/components/launch/modes'
@@ -186,7 +186,8 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
   const [branchRefused, setBranchRefused] = useState(false)
-  const [optionsOpen, setOptionsOpen] = useState(false)
+  // A draft that starts from a branch or pull request opens with its starting point and its warnings in view.
+  const [optionsOpen, setOptionsOpen] = useState(() => Boolean(restored?.start))
   const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
   const [holdingFreed, setHoldingFreed] = useState(false)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
@@ -662,6 +663,7 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
       <span key="billing" className="inline-flex shrink-0 items-center gap-1"><Coins aria-hidden className="size-3.5" />Billed per use</span>
     ),
     codex.pick && <span key="codex" className="truncate">{codex.pick.name}</span>,
+    start && <span key="start" className="truncate">{startLabel(start, defaultBranch)}</span>,
     !continuing && branch.trim() && <code key="branch" className="truncate font-code">{branch.trim()}</code>,
     reposOffered && pickedExtras.length > 0 && <span key="repos" className="shrink-0">+{pickedExtras.length} {pickedExtras.length === 1 ? 'repo' : 'repos'}</span>,
     limitsOffered && parseLimits(limits).limits && limitsText(parseLimits(limits).limits ?? {}) && <span key="limits" className="truncate">{limitsText(parseLimits(limits).limits ?? {})}</span>,
@@ -678,7 +680,7 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
     : dictating ? 'Stop dictating to launch.'
     : listMatters && ownRead === null ? 'Waiting for your logins…'
     : loginWait === 'unread' ? 'Read your logins again to launch.'
-    : loginWait === 'gone' || codex.blocked ? 'Pick another login under More options.'
+    : loginWait === 'gone' || codex.blocked ? (phone ? 'Pick another login.' : 'Pick another login under More options.')
     : null
   const launchDisabled = launching || blocked !== null
 
@@ -740,7 +742,7 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           {offers}
-          <div className="flex min-w-0 flex-col rounded-composer bg-soft ring-1 ring-seam ring-inset">
+          <div className="flex min-w-0 flex-col rounded-composer bg-soft ring-1 ring-seam">
             <TaskField
               mode={mode}
               task={task}
