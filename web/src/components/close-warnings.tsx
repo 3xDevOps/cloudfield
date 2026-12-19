@@ -228,7 +228,7 @@ export function CloseConfirmation() {
   if (!pending || !run) return null
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) dismiss() }}>
-      <AlertDialogContent {...returnFocus} className="max-w-[min(480px,calc(100%-2rem))]">
+      <AlertDialogContent {...returnFocus} size="md">
         <AlertDialogHeader className="min-w-0">
           <AlertDialogTitle>Close this session anyway?</AlertDialogTitle>
           <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>

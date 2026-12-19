@@ -156,7 +156,7 @@ export function ShortcutsDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
-        className="max-h-[calc(100dvh-2rem)] max-w-[min(680px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0"
+        className="max-w-[min(680px,calc(100%-48px))] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0"
         onCloseAutoFocus={returnFocus.onCloseAutoFocus}
         onOpenAutoFocus={(event) => {
           returnFocus.onOpenAutoFocus()

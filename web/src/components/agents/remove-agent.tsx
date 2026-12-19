@@ -58,6 +58,7 @@ export function RemoveAgent({ agent, client, onRemoved, focusAfterRemoval, onClo
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            variant="danger"
             disabled={busy}
             onClick={(event) => {
               event.preventDefault()

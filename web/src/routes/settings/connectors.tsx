@@ -704,6 +704,7 @@ function Connectors({ client }: { client: Api }) {
           description={confirming.connector.notice?.state === 'retired'
             ? `Its address is retired, so its calls already fail there. Removing it in ${confirming.connector.client_name} does not revoke it here.`
             : `Its next call fails, and ${confirming.connector.client_name} asks you to connect again${signsIn(confirming.connector) ? '' : ' with a new code'}. Removing it in ${confirming.connector.client_name} does not revoke it here.`}
+          tone="danger"
           action="Revoke"
           pending="Revoking…"
           onConfirm={async () => {

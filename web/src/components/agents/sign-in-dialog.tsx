@@ -389,13 +389,14 @@ export function SignInSheet({ children, onClose, codex, saving }: { children: Re
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
       <DialogContent
+        size="lg"
         showCloseButton={!saving}
         aria-describedby={undefined}
         className={cn(
           'flex flex-col',
           codex
-            ? 'md:max-w-3xl max-md:has-[[data-sign-in-terminal]]:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:has-[[data-sign-in-terminal]]:max-h-none max-md:has-[[data-sign-in-terminal]]:rounded-none max-md:has-[[data-sign-in-terminal]]:border-0 max-md:has-[[data-sign-in-terminal]]:pt-[calc(1rem+var(--safe-top))]'
-            : 'sm:max-w-xl sm:has-[[data-sign-in-terminal]]:max-w-3xl max-md:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:pt-[calc(1rem+var(--safe-top))]',
+            ? 'max-md:has-[[data-sign-in-terminal]]:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:has-[[data-sign-in-terminal]]:max-h-none max-md:has-[[data-sign-in-terminal]]:rounded-none max-md:has-[[data-sign-in-terminal]]:pt-[calc(1rem+var(--safe-top))]'
+            : 'max-md:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:max-h-none max-md:rounded-none max-md:pt-[calc(1rem+var(--safe-top))]',
         )}
       >
         {children}

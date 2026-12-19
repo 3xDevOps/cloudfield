@@ -37,10 +37,7 @@ export function RunCommandConfirmation({
   const at = run.branch ? confirmation.body.indexOf(run.branch) : -1
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <AlertDialogContent
-        className="max-w-[min(420px,calc(100%-2rem))]"
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmation.title}</AlertDialogTitle>
           <AlertDialogDescription className="flex flex-col gap-1">
@@ -58,7 +55,7 @@ export function RunCommandConfirmation({
         <AlertDialogFooter>
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}
           <AlertDialogCancel className={focusRingShown}>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>
+          <AlertDialogAction variant={confirmation.danger && 'danger'} onClick={onConfirm}>
             {confirmation.action}
           </AlertDialogAction>
         </AlertDialogFooter>

@@ -49,7 +49,7 @@ export function MemberAccessDialog({ client, member, access, onChanged, onClose 
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md" {...returnFocus}>
+      <DialogContent {...returnFocus}>
         <DialogHeader>
           <DialogTitle>{member.display_name}&apos;s workspaces</DialogTitle>
           <DialogDescription>Check each workspace {member.display_name} can use. Each change is saved at once.</DialogDescription>

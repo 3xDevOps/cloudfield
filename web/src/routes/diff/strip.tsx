@@ -93,7 +93,7 @@ export function SummaryStrip({
             </MenuItem>
           ))}
           {files.length > menuFiles && (
-            <MenuLabel>{(files.length - menuFiles).toLocaleString('en-US')} more files are not listed.</MenuLabel>
+            <MenuLabel className="text-ui-sm">{(files.length - menuFiles).toLocaleString('en-US')} more files are not listed.</MenuLabel>
           )}
         </MenuContent>
       </Menu>

@@ -71,7 +71,7 @@ export function useModeSwitch(run: RunRecord, agent: AgentTerminal, entry: Agent
 
   const dialog = confirming && (
     <AlertDialog open onOpenChange={(open) => { if (!open) setConfirming(false) }}>
-      <AlertDialogContent className="max-w-[min(420px,calc(100%-2rem))]">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Switch to {modeLabel[target]}?</AlertDialogTitle>
           <AlertDialogDescription>{whatHappens[target]}</AlertDialogDescription>

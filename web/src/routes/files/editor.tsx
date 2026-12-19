@@ -387,6 +387,7 @@ export function FileEditor({
         <Confirm
           title="Discard your edits?"
           description={<>Your unsaved edits to <span className="font-code text-text">{path}</span> are discarded and the file on disk opens.</>}
+          tone="danger"
           action="Discard edits"
           onConfirm={async () => {
             setComparing(null)

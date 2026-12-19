@@ -83,7 +83,8 @@ export interface Command {
   disabled?: boolean
   /** Set on irreversible verbs; every surface confirms before running them. */
   /** `stopsChildren` marks a verb that also stops the run's unfinished child runs. */
-  confirm?: { title: string; body: string; action: string; stopsChildren?: boolean }
+  /** `danger`: the action loses something, so it and its menu item draw in the failed colour. */
+  confirm?: { title: string; body: string; action: string; stopsChildren?: boolean; danger?: true }
   /** The state the verb's success certainly sets; the runner shows it before the server answers. */
   predict?: () => Prediction
   /** The server answers only once the change is done, which can outlast the deadline, so the prediction waits for that answer. */
@@ -496,6 +497,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
           (canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap) ? 'Resume starts a new sandbox on that branch.' : 'The session cannot be resumed.'),
         action: 'Kill session',
         stopsChildren: true,
+        danger: true,
       },
       perform: (d) => d.api.runKill(id),
     })
@@ -512,6 +514,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         body: 'The session, transcript, and coordination records will be removed from Cloudfield.',
         action: 'Delete session',
         stopsChildren: true,
+        danger: true,
       },
       // Over another verb's pending prediction it waits for the server instead.
       predict: ctx.predicting ? undefined : () => ({ runID: id, removed: true }),

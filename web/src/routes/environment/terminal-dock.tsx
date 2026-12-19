@@ -631,6 +631,7 @@ export function TerminalDock({
             <AlertDialogFooter>
               <AlertDialogCancel disabled={resetting}>Cancel</AlertDialogCancel>
               <AlertDialogAction
+                variant="danger"
                 onClick={(event) => {
                   event.preventDefault()
                   void resetEnvironment()

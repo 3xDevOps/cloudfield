@@ -164,11 +164,11 @@ export function PaletteBody({
       key={value}
       value={value}
       onSelect={() => go('run', { runId: run.id })}
-      className="items-start py-1"
+      className="items-start py-1.25"
     >
       <StatusMark tone={stateTone[state]} mark={stateMark[state]} className="mx-0.5 mt-0.75" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{runLabel(run)}</span>
+        <span className="block truncate font-medium text-text">{runLabel(run)}</span>
         <span className="block truncate text-ui-sm text-muted">
           {workspaces[run.workspace_id]?.name ?? 'Workspace'} · {run.start_pr && `#${run.start_pr.number} · `}{branchLabel(run) || 'No branch'}
         </span>

@@ -48,7 +48,7 @@ export function WorkspaceEnvironmentImport({ current, onAdd, onClose }: {
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-w-[min(560px,calc(100%-2rem))]" {...returnFocus}>
+      <DialogContent size="lg" {...returnFocus}>
         <DialogHeader>
           <DialogTitle>Import .env</DialogTitle>
           <DialogDescription>

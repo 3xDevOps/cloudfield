@@ -768,7 +768,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         }}
         onEscapeKeyDown={(event) => { event.preventDefault(); collapse() }}
         onInteractOutside={(event) => event.preventDefault()}
-        className={cn(surface, 'relative grid h-full w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-clip rounded-none border-y-0 border-l-0 p-4 pt-[calc(1rem+var(--safe-top))] shadow-dialog outline-none')}
+        className={cn(surface, 'relative grid h-full w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-clip rounded-none p-4 pt-[calc(1rem+var(--safe-top))] shadow-dialog outline-none')}
       >
         <DialogHeader>
           <DialogTitle>New session</DialogTitle>

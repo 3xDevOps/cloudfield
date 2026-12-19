@@ -74,7 +74,7 @@ export function DiscardDialog() {
 
   return (
     <AlertDialog open onOpenChange={(open) => !open && !busy && close()}>
-      <AlertDialogContent {...returnFocus} className="max-h-[calc(100dvh-2rem)] max-w-[min(520px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto]">
+      <AlertDialogContent {...returnFocus} size="md" className="grid-rows-[auto_minmax(0,1fr)_auto]">
         <AlertDialogHeader className="min-w-0">
           <AlertDialogTitle>Discard this session’s kept checkout?</AlertDialogTitle>
           {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}
@@ -106,6 +106,7 @@ export function DiscardDialog() {
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}
           <AlertDialogCancel className={focusRingShown} disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            variant="danger"
             disabled={busy || !held?.length}
             onClick={(event) => {
               event.preventDefault()

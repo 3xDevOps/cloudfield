@@ -560,7 +560,7 @@ export function AssistantPanel() {
           side="right"
           showCloseButton={false}
           aria-describedby={undefined}
-          className="w-full rounded-none border-l-0 pl-[env(safe-area-inset-left)]"
+          className="w-full rounded-none pl-[env(safe-area-inset-left)]"
           onOpenAutoFocus={(event) => {
             if (!textarea.current) return
             event.preventDefault()

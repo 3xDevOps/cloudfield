@@ -160,7 +160,7 @@ export function PRFeedback({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="md:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>Pull request #{pr.number}</DialogTitle>
           <DialogDescription className="break-words">

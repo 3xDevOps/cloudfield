@@ -23,8 +23,13 @@ import { SignInScreen } from '@/routes/onboarding/sign-in'
 
 // The phone tab bar's height includes the bottom inset.
 const toastOffset = {
+  bottom: 'calc(20px + var(--phone-tabs-height, env(safe-area-inset-bottom)))',
+  right: 'calc(20px + env(safe-area-inset-right))',
+}
+const toastPhoneOffset = {
   bottom: 'calc(8px + var(--phone-tabs-height, env(safe-area-inset-bottom)))',
-  right: 'calc(8px + env(safe-area-inset-right))',
+  left: 'calc(16px + env(safe-area-inset-left))',
+  right: 'calc(16px + env(safe-area-inset-right))',
 }
 
 const continueKey = 'aether.server-too-old-continued'
@@ -137,10 +142,9 @@ export function App() {
       theme={theme}
       expand={false}
       visibleToasts={4}
-      gap={4}
       // Sonner uses `mobileOffset` under 600px and its own default without one.
       offset={toastOffset}
-      mobileOffset={toastOffset}
+      mobileOffset={toastPhoneOffset}
     />
   )
 

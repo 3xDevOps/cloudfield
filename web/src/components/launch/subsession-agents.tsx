@@ -96,7 +96,7 @@ export function SubsessionAgents({ settings, id, disabled, client = api }: { set
         </Button>
       </MenuTrigger>
       <MenuContent align="end" className="w-80">
-        <MenuLabel>
+        <MenuLabel className="text-ui-sm">
           Subsessions may use
           <span className="block font-normal">Applies to all your sessions</span>
         </MenuLabel>

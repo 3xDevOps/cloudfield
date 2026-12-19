@@ -135,7 +135,7 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction onClick={() => patchFeedback(run.id, { notes: [], logs: [], error: undefined })}>Discard</AlertDialogAction>
+            <AlertDialogAction variant="danger" onClick={() => patchFeedback(run.id, { notes: [], logs: [], error: undefined })}>Discard</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

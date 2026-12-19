@@ -92,8 +92,11 @@ test('callouts and badges share one tone palette', () => {
     </>,
   )
   const { text, soft } = toneClasses('failed')
-  expect(screen.getByText('Push refused').className).toContain(text)
-  expect(screen.getByText('The remote rejected the branch.').closest('[data-slot="callout"]')?.className).toContain(soft)
+  // The tone shows in the icon tile, the wash and the ring; the sentence stays in the text colour.
+  expect(screen.getByText('Push refused').className).not.toContain(text)
+  const tile = screen.getByText('The remote rejected the branch.').closest('[data-slot="callout"]')!.querySelector('[data-slot="icon-tile"]')!
+  expect(tile.className).toContain(soft)
+  expect(tile.className).toContain(text)
   expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
   expect(screen.getByText('Failed').className).toContain(soft)
   expect(screen.getByText('3 sessions').className).toContain('bg-soft')

@@ -61,7 +61,7 @@ export function AttachDialog({ member, onClose }: { member: Member; onClose: () 
   const returnFocus = useReturnFocus()
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md" {...returnFocus}>
+      <DialogContent {...returnFocus}>
         <DialogHeader>
           <DialogTitle>Attach a GitHub account to {member.display_name}</DialogTitle>
           <DialogDescription>

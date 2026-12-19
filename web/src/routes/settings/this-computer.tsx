@@ -302,6 +302,7 @@ function ResetSection({ client }: { client: Api }) {
               <Code>{cli} logout</Code> first to avoid that.
             </>
           )}
+          tone="danger"
           action="Clear local state"
           pending="Clearing…"
           onConfirm={() => client.localLinkReset()}

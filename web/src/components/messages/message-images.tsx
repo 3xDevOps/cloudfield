@@ -284,7 +284,7 @@ export function ImageDialog({ url, name, imageID, gallery = false, refocus = fal
       <DialogContent
         showCloseButton={false}
         overlayClassName="bg-scrim-strong"
-        className="inset-0 h-dvh max-h-none w-auto max-w-none translate-x-0 translate-y-0 grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:max-w-none max-md:border-0 max-md:p-0"
+        className="inset-0 h-dvh max-h-none w-auto max-w-none translate-x-0 translate-y-0 grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden rounded-none bg-transparent p-0 shadow-none max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:max-w-none max-md:p-0"
         onKeyDown={(event) => {
           keys.current?.(event)
           // Zoomed in, the arrows scroll the picture instead.

@@ -123,7 +123,7 @@ export function ReviewBar({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction onClick={() => patchReview(key, { comments: [], error: undefined })}>Discard</AlertDialogAction>
+            <AlertDialogAction variant="danger" onClick={() => patchReview(key, { comments: [], error: undefined })}>Discard</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

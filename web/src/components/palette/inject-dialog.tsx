@@ -84,7 +84,7 @@ export function InjectDialog() {
 
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent {...returnFocus} className="max-h-[calc(100dvh-2rem)] max-w-[min(520px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
+      <DialogContent {...returnFocus} className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
         <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
           <DialogTitle>Send a message to the agent</DialogTitle>
           <DialogDescription>

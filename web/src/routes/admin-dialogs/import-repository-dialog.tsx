@@ -86,7 +86,7 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[min(640px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+    <DialogContent size="lg" className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
       <DialogHeader><DialogTitle>Import repository</DialogTitle><DialogDescription>Create a workspace from a Git URL, then review the commit for new sessions. No local clone needed.</DialogDescription></DialogHeader>
       <form id="import-repository" className="min-h-0 space-y-3 overflow-y-auto px-1" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <fieldset disabled={busy || !!result?.created || uncertain} className="space-y-3">

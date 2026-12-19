@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
   Menu,
@@ -192,20 +193,39 @@ test.each([
   expect(dialog.className).toContain(animation)
 })
 
-test('an alert dialog focuses Cancel and paints its action as danger', async () => {
+test('an alert dialog focuses Cancel; its action is ink unless it loses something', async () => {
   render(
     <AlertDialog open>
       <AlertDialogContent>
         <AlertDialogTitle>Kill session</AlertDialogTitle>
         <AlertDialogDescription>The agent stops at once.</AlertDialogDescription>
         <AlertDialogCancel>Cancel</AlertDialogCancel>
-        <AlertDialogAction>Kill session</AlertDialogAction>
+        <AlertDialogAction>Keep going</AlertDialogAction>
+        <AlertDialogAction variant="danger">Kill session</AlertDialogAction>
       </AlertDialogContent>
     </AlertDialog>,
   )
   const dialog = screen.getByRole('alertdialog', { name: 'Kill session' })
   await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' })))
+  expect(within(dialog).getByRole('button', { name: 'Keep going' }).className).toContain('bg-action')
   expect(within(dialog).getByRole('button', { name: 'Kill session' }).className).toContain('bg-state-failed')
+  expect(dialog.className).toContain('max-w-100')
+})
+
+test.each([
+  [undefined, 'max-w-120'],
+  ['sm', 'max-w-100'],
+  ['lg', 'max-w-160'],
+] as const)('a %s dialog takes its width from the three sizes', (size, width) => {
+  render(
+    <Dialog open>
+      <DialogContent size={size}>
+        <DialogTitle>Rename session</DialogTitle>
+        <DialogDescription>Give the run a name.</DialogDescription>
+      </DialogContent>
+    </Dialog>,
+  )
+  expect(screen.getByRole('dialog').className).toContain(width)
 })
 
 test('a popover opens on its trigger and closes on Escape', async () => {
@@ -224,13 +244,30 @@ test('a popover opens on its trigger and closes on Escape', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-test('a toast wears the floating surface', async () => {
+test('a toast wears the floating surface, and a failed one its tone, with a Dismiss button', async () => {
   render(<Toaster />)
   act(() => {
     toast('Branch pulled')
+    toast.error('Pause failed: the server did not answer')
   })
-  const text = await screen.findByText('Branch pulled')
-  const card = text.closest('[data-sonner-toast]')
-  expect(card?.className).toContain('bg-raised')
-  expect(card?.className).toContain('shadow-overlay')
+  const card = (await screen.findByText('Branch pulled')).closest('[data-sonner-toast]')!
+  expect(card.className).toContain('bg-raised')
+  expect(card.className).toContain('shadow-overlay')
+  const failed = (await screen.findByText('Pause failed: the server did not answer')).closest('[data-sonner-toast]')!
+  expect(failed.getAttribute('data-type')).toBe('error')
+  expect(failed.className).toContain('data-[type=error]:shadow-overlay-failed!')
+  expect(within(failed as HTMLElement).getByRole('button', { name: 'Dismiss' })).toBeDefined()
+})
+
+test('a callout names its tone with an icon tile, which a folded row leaves out', () => {
+  render(
+    <>
+      <Callout tone="warning" title="Near the limit">Uses 82% of its disk.</Callout>
+      <Callout tone="paused" icon={false}>Starting sandbox</Callout>
+    </>,
+  )
+  const warning = screen.getByText('Near the limit').closest('[data-slot="callout"]')!
+  expect(warning.getAttribute('data-tone')).toBe('warning')
+  expect(warning.querySelector('[data-slot="icon-tile"]')!.className).toContain('text-state-warning')
+  expect(screen.getByText('Starting sandbox').closest('[data-slot="callout"]')!.querySelector('[data-slot="icon-tile"]')).toBeNull()
 })

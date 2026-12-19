@@ -47,7 +47,7 @@ export function ProfileDialog({ open, onOpenChange, client = api }: { open: bool
       }}
     >
       <DialogContent
-        className="sm:max-w-xl"
+        size="lg"
         onOpenAutoFocus={(event) => {
           // The display name field comes first; focusing it would raise a phone's keyboard on open.
           event.preventDefault()

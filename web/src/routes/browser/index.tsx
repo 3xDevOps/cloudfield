@@ -895,7 +895,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         {notice?.tone === 'failed' && <p role="alert" className="break-words text-ui text-state-failed">{notice.text}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending !== null}>Cancel</AlertDialogCancel>
-          <AlertDialogAction disabled={pending !== null || !confirmationCurrent} onClick={(event) => { event.preventDefault(); confirm() }}>{confirmation?.action === 'close' ? 'Close page' : 'Reset browser'}</AlertDialogAction>
+          <AlertDialogAction variant="danger" disabled={pending !== null || !confirmationCurrent} onClick={(event) => { event.preventDefault(); confirm() }}>{confirmation?.action === 'close' ? 'Close page' : 'Reset browser'}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

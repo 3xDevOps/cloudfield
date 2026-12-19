@@ -57,7 +57,7 @@ function useSeenSince(run: RunRecord): number {
 function StartingLine({ run }: { run: RunRecord }) {
   const took = useSecondClock(true) - useSeenSince(run)
   return (
-    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+    <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
       <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
         <Spinner label="Starting the sandbox" />
         <span className="min-w-0 flex-1 break-words">
@@ -85,7 +85,7 @@ function EndingLine({ run, resumesAfter, resume = false }: { run: RunRecord; res
   const branch = <Code className="inline-block max-w-full">{run.branch}</Code>
   const next = retryAt && Date.parse(retryAt) > now ? <>at <time dateTime={retryAt}>{clockTime(retryAt, now)}</time></> : 'soon'
   return (
-    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+    <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
       <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
         {releasing && waits ? <Clock aria-hidden className="size-4 shrink-0" /> : <Spinner label={releasing ? 'Freeing the sandbox' : 'Closing'} />}
         <span className="min-w-0 flex-1 break-words">
@@ -140,7 +140,7 @@ function NoSandbox({ run, typing, parks }: { run: RunRecord; typing: boolean; pa
   const aboutID = useId()
   const released = run.sandbox?.released_at
   return (
-    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+    <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <WorkGroup
@@ -203,7 +203,7 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
   // The start this press asked for replaces the row once the session's record says it began.
   if (busy) {
     return (
-      <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label="Retrying" />
           <span className="min-w-0 flex-1 break-words">Retrying… Starting a new sandbox.</span>
@@ -332,7 +332,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
     )
   }
   return (
-    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+    <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
       {waking ? (
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label="Waking" />
@@ -399,7 +399,7 @@ function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: Run
   }
   if (busy) {
     return (
-      <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label={busy === 'retry' ? 'Retrying' : 'Starting'} />
           <span className="min-w-0 flex-1 break-words">{opening[busy]}</span>

@@ -64,7 +64,7 @@ export function ClearDoneConfirm({
   return (
     <Dialog open onOpenChange={(next) => !running && !next && onCancel()}>
       <DialogContent
-        className="max-w-[min(520px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto]"
+        className="grid-rows-[auto_minmax(0,1fr)_auto]"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           cancel.current?.focus()

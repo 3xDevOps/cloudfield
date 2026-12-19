@@ -385,6 +385,7 @@ export function Roster({ client }: { client: Api }) {
       {removing && (
         <Confirm
           {...removal(removing, held)}
+          tone="danger"
           secondary={held && <Button variant="secondary" onClick={() => showSessions(removing)}>Show {removing.display_name}&apos;s sessions</Button>}
           onConfirm={() => client.memberRemove(removing.id).catch((err: unknown) => {
             setRefused({ id: removing.id, error: message(err) })
@@ -401,6 +402,7 @@ export function Roster({ client }: { client: Api }) {
         <Confirm
           title="Give up your super admin role?"
           description={`You become ${roleLabel[demoting].toLowerCase()} and lose server-wide admin access at once. Another super admin has to hand it back.`}
+          tone="danger"
           action={`Become ${roleLabel[demoting].toLowerCase()}`}
           pending={`Becoming ${roleLabel[demoting].toLowerCase()}…`}
           onConfirm={() => client.memberRole(self.id, demoting)}

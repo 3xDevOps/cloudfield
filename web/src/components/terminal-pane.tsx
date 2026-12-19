@@ -90,7 +90,7 @@ function TerminalTools({
         <MenuSeparator />
         {phone ? (
           <>
-            <MenuLabel>Text size {stepper.size}{stepper.fitWidth && ', fitted to width'}</MenuLabel>
+            <MenuLabel className="text-ui-sm">Text size {stepper.size}{stepper.fitWidth && ', fitted to width'}</MenuLabel>
             <MenuItem disabled={!terminal || !stepper.canSmaller} onSelect={(event) => { stay(event); stepper.smaller() }}>
               <Minus />
               Smaller text
@@ -106,7 +106,7 @@ function TerminalTools({
           </>
         ) : (
           <>
-            <MenuLabel>Text size {fontSize}px</MenuLabel>
+            <MenuLabel className="text-ui-sm">Text size {fontSize}px</MenuLabel>
             <MenuItem disabled={!terminal || fontSize <= minTerminalFontSize} onSelect={(event) => { stay(event); setFontSize(fontSize - 1) }}>
               <Minus />
               Smaller text

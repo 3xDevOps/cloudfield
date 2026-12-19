@@ -79,7 +79,7 @@ function PublishPanel({ run, client = api, quiet, repoName }: { run: ScopedRun; 
           <Button size="sm" variant={quiet ? 'secondary' : 'primary'}>Publish…</Button>
         </DialogTrigger>
       )}
-      <DialogContent className="md:max-w-3xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{repoName ? `Publish ${repoName}` : 'Publish'}</DialogTitle>
           <DialogDescription>

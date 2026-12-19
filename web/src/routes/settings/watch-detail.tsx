@@ -268,7 +268,8 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         variant={phone ? 'side' : 'center'}
-        className={phone ? 'w-full gap-4 overflow-y-auto p-4' : 'max-w-2xl'}
+        size="lg"
+        className={phone ? 'w-full gap-4 overflow-y-auto p-4' : undefined}
       >
         <DialogHeader>
           <DialogTitle>{watch ? watch.label || watch.target_title : 'Watch'}</DialogTitle>
@@ -310,6 +311,7 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
           <Confirm
             title="Delete this watch?"
             description="The server stops checking it and forgets its notifications. The target itself is not touched."
+            tone="danger"
             action="Delete watch"
             pending="Deleting…"
             onConfirm={() => deleteWatch(useStore, client, watch.id)}

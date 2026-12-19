@@ -141,7 +141,6 @@ export function WorkspaceAccessDialog({ workspaceID, client, onClose, canChangeO
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="sm:max-w-lg"
         {...returnFocus}
         onEscapeKeyDown={(event) => {
           if (query === '') return
@@ -266,7 +265,7 @@ export function WorkspaceOwnerDialog({ workspaceID, client, onClose }: { workspa
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-md" {...returnFocus}>
+      <DialogContent {...returnFocus}>
         <DialogHeader>
           <DialogTitle>Change owner of {workspace?.name ?? 'this workspace'}</DialogTitle>
           <DialogDescription>The owner administers the workspace. Only an admin or super admin can own one.</DialogDescription>

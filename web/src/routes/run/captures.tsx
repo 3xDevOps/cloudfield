@@ -280,7 +280,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="flex max-w-2xl flex-col">
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} size="lg" className="flex flex-col">
         {content}
       </DialogContent>
     </Dialog>

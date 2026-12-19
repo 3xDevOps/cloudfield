@@ -29,7 +29,7 @@ export function ParkedCheckouts({ run, controls = true, className = '' }: { run:
   if (!parks || (!parks.parked.length && !parks.incomplete)) return null
   return (
     <div className={`min-w-0 shrink-0 ${className}`}>
-      <Callout tone={parks.incomplete ? 'needs-you' : 'neutral'} role="status" aria-label="Parked checkout" className="@container rounded-control px-2 py-0.5">
+      <Callout tone={parks.incomplete ? 'needs-you' : 'neutral'} role="status" aria-label="Parked checkout" icon={false} className="@container min-h-0 rounded-control px-2 py-0.5">
         {parks.incomplete
           ? <Incomplete run={run} incomplete={parks.incomplete} controls={controls} reload={reload} />
           : <Parked run={run} parked={parks.parked} controls={controls} reload={reload} />}
@@ -157,6 +157,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
           description={changed
             ? 'What the server keeps parked for this session changed while this was open. Close this, then press Discard… to see what it would delete now.'
             : `This deletes ${asked.length === 1 ? `the ${totalSize(asked)} disk image` : `the ${asked.length} disk images, ${totalSize(asked)} in all,`} the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The next sandbox starts from the tip of the session's branch. If a checkout is still on the server, nothing is discarded. This cannot be undone.`}
+          tone="danger"
           action={changed ? undefined : 'Discard'}
           pending="Discarding…"
           onConfirm={() => api.runParksDiscard(run.id, asked).finally(reload)}

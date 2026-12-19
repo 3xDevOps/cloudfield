@@ -252,6 +252,7 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
           description={revoking.member_id
             ? `${invitee(revoking)} can no longer sign in as ${nameOf(revoking.member_id)} with this link.`
             : `${invitee(revoking)} can no longer join this server.`}
+          tone="danger"
           action="Revoke"
           onConfirm={async () => revoke(revoking)}
           onDone={() => {}}
@@ -283,7 +284,6 @@ export function InviteDialog({ draft, error, pending = false, created, onClose, 
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="sm:max-w-md"
         {...returnFocus}
         onCloseAutoFocus={(event) => {
           returnFocus.onCloseAutoFocus(event)

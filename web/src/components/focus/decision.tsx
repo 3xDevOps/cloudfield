@@ -806,7 +806,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
         </p>
       )}
       {outdated && (
-        <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>}>
+        <Callout tone="needs-you" role="status" title="Pictures out of date">
           {!proof.dirty
             ? `The code moved from ${proof.before} to ${proof.after}. ${proof.mixed ? 'Some of these pictures' : 'These pictures'} were taken before the code moved.`
             : proof.before === proof.after
@@ -816,7 +816,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
         </Callout>
       )}
       {expired && (
-        <Callout ref={problem === 'expired' ? own : undefined} tabIndex={-1} tone="needs-you" role={problem === 'expired' ? alert : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>} className="outline-none">
+        <Callout ref={problem === 'expired' ? own : undefined} tabIndex={-1} tone="needs-you" role={problem === 'expired' ? alert : 'status'} title="Pictures expired" className="outline-none">
           {problem === 'expired' && refusal && choice && markOf(q.id, version, choice.id) in marks ? refusal : 'The session no longer has these pictures.'}
           {askOutcome}
         </Callout>

@@ -65,7 +65,8 @@ export function CloseDialog() {
           event.preventDefault()
           cancel.current?.focus()
         }}
-        className="max-h-[calc(100dvh-2rem)] max-w-[min(672px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
+        size="lg"
+        className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
         <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
           <DialogTitle>Close this session?</DialogTitle>
           {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}

@@ -177,7 +177,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
   const [confirm, setConfirm] = useState(false)
   if (action) {
     return (
-      <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label={busyWords[action].slice(0, -1)} />
           <span className="min-w-0 flex-1 break-words">{busyWords[action]}{action === 'resume' && run.asleep_since && ' Waking the session, then starting the agent'}</span>

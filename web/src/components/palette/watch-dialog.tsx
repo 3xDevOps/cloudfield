@@ -71,7 +71,7 @@ export function WatchDialog({ client = api }: { client?: Api }) {
 
   return (
     <Dialog open onOpenChange={() => !busy && close()}>
-      <DialogContent {...returnFocus} className="max-w-[min(480px,calc(100%-2rem))]">
+      <DialogContent {...returnFocus}>
         <DialogHeader>
           <DialogTitle>Watch {title}</DialogTitle>
           <DialogDescription>

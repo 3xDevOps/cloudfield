@@ -112,7 +112,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   const item = (command: Command) => (
     <MenuItem
       key={command.id}
-      tone={command.confirm && command.id !== 'release' ? 'danger' : undefined}
+      tone={command.confirm?.danger && 'danger'}
       disabled={running !== null || command.disabled}
       onSelect={() => {
         if (inFlight.current || command.disabled) return
@@ -143,7 +143,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
         </MenuItem>
       )}
       {stale && <MenuItem disabled>Reconnect to act</MenuItem>}
-      {row && <MenuLabel className="max-w-64 truncate">{runLabel(run)}</MenuLabel>}
+      {row && <MenuLabel className="max-w-64 truncate text-ui-sm">{runLabel(run)}</MenuLabel>}
       {row && ending.map(item)}
       {row && ending.length > 0 && <MenuSeparator />}
       {views.length > 0 && (

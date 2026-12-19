@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Info, RefreshCw } from '@/components/icons'
+import { RefreshCw } from '@/components/icons'
 import { exampleLines, primaryLabel } from '@/components/assistant/setup/examples'
 import { SetupQuestions } from '@/components/assistant/setup/questions'
 import { Button } from '@/components/ui/button'
@@ -132,17 +132,14 @@ export function OrdinaryLines({ lines, className }: { lines: SetupAgentLine[]; c
   if (lines.length === 0) return null
   return (
     <Callout tone="neutral" className={cn('text-ui-sm', className)}>
-      <div className="flex items-start gap-2">
-        <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
-        <ul aria-label="Ordinary sessions" className="flex min-w-0 flex-col gap-1">
-          {lines.map((l) => (
-            <li key={l.agent}>
-              {l.line}
-              {l.detail && <> <DetailText text={l.detail} /></>}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <ul aria-label="Ordinary sessions" className="flex min-w-0 flex-col gap-1">
+        {lines.map((l) => (
+          <li key={l.agent}>
+            {l.line}
+            {l.detail && <> <DetailText text={l.detail} /></>}
+          </li>
+        ))}
+      </ul>
     </Callout>
   )
 }

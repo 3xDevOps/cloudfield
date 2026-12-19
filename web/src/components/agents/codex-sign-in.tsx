@@ -2,7 +2,7 @@ import { useCallback, useId, useRef, useState } from 'react'
 import { codexBusy, codexDevice, loginInUse, savedCodexKind, useNamedCodex } from '@/components/agents/codex-login'
 import { loginFor } from '@/components/agents/agent-copy'
 import { SignInChoices, StepBody } from '@/components/agents/sign-in-parts'
-import { Shield, TriangleAlert } from '@/components/icons'
+import { Shield } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -146,9 +146,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
           </p>
         ))}
         {!supported ? (
-          <Callout tone="needs-you">
-            <p className="flex items-start gap-2"><TriangleAlert className="size-4 shrink-0" />This server does not offer API key sign-in. Choose ChatGPT device code or ask an admin to update Cloudfield.</p>
-          </Callout>
+          <Callout tone="warning">This server does not offer API key sign-in. Choose ChatGPT device code or ask an admin to update Cloudfield.</Callout>
         ) : !here ? (
           <p className="text-ui-sm text-muted">
             {blocked || 'This gateway cannot start this sign-in.'} On your computer, run <Code>{cli} agent login codex{named && ` --as ${named.name}`}{key && ' --with-api-key'}{replace && (named || key) && ' --replace'}</Code>.

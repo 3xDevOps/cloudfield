@@ -64,7 +64,9 @@ export const focusRingInset =
 /** A disclosure marker that turns as its body opens. */
 export const chevronTurn = 'transition-transform duration-200 ease-standard motion-reduce:transition-none'
 
-export const surface = 'rounded-panel border border-transparent bg-raised text-text shadow-overlay'
+/** Menus, popovers, select lists and toasts; a dialog swaps in `rounded-dialog` and `shadow-dialog`. Forced-colors
+ * mode drops shadows, so the edge comes back as an outline there, which, unlike a border, moves nothing inside. */
+export const surface = 'rounded-panel bg-raised text-text shadow-overlay forced-colors:outline-1 forced-colors:outline-solid'
 
 /** A text field shows focus by its ring and the caret, never the sky outline; forced colours paint the hidden one. */
 export const fieldFocus = 'focus-visible:outline-hidden focus-visible:shadow-field-focus focus-visible:transition-none'

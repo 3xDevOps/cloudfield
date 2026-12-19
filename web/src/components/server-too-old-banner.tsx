@@ -1,6 +1,6 @@
-import { CircleAlert } from '@/components/icons'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 
 /**
  * This client is newer than its server. Unlike the update gate nothing is
@@ -18,27 +18,22 @@ export function ServerTooOldBanner({
   onContinue: () => void
 }) {
   return (
-    <section
+    <Callout
+      tone="needs-you"
       role="status"
-      aria-labelledby="server-too-old-title"
-      className="fixed inset-x-3 bottom-[calc(12px+env(safe-area-inset-bottom))] z-40 mx-auto grid min-w-0 max-w-[720px] grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border border-seam bg-canvas p-3 shadow-lg sm:p-4"
-    >
-      <p className="col-start-2 row-start-1 text-ui-sm font-medium text-muted">
-        {client} app · {server} server
-      </p>
-      <CircleAlert className="row-start-2 size-4 shrink-0 self-center text-state-needs-you" aria-hidden />
-      <h2 id="server-too-old-title" className="col-start-2 row-start-2 text-title leading-5">
-        This server is older than this app
-      </h2>
-      <div className="col-start-2 row-start-3 min-w-0 space-y-3 pt-2">
-        <p className="max-w-[68ch] text-ui leading-5 text-muted">
-          Newer screens may fail against it. A server admin updates it with:
-        </p>
-        <CopyableCommand command="cloudfield server update" />
+      title="This server is older than this app"
+      // It floats, so the wash lies over the raised fill and the notice casts the floating drop.
+      className="fixed inset-x-3 bottom-[calc(12px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-[720px] bg-[color-mix(in_srgb,var(--state-needs-you)_var(--tone-wash),var(--raised))] shadow-[var(--lit-shadow),var(--overlay-drop)]"
+      actions={(
         <Button size="sm" variant="secondary" onClick={onContinue}>
           Continue anyway
         </Button>
+      )}
+    >
+      <div className="flex flex-col gap-2">
+        <p>{client} app · {server} server. Newer screens may fail against it. A server admin updates it with:</p>
+        <CopyableCommand command="cloudfield server update" />
       </div>
-    </section>
+    </Callout>
   )
 }

@@ -228,6 +228,7 @@ export function DeleteTemplate({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            variant="danger"
             onClick={(event) => {
               event.preventDefault()
               onDelete()

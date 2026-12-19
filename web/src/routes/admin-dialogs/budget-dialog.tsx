@@ -59,7 +59,7 @@ export function BudgetDialog({
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[min(560px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden" {...returnFocus}>
+      <DialogContent size="lg" className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden" {...returnFocus}>
         <DialogHeader>
           <DialogTitle>Workspace budget</DialogTitle>
           <DialogDescription>

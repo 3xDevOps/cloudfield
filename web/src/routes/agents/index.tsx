@@ -397,7 +397,7 @@ function AgentsPage({ client }: { client: Api }) {
                 <DialogTrigger asChild>
                   <Button size="sm" variant="secondary"><Columns2 />Compare modes</Button>
                 </DialogTrigger>
-                <DialogContent className="sm:max-w-3xl">
+                <DialogContent size="lg">
                   <DialogHeader>
                     <DialogTitle>Standard or Enhanced</DialogTitle>
                     <DialogDescription>Two ways a session can show the same agent. You pick one per session; the default is set per agent.</DialogDescription>

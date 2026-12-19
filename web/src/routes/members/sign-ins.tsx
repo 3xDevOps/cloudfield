@@ -292,7 +292,7 @@ function MergeDialog({ client, self, onMerged, onClose }: { client: Api; self: M
   const [tab, setTab] = useState('code')
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>Merge with another member</DialogTitle>
           <DialogDescription>

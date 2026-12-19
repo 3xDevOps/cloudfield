@@ -1,32 +1,76 @@
 import { useId, useState } from 'react'
 import type * as React from 'react'
+import { CircleAlert, CircleCheck, CircleX, Info, Pause, TriangleAlert } from '@/components/icons'
+import { IconTile } from '@/components/ui/icon-tile'
+import { Spinner } from '@/components/ui/spinner'
 import { type Tone, toneClasses } from '@/components/ui/status-dot'
 import { WorkGroup } from '@/components/ui/timeline'
 import { cn } from '@/lib/utils'
 
+type CalloutTone = Tone | 'warning'
+
+type Look = { box: string; tile: string; icon: React.ReactNode }
+
+// Severity shows through the tile, the wash and the ring together, plus the icon's shape; the sentence stays --text.
+const failed: Look = { box: 'bg-state-failed/(--tone-wash) ring-state-failed/(--tone-ring)', tile: 'bg-state-failed-soft text-state-failed shadow-none', icon: <CircleX /> }
+const done: Look = { box: 'bg-state-done/(--tone-wash) ring-state-done/(--tone-ring)', tile: 'bg-state-done-soft text-state-done shadow-none', icon: <CircleCheck /> }
+const neutral: Look = { box: 'bg-text/3 ring-seam', tile: '', icon: <Info /> }
+const looks: Record<CalloutTone, Look> = {
+  failed,
+  interrupted: failed,
+  'wait-fault': failed,
+  'needs-you': { box: 'bg-state-needs-you/(--tone-wash) ring-state-needs-you/(--tone-ring)', tile: 'bg-state-needs-you-soft text-state-needs-you shadow-none', icon: <CircleAlert /> },
+  warning: { box: 'bg-state-warning/(--tone-wash) ring-state-warning/(--tone-ring)', tile: 'bg-state-warning-soft text-state-warning shadow-none', icon: <TriangleAlert /> },
+  review: { box: 'bg-accent/(--tone-wash) ring-accent/(--tone-ring)', tile: 'bg-accent-soft text-(--accent-mark) shadow-none', icon: <Info /> },
+  working: { box: 'bg-state-working/(--tone-wash) ring-state-working/(--tone-ring)', tile: 'bg-state-working-soft text-state-working shadow-none', icon: <Spinner className="text-current" /> },
+  done,
+  held: done,
+  paused: { box: 'bg-state-paused/(--tone-wash) ring-state-paused/(--tone-ring)', tile: 'bg-state-paused-soft text-state-paused shadow-none', icon: <Pause /> },
+  neutral,
+  waiting: neutral,
+  'wait-unknown': neutral,
+  ended: neutral,
+  disconnected: neutral,
+  closed: neutral,
+}
+
+/**
+ * A notice about one place, or a banner about the whole app: the tone's icon tile, the sentence (`title`) with its
+ * detail (`children`) beside it or under it, and at the trailing end the `actions`. Without a title, `children` is
+ * the sentence. `icon={false}` drops the tile, for a notice folded to a row that draws its own leading mark.
+ */
 export function Callout({
   tone,
   title,
   actions,
+  icon,
   children,
   className,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'title'> & {
-  tone: Tone
+  tone: CalloutTone
   title?: React.ReactNode
   actions?: React.ReactNode
+  icon?: false
 }) {
-  const { text, soft } = toneClasses(tone)
+  const tile = icon !== false
   return (
     <div
       data-slot="callout"
       data-tone={tone}
-      className={cn('flex flex-col gap-1 rounded-panel px-3 py-2 text-ui text-text', soft, className)}
+      className={cn('flex min-h-11.5 items-start gap-2.75 rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', looks[tone].box, className)}
       {...props}
     >
-      {title && <p className={cn('font-medium', text)}>{title}</p>}
-      {children && <div className="min-w-0 break-words">{children}</div>}
-      {actions && <div className="mt-1 flex flex-wrap items-center gap-2">{actions}</div>}
+      {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+        {(title || children) && (
+          <div className={cn('flex min-w-0 flex-[1_1_12rem] flex-wrap items-baseline gap-x-2', tile && 'py-1')}>
+            {title && <p className="min-w-0 font-medium break-words">{title}</p>}
+            {children && <div className={cn('min-w-[min(100%,12rem)] flex-1 break-words', title && 'text-ui-sm text-muted')}>{children}</div>}
+          </div>
+        )}
+        {actions && <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      </div>
     </div>
   )
 }
@@ -48,7 +92,7 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> · {inline}</>}</span>
   const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
   return (
-    <Callout tone={tone} className="@container rounded-control border border-transparent px-2 py-0 coarse:pt-1">
+    <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-0 coarse:pt-1">
       <div className="flex flex-wrap items-center gap-x-3 coarse:@xl:pb-1">
         {opensUp && panel}
         <div className="min-w-48 flex-1">

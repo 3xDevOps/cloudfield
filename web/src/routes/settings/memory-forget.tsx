@@ -110,6 +110,7 @@ export function ForgetDialog({ target, onClose, onCancel }: { target: ForgetTarg
         <AlertDialogFooter className={cn(stickyFooterClass, 'max-sm:flex-col max-md:[&>button]:h-11')}>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            variant="danger"
             disabled={busy || preview === null}
             onClick={(event) => {
               event.preventDefault()

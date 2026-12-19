@@ -68,7 +68,8 @@ export function RawEventsDialog({ run, open, onOpenChange, returnTo, client = ap
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex max-w-2xl flex-col"
+        size="lg"
+        className="flex flex-col"
         onCloseAutoFocus={(event) => {
           if (!returnTo?.isConnected) return
           event.preventDefault()

@@ -32,7 +32,7 @@ export function SetupCard({ form, onReview, onDone, onForm }: {
     }).finally(() => setBusy(false))
   }
   return (
-    <Callout tone="neutral" role="group" aria-label="How I work" className="border border-seam"
+    <Callout tone="neutral" role="group" aria-label="How I work"
       title="New: I can answer your sessions’ routine questions while you are away.">
       <div className="flex flex-col gap-3 text-ui-sm">
         <p>Nothing changes until you save.</p>

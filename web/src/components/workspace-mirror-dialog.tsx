@@ -199,7 +199,7 @@ export function WorkspaceMirrorDialog({
 
   return <>
     <Dialog open onOpenChange={(open) => { if (!open && !writing) onClose() }}>
-      <DialogContent showCloseButton={!writing} className="max-w-xl grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+      <DialogContent showCloseButton={!writing} size="lg" className="grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
         <DialogHeader>
           <DialogTitle>{editing ? 'Change source' : form ? 'Connect repository' : candidate ? 'Review commit' : 'Repository source'}</DialogTitle>
           <DialogDescription className="break-words">Workspace: {workspace?.name ?? workspaceID}</DialogDescription>

@@ -366,9 +366,8 @@ div.xterm .xterm-viewport {
   --card-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent), 0 1px 2px rgb(0 0 0 / 0.05);
   --card-hover-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 6px 16px -8px rgb(0 0 0 / 0.12);
   --thumb-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05);
-  --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
-  --overlay-failed-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-failed) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
-  --overlay-warning-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-warning) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --overlay-drop: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--overlay-drop);
   --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.2);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
@@ -439,9 +438,8 @@ div.xterm .xterm-viewport {
   --card-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent), 0 1px 2px rgb(0 0 0 / 0.3);
   --card-hover-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 6px 16px -8px rgb(0 0 0 / 0.6);
   --thumb-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3);
-  --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
-  --overlay-failed-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-failed) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
-  --overlay-warning-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-warning) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --overlay-drop: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--overlay-drop);
   --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
@@ -567,8 +565,9 @@ div.xterm .xterm-viewport {
   --shadow-field-focus: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) var(--field-focus-ring), transparent);
   --shadow-field-invalid: var(--sunk-shadow), 0 0 0 1px var(--state-failed);
   --shadow-overlay: var(--overlay-shadow);
-  --shadow-overlay-failed: var(--overlay-failed-shadow);
-  --shadow-overlay-warning: var(--overlay-warning-shadow);
+  /* The tone's ring replaces the neutral one, so a failed or warning toast never shows two. */
+  --shadow-overlay-failed: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-failed) var(--tone-ring), transparent), var(--overlay-drop);
+  --shadow-overlay-warning: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-warning) var(--tone-ring), transparent), var(--overlay-drop);
   --shadow-dialog: var(--dialog-shadow);
 }
 

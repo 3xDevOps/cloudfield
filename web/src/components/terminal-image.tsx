@@ -270,7 +270,7 @@ export function useTerminalImage({
           if (!next) close()
         }}
       >
-        <DialogContent className="max-w-[min(480px,calc(100%-2rem))] p-0">
+        <DialogContent className="p-0">
           <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
             <DialogTitle>Upload image to terminal</DialogTitle>
             <DialogDescription>

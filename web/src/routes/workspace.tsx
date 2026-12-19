@@ -179,6 +179,7 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
         <Confirm
           title={`Delete ${workspace.name}?`}
           description="This permanently deletes the workspace, its finished sessions, the work Cloudfield kept for them, files, history and server repository. Members, their environments and external repositories stay."
+          tone="danger"
           action="Delete workspace"
           onConfirm={() => client.workspaceDelete(workspaceID)}
           onDone={() => {

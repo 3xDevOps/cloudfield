@@ -251,6 +251,7 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
         <Confirm
           title="Clear your saved defaults?"
           description="The launch dialog on every device goes back to Cloudfield's own defaults until a launch saves new ones."
+          tone="danger"
           action="Clear"
           pending="Clearing…"
           onConfirm={() => saveLaunchDefaults(() => null, client)}

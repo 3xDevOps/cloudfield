@@ -631,7 +631,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   }, [shown])
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && !nothing && !refused && !busy}>
+      <DialogContent size="lg" className="grid-cols-[minmax(0,1fr)]" showCloseButton={!done && !nothing && !refused && !busy}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported' : 'Import'}</DialogTitle>
           <DialogDescription>

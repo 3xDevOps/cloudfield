@@ -123,7 +123,7 @@ export function GitHubRepositoryDialog({ client = api, onCreated, onClose }: {
   if (sourceOpen && workspace) return <WorkspaceMirrorDialog client={client} workspaceID={workspace.id} onStatusChange={setMirror} onClose={() => { setSourceOpen(false); setUncertain(true); void updateSource('status') }} />
   const canAdopt = !!mirror?.enabled && !!mirror.observed_commit && !!mirror.generation && mirror.status !== 'refreshing' && mirror.status !== 'disabling'
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[min(640px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+    <DialogContent size="lg" className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
       <DialogHeader>
         <DialogTitle>Add GitHub repository</DialogTitle>
         <DialogDescription>Choose a repository, then review the branch and revision to use for new sessions.</DialogDescription>
