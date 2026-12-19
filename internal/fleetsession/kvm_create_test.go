@@ -448,7 +448,7 @@ func TestKVMADialedLinkIsCutAndDialedAgain(t *testing.T) {
 	}
 	connect := func(s *side) {
 		t.Helper()
-		w, err := h.wired(s.peer, s.g.team, h.certificate(h.identity, s.g.team, 3, s.g.key), host.VsockPath)
+		w, err := h.wired(s.g.team, h.certificate(h.identity, s.g.team, 3, s.g.key), host.VsockPath)
 		if err != nil {
 			t.Fatalf("%s: the worker's connection: %v", s.g.team, err)
 		}
@@ -471,6 +471,7 @@ func TestKVMADialedLinkIsCutAndDialedAgain(t *testing.T) {
 	ids := map[*side]string{}
 	for _, s := range []*side{first, second} {
 		s.peer = newPeer(t, s.g.key)
+		h.assigned(s.peer, s.g.team, 2)
 		connect(s)
 		s.peer.primary.Route(kvmRun, "worker", 1, nil)
 		s.g.reach = s.peer
@@ -479,6 +480,7 @@ func TestKVMADialedLinkIsCutAndDialedAgain(t *testing.T) {
 		statement := h.stated(s.g.key, s.g.team, kvmRun, 1, 1, func(st *placementv1.Statement) {
 			now := time.Now().UTC().Truncate(time.Second)
 			st.IssuedAt, st.CreateBy, st.EndBy = signed.At(now.Add(-10*time.Second)), signed.At(now.Add(50*time.Second)), signed.At(now.Add(time.Hour))
+			st.Seq = 2
 		})
 		if reply, err := s.calls.Call(stating(ctx, statement), s.g.asks()); err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
 			t.Fatalf("%s: the create: %v, %v", s.g.team, reply.GetStatus(), err)

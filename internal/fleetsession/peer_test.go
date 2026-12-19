@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"sync"
@@ -17,14 +16,17 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // statementHeader carries a create's statement in these tests alone: no
@@ -198,24 +200,47 @@ type dialedLink struct {
 	ended chan struct{}
 }
 
-// wired makes the connection the worker makes to p under the order it
-// holds for team: an SSH handshake whose host key Dialed keeps, a link the
-// checks open for that key and certificate, and then the Host service on
-// the down channel, every call on it bound to that link. With vsock it
-// takes the guest channels p opens too. The link is closed when the
-// connection ends.
-func (h *house) wired(p *peer, team, certificate string, vsock func(key string) (string, error)) (*dialedLink, error) {
-	h.t.Helper()
-	at := slices.IndexFunc(h.s.Targets(), func(target workercheck.DialTarget) bool { return target.Team == teamkey.Key(team) })
-	if at < 0 {
-		return nil, fmt.Errorf("the worker holds no target for team %s", team)
+// loopback fails the test unless address is a port of this machine's
+// loopback: no test dials anything else.
+func loopback(t *testing.T, address string) {
+	t.Helper()
+	host, _, err := net.SplitHostPort(address)
+	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+		t.Fatalf("%q is no loopback address: %v", address, err)
 	}
-	d := h.s.Dial(h.s.Targets()[at])
+}
+
+// assigned hands the worker a serve order that assigns team to it at
+// epoch 3 with p's address as its controller's, numbered seq.
+func (h *house) assigned(p *peer, team string, seq int64) {
+	h.t.Helper()
+	loopback(h.t, p.proxy.Addr())
+	order := checktest.Sign(h.identity, signed.ServeOrder, workercheck.ServeOrder{
+		Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, TeamID: team, Epoch: 3,
+		Action: workercheck.ActionAssign, Seq: seq, IssuedAt: signed.At(h.now), Address: p.proxy.Addr(),
+	})
+	err := h.s.Options(fleetlink.Options{}).ApplyAssignment(h.t.Context(), testOperator, testCell, string(signed.ServeOrder), order, keys(h.identity)(h.now), h.now)
+	if err != nil {
+		h.t.Fatalf("assign %s to %s: %v", team, p.proxy.Addr(), err)
+	}
+}
+
+// wired makes the connection the worker makes under the order it holds
+// for team, to the address that order gives: an SSH handshake whose host
+// key Dialed keeps, a link the checks open for that key and certificate,
+// and then the Host service on the down channel, every call on it bound
+// to that link. With vsock it takes the guest channels its peer opens
+// too. The link is closed when the connection ends.
+func (h *house) wired(team, certificate string, vsock func(key string) (string, error)) (*dialedLink, error) {
+	h.t.Helper()
+	held := target(h.t, h.s, team)
+	loopback(h.t, held.Address)
+	d := h.s.Dial(held)
 	signer, err := ssh.NewSignerFromKey(workerKey)
 	if err != nil {
 		return nil, err
 	}
-	client, err := ssh.Dial("tcp", p.proxy.Addr(), &ssh.ClientConfig{
+	client, err := ssh.Dial("tcp", held.Address, &ssh.ClientConfig{
 		User: hostproto.UserLink, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: d.HostKey, Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -279,7 +304,7 @@ func TestADialedLinkCarriesItsControllersCallsUntilItsConnectionEnds(t *testing.
 	a, b := &side{team: teamA, host: firstOfA}, &side{team: teamB, host: onlyOfB}
 	connect := func(s *side) {
 		t.Helper()
-		w, err := h.wired(s.peer, s.team, h.certificate(h.identity, s.team, 3, s.host), nil)
+		w, err := h.wired(s.team, h.certificate(h.identity, s.team, 3, s.host), nil)
 		if err != nil {
 			t.Fatalf("team %s: the worker's connection: %v", s.team, err)
 		}
@@ -291,18 +316,25 @@ func TestADialedLinkCarriesItsControllersCallsUntilItsConnectionEnds(t *testing.
 		return calls.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: "run-8", Generation: 1, Seq: seq, Op: "boot"})
 	}
 
-	// A peer that shows another key than its certificate names gets no
-	// link, and so no channel.
-	other := newPeer(t, secondOfA)
-	if w, err := h.wired(other, teamA, h.certificate(h.identity, teamA, 3, firstOfA), nil); err == nil {
-		t.Fatalf("a link opened for a key the handshake did not prove: %v", w.link)
-	}
-
 	var want []string
 	for _, s := range []*side{a, b} {
 		s.peer = newPeer(t, s.host)
+		h.assigned(s.peer, s.team, 2)
+		if s == a {
+			// A certificate that names another key than the handshake
+			// proved opens no link, and so no channel.
+			w, err := h.wired(teamA, h.certificate(h.identity, teamA, 3, secondOfA), nil)
+			if err == nil {
+				t.Fatalf("a link opened for a key the handshake did not prove: %v", w.link)
+			}
+			select {
+			case <-a.peer.links:
+				t.Fatal("the worker opened a channel on a connection with no link")
+			default:
+			}
+		}
 		connect(s)
-		statement := h.stated(s.host, s.team, "run-8", 1, 1, nil)
+		statement := h.stated(s.host, s.team, "run-8", 1, 1, func(st *placementv1.Statement) { st.Seq = 2 })
 		for name, carried := range map[string]context.Context{
 			"no statement":   ctx,
 			"two statements": stating(stating(ctx, statement), statement),
@@ -342,7 +374,9 @@ func TestADialedLinkCarriesItsControllersCallsUntilItsConnectionEnds(t *testing.
 	}
 
 	connect(a)
-	if a.wire.link == stale || a.peer.shook() != 2 || b.peer.shook() != 1 {
+	// Team A's peer saw the handshake that opened no link, the first link's
+	// and the redial's.
+	if a.wire.link == stale || a.peer.shook() != 3 || b.peer.shook() != 1 {
 		t.Errorf("the redial: the same link %t, %d handshakes with team A's peer and %d with team B's", a.wire.link == stale, a.peer.shook(), b.peer.shook())
 	}
 	if reply, err := boot(a.calls, "op-boot", 3); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
