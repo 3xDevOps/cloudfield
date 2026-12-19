@@ -2310,7 +2310,9 @@ The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a
 deadline and repeated when the deadline cut it short: `QuiesceHelper`,
 `Park`, `CopyHelperHome`, `RemoveHelper`. Finding the guest has 30 seconds
-and the commit one minute; the runtime sends a kill to a helper's command
+and the commit one minute. A helper's command the guest gave up starting
+comes back as an error and not as the command's exit, so the end repeats
+the commit without counting a refusal. The runtime sends a kill to a helper's command
 whose caller stopped waiting, which ends the process the guest started for
 it and that process's shell. A git under the shell can finish the step it
 is in: a commit that runs beside it fails on git's lock of the index and
@@ -2413,8 +2415,12 @@ session's.
 A server that starts takes up no helper again. It quiesces each one whose
 guest answers and moves its row to `ending`, ends the run as interrupted,
 and leaves the tree, so the place stays taken. A helper whose start had
-not finished is ended instead. The end of the host then parks what the
-helper had committed and removes it.
+not finished is ended instead, once every session is taken up, so that the
+guest of a session that runs is asked: the server ends each place it read
+as live whose row is still `starting`, whatever became of its run, and one
+that stops before that ends them at its next start. Until every session is
+taken up, an end beside a session that is not there yet waits. The end of
+the host then parks what the helper had committed and removes it.
 
 A run whose row is not `removed` is not opened again in a sandbox of its
 own: `run.resume` refuses and names the two ways to end the place, the end
