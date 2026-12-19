@@ -150,8 +150,8 @@ function alwaysReceipt(always: Always, verified: AlwaysRead, sessionOn: boolean 
 }
 
 /**
- * An agent's request to use a tool: Yes and No, then Cloudfield's Always allow choices when the session can take them,
- * worded as on the session's own card. Review opens that card, with the tool call's whole preview.
+ * An agent's request to use a tool: its own allow and reject, then Cloudfield's Always allow choices when the session
+ * can take them, worded as on the session's own card. Review opens that card, with the tool call's whole preview.
  */
 function ToolDecision({ item, allow, deny, onReview, onError, onAnswered, held, later }: Omit<AnswerProps, 'onError'> & {
   allow: { id: string; label: string }
@@ -216,7 +216,7 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered, held, 
       <AnswerRows
         label={`Answers to ${item.title}`}
         keys={held}
-        answers={[[allow.id, 'Yes'], [deny.id, 'No']].map(([id, words]) => ({ key: id, label: label(id, words), disabled: waits, onPick: () => void answer(id) }))}
+        answers={[allow, deny].map((option) => ({ key: option.id, label: label(option.id, option.label), disabled: waits, onPick: () => void answer(option.id) }))}
       />
       {locked && busy === null && (
         <p className="text-ui-sm text-muted">
