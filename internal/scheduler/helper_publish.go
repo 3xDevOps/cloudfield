@@ -199,9 +199,9 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 		// the guest answers as it answered this one: the row says what
 		// this one left behind.
 		if discarded {
-			record, cancel := context.WithTimeout(held, ender.limits.Reach)
+			record, written := context.WithTimeout(held, ender.limits.Reach)
 			err = errors.Join(err, slots.SetHelperSlotParked(record, slot.Run, slot.Incarnation, parked.Head, parked.Kept, true, ender.now()))
-			cancel()
+			written()
 		}
 		_, endErr := s.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "the subsession was held still to publish its work and did not start again", Prefix: commitPrefix(domain.RunInterrupted), KeepPlace: true}, nil)
 		return errors.Join(err, fmt.Errorf("let the subsession run on: %w", errors.Join(thawErr, endErr)))
