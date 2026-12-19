@@ -367,7 +367,8 @@ describe('saved launch draft', () => {
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     resume()
     expect(launchButton().getAttribute('aria-busy')).toBe('true')
-    expect(screen.getByText('Launching…')).toBeDefined()
+    // Read out, but off screen on a phone, where the full-width Launch keeps its width.
+    expect(screen.getByText('Launching…').className).toContain('max-md:sr-only')
     expect(api.runLaunch).toHaveBeenCalledOnce()
     await act(async () => finish(run()))
     await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())

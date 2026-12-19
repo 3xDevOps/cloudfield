@@ -40,7 +40,7 @@ export function ResumeDraftButton({ compact = false, className }: { compact?: bo
       <FilePen />
     </Button>
   ) : (
-    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pl-2.25', className)} onClick={() => openDialog('launch')}>
+    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pr-1.5 pl-2.25 font-normal', className)} onClick={() => openDialog('launch')}>
       <FilePen className="size-3.75" />
       <span className="truncate">Resume new session draft</span>
     </Button>

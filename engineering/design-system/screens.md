@@ -223,7 +223,7 @@ Write the task, pick agent, model, mode and workspace, launch.
   Launch is off ("A Background session needs a task.", "Reading accounts…"), then "Launching…" and, after 5 seconds,
   "Still waiting for the server…". At the trailing end Cancel (Delete draft, `danger`, for a reopened draft) and
   **Launch** with its `⌘Enter` keycap; busy, Launch keeps its label and width, with a spinner in its keycap's place.
-  On a phone Launch fills the row and the sheet's close keeps the draft.
+  On a phone Launch fills the row, "Launching…" is only read out, and the sheet's close keeps the draft.
 - **Closing:** Esc or a click on the scrim keeps a form with a task, images or a launch in flight as the current
   draft; **Resume new session draft** (`FilePen`) then takes its own line under New session in the sidebar, or sits beside
   it in the top bar. A blank

@@ -777,7 +777,8 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
           {summary}
         </form>
         <div className="flex min-w-0 items-center gap-2 border-t border-seam px-4 py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-          <p className={cn('mr-auto flex min-w-0 items-center gap-1.75 text-ui-sm text-muted', !footnote && 'coarse:hidden max-md:hidden')} aria-live="polite">
+          {/* A phone's full-width Launch shows its own spinner, so the word is only read out and Launch keeps its width. */}
+          <p className={cn('mr-auto flex min-w-0 items-center gap-1.75 text-ui-sm text-muted', !footnote && 'coarse:hidden max-md:hidden', launching && !late && 'max-md:sr-only')} aria-live="polite">
             {footnote ?? <><Kbd>Esc</Kbd><span className="truncate">closes and keeps the draft</span></>}
           </p>
           {reopened

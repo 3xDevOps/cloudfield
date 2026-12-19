@@ -60,7 +60,7 @@ From top to bottom, inside 10px of side padding:
 | Head | `--toolbar-height` 44px | The workspace switcher, filling the row; **Hide sidebar** (28px icon button, `⌘B`) |
 | Search | `--row-height` 30px, 8px below | Search icon, "Search", `⌘K` keycap at the right. `bg-canvas`, `shadow-thumb`, `--icon-faint` text. Opens the command palette |
 | Actions | 30px, 10px below, 6px gap | **New session**, the one ink button of the frame; **Assistant**, a 30px square on `bg-soft` with `shadow-button` |
-| Kept draft | 30px, 6px below, only while New session keeps a draft | **Resume new session draft** with `FilePen`, a full-width secondary button, so New session keeps its label at the narrowest sidebar |
+| Kept draft | 30px, 6px below, only while New session keeps a draft | **Resume new session draft** with `FilePen`, a full-width secondary button in regular weight, so New session keeps its label at the narrowest sidebar |
 | Waiting launches | Only while a launch of yours waits for room | Each launch's task over its state line, after an hourglass, or a crossed circle in `--state-failed` once it ended |
 | Sessions | 32px, 6px above | `text-eyebrow` "Sessions" and the owner filter |
 | List | Fills the rest, scrolls without a visible scrollbar | Session groups and rows |
