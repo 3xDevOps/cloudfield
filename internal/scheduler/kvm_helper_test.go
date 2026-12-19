@@ -600,7 +600,7 @@ func TestKVMHelperCleanup(t *testing.T) {
 	e, vms, parent, child, _, hid := kvmHelperPair(t)
 	ctx := t.Context()
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > before-cleanup")
-	conversation := e.sched.acp.session(child.ID).SessionID()
+	before := e.sched.acp.session(child.ID)
 	at := time.Now().UTC()
 	report := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "first", CreatedAt: at}
 	if err := e.db.AppendCoordReport(ctx, report); err != nil {
@@ -681,20 +681,23 @@ func TestKVMHelperCleanup(t *testing.T) {
 		t.Fatalf("the tree in the subsession's own VM holds %q, want %q", got, want)
 	}
 	// The driver holds the session of the agent that was stopped until the
-	// new agent's is open.
-	var opened string
-	waitFor(t, "the agent in the subsession's own VM to open a conversation other than "+conversation, func() bool {
-		if sess := e.sched.acp.session(child.ID); sess != nil {
-			opened = sess.SessionID()
-		}
-		return opened != "" && opened != conversation
+	// new agent's is open. The stand-in agent gives every conversation the
+	// same id, so the new one is known by its session, not by its id.
+	var opened *acphost.Session
+	waitFor(t, "the agent in the subsession's own VM to open a session", func() bool {
+		opened = e.sched.acp.session(child.ID)
+		return opened != nil && opened != before
+	})
+	waitFor(t, "the subsession to record its new conversation", func() bool {
+		got, getErr := e.db.GetRun(ctx, child.ID)
+		return getErr == nil && got.HarnessSessionID != ""
 	})
 	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the cleanup"}, false, nil); err != nil {
 		t.Fatalf("a prompt after the cleanup: %v", err)
 	}
 	waitFor(t, "the turn after the cleanup", func() bool {
 		sess := e.sched.acp.session(child.ID)
-		return sess != nil && sess.SessionID() == opened && acphost.LastItem(sess.Log(), acphost.KindTurnEnd).StopReason == "end_turn"
+		return sess == opened && acphost.LastItem(sess.Log(), acphost.KindTurnEnd).StopReason == "end_turn"
 	})
 }
 
