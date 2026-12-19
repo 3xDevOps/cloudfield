@@ -360,6 +360,10 @@ func TestACleanupLeavesASubsessionUsedWhileItsWorkWasPublished(t *testing.T) {
 // A fetch asks whether a subsession runs beside its session while a
 // cleanup removes its tree: it is told the subsession is ending until the
 // cleanup is done, and from then on that it is not beside its session.
+// The answers are the same whichever lock the scheduler reads its record
+// under, so the race detector is this test's witness: the release is held
+// after its last read of the store, just before it writes the record,
+// while the fetch asks on.
 func TestAFetchThatCrossesACleanupIsToldTheSubsessionHasNoPlace(t *testing.T) {
 	t.Parallel()
 	e, _, vms, parent, child := withHelper(t)
@@ -377,6 +381,15 @@ func TestAFetchThatCrossesACleanupIsToldTheSubsessionHasNoPlace(t *testing.T) {
 			<-letGo
 		}
 	}
+	var asked atomic.Int32
+	e.git.onDiscard = func(domain.RunID) {
+		for from, until := asked.Load(), time.Now().Add(2*time.Second); asked.Load() < from+20 && time.Now().Before(until); {
+			time.Sleep(time.Millisecond)
+		}
+		// Reading the count told this goroutine what the fetch had done:
+		// the fetch asks again, unseen from here, before the write.
+		time.Sleep(20 * time.Millisecond)
+	}
 	e.git.mu.Unlock()
 	e.looked(t, child.ID, time.Now().UTC().Add(16*time.Minute))
 	select {
@@ -385,7 +398,6 @@ func TestAFetchThatCrossesACleanupIsToldTheSubsessionHasNoPlace(t *testing.T) {
 		close(letGo)
 		t.Fatal("the look started no cleanup of a report handed over 16 minutes before")
 	}
-	var asked atomic.Int32
 	answer := make(chan error, 1)
 	go func() {
 		for {

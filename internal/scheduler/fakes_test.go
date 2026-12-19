@@ -843,6 +843,8 @@ type fakeGit struct {
 	// discarded are the runs whose checkout records DiscardRunCheckout
 	// removed: none of them is published by.
 	discarded map[domain.RunID]bool
+	// onDiscard runs as DiscardRunCheckout has removed a run's record.
+	onDiscard func(domain.RunID)
 	// switched is the spare checkouts moved to another base, and
 	// switchErr what that answers instead.
 	switched  []string
@@ -1277,7 +1279,11 @@ func (g *fakeGit) DiscardRunCheckout(_ context.Context, run domain.RunID) error 
 		g.discarded = map[domain.RunID]bool{}
 	}
 	g.discarded[run] = true
+	hook := g.onDiscard
 	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	return os.RemoveAll(g.checkoutPath(run))
 }
 
