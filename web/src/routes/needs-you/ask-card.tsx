@@ -164,7 +164,7 @@ function Flags({ question: q }: { question: AttentionQuestion }) {
 function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAhead: boolean }) {
   const lines = [
     recommended(q, q.recommends) === 'none' && <><AssistantMark />Your Assistant recommends none of the options</>,
-    q.default && wentAhead && <>Went ahead with: <span className="text-text">{optionLabel(q, q.default)}</span></>,
+    q.default && wentAhead && <span>Went ahead with: <span className="text-text">{optionLabel(q, q.default)}</span></span>,
     q.ended && !wentAhead && (q.to_parent ? 'The session ended: your answer goes to its parent session.' : 'The session ended: nothing reads an answer now. Launch a follow-up session with your answer, or dismiss the question.'),
     q.ended && wentAhead && 'The session ended, so it takes no other answer now.',
   ].filter(Boolean)

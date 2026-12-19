@@ -27,7 +27,7 @@ export function AssistantCardRow({ item, card }: { item: AttentionItem; card: No
         description={(
           <>
             <span className="text-text">{item.reason}</span>
-            {card.not_alone && <p className="mt-1.5">{card.not_alone}</p>}
+            {card.not_alone && <p className="mt-1.5 text-text">{card.not_alone}</p>}
           </>
         )}
         footer={(
