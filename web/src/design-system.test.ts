@@ -69,7 +69,6 @@ const rules: Rule[] = [
     applies: (file) => !file.startsWith('components/ui/'),
     legacy: [
       'components/dock.tsx',
-      'components/feed-entry.tsx',
       'components/run-input-indicator.tsx',
       'components/run-list.tsx',
     ],

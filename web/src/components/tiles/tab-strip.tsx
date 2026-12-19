@@ -244,7 +244,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
             {folded.length > 0 && (
               <Menu>
                 <MenuTrigger asChild>
-                  <Button variant="ghost" size="sm" className="h-6 shrink-0 border border-seam px-1.5">
+                  <Button variant="ghost" size="header" className="shrink-0 border border-seam">
                     {folded.some((tab) => asking.has(tab.runId)) && <StatusDot tone="needs-you" />}
                     {folded.length} more
                     <ChevronDown aria-hidden />

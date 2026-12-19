@@ -50,7 +50,7 @@ function ReviewRow({ entry, onOpen, onReview }: { entry: MemoryEntry; onOpen: ()
   }
   return (
     <li data-entry={entry.id} className="flex flex-col gap-1.5 px-3 py-2.5">
-      <Button variant="link" className="self-start font-code text-ui" onClick={onOpen}>{entry.path}</Button>
+      <Button variant="link" className="self-start font-code" onClick={onOpen}>{entry.path}</Button>
       <p className="text-ui-sm text-muted">{`Not used for ${unusedDays(entry)} days`}</p>
       <div className="flex gap-2">
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act('keep')}>Keep</Button>

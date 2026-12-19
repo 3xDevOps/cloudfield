@@ -260,7 +260,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               <Button variant="secondary" size="icon" label="Zoom out" className="size-11" disabled={sending || smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
               <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{shown ? `${Math.round(shown * 100)}%` : 'Fit'}</span>
               <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={sending || larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
-              <Button variant="secondary" aria-pressed={scale === null} className="h-11 px-3 aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:hover:not-aria-disabled:bg-accent-soft" disabled={sending} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
+              <Button variant="secondary" aria-pressed={scale === null} className="h-11 px-3 aria-pressed:bg-selection aria-pressed:hover:not-aria-disabled:bg-selection" disabled={sending} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
               <Button variant="secondary" className="ml-auto h-11 px-3" disabled={sending || done || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden className="size-4" />Add pin</Button>
             </div>
           </div>

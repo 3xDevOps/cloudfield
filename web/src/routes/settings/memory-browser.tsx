@@ -307,7 +307,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const limits = overview.kind === 'ready' ? overview.value.limits : undefined
   const atLimit = limits && (limits.active >= limits.active_limit || limits.bytes >= limits.bytes_limit)
   const nearLimit = limits && !atLimit && (limits.active >= limits.active_limit * 0.9 || limits.bytes >= limits.bytes_limit * 0.9)
-  const reviewLink = <Button variant="link" className="text-ui" onClick={() => go(reviewKey)}>Keep or remove</Button>
+ const reviewLink = <Button variant="link" onClick={() => go(reviewKey)}>Keep or remove</Button>
   const number = (n: number) => n.toLocaleString('en-US')
   const notices: ReactNode[] = [
     switchError && <Callout key="switch" tone="failed" role="alert">{switchError}</Callout>,

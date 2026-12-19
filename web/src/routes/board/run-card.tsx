@@ -104,7 +104,7 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
             )}
             {resumes && (
               <CardControls className="-my-1 shrink-0 coarse:my-0">
-                <ResumeButton run={run} />
+                <ResumeButton run={run} size="card" />
               </CardControls>
             )}
           </div>

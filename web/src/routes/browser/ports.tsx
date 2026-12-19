@@ -15,6 +15,7 @@ import { forwardCommand, forwardURL, openOnThisComputer, portAddress, refreshFor
 import type { DevPort } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useCapability } from '@/store/hooks'
+import { CopyButton } from '@/components/ui/copy-button'
 
 const pollEvery = 3000
 
@@ -186,7 +187,7 @@ function PortList({ runID, ports, available, onOpen }: {
               <span className="mt-1 block">
                 <span className="inline-flex max-w-full items-center gap-1">
                   <Code ref={command}>{forwardCommand(runID, detail.port)}</Code>
-                  <Button variant="ghost" size="icon-sm" label="Copy the command" onClick={() => void copyText(forwardCommand(runID, detail.port), command.current)}><Copy /></Button>
+                  <CopyButton text={forwardCommand(runID, detail.port)} label="Copy the command" source={command} />
                 </span>
               </span>
             </>

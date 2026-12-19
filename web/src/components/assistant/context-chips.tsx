@@ -103,7 +103,7 @@ function Inspect({ view, onShare, error }: { view: Model; onShare: (on: boolean)
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={view.share ? 'Inspect what is shared' : 'Page not shared: inspect what is shared'} className="h-6 px-1.5 font-normal text-muted">
+        <Button variant="ghost" size="header" aria-label={view.share ? 'Inspect what is shared' : 'Page not shared: inspect what is shared'} className="font-normal">
           {view.share ? 'Inspect' : 'Page not shared'}
         </Button>
       </PopoverTrigger>
@@ -208,7 +208,7 @@ export function ContextChips({ textarea }: { textarea: React.RefObject<HTMLTextA
         ))}
         <li className="flex items-center gap-1">
           {view.share && view.pageRemoved && (
-            <Button variant="ghost" size="sm" className="h-6 px-1.5 font-normal text-muted" onClick={() => useStore.getState().setAssistantPageRemoved(false)}>
+            <Button variant="ghost" size="header" className="font-normal" onClick={() => useStore.getState().setAssistantPageRemoved(false)}>
               Add this page
             </Button>
           )}

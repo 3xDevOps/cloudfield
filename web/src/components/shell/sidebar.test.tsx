@@ -48,6 +48,7 @@ beforeEach(async () => {
     dismissedUpdates: { cli: '', server: '', shell: '' },
     updatesOpen: false,
     shortcutsOpen: false,
+    singleKeyShortcuts: true,
   })
   useStore.getState().setOnboarded(true)
   await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
@@ -87,6 +88,16 @@ describe('shell landmarks', () => {
     expect(useStore.getState().paletteDialog).toBeNull()
     const footer = screen.getByRole('button', { name: /^Not connected/ })
     expect(within(footer).queryByText('NI')).toBeNull()
+  })
+
+  it('shows the New session keycap only while single-key shortcuts are on', () => {
+    const view = render(<AppShell />)
+    expect(nav().getByRole('button', { name: 'New session' }).querySelector('kbd')?.textContent).toBe('N')
+    view.unmount()
+
+    useStore.setState({ singleKeyShortcuts: false })
+    render(<AppShell />)
+    expect(nav().getByRole('button', { name: 'New session' }).querySelector('kbd')).toBeNull()
   })
 
   it('groups runs under an h2 each, every group expanded until its header is pressed', () => {

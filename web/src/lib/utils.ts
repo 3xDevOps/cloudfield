@@ -3,7 +3,8 @@ import { extendTailwindMerge } from 'tailwind-merge'
 
 // Without the custom names, tailwind-merge reads `text-ui` as a text colour
 // and drops it when a colour class follows, and keeps both of
-// `rounded-control rounded-panel` or `animate-overlay-in animate-none`.
+// `rounded-control rounded-panel`, `animate-overlay-in animate-none` or
+// `opacity-muted opacity-100`.
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
@@ -36,6 +37,8 @@ const twMerge = extendTailwindMerge({
     classGroups: {
       'font-size': [{ text: ['ui-xs', 'ui-sm', 'ui', 'prose', 'title', 'page-title', 'eyebrow', 'avatar', 'stat'] }],
       duration: [{ duration: ['instant', 'hover', 'press', 'release', 'popover', 'glide', 'expand', 'pulse'] }],
+      opacity: [{ opacity: ['muted', 'track'] }],
+      scale: [{ scale: ['press', 'popover', 'enter', 'lift', 'count'] }],
     },
   },
 })

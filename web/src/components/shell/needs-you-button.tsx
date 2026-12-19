@@ -1,6 +1,6 @@
 import { Bell } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { CountBadge } from '@/components/ui/count-badge'
 import { useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { useSidebarGroups } from '@/store/hooks'
@@ -21,14 +21,14 @@ export function NeedsYouButton({ variant = 'ghost' }: { variant?: 'ghost' | 'sec
         label={count > 0 ? `Needs you, ${count} waiting` : 'Needs you'}
         hint="Needs you"
         aria-current={current ? 'page' : undefined}
-        className={cn(current && 'bg-selection text-text')}
         onClick={() => !current && navigate('needs-you')}
       >
         <Bell />
       </Button>
       {count > 0 && (
-        <span aria-hidden className="pointer-events-none absolute -top-1 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-chip bg-state-needs-you px-1 text-ui-xs leading-none font-semibold text-canvas tabular-nums">
-          {count > 99 ? '99+' : count}
+        // The tint lies over the bar's own fill, not over the icon.
+        <span aria-hidden className="pointer-events-none absolute -top-1.5 -right-1.5 rounded-full bg-chrome">
+          <CountBadge tone="needs-you">{count}</CountBadge>
         </span>
       )}
     </span>

@@ -199,7 +199,7 @@ export function AutoAllowBadge({ run }: { run: Run }) {
   const who = auto.set_by === viewer ? 'you' : setBy
   const source = auto.source === 'default' ? 'On by default' : `Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}`
   return (
-    <Badge tone={auto.source === 'default' ? 'neutral' : 'needs-you'} className="shrink-0" title={`Cloudfield allows eligible tool requests. ${source}. Turn it off in Details.`}>
+    <Badge tone={auto.source === 'default' ? 'neutral' : 'warning'} className="shrink-0" title={`Cloudfield allows eligible tool requests. ${source}. Turn it off in Details.`}>
       {autoAllowLabel(auto)}
     </Badge>
   )

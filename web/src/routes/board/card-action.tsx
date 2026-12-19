@@ -44,19 +44,20 @@ export function useRowResume(run: RunRecord): { label: string; busy: boolean; ac
 interface ResumeProps {
   run: RunRecord
   variant?: 'secondary' | 'link'
+  size?: 'sm' | 'card'
   tabIndex?: number
   disabled?: boolean
 }
 
 /** A visible Resume, drawn where useCanResume allows it. No surface it sits on holds a refusal, so that is a toast. */
-export function ResumeButton({ run, variant = 'secondary', tabIndex, disabled }: ResumeProps) {
+export function ResumeButton({ run, variant = 'secondary', size = 'sm', tabIndex, disabled }: ResumeProps) {
   const { label, busy, act } = useRowResume(run)
   const stale = useStale()
   const released = !isTerminal(run.status) && run.sandbox?.released_at
   return (
     <Button
       variant={variant}
-      size="sm"
+      size={size}
       tabIndex={tabIndex}
       disabled={busy || stale || disabled}
       hint={released ? `No sandbox since ${clockTime(released)}` : undefined}
@@ -138,8 +139,7 @@ export function CardActionButton({
 
   return (
     <Button
-      variant="secondary"
-      size="sm"
+      size="card"
       data-card-action={action.kind}
       onClick={() => {
         if (action.kind === 'reply') onReply()

@@ -187,7 +187,7 @@ function ThoughtStep({ id, text, streaming, first, last, live, runID }: { id: st
 export function MoreSteps({ id, hidden, open, runID }: { id: string; hidden: number; open: boolean; runID: string }) {
   return (
     <StepRow mark={<span className="size-1 rounded-full bg-icon-faint" />}>
-      <Button variant="quiet" className="h-7 text-ui" aria-expanded={open} onClick={() => useStore.getState().setSessionRow(runID, id, !open)}>
+      <Button variant="quiet" className="h-7" aria-expanded={open} onClick={() => useStore.getState().setSessionRow(runID, id, !open)}>
         {open ? 'Show fewer steps' : `Show ${hidden} more steps`}
       </Button>
     </StepRow>

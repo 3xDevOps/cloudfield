@@ -782,7 +782,7 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
         {(it.workspace || it.pinned_for_me || it.scope === 'member' || (!note && it.text && !it.enabled)) && (
           <span className="flex flex-wrap gap-1">
             {it.workspace && (
-              <Badge className="h-auto min-h-5 whitespace-normal">
+              <Badge className="h-auto min-h-4.5 whitespace-normal">
                 <span className="min-w-0 break-words">
                   {note && <>{memoryKinds.has(kind) ? kind : <Value text={kind} />} in </>}
                   {from !== undefined && from !== it.workspace && <><Value text={from} /> → </>}

@@ -132,7 +132,7 @@ export function RuleRow({ item, rights, client, onDone, onReload }: {
   const canTakeBack = proposal ? rights.retract : rights.decide
   const buttons = mode === 'view' && (
     <div className="flex shrink-0 flex-wrap gap-2">
-      {proposal && rights.decide && <Button size="sm" variant="confirm" disabled={busy} onClick={approve}>Approve</Button>}
+      {proposal && rights.decide && <Button size="sm" variant="primary" disabled={busy} onClick={approve}>Approve</Button>}
       {!proposal && item.directive && rights.decide && <Button size="sm" variant="ghost" hint="Write a go: a directive that replaces this one by id and lifts it" disabled={busy} onClick={() => open('replace')}>Send a go</Button>}
       {canEdit && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('edit')}>Edit</Button>}
       {canTakeBack && <Button size="sm" variant="ghost" disabled={busy} onClick={() => open('withdraw')}>{takeBack}</Button>}

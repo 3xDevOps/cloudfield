@@ -61,7 +61,7 @@ export function TraceStatsStrip({
   cells.push(['Errors', stats.errors.length > 0 ? (
     <Button
       variant="quiet"
-      className="text-ui text-state-failed"
+      className="text-state-failed"
       hint="Show the next failure"
       aria-label={`${floor}${stats.errors.length} ${stats.errors.length === 1 ? 'error' : 'errors'}, show the next failure`}
       onClick={onErrors}

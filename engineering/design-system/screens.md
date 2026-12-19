@@ -53,9 +53,8 @@ A queue of everything waiting on you, worked through one request at a time.
   `text-muted`; numbered options with tags (Its pick, Assistant, "Default in 3:57"); "Or answer in words…"; Open
   session and Later.
 - **Side panel:** the session's badge, facts, last steps, Open to the side; under 1200px of window, under the request.
-- **Order and keys:** the request about to take its default is pinned on top with a countdown. Digits answer, `⌘Enter`
-  takes the marked option, `J` `K` move, `Esc` puts it off and never answers. Always allow asks twice
-  ([controls.md](controls.md#answer-buttons)). After an answer the session turns Working, the next request slides in and
+- **Order and keys:** the request about to take its default is pinned on top with a countdown. Digits answer, `J` `K`
+  move, `Esc` puts it off and never answers. Always allow asks twice ([controls.md](controls.md#answer-buttons)). After an answer the session turns Working, the next request slides in and
   the [count](status-identity.md#needs-you-count) falls everywhere at once.
 - **States:** empty is the good-news [empty state](surfaces.md#empty-states) with Working now and Decided today. Past
   questions is a searchable [table](surfaces.md#tables): Question, Decision (who on a second line), When. A decision

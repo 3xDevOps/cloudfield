@@ -61,7 +61,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       <div className={className}>
         <p role="region" aria-label="Finish" className={quietLine}>
           This subsession reported to its parent and closes with it:{' '}
-          <Button variant="link" className="h-auto p-0 text-ui-sm" onClick={() => navigate('run', { runId: run.parent_run_id! })}>{parent ? runLabel(parent) : run.parent_run_id}</Button>
+          <Button variant="link" className="text-ui-sm" onClick={() => navigate('run', { runId: run.parent_run_id! })}>{parent ? runLabel(parent) : run.parent_run_id}</Button>
         </p>
       </div>
     )
@@ -244,7 +244,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           </div>
           <div className="relative flex flex-wrap items-center gap-2 pl-5.5">
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-            <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-accent/60 bg-accent-soft text-accent')} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
+            <Button size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
               {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
             {canResume && <ResumeButton run={run} disabled={busy} />}

@@ -221,14 +221,14 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         )
       case 'merge':
         return (
-          <span className="inline-flex">
-            <Button size="sm" className="rounded-r-none pointer-fine:active:not-aria-disabled:scale-none" disabled={acting !== null} onClick={() => pr && setConfirming({ pr, login: feedback?.identity, ready })}>
+          <span className="inline-flex gap-px">
+            <Button size="sm" className="rounded-r-xs pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} onClick={() => pr && setConfirming({ pr, login: feedback?.identity, ready })}>
               {spinner('merge')}
               {methodLabel[method]}
             </Button>
             <Menu>
               <MenuTrigger asChild>
-                <Button size="sm" className="rounded-l-none border-l border-on-accent/30 px-1.5 pointer-fine:active:not-aria-disabled:scale-none" disabled={acting !== null} aria-label="Merge method">
+                <Button size="sm" className="rounded-l-xs px-1.5 pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} aria-label="Merge method">
                   <ChevronDown aria-hidden />
                 </Button>
               </MenuTrigger>
@@ -297,7 +297,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         <GitGraphView graph={graph} head={headContent} onExpand={() => setExpanded(true)} />
       </div>
       {compact && log && commits > 0 && (
-        <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(!open)} className="h-6 self-start text-muted coarse:h-8">
+        <Button variant="ghost" size="header" aria-expanded={open} onClick={() => setOpen(!open)} className="self-start">
           <ChevronRight aria-hidden className={cn('size-3 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
           {open ? 'Hide commits' : `Show ${commits} ${commits === 1 ? 'commit' : 'commits'}`}
         </Button>

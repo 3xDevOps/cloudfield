@@ -303,12 +303,12 @@ export function FileEditor({
           <div ref={setSlot} className="contents" />
           {(editorView || compared) && (
             // Touch has neither Alt+Z nor the menu, so there only the save action beside Preview | Source crowds it out.
-            <Button variant={wrap ? 'secondary' : 'ghost'} size="icon-sm" label="Word wrap" hint={`Word wrap · ${formatKeys(wordWrap)}`} aria-pressed={wrap} className={showSave && previews ? '@max-[22.5rem]:hidden' : 'pointer-fine:@max-[22.5rem]:hidden'} onClick={toggleWrap}>
+            <Button variant={wrap ? 'secondary' : 'ghost'} size="icon-sm" label="Word wrap" hint={`Word wrap / ${formatKeys(wordWrap)}`} aria-pressed={wrap} className={showSave && previews ? '@max-[22.5rem]:hidden' : 'pointer-fine:@max-[22.5rem]:hidden'} onClick={toggleWrap}>
               <WrapText />
             </Button>
           )}
           {editorView && (
-            <Button variant="ghost" size="icon-sm" label="Find and replace" hint={`Find and replace · ${formatKeys('$mod+F')}`} onClick={() => openSearchPanel(editorView)}>
+            <Button variant="ghost" size="icon-sm" label="Find and replace" hint={`Find and replace / ${formatKeys('$mod+F')}`} onClick={() => openSearchPanel(editorView)}>
               <TextSearch />
             </Button>
           )}

@@ -103,7 +103,7 @@ export function LogStrip({ runID, logs, onClose }: { runID: string; logs: Browse
                 <label className="flex min-w-0 items-start gap-2 px-3 py-0.5">
                   <Checkbox className="mt-0.5" checked={selected.has(key)} onCheckedChange={(next) => selectLogs(runID, [entry], next === true)} />
                   <time className="shrink-0 text-muted tabular-nums">{new Date(entry.time).toLocaleTimeString([], { hour12: false })}</time>
-                  <Badge tone={failed ? 'failed' : 'needs-you'}>{entry.kind === 'console' ? entry.level : entry.status || 'failed'}</Badge>
+                  <Badge tone={failed ? 'failed' : 'warning'}>{entry.kind === 'console' ? entry.level : entry.status || 'failed'}</Badge>
                   <span className="min-w-0 flex-1 break-words font-code">{entry.kind === 'console' ? entry.text : `${entry.method} ${entry.url}${entry.failure ? `: ${entry.failure}` : ''}`}</span>
                 </label>
               </li>

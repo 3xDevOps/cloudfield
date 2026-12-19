@@ -10,6 +10,7 @@ import { LoginAlternative, type SignInKind, SignInKindChoice, signInCommand } fr
 import { ArrowDown, KeyRound, MonitorSmartphone } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -17,7 +18,6 @@ import { Spinner } from '@/components/ui/spinner'
 import { StatusDot } from '@/components/ui/status-dot'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { copyText } from '@/lib/clipboard'
 import type { AgentInfo, AgentInstallResult } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
@@ -227,13 +227,7 @@ export function AgentSetup({
             {setupCommand && (
               <>
                 <p className="text-ui text-text">Paste the command at a shell prompt, review it, then press Enter.</p>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => void copyText(setupCommand, commandSource.current)}
-                >
-                  {showLogin ? 'Copy login command' : 'Copy install command'}
-                </Button>
+                <CopyButton text={setupCommand} source={commandSource}>{showLogin ? 'Copy login command' : 'Copy install command'}</CopyButton>
               </>
             )}
             <TerminalDock client={client} openOnMount />

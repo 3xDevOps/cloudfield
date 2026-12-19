@@ -79,7 +79,7 @@ export function NoteCard({ runID, note, index, onClose, onCaptures }: {
             {shot && note.body === ''
               ? <Button variant="ghost" size="sm" onClick={() => removeNote(runID, note.id)}>Remove</Button>
               : <Button variant="ghost" size="sm" onClick={() => closeNote(runID, note.id, false)}>Cancel</Button>}
-            <Button variant="secondary" size="sm" hint={coarse ? undefined : `${shot ? 'Done' : 'Comment'} (${formatKeys('$mod+Enter')})`} disabled={!ready} onClick={() => closeNote(runID, note.id, true)}>
+            <Button variant="secondary" size="sm" hint={coarse ? undefined : `${shot ? 'Done' : 'Comment'} / ${formatKeys('$mod+Enter')}`} disabled={!ready} onClick={() => closeNote(runID, note.id, true)}>
               {shot ? 'Done' : 'Comment'}
             </Button>
           </div>

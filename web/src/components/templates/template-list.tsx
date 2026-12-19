@@ -129,7 +129,7 @@ export function TemplateList({
               <AgentGlyph agent={template.harness} />
               <span className={cn('min-w-0 flex-1 truncate', on ? 'font-medium text-text' : 'text-muted')}>{template.name}</span>
               {scheduled && <Clock aria-hidden className="size-3 shrink-0 text-icon-faint" />}
-              <Badge className="h-4.5 text-ui-xs">{modeLabel(template.mode)}</Badge>
+              <Badge>{modeLabel(template.mode)}</Badge>
             </div>
           )
         })}

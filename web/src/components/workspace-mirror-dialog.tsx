@@ -19,7 +19,6 @@ import { Input } from '@/components/ui/input'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import type { WorkspaceMirrorAuth, WorkspaceMirrorResult } from '@/lib/types'
 import { githubRepository } from '@/routes/diff/publish-target'
@@ -272,7 +271,7 @@ export function WorkspaceMirrorDialog({
                 {result.public_key && <>
                   <pre ref={publicKeyRef} className="whitespace-pre-wrap break-all rounded-control bg-chrome p-2 font-code">{result.public_key}</pre>
                   <div className="flex flex-wrap items-center gap-3">
-                    <Button type="button" variant="secondary" size="sm" onClick={() => void copyText(result.public_key!, publicKeyRef.current)}>Copy public key</Button>
+                    <CopyButton text={result.public_key} source={publicKeyRef} size="sm">Copy public key</CopyButton>
                     {repository && <a className="text-accent hover:underline" href={`https://github.com/${repository}/settings/keys`} target="_blank" rel="noreferrer">Open GitHub deploy keys</a>}
                   </div>
                 </>}

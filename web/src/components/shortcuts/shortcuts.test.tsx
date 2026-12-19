@@ -45,8 +45,9 @@ describe('shortcut reference', () => {
     act(() => useStore.getState().setShortcutsOpen(true))
 
     expect(await screen.findByRole('heading', { name: 'Everywhere' })).toBeDefined()
-    expect(screen.getByText('Open this reference')).toBeDefined()
-    expect(screen.queryByLabelText('g then b')).toBeNull()
+    const reference = screen.getByText('Open this reference').closest('[role=listitem]')!
+    expect(reference.querySelector('kbd')!.closest('[aria-hidden]')).toBeNull()
+    expect(screen.queryByLabelText('G then B')).toBeNull()
     expect(screen.getByRole('heading', { name: 'In a session' })).toBeDefined()
     expect(screen.getByText('Leave a session for Home')).toBeDefined()
     expect(screen.getByLabelText('Ctrl+\\')).toBeDefined()

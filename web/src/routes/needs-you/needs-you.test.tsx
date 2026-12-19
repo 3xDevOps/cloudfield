@@ -779,14 +779,14 @@ describe("a carried session's requests on Needs you", () => {
     expect(await force.findByText('Answered')).toBeDefined()
   })
 
-  it('labels only a start request as one, in the neutral style, and keeps a merge or force push a permission in the confirm style', async () => {
+  it('labels only a start request as one, and keeps a merge or force push a permission, each with its approval as the main action', async () => {
     const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
     const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
     const card = (title: string) => within(cards.getByText(title).closest('li')!)
     for (const [title, allow] of [[mergeTitle, 'Merge'], [forceTitle, 'Force push']]) {
       expect(card(title).getByText('Permission requested')).toBeDefined()
       expect(card(title).queryByText('Start request')).toBeNull()
-      expect(card(title).getByRole('button', { name: allow }).className).toContain('bg-state-done')
+      expect(card(title).getByRole('button', { name: allow }).className).toContain('bg-action')
     }
     const start = card(startTitle)
     expect(start.getByText('Start request')).toBeDefined()

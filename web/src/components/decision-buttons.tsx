@@ -7,16 +7,13 @@ export interface DecisionAnswers {
   /** Each answer's label, at rest and while it is sent. */
   approve: [string, string]
   deny: [string, string]
-  /** A refusal is `danger`; dismissing a notice is not. */
-  denyVariant: 'danger' | 'secondary'
-  /** An approval is `confirm`, unless it is the owner's own choice between two answers, which takes the neutral `primary`,
-   * or one this connection cannot give, which takes `secondary`. */
-  approveVariant?: 'confirm' | 'primary' | 'secondary'
+  /** An approval is `primary`, unless this connection cannot give it, which takes `secondary`. */
+  approveVariant?: 'primary' | 'secondary'
   /** The id of the line saying why this connection cannot approve: the approval is shown disabled, described by it. */
   approveBlockedBy?: string
 }
 
-const approveOrDeny: DecisionAnswers = { approve: ['Approve', 'Approving…'], deny: ['Deny', 'Denying…'], denyVariant: 'danger' }
+const approveOrDeny: DecisionAnswers = { approve: ['Approve', 'Approving…'], deny: ['Deny', 'Denying…'] }
 
 export function DecisionButtons({ decide, answers = approveOrDeny }: { decide: (approve: boolean) => Promise<unknown>; answers?: DecisionAnswers }) {
   const [pending, setPending] = useState<{ approve: boolean } | null>(null)
@@ -35,8 +32,8 @@ export function DecisionButtons({ decide, answers = approveOrDeny }: { decide: (
   return (
     <>
       <StaleReason />
-      <RequestAction label={label(false)} variant={answers.denyVariant} disabled={pending !== null} onClick={() => press(false)} />
-      <RequestAction label={label(true)} variant={answers.approveVariant ?? 'confirm'} disabled={pending !== null || answers.approveBlockedBy !== undefined}
+      <RequestAction label={label(false)} disabled={pending !== null} onClick={() => press(false)} />
+      <RequestAction label={label(true)} variant={answers.approveVariant ?? 'primary'} disabled={pending !== null || answers.approveBlockedBy !== undefined}
         aria-describedby={answers.approveBlockedBy} onClick={() => press(true)} />
     </>
   )

@@ -196,7 +196,7 @@ export function WorkStrip({ run }: RunSlotProps) {
           {unsure && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={readAgain}>Read again</Button>}
           {actions.map((a) => (
             <Button key={a.label} type="button" size="sm" variant="secondary" disabled={busy || (a.mark && Boolean(carry.locked)) || (a.lift && carry.no_device)}
-              onClick={() => act(a)} className={cn(a.caution && 'text-state-needs-you')}>
+              onClick={() => act(a)} className={cn(a.caution && 'text-state-warning')}>
               {a.label}
             </Button>
           ))}

@@ -44,7 +44,7 @@ export function DeliveryCountdown({ deliverAfter, mail = false }: { deliverAfter
 }
 
 /** A held mail wake is typed or dismissed, not approved or denied. */
-export const mailWakeAnswers: DecisionAnswers = { approve: ['Type it now', 'Typing…'], deny: ['Dismiss', 'Dismissing…'], denyVariant: 'secondary' }
+export const mailWakeAnswers: DecisionAnswers = { approve: ['Type it now', 'Typing…'], deny: ['Dismiss', 'Dismissing…'] }
 
 export function useRunRequests(run: RunRecord, localControl: boolean) {
   const room = useStore((s) => s.roomMessages[run.id] ?? emptyMessages)
@@ -167,7 +167,7 @@ function SudoCard({ run, request }: { run: RunRecord; request: RunInputRequest }
             : (
                 <>
                   <p className="text-ui-sm text-muted">Only the session&apos;s owner or an admin can allow it.</p>
-                  {mayDeny && <RequestActions><RequestAction label="Deny" variant="danger" onClick={() => void decide(false)} /></RequestActions>}
+                  {mayDeny && <RequestActions><RequestAction label="Deny" onClick={() => void decide(false)} /></RequestActions>}
                 </>
               )}
           {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}

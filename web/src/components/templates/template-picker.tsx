@@ -114,7 +114,7 @@ export function TemplatePicker({
               <div className="flex min-w-0 flex-col gap-1">
                 <div className="flex min-w-0 items-center gap-2">
                   <h3 className="min-w-0 truncate font-medium text-text">{selected.name}</h3>
-                  <Badge className="h-4.5 text-ui-xs">{modeLabel(selected.mode)}</Badge>
+                  <Badge>{modeLabel(selected.mode)}</Badge>
                   <span className="ml-auto"><FillProgress template={selected} typed={typed} /></span>
                 </div>
                 <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">

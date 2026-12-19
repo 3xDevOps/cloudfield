@@ -1,64 +1,19 @@
-import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from 'react'
-import { LoaderCircle, Plus } from '@/components/icons'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Plus } from '@/components/icons'
 import { type LastLaunch, quickLaunch, savedRefused, useLastLaunch } from '@/components/launch/quick-launch'
 import { modeLabel } from '@/components/launch/modes'
-import { splitShape } from '@/components/shell/split-shape'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { Button, type ButtonProps } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { SlideOut, useLingering } from '@/components/ui/slide-out'
 import { cn } from '@/lib/utils'
 
-const height = 28
-const coarseHeight = 44
-const lean = 8
-const coarseLean = 10
-// The halves overlap by the lean less the slash's gap, so the gap is 2px wherever the two meet.
-const gap = 2
-
-const fine = splitShape(height, lean)
-const coarse = splitShape(coarseHeight, coarseLean)
-const ringReach = 4
-const ring = [4, 2].map((grow) => ({ fine: splitShape(height, lean, grow, ringReach), coarse: splitShape(coarseHeight, coarseLean, grow, ringReach) }))
-
-function clip(first: boolean, shape: { fine: typeof fine; coarse: typeof coarse }): CSSProperties {
-  const pick = first ? 'first' : 'second'
-  return { '--clip': shape.fine[pick], '--clip-coarse': shape.coarse[pick] } as CSSProperties
-}
-
-const clipped = '[clip-path:var(--clip)] coarse:[clip-path:var(--clip-coarse)]'
-
-function Half({ first, label, className, style, children, buttonRef, ...props }: {
-  first: boolean
-  label: string
-  className?: string
-  style?: CSSProperties
-  children: React.ReactNode
-  buttonRef?: RefObject<HTMLButtonElement | null>
-} & Omit<ButtonProps, 'children' | 'style' | 'size'>) {
-  return (
-    <div className={cn('pointer-events-none relative isolate h-7 coarse:h-11', first ? 'min-w-0 flex-1' : 'w-11 shrink-0 coarse:w-14')} style={first ? undefined : { marginLeft: gap - lean }}>
-      <Button
-        ref={buttonRef}
-        aria-label={label}
-        style={{ ...clip(first, { fine, coarse }), ...style }}
-        className={cn(
-          'peer pointer-events-auto absolute inset-0 h-full rounded-none px-0 focus-visible:outline-0 pointer-fine:active:not-aria-disabled:scale-100 coarse:active:not-aria-disabled:brightness-100',
-          clipped,
-          className,
-        )}
-        {...props}
-      >
-        {children}
-      </Button>
-      <span aria-hidden style={clip(first, { fine: ring[0]!.fine, coarse: ring[0]!.coarse })} className={cn('forced-color-adjust-none absolute -inset-1 -z-10 bg-accent forced-colors:bg-[Highlight] invisible peer-[:focus-visible]:visible', clipped)} />
-      <span aria-hidden style={clip(first, { fine: ring[1]!.fine, coarse: ring[1]!.coarse })} className={cn('absolute -inset-1 -z-10 bg-chrome invisible peer-[:focus-visible]:visible', clipped)} />
-    </div>
-  )
-}
+// Joined halves share an edge, so a pressed half changes its fill and never scales.
+const half = 'h-(--row-height) pointer-fine:active:not-aria-disabled:scale-100 coarse:h-11 coarse:active:not-aria-disabled:brightness-100'
 
 export function SplitNewRun({ blocked, shortcut, onOpen }: {
   blocked: string | null
-  shortcut: string
+  shortcut?: string
   onOpen: () => void
 }) {
   const { last, saved } = useLastLaunch()
@@ -98,31 +53,34 @@ export function SplitNewRun({ blocked, shortcut, onOpen }: {
   }
 
   return (
-    <div role="group" aria-label="New session" className="flex min-w-0 flex-1 items-center">
-      <Half first label="New session" hint={blocked ?? `New session · ${shortcut}`} aria-disabled={blocked ? true : undefined} onClick={() => !blocked && onOpen()} className="pl-1 pr-3">
-        <Plus />
-        New session
-      </Half>
+    <div role="group" aria-label="New session" className="flex min-w-0 flex-1 items-center gap-px">
+      <Button
+        hint={blocked ?? (shortcut ? `New session / ${shortcut}` : 'New session')}
+        aria-disabled={blocked ? true : undefined}
+        onClick={() => !blocked && onOpen()}
+        className={cn(half, 'min-w-0 flex-1 justify-start gap-1.5 px-2.5', last && 'rounded-r-xs')}
+      >
+        <Plus className="size-3.75" />
+        <span className="truncate">New session</span>
+        {shortcut && <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcut}</Kbd>}
+      </Button>
       {last && (
         <>
-          <Half
-            first={false}
-            buttonRef={quick}
-            label={`Launch again: ${last.harness}, ${modeLabel(last.mode)}`}
-            aria-disabled={blocked || busy || !saved.fresh ? true : undefined}
+          <Button
+            ref={quick}
+            aria-label={`Launch again: ${last.harness}, ${modeLabel(last.mode)}`}
+            aria-disabled={blocked || !saved.fresh ? true : undefined}
             aria-describedby={lingering ? previewID : undefined}
-            aria-busy={busy || undefined}
+            busy={busy}
             onClick={() => void launchQuick()}
             onPointerEnter={showPreview}
             onPointerLeave={() => setPreviewTop(null)}
             onFocus={(event) => event.currentTarget.matches(':focus-visible') && showPreview()}
             onBlur={() => setPreviewTop(null)}
-            className="pl-2"
+            className={cn(half, 'w-(--row-height) rounded-l-xs px-0 coarse:w-11')}
           >
-            {busy
-              ? <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
-              : <AgentGlyph agent={last.harness} className="size-3.5 text-on-accent" />}
-          </Half>
+            <AgentGlyph agent={last.harness} className="size-3.5 text-on-accent" />
+          </Button>
           {lingering && <LaunchPreview id={previewID} open={previewTop !== null} top={shownTop.current} last={last} needsTask={needsTask} />}
         </>
       )}

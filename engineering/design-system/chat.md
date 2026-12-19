@@ -95,8 +95,7 @@ expanded where the request is what the view is about (Home's preview panel, the 
 - **Expanded.** The answers are numbered rows in a group framed by a 1px `--seam` ring, `rounded-control`, rows 2px
   apart. A row is a keycap digit, the answer in `text-ui` 500 with its tags (Its pick, Assistant, the default's
   countdown "Default in 3:57" as a peach tag), and one consequence line in `text-ui-sm` `text-muted`; hover `bg-hover`.
-  The marked row, the main answer or the agent's default, ends in the `⌘Enter` keycap. A row answers on a click, its
-  digit, or `⌘Enter` for the marked row. Always allow is its own framed row under the group, holding its scope as a
+  A row answers on a click or its digit. Always allow is its own framed row under the group, holding its scope as a
   segmented control (This session, All my sessions) and a "How it works" fold.
 - In the Needs you focus column the request is the page: no card frame or ring. The question is the page's one
   `text-page-title`, the reason under it in `text-prose` `text-muted`; the phone's one-request screen does the same. A
@@ -110,7 +109,7 @@ expanded where the request is what the view is about (Home's preview panel, the 
 - After an answer the card shows its outcome, then folds away; the log keeps a step note ("allowed with a saved rule").
 - Peach shows on the ring, the state badge, the countdown and "Waiting for you", never on an answer. In the compact
   layout the main answer, the one that lets the work go on, is ink (`primary`) and the refusal is secondary. In the
-  expanded layout no row is filled; the marked row shows by its keycap.
+  expanded layout no row is filled.
 
 ### Moment cards
 

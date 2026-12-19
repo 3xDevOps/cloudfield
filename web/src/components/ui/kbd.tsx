@@ -1,13 +1,13 @@
 import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
-export function Kbd({ size = 'md', className, ...props }: React.ComponentProps<'kbd'> & { size?: 'sm' | 'md' }) {
+/** One key or one chord. A sequence is one cap per key. */
+export function Kbd({ className, ...props }: React.ComponentProps<'kbd'>) {
   return (
     <kbd
       data-slot="kbd"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-chip border border-seam font-sans text-ui-xs font-medium whitespace-nowrap text-muted',
-        size === 'md' ? 'h-5 min-w-5 px-1' : 'h-4 min-w-4 px-0.75',
+        'inline-flex h-4.5 min-w-4.25 shrink-0 items-center justify-center rounded-chip bg-soft px-1 pb-px font-sans text-ui-xs font-normal whitespace-nowrap text-muted shadow-keycap',
         className,
       )}
       {...props}

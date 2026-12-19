@@ -44,7 +44,7 @@ export function AssistantButton({ variant = 'ghost' }: { variant?: 'ghost' | 'se
         variant={variant}
         size="icon"
         label={assistantLabel(waiting, updates)}
-        hint={`Assistant · ${shortcutLabel('assistant')}`}
+        hint={`Assistant / ${shortcutLabel('assistant')}`}
         aria-expanded={open}
         aria-controls="assistant"
         onClick={() => setOpen(!open)}

@@ -99,7 +99,7 @@ export function SearchResults({ client, query, onOpen }: { client: Api; query: s
         <span className="min-w-0 flex-1 truncate font-code text-ui text-text">{hit.path}</span>
         <span className="shrink-0 text-ui-sm text-muted tabular-nums">{memoryDate(hit.updated_at)}</span>
         {hit.share === 'shareable' && <Badge>Shareable</Badge>}
-        {hit.state === 'quarantined' && <Badge tone="needs-you">Quarantined</Badge>}
+        {hit.state === 'quarantined' && <Badge tone="warning">Quarantined</Badge>}
       </span>
       <Excerpt body={hit.body} query={query} />
       <span className="text-ui-sm text-muted">{`${stateWords[hit.state]} · ${trustWords[hit.trust]}`}</span>

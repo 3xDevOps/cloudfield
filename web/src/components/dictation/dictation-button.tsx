@@ -329,7 +329,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
           size="icon-sm"
           variant="ghost"
           label="Cancel dictation"
-          hint="Cancel dictation (Escape)"
+          hint="Cancel dictation / Esc"
           className="self-center pointer-fine:mr-0.5 coarse:justify-end coarse:pr-px coarse:after:inset-0"
           onMouseDown={(event) => event.preventDefault()}
           onClick={cancel}
@@ -338,7 +338,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
         </Button>
       )}
       {phase.kind === 'recording' ? (
-        <Button type="button" size="pill" variant="danger" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none select-none')} {...handlers}>
+        <Button type="button" size="sm" variant="danger" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none select-none')} {...handlers}>
           <Square className="fill-current" aria-hidden />
           <span aria-hidden className="flex h-4 items-center gap-0.5">
             {Array.from({ length: meterBars }, (_, i) => (
@@ -353,7 +353,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
           <span aria-hidden>{clock(meter.elapsed)}</span>
         </Button>
       ) : phase.kind !== 'idle' ? (
-        <Button type="button" size="pill" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100')} {...handlers}>
+        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100')} {...handlers}>
           <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />
           <span aria-hidden>{waiting[phase.kind]}</span>
         </Button>
