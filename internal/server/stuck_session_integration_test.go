@@ -136,8 +136,8 @@ func TestIntegrationStuckSession(t *testing.T) {
 	}()
 	select {
 	case err := <-cancelled:
-		if err != nil {
-			t.Errorf("child.cancel while the end waits for the pause = %v, want success before its caller gives up after %v", err, gaveUp)
+		if err == nil || !strings.Contains(err.Error(), "is still ending") {
+			t.Errorf("child.cancel while the end waits for the pause = %v, want it told the end is still under way before its caller gives up after %v", err, gaveUp)
 		}
 	case <-time.After(prompt):
 		t.Errorf("child.cancel was still waiting for session %s %v after its caller gave up", childID, prompt-gaveUp)

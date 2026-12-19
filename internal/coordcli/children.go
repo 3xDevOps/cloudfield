@@ -202,8 +202,8 @@ Steps:
 5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
    refs/remotes/children/<id> and verify before you report success. Your
    success ends every subsession still open, as subsession cancel does, and
-   refuses subsession start until a message or a person sets you working
-   again; subsession fetch still works on an ended one.
+   refuses subsession start until you are woken or report waiting or
+   answered; subsession fetch still works on an ended one.
 Accounts: a subsession of this session's agent starts on this session's
 account; any other agent starts on your session owner's own sign-in.
 --account picks the owner's account or one a teammate shared with the owner,

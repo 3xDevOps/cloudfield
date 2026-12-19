@@ -2383,7 +2383,10 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   more than 24 hours after the subsession was asked for is final: it is
   `refused` with that refusal.
 - `subsession cancel` stops a subsession or drops it from the queue; a subsession still
-  starting answers `-32002`, so cancel again a few seconds later. It answers
+  starting answers `-32002`, so cancel again a few seconds later. Once its
+  start has a sandbox, the stop is recorded and answers `-32002` `session <id>
+  is still starting or finishing: its stop is recorded and ends it once that
+  step is done; list it again for its end time`. Otherwise it answers
   once the subsession's end is recorded, with `ended_at` set. An end that is
   still saving the subsession's work after about 20 seconds answers `-32002`
   `session <id> is still ending: Cloudfield is saving its work and removing
@@ -2455,11 +2458,18 @@ ends each of its subsessions still open, whether it reported, answered or
 waits parked, as `subsession cancel` does: its work is saved, its sandbox
 released, its end time recorded, and `subsession fetch` still copies its
 commit. The parent gets no message for these ends. It stays under the parent
-and closes with it. While that success stands, `subsession start` answers
-`-32002` `session <id> reported success, which ended its subsessions, so none
-starts under it now; do the new work in this session and report again, or
-start a subsession once a message or a person sets this session working
-again`. A parent that reported
+and closes with it. The server first publishes the subsession's branch as
+`subsession fetch` does; if that fails, the subsession keeps running and the
+parent gets one message with the error. A subsession whose latest report the
+parent has not been handed yet is ended only once it has. A parent's stop
+never discards work a subsession beside it could not save: its end waits,
+with the error as its reason, until a person closes the parent. The success
+stands until the parent is woken or makes another report, such as a
+question in the same turn. While it stands, `subsession start` answers
+`-32002` `session <id> reported success, which ends its subsessions, so none
+starts under it now; do the new work in this session, or first report
+waiting or answered, which replaces the success, and then start the
+subsession`. A parent that reported
 success before 19 December 2026 keeps its subsessions open. Under a parent
 that completed without a success report and is not yet accepted, a subsession
 that reported stays under the parent and closes with it. Otherwise a

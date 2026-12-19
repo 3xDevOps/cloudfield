@@ -66,6 +66,9 @@ type ChildStore interface {
 	// SuccessStands reports whether run's latest word is a success report
 	// made at or after since that it was not woken from.
 	SuccessStands(ctx context.Context, run domain.RunID, since time.Time) (bool, error)
+	// ChildReportHanded reports whether run's parent was handed its
+	// standing success or failure report, or it has none.
+	ChildReportHanded(ctx context.Context, run domain.RunID) (bool, error)
 	// LatestReportOfAnyOutcome is run's newest report, terminal or not, or
 	// ErrNotFound.
 	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)
@@ -86,24 +89,32 @@ const childCols = `rc.run_id, rc.parent_run_id, rc.root_run_id, rc.tree_key, rc.
 	rc.base_commit, rc.base_branch, rc.fallback_disabled, rc.fallback_order, rc.idempotency_key, rc.request_hash, rc.state,
 	rc.detached, rc.error, rc.end_notified, rc.created_at, rc.account_login`
 
-// reportStands holds for the run in column run whose latest word is a
-// finalized report of one of outcomes made at or after since, before the
-// run parks on it, and that was not woken from parked since.
-func reportStands(run, outcomes, since string) string {
-	return `EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = ` + run + ` AND cr.state = 'finalized'
-	AND cr.superseded_at IS NULL AND cr.outcome IN (` + outcomes + `) AND cr.created_at >= ` + since + `
-	AND NOT EXISTS (SELECT 1 FROM run_state_transitions t WHERE t.run_id = ` + run + `
-		AND t.from_status = 'needs-attention' AND t.to_status = 'running' AND t.at > cr.created_at))`
-}
-
 // childReported holds for a reservation whose run's latest word is a
-// success or failure report.
-var childReported = reportStands("rc.run_id", "'success', 'failure'", "0")
+// finalized success or failure report, before its run parks on it, and that
+// was not woken from parked since.
+const childReported = `EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = rc.run_id AND cr.state = 'finalized'
+	AND cr.superseded_at IS NULL AND cr.outcome IN ('success', 'failure')
+	AND NOT EXISTS (SELECT 1 FROM run_state_transitions t WHERE t.run_id = rc.run_id
+		AND t.from_status = 'needs-attention' AND t.to_status = 'running' AND t.at > cr.created_at))`
+
+// successStands holds for the run in column run whose finalized success
+// report, created at or after since, is still its latest word: no later
+// needs-input, waiting or answered report took effect, and the run was not
+// woken from parked, since the report was finalized. A report finalized on
+// a retry after a wake counts from its finalization.
+func successStands(run, since string) string {
+	return `EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = ` + run + ` AND cr.state = 'finalized'
+	AND cr.superseded_at IS NULL AND cr.outcome = 'success' AND cr.created_at >= ` + since + `
+	AND NOT EXISTS (SELECT 1 FROM run_state_transitions t WHERE t.run_id = ` + run + `
+		AND t.from_status = 'needs-attention' AND t.to_status = 'running' AND t.at > COALESCE(cr.finalized_at, cr.created_at))
+	AND NOT EXISTS (SELECT 1 FROM coord_state_reports sr WHERE sr.run_id = ` + run + ` AND sr.applied_at IS NOT NULL
+		AND sr.created_at > COALESCE(cr.finalized_at, cr.created_at)))`
+}
 
 // childBusy holds for a reservation that occupies a slot: launching, or
 // started and provisioning or working. A child that reported, waits on its
 // own children or waits for a human holds none.
-var childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
+const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND (r.status IN ('queued', 'provisioning')
 		OR (r.status IN ('running', 'needs-attention') AND r.activity IN ('', 'working', 'waiting-ci', 'waiting-tools', 'disconnected'))))))`
 
@@ -230,7 +241,7 @@ func (d *DB) ChildrenToSettle(ctx context.Context, since time.Time) ([]*domain.C
 		    OR (rc.detached = 0 AND (parent.id IS NULL OR parent.status IN (`+terminalStatuses+`))
 		        AND (rc.state = 'queued' OR (rc.state = 'started' AND child.status NOT IN (`+terminalStatuses+`))))
 		    OR (rc.detached = 0 AND rc.state = 'started' AND child.status NOT IN (`+terminalStatuses+`)
-		        AND `+reportStands("rc.parent_run_id", "'success'", "?1")+`)
+		        AND `+successStands("rc.parent_run_id", "?1")+`)
 		    OR (rc.detached = 0 AND rc.state = 'started' AND child.status = 'completed' AND child.review <> 'accepted'
 		        AND (parent.status = 'merged' OR (parent.status = 'abandoned' AND parent.reason <> 'killed')
 		         OR (parent.status = 'completed' AND parent.review = 'accepted')))
@@ -508,10 +519,20 @@ func (d *DB) SuccessStands(ctx context.Context, run domain.RunID, since time.Tim
 		return false, fmt.Errorf("store: success report stands: %w", err)
 	}
 	var stands bool
-	if err := d.db.QueryRowContext(ctx, `SELECT `+reportStands("?1", "'success'", "?2"), run, after).Scan(&stands); err != nil {
+	if err := d.db.QueryRowContext(ctx, `SELECT `+successStands("?1", "?2"), run, after).Scan(&stands); err != nil {
 		return false, fmt.Errorf("store: success report stands: %w", err)
 	}
 	return stands, nil
+}
+
+func (d *DB) ChildReportHanded(ctx context.Context, run domain.RunID) (bool, error) {
+	var handed bool
+	if err := d.db.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = ?1 AND cr.state = 'finalized'
+		AND cr.superseded_at IS NULL AND cr.outcome IN ('success', 'failure')
+		AND NOT EXISTS (SELECT 1 FROM run_messages m WHERE m.from_run = ?1 AND m.correlation_id = cr.id AND m.delivered_at IS NOT NULL))`, run).Scan(&handed); err != nil {
+		return false, fmt.Errorf("store: subsession report handed: %w", err)
+	}
+	return handed, nil
 }
 
 // LatestReport is what a run last reported and when.

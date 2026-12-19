@@ -163,7 +163,7 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 		return protocol.ChildReceipt{}, rpcErr(method, err)
 	} else if succeeded {
 		return protocol.ChildReceipt{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: session %s reported success, which ended its subsessions, so none starts under it now; do the new work in this session and report again, or start a subsession once a message or a person sets this session working again", method, run)}
+			"%s: session %s reported success, which ends its subsessions, so none starts under it now; do the new work in this session, or first report waiting or answered, which replaces the success, and then start the subsession", method, run)}
 	}
 	spec, perr := s.choose(ctx, p, req)
 	if perr != nil {
@@ -406,16 +406,14 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 		}
 		return s.stop(ctx, fresh)
 	case domain.ChildLaunching, domain.ChildStarted:
-		r, err := s.cfg.Store.GetRun(ctx, c.RunID)
+		_, err := s.cfg.Store.GetRun(ctx, c.RunID)
 		if errors.Is(err, store.ErrNotFound) {
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("subsession %s is starting; cancel it again in a few seconds", c.RunID)}
-		}
-		if err == nil && r.Status.Terminal() {
-			return nil
 		}
 		if err != nil {
 			return err
 		}
+		// An ended run may still be ending: the scheduler answers for that.
 		return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
 	}
 	return nil

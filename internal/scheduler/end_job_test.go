@@ -333,6 +333,35 @@ func TestAParentsStopOfAnEndThatWaitsSaysWhy(t *testing.T) {
 	}
 }
 
+// A parent's stop of a session still starting is recorded and answered as
+// not ended yet, since the session has no end time.
+func TestAParentsStopOfAStartingSessionSaysItIsNotEndedYet(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var stopErr error
+	e.git.watchHook = func(run domain.RunID) {
+		stopErr = e.sched.StopForParent(t.Context(), run, "run-parent", nil)
+	}
+	_, _ = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+	var pe *protocol.Error
+	if !errors.As(stopErr, &pe) || pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "list it again for its end time") {
+		t.Fatalf("a parent's stop while the session starts = %v; want it told the session has not ended yet", stopErr)
+	}
+}
+
+// A parent's stop never spends the tries after which an end leaves a
+// subsession's unsaved work behind; a person's kill does.
+func TestAParentsStopLeavesNoUnsavedWorkBehind(t *testing.T) {
+	const helper = domain.RunID("run-helper")
+	spent := cleanupRetry{attempts: captureTries}
+	for reason, want := range map[string]bool{killedReason(""): true, killedReason("run-parent"): false} {
+		intent := endIntent{Reason: reason, UnsavedOf: helper, Unsaved: spent.attempts}
+		if got := intent.unsavedSpent(helper); got != want {
+			t.Errorf("tries spent for an end %q = %v, want %v", reason, got, want)
+		}
+	}
+}
+
 // An end whose sandbox removal found Docker unreachable says so in plain
 // words, without the daemon's socket path.
 func TestAnEndDockerDidNotAnswerSaysSoWithoutTheSocketPath(t *testing.T) {

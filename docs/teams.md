@@ -960,7 +960,7 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 | `cfd who` | Who is online and which sessions they watch |
 | `cfd attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cfd message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as completed, merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession so it reports to no parent, as one whose parent has ended or reported success needs ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as completed, merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
 | `cfd free <session>` | Commit an open session's work to its branch and remove its sandbox now, as 48 hours without use would; the session stays open, and a message or `cfd resume` starts a new sandbox ([Idle release](failure-handling.md#idle-release)) |
 | `cfd discard <session> [--yes]` | Delete the checkout the server keeps for a session because it holds work the session's branches lack, and that work, after listing what is lost ([A kept checkout](failure-handling.md#a-kept-checkout)) |
 | `cfd interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cfd attach` |
@@ -1470,7 +1470,8 @@ words in its reason, so a summary its agent reports never reads as one.
 When a parent's own success report is accepted, its subsessions still open
 are ended as `subsession cancel` ends them: their work is saved, their
 sandboxes released and their branches still fetchable, so no subsession runs
-under a session in Finished: review. A parent that reported success before
+under a session in Finished: review. One whose branch cannot be published
+first keeps running, and its parent is told why. A parent that reported success before
 19 December 2026 keeps them. Before that, a subsession that reported success
 stays open until its parent or a person ends it; after 48 hours without use
 its sandbox is released like any session's, and its parent's mail starts a

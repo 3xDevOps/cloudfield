@@ -88,6 +88,12 @@ type fakeRuns struct {
 	newCLI map[domain.RunID]bool
 	// stopErr fails StopForParent while set, as a server stopping does.
 	stopErr error
+	// beforeStop runs as StopForParent starts, before it asks attached;
+	// stopGate, when set, holds StopForParent until it is closed.
+	beforeStop func(run domain.RunID)
+	stopGate   chan struct{}
+	// publishErr fails PublishHelper while set.
+	publishErr error
 }
 
 var (
@@ -156,11 +162,20 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID,
 }
 
 func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
+	if f.beforeStop != nil {
+		f.beforeStop(run)
+	}
+	if f.stopGate != nil {
+		<-f.stopGate
+	}
 	if err := attached(); err != nil {
 		return err
 	}
 	if f.stopErr != nil {
 		return f.stopErr
+	}
+	if r, err := f.db.GetRun(ctx, run); err != nil || r.Status.Terminal() {
+		return err
 	}
 	f.mu.Lock()
 	f.killed = append(f.killed, run)
@@ -173,6 +188,9 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }
 
 func (f *fakeRuns) PublishHelper(_ context.Context, run domain.RunID) (bool, error) {
+	if f.publishErr != nil {
+		return f.helpers[run], f.publishErr
+	}
 	if f.helpers[run] {
 		f.helpersPublished = append(f.helpersPublished, run)
 	}
@@ -525,6 +543,7 @@ func (h *harness) settle() {
 	idle := false
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 		h.svc.reconcile(h.ctx)
+		h.svc.ends.Wait()
 		var err error
 		launching, err = h.db.ChildrenInState(h.ctx, domain.ChildLaunching)
 		if err != nil {
@@ -1226,11 +1245,33 @@ func (h *harness) reportSuccess(run domain.RunID) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if err := h.db.AppendCoordReport(h.ctx, &store.CoordReport{WorkspaceID: r.WorkspaceID, RunID: run, Outcome: store.CoordOutcomeSuccess,
-		Summary: "done", IdempotencyKey: fmt.Sprintf("success-%d", time.Now().UnixNano())}); err != nil {
+	report := &store.CoordReport{WorkspaceID: r.WorkspaceID, RunID: run, Outcome: store.CoordOutcomeSuccess,
+		Summary: "done", IdempotencyKey: fmt.Sprintf("success-%d", time.Now().UnixNano())}
+	if err := h.db.AppendCoordReport(h.ctx, report); err != nil {
 		h.t.Fatal(err)
 	}
 	if _, err := h.db.UpdateRunStatus(h.ctx, run, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		h.t.Fatal(err)
+	}
+	if c, err := h.db.GetChild(h.ctx, run); err == nil {
+		h.mailReport(report, c.ParentRunID)
+		h.handMail(c.ParentRunID)
+	}
+}
+
+// mailReport puts report in parent's inbox, as its publication does.
+func (h *harness) mailReport(report *store.CoordReport, parent domain.RunID) {
+	h.t.Helper()
+	if _, err := h.db.AppendRunMessageCreated(h.ctx, &store.RunMessage{WorkspaceID: report.WorkspaceID, FromRun: report.RunID, ToRun: parent,
+		Kind: store.RunMessageKindMessage, Body: report.Summary, CorrelationID: report.ID, IdempotencyKey: "report:" + report.ID}, protocol.CoordMaxUnread); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// handMail hands run every message in its inbox.
+func (h *harness) handMail(run domain.RunID) {
+	h.t.Helper()
+	if _, _, _, err := h.db.DeliverRunMessages(h.ctx, run, "", 100); err != nil {
 		h.t.Fatal(err)
 	}
 }

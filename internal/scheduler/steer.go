@@ -91,6 +91,10 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		if again {
 			return s.kill(ctx, run, actor, by, allowed)
 		}
+		if err == nil && by != "" {
+			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+				"session %s is still starting or finishing: its stop is recorded and ends it once that step is done; list it again for its end time", run)}
+		}
 		return err
 	}
 	terminal, workspace := entry.status.Terminal(), entry.workspaceID

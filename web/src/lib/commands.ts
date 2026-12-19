@@ -301,24 +301,37 @@ export function runCommands(ctx: RunCommandContext): Command[] {
     const held = serves(sandboxFeature) && outcomeHeld(run)
     // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
     const parent = held ? useStore.getState().runs[run.parent_run_id!] : undefined
-    // A parent whose success stands ended its subsessions, and the server refuses to reopen one under it too.
-    const succeeded = parent && !isTerminal(parent.status) && parent.state === 'finished' ? parent : undefined
-    if (held && (!parent || isTerminal(parent.status) || succeeded)) {
-      const withParent = parent && canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })
-      if (withParent) {
-        list.push({
-          id: 'resume-with-parent',
-          label: 'Resume with its parent',
-          Icon: Play,
-          value: 'relaunch reopen restart continue',
-          done: 'Resumed',
-          failed: 'Resume',
-          perform: async (d) => {
-            await d.api.runResume(parent.id)
-            await d.api.runResume(id)
-          },
-        })
-      }
+    const ended = held && (!parent || isTerminal(parent.status))
+    // Under an open parent that finished its turn, only the server knows whether that parent's success report
+    // stands, which refuses a plain resume; Resume on its own is offered beside it.
+    const finishedParent = held && parent && !ended && parent.state === 'finished' ? parent : undefined
+    const withParent = ended && parent && canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })
+    if (withParent) {
+      list.push({
+        id: 'resume-with-parent',
+        label: 'Resume with its parent',
+        Icon: Play,
+        value: 'relaunch reopen restart continue',
+        done: 'Resumed',
+        failed: 'Resume',
+        perform: async (d) => {
+          await d.api.runResume(parent.id)
+          await d.api.runResume(id)
+        },
+      })
+    }
+    if (!ended) {
+      list.push({
+        id: 'resume',
+        label: 'Resume session',
+        Icon: Play,
+        value: 'relaunch reopen restart continue',
+        done: 'Resumed',
+        failed: 'Resume',
+        perform: (d) => (serves(sandboxFeature) ? d.api.runResume(id) : d.api.runRelaunch(id)),
+      })
+    }
+    if (ended || finishedParent) {
       list.push({
         id: 'resume-detached',
         label: 'Resume on its own…',
@@ -330,23 +343,13 @@ export function runCommands(ctx: RunCommandContext): Command[] {
           title: 'Resume this subsession on its own?',
           body: [
             withParent ? `Resume with its parent: resumes ${runLabel(parent)} first; this session keeps reporting to it.`
-              : succeeded ? `Its parent session, ${runLabel(succeeded)}, reported success, which ended its subsessions.`
+              : finishedParent ? `Its parent session, ${runLabel(finishedParent)}, finished its turn. While its success report stands, Resume session is refused.`
               : parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`,
             'Resume on its own: this session stops reporting to any parent. This cannot be undone.',
           ].join('\n'),
           action: 'Resume on its own',
         },
         perform: (d) => d.api.runResume(id, { detach: true }),
-      })
-    } else {
-      list.push({
-        id: 'resume',
-        label: 'Resume session',
-        Icon: Play,
-        value: 'relaunch reopen restart continue',
-        done: 'Resumed',
-        failed: 'Resume',
-        perform: (d) => (serves(sandboxFeature) ? d.api.runResume(id) : d.api.runRelaunch(id)),
       })
     }
   }
