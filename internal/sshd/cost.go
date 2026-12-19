@@ -23,11 +23,23 @@ func init() {
 // admitted against the workspace's budget before they start. Runs already
 // running are untouched - a budget never stops work in flight. A nil service
 // leaves the controller as it is: budgets are a service, not a hard dependency.
+// The wrapper keeps the controller's parked checkout controls.
 func GuardRuns(runs RunController, svc CostService, st store.Store) RunController {
 	if svc == nil || st == nil {
 		return runs
 	}
-	return budgetGate{RunController: runs, svc: svc, store: st}
+	gate := budgetGate{RunController: runs, svc: svc, store: st}
+	if parks, ok := runs.(parkController); ok {
+		return parkingGate{budgetGate: gate, parkController: parks}
+	}
+	return gate
+}
+
+// parkingGate is the budget gate over a scheduler that has the parked
+// checkout controls, which no budget admits or refuses.
+type parkingGate struct {
+	budgetGate
+	parkController
 }
 
 // budgetGate is the admission decorator. It forwards both strict launches

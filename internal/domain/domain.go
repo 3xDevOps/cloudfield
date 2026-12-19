@@ -460,6 +460,10 @@ func ValidEffort(effort string) error {
 	return fmt.Errorf("effort %q must be a single argument: no whitespace or control characters, not starting with \"-\", at most 32 bytes", effort)
 }
 
+// HelpersOff is why a subsession takes a VM of its own on a server that
+// runs none beside its session: the one reason such a server does not log.
+const HelpersOff = "helpers beside a session are off on this server"
+
 // LaunchOptions carries launch controls that are not part of the strict
 // Launch seam. Model is the run's agent model and Effort its effort or
 // thinking level; empty keeps the agent's default. CachedBase pins a retry to the exact accepted mirror commit
@@ -495,6 +499,9 @@ type LaunchOptions struct {
 	ReservedRunID RunID
 	// PromptParent supplies the attached parent whose prompt choice a child inherits at launch.
 	PromptParent RunID
+	// HelperHost, when set, is the session beside which the launch runs, as
+	// a helper in that session's VM, instead of in a VM of its own.
+	HelperHost RunID
 	// Retry marks a launch tried again unasked after the server had no
 	// room for it: it reclaims no disk, and its refusals are counted apart
 	// from first attempts.
@@ -514,6 +521,11 @@ type LaunchOptions struct {
 	// Queue refuses the launch without an admission of its own while
 	// launches wait for room, so it waits behind them.
 	Queue bool
+	// Unattended says no person waits for the launch, as a helper's start,
+	// and AskedAt is when a launch that waited was first asked for: a free
+	// awake session goes to a person's start first, then the oldest.
+	Unattended bool
+	AskedAt    time.Time
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
 	// Branch is the name a person gave the session's branch; empty lets

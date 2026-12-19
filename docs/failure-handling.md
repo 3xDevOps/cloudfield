@@ -47,7 +47,7 @@ relevant lines.
   Include only the relevant, redacted lines. Leave out tokens, login
   files, credentials and invitation links.
 - **[Security reports](security.md#report-a-vulnerability)** - Do not open a public issue.
-  Email <hugo@cloudfield.ai> and <team@cloudfield.ai> instead.
+  Email <team@cloudfield.ai> instead.
 - **Other bugs** - Open a [GitHub issue](https://github.com/3xDevOps/cloudfield/issues).
   Describe how to reproduce the bug, what you expected and what happened.
   Keep private diagnostics out of the issue.
@@ -934,6 +934,9 @@ otherwise the error ends `<n> available bytes; reserve <n> bytes plus ...`.
 Memory ceilings (`--run-memory`) are never counted, only what sessions hold
 now.
 
+- With `carry-git-work` and `durable-commits` on together, a VM server
+  keeps another 1 GiB available for a [rescue VM](#a-kept-checkout).
+  This does not raise the threshold for freezing session VMs.
 - A launch takes 512 MiB while it runs, an Enhanced one until its agent has
   started. On a hosted test runner a 2 GiB session VM held 159 MiB of the
   host once booted; what it grows to later is memory the next check sees as
@@ -1460,8 +1463,10 @@ check that it is the upstream commit you expect on <branch>, then run:
 
 Compare `<sha>` with the upstream branch, for example with
 `git ls-remote <source> <branch>`, before you adopt it. In the dashboard the
-same step is **Repository → Advanced → Review source mirror → Adopt
-candidate**.
+same step is **Workspace settings → Repository → Review commit → Use this
+commit**. If the commit changed, click **Check status** and review the latest
+commit before accepting it. If the fetch failed, choose **Finish setup → Retry
+fetch** instead of reconnecting the repository.
 
 An upstream that was rewritten or diverged stays held (`rewritten` or
 `diverged`) until an admin reviews it and adopts the new revision with
@@ -1630,7 +1635,9 @@ A launch the server has no memory or disk for is refused with the reason,
 such as `scheduler: insufficient host memory headroom: ...`. A client that
 sends `wait` with `run.launch` has it kept instead: the launch waits and the
 server starts it when there is room. A wake of a sleeping session never
-waits: it stays asleep with the refusal shown. Nor does a launch the
+waits: it stays asleep with the refusal shown, unless the server bounds
+its [awake sessions](environments.md#awake-sessions), where a wake from
+disk keeps its place. Nor does a launch the
 built-in assistant makes: what asked for it, a connector or a device behind
 the assistant's turn, could not be checked again when it started.
 
@@ -1662,7 +1669,10 @@ the assistant's turn, could not be checked again when it started.
   try that fails on something that may pass, such as a database read or a
   repository that cannot be reached, leaves it waiting; the fifth such try
   in a row ends it `refused` with that error.
-- **Order.** Oldest first. Every launch needs the same room, so the oldest
+- **Order.** Oldest first, unless the server bounds its
+  [awake sessions](environments.md#awake-sessions): then a free awake
+  session goes to the member with the fewest awake, in one order with
+  subsessions and wakes. Every launch needs the same room, so the oldest
   never holds up one that would fit. A launch that asks to wait while others
   wait goes behind them without a try of its own, and is tried within 5
   seconds, unless it claims its member's
@@ -1673,7 +1683,8 @@ the assistant's turn, could not be checked again when it started.
   wake, is counted against every waiting one (`passed`).
 - **How it ends.** It becomes its session, in one database transaction with
   the session's row; or its member cancels it; or it finds no room for 24
-  hours and ends `expired` with the last refusal; or a check refuses it; or
+  hours (`start_wait_seconds` in
+  [Awake sessions](environments.md#awake-sessions) changes that) and ends `expired` with the last refusal; or a check refuses it; or
   a super admin cancels it. An ending its member did not choose is pushed
   to their devices and stays in `launch.waiting.list` for a day. A launch
   that ended keeps its agent and the first 200 bytes of its task, not its
@@ -1685,7 +1696,8 @@ the assistant's turn, could not be checked again when it started.
   without a key, and one still waiting starts as any other. A started
   launch merged in by an earlier server, which left the key's record of
   its request behind, answers every request under the key with `-32003`.
-- **Limits.** One member may have 8 launches waiting, and 200 that waited
+- **Limits.** One member may have 8 launches waiting
+  (`max_waiting_starts` changes that), and 200 that waited
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
   stores a waiting request in at most 3 MiB, which covers any such body,
@@ -1865,13 +1877,17 @@ and no `initialize_ms`.
 | `diff_watch_ms` | Wake: starting the watch that keeps the session's diff current. |
 | `terminals_ms` | Wake: taking up the session's terminals; `terminals` is how many run again. |
 
-Both lines say whether the time went on work or on waiting for a CPU.
+The agent start and wake lines show how much CPU the VM used and how
+long it waited for a CPU. When Cloudfield builds a new sandbox for an
+existing session, look for the same fields on `scheduler: sandbox build
+steps`. The VM counters there start just before the runtime starts the VM.
+
 `host_cpu_some_avg10` is the share of the last 10 seconds in which a task on
 the host waited for a CPU (`/proc/pressure/cpu`), and `running_vms` the VMs
 running then, frozen ones not counted. `vm_cpu_ms` is the CPU time the
 session's VM used,
 and `vm_cpu_wait_ms` the time it waited for a CPU, from its unit's `cpu.stat`
-and `cpu.pressure`, over the agent start or the wake. A figure that cannot be
+and `cpu.pressure`, over that operation. A figure that cannot be
 read is absent, as both VM figures are when the VM was frozen for memory
 ([Recover from memory pressure](#recover-from-memory-pressure)) as the wake
 began. A session in a Docker container has neither VM figure.
@@ -2596,7 +2612,10 @@ survives a restart:
   Browser view, and a browser or captures card of theirs the Assistant
   runs once they approve it, a close, keep or delete included;
 - bytes either way on a port forward, a sync or a `cfd ssh` connection,
-  `scp` and editors included, counted at most once a minute per connection;
+  `scp` and editors included, counted at most once a minute per connection.
+  When [release after an agent finishes](#release-after-an-agent-finishes)
+  is enabled, a port forward's bytes count only as work. The 48-hour
+  timer can expire while the forward is active.
 - the agent's work as the session knows it: a turn, from its start to its
   end, whoever started it, so mail counts through the turn it starts;
   queued prompts, background work the agent waits for, a working subagent,
@@ -2647,11 +2666,14 @@ that reported its result.
    ([How a session ends](#how-a-session-ends)): it commits what changed as
    `wip: <task>`, publishes each branch, checks for work a commit cannot
    carry, removes the sandbox, and deletes each checkout whose branch holds
-   all its work ([A kept checkout](#a-kept-checkout)). A sleeping VM is
-   booted without its agent for the commit. Before it deletes a checkout it
+   all its work ([A kept checkout](#a-kept-checkout)). Cloudfield can commit
+   a verified saved tree without booting a sleeping VM. Otherwise it boots
+   the VM without its agent for the commit. Before it deletes a checkout it
    captures an evidence packet of it, which stays the session's evidence if
    the session is closed before it has a sandbox again: that close has no
-   checkout left to capture.
+   checkout left to capture. If the workspace refuses the saved tree,
+   the server keeps a [parked checkout](#a-parked-checkout) for each
+   repository and skips the evidence packet for that release.
 4. Notes on the timeline why, where the work is, and how to go on:
    `Released this session's sandbox: nobody had used the session since
    <time>. The session stays open, and its work is on branch <branch>;
@@ -2659,8 +2681,10 @@ that reported its result.
    the sandbox. A message or Resume starts a new sandbox.` After **Free
    sandbox** the first sentence is `Released this session's sandbox on
    request.`, and after disk cleanup `Released this session's sandbox: disk
-   space was low.` A kept checkout reads `The session stays open, and keeps
-   its checkout, which holds work branch <branch> lacks.` The note adds `Its
+   space was low.` For a saved tree or parked checkout, the second sentence
+   is simply `The session stays open.` A kept checkout reads `The session
+   stays open, and keeps its checkout, which holds work branch <branch>
+   lacks.` The note adds `Its
    open connections were closed.` and `The request "<text>" was withdrawn,
    and the session waits for a person with its text.` when they apply.
 
@@ -2741,6 +2765,101 @@ one`, or for a paused session `it is paused and has no sandbox; cloudfield
 resume <session-id> un-pauses it and starts a new one`. On an ended session
 it starts or joins the session's end, as `run.release` does
 ([local-gateway.md](local-gateway.md#post-apiv1method)).
+
+## Release after an agent finishes
+
+Off unless `--finished-release-after` or `--helper-release-after` is set.
+With `--finished-release-after 1h`, the server releases a sleeping sandbox
+one hour after the latest of the agent's finished report, the session's
+last use and the last work in its sandbox. The session stays open as it
+does after [Idle release](#idle-release).
+
+With `--helper-release-after 15m`, an attached [subsession](teams.md#subsessions)
+in its own sandbox gets 15 minutes from when its parent's agent received
+the report, or from later use or work. A failure report counts too. Until
+delivery, the server uses `--finished-release-after` from the report.
+A new message to the subsession cancels this timer until it reports again.
+
+Bytes on a forwarded port and a busy session VM count as work. The server
+counts a VM as busy when it asks for more than half a CPU over the last
+minute or the reading is unavailable. With either timer set, bytes on a
+forwarded port no longer count as use for `--run-release-after`.
+
+A sandbox is released only when all of these hold at one check:
+
+| # | Condition |
+| -- | -- |
+| F1 | The session is open, not a Background or spare session, not paused by a person, and its activity is `finished`. For an attached subsession, a failure report also qualifies. |
+| F2 | The time has passed. The server stores it in the session's record, so a restart does not move it. |
+| F3 | The sandbox sleeps, and no turn, queued prompt, background work, request waiting on a person or operation is in flight. |
+| F4 | The agent can reopen its recorded conversation. A Standard session needs a resume command. Isolated sessions keep their sandboxes. |
+| F5 | The server proved, after the commit and publish, that the work in the sandbox is saved. |
+| F6 | A new sandbox can start: the last wake did not fail, the sandbox is not at its disk limit, and a start refused for room waits and is retried. |
+
+If a check fails or cannot run, the server keeps the sandbox. For F5,
+enable both `carry-git-work` and `durable-commits` on a local VM server.
+The server keeps a sandbox on another machine because it cannot verify the work there.
+For F6, set a limit on awake sessions or a CPU floor so a request that
+has to wait for capacity stays in the queue across a restart.
+
+If the server cannot verify a checkout after publication, it tries to
+save a full image of each checkout disk before release. If any save
+fails, it keeps the source disks and retries. If an older server made a
+checkout disk without recording its base, the server keeps the sandbox
+and checks again an hour later.
+
+On resume, the server restores missing disks and leaves existing disks
+in place. If a start fails, the next attempt reuses disks already restored.
+If a missing disk needs a saved image, enable both `carry-git-work` and
+`durable-commits` before resuming. For a failed restore, check the server
+log for `scheduler: restore parked checkouts`.
+
+A later release that verifies and removes the checkout prevents its old
+image from being restored. Once the server verifies the new Git work,
+it drops the readable images that work replaces.
+Keep the [recovery files](install.md#what-lives-in-the-data-directory)
+with the server database.
+
+When a release is cancelled, a VM loaded from saved memory stays paused until
+`--vm-unload-after` saves it again. An operator hold keeps it in memory.
+If the server started the VM from disk for the check, it stops the VM.
+The next message starts it from disk.
+
+The server log is the record. `scheduler: timed release due` names the
+session, the rule and the time. `scheduler: timed release held` adds the
+condition that failed, once each time it changes.
+`scheduler: timed release done` marks a release, and
+`scheduler: timed release off` a time that no longer applies: the session
+is no longer finished, or something else ended or released it.
+
+Find releases and disk limit actions in the server log with `journalctl`.
+
+```sh
+sudo journalctl -u aether-server | grep -E 'scheduler: ((timed|sandbox) release done|disk limit action)'
+```
+
+A timed release gives its `rule`. Other releases give their `cause` as
+`requested`, `idle`, `low_disk` (the host needs space) or `disk_limit`
+(the session reached its limit). The disk guard also logs `action=notice`
+when it warns a session, `action=stop` when saving a VM would exceed the
+limit and `action=end` when it ends a Background session.
+
+Each line gives the session ID in `run` and the time the successful
+attempt took in `duration_ms`. `kept=true` means the checkout stayed on
+the server, including as parked images, or its removal could not be
+confirmed.
+
+Use `scripts/release-proof.sh` to check the timed release record.
+
+```sh
+journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
+```
+
+For an archived log, pass `--now` with its capture time in Unix seconds.
+The script otherwise uses the current time.
+It exits 1 and names each sandbox that was released more than 5 minutes
+after its time (`--grace` seconds), released before it, or due with no
+release and no hold logged.
 
 ## Disk limit per session
 
@@ -3091,6 +3210,9 @@ commit, publishes the session branch, adds `evidence unavailable: evidence
 storage limit exceeded` to the session's reason (shown by `cfd sessions
 <session-id>` and the dashboard), and only then removes the checkout. If the
 commit, the publish or that reason write fails, the checkout stays.
+For a [release from a saved tree](#a-kept-checkout), the private archive
+already holds the commit. Cloudfield records the same reason before
+removing the checkout.
 
 Removing a checkout first moves the session's diff history out of it into
 `checkouts/<run-id>.diffsnap/`, which stays; this reads the session's diff
@@ -3397,7 +3519,9 @@ done`, where the error is the boot's refusal or the runtime's removal error.
 While the boot backs off, a delete does not try it again; after a failed
 removal, a delete tries the removal again.
 
-When the VM does not boot, or the host refuses it a sixth time, the end
+For a release, Cloudfield can also try a [rescue VM](#a-kept-checkout)
+if the session VM fails to boot. Otherwise, when the VM does not boot
+or the host refuses it a sixth time, the end
 goes on without the commit. It removes the VM, keeps the checkout disk by
 the rules below, and notes on the timeline `Cloudfield could not boot this
 session's VM before removing it, so it keeps the session's checkout:
@@ -3512,6 +3636,34 @@ saved branches:
   commit holds something else. The next checkout has that tree at
   `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
 
+With both `carry-git-work` and `durable-commits` on, Cloudfield can save
+a session VM's working files as a Git tree in that archive while the
+session is frozen. Saving leaves the index and branch unchanged. If the VM
+has stayed asleep and Cloudfield verifies every checkout and the state
+disk, it can make the release commit from the saved tree without booting
+the VM. If the branch moved or was deleted, the commit stays in the
+private archive. After **Resume**, use `git for-each-ref refs/carried/`
+to find the saved `HEAD` and staged tree.
+
+If the VM fails to boot for a release or stops answering before the
+final commit, the server can read copies of a stopped VM's checkout
+disks in a rescue VM. It waits if the session is still running or has
+saved memory. The rescue VM uses the standard image shipped with the
+server, even if you set `--standard-image`. It has no agent, home
+directory, network or setup script. Only one runs at a time, for up to
+ten minutes. If the image is missing, the guest cannot set up Git or
+the rescue cannot read the work in time, Cloudfield tries to
+[park the checkouts](#a-parked-checkout) and skips the evidence packet.
+If the server created a checkout disk before it recorded disk bases,
+it cannot park that disk. A requested release then keeps the checkouts
+[on the server](#a-kept-checkout) for **Resume**. An automatic release
+is withdrawn.
+
+A changed sandbox invalidates the rescue. If the server cannot confirm
+that the rescue VM stopped, an automatic release is withdrawn. A
+requested release waits and retries with
+`scheduler: waiting to recover the stopped sandbox's checkouts`.
+
 The server keeps the checkout if the stash log has more than 256 entries,
 or if a linked worktree is inside the checkout and `git-view` is off.
 Each verified carry replaces the previous one. Deleting the session removes
@@ -3597,9 +3749,13 @@ What only you can settle stays until you do:
   the next end checks again. A VM's uncommitted changes come back this way:
   publishing again does not commit them.
 - **Discard…** on the session, or `cfd discard <session-id>`, deletes every
-  checkout the server keeps for the session, whatever it holds. Both list
-  each branch with why its checkout is kept, then ask; `--yes` skips the
-  question and is needed without a terminal. The branches, the transcript
+  checkout the server keeps for the session, whatever it holds. Resume
+  then uses the session branches even if the server saved checkout images
+  earlier. If an image is still selected, enable both `carry-git-work` and
+  `durable-commits` before discarding so the server can clear the selection.
+  Both the dashboard and the CLI list each branch and why its checkout is
+  kept, then ask for confirmation. `--yes` skips the question and is needed
+  without a terminal. The branches, the transcript
   and the history stay, and the timeline notes `Discarded the checkout
   Cloudfield kept for this session. What it held that the branches lack is
   gone:` with each branch and its reason. It needs the same permission as
@@ -3637,6 +3793,59 @@ git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
 The second `debugfs` command reports an error when the checkout has no
 `packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
 clone then brings the commits in.
+
+### A parked checkout
+
+When a local VM server cannot verify the checkout's Git work before
+[releasing a sandbox](#release-after-an-agent-finishes), it can save the
+entire checkout disk as a raw image. This is a **parked checkout**.
+The server also parks the session's checkouts if publishing a saved
+tree exceeds the [publish bound](teams.md#push-and-publish-bounds)
+or fails the workspace's Git object checks.
+With `carry-git-work` and `durable-commits` enabled, the server lists
+`parked-checkouts` in `server.info`.
+
+Sign in directly as the session owner and open the session. Under the
+header, **Checkout parked** shows why the server saved the image, its
+size, the time it was saved and its SHA-256 digest.
+
+| Action | What it does |
+| --- | --- |
+| **Resume** | Starts a new sandbox from the parked checkout. For an image the server could not read, it starts from the tip of the session's branch. |
+| **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
+| **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the tip of the session's branch. |
+
+If the rescue VM cannot mount one checkout, **Resume** uses the branch
+for that checkout and restores the other images it could read. An image
+that failed to mount stays available for **Export** until you discard it
+or delete the session. A later park can show a second image for the same
+checkout. **Resume** uses the newer image if it is readable. Saving the
+work in a later sandbox removes the images the server could read.
+
+**Checkout not parked yet** means the save did not finish. The server
+keeps the sandbox's disks until it verifies the saved images. Wait for
+the automatic retry or select **Retry** to try again now.
+
+If the session's branch is gone, the server makes it again at the last
+commit the session published, or else at the commit the session started
+from.
+
+Discard answers `-32002` and changes nothing while a checkout of the
+session is still on the server. A start that restored one disk and then
+failed leaves that disk in place. The server reports this error.
+
+```text
+session <run-id> still has a checkout on this server. It may contain newer work. Nothing was discarded. Resume the session to continue from that checkout
+```
+
+Select **Resume**. The new sandbox keeps that disk as it is and restores
+only the missing ones. If Resume fails again, the session shows why its
+sandbox did not start. Fix that cause and resume again.
+
+Export and Discard act only on the image shown. If the server holds a
+different one by then, they answer `-32003`
+(`the parked checkout changed since it was shown; nothing was done. Open the session again to see what the server keeps now`)
+and change nothing.
 
 ### Resuming an ended session
 

@@ -272,12 +272,18 @@ func diskPartsText(p runtime.DiskParts) string {
 	return strings.Join(named, ", ")
 }
 
+func logDiskAction(run domain.RunID, action string, kept bool, began time.Time) {
+	slog.Info("scheduler: disk limit action", "run", run, "action", action, "cause", "disk_limit", "kept", kept, "duration_ms", time.Since(began).Milliseconds())
+}
+
 // noticeDisk tells entry's session, on its timeline and in its agent's
 // inbox, that its sandbox nears or passed its disk limit, and trims the
 // build cache of its VM, off the guard's check. With conflict coordination
 // off, the agent is not told.
 func (s *Scheduler) noticeDisk(ctx context.Context, entry *supervised, notice string) {
+	began := time.Now()
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, notice)
+	logDiskAction(entry.runID, "notice", true, began)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cid := entry.containerID

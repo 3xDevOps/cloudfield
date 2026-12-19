@@ -967,6 +967,9 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = refuseSharedVM(ctx, tx, id); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if err = notFoundOnZeroRows(tx.ExecContext(ctx, `UPDATE runs SET member_id = ?1, adoption_needed = MAX(adoption_needed, member_id <> ?1) WHERE id = ?2`, to, id)); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return err

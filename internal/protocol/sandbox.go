@@ -154,6 +154,14 @@ type RunResumeParams struct {
 	Detach          bool   `json:"detach,omitempty"`
 }
 
+// RunPauseParams are run.pause's. StopWaiting only ends the wait of a Resume
+// of the session that waits for an awake session: it pauses nothing, and
+// answers {} when none waits.
+type RunPauseParams struct {
+	RunID       string `json:"run_id"`
+	StopWaiting bool   `json:"stop_waiting,omitempty"`
+}
+
 // MethodRunRoomTakeBack withdraws the caller's own message while it waits
 // for the agent (agent_delivery queued), so it can be changed and sent
 // again.

@@ -12,6 +12,7 @@ when it gains a dependency outside the list in that file.
 | Package | What it is | Described in |
 | --- | --- | --- |
 | `signed` | The envelope every signed document travels in | [docs/signed-documents.md](docs/signed-documents.md) |
+| `limits/v1` | The limits one team shares | [docs/limits.md](docs/limits.md) |
 | `placement/v1` | The placement grant, which lets a worker create one thing, and the placement lease and create statement that stand in for it | [docs/signed-documents.md](docs/signed-documents.md#the-placement-grant) |
 | `usage/v1` | A worker's signed state interval for one session attempt | [docs/signed-documents.md](docs/signed-documents.md#the-usage-record) |
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
@@ -44,6 +45,8 @@ same:
 - `worker/v1/testdata/vectors.json`: every message as JSON and as its
   encoding.
 - `link/v1/link_test.go`: every message and its encoding.
+- `limits/v1/testdata/vectors.json`: the four ceilings and a hold, signed
+  with the Ed25519 key whose seed is 32 bytes of `0x01`.
 - `placement/v1/testdata/lease.json` holds two leases and a create statement
   under a lease and under a serve order: each payload, its envelope and the
   envelope's SHA-256. The placement key has a seed of 32 bytes of `0x01`

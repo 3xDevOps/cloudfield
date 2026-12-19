@@ -152,11 +152,10 @@ func TestEventsCarryOnlyReachableWorkspaces(t *testing.T) {
 }
 
 // Read-only attach and the ACP stream of a run in a workspace the member
-// cannot reach answer as for a run that does not exist; a live read-only
-// attach ends when the grant goes.
+// cannot reach answer as for a run that does not exist.
 func TestAttachAndACPOfAForeignRunAreNotFound(t *testing.T) {
 	t.Parallel()
-	w := newScopedWorld(t, func(c *Config) { c.revalidateInterval = 20 * time.Millisecond })
+	w := newScopedWorld(t, nil)
 	ctx := context.Background()
 	signer, u := w.granted(t, "Una", domain.RoleViewer, w.ws.ID)
 
@@ -170,13 +169,31 @@ func TestAttachAndACPOfAForeignRunAreNotFound(t *testing.T) {
 	if missingACP.Code != protocol.CodeNotFound || foreignACP.Code != missingACP.Code || foreignACP.Error != missingACP.Error {
 		t.Fatalf("ACP of a foreign run = %+v, of a missing run = %+v; want the same not found", foreignACP, missingACP)
 	}
+}
+
+func TestReadOnlyAttachEndsOnWorkspaceRevocation(t *testing.T) {
+	t.Parallel()
+	w := newScopedWorld(t, func(c *Config) { c.revalidateInterval = 20 * time.Millisecond })
+	ctx := t.Context()
+	_, u := w.granted(t, "Una", domain.RoleViewer, w.ws.ID)
+	watch := watchMemberRevocation(w.testEnv, u.ID, func(m *domain.Member, err error) bool {
+		return err == nil && !permissions.ActorOf(m).Reaches(w.ws.ID)
+	})
 
 	term, ack, err := w.srv.Local(u.ID).Attach(ctx, protocol.AttachRequest{RunID: string(w.run.ID), ReadOnly: true, Cols: 80, Rows: 24})
 	if err != nil || !ack.OK {
 		t.Fatalf("read-only attach in a granted workspace: ack=%+v err=%v", ack, err)
 	}
+	defer func() { _ = term.Close() }()
 	if err := w.db.RevokeWorkspaceGrant(ctx, w.ws.ID, u.ID, ""); err != nil {
 		t.Fatal(err)
+	}
+	// A busy runner can delay the periodic check. Time the close from
+	// the first read that sees the grant gone.
+	select {
+	case <-watch.seen:
+	case <-time.After(30 * time.Second):
+		t.Fatal("attach did not observe the revoked workspace grant")
 	}
 	done := make(chan error, 1)
 	go func() {

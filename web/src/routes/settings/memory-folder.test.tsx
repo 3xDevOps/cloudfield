@@ -54,6 +54,15 @@ function pickZip(files: Record<string, string>) {
   fireEvent.change(screen.getByTestId('memory-folder-picker'), { target: { files: [zip] } })
 }
 
+async function previewRow(path: string) {
+  const dialog = await screen.findByRole('dialog')
+  return waitFor(() => {
+    const row = dialog.querySelector<HTMLElement>(`[data-push-row="${path}"]`)
+    if (!row) throw new Error(`the preview has no row for ${path}`)
+    return row
+  })
+}
+
 describe('Memory as files', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -179,7 +188,7 @@ describe('Memory as files', () => {
     show([fullEdit])
     await screen.findByRole('heading', { name: 'Memory as files' })
     pickZip({ 'lessons/flaky-ci.md': 'x' })
-    const row = (await screen.findByRole('dialog')).querySelector<HTMLElement>('[data-push-row="lessons/flaky-ci.md"]')!
+    const row = await previewRow('lessons/flaky-ci.md')
     expect(await within(row).findByText("Header: written by you, confirmed, version 1 → 2; the Assistant's reason is removed.")).toBeDefined()
     expect(within(row).getByText('retry twice')).toBeDefined()
     expect(within(row).queryByText('written_by: assistant')).toBeNull()
@@ -197,7 +206,7 @@ describe('Memory as files', () => {
     show([headerOnly])
     await screen.findByRole('heading', { name: 'Memory as files' })
     pickZip({ 'lessons/flaky-ci.md': 'x' })
-    const row = (await screen.findByRole('dialog')).querySelector<HTMLElement>('[data-push-row="lessons/flaky-ci.md"]')!
+    const row = await previewRow('lessons/flaky-ci.md')
     expect(await within(row).findByText('Header: version 1 → 2; a reason is added.')).toBeDefined()
     expect(within(row).getByText('+reason: seen on two runners')).toBeDefined()
     expect(within(row).queryByRole('region')).toBeNull()

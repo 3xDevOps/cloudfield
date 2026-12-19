@@ -198,6 +198,7 @@ func (s *Scheduler) reserveWithSaves(ctx context.Context, claim *memoryClaim, re
 // save going, which ends the pass as it ends a guard check. Caller holds
 // vmMemoryMu.
 func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
+	need += s.rescueMemory()
 	candidates := s.memoryCandidates(ctx)
 	var idle uint64
 	for _, c := range candidates {

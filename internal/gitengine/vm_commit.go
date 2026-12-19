@@ -90,7 +90,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 			haves = append(haves, strings.TrimSpace(out))
 		}
 	}
-	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, haves, limit); err != nil {
+	if err = e.fetchVMObjects(ctx, run, run, meta, store, []string{tree, head}, haves, limit); err != nil {
 		if limit < bound && errors.Is(err, errPackTooLarge) {
 			return "", fmt.Errorf("gitengine: session %s: %w: its changes are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, limit, err)
 		}
@@ -109,7 +109,11 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 				return "", err
 			}
 		}
-		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before))
+		installed := ""
+		if e.cfg.CarryGitWork && head == meta.StagedHead && stage.Index == tree {
+			before, installed = meta.Staged, head
+		}
+		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before, installed))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
 	if err != nil {
@@ -123,11 +127,16 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err = recordVMHead(run, store, commit); err != nil {
 		return "", err
 	}
+	// Record the old index before replacing it, including when the
+	// guest installs the commit but its reply never reaches us.
+	if err = e.recordStaged(run, before, commit); err != nil {
+		return "", err
+	}
 	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "HEAD", New: commit, Old: head}}, "commit: "+subject, tree, &pack)
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree), e.recordStaged(run, before))
+	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
 }
 
 // commitRefusedFile, in a session's store, marks a commit of the session's
@@ -197,15 +206,18 @@ var ErrStagingUnkept = errors.New("the checkout's index cannot be written as a t
 // recordStaged records tree, the index as a commit of run's files found it
 // when it is not the commit's own tree, for the checkout's carry. An empty
 // tree forgets the one recorded.
-func (e *Engine) recordStaged(run domain.RunID, tree string) error {
+func (e *Engine) recordStaged(run domain.RunID, tree, installed string) error {
+	if tree == "" {
+		installed = ""
+	}
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
 	meta, err := e.readRunMeta(run)
-	if err != nil || meta.Staged == tree {
+	if err != nil || meta.Staged == tree && meta.StagedHead == installed {
 		return err
 	}
-	meta.Staged = tree
+	meta.Staged, meta.StagedHead = tree, installed
 	return e.writeRunMeta(run, meta)
 }
 
@@ -298,13 +310,9 @@ func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []st
 	return nil
 }
 
-// vmFetchBranch is FetchRunBranch into a checkout in a VM: the server packs
-// the branch's new objects and the VM indexes them and sets ref.
-func (e *Engine) vmFetchBranch(ctx context.Context, repo, branch string, into domain.RunID, dst runMeta, ref string) (string, error) {
-	commit, err := e.git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
-	if err != nil {
-		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
-	}
+// vmFetchCommit is fetchCommit into a checkout in a VM: the server packs
+// the commit's new objects and the VM indexes them and sets ref.
+func (e *Engine) vmFetchCommit(ctx context.Context, repo, source, commit, branch string, into domain.RunID, dst runMeta, ref string) (string, error) {
 	g, err := e.vmGit(ctx, into)
 	if err != nil {
 		return "", err
@@ -315,7 +323,7 @@ func (e *Engine) vmFetchBranch(ctx context.Context, repo, branch string, into do
 	}
 	install := func(haves []string) error {
 		pack, writer := io.Pipe()
-		go func() { _ = writer.CloseWithError(e.packObjects(ctx, repo, []string{commit}, haves, writer)) }()
+		go func() { _ = writer.CloseWithError(e.packObjects(ctx, source, []string{commit}, haves, writer)) }()
 		installErr := g.Install(ctx, string(into), []guest.RefUpdate{{Ref: ref, New: commit}}, "fetch: "+branch, "", pack)
 		_ = pack.CloseWithError(io.ErrClosedPipe)
 		return installErr

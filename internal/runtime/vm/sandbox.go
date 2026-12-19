@@ -144,14 +144,13 @@ func hostHasID(ctx context.Context, id int) (bool, error) {
 // record, or whose record was refused, holds the id its launch.json names:
 // its unit may still run as it, and cannot change that file.
 func (e *engine) heldUnitIDs(except string) (map[int]string, error) {
-	entries, err := os.ReadDir(e.root)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+	folders, err := e.folders()
+	if err != nil {
+		return nil, err
 	}
 	used := map[int]string{}
-	for _, entry := range entries {
-		key := entry.Name()
-		if !entry.IsDir() || checkKey(key) != nil || key == except {
+	for _, key := range folders {
+		if key == except {
 			continue
 		}
 		id := 0

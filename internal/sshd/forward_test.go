@@ -94,9 +94,7 @@ func TestDirectTCPIPOwnerEchoAndHalfClose(t *testing.T) {
 	if !slices.Equal(connected, []domain.RunID{e.run.ID}) || len(held) != 0 {
 		t.Fatalf("connections held %v, operations held %v; want the forward held as a connection", connected, held)
 	}
-	if uses := e.runs.uses(); len(uses) != 0 {
-		t.Fatalf("uses of a silent forward = %v, want none", uses)
-	}
+	checkForwardWork(t, e, nil)
 
 	if _, err := ch.Write([]byte("hello")); err != nil {
 		t.Fatalf("write: %v", err)
@@ -114,10 +112,18 @@ func TestDirectTCPIPOwnerEchoAndHalfClose(t *testing.T) {
 	if err := <-serverDone; err != nil {
 		t.Fatalf("echo server: %v", err)
 	}
-	if uses := e.runs.uses(); !slices.Equal(uses, []domain.RunID{e.run.ID}) {
-		t.Fatalf("uses after two exchanges within a minute = %v, want one", uses)
+	checkForwardWork(t, e, []domain.RunID{e.run.ID})
+}
+
+func checkForwardWork(t *testing.T, e *testEnv, want []domain.RunID) {
+	t.Helper()
+	e.runs.mu.Lock()
+	defer e.runs.mu.Unlock()
+	if len(e.runs.used) != 0 || !slices.Equal(e.runs.worked, want) {
+		t.Fatalf("forward recorded uses %v and work %v, want no uses and work %v", e.runs.used, e.runs.worked, want)
 	}
 }
+
 func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -448,6 +454,7 @@ func TestDirectTCPIPSteerOnlyReachesExposedPortAndRevokes(t *testing.T) {
 	if got := readForwardBytes(t, ch, 6); string(got) != "public" {
 		t.Fatalf("exposed port echoed %q", got)
 	}
+	checkForwardWork(t, e, []domain.RunID{e.run.ID})
 	if len(svc.starts()) != 0 {
 		t.Fatal("steer without a login share started a process")
 	}
