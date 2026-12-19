@@ -47,7 +47,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   // The box shows with the session, so what the agent left is open.
   const commands = runCommands({ run: { ...run, finish_unopened: false }, paused, cap, members, self, steerOthers, predicting, stale })
   const find = (id: string) => commands.find((command) => command.id === id)
-  if (isTerminal(run.status) && !awaitsCompletion(run)) {
+  if (waitsForSubsessions(run) && !outcomeHeld(run)) return <WaitsForSubsessions run={run} close={find('close')} className={className} />
+  if (isTerminal(run.status) && !awaitsCompletion(run) && !waitsForSubsessions(run)) {
     const archive = find('archive')
     const restore = find('restore')
     // What an interrupted or failed session left is shown to any viewer, who may not archive it.
@@ -66,7 +67,6 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       </div>
     )
   }
-  if (waitsForSubsessions(run)) return <WaitsForSubsessions run={run} close={find('close')} className={className} />
   if (!completable(run)) return null
   const owner = memberName(run.member_id, { members, mergedInto })
   const own = run.member_id === self.id
@@ -112,6 +112,7 @@ function WaitsForSubsessions({ run, close, className }: { run: RunRecord; close?
         {children.map(([id, label]) => (
           <Button key={id} variant="link" className="h-auto p-0 text-ui-sm" onClick={() => navigate('run', { runId: id })}>{label}</Button>
         ))}
+        {children.length > 0 && open > children.length && <span>and {open - children.length} more</span>}
         <span>Finished: review once {open === 1 ? 'it ends' : 'they end'}.</span>
         {close && <Button size="sm" variant="secondary" disabled={close.disabled} onClick={() => void perform(close)}>{close.label}</Button>}
       </p>

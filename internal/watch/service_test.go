@@ -1792,3 +1792,67 @@ func TestAnExpiredWatchsQueuedNoticeLeavesTheDigest(t *testing.T) {
 		t.Fatalf("push of an expired watch's notice = %+v, want dropped from the digest", d)
 	}
 }
+
+// A success back from waiting for its subsessions is a finish of its own,
+// announced once, live or completed, and its close keeps that key.
+func TestASuccessBackFromItsSubsessionsIsAnnouncedAgain(t *testing.T) {
+	t.Parallel()
+	reportedAt := time.Unix(100, 0)
+	endedAt := time.Unix(200, 0)
+	completedAt := time.Unix(150, 0)
+	live := &domain.Run{Status: domain.RunNeedsAttention, Activity: domain.ActivityFinished, Reason: domain.ReportedSuccessReason,
+		Review: domain.ReviewReady, StatusChangedAt: &reportedAt, ReviewChangedAt: &reportedAt}
+	first, _, ok := runFinish(live, "")
+	if !ok {
+		t.Fatal("no finish for the reported success")
+	}
+	waiting := *live
+	waiting.OpenSubsessions = 1
+	if key, _, ok := runFinish(&waiting, first); ok && key != first {
+		t.Fatalf("finish while it waits = %q; want none, or the one already fired", key)
+	}
+	back := *live
+	back.SubsessionsEndedAt = &endedAt
+	again, _, ok := runFinish(&back, first)
+	if !ok || again == first {
+		t.Fatalf("finish once its subsession ended = %q, %v; want a key other than %q", again, ok, first)
+	}
+	closed := back
+	closed.Status, closed.Activity = domain.RunCompleted, ""
+	if key, _, _ := runFinish(&closed, again); key != again {
+		t.Fatalf("finish once the returned success completed = %q; want the same %q", key, again)
+	}
+	completed := closed
+	completed.StatusChangedAt = &completedAt
+	if key, _, ok := runFinish(&completed, first); !ok || key == first {
+		t.Fatalf("finish of a success that completed while it waited, then came back = %q, %v; want a key other than %q", key, ok, first)
+	}
+}
+
+// A finished notice held for quiet hours is dropped from the digest when
+// the success waits for a subsession opened since.
+func TestAHeldFinishIsDroppedWhileTheSuccessWaitsForASubsession(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	h.quiet(h.ada)
+	lead := h.run(h.bob, "Lead")
+	w := h.watch(h.ada, runTarget(lead)).Watch
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
+	}
+	h.publish(lead.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
+	h.eventually("the finish held", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
+	if _, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{ParentRunID: lead.ID, RootRunID: lead.ID, TreeKey: string(lead.ID),
+		WorkspaceID: h.ws.ID, OwnerID: h.bob.ID, AccountID: h.bob.ID, Harness: "codex", Mode: domain.LaunchACP, Purpose: "review",
+		Task: "review", IdempotencyKey: "k1", RequestHash: "h1"}); err != nil {
+		t.Fatalf("ReserveChild: %v", err)
+	}
+	h.digest(h.ada.ID)
+	if d := pushOf(h.notices(w.ID)[0]); d.Status != protocol.WatchStatusCleared || d.Detail != "Resolved before the digest was sent" {
+		t.Fatalf("push of the finish = %+v, want dropped while the success waits", d)
+	}
+	if n := phone.received.Load(); n != 0 {
+		t.Fatalf("device received %d pushes, want none", n)
+	}
+}

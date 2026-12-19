@@ -38,7 +38,7 @@ import { androidShell } from '@/lib/android-push'
 import { copyText } from '@/lib/clipboard'
 import { errorSentence, message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
-import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
+import { awaitsCompletion, outcomeHeld, waitsForSubsessions } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { canResumeOpen, resumeWaitNotice } from '@/lib/resume'
 import { exporting, exportSession } from '@/lib/session-export'
@@ -549,7 +549,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         predict: () => ({ runID: id, record: { archived_at: undefined } }),
         perform: (d) => d.api.runArchive(id, false),
       })
-    } else if (!awaitsCompletion(run)) {
+    } else if (!awaitsCompletion(run) && !waitsForSubsessions(run)) {
       list.push({
         id: 'archive',
         label: 'Archive session',

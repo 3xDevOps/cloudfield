@@ -435,6 +435,22 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("aether_get_session of a refused model = %v", out)
 	}
 
+	lead := testRun
+	lead.Status, lead.Activity, lead.Review, lead.OpenSubsessions = "needs-attention", "finished", "ready", 2
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: lead})
+	text, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	if row := out["run"].(map[string]any); row["open_subsessions"] != float64(2) ||
+		row["waiting"] != "Reported success; waiting for 2 open subsessions before Finished: review" ||
+		!strings.Contains(text, " Reported success; waiting for 2 open subsessions before Finished: review.") {
+		t.Fatalf("aether_get_session of a success waiting for its subsessions = %q %v", text, out)
+	}
+	listed := f.answers[protocol.MethodRunList]
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{lead}})
+	if _, out = run(t, cs, "aether_list_sessions", map[string]any{}); out["runs"].([]any)[0].(map[string]any)["open_subsessions"] != float64(2) {
+		t.Fatalf("aether_list_sessions of a success waiting for its subsessions = %v", out)
+	}
+	f.answers[protocol.MethodRunList] = listed
+
 	waiter := testRun
 	waiter.WaitConditions = []protocol.WaitCondition{
 		{ID: "wait-1", Spec: "pr:o/r#7:checks", Kind: protocol.WaitKindPRChecks, Repo: "o/r", Number: 7, State: protocol.WaitPending,

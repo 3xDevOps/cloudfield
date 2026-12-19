@@ -448,9 +448,12 @@ func inputKey(r *domain.RunInputRequest) string {
 // finished key last fired. A live reported success that then completes,
 // by its report or by a member accepting or closing it, keeps that key: it
 // is the same finish. The caller clears prev when the run went back to
-// work since, so a later finish is a new one.
+// work since, so a later finish is a new one. A success back from waiting
+// for its subsessions is keyed by that return too, as push keys it.
 func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
-	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") {
+	back := returned(run)
+	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") &&
+		(back == "" || strings.HasSuffix(prev, back) || !run.AwaitsReview(false)) {
 		return prev, "Agent reported done", true
 	}
 	switch run.Status {
@@ -477,7 +480,17 @@ func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
 	if run.Status.Live() {
 		key += "live|"
 	}
-	return key + changedAt(run), "Agent reported done", true
+	return key + changedAt(run) + back, "Agent reported done", true
+}
+
+// returned is the key suffix of a success that came back from waiting for
+// its subsessions (domain.Run.ReviewSince), or "".
+func returned(run *domain.Run) string {
+	at := run.ReviewSince()
+	if at == nil || at == run.ReviewChangedAt {
+		return ""
+	}
+	return "|" + strconv.FormatInt(at.UnixNano(), 10)
 }
 
 func changedAt(run *domain.Run) string {

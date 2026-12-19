@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -152,6 +153,11 @@ type Service struct {
 	retryAt time.Time
 	// inFlight are the reservations a launch goroutine holds.
 	inFlight map[domain.RunID]bool
+	// waiting is the open subsession count last published for each run
+	// whose success waits for them, so a pass publishes the ones that
+	// changed without an event: a handoff's detach, a reservation that
+	// ended unlaunched, a deleted run or an event the bus dropped.
+	waiting map[domain.RunID]int
 	// settingsMu serializes read-modify-write of member settings and
 	// workspace limits.
 	settingsMu sync.Mutex
@@ -172,12 +178,19 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 3 * time.Second
 	}
-	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}}, nil
+	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}, waiting: map[domain.RunID]int{}}, nil
 }
 
 // Start recovers reservations a restart interrupted, then reconciles until
 // Close.
 func (s *Service) Start(ctx context.Context) error {
+	waiting, err := s.cfg.Store.WaitingParents(ctx)
+	if err != nil {
+		return fmt.Errorf("subsessions: read the sessions waiting for subsessions: %w", err)
+	}
+	s.mu.Lock()
+	s.waiting = waiting
+	s.mu.Unlock()
 	if err := s.recover(ctx); err != nil {
 		return fmt.Errorf("subsessions: recover reservations: %w", err)
 	}
@@ -319,6 +332,36 @@ func (s *Service) reconcile(ctx context.Context) {
 	if err := s.noticeStopped(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("children: stopped notices failed", "error", err)
 	}
+	if err := s.publishWaiting(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("subsessions: publish waiting sessions", "error", err)
+	}
+}
+
+// publishWaiting publishes run.children for each run whose success waits
+// for subsessions and whose open count moved since it was last published,
+// down to none.
+func (s *Service) publishWaiting(ctx context.Context) error {
+	now, err := s.cfg.Store.WaitingParents(ctx)
+	if err != nil {
+		return err
+	}
+	var moved []domain.RunID
+	s.mu.Lock()
+	for run, open := range s.waiting {
+		if now[run] != open {
+			moved = append(moved, run)
+		}
+	}
+	for run, open := range now {
+		if last, ok := s.waiting[run]; !ok || last != open {
+			moved = append(moved, run)
+		}
+	}
+	s.mu.Unlock()
+	for _, run := range slices.Compact(slices.Sorted(slices.Values(moved))) {
+		s.publish(ctx, run, "")
+	}
+	return nil
 }
 
 func (s *Service) notify(ctx context.Context, from, to domain.RunID, body, key string) error {
@@ -393,10 +436,23 @@ func (s *Service) publish(ctx context.Context, run domain.RunID, actor domain.Me
 		return
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
+	if errors.Is(err, store.ErrNotFound) {
+		s.mu.Lock()
+		delete(s.waiting, run)
+		s.mu.Unlock()
+		return
+	}
 	if err != nil {
 		slog.Warn("subsessions: read session for its event", "run", run, "error", err)
 		return
 	}
+	s.mu.Lock()
+	if r.OpenSubsessions > 0 && (r.Review == domain.ReviewReady || r.Review == domain.ReviewLater) {
+		s.waiting[run] = r.OpenSubsessions
+	} else {
+		delete(s.waiting, run)
+	}
+	s.mu.Unlock()
 	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: r.WorkspaceID, RunID: r.ID, ActorID: actor,
 		Payload: events.RunChildrenPayload{Children: r.Children, Detached: r.Detached, OpenSubsessions: r.OpenSubsessions},

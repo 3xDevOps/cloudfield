@@ -485,7 +485,10 @@ yet. The dashboard and `cfd sessions` show `Waiting for 1 subsession`
 is announced. Its run page names each open subsession and offers
 **Close session…**, whose confirmation lists those that close with it. When
 the last one ends, the session is back in Finished: review and is announced
-once more. A detached subsession never counts.
+once more. A detached subsession never counts. When the last one stops
+counting without ending, because it was handed to another member, cancelled
+or refused before it started, or deleted, the session returns to Finished:
+review without that second announcement.
 
 Only a top-level session can be Needs you or Finished: review, but for an
 ended subsession whose parent has ended too. An attached

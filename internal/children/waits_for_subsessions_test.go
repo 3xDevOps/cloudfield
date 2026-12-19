@@ -116,3 +116,60 @@ func TestASuccessWaitsForASubsessionOpenedAfterIt(t *testing.T) {
 		})
 	}
 }
+
+// A lead waiting for a subsession is told it no longer waits when the
+// subsession stops counting without a status event for it: handed to
+// another member, or ended while the bus dropped its event.
+func TestAWaitingSuccessIsToldWhenItsSubsessionStopsCountingUnseen(t *testing.T) {
+	for _, way := range []string{"handed off", "ended unseen"} {
+		t.Run(way, func(t *testing.T) {
+			h := newHarness(t)
+			bus, err := events.NewInProc(h.ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.svc.cfg.Bus = bus
+			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+			lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
+			if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(h.ctx)
+			t.Cleanup(cancel)
+			sub, err := bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunChildren}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			told := func(want int) {
+				t.Helper()
+				for timeout := time.After(5 * time.Second); ; {
+					select {
+					case ev := <-sub.Events():
+						if p, ok := ev.Payload.(events.RunChildrenPayload); ok && ev.RunID == lead.ID && p.OpenSubsessions == want {
+							return
+						}
+					case <-timeout:
+						t.Fatalf("no run.children event for the lead with %d open", want)
+					}
+				}
+			}
+			child := domain.RunID(h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex", Task: "late"}).RunID)
+			h.settle()
+			told(1)
+			if way == "handed off" {
+				err = h.db.TransferRun(h.ctx, child, h.bob.ID)
+			} else {
+				now := h.now
+				_, err = h.db.UpdateRunStatus(h.ctx, child, domain.RunCompleted, domain.ReportedSuccessReason, "", nil, &now)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.svc.reconcile(h.ctx)
+			told(0)
+			if r, err := h.db.GetRun(h.ctx, lead.ID); err != nil || !r.AwaitsReview(false) {
+				t.Fatalf("lead = %+v, %v; want Finished: review", r, err)
+			}
+		})
+	}
+}
