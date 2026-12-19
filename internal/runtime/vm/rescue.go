@@ -391,28 +391,28 @@ var cloneDisk = func(src, dst string) (err error) {
 // *UnreadableCheckoutError with wake; every other failure is
 // ErrRescueFailed.
 func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wake uint64) (*guest.Git, error) {
-	failed := func(err error) (*guest.Git, error) {
-		return nil, fmt.Errorf("%w: %w", ErrRescueFailed, err)
+	failed := func(err error) error {
+		return fmt.Errorf("%w: %w", ErrRescueFailed, err)
 	}
 	l, err := e.bootLaunch(ctx, rec)
 	if err != nil {
-		return failed(err)
+		return nil, failed(err)
 	}
 	for _, pin := range pins {
 		l.Reveal[pin] = false
 	}
 	if err = e.launch(ctx, rec, l); err != nil {
-		return failed(err)
+		return nil, failed(err)
 	}
 	h, err := e.helper(rec.Key)
 	if err != nil {
-		return failed(err)
+		return nil, failed(err)
 	}
 	if err = e.waitHelper(ctx, rec.Key, h); err != nil {
 		// A guest that is still up is asked again: only its own words tell
 		// a disk it could not mount from a VM that did not come up.
 		if up, upErr := e.running(ctx, rec.Key); upErr != nil || !up {
-			return failed(err)
+			return nil, failed(err)
 		}
 		pingCtx, cancel := context.WithTimeout(ctx, helperCallTimeout)
 		defer cancel()
@@ -421,11 +421,11 @@ func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wak
 				return nil, &UnreadableCheckoutError{Wake: wake, Keys: keys, Err: errors.New(info.BootError)}
 			}
 		}
-		return failed(err)
+		return nil, failed(err)
 	}
 	g, err := e.gitClient(rec.Key)
 	if err != nil {
-		return failed(err)
+		return nil, failed(err)
 	}
 	checkouts := make([]guest.Checkout, len(rec.CheckoutDisks))
 	for i, c := range rec.CheckoutDisks {
@@ -434,7 +434,7 @@ func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wak
 	setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
 	defer cancel()
 	if _, err = g.Setup(setupCtx, checkouts); err != nil {
-		return failed(fmt.Errorf("set up the copies of the checkouts: %w%s", err, e.logTail(rec.Key)))
+		return nil, failed(fmt.Errorf("set up the copies of the checkouts: %w%s", err, e.logTail(rec.Key)))
 	}
 	return g, nil
 }
