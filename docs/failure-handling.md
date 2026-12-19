@@ -3233,7 +3233,10 @@ can leave one cut short; a checkout made since this release sets
 `.git/config` against that. A cut-short object is refused with `file
 .git/objects/<xx>/<rest> is cut short and git will not replace it: delete
 it in the session, resumed if it ended`: `git add` of the same content
-leaves the file as it is, and `git gc` fails on it. Checks run apart
+leaves the file as it is, and `git gc` fails on it. While that file stays
+unchanged, the server returns the same refusal without scanning the
+checkout's objects again. Changing or removing the file, or restarting
+the server, makes the next read check again. Checks run apart
 from reads, one at a time per session and at most one per four CPUs on the
 server (at least one), each with one thread, in the order asked; a session
 asking again waits behind every session already waiting. A pack's check

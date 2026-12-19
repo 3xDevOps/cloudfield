@@ -133,6 +133,7 @@ func (r packResult) due() bool { return !r.retry.IsZero() && !time.Now().Before(
 // check, if any, which closes done with err and ends at stop; turn holds its
 // one check.
 type objectCheck struct {
+	short   *shortObject // protected by the run's alternates lock
 	mu      sync.Mutex
 	checked map[string]packResult
 	done    chan struct{}
@@ -711,6 +712,24 @@ func fileSum(ctx context.Context, f *os.File, size int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// Remember only a refusal. A changed or missing file sends the reader
+// through the full check, as does any failure to inspect it.
+type shortObject struct {
+	id   string
+	info fs.FileInfo
+	err  error
+}
+
+func (s *shortObject) unchanged(objects *os.Root) bool {
+	dir, err := rootfs.OpenRoot(objects, s.id[:2])
+	if err != nil {
+		return false
+	}
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Lstat(s.id[2:])
+	return err == nil && os.SameFile(s.info, info) && statOf(s.info) == statOf(info)
+}
+
 func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopies) error {
 	id := filepath.Base(filepath.Dir(dst)) + filepath.Base(dst)
 	info, err := in.Stat()
@@ -744,8 +763,10 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 		_, err = io.Copy(io.Discard, raw)
 	}
 	if err = errors.Join(err, tmp.Close()); errors.Is(err, io.ErrUnexpectedEOF) {
-		return fmt.Errorf("gitengine: %w: file %s is cut short and git will not replace it: delete it in the session, resumed if it ended",
+		err = fmt.Errorf("gitengine: %w: file %s is cut short and git will not replace it: delete it in the session, resumed if it ended",
 			ErrObjectsRefused, filepath.Join(".git", "objects", id[:2], id[2:]))
+		copies.check.short = &shortObject{id: id, info: info, err: err}
+		return err
 	} else if err != nil {
 		return fmt.Errorf("gitengine: %w: read the checkout's object %s: %w", ErrObjectsRefused, id, err)
 	}
