@@ -196,6 +196,12 @@ var (
 // trigger fails TestFloorKeptOnlyByAdditiveSteps until it is reviewed and
 // listed.
 var auditedTriggers = map[string]bool{
+	"37afd0bc430b2d788cf22f90a7bf72506cccd3f8f8f3820698bbc50995e2bd37": true, // provision_remove
+	"1439e61e85a554cdcb1682d26fa3b3f3b4f7a14509ef64f6342289edc96db860": true, // provision_replace
+	"b7db9d5b240c9e7b618367022a2bb4edda54285f99403e038fc88e345457a589": true, // provision_change
+	"f188ac69cf178d838e1977b38adb05e027cd93bae5aa1a2e650e97245654799d": true, // provision_identity
+	"77686da2cfc4ae54f371fa1cf4e53e169a77c53eac9f2442bdc48d59c0fa806c": true, // provision_account_block
+	"3aef322fe58080f93d47743e33e657b5e646f34c575d3359a4c5aec34ac9fa26": true, // provision_server_block
 	"5f015d61f9d3d80fb761fc3f46d91fdc761c07bcdd8577b8bb5364a5b750cc52": true, // origin_pair_history_insert
 	"b3045eb74baa3b54c16825a6a6ab22a30d54c7e7cab4c935971b9bbc866d3f3e": true, // origin_pair_history_update
 }
