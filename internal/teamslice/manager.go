@@ -361,7 +361,8 @@ func (m *Manager) Remove(ctx context.Context, key teamkey.Key) error {
 // Freeze stops every process in team key's slice and no other. It starts
 // the slice first, so a unit started in it later starts frozen. When the
 // slice does not read frozen in time, counted from the call, the error is
-// ErrNotFrozen.
+// ErrNotFrozen. When the start fails the freeze of a slice that is there
+// is asked for all the same, and the error holds the start's.
 func (m *Manager) Freeze(ctx context.Context, key teamkey.Key) error {
 	name, err := Name(key)
 	if err != nil {
@@ -370,16 +371,19 @@ func (m *Manager) Freeze(ctx context.Context, key teamkey.Key) error {
 	ctx, cancel := context.WithTimeout(ctx, m.confirm)
 	defer cancel()
 	dir, _ := Path(m.root, key)
-	// A start that ran out of time may still have made the slice, and
-	// then its freeze is asked for all the same.
+	// Freezing a slice that is there needs no systemd, so a start that
+	// failed or ran out of time does not stop the freeze being asked for.
 	started := m.units.Start(ctx, name)
-	if started != nil && ctx.Err() == nil {
-		return started
-	}
 	if err := m.setFreeze(key, dir, "1"); err != nil {
+		if started != nil && errors.Is(err, fs.ErrNotExist) {
+			return started
+		}
 		return errors.Join(started, fmt.Errorf("team slice: freeze %s: %w", name, err))
 	}
-	return m.confirmed(ctx, name, dir)
+	if err := m.confirmed(ctx, name, dir); err != nil {
+		return errors.Join(err, started)
+	}
+	return started
 }
 
 // confirmed waits until the slice at dir reads frozen. A slice that reads
