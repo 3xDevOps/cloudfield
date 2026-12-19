@@ -2454,21 +2454,20 @@ two steps:
    the session's checkout, the note on the subsession says so where its
    publish failed, and the release's next try finds the row `removed`.
 
-The row is then `removed`, the place free, and the run open with no
-sandbox (`sandbox_released_at`), still its parent's subsession: no
-outcome is written and the parent waits on. A message sent once the
-release is recorded is held and starts the next sandbox.
+The release also clears the conversation the run records, with the note
+an Isolated session's lost conversation gets: the agent kept it in the
+helper's home, which went with the helper. The row is then `removed`, the
+place free, and the run open with no sandbox (`sandbox_released_at`) and
+no helper on its record. It is still its parent's subsession: no outcome
+is written and the parent waits on. A message sent once the release is
+recorded is held for the next sandbox.
 
-The next start of such a subsession asks `HelperPlacement` again
-(`helperReturns`). Beside its session it takes a new life of its place,
-and `startHelper` cuts its tree from the commit the last life parked: the
-guest accepts a branch the checkout already holds only at exactly that
-commit. The agent takes up its conversation, which the end of the last
-life copied into that VM's home. Where the session has ended, takes no
-subsession now, or moved or removed the branch in its checkout (the row's
-`kept_ref`), the subsession becomes a session with a VM of its own on its
-published branch, and starts a new conversation as any Isolated session's
-new sandbox does.
+From there the subsession is a session like any other whose sandbox was
+released. Its next start goes through the ordinary admission and gives it
+a VM of its own on its published branch, with a new conversation; it is
+not placed beside its session again. It outlives its session's end only
+while it stays open: the children service stops or closes an attached
+subsession with its parent (`internal/children/dispatch.go`).
 
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
