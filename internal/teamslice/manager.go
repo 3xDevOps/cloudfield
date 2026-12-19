@@ -181,7 +181,7 @@ func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) (err 
 		return err
 	}
 	dir, _ := Path(m.root, key)
-	lowers, err := lowersCap(dir, shape.MemoryMaxBytes)
+	lowers, first, err := lowersCap(dir, shape.MemoryMaxBytes)
 	if err != nil {
 		return fmt.Errorf("team slice: %w", err)
 	}
@@ -200,8 +200,16 @@ func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) (err 
 			return err
 		}
 		held, err := readUint(filepath.Join(dir, "memory.current"))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("team slice: %w", err)
+		if errors.Is(err, fs.ErrNotExist) && first {
+			// A slice whose memory is not counted yet may get its first
+			// cap only when it says nothing is in it.
+			var populated string
+			if populated, err = event(dir, "populated"); err == nil && populated != "0" {
+				err = fmt.Errorf("%s has no memory.current and does not read empty", name)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("team slice: cap of %s not set: %w", name, err)
 		}
 		if held > uint64(shape.MemoryMaxBytes) {
 			return fmt.Errorf("%w: %s holds %d bytes, the cap asked for is %d", ErrOverCap, name, held, shape.MemoryMaxBytes)
@@ -211,28 +219,28 @@ func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) (err 
 }
 
 // lowersCap reports whether limit is a memory cap under the one the slice
-// at dir has now.
-func lowersCap(dir string, limit int64) (bool, error) {
+// at dir has now, and whether it is the first cap of a slice with none.
+func lowersCap(dir string, limit int64) (lowers, first bool, err error) {
 	if limit <= 0 {
-		return false, nil
+		return false, false, nil
 	}
 	path := filepath.Join(dir, "memory.max")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
+		return true, true, nil
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	now := strings.TrimSpace(string(data))
 	if now == "max" {
-		return true, nil
+		return true, true, nil
 	}
 	n, err := strconv.ParseUint(now, 10, 64)
 	if err != nil {
-		return false, fmt.Errorf("parse %s: %w", path, err)
+		return false, false, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return n > uint64(limit), nil
+	return n > uint64(limit), false, nil
 }
 
 // holdStill asks for the freeze of the slice at dir until release.
@@ -341,6 +349,10 @@ func (m *Manager) confirmed(ctx context.Context, name, dir string) error {
 			return fmt.Errorf("team slice: freeze %s: %w", name, err)
 		}
 		if ok {
+			// A reading that took past the limit is no confirmation.
+			if ctx.Err() != nil {
+				continue
+			}
 			return nil
 		}
 		select {
@@ -465,16 +477,22 @@ func frozen(dir string) (bool, error) {
 }
 
 func eventsFrozen(dir string) (bool, error) {
+	v, err := event(dir, "frozen")
+	return v == "1", err
+}
+
+// event is the value of one line of the cgroup.events of the slice at dir.
+func event(dir, name string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
-		if v, ok := strings.CutPrefix(line, "frozen "); ok {
-			return strings.TrimSpace(v) == "1", nil
+		if v, ok := strings.CutPrefix(line, name+" "); ok {
+			return strings.TrimSpace(v), nil
 		}
 	}
-	return false, fmt.Errorf("%s has no frozen line", filepath.Join(dir, "cgroup.events"))
+	return "", fmt.Errorf("%s has no %s line", filepath.Join(dir, "cgroup.events"), name)
 }
 
 func writeCgroup(path, value string) error {

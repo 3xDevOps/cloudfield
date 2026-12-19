@@ -136,8 +136,8 @@ func MemoryOrder(vms []VM, teams []TeamMemory) []Take {
 // Brake is the VMs to freeze at once when memory runs out faster than
 // MemoryOrder frees it: those that grew since the last check and belong to
 // a team that is over. Below half the floor it is every VM that grew,
-// whatever its team, and freezing any of them there is the machine's
-// fault: fault is then true. A frozen VM loses nothing.
+// whatever its team, and being there is the machine's fault whether or
+// not anything grew: fault is then true. A frozen VM loses nothing.
 func Brake(vms []VM, teams []TeamMemory, belowHalfFloor bool) (freeze []VM, fault bool) {
 	over := make(map[teamkey.Key]bool, len(teams))
 	for _, t := range teams {
@@ -152,5 +152,5 @@ func Brake(vms []VM, teams []TeamMemory, belowHalfFloor bool) (freeze []VM, faul
 			freeze = append(freeze, v)
 		}
 	}
-	return freeze, belowHalfFloor && len(freeze) > 0
+	return freeze, belowHalfFloor
 }

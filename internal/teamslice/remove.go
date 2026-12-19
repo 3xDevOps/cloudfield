@@ -1,6 +1,7 @@
 package teamslice
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,7 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -16,7 +16,8 @@ import (
 
 // Removal is what RemoveTeam did. Deleted holds names of top-level entries
 // of the team's folder. Quarantined holds each kept entry as it is named
-// in quarantine: the number of this removal, a slash, and the entry's name.
+// in quarantine: a name this removal alone has, a slash, and the entry's
+// name. A caller keeps it whole and gives it back to DeleteQuarantined.
 type Removal struct {
 	Deleted     []string
 	Quarantined []string
@@ -28,12 +29,12 @@ type Removal struct {
 // receipt is deleted. Any other, an entry nobody has a record of included,
 // is moved to the folder's quarantine: kept, and no longer where a VM's
 // disks are looked for. Each call that keeps anything keeps it under a
-// number of its own, above every number still held, so an entry named like
-// one kept earlier neither replaces it nor shares its receipt. The folder
-// is removed when nothing is quarantined.
+// name no other call has or will have, so an entry named like one kept
+// before neither replaces it nor answers to its receipt, however late that
+// comes. The folder is removed when nothing is quarantined.
 //
 // A failure leaves what was not reached in place, and a second call goes
-// on from there under the next number.
+// on from there under a name of its own.
 func RemoveTeam(dataDir string, key teamkey.Key, receipt func(entry string) bool) (Removal, error) {
 	var done Removal
 	dir, err := Dir(dataDir, key)
@@ -71,6 +72,10 @@ func RemoveTeam(dataDir string, key teamkey.Key, receipt func(entry string) bool
 			}
 		}
 		if err := root.Rename(name, filepath.Join(quarantineDir, generation, name)); err != nil {
+			// Remove takes only a folder that is empty: this removal's
+			// when it has moved nothing, then quarantine's.
+			_ = root.Remove(filepath.Join(quarantineDir, generation))
+			_ = root.Remove(quarantineDir)
 			return done, fmt.Errorf("team slice: remove team %s: %w", key, err)
 		}
 		done.Quarantined = append(done.Quarantined, generation+"/"+name)
@@ -84,20 +89,13 @@ func RemoveTeam(dataDir string, key teamkey.Key, receipt func(entry string) bool
 }
 
 // newGeneration makes the quarantine folder of one removal in the team
-// folder root and returns its name: one above the highest number there.
+// folder root and returns its name, which no removal before had and none
+// after will have.
 func newGeneration(root *os.Root) (string, error) {
 	if err := root.Mkdir(quarantineDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
-	held, err := generations(root.FS(), quarantineDir)
-	if err != nil {
-		return "", err
-	}
-	next := uint64(1)
-	if len(held) > 0 {
-		next = held[len(held)-1] + 1
-	}
-	name := strconv.FormatUint(next, 10)
+	name := rand.Text()
 	// Mkdir fails on a name that is there, so no removal joins another's.
 	if err := root.Mkdir(filepath.Join(quarantineDir, name), 0o700); err != nil {
 		return "", err
@@ -105,25 +103,8 @@ func newGeneration(root *os.Root) (string, error) {
 	return name, nil
 }
 
-// generations lists the numbered folders of dir in fsys, lowest first.
-func generations(fsys fs.FS, dir string) ([]uint64, error) {
-	entries, err := fs.ReadDir(fsys, dir)
-	if err != nil {
-		return nil, err
-	}
-	var out []uint64
-	for _, e := range entries {
-		n, err := strconv.ParseUint(e.Name(), 10, 64)
-		if err == nil && e.IsDir() && strconv.FormatUint(n, 10) == e.Name() {
-			out = append(out, n)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
 // Quarantined lists what team key has in quarantine under dataDir, each
-// as Removal.Quarantined names it, oldest removal first.
+// as Removal.Quarantined names it.
 func Quarantined(dataDir string, key teamkey.Key) ([]string, error) {
 	dir, err := Dir(dataDir, key)
 	if err != nil {
@@ -137,19 +118,21 @@ func Quarantined(dataDir string, key teamkey.Key) ([]string, error) {
 		return nil, fmt.Errorf("team slice: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	held, err := generations(root.FS(), ".")
+	generations, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, fmt.Errorf("team slice: %w", err)
 	}
 	var names []string
-	for _, n := range held {
-		generation := strconv.FormatUint(n, 10)
-		entries, err := fs.ReadDir(root.FS(), generation)
+	for _, g := range generations {
+		if !g.IsDir() {
+			continue
+		}
+		entries, err := fs.ReadDir(root.FS(), g.Name())
 		if err != nil {
 			return nil, fmt.Errorf("team slice: %w", err)
 		}
 		for _, e := range entries {
-			names = append(names, generation+"/"+e.Name())
+			names = append(names, g.Name()+"/"+e.Name())
 		}
 	}
 	return names, nil
