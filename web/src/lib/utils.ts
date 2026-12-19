@@ -81,7 +81,7 @@ export const field = cn(
 
 /** A picker drawn as a ghost pill in a composer's tools row; like a field trigger it adds `focusRing`. */
 export const pill = cn(
-  'inline-flex h-7.5 max-w-full min-w-0 items-center gap-1.5 rounded-control px-2 text-ui text-text transition-colors hover:bg-hover data-[state=open]:bg-hover motion-reduce:transition-none coarse:h-11',
+  'inline-flex h-7.5 max-w-64 min-w-0 items-center gap-1.5 rounded-control px-2 text-ui text-text transition-colors hover:bg-hover data-[state=open]:bg-hover motion-reduce:transition-none coarse:h-11',
   'disabled:cursor-not-allowed disabled:opacity-muted disabled:hover:bg-transparent [&_svg]:shrink-0',
 )
 

@@ -82,7 +82,7 @@ export function AgentPicker({
           <span className="flex min-w-0 items-center gap-2">
             <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className={pill ? 'size-3.5' : 'size-4'} />
             <span className={cn('min-w-0 truncate', pill && 'font-medium')}>{chosen.label}</span>
-            {word && <span title={chosen.title} className={cn('max-w-[60%] shrink-0 truncate text-ui-sm', !pill && 'ml-auto', chosen.warns ? 'text-state-warning' : pill ? 'text-icon-faint' : 'text-muted')}>{word}</span>}
+            {word && <span title={chosen.title} className={cn('max-w-[60%] shrink-0 truncate text-ui-sm', !pill && 'ml-auto', chosen.warns ? 'text-state-warning' : 'text-muted')}>{word}</span>}
           </span>
         )}
       </SelectValue>

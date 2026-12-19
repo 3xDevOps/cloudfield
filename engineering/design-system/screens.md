@@ -210,7 +210,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   (`web/src/components/launch/launch-note.tsx`).
 - **More options,** the tray at the foot of the shell: a 40px row with a live summary of what differs from a plain
   launch, joined by ` / `: the access level ("Default access", Root access in `--state-warning` with its triangle),
-  permission prompts, whose account, the picked login, a typed branch name, extra repos ("+1 repo"), session limits
+  permission prompts other than Default, whose account, the picked login, "Billed per use" with `Coins` when the
+  launch can start on or move to a login billed per use, a typed branch name, extra repos ("+1 repo"), session limits
   and a changed Subsessions. Folded by default; it opens itself when the server refuses the branch name. Inside, in
   groups split by a `--seam` line: the starting point and New branch name (Optional); Account, Login with "Move to
   another login when one runs out", Fallback and Save as default; Permission as

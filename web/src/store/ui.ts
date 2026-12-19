@@ -111,9 +111,6 @@ export function onboardingStepIndex(step: OnboardingStep): number {
 export const minSidebarWidth = 220
 export const maxSidebarWidth = 420
 const defaultSidebarWidth = 258
-export const minLaunchWidth = 360
-export const maxLaunchWidth = 720
-const defaultLaunchWidth = 416
 export const minRunDetailsWidth = 320
 export const maxRunDetailsWidth = 560
 const defaultRunDetailsWidth = 320
@@ -150,7 +147,6 @@ export interface UiSlice {
   theme: Theme
   textSize: TextSize
   sidebarWidth: number
-  launchWidth: number
   runDetailsWidth: number
   /** The session page's column of panels, beside its main view. */
   runPanelWidth: number
@@ -225,7 +221,6 @@ export interface UiSlice {
   setTheme: (theme: Theme) => void
   setTextSize: (size: TextSize) => void
   setSidebarWidth: (width: number) => void
-  setLaunchWidth: (width: number) => void
   setRunDetailsWidth: (width: number) => void
   setRunPanelWidth: (width: number) => void
   setRunPanelShares: (shares: Partial<Record<RunView, number>>) => void
@@ -279,7 +274,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   theme: 'dark',
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
-  launchWidth: defaultLaunchWidth,
   runDetailsWidth: defaultRunDetailsWidth,
   runPanelWidth: defaultRunPanelWidth,
   runPanelShares: {},
@@ -327,7 +321,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     set({
       sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width)),
     }),
-  setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
   setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
   setRunPanelWidth: (width) => set({ runPanelWidth: Math.max(minRunPanelWidth, Math.round(width)) }),
   setRunPanelShares: (shares) => set((s) => ({ runPanelShares: { ...s.runPanelShares, ...shares } })),

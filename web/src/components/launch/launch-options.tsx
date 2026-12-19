@@ -225,7 +225,7 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline gap-1.5">
         <Label htmlFor="launch-branch">New branch name</Label>
-        <span className="text-ui-sm text-icon-faint">Optional</span>
+        <span className="text-ui-sm text-muted">Optional</span>
       </div>
       <Input
         id="launch-branch"
@@ -266,7 +266,7 @@ export function WorkspacePicker({ workspaces, value, onChange, branch, disabled 
               <WorkspaceIcon name={chosen.name} />
               <span className="min-w-0 truncate font-medium">{chosen.name}</span>
               {branch && (
-                <span className="flex min-w-0 shrink-[3] items-center gap-1 text-icon-faint">
+                <span className="flex min-w-0 shrink-[3] items-center gap-1 text-muted">
                   <GitBranch aria-hidden className="size-3" />
                   <code className="min-w-0 truncate font-code text-ui-sm">{branch}</code>
                 </span>

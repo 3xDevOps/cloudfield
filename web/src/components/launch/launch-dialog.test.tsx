@@ -2247,6 +2247,20 @@ describe('login', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: 'lgn-console0001' })))
   })
 
+  it('says Billed per use in the More options summary while the launch can reach a login billed per use', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
+    await open()
+    const picker = await screen.findByRole('combobox', { name: 'Login' })
+    const summary = () => screen.getByRole('button', { name: /^More options/ }).textContent
+    expect(summary()).toContain('Billed per use')
+    await pickOption(picker, 'work')
+    expect(summary()).toContain('Billed per use')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' }))
+    expect(summary()).not.toContain('Billed per use')
+    await pickOption(picker, 'console')
+    expect(summary()).toContain('Billed per use')
+  })
+
   it('keeps the Login select with its box directly under it in sight on a phone, with More options shut or open', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })

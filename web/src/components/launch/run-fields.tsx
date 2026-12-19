@@ -220,7 +220,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, chips
           chips={chips}
           tools={tools}
         />
-        {headless && <p id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</p>}
+        {headless && <p id={`${id}-help`} className="px-3 text-ui-sm text-muted">Required in Background mode.</p>}
       </div>
     </>
   )
@@ -361,7 +361,7 @@ function TaskBox({ onTask, images, imageNote, chips, tools, className, ...props 
         ref={textarea}
       />
       <div className="px-3 empty:hidden"><DictationNotice textarea={textarea} /></div>
-      <div className="flex min-w-0 items-center gap-0.5 px-1.5 pt-1 pb-1.5">
+      <div className="flex min-w-0 items-start gap-0.5 px-1.5 pt-1 pb-1.5">
         {images && <LaunchImageButton images={images} disabled={Boolean(props.readOnly)} />}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{tools}</div>
         <DictationButton textarea={textarea} onInsert={onTask} />

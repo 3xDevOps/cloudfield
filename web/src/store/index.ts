@@ -39,10 +39,8 @@ import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/w
 import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items'
 import {
   createUiSlice,
-  maxLaunchWidth,
   maxRunDetailsWidth,
   maxSidebarWidth,
-  minLaunchWidth,
   minRunDetailsWidth,
   minRunPanelWidth,
   minSidebarWidth,
@@ -113,7 +111,6 @@ const persistedUi = (s: RootState) => ({
   theme: s.theme,
   textSize: s.textSize,
   sidebarWidth: s.sidebarWidth,
-  launchWidth: s.launchWidth,
   runDetailsWidth: s.runDetailsWidth,
   runPanelWidth: s.runPanelWidth,
   runPanelShares: s.runPanelShares,
@@ -289,7 +286,6 @@ export function createRootStore() {
             savedRunPanels: normalizeSavedRunPanels(stored.savedRunPanels),
             savedFileTabs: normalizeSavedFileTabs(stored.savedFileTabs),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
-            launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
             runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, Number(stored.runDetailsWidth) || current.runDetailsWidth)),
             runPanelWidth: Math.max(minRunPanelWidth, Number(stored.runPanelWidth) || current.runPanelWidth),
             runPanelShares: normalizeRunPanelShares(stored.runPanelShares),

@@ -67,6 +67,18 @@ export function MoveChoice({ accounts, moves, onMoves, disabled }: {
   )
 }
 
+/** The automatic logins billed per use a move could reach from the login the session starts on. */
+function perUseReach(logins: AgentLogin[], start: AgentLogin | undefined) {
+  return logins.filter((login) => login.automatic && login.per_use && login !== start)
+}
+
+/** Whether a launch with this Login choice can be billed per use, which LoginPicker spells out in its cost lines. */
+export function billedPerUse(logins: AgentLogin[], value: string, moves: boolean) {
+  const start = value ? logins.find((login) => login.id === value) : logins.find((login) => login.automatic)
+  if (value && !start) return false
+  return !!start?.per_use || (moves && perUseReach(logins, start).length > 0)
+}
+
 /**
  * Which of the member's own logins a launch starts on; '' lets the server choose. A `value` the list no longer holds shows no choice.
  * `usage` is any login's usage the dialog already read, by login id, for its limit state; `moves` is whether automatic changes are on.
@@ -89,11 +101,9 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   const known = value === '' || picked !== undefined
   const pickedLimit = picked && limitWords(usage[picked.id], now)
   const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now)].filter(Boolean).join(' / ')
-  // The automatic logins billed per use a move could reach from the login the session starts on.
   // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
   const listOpen = useRef(false)
-  const start = picked ?? first
-  const reach = logins.filter((login) => login.automatic && login.per_use && login !== start)
+  const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   const help = picked
     ? !moves

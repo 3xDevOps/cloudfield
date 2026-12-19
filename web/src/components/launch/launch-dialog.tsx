@@ -9,7 +9,7 @@ import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/
 import { agentLabel } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
+import { billedPerUse, LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { LaunchNote } from '@/components/launch/launch-note'
@@ -24,7 +24,7 @@ import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
-import { TriangleAlert } from '@/components/icons'
+import { Coins, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -650,14 +650,17 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
   const branchName = start ? ('number' in start ? `#${start.number}` : start.name) : defaultBranch
   const summaryParts = [
     permissionOffered && (
-      <span key="permission" className={cn('inline-flex min-w-0 items-center gap-1', permission === 'root' && 'text-state-warning')}>
-        {permission === 'root' && <TriangleAlert aria-hidden className="size-3.5 shrink-0" />}
-        <span className="truncate">{permission === 'default' ? 'Default access' : permissionLabel(permission)}</span>
+      <span key="permission" className={cn('inline-flex shrink-0 items-center gap-1', permission === 'root' && 'text-state-warning')}>
+        {permission === 'root' && <TriangleAlert aria-hidden className="size-3.5" />}
+        {permission === 'default' ? 'Default access' : permissionLabel(permission)}
       </span>
     ),
-    promptSelection && <span key="prompts" className="truncate">{promptSelection.label}</span>,
+    promptSelection && promptSelection.label !== 'Default' && <span key="prompts" className="shrink-0">{promptSelection.label}</span>,
     (accounts.length > 1 || sharedAccount) && <span key="account" className="truncate">{sharedAccount ? `${accountName}'s account` : 'Your account'}</span>,
     loginsOffered && login && <span key="login" className="truncate">{login.name}</span>,
+    loginsOffered && ownLogins && billedPerUse(ownLogins, login?.id ?? '', moves) && (
+      <span key="billing" className="inline-flex shrink-0 items-center gap-1"><Coins aria-hidden className="size-3.5" />Billed per use</span>
+    ),
     codex.pick && <span key="codex" className="truncate">{codex.pick.name}</span>,
     !continuing && branch.trim() && <code key="branch" className="truncate font-code">{branch.trim()}</code>,
     reposOffered && pickedExtras.length > 0 && <span key="repos" className="shrink-0">+{pickedExtras.length} {pickedExtras.length === 1 ? 'repo' : 'repos'}</span>,
@@ -760,7 +763,7 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
               <CollapsibleTrigger className="min-h-10 gap-2 rounded-t-none rounded-b-composer px-3 hover:bg-transparent [&:hover>span:first-of-type]:text-text">
                 <span className="shrink-0 font-medium text-muted">More options</span>
                 {summaryParts.length > 0 && (
-                  <span className="flex min-w-0 items-center gap-1.75 text-ui-sm text-muted">
+                  <span className="flex min-w-0 items-center gap-1.75 overflow-hidden text-ui-sm text-muted">
                     {summaryParts.flatMap((part, index) => index ? [<span key={`/${index}`} aria-hidden className="shrink-0 text-icon-faint">/</span>, part] : [part])}
                   </span>
                 )}

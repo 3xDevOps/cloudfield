@@ -1499,7 +1499,7 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
 account whose subscription no longer works, open **Subsession agents** under
-the **Subsessions** switch in the launch panel, or in **Settings →
+the **Subsessions** box under **More options** in **New session**, or in **Settings →
 Subsessions**, and untick it. An agent available on several accounts lists
 each account under it; unticking the agent turns it off on every account,
 those shared with you later included. An agent on one account is one row:
@@ -1534,7 +1534,7 @@ unless the parent was launched with `--no-fallback`. The agent and model never
 change.
 
 **Allow subsessions** in a session's **More** menu, or the **Subsessions**
-switch in the launch panel, allows or stops them for that one session without changing your
+box under **More options** in **New session**, allows or stops them for that one session without changing your
 setting. Only the session's owner allows it, and a handoff to another member voids
 it. An admin can turn it off. Handing a session to another member detaches it from
 its parent and from its subsessions, so no lineage spans two owners;
