@@ -85,7 +85,13 @@ func TestATurnWaitsOnRequestsOnlyWhileNoOtherToolRuns(t *testing.T) {
 	if _, err := s.Prompt(context.Background(), textPrompt("clean"), false, nil); err != nil {
 		t.Fatal(err)
 	}
+	defer close(steps)
 	pending := rec.waitInputs(t, 1)
+	// The permission request can arrive before the earlier tool notification.
+	waitFor(t, "the build to be running beside the request", func() bool {
+		build := lastCalls(items(t, s))["build"]
+		return build != nil && build.Status == "in_progress"
+	})
 	if s.WaitsOnRequests() {
 		t.Fatal("a turn with a tool call running beside its request waits only on the request")
 	}
@@ -94,7 +100,6 @@ func TestATurnWaitsOnRequestsOnlyWhileNoOtherToolRuns(t *testing.T) {
 	if !s.State().ToolsOpen {
 		t.Fatal("the tool call the request asks about is not open")
 	}
-	close(steps)
 	if err := s.Answer(pending[0].ID, "allow", nil); err != nil {
 		t.Fatal(err)
 	}
