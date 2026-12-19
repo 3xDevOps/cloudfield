@@ -1208,6 +1208,7 @@ func (s *Scheduler) startSupervision(entry *supervised) {
 	s.wg.Add(1)
 	s.mu.Unlock()
 	go s.superviseWait(entry, cid, gen)
+	s.observeSizes(context.WithoutCancel(s.superCtx))
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {

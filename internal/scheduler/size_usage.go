@@ -33,13 +33,13 @@ func (s *Scheduler) recordsSizes() bool {
 
 // sizesHeld lists the sessions whose VM holds memory, each with that VM:
 // one that runs, and one paused or asleep in memory. A VM saved to disk or
-// stopped holds none.
+// stopped holds none, and a spare is no session yet.
 func (s *Scheduler) sizesHeld() map[domain.RunID]runtime.ID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	held := map[domain.RunID]runtime.ID{}
 	for run, e := range s.runs {
-		if e.gone || e.status.Terminal() {
+		if e.gone || e.spare != nil || e.status.Terminal() {
 			continue
 		}
 		if _, vm := s.saver(e.containerID); vm && (e.asleepSince.IsZero() || e.asleepRunning || e.asleepHeld) {

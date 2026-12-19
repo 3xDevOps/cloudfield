@@ -29,10 +29,11 @@ func (f *fakeTerminalWaits) HoldsAwake(_ context.Context, run domain.RunID) (boo
 	return f.live[run], f.err
 }
 
-func (f *fakeTerminalWaits) set(run domain.RunID, live bool, err error) {
+// end ends run's wait; err makes the wait unreadable instead.
+func (f *fakeTerminalWaits) end(run domain.RunID, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.live[run], f.err = live, err
+	f.live[run], f.err = false, err
 }
 
 func TestAVCPULimitNoticeIsHeldBackWhileTheSessionWaitsOnATerminal(t *testing.T) {
@@ -78,7 +79,7 @@ func TestAVCPULimitNoticeIsHeldBackWhileTheSessionWaitsOnATerminal(t *testing.T)
 	}
 
 	sample(12*time.Minute, false)
-	waits.set(run.ID, false, nil)
+	waits.end(run.ID, nil)
 	e.sched.TellHeldBack(t.Context(), run.ID)
 	e.sched.TellHeldBack(t.Context(), run.ID)
 	want := "Held: this session's team was at its 4 vCPUs for 10 minutes on end. Nothing failed: commands ran slower until the team used less CPU.\n" +
@@ -103,7 +104,7 @@ func TestAHoldThatOutlastsTheWaitIsToldAsItStands(t *testing.T) {
 	e.sched.CPUHeld(t.Context(), run.ID, 4, true)
 	*ahead = cpuHeldBeforeTold
 	e.sched.CPUHeld(t.Context(), run.ID, 4, true)
-	waits.set(run.ID, false, nil)
+	waits.end(run.ID, nil)
 	e.sched.TellHeldBack(t.Context(), run.ID)
 	want := cpuLimitNotice(4000, e.sched.RunCLI(t.Context(), run.ID))
 	if got := c.noticesOf(run.ID); len(got) != 1 || got[0] != want {
@@ -124,7 +125,7 @@ func TestAnUnreadableTerminalWaitHoldsTheLineBack(t *testing.T) {
 	if got := c.noticesOf(run.ID); len(got) != 0 {
 		t.Fatalf("with the wait unreadable the agent was told %q", got)
 	}
-	waits.set(run.ID, false, nil)
+	waits.end(run.ID, nil)
 	e.sched.TellHeldBack(t.Context(), run.ID)
 	if got := c.noticesOf(run.ID); len(got) != 1 {
 		t.Fatalf("once the wait reads as over the agent was told %q, want one line", got)
@@ -144,7 +145,7 @@ func TestTheRetryWritesAHeldBackLineOnceTheWaitIsOver(t *testing.T) {
 	if got := c.noticesOf(run.ID); len(got) != 0 {
 		t.Fatalf("the retry told the agent %q during the wait", got)
 	}
-	waits.set(run.ID, false, nil)
+	waits.end(run.ID, nil)
 	e.sched.retellLimits(t.Context())
 	e.sched.retellLimits(t.Context())
 	e.sched.TellHeldBack(t.Context(), run.ID)
@@ -161,9 +162,9 @@ func TestATerminalWaitKeepsTheSessionAwake(t *testing.T) {
 	waits := &fakeTerminalWaits{live: map[domain.RunID]bool{run.ID: true}}
 	e.sched.UseRunWaits(waits)
 	e.stayAwake(t, run.ID, "it waited on a terminal's exit")
-	waits.set(run.ID, false, errors.New("database is locked"))
+	waits.end(run.ID, errors.New("database is locked"))
 	e.stayAwake(t, run.ID, "its wait on a terminal could not be read")
-	waits.set(run.ID, false, nil)
+	waits.end(run.ID, nil)
 	e.sleepRun(t, run.ID)
 }
 
@@ -185,9 +186,9 @@ func TestATerminalWaitHoldsTheSandboxFromRelease(t *testing.T) {
 	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("a person's release during the wait: %v, want it refused", err)
 	}
-	waits.set(run.ID, false, errors.New("database is locked"))
+	waits.end(run.ID, errors.New("database is locked"))
 	kept("the wait cannot be read")
-	waits.set(run.ID, false, nil)
+	waits.end(run.ID, nil)
 	e.unused(run.ID)
 	e.releasePasses(t, run.ID)
 	e.waitReleased(t, run.ID)

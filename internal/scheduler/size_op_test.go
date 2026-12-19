@@ -15,8 +15,8 @@ var testSizes = []protocol.RunSize{
 	{Name: "mem-48", VCPUs: 8, MemoryBytes: 48 << 30},
 }
 
-func endedSizeOp(state store.SizeOpState, to string, byAgent bool, at time.Time) *store.SizeOp {
-	return &store.SizeOp{FromSize: "base", ToSize: to, ByAgent: byAgent, State: state, EndedAt: &at}
+func endedSizeOp(state store.SizeOpState, byAgent bool, at time.Time) *store.SizeOp {
+	return &store.SizeOp{FromSize: "base", ToSize: "mem-32", ByAgent: byAgent, State: state, EndedAt: &at}
 }
 
 func TestJudgeSize(t *testing.T) {
@@ -50,53 +50,53 @@ func TestJudgeSize(t *testing.T) {
 		"a person may resize what cannot resume": {ask: ask(func(a *sizeAsk) { a.byAgent, a.cannotResume = false, "this agent has no resume command" }),
 			outcome: SizeAccepted},
 		"within ten minutes of the last change": {ask: ask(func(a *sizeAsk) {
-			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpUndone, "mem-32", true, now.Add(-4*time.Minute))}
+			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpUndone, true, now.Add(-4*time.Minute))}
 		}), outcome: SizeTooSoon, until: now.Add(6 * time.Minute)},
 		"a step up after a new kill is not too soon": {ask: ask(func(a *sizeAsk) {
-			a.recent, a.lastKill = []*store.SizeOp{endedSizeOp(store.SizeOpUndone, "mem-32", true, now.Add(-4*time.Minute))}, now.Add(-time.Minute)
+			a.recent, a.lastKill = []*store.SizeOp{endedSizeOp(store.SizeOpUndone, true, now.Add(-4*time.Minute))}, now.Add(-time.Minute)
 		}), outcome: SizeAccepted},
 		"a kill before the last change does not lift the gap": {ask: ask(func(a *sizeAsk) {
-			a.recent, a.lastKill = []*store.SizeOp{endedSizeOp(store.SizeOpUndone, "mem-32", true, now.Add(-4*time.Minute))}, now.Add(-5*time.Minute)
+			a.recent, a.lastKill = []*store.SizeOp{endedSizeOp(store.SizeOpUndone, true, now.Add(-4*time.Minute))}, now.Add(-5*time.Minute)
 		}), outcome: SizeTooSoon, until: now.Add(6 * time.Minute)},
 		"a step down after a kill is still too soon": {ask: ask(func(a *sizeAsk) {
 			a.current, a.want, a.lastKill = "mem-32", "base", now.Add(-time.Minute)
-			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpDone, "mem-32", true, now.Add(-4*time.Minute))}
+			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpDone, true, now.Add(-4*time.Minute))}
 		}), outcome: SizeTooSoon, until: now.Add(6 * time.Minute)},
 		"a dropped ask starts no gap": {ask: ask(func(a *sizeAsk) {
-			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))}
+			a.recent = []*store.SizeOp{endedSizeOp(store.SizeOpDropped, true, now.Add(-time.Minute))}
 		}), outcome: SizeAccepted},
 		"a person's not now holds an agent's next ask to its deadline": {ask: ask(func(a *sizeAsk) {
-			op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))
+			op := endedSizeOp(store.SizeOpDropped, true, now.Add(-time.Minute))
 			until := now.Add(29 * time.Minute)
 			op.DeferredUntil = &until
 			a.recent = []*store.SizeOp{op}
 		}), outcome: SizeTooSoon, detail: "did not allow", until: now.Add(29 * time.Minute)},
 		"a deadline that passed holds nothing": {ask: ask(func(a *sizeAsk) {
-			op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-31*time.Minute))
+			op := endedSizeOp(store.SizeOpDropped, true, now.Add(-31*time.Minute))
 			until := now.Add(-time.Minute)
 			op.DeferredUntil = &until
 			a.recent = []*store.SizeOp{op}
 		}), outcome: SizeAccepted},
 		"a person's ask inside the deadline is held too": {ask: ask(func(a *sizeAsk) {
-			op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Minute))
+			op := endedSizeOp(store.SizeOpDropped, true, now.Add(-time.Minute))
 			until := now.Add(29 * time.Minute)
 			op.DeferredUntil = &until
 			a.recent, a.byAgent = []*store.SizeOp{op}, false
 		}), outcome: SizeTooSoon, detail: "did not allow", until: now.Add(29 * time.Minute)},
 		"a person's ask a second before the deadline is held": {ask: ask(func(a *sizeAsk) {
-			op := endedSizeOp(store.SizeOpDropped, "mem-32", false, now.Add(-30*time.Minute))
+			op := endedSizeOp(store.SizeOpDropped, false, now.Add(-30*time.Minute))
 			until := now.Add(time.Second)
 			op.DeferredUntil = &until
 			a.recent, a.byAgent = []*store.SizeOp{op}, false
 		}), outcome: SizeTooSoon, until: now.Add(time.Second)},
 		"a person's ask at the deadline is judged afresh": {ask: ask(func(a *sizeAsk) {
-			op := endedSizeOp(store.SizeOpDropped, "mem-32", false, now.Add(-30*time.Minute))
+			op := endedSizeOp(store.SizeOpDropped, false, now.Add(-30*time.Minute))
 			op.DeferredUntil = &now
 			a.recent, a.byAgent = []*store.SizeOp{op}, false
 		}), outcome: SizeAccepted},
 		"a deadline does not count toward an agent's restarts a day": {ask: ask(func(a *sizeAsk) {
 			for i := range sizeAgentChangesADay {
-				op := endedSizeOp(store.SizeOpDropped, "mem-32", true, now.Add(-time.Duration(i+1)*time.Hour))
+				op := endedSizeOp(store.SizeOpDropped, true, now.Add(-time.Duration(i+1)*time.Hour))
 				until := op.EndedAt.Add(30 * time.Minute)
 				op.DeferredUntil = &until
 				a.recent = append(a.recent, op)
@@ -111,12 +111,12 @@ func TestJudgeSize(t *testing.T) {
 			outcome: SizeNotAllowed, detail: "changes no size by itself"},
 		"the seventh restart of a day for an agent": {ask: ask(func(a *sizeAsk) {
 			for i := range sizeAgentChangesADay {
-				a.recent = append(a.recent, endedSizeOp(store.SizeOpDone, "mem-32", true, now.Add(-time.Duration(i+1)*time.Hour)))
+				a.recent = append(a.recent, endedSizeOp(store.SizeOpDone, true, now.Add(-time.Duration(i+1)*time.Hour)))
 			}
 		}), outcome: SizeNotAllowed, detail: "6 times a day"},
 		"a person's restarts do not count against the agent": {ask: ask(func(a *sizeAsk) {
 			for i := range sizeAgentChangesADay {
-				a.recent = append(a.recent, endedSizeOp(store.SizeOpDone, "mem-32", false, now.Add(-time.Duration(i+1)*time.Hour)))
+				a.recent = append(a.recent, endedSizeOp(store.SizeOpDone, false, now.Add(-time.Duration(i+1)*time.Hour)))
 			}
 		}), outcome: SizeAccepted},
 		"no room, a smaller step fits": {ask: ask(func(a *sizeAsk) { a.want, a.byAgent, a.free = "mem-48", false, 20<<30 }),

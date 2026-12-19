@@ -405,7 +405,8 @@ func (d *DB) SetSizeConsent(ctx context.Context, op string, rev int, member doma
 	if err != nil {
 		return fmt.Errorf("store: record an answer to size operation %s: %w", op, mapConstraint(err, ErrNotFound))
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
 		return fmt.Errorf("store: record an answer to size operation %s: ask %d no longer waits: %w", op, rev, cmp.Or(err, ErrConflict))
 	}
 	return nil
@@ -418,16 +419,16 @@ func (d *DB) AskSizeOp(ctx context.Context, id, card string, at time.Time) (int,
 	}
 	var rev int
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `UPDATE run_size_ops SET card = ?, asked_at = ?, updated_at = ?, ask_rev = ask_rev + 1
+		txErr := tx.QueryRowContext(ctx, `UPDATE run_size_ops SET card = ?, asked_at = ?, updated_at = ?, ask_rev = ask_rev + 1
 			WHERE id = ? AND state = ? RETURNING ask_rev`, card, stamp, stamp, id, SizeOpPending).Scan(&rev)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(txErr, sql.ErrNoRows) {
 			return ErrConflict
 		}
-		if err != nil {
-			return err
+		if txErr != nil {
+			return txErr
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM run_size_consents WHERE op_id = ?`, id)
-		return err
+		_, txErr = tx.ExecContext(ctx, `DELETE FROM run_size_consents WHERE op_id = ?`, id)
+		return txErr
 	})
 	if err != nil {
 		return 0, fmt.Errorf("store: ask about size operation %s: %w", id, err)

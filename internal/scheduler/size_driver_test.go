@@ -150,6 +150,9 @@ func sizeEnv(t *testing.T, line string, opts ...func(*Config)) (*testEnv, *sizeR
 		messages:         map[domain.RunID][]string{}, sent: map[string]bool{},
 	}
 	e.sched.UseCoordination(c, filepath.Join(t.TempDir(), "bin"))
+	// The env's scheduler is not started; a start settles the size changes
+	// a server left open before it looks at sizes.
+	e.sched.recoverSizes(t.Context())
 	return e, sr, c
 }
 
@@ -428,10 +431,13 @@ func TestAStopAboveTheSavedLimitEndsAnAgentsSize(t *testing.T) {
 		t.Fatalf("the operation ended as %+v", op)
 	}
 
-	waitFor(t, "the VM stopped instead of saved", func() bool {
+	waitFor(t, "the VM stopped instead of saved, and its size ended", func() bool {
 		e.sched.sleepIdle(ctx)
 		state := e.sched.Sleep(run)
-		return state.AsleepSince != nil && !state.Saved && containerState(e.container(t, run)) == "stopped"
+		_, err := e.db.HeldSizeOp(ctx, run)
+		limit, _ := sr.MemoryLimit(ctx, cid)
+		return state.AsleepSince != nil && !state.Saved && containerState(e.container(t, run)) == "stopped" &&
+			errors.Is(err, store.ErrNotFound) && limit == sizeBase
 	})
 	if sr.saveCount() != 0 {
 		t.Fatalf("%d saves of a VM above the saved limit", sr.saveCount())
@@ -480,12 +486,15 @@ func TestAWakeGivesBackTheLaunchMemoryAStopOwes(t *testing.T) {
 		t.Fatalf("the operation ended as %+v", op)
 	}
 	sr.set(func() { sr.failSet = errors.New("the record could not be written") })
-	waitFor(t, "the VM stopped", func() bool {
+	var owed *store.SizeOp
+	waitFor(t, "the VM stopped with its launch memory owed", func() bool {
 		e.sched.sleepIdle(ctx)
-		return containerState(e.container(t, run)) == "stopped"
+		var err error
+		owed, err = e.db.OwedSizeReturn(ctx, run)
+		return err == nil && containerState(e.container(t, run)) == "stopped"
 	})
-	if owed, err := e.db.OwedSizeReturn(ctx, run); err != nil || owed.ReturnMemory != sizeBase {
-		t.Fatalf("owed = %+v, %v; want the launch memory owed", owed, err)
+	if owed.ReturnMemory != sizeBase {
+		t.Fatalf("owed = %+v; want the launch memory owed", owed)
 	}
 	if limit, _ := sr.MemoryLimit(ctx, cid); limit != 32<<30 {
 		t.Fatalf("the stopped VM's limit = %d, want the one the stop could not change", limit)
@@ -588,13 +597,11 @@ func TestTheLedgerCountsAVMAtTheSizeItHolds(t *testing.T) {
 		t.Fatalf("the clock after a server restart counts %q, want mem-32 still", got)
 	}
 
-	waitFor(t, "the VM stopped instead of saved", func() bool {
+	waitFor(t, "the VM stopped instead of saved, and its size ended", func() bool {
 		s2.sleepIdle(ctx)
-		return containerState(e.container(t, run)) == "stopped" && s2.Sleep(run).AsleepSince != nil
+		_, heldErr := e.db.HeldSizeOp(ctx, run)
+		return containerState(e.container(t, run)) == "stopped" && s2.Sleep(run).AsleepSince != nil && errors.Is(heldErr, store.ErrNotFound)
 	})
-	if _, err = e.db.HeldSizeOp(ctx, run); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("the size held after the stop: %v", err)
-	}
 	s2.observeSizes(ctx)
 	if got := e.sizeClock(t, run, launchSize, "mem-32"); got != "" {
 		t.Fatalf("the clock of a stopped VM counts %q, want none", got)

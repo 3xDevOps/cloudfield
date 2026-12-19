@@ -559,9 +559,9 @@ func serve(args []string) error {
 	if *o.assistantWake && !*o.assistantSandbox {
 		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
 	}
-	sizes, err := scheduler.ParseSizes(string(o.sessionSizes))
-	if err != nil {
-		return err
+	sizes, sizesErr := scheduler.ParseSizes(string(o.sessionSizes))
+	if sizesErr != nil {
+		return sizesErr
 	}
 	if *o.agentSizeLimit != "" && !slices.ContainsFunc(sizes, func(s scheduler.Size) bool { return s.Name == *o.agentSizeLimit }) {
 		return fmt.Errorf("agent-size-limit %q is not one of session-sizes %q", *o.agentSizeLimit, string(o.sessionSizes))

@@ -306,7 +306,8 @@ func TestAnAnswerToAnEarlierAskOfASizeOperationAllowsNothing(t *testing.T) {
 	if err = db.SetSizeConsent(ctx, op.ID, first, member.ID, true, again.Add(time.Second)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("an answer to the first card after the second was asked = %v, want a conflict", err)
 	}
-	if answers, err := db.SizeConsents(ctx, op.ID); err != nil || len(answers) != 0 {
+	answers, err := db.SizeConsents(ctx, op.ID)
+	if err != nil || len(answers) != 0 {
 		t.Fatalf("answers to the earlier card: %v, %v", answers, err)
 	}
 	if _, err = db.AdvanceSizeOp(ctx, op.ID, SizeOpPending, SizeOpStopping, "", again); err != nil {

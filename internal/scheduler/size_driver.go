@@ -629,7 +629,8 @@ func (s *Scheduler) stopAboveSaved(ctx context.Context, entry *supervised, cid r
 	if err != nil {
 		return err
 	}
-	s.returnSize(ctx, entry.runID, cid, false)
+	// The stop happened: its return is recorded whatever became of ctx.
+	s.returnSize(context.WithoutCancel(ctx), entry.runID, cid, false)
 	return nil
 }
 
