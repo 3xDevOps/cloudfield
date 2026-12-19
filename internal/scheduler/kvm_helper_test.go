@@ -456,8 +456,10 @@ func TestKVMHelperRestart(t *testing.T) {
 // with a file it did not commit. The report commits and parks the file and
 // publishes the subsession's branch in the workspace's repository, and the
 // helper runs on: its agent answers the next prompt. A second report, after
-// the thaw, parks and publishes again, and the subsession's end publishes
-// what it parks.
+// the thaw, parks and publishes again. A fetch then publishes the commit
+// the tree holds and leaves a file no commit holds where it is, with no
+// commit made, and the helper runs on. The subsession's end commits that
+// file and publishes what it parks.
 func TestKVMHelperReportPublishes(t *testing.T) {
 	e, vms, _, child, _, hid := kvmHelperPair(t)
 	repo, err := e.cfg.Git.(*gitengine.Engine).InitWorkspaceRepo(t.Context(), e.ws.ID)
@@ -505,12 +507,40 @@ func TestKVMHelperReportPublishes(t *testing.T) {
 	if second := report("report-2", "second-report"); second == first {
 		t.Fatalf("the second report left the branch at %s", second)
 	}
+	// A fetch between reports: the tree holds one commit of the agent's own
+	// and a file no commit holds.
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > fetched && git add fetched && git -c user.name=Test -c user.email=test@localhost commit -q -m fetched && echo made > not-committed")
+	committed := kvmSh(t, vms, hid, e.cfg.WorktreeMount, "git rev-parse HEAD")
+	if beside, fetchErr := e.sched.PublishHelper(t.Context(), child.ID); fetchErr != nil || !beside {
+		t.Fatalf("publish for a fetch = %v, %v; want a subsession beside its session, published", beside, fetchErr)
+	}
+	if head := published("fetched"); head != committed {
+		t.Fatalf("the fetch published %s, want the tree's commit %s", head, committed)
+	}
+	if exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", ref+":not-committed").Run() == nil {
+		t.Fatal("the fetch published a file no commit held")
+	}
+	if got := kvmSh(t, vms, hid, e.cfg.WorktreeMount, "git rev-parse HEAD && git status --porcelain"); got != committed+"\n?? not-committed" {
+		t.Fatalf("the tree after the fetch = %q, want head %s and the file not committed", got, committed)
+	}
+	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperPlaced || slot.Head != committed || slot.LeftBehind {
+		t.Fatalf("slot after the fetch = %+v, want placed at %s with nothing left behind", slot, committed)
+	}
+	if _, err = e.sched.Inject(t.Context(), child.ID, e.member.ID, domain.AgentPrompt{Text: "after the fetch"}, false, nil); err != nil {
+		t.Fatalf("a prompt after the fetch: %v", err)
+	}
+	waitItems(t, e.sched, child.ID, "the turn after the fetch", turnEnded("end_turn", 3))
+
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > at-the-end")
 	if err = e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
 		t.Fatalf("end the subsession: %v", err)
 	}
-	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperRemoved || slot.Head != published("at-the-end") {
-		t.Fatalf("slot after the end = %+v, want removed at the published commit", slot)
+	head := published("at-the-end")
+	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperRemoved || slot.Head != head || slot.LeftBehind {
+		t.Fatalf("slot after the end = %+v, want removed at the published commit with nothing left behind", slot)
+	}
+	if published("not-committed") != head {
+		t.Fatal("the end did not commit the file the fetch left in the tree")
 	}
 }
 
