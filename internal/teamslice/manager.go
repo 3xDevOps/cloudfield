@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
@@ -135,6 +136,19 @@ type Manager struct {
 	root  string
 	// confirm is confirmLimit; tests shorten it.
 	confirm time.Duration
+
+	// mu guards holds and every write of a slice's cgroup.freeze.
+	mu    sync.Mutex
+	holds map[teamkey.Key]*hold
+}
+
+// hold is a slice kept frozen while Apply lowers its cap.
+type hold struct {
+	// n is how many Apply calls keep it.
+	n int
+	// thaw says the slice runs again after the last of them: no freeze
+	// was asked for before the first, or a Thaw came since.
+	thaw bool
 }
 
 func New(units Units) *Manager { return NewAt(units, cgroupRoot) }
@@ -142,13 +156,19 @@ func New(units Units) *Manager { return NewAt(units, cgroupRoot) }
 // NewAt is New for a control group tree at root, for a test that drives
 // the Manager on a tree of its own.
 func NewAt(units Units, root string) *Manager {
-	return &Manager{units: units, root: root, confirm: confirmLimit}
+	return &Manager{units: units, root: root, confirm: confirmLimit, holds: map[teamkey.Key]*hold{}}
 }
 
 // Apply starts team key's slice if it is not there and sets it to shape.
 // Every setting is written each time, so one left by an earlier shape does
 // not stay.
-func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) error {
+//
+// A memory cap under the one the slice has is set only while the slice is
+// frozen, from before its memory is read until the cap is set, so the team
+// cannot grow past a reading already taken. A freeze asked for by Freeze,
+// or found on the slice, stays. When the slice does not read frozen in
+// time the cap is not lowered and the error is ErrNotFrozen.
+func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) (err error) {
 	name, err := Name(key)
 	if err != nil {
 		return err
@@ -157,8 +177,28 @@ func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) error
 	if err != nil {
 		return err
 	}
-	if shape.MemoryMaxBytes > 0 {
-		dir, _ := Path(m.root, key)
+	if err = m.units.Start(ctx, name); err != nil {
+		return err
+	}
+	dir, _ := Path(m.root, key)
+	lowers, err := lowersCap(dir, shape.MemoryMaxBytes)
+	if err != nil {
+		return fmt.Errorf("team slice: %w", err)
+	}
+	if lowers {
+		if err = m.holdStill(key, dir); err != nil {
+			return fmt.Errorf("team slice: hold %s to lower its cap: %w", name, err)
+		}
+		defer func() {
+			if rerr := m.release(key, dir); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("team slice: thaw %s: %w", name, rerr))
+			}
+		}()
+		wait, cancel := context.WithTimeout(ctx, m.confirm)
+		defer cancel()
+		if err := m.confirmed(wait, name, dir); err != nil {
+			return err
+		}
 		held, err := readUint(filepath.Join(dir, "memory.current"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("team slice: %w", err)
@@ -167,10 +207,67 @@ func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) error
 			return fmt.Errorf("%w: %s holds %d bytes, the cap asked for is %d", ErrOverCap, name, held, shape.MemoryMaxBytes)
 		}
 	}
-	if err := m.units.Start(ctx, name); err != nil {
+	return m.units.SetProperties(ctx, name, properties...)
+}
+
+// lowersCap reports whether limit is a memory cap under the one the slice
+// at dir has now.
+func lowersCap(dir string, limit int64) (bool, error) {
+	if limit <= 0 {
+		return false, nil
+	}
+	path := filepath.Join(dir, "memory.max")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	now := strings.TrimSpace(string(data))
+	if now == "max" {
+		return true, nil
+	}
+	n, err := strconv.ParseUint(now, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return n > uint64(limit), nil
+}
+
+// holdStill asks for the freeze of the slice at dir until release.
+func (m *Manager) holdStill(key teamkey.Key, dir string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	path := filepath.Join(dir, "cgroup.freeze")
+	h := m.holds[key]
+	if h == nil {
+		asked, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		h = &hold{thaw: strings.TrimSpace(string(asked)) != "1"}
+	}
+	if err := writeCgroup(path, "1"); err != nil {
 		return err
 	}
-	return m.units.SetProperties(ctx, name, properties...)
+	h.n++
+	m.holds[key] = h
+	return nil
+}
+
+func (m *Manager) release(key teamkey.Key, dir string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h := m.holds[key]
+	if h.n--; h.n > 0 {
+		return nil
+	}
+	delete(m.holds, key)
+	if !h.thaw {
+		return nil
+	}
+	return writeCgroup(filepath.Join(dir, "cgroup.freeze"), "0")
 }
 
 func readUint(path string) (uint64, error) {
@@ -208,36 +305,46 @@ func (m *Manager) Remove(ctx context.Context, key teamkey.Key) error {
 
 // Freeze stops every process in team key's slice and no other. It starts
 // the slice first, so a unit started in it later starts frozen. When the
-// slice does not read frozen in time the error is ErrNotFrozen.
+// slice does not read frozen in time, counted from the call, the error is
+// ErrNotFrozen.
 func (m *Manager) Freeze(ctx context.Context, key teamkey.Key) error {
 	name, err := Name(key)
 	if err != nil {
 		return err
 	}
-	if err := m.units.Start(ctx, name); err != nil {
-		return err
-	}
+	ctx, cancel := context.WithTimeout(ctx, m.confirm)
+	defer cancel()
 	dir, _ := Path(m.root, key)
-	if err := writeCgroup(filepath.Join(dir, "cgroup.freeze"), "1"); err != nil {
-		return fmt.Errorf("team slice: freeze %s: %w", name, err)
+	// A start that ran out of time may still have made the slice, and
+	// then its freeze is asked for all the same.
+	started := m.units.Start(ctx, name)
+	if started != nil && ctx.Err() == nil {
+		return started
 	}
-	deadline := time.NewTimer(m.confirm)
-	defer deadline.Stop()
+	if err := m.setFreeze(key, dir, "1"); err != nil {
+		return errors.Join(started, fmt.Errorf("team slice: freeze %s: %w", name, err))
+	}
+	return m.confirmed(ctx, name, dir)
+}
+
+// confirmed waits until the slice at dir reads frozen. A slice that reads
+// frozen only once ctx has ended is not confirmed.
+func (m *Manager) confirmed(ctx context.Context, name, dir string) error {
 	tick := time.NewTicker(m.confirm / 100)
 	defer tick.Stop()
 	for {
-		frozen, err := eventsFrozen(dir)
+		if ctx.Err() != nil {
+			return fmt.Errorf("%w: %s: %w", ErrNotFrozen, name, ctx.Err())
+		}
+		ok, err := frozen(dir)
 		if err != nil {
 			return fmt.Errorf("team slice: freeze %s: %w", name, err)
 		}
-		if frozen {
+		if ok {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%w: %s: %w", ErrNotFrozen, name, ctx.Err())
-		case <-deadline.C:
-			return fmt.Errorf("%w: %s after %s", ErrNotFrozen, name, m.confirm)
 		case <-tick.C:
 		}
 	}
@@ -245,15 +352,28 @@ func (m *Manager) Freeze(ctx context.Context, key teamkey.Key) error {
 
 // Thaw lifts this slice's own freeze. A freeze of a slice above it is
 // another file and stays. A slice that is not there has nothing to thaw.
+// While Apply lowers the slice's cap the freeze is lifted when that ends.
 func (m *Manager) Thaw(key teamkey.Key) error {
 	dir, err := Path(m.root, key)
 	if err != nil {
 		return err
 	}
-	if err := writeCgroup(filepath.Join(dir, "cgroup.freeze"), "0"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := m.setFreeze(key, dir, "0"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("team slice: thaw %s: %w", filepath.Base(dir), err)
 	}
 	return nil
+}
+
+func (m *Manager) setFreeze(key teamkey.Key, dir, value string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h := m.holds[key]; h != nil {
+		h.thaw = value == "0"
+		if h.thaw {
+			return nil
+		}
+	}
+	return writeCgroup(filepath.Join(dir, "cgroup.freeze"), value)
 }
 
 // State is what a team slice's files say now.
@@ -279,11 +399,11 @@ func (m *Manager) State(key teamkey.Key) (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("team slice: %w", err)
 	}
-	frozen, err := eventsFrozen(dir)
+	stopped, err := frozen(dir)
 	if err != nil {
 		return State{}, fmt.Errorf("team slice: %w", err)
 	}
-	return State{Exists: true, Held: strings.TrimSpace(string(held)) == "1", Frozen: frozen}, nil
+	return State{Exists: true, Held: strings.TrimSpace(string(held)) == "1", Frozen: stopped}, nil
 }
 
 // Usage is what a team's slice holds and has used.
@@ -308,6 +428,40 @@ func (m *Manager) Usage(key teamkey.Key) (Usage, error) {
 		return Usage{}, fmt.Errorf("team slice: %w", err)
 	}
 	return Usage{MemoryBytes: memory, CPU: cpu}, nil
+}
+
+// frozen reports whether every process in the slice at dir is stopped: the
+// slice reads frozen, or its own freeze is asked for and each unit in it
+// reads frozen. After a frozen unit of a held slice ends, the slice itself
+// can read not frozen while nothing in it runs. A slice with no unit, or
+// with one whose state cannot be read, is not confirmed that way.
+func frozen(dir string) (bool, error) {
+	ok, err := eventsFrozen(dir)
+	if err != nil || ok {
+		return ok, err
+	}
+	asked, err := os.ReadFile(filepath.Join(dir, "cgroup.freeze"))
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(string(asked)) != "1" {
+		return false, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	units := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if ok, err := eventsFrozen(filepath.Join(dir, e.Name())); err != nil || !ok {
+			return false, nil
+		}
+		units++
+	}
+	return units > 0, nil
 }
 
 func eventsFrozen(dir string) (bool, error) {

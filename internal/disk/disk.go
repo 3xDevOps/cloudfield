@@ -438,6 +438,18 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 // partial. A size past math.MaxInt64 counts as math.MaxInt64. A missing
 // tree is empty.
 func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, err error) {
+	return measureTree(parent, name, "tree", "")
+}
+
+// MeasureStoredTree is MeasureTree by what each file holds on disk: a
+// sparse file counts the blocks it has written, not its length. The
+// top-level entry except, when set, is left out of the sizes and of
+// uncounted.
+func MeasureStoredTree(parent, name, except string) (sizes map[string]int64, uncounted bool, err error) {
+	return measureTree(parent, name, "vm", except)
+}
+
+func measureTree(parent, name, kind, except string) (sizes map[string]int64, uncounted bool, err error) {
 	root, err := os.OpenRoot(parent)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]int64{}, false, nil
@@ -455,10 +467,13 @@ func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, e
 		if part == vmDatabasesDir {
 			return "vm-db", part
 		}
-		return "tree", part
+		return kind, part
 	}, []string{name})
 	sizes = make(map[string]int64)
 	for _, e := range u.Entries {
+		if except != "" && e.Key == except {
+			continue
+		}
 		sizes[e.Key] = int64(min(addCapped(uint64(sizes[e.Key]), e.Bytes), math.MaxInt64))
 		uncounted = uncounted || e.Uncounted
 	}
